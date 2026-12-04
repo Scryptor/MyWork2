@@ -21,22 +21,16 @@ pub struct Server {
     grace: std::time::Duration,
 }
 
-/// Отказ открыть базу папки данных, пока восстановление из копии не закончено.
-pub(crate) const RESTORE_UNFINISHED: &str =
-    "Восстановление данных не закончено — запустите программу, она его продолжит";
-
 /// Подключает базу и применяет миграции; сообщение ошибки не содержит адреса базы.
 ///
-/// Базу папки данных не открывает, пока есть отметка восстановления (`restore.json`): шаг 2 мог уже
-/// перенести базу в страховочную копию, и подключение создало бы на её месте пустую. Запуск сервера
-/// (`Server::start`) сначала доводит восстановление, и отметки к этому месту уже нет.
+/// Для базы папки данных проверяет отметку и остаток прерванного восстановления:
+/// подключение могло бы создать пустую базу вместо перенесённой в страховочную копию.
 pub(crate) async fn connect_and_migrate(
     config: &Config,
 ) -> Result<DatabaseConnection, ServerError> {
-    if config.database_url.is_none()
-        && mw_core::backups::pending_restore(&config.data_dir).is_some()
-    {
-        return Err(ServerError::Config(RESTORE_UNFINISHED.into()));
+    if config.database_url.is_none() {
+        mw_core::backups::check_restore_before_open(&config.data_dir)
+            .map_err(|e| ServerError::Config(core_message(&e)))?;
     }
     std::fs::create_dir_all(&config.data_dir).map_err(|source| ServerError::Io {
         context: format!(

@@ -103,6 +103,41 @@ fn read_marker(data_dir: &Path) -> Option<Marker> {
     read_json(&data_dir.join(RESTORE_MARKER))
 }
 
+/// Открывать отсутствующую базу или сбрасывать подготовку можно только до переноса данных.
+/// Оставшийся файл шага или подготовленная база требуют ручной проверки, даже если JSON повреждён.
+fn check_staging_without_database(data_dir: &Path) -> Result<(), CoreError> {
+    if data_dir.join(DB_FILE).is_file() {
+        return Ok(());
+    }
+    let staging = data_dir.join(RESTORE_STAGING);
+    for name in [PHASE_FILE, DB_FILE] {
+        let path = staging.join(name);
+        if path
+            .try_exists()
+            .map_err(|e| io_err("не удалось проверить подготовленные данные", &path, e))?
+        {
+            return Err(CoreError::Internal(format!(
+                "Восстановление данных прервано. В рабочей папке отсутствует {DB_FILE}. \
+                 Проверьте {RESTORE_MARKER} и {RESTORE_STAGING}/{PHASE_FILE}. Подготовленные данные находятся в {}, \
+                 страховочные копии — в {}.",
+                staging.display(),
+                default_backups_dir(data_dir).display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Проверяет, можно ли подключить SQLite в папке данных (подключение создаёт отсутствующий файл).
+pub fn check_restore_before_open(data_dir: &Path) -> Result<(), CoreError> {
+    if read_marker(data_dir).is_some() {
+        return Err(CoreError::Unavailable(
+            "Восстановление данных не закончено — запустите программу, она его продолжит",
+        ));
+    }
+    check_staging_without_database(data_dir)
+}
+
 /// Ждущее восстановление (отметка `restore.json`); пока оно есть, базу папки данных открывать нельзя:
 /// шаг 2 мог уже её перенести.
 pub fn pending_restore(data_dir: &Path) -> Option<BackupRestorePending> {
@@ -175,6 +210,7 @@ fn write_marker(
     requested_at: NaiveDateTime,
     requested_by: &str,
 ) -> Result<BackupRestorePending, CoreError> {
+    check_staging_without_database(data_dir)?;
     let marker = Marker {
         copy_path: copy_dir.to_path_buf(),
         copy: copy.clone(),
@@ -250,6 +286,7 @@ impl Core {
         actor.require(Permission::UsersManage)?;
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
+        check_staging_without_database(&data_dir)?;
         let pending = pending_restore(&data_dir);
         let tx = self.begin_write().await?;
         if let Some(pending) = &pending {
@@ -343,16 +380,17 @@ async fn apply(
     stop_after: Option<&str>,
 ) -> Result<Option<BackupRestoreResult>, CoreError> {
     let Some(marker) = read_marker(data_dir) else {
+        check_staging_without_database(data_dir)?;
         return Ok(None);
     };
     let staging = data_dir.join(RESTORE_STAGING);
-    let mut phase = read_json::<Phase>(&staging.join(PHASE_FILE));
-    if phase.as_ref().is_some_and(|p| !p.belongs_to(&marker)) {
-        // Шаг от другой отметки: подготовка начинается заново.
-        phase = None;
-    }
+    let mut phase = read_json::<Phase>(&staging.join(PHASE_FILE)).filter(|p| {
+        p.belongs_to(&marker) && matches!(p.phase.as_str(), PHASE_COPIED | PHASE_MOVED_ASIDE)
+    });
 
     if phase.is_none() {
+        // Начать заново можно, только пока на месте прежняя база или подготовка ещё пуста.
+        check_staging_without_database(data_dir)?;
         match prepare(data_dir, &marker, &staging).await {
             Ok(safety) => {
                 let p = Phase {

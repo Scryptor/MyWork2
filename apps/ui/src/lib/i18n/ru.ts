@@ -1691,7 +1691,17 @@ export const ru = {
 		orderCount: 'Заказов',
 		clientCount: 'Клиентов',
 		copy: 'Скопировать',
-		copied: 'Папка данных скопирована'
+		copied: 'Папка данных скопирована',
+		projectContacts: 'Проект и контакты',
+		projectRepository: 'Репозиторий',
+		projectDownload: 'Скачать программу',
+		communityVk: 'Группа ВКонтакте',
+		communityTelegram: 'Группа в Telegram',
+		creatorVk: 'Создатель ВКонтакте',
+		creatorTelegram: 'Создатель в Telegram',
+		projectSupport: 'Поддержать проект',
+		donationCard: 'Перевод на карту',
+		donationRecipient: 'Получатель'
 	},
 	/** The program of this computer: its own commands (restart, open a folder). */
 	platform: {

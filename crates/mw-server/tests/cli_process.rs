@@ -298,6 +298,30 @@ async fn commands_refuse_while_a_restore_is_unfinished() {
     assert!(data.join(mw_core::backups::RESTORE_MARKER).exists());
 }
 
+/// Оставшийся шаг восстановления защищает рабочую папку и при потере основной отметки.
+#[test]
+fn commands_do_not_open_an_empty_database_after_the_restore_marker_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let staging = data.join(mw_core::backups::RESTORE_STAGING);
+    std::fs::create_dir(&staging).unwrap();
+    let phase = staging.join("phase.json");
+    std::fs::write(&phase, b"{").unwrap();
+    let commands: [&[&std::ffi::OsStr]; 3] = [
+        &["serve".as_ref()],
+        &["backup".as_ref()],
+        &["restore".as_ref(), dir.path().as_os_str()],
+    ];
+    for args in commands {
+        let output = run_on(data, args, "");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains("restore.json"), "{args:?}: {stderr}");
+        assert!(!data.join("mywork.db").exists(), "{args:?}");
+        assert!(phase.is_file(), "{args:?}");
+    }
+}
+
 /// Папки страховочных копий в папке копий по умолчанию.
 fn safety_copies(data: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();

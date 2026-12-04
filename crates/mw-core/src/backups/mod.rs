@@ -16,8 +16,8 @@ use tokio::sync::OwnedMutexGuard;
 
 use copy::{ListedCopy, list_copies, sort_copies, unique_name};
 pub use restore::{
-    RESTORE_MARKER, RESTORE_RESULT, RESTORE_STAGING, apply_pending_restore, pending_restore,
-    schedule_restore,
+    RESTORE_MARKER, RESTORE_RESULT, RESTORE_STAGING, apply_pending_restore,
+    check_restore_before_open, pending_restore, schedule_restore,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use restore::{RestoreStop, apply_pending_restore_until};
