@@ -486,7 +486,7 @@ test.describe('server settings', () => {
 			['Группа в Telegram', 'https://t.me/mywork2'],
 			['Создатель ВКонтакте', 'https://vk.com/scrypto'],
 			['Создатель в Telegram', 'https://t.me/scrpto89']
-		];
+		] as const;
 		for (const [name, url] of links) {
 			const link = main.getByRole('link', { name, exact: true });
 			await expect(link).toBeVisible();
