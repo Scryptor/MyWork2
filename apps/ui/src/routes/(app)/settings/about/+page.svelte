@@ -1,5 +1,5 @@
-<!-- «О программе» (spec 6.8): the version, the database, the data folder, how many orders and clients.
-     The details need «settings_manage»; without it only the version the server reports is shown. -->
+<!-- «О программе»: сведения об установке, ссылки и реквизиты проекта.
+     Для сведений о базе и папке данных нужно право settings_manage. -->
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
 	import { onMount } from 'svelte';
@@ -77,11 +77,49 @@
 	</Card>
 {/if}
 
+<Card>
+	<h2 class="subtitle">{t.projectContacts}</h2>
+	<ul class="project-links">
+		<li><a href="https://github.com/Scryptor/MyWork2">{t.projectRepository}</a></li>
+		<li><a href="https://github.com/Scryptor/MyWork2/releases">{t.projectDownload}</a></li>
+		<li><a href="https://vk.ru/clubremontuchet">{t.communityVk}</a></li>
+		<li><a href="https://t.me/mywork2">{t.communityTelegram}</a></li>
+		<li><a href="https://vk.com/scrypto">{t.creatorVk}</a></li>
+		<li><a href="https://t.me/scrpto89">{t.creatorTelegram}</a></li>
+	</ul>
+</Card>
+
+<Card>
+	<h2 class="subtitle">{t.projectSupport}</h2>
+	<dl class="kv donation-details">
+		<dt>{t.donationCard}</dt>
+		<dd class="num">2200 7001 5061 4955</dd>
+		<dt>{t.donationRecipient}</dt>
+		<dd>Игорь А.</dd>
+	</dl>
+</Card>
+
 <style>
 	.title {
 		margin: 0;
 		font-size: var(--text-xl);
 		font-weight: 600;
+	}
+	.subtitle {
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-lg);
+		font-weight: 600;
+	}
+	.project-links {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-2) var(--space-4);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.project-links a {
+		color: var(--accent-text);
 	}
 	.kv {
 		display: grid;
@@ -115,5 +153,9 @@
 	}
 	.muted {
 		color: var(--text-3);
+	}
+	:global([data-width='xs']) .project-links,
+	:global([data-width='xs']) .donation-details {
+		grid-template-columns: minmax(0, 1fr);
 	}
 </style>

@@ -474,6 +474,30 @@ test.describe('server settings', () => {
 		await expect(page.getByRole('button', { name: 'Скопировать' })).toBeVisible();
 	});
 
+	test('«О программе» показывает, где скачать программу, связаться с автором и поддержать проект', async ({
+		page
+	}) => {
+		await page.goto('/settings/about');
+		const main = page.getByRole('main');
+		const links = [
+			['Репозиторий', 'https://github.com/Scryptor/MyWork2'],
+			['Скачать программу', 'https://github.com/Scryptor/MyWork2/releases'],
+			['Группа ВКонтакте', 'https://vk.ru/clubremontuchet'],
+			['Группа в Telegram', 'https://t.me/mywork2'],
+			['Создатель ВКонтакте', 'https://vk.com/scrypto'],
+			['Создатель в Telegram', 'https://t.me/scrpto89']
+		];
+		for (const [name, url] of links) {
+			const link = main.getByRole('link', { name, exact: true });
+			await expect(link).toBeVisible();
+			await expect(link).toHaveAttribute('href', url);
+		}
+		await expect(main.getByRole('heading', { name: 'Поддержать проект' })).toBeVisible();
+		await expect(main.getByText('Перевод на карту', { exact: true })).toBeVisible();
+		await expect(main.getByText(/^\d{4}( \d{4}){3}$/)).toBeVisible();
+		await expect(main.getByText('Игорь А.', { exact: true })).toBeVisible();
+	});
+
 	test('«Заказы»: the default point offers «Не выбрана» and the live points', async ({ page }) => {
 		await page.goto('/settings/orders');
 		const point = page.getByRole('combobox', { name: 'Точка по умолчанию' });

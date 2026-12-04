@@ -15,9 +15,15 @@
 - [Дорожная карта и планы](docs/superpowers/plans/README.md)
 - [Идеи для программы](docs/superpowers/plans/README.md#идеи-для-программы)
 - [Разбор старой программы](docs/legacy/mywork2-analysis.md)
-- [Репозиторий на GitHub](https://github.com/Scryptor/MyWork2) — issues и pull request'ы
 - [Спецификация интерфейса](docs/superpowers/specs/2026-11-15-ui-design-system-design.md)
 - [`legacy/`](legacy/) — исходники старой версии на C#, только для чтения
+
+## Скачивание и контакты
+
+- [Скачать программу на GitHub](https://github.com/Scryptor/MyWork2/releases)
+- [Репозиторий на GitHub](https://github.com/Scryptor/MyWork2) — задачи и предложения по коду
+- Группы проекта — [ВКонтакте](https://vk.ru/clubremontuchet) и [Telegram](https://t.me/mywork2)
+- Создатель — [ВКонтакте](https://vk.com/scrypto) и [Telegram](https://t.me/scrpto89)
 
 ## Запуск сервера
 
