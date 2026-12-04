@@ -446,6 +446,8 @@ test('an edit after N, then Esc before the answer: the next N says the draft is 
 	await openIntake(page);
 	await expect(acceptedNote(page, id)).toBeVisible();
 	await expect(malfunctionOf(page)).toHaveValue(marker);
+	// После приёма сервер уже знает этот телефон. Открываем поля черновика после поиска клиента.
+	await sheetOf(page).getByRole('button', { name: 'Новый клиент', exact: true }).click();
 	await expect(nameOf(page)).toHaveValue('Тестов Пётр');
 	await expect(commentOf(page)).toHaveValue('Позвонить вечером');
 	expect(await ordersWith(request, marker)).toBe(1);
