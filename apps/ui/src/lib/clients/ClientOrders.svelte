@@ -13,8 +13,8 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { formatFull, formatRelative } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { onOrderChanged } from '#lib/orders/events.js';
-	import { withOrder } from '#lib/orders/list.svelte.js';
+	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
+	import { withOrder, withPaid } from '#lib/orders/list.svelte.js';
 	import { deviceOf } from '#lib/orders/view.js';
 	import Button from '#lib/ui/Button.svelte';
 	import HoverCard from '#lib/ui/HoverCard.svelte';
@@ -58,16 +58,24 @@
 		void load(clientId);
 	});
 
+	function update(id: number, change: (row: OrderListItem) => OrderListItem | undefined) {
+		if (!orders) return;
+		const at = orders.findIndex((row) => row.id === id);
+		const row = orders[at];
+		const next = row && change(row);
+		if (next) orders = orders.with(at, next);
+	}
+
+	$effect(() => onOrderPaid((id, sums) => update(id, (row) => withPaid(row, sums))));
 	// An order of this client accepted («Новый заказ») comes in; one changed (its status in the order
 	// panel, its money) is updated in place, the brief too.
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			if (o.client_id !== clientId) return;
 			if (change === 'created') return void load(clientId);
-			const at = orders?.findIndex((r) => r.id === o.id) ?? -1;
-			const row = orders?.[at];
-			if (!orders || !row || o.version < row.version) return;
-			orders = orders.with(at, withOrder(row, o));
+			update(o.id, (row) =>
+				o.version < row.version ? undefined : withOrder(row, o, app.statusById(o.status_id)?.kind)
+			);
 		})
 	);
 </script>

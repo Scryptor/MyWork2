@@ -37,7 +37,7 @@
 
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
-	import { untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import Kbd from './Kbd.svelte';
 	import './popup.css';
@@ -68,7 +68,11 @@
 		data-danger={item.danger ? '' : undefined}
 		disabled={item.disabled}
 		textValue={item.label}
-		onSelect={item.onselect}
+		onSelect={async () => {
+			// Меню сначала возвращает фокус своей кнопке. Затем диалог, открытый пунктом, заберёт его.
+			await tick();
+			item.onselect();
+		}}
 	>
 		{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
 		<span class="mw-menu-label">{item.label}</span>

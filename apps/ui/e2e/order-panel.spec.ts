@@ -360,35 +360,6 @@ test('status change shows a toast and undo restores it', async ({ page, request 
 	expect((await fetchOrder(request, o.id)).status_id).toBe(diag);
 });
 
-test('prepayment of an order in work can be changed and «К оплате» follows', async ({
-	page,
-	request
-}) => {
-	const m = uniq('M');
-	const o = await createOrder(request, { model: m });
-	await patchOrder(request, o.id, { final_price: 300000 });
-	await openPanel(page, m, o.id);
-	const panel = panelOf(page, o.id);
-	const field = panel.getByRole('textbox', { name: 'Предоплата' });
-	await field.fill('1000');
-	await expect(panel.getByText('К оплате 2 000 ₽')).toBeVisible();
-	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
-	expect((await fetchOrder(request, o.id)).prepayment).toBe(100000);
-
-	await page.reload();
-	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
-	await expect(panelOf(page, o.id).getByRole('textbox', { name: 'Предоплата' })).toHaveValue(
-		/^1\s000$/
-	);
-	await expect(panelOf(page, o.id).getByText('Изменено: предоплата')).toBeVisible();
-
-	const again = panelOf(page, o.id).getByRole('textbox', { name: 'Предоплата' });
-	await again.fill('5000');
-	await expect(panelOf(page, o.id).getByText('Скидка и предоплата больше итога')).toBeVisible();
-	await expect(panelOf(page, o.id).getByText('✓ Сохранено')).toBeVisible();
-	expect((await fetchOrder(request, o.id)).prepayment).toBe(500000);
-});
-
 test('Alt+↓ moves to the next order and money typed does not leak into it', async ({
 	page,
 	request
@@ -512,6 +483,8 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await price.click();
 	await price.fill('3500');
 	await expect(dialog.getByText(/^К оплате/)).toHaveText(/^К оплате\s3\s000\s₽$/);
+	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
+	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeHidden();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Выдан`);
@@ -529,6 +502,8 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await expect(statusesOf(page, o.id).getByRole('radio', { name: 'Готов' })).toBeChecked();
 	await expect.poll(async () => (await fetchOrder(request, o.id)).issued_at).toBeNull();
 	expect((await fetchOrder(request, o.id)).status_id).toBe(ready);
+	await expect(toastsOf(page)).toContainText(/Платёж 3\s000\s₽ остался в заказе/);
+	expect((await fetchOrder(request, o.id)).prepayment).toBe(350000);
 });
 
 test('an issued order goes back to work with the status it had before', async ({

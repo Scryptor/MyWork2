@@ -25,6 +25,8 @@
 		columns,
 		rowId,
 		storageKey,
+		visibleColumns,
+		oncolumnschange,
 		ariaLabel,
 		sort = null,
 		onsortchange,
@@ -44,6 +46,8 @@
 		rowId: (r: Row) => RowId;
 		/** Column widths, order and visibility are kept on this device under this key. */
 		storageKey: string;
+		visibleColumns?: string[];
+		oncolumnschange?: (ids: string[]) => void;
 		ariaLabel: string;
 		/** The table only reports a header click (`onsortchange`): the rows come sorted from outside. */
 		sort?: SortState | null;
@@ -75,8 +79,16 @@
 	const rowPx = $derived(Math.round(ROW_REM[prefs.value.density] * 16 * scale));
 
 	// Columns: what this device changed, saved at once.
-	let colPrefs = $derived(loadColumnPrefs(storageKey, columns));
+	let colPrefs = $derived.by(() => {
+		const saved = loadColumnPrefs(storageKey, columns);
+		if (!visibleColumns) return saved;
+		const hidden = columns.filter((c) => !visibleColumns.includes(c.id)).map((c) => c.id);
+		return { ...saved, hidden };
+	});
 	function commit(next: ColumnPrefs) {
+		if (next.hidden !== colPrefs.hidden) {
+			oncolumnschange?.(columns.filter((c) => !next.hidden.includes(c.id)).map((c) => c.id));
+		}
 		colPrefs = next;
 		saveColumnPrefs(storageKey, next);
 	}

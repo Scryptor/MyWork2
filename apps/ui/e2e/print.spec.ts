@@ -347,6 +347,7 @@ test('Ctrl/⌘+Enter on «Печатать акт выдачи» issues the orde
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
 	const printAct = dialog.getByRole('switch', { name: 'Печатать акт выдачи' });
 	await expect(printAct).toBeChecked();
+	await expect(dialog.getByRole('button', { name: /^Выдать/ })).toBeEnabled();
 	await printAct.focus();
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeHidden();

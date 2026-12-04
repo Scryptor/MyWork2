@@ -40,6 +40,8 @@
 	import OrderDialogs from './OrderDialogs.svelte';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
+	import OrderPayments from './OrderPayments.svelte';
+	import { createOrderPayments, type OrderPaymentsState } from './payments.svelte.js';
 	import OrderParts from './OrderParts.svelte';
 	import OrderPhotos from './OrderPhotos.svelte';
 	import { createOrderParts, type OrderPartsState } from './parts.svelte.js';
@@ -57,6 +59,7 @@
 	let media = $state.raw<OrderMedia | null>(null);
 	/** The parts written off into the order shown, one set per order. */
 	let parts = $state.raw<OrderPartsState | null>(null);
+	let payments = $state.raw<OrderPaymentsState | null>(null);
 	let cameraInput = $state<HTMLInputElement | null>(null);
 	let loadError = $state<string | null>(null);
 	let dictionaries = $state.raw<{ masters: MasterList; warranty: string[] }>({
@@ -68,7 +71,10 @@
 	let refocusId: string | null = null;
 
 	/** Status, «Выдать», «Вернуть в работу», «Принять по гарантии» of the order shown. */
-	const orderActions = new OrderActions(() => editor);
+	const orderActions = new OrderActions(
+		() => editor,
+		() => payments
+	);
 	const order = $derived(editor?.order ?? null);
 	const status = $derived(orderActions.status);
 	const issued = $derived(orderActions.issued);
@@ -165,6 +171,9 @@
 		parts?.detach();
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
+		payments?.detach();
+		payments = next ? createOrderPayments(next.order.id) : null;
+		void payments?.load();
 		// The guard saved it; what was typed while the next order was loading is saved now.
 		if (old) closeEditor(old);
 	}
@@ -207,7 +216,8 @@
 	$effect(
 		() => () =>
 			untrack(() => {
-				if (editor) closeEditor(editor);
+				token += 1;
+				swap(null);
 			})
 	);
 
@@ -338,6 +348,9 @@
 					onflashend={(f) => ed.endFlash(f)}
 					onopenclient={openClient}
 				/>
+				{#if payments && orderPanel.id === ed.order.id}
+					<OrderPayments {payments} order={ed.current} masters={dictionaries.masters} {canEdit} />
+				{/if}
 				<OrderComments
 					orderId={ed.order.id}
 					canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}
@@ -347,7 +360,7 @@
 				<OrderHistory
 					orderId={ed.order.id}
 					version={ed.order.version}
-					refresh={parts?.revision ?? 0}
+					refresh={(parts?.revision ?? 0) + (payments?.revision ?? 0)}
 					onall={openCard}
 				/>
 			{/key}

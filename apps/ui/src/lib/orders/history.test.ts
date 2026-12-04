@@ -1,3 +1,4 @@
+import Banknote from '@lucide/svelte/icons/banknote';
 import type { AuditEntry } from '$api/AuditEntry';
 import MapPin from '@lucide/svelte/icons/map-pin';
 import Warehouse from '@lucide/svelte/icons/warehouse';
@@ -137,4 +138,8 @@ describe('historyCursor', () => {
 		expect(historyCursor(page)).toEqual({ before_at: '2026-11-19T10:00:00', before_id: 9 });
 		expect(historyCursor([])).toBeUndefined();
 	});
+});
+
+it.each(['order.payment_added', 'order.payment_removed'])('%s has the banknote icon', (action) => {
+	expect(historyItems([entry(3, action)])[0]?.icon).toBe(Banknote);
 });

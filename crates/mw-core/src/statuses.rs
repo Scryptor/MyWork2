@@ -250,6 +250,9 @@ impl Core {
             )]));
         }
 
+        if (current.kind == StatusKind::Issued.as_str()) != (kind == StatusKind::Issued.as_str()) {
+            crate::orders::restage_payments_for_status(&tx, id).await?;
+        }
         let mut active: status::ActiveModel = current.into();
         active.name = Set(name.clone());
         active.kind = Set(kind);

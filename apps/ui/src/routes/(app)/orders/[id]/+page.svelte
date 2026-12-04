@@ -34,6 +34,8 @@
 	import OrderDialogs from '#lib/orders/OrderDialogs.svelte';
 	import OrderFields from '#lib/orders/OrderFields.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
+	import OrderPayments from '#lib/orders/OrderPayments.svelte';
+	import { createOrderPayments, type OrderPaymentsState } from '#lib/orders/payments.svelte.js';
 	import OrderParts from '#lib/orders/OrderParts.svelte';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
 	import { createOrderParts, type OrderPartsState } from '#lib/orders/parts.svelte.js';
@@ -67,6 +69,7 @@
 	let media = $state.raw<OrderMedia | null>(null);
 	/** The parts written off into the order shown. */
 	let parts = $state.raw<OrderPartsState | null>(null);
+	let payments = $state.raw<OrderPaymentsState | null>(null);
 	let loadError = $state<string | null>(null);
 	let notFound = $state(false);
 	let dictionaries = $state.raw<{
@@ -77,7 +80,10 @@
 		color: string[];
 	}>({ masters: null, warranty: [], device_type: [], brand: [], color: [] });
 
-	const orderActions = new OrderActions(() => editor);
+	const orderActions = new OrderActions(
+		() => editor,
+		() => payments
+	);
 	const order = $derived(editor?.order ?? null);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
@@ -175,6 +181,9 @@
 		parts?.detach();
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
+		payments?.detach();
+		payments = next ? createOrderPayments(next.order.id) : null;
+		void payments?.load();
 		// Another order or the screen left: what is typed is still saved.
 		if (old) closeEditor(old);
 	}
@@ -192,10 +201,12 @@
 	const version = $derived(order?.version);
 	// A part written off or given back does not change the version, but it is an entry of the journal.
 	const partsRevision = $derived(parts?.revision ?? 0);
+	const paymentsRevision = $derived(payments?.revision ?? 0);
 	$effect(() => {
 		const n = order?.id;
 		void version;
 		void partsRevision;
+		void paymentsRevision;
 		if (n !== undefined) {
 			latestCommentId(n);
 			untrack(() => void journal.refresh(n));
@@ -278,6 +289,9 @@
 			ontake={(f) => ed.take(f)}
 			onflashend={(f) => ed.endFlash(f)}
 		/>
+		{#if payments && id === ed.order.id}
+			<OrderPayments {payments} order={ed.current} masters={dictionaries.masters} {canEdit} />
+		{/if}
 		<OrderComments
 			orderId={ed.order.id}
 			canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}

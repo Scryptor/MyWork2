@@ -55,6 +55,32 @@ async fn intake_and_read() {
 }
 
 #[tokio::test]
+async fn prepayment_is_not_patched() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let o = create_order(&t, &token, new_order("Анна", "", "Samsung", "A52")).await;
+        let url = format!("/api/v1/orders/{}", o["id"].as_i64().unwrap());
+        let patch = t
+            .send(
+                Method::PATCH,
+                &format!("{url}?version=1"),
+                Some(&token),
+                Some(json!({ "prepayment": 100 })),
+            )
+            .await;
+        let order = t.get(&url, Some(&token)).await;
+        assert_eq!(
+            (patch.status, order.status, order.body.get("prepaid_at")),
+            (400, 200, None),
+            "{}",
+            t.label
+        );
+        assert_eq!(order.body["prepayment"], json!(0));
+        assert_eq!(order.body["version"], json!(1));
+    }
+}
+
+#[tokio::test]
 async fn list_with_query_parameters() {
     for t in apis(Listen::Network).await {
         let token = t.admin_token().await;
@@ -400,6 +426,55 @@ async fn issue_with_payment() {
         assert_eq!(pays.body["payments"].as_array().unwrap().len(), 1);
         assert_eq!(pays.body["payments"][0]["stage"], json!("at_issue"));
         assert_eq!(pays.body["payments"][0]["amount"], json!(300_000));
+    }
+}
+
+#[tokio::test]
+async fn issue_checks_the_paid_total_before_taking_money() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let (id, version) = order_ready_to_issue(&t, &token).await;
+        let order = format!("/api/v1/orders/{id}");
+        let url = format!("{order}/issue?version={version}");
+        let payments = format!("{order}/payments");
+        let taken = t.send(Method::POST, &payments, Some(&token), Some(json!({
+            "amount": 20000, "day": "2026-11-11", "received_by": "", "request_key": "cashier"
+        }))).await;
+        assert_eq!(taken.body["paid"], json!(20000), "{}", t.label);
+
+        let issue = async |expected_paid, amount| {
+            t.send(
+                Method::POST,
+                &url,
+                Some(&token),
+                Some(json!({ "expected_paid": expected_paid, "payment": amount })),
+            )
+            .await
+        };
+        let stale = issue(0, 100000).await;
+        assert_eq!(
+            (
+                stale.status,
+                &stale.body["fields"][0]["field"],
+                &stale.body["fields"][0]["code"]
+            ),
+            (422, &json!("payment"), &json!("paid_changed")),
+            "{}: {}",
+            t.label,
+            stale.body
+        );
+        let unchanged = t.get(&order, Some(&token)).await.body;
+        assert_eq!(unchanged["version"], json!(version));
+        assert_eq!(unchanged["issued_at"], json!(null));
+        assert_eq!(t.get(&payments, Some(&token)).await.body, taken.body);
+
+        let issued = issue(20000, 90000).await;
+        assert_eq!(issued.status, 200);
+        let retry = issue(20000, 90000).await;
+        assert_eq!((retry.status, retry.body), (200, issued.body));
+        let result = t.get(&payments, Some(&token)).await.body;
+        assert_eq!(result["paid"], json!(110000));
+        assert_eq!(result["payments"].as_array().unwrap().len(), 2);
     }
 }
 

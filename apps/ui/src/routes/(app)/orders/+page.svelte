@@ -33,10 +33,10 @@
 	import BulkIssuedDateDialog from '#lib/orders/BulkIssuedDateDialog.svelte';
 	import { performBulk, type BulkChange } from '#lib/orders/bulk.js';
 	import { orderColumns } from '#lib/orders/columns.js';
-	import { onOrderChanged } from '#lib/orders/events.js';
+	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import ExportOrdersButton from '#lib/export/ExportOrdersButton.svelte';
 	import FiltersMenu from '#lib/orders/FiltersMenu.svelte';
-	import { createOrderList } from '#lib/orders/list.svelte.js';
+	import { createOrderList, withPaid } from '#lib/orders/list.svelte.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import QuickFilters from '#lib/orders/QuickFilters.svelte';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
@@ -48,6 +48,7 @@
 		hasFilters,
 		isOverdueDiagnostics,
 		quickFilterItems,
+		remaining,
 		resetFilters,
 		viewFromSearch,
 		viewToQuery,
@@ -134,10 +135,11 @@
 		onOrderChanged((o, change) => {
 			// A new order (intake) may belong to the view: the rows come again, the old ones stay meanwhile.
 			if (change === 'created') list.load(query);
-			else list.replace(o);
+			else list.replace(o, app.statusById(o.status_id)?.kind);
 			summary.refresh(app.point);
 		})
 	);
+	$effect(() => onOrderPaid((id, sums) => list.update(id, (row) => withPaid(row, sums))));
 	const quick = $derived(quickFilterItems(app.statuses, summary.current));
 	const anyOrders = $derived(
 		summary.current === null || summary.current.by_status.some((c) => c.count > 0)
@@ -332,6 +334,8 @@
 			point: pointCell,
 			issued: issuedCell,
 			prepayment: prepaymentCell,
+			paid: paidCell,
+			remaining: remainingCell,
 			barcode: barcodeCell
 		}
 	});
@@ -386,6 +390,11 @@
 {#snippet prepaymentCell(o: OrderListItem)}{o.prepayment > 0
 		? formatMoney(o.prepayment)
 		: '—'}{/snippet}
+{#snippet paidCell(o: OrderListItem)}{formatMoney(o.paid)}{/snippet}
+{#snippet remainingCell(o: OrderListItem)}
+	{@const due = remaining(o, o.paid)}
+	{#if due !== null}{formatMoney(due)}{/if}
+{/snippet}
 {#snippet barcodeCell(o: OrderListItem)}{o.barcode || '—'}{/snippet}
 
 {#snippet empty()}
@@ -520,6 +529,8 @@
 				columns={COLUMNS}
 				rowId={orderId}
 				storageKey="orders"
+				visibleColumns={view.columns}
+				oncolumnschange={(columns) => change((v) => ({ ...v, columns }))}
 				ariaLabel={t.title}
 				sort={view.sort}
 				onsortchange={(sort) => change((v) => ({ ...v, sort }))}

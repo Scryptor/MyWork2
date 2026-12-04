@@ -247,7 +247,47 @@ async fn issue_requires_the_default_set_and_keeps_first_issue_date() -> Result<(
 }
 
 #[tokio::test]
-async fn prepayment_and_clearing_rules() -> Result<(), CoreError> {
+async fn an_edit_after_a_payment_keeps_the_recounted_prepayment() -> Result<(), CoreError> {
+    use mw_domain::money::Money;
+
+    for t in cores().await {
+        let o = t.core.create_order(&admin(), sample_new_order()).await?;
+        let amount = Money::from_rubles(700);
+        let payments = t
+            .core
+            .add_order_payment(
+                &admin(),
+                o.id,
+                mw_core::NewOrderPayment {
+                    day: o.received_at.date(),
+                    amount,
+                    received_by: String::new(),
+                    request_key: "card-edit".into(),
+                },
+            )
+            .await?;
+        let edited = t
+            .core
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                OrderPatch {
+                    model: Some("A53".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(edited.version, o.version + 1, "{}", t.label);
+        assert_eq!(edited.prepayment, amount);
+        assert_eq!(t.core.get_order(&admin(), o.id).await?.prepayment, amount);
+        assert_eq!(t.core.list_order_payments(&admin(), o.id).await?, payments);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn clearing_rules() -> Result<(), CoreError> {
     use mw_domain::money::Money;
     for t in cores().await {
         let o = t.core.create_order(&admin(), sample_new_order()).await?;
@@ -258,13 +298,12 @@ async fn prepayment_and_clearing_rules() -> Result<(), CoreError> {
                 o.id,
                 1,
                 OrderPatch {
-                    prepayment: Some(Money::from_rubles(500)),
                     final_price: Some(Some(Money::from_rubles(3000))),
                     ..Default::default()
                 },
             )
             .await?;
-        assert_eq!(u.prepaid_at, Some(t.core.now()));
+        assert_eq!(u.final_price, Some(Money::from_rubles(3000)));
         let u = t
             .core
             .update_order(
@@ -272,13 +311,12 @@ async fn prepayment_and_clearing_rules() -> Result<(), CoreError> {
                 o.id,
                 2,
                 OrderPatch {
-                    prepayment: Some(Money::from_rubles(0)),
                     final_price: Some(None),
                     ..Default::default()
                 },
             )
             .await?;
-        assert_eq!((u.prepaid_at, u.final_price), (None, None));
+        assert_eq!(u.final_price, None);
         assert_validation(
             t.core
                 .update_order(

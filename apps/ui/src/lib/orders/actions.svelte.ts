@@ -5,11 +5,12 @@ import type { DocumentKind } from '$api/DocumentKind';
 import type { NewWarrantyCase } from '$api/NewWarrantyCase';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { Status } from '$api/Status';
-import { errorMessage } from '#lib/api/client.js';
+import { ApiError, errorMessage } from '#lib/api/client.js';
 import { acceptWarrantyCase, changeStatus, issueOrder, updateOrder } from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
 import { undo } from '#lib/app/undo.svelte.js';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
+import { formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
 import {
 	issueKind,
@@ -22,6 +23,7 @@ import { printSettings } from '#lib/print/settings.svelte.js';
 import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
+import type { OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues } from './IssueDialog.svelte';
 
 const t = ru.order;
@@ -51,6 +53,7 @@ export function closeEditor(ed: OrderEditor): void {
 
 export class OrderActions {
 	readonly #editor: () => OrderEditor | null;
+	readonly #payments?: () => OrderPaymentsState | null;
 	/** A status picked a moment ago, shown until the server answers. */
 	#picked = $state.raw<{ ed: OrderEditor; id: number } | null>(null);
 	issueOpen = $state(false);
@@ -60,12 +63,35 @@ export class OrderActions {
 	warrantyOpen = $state(false);
 
 	/** `editor`: the editor of the order shown now, read at every action and every «Отменить». */
-	constructor(editor: () => OrderEditor | null) {
+	constructor(editor: () => OrderEditor | null, payments?: () => OrderPaymentsState | null) {
 		this.#editor = editor;
+		this.#payments = payments;
 	}
 
 	get editor(): OrderEditor | null {
 		return this.#editor();
+	}
+	get payments(): OrderPaymentsState | null {
+		const p = this.#payments?.();
+		return p && p.orderId === this.editor?.order.id ? p : null;
+	}
+	get paid(): number | null {
+		if (!this.#payments) return this.editor?.order.prepayment ?? 0;
+		const p = this.payments;
+		if (
+			!p?.loaded ||
+			p.loading ||
+			p.error ||
+			p.adding ||
+			p.payments.some((row) => p.isRemoving(row.id))
+		) {
+			return null;
+		}
+		return p.paid;
+	}
+	async #reloadPayments(id: number): Promise<void> {
+		const p = this.payments;
+		if (p?.orderId === id) await p.load();
 	}
 	get status(): Status | undefined {
 		const o = this.editor?.order;
@@ -114,6 +140,7 @@ export class OrderActions {
 		this.#picked = { ed, id };
 		try {
 			const o = await ed.run((v) => changeStatus(ed.order.id, v, { status_id: id }));
+			if (app.statusById(previous)?.kind === 'issued') void this.#reloadPayments(o.id);
 			undo.push(t.statusChanged(o.id, s.name), () => this.#undoStatus(o.id, previous));
 		} catch (e) {
 			toast.show({ message: t.statusFailed(errorMessage(e)), tone: 'danger' });
@@ -134,10 +161,13 @@ export class OrderActions {
 		} else {
 			await revertStatus(id, statusId);
 		}
+		if (app.statusById(statusId)?.kind === 'issued') await this.#reloadPayments(id);
 	}
 
 	openIssue(statusId: number | null = null): void {
 		if (!this.editor || this.issued || !this.canEdit) return;
+		const p = this.payments;
+		if (p && !p.loading) void p.load();
 		this.issueTo = statusId;
 		this.issueOpen = true;
 	}
@@ -147,6 +177,8 @@ export class OrderActions {
 		const ed = this.editor;
 		if (!ed) return;
 		const id = ed.order.id;
+		const paid = this.paid;
+		const target = this.issueTo;
 		const before = { status: ed.order.status_id, issuedAt: ed.order.issued_at };
 		await ed.autosave.flush().catch(() => {});
 		const patch: OrderPatch = {};
@@ -158,16 +190,22 @@ export class OrderActions {
 		if (values.discount !== ed.order.discount) patch.discount = values.discount;
 		if (values.warranty !== ed.order.warranty) patch.warranty = values.warranty;
 		if (Object.keys(patch).length > 0) await ed.run((v) => updateOrder(id, v, patch));
-		const target = this.issueTo;
-		const o = await ed.run((v) =>
-			target === null ? issueOrder(id, v) : changeStatus(id, v, { status_id: target })
-		);
+		const o = await ed.run((v) => {
+			if (paid === null || this.paid !== paid) {
+				throw new ApiError(422, 'validation', t.payments.changed, null);
+			}
+			return issueOrder(id, v, {
+				...(target === null ? {} : { status_id: target }),
+				...(values.payment === null ? {} : { payment: values.payment, expected_paid: paid })
+			});
+		});
+		void this.#reloadPayments(id);
 		this.issueOpen = false;
 		// Toasts wait for the dialog to go.
 		await tick();
 		const clearIssuedAt = before.issuedAt === null && app.can('order_dates_edit');
 		undo.push(t.statusChanged(id, app.statusById(o.status_id)?.name ?? ''), () =>
-			this.#undoIssue(id, before.status, clearIssuedAt)
+			this.#undoIssue(id, before.status, clearIssuedAt, values.payment)
 		);
 		// «Печатать акт выдачи»: the order is issued already, a failure to print is only told. Issued from
 		// «Принят по гарантии»: the act after warranty.
@@ -175,7 +213,12 @@ export class OrderActions {
 			void printDocument(issueKind(app.statusById(before.status)?.name), { orderId: id });
 	}
 
-	async #undoIssue(id: number, statusId: number, clearIssuedAt: boolean): Promise<void> {
+	async #undoIssue(
+		id: number,
+		statusId: number,
+		clearIssuedAt: boolean,
+		payment: number | null
+	): Promise<void> {
 		const ed = this.editor;
 		if (ed && ed.order.id === id) {
 			const o = await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
@@ -185,6 +228,9 @@ export class OrderActions {
 		} else {
 			await revertIssue(id, { statusId, clearIssuedAt });
 		}
+		await this.#reloadPayments(id);
+		if (payment !== null)
+			toast.show({ message: t.payments.stayed(formatMoney(payment)), tone: 'neutral' });
 	}
 
 	async returnToWork(statusId: number): Promise<void> {
@@ -193,6 +239,7 @@ export class OrderActions {
 		const id = ed.order.id;
 		const issuedStatus = ed.order.status_id;
 		await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
+		void this.#reloadPayments(id);
 		this.returnOpen = false;
 		await tick();
 		undo.push(t.statusChanged(id, app.statusById(statusId)?.name ?? ''), () =>
@@ -206,6 +253,7 @@ export class OrderActions {
 		if (!ed) return;
 		const id = ed.order.id;
 		await ed.run((v) => acceptWarrantyCase(id, v, c));
+		void this.#reloadPayments(id);
 		this.warrantyOpen = false;
 		await tick();
 		toast.show({ message: t.warrantyAccepted(id), tone: 'success' });

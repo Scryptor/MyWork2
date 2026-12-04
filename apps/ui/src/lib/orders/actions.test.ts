@@ -3,13 +3,31 @@ import type { Order } from '$api/Order';
 import type { ServerInfo } from '$api/ServerInfo';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { undo } from '#lib/app/undo.svelte.js';
 import { app } from '#lib/app/context.svelte.js';
 import { order, POINTS, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
 import { DEFAULT_PRINT_SETTINGS, printSettings } from '#lib/print/settings.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { closeEditor, OrderActions, unsavedText } from './actions.svelte.js';
-import type { Conflict, OrderEditor, OrderField } from './editor.svelte.js';
+import {
+	createOrderEditor,
+	type Conflict,
+	type OrderEditor,
+	type OrderField
+} from './editor.svelte.js';
+import type { OrderPaymentsState } from './payments.svelte.js';
+
+const orders = vi.hoisted(() => ({
+	issueOrder: vi.fn(),
+	getOrder: vi.fn(),
+	changeStatus: vi.fn(),
+	acceptWarrantyCase: vi.fn()
+}));
+vi.mock('#lib/api/orders.js', async (original) => ({
+	...(await original<typeof import('#lib/api/orders.js')>()),
+	...orders
+}));
 
 // Printing itself is `print.svelte.ts`'s (tested there): here only what the order asks of it.
 const print = vi.hoisted(() => ({ printDocument: vi.fn(async () => {}), openPreview: vi.fn() }));
@@ -180,6 +198,7 @@ describe('printing an order', () => {
 			master_user_id: null,
 			final_price: null,
 			discount: 0,
+			payment: null,
 			warranty: ''
 		});
 		await settle();
@@ -194,6 +213,7 @@ describe('printing an order', () => {
 			master_user_id: null,
 			final_price: null,
 			discount: 0,
+			payment: null,
 			warranty: ''
 		});
 		await settle();
@@ -205,6 +225,7 @@ describe('printing an order', () => {
 		master_user_id: null,
 		final_price: null,
 		discount: 0,
+		payment: null,
 		warranty: ''
 	};
 	/** The statuses of the program with «Принят по гарантии» (id 6), written as `name`. */
@@ -261,5 +282,178 @@ describe('printing an order', () => {
 		await shown(o).actions.acceptWarranty({ complaint: 'Снова не включается' });
 		await settle();
 		expect(print.printDocument).not.toHaveBeenCalled();
+	});
+});
+
+describe('payments at issue', () => {
+	const initial = order(7, { status_id: 3, prepayment: 10_000, final_price: 350_000 });
+	const issued = { ...initial, status_id: 4, issued_at: '2026-11-25T10:00:00', version: 2 };
+	const values = {
+		work_done: '',
+		master_user_id: null,
+		final_price: 350_000,
+		discount: 0,
+		warranty: '',
+		payment: 300_000
+	};
+
+	beforeEach(() => {
+		app.set({
+			server: {} as ServerInfo,
+			me: user({ permissions: ['orders_edit'] }),
+			statuses: STATUSES,
+			points: POINTS,
+			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
+		});
+		printSettings.set({ onIssue: { act: false } });
+		orders.issueOrder.mockResolvedValue(issued);
+		orders.getOrder.mockResolvedValue(issued);
+		orders.changeStatus.mockResolvedValue({ ...issued, status_id: 3, version: 3 });
+	});
+
+	afterEach(() => {
+		app.reset();
+		vi.clearAllMocks();
+		printSettings.set(DEFAULT_PRINT_SETTINGS);
+		localStorage.clear();
+	});
+
+	function setup(o = initial) {
+		const ed = createOrderEditor(o);
+		let shown: OrderEditor | null = ed;
+		const load = vi.fn(async () => {});
+		const payments = {
+			orderId: 7,
+			payments: [],
+			loaded: true,
+			loading: false,
+			error: null as string | null,
+			adding: false,
+			paid: 50_000,
+			prepayment: 10_000,
+			revision: 0,
+			isRemoving: () => false,
+			load,
+			add: vi.fn(),
+			remove: vi.fn(),
+			detach: vi.fn()
+		};
+		const read = (): OrderPaymentsState => payments;
+		const actions = new OrderActions(() => shown, read);
+		function switchOrder() {
+			shown = createOrderEditor(order(8));
+			payments.orderId = 8;
+		}
+		return { ed, actions, payments, load, switchOrder };
+	}
+
+	it('opening the issue dialog refreshes the payment total, including payments from another workplace', () => {
+		const { actions, load } = setup();
+		actions.openIssue();
+		expect(actions.issueOpen).toBe(true);
+		expect(load).toHaveBeenCalledOnce();
+	});
+
+	it('sends payment to /issue and reads payments again', async () => {
+		const { actions, load } = setup();
+		expect(actions.paid).toBe(50_000);
+		await actions.issue(values);
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
+			payment: 300_000,
+			expected_paid: 50_000
+		});
+		expect(load).toHaveBeenCalledOnce();
+	});
+
+	it('protects a manually entered payment with the same displayed paid total', async () => {
+		const { actions } = setup();
+		await actions.issue({ ...values, payment: 15_000 });
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
+			payment: 15_000,
+			expected_paid: 50_000
+		});
+	});
+
+	it('issues to the selected status without sending an unchecked payment', async () => {
+		const { actions } = setup();
+		await actions.pickStatus(4, 3);
+		await actions.issue({ ...values, payment: null });
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, { status_id: 4 });
+		expect(orders.changeStatus).not.toHaveBeenCalled();
+	});
+
+	it('the payments of a different order are not read after issue', async () => {
+		const { actions, switchOrder, load } = setup();
+		orders.issueOrder.mockImplementationOnce(async () => {
+			switchOrder();
+			return issued;
+		});
+		await actions.issue(values);
+		expect(load).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])(
+		'undo tells that the payment stayed when the order changed=%s',
+		async (changed) => {
+			const { actions, load, switchOrder } = setup();
+			await actions.issue(values);
+			load.mockClear();
+			if (changed) switchOrder();
+			await undo.run();
+			expect(orders.changeStatus).toHaveBeenCalledOnce();
+			expect(load).toHaveBeenCalledTimes(changed ? 0 : 1);
+			expect(toast.items.map((t) => t.message.replace(/\s/g, ' '))).toContain(
+				'Платёж 3 000 ₽ остался в заказе — удалите его в «Платежах», если он ошибочный'
+			);
+		}
+	);
+
+	it('undo without payment shows no extra toast', async () => {
+		const { actions } = setup();
+		await actions.issue({ ...values, payment: null });
+		await undo.run();
+		expect(toast.items).toHaveLength(0);
+	});
+
+	it('does not use a partial or unavailable total as paid', () => {
+		const { actions, payments } = setup();
+		payments.loading = true;
+		expect(actions.paid).toBeNull();
+		payments.loading = false;
+		payments.error = 'Нет связи';
+		expect(actions.paid).toBeNull();
+		payments.error = null;
+		payments.adding = true;
+		expect(actions.paid).toBeNull();
+	});
+
+	it('returning to work and undoing the return read the restaged payments', async () => {
+		const { actions, load } = setup(issued);
+		await actions.returnToWork(3);
+		expect(load).toHaveBeenCalledTimes(1);
+		await undo.run();
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it('restages in the payment panel when an open status is picked on an issued order', async () => {
+		const { actions, load } = setup(issued);
+		await actions.pickStatus(3, 4);
+		expect(load).toHaveBeenCalledOnce();
+	});
+
+	it('refreshes payments when an issued order returns under warranty', async () => {
+		const { actions, load } = setup(issued);
+		orders.acceptWarrantyCase.mockResolvedValueOnce({ ...issued, status_id: 3, version: 3 });
+		await actions.acceptWarranty({ complaint: 'Снова не включается' });
+		expect(load).toHaveBeenCalledOnce();
+	});
+
+	it('a payment changing while issue waits for autosave needs a new confirmation', async () => {
+		const { actions, payments, ed } = setup();
+		vi.spyOn(ed.autosave, 'flush').mockImplementationOnce(async () => {
+			payments.paid += 10_000;
+		});
+		await expect(actions.issue(values)).rejects.toThrow();
+		expect(orders.issueOrder).not.toHaveBeenCalled();
 	});
 });

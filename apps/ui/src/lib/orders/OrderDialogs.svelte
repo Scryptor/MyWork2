@@ -20,6 +20,9 @@
 <IssueDialog
 	bind:open={actions.issueOpen}
 	order={actions.editor?.current ?? null}
+	paid={actions.paid}
+	paymentError={actions.payments?.loading ? null : actions.payments?.error}
+	onretry={() => actions.payments?.load()}
 	{dictionaries}
 	defaultWarranty={app.settings.default_warranty}
 	onissue={(values) => actions.issue(values)}

@@ -7,6 +7,7 @@ use mw_domain::money::Money;
 use mw_domain::payment::{MAX_PAYMENT, PaymentStage};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
+use sea_orm::EntityTrait;
 
 #[tokio::test]
 async fn intake_creates_client_order_barcode_and_audit() -> Result<(), CoreError> {
@@ -24,7 +25,11 @@ async fn intake_creates_client_order_barcode_and_audit() -> Result<(), CoreError
         assert_eq!(o.barcode, order_barcode(o.id).unwrap(), "{}", t.label);
         assert_eq!(status_name(&t.core, o.status_id).await, "Диагностика");
         assert_eq!(o.received_at.to_string(), "2026-11-11 09:00:00");
-        assert_eq!(o.prepaid_at, None);
+        let stored = mw_db::entity::order::Entity::find_by_id(o.id)
+            .one(t.core.db())
+            .await?
+            .unwrap();
+        assert_eq!(stored.prepaid_at, None);
         assert_eq!(o.prepayment, Money::from_rubles(2000));
         let pays = t.core.list_order_payments(&admin(), o.id).await?;
         assert_eq!(pays.payments.len(), 1, "{}", t.label);

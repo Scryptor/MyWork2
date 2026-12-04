@@ -1,8 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { order } from '#lib/app/fixtures.test-helper.js';
-import { emitOrderChanged, onOrderChanged } from './events.js';
+import { emitOrderChanged, emitOrderPaid, onOrderChanged, onOrderPaid } from './events.js';
 
 describe('order events', () => {
+	it('onOrderPaid gets the sums and unsubscribes', () => {
+		const heard = vi.fn();
+		const off = onOrderPaid(heard);
+		const sums = { paid: 12_300, prepayment: 3_900 };
+		emitOrderPaid(7, sums);
+		off();
+		emitOrderPaid(8, sums);
+		expect(heard).toHaveBeenCalledExactlyOnceWith(7, sums);
+	});
+
 	it('every listener hears a change until it unsubscribes', () => {
 		const a = vi.fn();
 		const b = vi.fn();

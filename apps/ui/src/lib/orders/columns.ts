@@ -3,6 +3,7 @@
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderSortField } from '$api/OrderSortField';
 import type { Snippet } from 'svelte';
+import { ru } from '#lib/i18n/ru.js';
 import type { Column } from '#lib/ui/table/types.js';
 
 export const ORDER_COLUMN_IDS = [
@@ -21,6 +22,8 @@ export const ORDER_COLUMN_IDS = [
 	'point',
 	'issued',
 	'prepayment',
+	'paid',
+	'remaining',
 	'barcode'
 ] as const;
 
@@ -61,6 +64,20 @@ const SPECS: Record<OrderColumnId, Spec> = {
 	prepayment: {
 		id: 'prepayment',
 		header: 'Предоплата',
+		width: 120,
+		align: 'end',
+		hiddenByDefault: true
+	},
+	paid: {
+		id: 'paid',
+		header: ru.order.payments.paid,
+		width: 120,
+		align: 'end',
+		hiddenByDefault: true
+	},
+	remaining: {
+		id: 'remaining',
+		header: ru.order.payments.remaining,
 		width: 120,
 		align: 'end',
 		hiddenByDefault: true

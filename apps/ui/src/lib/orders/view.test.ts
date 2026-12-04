@@ -16,7 +16,7 @@ import {
 	moreFilterMenu,
 	quickFilterItems,
 	resetFilters,
-	toPay,
+	remaining,
 	viewFromSearch,
 	viewToQuery,
 	viewToSearch,
@@ -158,6 +158,15 @@ describe('viewToQuery', () => {
 });
 
 describe('the view in the address', () => {
+	it('visible payment columns round-trip without becoming a filter', () => {
+		const v = viewFromSearch(new URLSearchParams('columns=id,paid,unknown,remaining,paid'));
+		expect(v.columns).toEqual(['id', 'paid', 'remaining']);
+		expect(viewToSearch(v)).toBe('columns=id,paid,remaining');
+		expect(hasFilters(v)).toBe(false);
+		expect(resetFilters({ ...v, query: 'вода' }).columns).toEqual(v.columns);
+		expect(viewFromSearch(new URLSearchParams('columns=unknown'))).toEqual(defaultView());
+	});
+
 	it('round-trips through the address', () => {
 		const v = {
 			...defaultView(),
@@ -481,13 +490,6 @@ describe('cells', () => {
 		expect(estimateText(item(1))).toBe('');
 	});
 
-	it('to pay is the final price minus prepayment and discount', () => {
-		expect(toPay({ final_price: 650000, prepayment: 200000, discount: 0 })).toBe(450000);
-		expect(toPay({ final_price: 650000, prepayment: 200000, discount: 50000 })).toBe(400000);
-		expect(toPay({ final_price: 100000, prepayment: 200000, discount: 0 })).toBe(-100000);
-		expect(toPay({ final_price: null, prepayment: 200000, discount: 0 })).toBeNull();
-	});
-
 	it('«0 мес» and «0 дней» are both «без гарантии»: the term decides, not its unit', () => {
 		expect(isNoWarranty({ warranty_term: { unit: 'months', value: 0 } })).toBe(true);
 		expect(isNoWarranty({ warranty_term: { unit: 'days', value: 0 } })).toBe(true);
@@ -535,4 +537,10 @@ describe('saved views', () => {
 			{ name: 'Все', search: '' }
 		]);
 	});
+});
+
+it('remaining uses all payments and the discount and keeps an overpayment', () => {
+	expect(remaining({ final_price: 3500, discount: 500 }, 1000)).toBe(2000);
+	expect(remaining({ final_price: null, discount: 500 }, 1000)).toBeNull();
+	expect(remaining({ final_price: 1000, discount: 100 }, 1100)).toBe(-200);
 });

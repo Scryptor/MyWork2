@@ -274,6 +274,36 @@ async fn same_request_key_adds_once() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn retry_after_correcting_the_intake_date_keeps_the_payment() -> Result<(), CoreError> {
+    for t in cores().await {
+        let o = order(&t).await;
+        let cashier = cashier(&t).await;
+        let payment = pay(o.received_at.date(), 300, "Иванов", "retry");
+        let taken = t
+            .core
+            .add_order_payment(&cashier, o.id, payment.clone())
+            .await?;
+        t.clock.advance(Duration::days(1));
+        t.core
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                OrderPatch {
+                    received_at: Some(t.core.now()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+
+        let retried = t.core.add_order_payment(&cashier, o.id, payment).await?;
+        assert_eq!(retried, taken, "{}", t.label);
+        assert_eq!(count_audit(&t.core, "order.payment_added").await, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn removing_recounts_and_journals() -> Result<(), CoreError> {
     for t in cores().await {
         let o = order(&t).await;
@@ -547,6 +577,7 @@ async fn issue_refuses_a_wrong_payment_or_status() -> Result<(), CoreError> {
                     IssueRequest {
                         status_id: Some(in_work),
                         payment: Some(Money::from_rubles(10)),
+                        ..Default::default()
                     },
                 )
                 .await,
@@ -584,6 +615,7 @@ async fn issue_to_a_picked_issued_status() -> Result<(), CoreError> {
                 IssueRequest {
                     status_id: Some(bought),
                     payment: Some(Money::from_rubles(3000)),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -697,6 +729,69 @@ async fn warranty_case_restages_at_issue_payments() -> Result<(), CoreError> {
             t.label
         );
         assert_eq!(r.prepayment, Money::from_rubles(3500));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn changing_an_issued_status_kind_restages_its_orders_including_deleted()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        issuable(&t).await;
+        let status_id = bought(&t).await;
+        let issue = async |target| -> Result<Order, CoreError> {
+            let o = priced(&t).await;
+            t.core
+                .issue_order_with(
+                    &admin(),
+                    o.id,
+                    o.version,
+                    IssueRequest {
+                        status_id: target,
+                        payment: Some(Money::from_rubles(3000)),
+                        ..Default::default()
+                    },
+                )
+                .await
+        };
+        let live = issue(Some(status_id)).await?;
+        let deleted = issue(Some(status_id)).await?;
+        t.core
+            .delete_order(&admin(), deleted.id, deleted.version)
+            .await?;
+        let other_status = issue(None).await?;
+
+        t.core
+            .update_status(
+                &admin(),
+                status_id,
+                mw_core::StatusPatch {
+                    kind: Some(StatusKind::Ready),
+                    ..Default::default()
+                },
+            )
+            .await?;
+
+        for id in [live.id, deleted.id] {
+            let payments = t.core.list_order_payments(&admin(), id).await?;
+            assert_eq!(payments.prepayment, Money::from_rubles(3500), "{}", t.label);
+            assert!(
+                payments
+                    .payments
+                    .iter()
+                    .all(|p| p.stage == PaymentStage::BeforeIssue)
+            );
+            assert_eq!(
+                t.core.get_order(&admin(), id).await?.prepayment,
+                payments.paid
+            );
+        }
+        let other = t
+            .core
+            .list_order_payments(&admin(), other_status.id)
+            .await?;
+        assert_eq!(other.payments[1].stage, PaymentStage::AtIssue);
+        assert_eq!(other.prepayment, Money::from_rubles(500));
     }
     Ok(())
 }

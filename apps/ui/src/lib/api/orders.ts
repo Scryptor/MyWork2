@@ -1,3 +1,5 @@
+import type { OrderPayments } from '$api/OrderPayments';
+import type { NewOrderPayment } from '$api/NewOrderPayment';
 import type { AuditPage } from '$api/AuditPage';
 import type { IssueRequest } from '$api/IssueRequest';
 import type { NewOrderComment } from '$api/NewOrderComment';
@@ -67,3 +69,12 @@ export const orderComments = (id: number, limit: number, beforeId?: number, sign
 
 export const addOrderComment = (id: number, body: NewOrderComment) =>
 	request<OrderComment>('POST', `/orders/${id}/comments`, { body });
+
+export const listOrderPayments = (id: number) =>
+	request<OrderPayments>('GET', `/orders/${id}/payments`);
+
+export const addOrderPayment = (id: number, body: NewOrderPayment) =>
+	request<OrderPayments>('POST', `/orders/${id}/payments`, { body });
+
+export const removeOrderPayment = (id: number, paymentId: number) =>
+	request<OrderPayments>('DELETE', `/orders/${id}/payments/${paymentId}`);

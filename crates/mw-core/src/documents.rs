@@ -28,7 +28,7 @@ use sea_orm::EntityTrait;
 
 use crate::core::CodeRenderer;
 use crate::money_text::currency_symbol;
-use crate::orders::paid_by_order;
+use crate::orders::{PaymentSums, payment_sums_by_order};
 use crate::{Actor, AppSettings, Client, Core, CoreError, Order};
 
 /// Сколько документов строится одновременно; остальные ждут своей очереди.
@@ -820,11 +820,11 @@ impl Core {
                     let order = self.get_order(actor, id).await?;
                     let client = self.get_client(actor, order.client_id).await?;
                     let point = self.point_name(order.service_point_id).await?;
-                    let paid = paid_by_order(&self.db, &[id])
+                    let sums = payment_sums_by_order(&self.db, &[id])
                         .await?
                         .remove(&id)
-                        .unwrap_or(Money::ZERO);
-                    Ok(order_data(&order, paid, &client, &point, &settings, today))
+                        .unwrap_or_default();
+                    Ok(order_data(&order, sums, &client, &point, &settings, today))
                 }
                 // Образец — на своих реквизитах: фирма и точка из настроек, где они заданы.
                 (None, true) => self.sample_values(req.kind, &settings).await,
@@ -923,7 +923,7 @@ fn own_values(settings: &AppSettings, point: &str, today: NaiveDate) -> BTreeMap
 /// предоплаты, скидки, итога) — пустое значение: строку скрывает шаблон.
 fn order_data(
     order: &Order,
-    paid: Money,
+    sums: PaymentSums,
     client: &Client,
     point: &str,
     settings: &AppSettings,
@@ -977,7 +977,7 @@ fn order_data(
                 "order.estimate",
                 estimate_text(order.estimate_from, order.estimate_to, symbol),
             ),
-            ("order.prepayment", positive(order.prepayment)),
+            ("order.prepayment", positive(sums.prepayment)),
             ("order.discount", positive(order.discount)),
             (
                 "order.price",
@@ -985,14 +985,14 @@ fn order_data(
             ),
             (
                 "order.due",
-                amount_due(order.final_price, order.prepayment, order.discount)
+                amount_due(order.final_price, sums.prepayment, order.discount)
                     .map(money)
                     .unwrap_or_default(),
             ),
-            ("order.paid", positive(paid)),
+            ("order.paid", positive(sums.paid)),
             (
                 "order.remaining",
-                amount_remaining(order.final_price, order.discount, paid)
+                amount_remaining(order.final_price, order.discount, sums.paid)
                     .map(money)
                     .unwrap_or_default(),
             ),
@@ -1443,6 +1443,65 @@ mod tests {
             .chain(links.iter().map(|id| format!("link.{id}")))
             .chain(legacy.iter().map(|id| format!("firm.{id}")))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn list_and_act_take_both_sums_from_the_same_payment_rows() -> Result<(), CoreError> {
+        use mw_db::entity::order;
+        use sea_orm::sea_query::Expr;
+
+        for (label, db) in mw_db::testing::all_backends().await {
+            let core = core_on_22_november(db).await;
+            let order = core
+                .create_order(
+                    &admin(),
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тест".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Тест".into(),
+                        model: "Тест".into(),
+                        malfunction: "Не включается".into(),
+                        prepayment: Money::from_rubles(500),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            // Снимок заказа до приёма платежа, а строки платежей уже после его приёма.
+            let tx = core.begin_write().await?;
+            order::Entity::update_many()
+                .col_expr(order::Column::Prepayment, Expr::value(0_i64))
+                .filter(order::Column::Id.eq(order.id))
+                .exec(&tx)
+                .await?;
+            tx.commit().await?;
+
+            let items = core
+                .find_orders_by_barcode(&admin(), &order.barcode)
+                .await?;
+            let fields = core
+                .document_data(&admin(), &request(DocumentKind::IntakeAct, Some(order.id)))
+                .await?
+                .values;
+            assert_eq!(
+                (
+                    items[0].prepayment,
+                    items[0].paid,
+                    &*fields["order.prepayment"],
+                    &*fields["order.paid"]
+                ),
+                (
+                    Money::from_rubles(500),
+                    Money::from_rubles(500),
+                    "500\u{a0}руб.",
+                    "500\u{a0}руб."
+                ),
+                "{label}"
+            );
+        }
+        Ok(())
     }
 
     /// Каждое поле реестра заполняется из заказа: у полностью заполненного выданного заказа пустых нет.

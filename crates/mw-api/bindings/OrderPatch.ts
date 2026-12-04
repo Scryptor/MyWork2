@@ -87,10 +87,6 @@ estimate_to?: Money | null,
  */
 final_price?: Money | null, 
 /**
- * Предоплата, в копейках.
- */
-prepayment?: Money, 
-/**
  * Дополнительные расходы, в копейках.
  */
 extra_costs?: Money, 

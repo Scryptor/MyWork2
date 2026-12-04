@@ -1,0 +1,88 @@
+import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/client.js';
+import { serverClock } from '#lib/api/server-clock.svelte.js';
+import { order } from '#lib/app/fixtures.test-helper.js';
+import PaymentDialog from './PaymentDialog.svelte';
+
+const me = vi.hoisted(() => ({ open_mode: false, name: 'Тестовый' }));
+vi.mock('#lib/app/context.svelte.js', () => ({ app: { me } }));
+beforeEach(() => {
+	me.open_mode = false;
+	serverClock.sync('2026-11-26T23:15:00');
+});
+
+function show(onaccept = vi.fn().mockResolvedValue(undefined), balance: number | null = 150_000) {
+	render(PaymentDialog, { open: true, order: order(7), masters: [], balance, onaccept });
+	return onaccept;
+}
+
+it('starts with today, the remaining and the signed-in name', () => {
+	show();
+	expect(screen.getByRole('dialog', { name: 'Оплата по заказу № 7' })).toBeInTheDocument();
+	expect(screen.getByRole('textbox', { name: /День/ })).toHaveValue('26.11.2026');
+	expect(
+		(screen.getByRole('textbox', { name: /Сумма/ }) as HTMLInputElement).value.replace(/\s/g, '')
+	).toBe('1500');
+	expect(screen.getByRole('combobox', { name: 'Кто принял' })).toHaveValue('Тестовый');
+});
+
+it('open mode starts with an empty «Кто принял»', () => {
+	me.open_mode = true;
+	show();
+	expect(screen.getByRole('combobox', { name: 'Кто принял' })).toHaveValue('');
+});
+
+it.each([null, 0, -100])('empty initial amount with a remaining balance of %s', (balance) => {
+	show(undefined, balance);
+	expect(screen.getByRole('textbox', { name: /Сумма/ })).toHaveValue('');
+});
+
+it.each(['27.11.2026', '14.11.2026'])(
+	'a day outside the order range (%s) is not sent',
+	async (day) => {
+		const onaccept = show();
+		const field = screen.getByRole('textbox', { name: /День/ });
+		await userEvent.clear(field);
+		await userEvent.type(field, day);
+		await userEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(onaccept).not.toHaveBeenCalled();
+		expect(field).toHaveAttribute('aria-invalid', 'true');
+	}
+);
+
+it.each([
+	['day', 'payment_day', 'День'],
+	['amount', 'out_of_range', 'Сумма'],
+	['received_by', 'too_long', 'Кто принял']
+])('the server error for %s is shown under its field', async (field, code, label) => {
+	const message = 'Проверьте значение';
+	const reason = new ApiError(422, 'validation', message, {
+		code: 'validation',
+		message,
+		fields: [{ field: field!, code: code!, message: 'Ошибка поля' }],
+		current_version: null,
+		permission: null,
+		retry_after_secs: null,
+		diagnostics: []
+	});
+	show(vi.fn().mockRejectedValue(reason));
+	await userEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	expect(await screen.findByText('Ошибка поля')).toBeInTheDocument();
+	expect(
+		screen.getByRole(field === 'received_by' ? 'combobox' : 'textbox', { name: new RegExp(label!) })
+	).toHaveAccessibleDescription('Ошибка поля');
+});
+
+it('Ctrl+Enter takes the payment', async () => {
+	const onaccept = show();
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	await waitFor(() =>
+		expect(onaccept).toHaveBeenCalledWith({
+			day: '2026-11-26',
+			amount: 150_000,
+			received_by: 'Тестовый'
+		})
+	);
+});

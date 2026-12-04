@@ -31,8 +31,19 @@ describe('orderColumns', () => {
 			'point',
 			'issued',
 			'prepayment',
+			'paid',
+			'remaining',
 			'barcode'
 		]);
+	});
+
+	it.each(['paid', 'remaining'])('%s is a hidden numeric column without sorting', (id) => {
+		expect(columns.find((c) => c.id === id)).toMatchObject({
+			align: 'end',
+			width: 120,
+			hiddenByDefault: true,
+			sortable: false
+		});
 	});
 
 	it('sorts by the columns the server sorts by, and only those', () => {
@@ -67,6 +78,8 @@ describe('orderColumns', () => {
 			'Точка',
 			'Выдан',
 			'Предоплата',
+			'Оплачено',
+			'Остаток',
 			'Штрихкод'
 		]);
 		for (const c of columns) expect(c.cell).toBe(cell);

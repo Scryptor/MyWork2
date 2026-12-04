@@ -1,0 +1,134 @@
+import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/client.js';
+import { order } from '#lib/app/fixtures.test-helper.js';
+import IssueDialog from './IssueDialog.svelte';
+
+vi.mock('#lib/app/context.svelte.js', () => ({ app: { settings: { issue_required: [] } } }));
+
+function show(paid: number | null = 50_000, price: number | null = 350_000) {
+	const onissue = vi.fn(async () => {});
+	const props = {
+		open: true,
+		order: order(7, { prepayment: 10_000, final_price: price }),
+		paid,
+		dictionaries: { masters: [], warranty: [] },
+		defaultWarranty: '',
+		onretry: vi.fn(async () => {}),
+		onissue
+	};
+	return { ...render(IssueDialog, props), onissue, props, ui: userEvent.setup() };
+}
+
+const take = () => screen.queryByRole('switch', { name: 'Принять оплату' });
+const amount = () => screen.getByRole('textbox', { name: 'Сумма оплаты' });
+const submit = () => screen.getByRole('button', { name: /^Выдать/ });
+
+it('offers to take the rest, showing all payments in the calculation', () => {
+	show();
+	expect(screen.getByText('К оплате 3 000 ₽')).toBeInTheDocument();
+	expect(screen.getByText(/Итог 3 500 ₽ − оплачено 500 ₽ − скидка 0 ₽/)).toBeInTheDocument();
+	expect(take()).toBeChecked();
+	expect(amount()).toHaveDisplayValue(/3\s000/);
+});
+
+it.each([
+	[350_000, 350_000],
+	[400_000, 350_000],
+	[0, null]
+])('skips the payment when paid=%s and final price=%s', async (paid, price) => {
+	const { ui, onissue } = show(paid, price);
+	expect(take()).toBeNull();
+	expect(screen.queryByRole('textbox', { name: 'Сумма оплаты' })).toBeNull();
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
+});
+
+it('takes the amount entered by the operator', async () => {
+	const { ui, onissue } = show();
+	await ui.clear(amount());
+	await ui.type(amount(), '1000');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: 100_000 }));
+});
+
+it('updates the suggested amount after entering the price and discount', async () => {
+	const { ui } = show(50_000, null);
+	await ui.type(screen.getByRole('textbox', { name: 'Итоговая цена' }), '3500');
+	await ui.type(screen.getByRole('textbox', { name: 'Скидка' }), '200');
+	expect(amount()).toHaveDisplayValue(/2\s800/);
+});
+
+it('switching off disables the amount and sends no payment', async () => {
+	const { ui, onissue } = show();
+	await ui.click(take()!);
+	expect(amount()).toBeDisabled();
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
+});
+
+it('refuses a zero payment', async () => {
+	const { ui, onissue } = show();
+	await ui.clear(amount());
+	await ui.type(amount(), '0');
+	await ui.click(submit());
+	expect(onissue).not.toHaveBeenCalled();
+	expect(screen.getByText('Сумма оплаты — больше нуля')).toBeInTheDocument();
+});
+
+it('waits for the payment total and lets the operator retry a failed read', async () => {
+	const { ui, props, rerender, onissue } = show(null);
+	expect(take()).toBeNull();
+	expect(submit()).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onissue).not.toHaveBeenCalled();
+	const onretry = vi.fn();
+	await rerender({ ...props, paymentError: 'Нет связи', onretry });
+	await ui.click(screen.getByRole('button', { name: 'Повторить' }));
+	expect(onretry).toHaveBeenCalledOnce();
+	await rerender({ ...props, paid: 100_000, paymentError: null });
+	expect(amount()).toHaveDisplayValue(/2\s500/);
+	expect(submit()).toBeEnabled();
+});
+
+it.each([200_000, 350_000])(
+	'requires confirmation of a new balance after another workplace pays (paid=%i)',
+	async (paid) => {
+		const { ui, props, rerender, onissue } = show();
+		const read = Promise.withResolvers<void>();
+		const onretry = vi.fn(() => read.promise);
+		const message = 'Сумма уже внесённых платежей изменилась. Проверьте остаток перед выдачей';
+		const error = new ApiError(422, 'validation', 'Проверьте введённые данные', {
+			code: 'validation',
+			message: '',
+			fields: [{ field: 'payment', code: 'paid_changed', message }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		});
+		onissue.mockRejectedValueOnce(error);
+		await rerender({ ...props, onretry });
+		await ui.clear(amount());
+		await ui.type(amount(), '700');
+		await ui.click(submit());
+		expect(onretry).toHaveBeenCalledOnce();
+		expect(await screen.findByText(message)).toBeInTheDocument();
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(onissue).toHaveBeenCalledTimes(1);
+		await rerender({ ...props, paid, onretry });
+		read.resolve();
+		await waitFor(() => expect(submit()).toBeEnabled());
+		if (paid === 350_000) {
+			expect(take()).toBeNull();
+		} else {
+			expect(amount()).toHaveDisplayValue(/1\s500/);
+		}
+		expect(screen.getByText(message)).toBeInTheDocument();
+		await ui.click(submit());
+		expect(onissue).toHaveBeenLastCalledWith(
+			expect.objectContaining({ payment: paid === 350_000 ? null : 150_000 })
+		);
+	}
+);

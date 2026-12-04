@@ -8,7 +8,6 @@
 	import { resolve } from '$app/paths';
 	import type { Client } from '$api/Client';
 	import type { Order } from '$api/Order';
-	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
 	import {
@@ -16,7 +15,6 @@
 		displayName,
 		formatMoney,
 		formatPhone,
-		formatRelative,
 		dialNumber
 	} from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -36,7 +34,7 @@
 	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
 	import { orderCost } from './parts.svelte.js';
 	import { patternText } from './pattern.js';
-	import { estimateText, isNoWarranty, toPay } from './view.js';
+	import { estimateText, isNoWarranty } from './view.js';
 
 	let {
 		order,
@@ -101,7 +99,6 @@
 		master_user_id: t.master,
 		service_point_id: t.point,
 		final_price: t.finalPrice,
-		prepayment: t.prepayment,
 		discount: t.discount,
 		extra_costs: t.extraCosts,
 		warranty: t.warrantyTerm,
@@ -129,7 +126,6 @@
 	/** «Что это?» of the fields whose meaning the label does not tell. */
 	const HELP: Partial<Record<OrderField, readonly string[]>> = {
 		final_price: ru.help.order.finalPrice,
-		prepayment: ru.help.order.prepayment,
 		extra_costs: ru.help.order.extraCosts,
 		warranty: ru.help.order.warranty,
 		need_call: ru.help.order.needCall,
@@ -173,11 +169,10 @@
 
 	// Money: an amount goes as it is typed; while the text is not an amount nothing is sent and the field
 	// keeps the last amount it wrote, so leaving it shows the error instead of the old sum.
-	type MoneyField = 'final_price' | 'prepayment' | 'discount' | 'extra_costs';
-	const MONEY: MoneyField[] = ['final_price', 'prepayment', 'discount', 'extra_costs'];
+	type MoneyField = 'final_price' | 'discount' | 'extra_costs';
+	const MONEY: MoneyField[] = ['final_price', 'discount', 'extra_costs'];
 	let invalid = $state<Record<MoneyField, boolean>>({
 		final_price: false,
-		prepayment: false,
 		discount: false,
 		extra_costs: false
 	});
@@ -194,15 +189,6 @@
 		for (const f of MONEY) if (invalid[f]) untrack(() => autosave.discard(f));
 	});
 
-	const pay = $derived(
-		MONEY.some((f) => invalid[f])
-			? null
-			: toPay({
-					final_price: money('final_price'),
-					prepayment: money('prepayment') ?? 0,
-					discount: money('discount') ?? 0
-				})
-	);
 	const estimate = $derived(estimateText(order));
 
 	/** The password and the pattern key are shown (one button for both). */
@@ -390,11 +376,6 @@
 						bind:value={() => money(f), (v) => setMoney(f, v)}
 					/>
 					{@render dispute(f)}
-					{#if f === 'prepayment' && (money(f) ?? 0) > 0 && order.prepaid_at && !invalid[f]}
-						<p class="cost num">
-							{t.prepaidAt(formatRelative(order.prepaid_at, serverClock.now()))}
-						</p>
-					{/if}
 					{#if f === 'extra_costs' && partsTotal > 0 && !invalid[f]}
 						{@const extra = money(f) ?? 0}
 						<p class="cost num">
@@ -408,10 +389,6 @@
 				</div>
 			{/each}
 		</div>
-		<p class="to-pay num" class:negative={pay !== null && pay < 0}>
-			{t.toPay} <strong>{pay === null ? '—' : formatMoney(pay)}</strong>
-		</p>
-		{#if pay !== null && pay < 0}<p class="error">{t.toPayNegative}</p>{/if}
 	</Section>
 
 	{#if editDevice}
@@ -647,7 +624,6 @@
 		align-items: start;
 		gap: var(--space-3);
 	}
-	/* Four fields two by two: none alone on a row («Расходы» and its cost line too). */
 	.money {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -662,21 +638,6 @@
 	.cost {
 		margin: var(--space-1) 0 0;
 		color: var(--text-3);
-		font-size: var(--text-sm);
-	}
-	.to-pay {
-		margin: 0;
-		font-size: var(--text-lg);
-	}
-	.to-pay strong {
-		font-weight: 600;
-	}
-	.to-pay.negative {
-		color: var(--danger-text);
-	}
-	.error {
-		margin: 0;
-		color: var(--danger-text);
 		font-size: var(--text-sm);
 	}
 	.flashable {

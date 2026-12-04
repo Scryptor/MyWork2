@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 
 use super::master::{available_master, master_unavailable};
 use super::payments::{
-    PaymentRow, insert_payment, payment_details, received_by_of, restage_payments,
+    PaymentRow, insert_payment, payment_details, payment_sums_by_order, received_by_of,
+    restage_payments,
 };
 use super::types::{IssueRequest, NewWarrantyCase, OrderPatch, warranty_columns};
 use crate::clients::find_live;
@@ -269,13 +270,6 @@ impl Core {
         apply!(
             d,
             m,
-            prepayment,
-            "предоплата",
-            patch.prepayment.map(|v| v.kopecks())
-        );
-        apply!(
-            d,
-            m,
             extra_costs,
             "затраты",
             patch.extra_costs.map(|v| v.kopecks())
@@ -329,7 +323,6 @@ impl Core {
         for (field, value) in [
             ("estimate_from", m.estimate_from),
             ("estimate_to", m.estimate_to),
-            ("prepayment", Some(m.prepayment)),
             ("extra_costs", Some(m.extra_costs)),
             ("discount", Some(m.discount)),
             ("final_price", m.final_price),
@@ -357,13 +350,6 @@ impl Core {
         }
 
         let now = self.now();
-        if m.prepayment != current.prepayment {
-            if m.prepayment > 0 && m.prepaid_at.is_none() {
-                m.prepaid_at = Some(now);
-            } else if m.prepayment == 0 {
-                m.prepaid_at = None;
-            }
-        }
         m.search_text = order_search_text(&m);
         set_order_keys(&mut m);
 
@@ -375,7 +361,6 @@ impl Core {
             )
             .col_expr(order::Column::ReceivedAt, Expr::value(m.received_at))
             .col_expr(order::Column::IssuedAt, Expr::value(m.issued_at))
-            .col_expr(order::Column::PrepaidAt, Expr::value(m.prepaid_at))
             .col_expr(
                 order::Column::DeviceType,
                 Expr::value(m.device_type.clone()),
@@ -414,7 +399,6 @@ impl Core {
             .col_expr(order::Column::EstimateFrom, Expr::value(m.estimate_from))
             .col_expr(order::Column::EstimateTo, Expr::value(m.estimate_to))
             .col_expr(order::Column::FinalPrice, Expr::value(m.final_price))
-            .col_expr(order::Column::Prepayment, Expr::value(m.prepayment))
             .col_expr(order::Column::ExtraCosts, Expr::value(m.extra_costs))
             .col_expr(order::Column::Discount, Expr::value(m.discount))
             .col_expr(
@@ -530,6 +514,7 @@ impl Core {
                 Some(status_id),
                 stamp_issued_at,
                 None,
+                None,
             )
             .await?;
         tx.commit().await?;
@@ -612,6 +597,7 @@ impl Core {
                 Some(warranty.id),
                 true,
                 None,
+                None,
             )
             .await?;
         write_audit(
@@ -681,6 +667,7 @@ impl Core {
                 req.status_id,
                 true,
                 req.payment,
+                req.expected_paid,
             )
             .await?;
         tx.commit().await?;
@@ -752,6 +739,7 @@ impl Core {
         target: Option<i64>,
         stamp_issued_at: bool,
         payment: Option<Money>,
+        expected_paid: Option<Money>,
     ) -> Result<Order, CoreError> {
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
@@ -780,6 +768,19 @@ impl Core {
                 id,
                 current_version: current.version,
             });
+        }
+        if let (Some(_), Some(expected)) = (payment, expected_paid) {
+            let paid = payment_sums_by_order(tx, &[id])
+                .await?
+                .remove(&id)
+                .unwrap_or_default()
+                .paid;
+            if paid != expected {
+                return Err(CoreError::Validation(vec![FieldError::new(
+                    "payment",
+                    "paid_changed",
+                )]));
+            }
         }
         let to_issued = new_status.kind == StatusKind::Issued.as_str();
         let old_status = status::Entity::find_by_id(current.status_id)

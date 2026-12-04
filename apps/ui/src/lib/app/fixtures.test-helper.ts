@@ -48,7 +48,6 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		status_id: 1,
 		received_at: '2026-11-15T10:24:00',
 		issued_at: null,
-		prepaid_at: null,
 		device_type: 'Смартфон',
 		brand: 'Тест',
 		model: 'Модель',

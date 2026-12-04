@@ -3,7 +3,7 @@ import type { OrderPage } from '$api/OrderPage';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { item, order } from '#lib/app/fixtures.test-helper.js';
-import { PAGE_SIZE, createOrderList, withOrder } from './list.svelte.js';
+import { PAGE_SIZE, createOrderList, withOrder, withPaid } from './list.svelte.js';
 
 interface Call {
 	q: OrderListQuery;
@@ -186,6 +186,22 @@ describe('createOrderList', () => {
 });
 
 describe('withOrder', () => {
+	it('a delayed autosave keeps the latest payment snapshot', () => {
+		const row = withPaid(item(7), { prepayment: 50_000, paid: 50_000 });
+		const saved = order(7, { prepayment: 10_000, model: 'Исправлено', version: 2 });
+		expect(withOrder(row, saved)).toMatchObject({
+			prepayment: 50_000,
+			paid: 50_000,
+			model: 'Исправлено'
+		});
+	});
+
+	it('all known payments become prepayment on return to work', () => {
+		const row = item(7, { status_id: 4, prepayment: 10_000, paid: 50_000 });
+		const returned = order(7, { status_id: 3, prepayment: 35_000, version: 2 });
+		expect(withOrder(row, returned, 'open')).toMatchObject({ prepayment: 50_000, paid: 50_000 });
+	});
+
 	// The client's card takes a changed order into its row the same way.
 	it('takes the order fields a row shows, the day it was received too; the client fields stay', () => {
 		const row = item(7, { client_name: 'ТЕСТОВ ИВАН', received_at: '2026-11-15T10:24:00' });
@@ -204,4 +220,11 @@ describe('withOrder', () => {
 			version: 4
 		});
 	});
+});
+
+it('withPaid changes prepayment and paid only', () => {
+	const row = item(8, { version: 3, prepayment: 2000, paid: 3000 });
+	const sums = { prepayment: 4000, paid: 5000 };
+	expect(withPaid(row, sums)).toEqual({ ...row, ...sums });
+	expect(row.prepayment).toBe(2000);
 });

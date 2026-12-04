@@ -46,6 +46,11 @@ pub struct IssueRequest {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub payment: Option<Money>,
+    /// Сколько уже внесено на момент выбора оплаты, в копейках. При выдаче с оплатой
+    /// сервер сверяет эту сумму с платежами заказа.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub expected_paid: Option<Money>,
 }
 
 /// Данные приёма устройства.
@@ -196,10 +201,6 @@ pub struct OrderPatch {
     /// Итоговая цена, в копейках.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub final_price: Option<Option<Money>>,
-    /// Предоплата, в копейках.
-    #[serde(default, deserialize_with = "crate::patch::present")]
-    #[schema(nullable = false)]
-    pub prepayment: Option<Money>,
     /// Дополнительные расходы, в копейках.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -239,9 +240,6 @@ pub struct Order {
     /// Когда выдан (местное время предприятия); пусто, если не выдан.
     #[schema(required = true)]
     pub issued_at: Option<NaiveDateTime>,
-    /// Когда внесена предоплата (местное время предприятия).
-    #[schema(required = true)]
-    pub prepaid_at: Option<NaiveDateTime>,
     /// Тип устройства.
     pub device_type: String,
     /// Бренд.
@@ -321,7 +319,6 @@ impl From<order::Model> for Order {
             status_id: m.status_id,
             received_at: m.received_at,
             issued_at: m.issued_at,
-            prepaid_at: m.prepaid_at,
             device_type: m.device_type,
             brand: m.brand,
             model: m.model,
@@ -414,7 +411,6 @@ impl std::fmt::Debug for OrderPatch {
             .field("estimate_from", &self.estimate_from)
             .field("estimate_to", &self.estimate_to)
             .field("final_price", &self.final_price)
-            .field("prepayment", &self.prepayment)
             .field("extra_costs", &self.extra_costs)
             .field("discount", &self.discount)
             .field("warranty", &self.warranty)
@@ -434,7 +430,6 @@ impl std::fmt::Debug for Order {
             .field("status_id", &self.status_id)
             .field("received_at", &self.received_at)
             .field("issued_at", &self.issued_at)
-            .field("prepaid_at", &self.prepaid_at)
             .field("device_type", &self.device_type)
             .field("brand", &self.brand)
             .field("model", &self.model)

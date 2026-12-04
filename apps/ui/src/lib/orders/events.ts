@@ -1,3 +1,4 @@
+import type { OrderPayments } from '$api/OrderPayments';
 import type { Order } from '$api/Order';
 
 /** `created` — accepted just now (intake): a list may need it as a new row. */
@@ -18,5 +19,22 @@ export function onOrderChanged(fn: Listener): () => void {
 	listeners = [...listeners, own];
 	return () => {
 		listeners = listeners.filter((l) => l !== own);
+	};
+}
+
+export type PaymentSums = Pick<OrderPayments, 'prepayment' | 'paid'>;
+type PaidListener = (orderId: number, sums: PaymentSums) => void;
+
+let paidListeners: PaidListener[] = [];
+
+export function emitOrderPaid(orderId: number, sums: PaymentSums): void {
+	for (const fn of paidListeners) fn(orderId, sums);
+}
+
+export function onOrderPaid(fn: PaidListener): () => void {
+	const own: PaidListener = (id, sums) => fn(id, sums);
+	paidListeners = [...paidListeners, own];
+	return () => {
+		paidListeners = paidListeners.filter((listener) => listener !== own);
 	};
 }

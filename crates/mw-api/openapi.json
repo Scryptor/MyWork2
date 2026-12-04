@@ -4456,7 +4456,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Выдача заказа клиенту по версии записи. Тело обязательно: `{}` — выдача без оплаты; `payment`\n— принятая при выдаче сумма, `status_id` — выдающий статус.",
+        "summary": "Выдача заказа клиенту по версии записи. Тело обязательно: `{}` — выдача без оплаты; `payment`\n— принятая при выдаче сумма, `status_id` — выдающий статус. Если передан `expected_paid`\nи общая сумма платежей изменилась, выдача с оплатой вернёт 422 (`payment` / `paid_changed`).",
         "operationId": "issue_order",
         "parameters": [
           {
@@ -9993,6 +9993,10 @@
         "type": "object",
         "description": "Выдача заказа: необязательный выдающий статус и оплата в той же транзакции.",
         "properties": {
+          "expected_paid": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Сколько уже внесено на момент выбора оплаты, в копейках. При выдаче с оплатой\nсервер сверяет эту сумму с платежами заказа."
+          },
           "payment": {
             "$ref": "#/components/schemas/Money",
             "description": "Принятая при выдаче сумма, в копейках: 1…99 999 999 999."
@@ -10997,7 +11001,6 @@
           "status_id",
           "received_at",
           "issued_at",
-          "prepaid_at",
           "device_type",
           "brand",
           "model",
@@ -11164,14 +11167,6 @@
           "need_parts": {
             "type": "boolean",
             "description": "Нужны запчасти."
-          },
-          "prepaid_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "Когда внесена предоплата (местное время предприятия)."
           },
           "prepayment": {
             "$ref": "#/components/schemas/Money",
@@ -11692,10 +11687,6 @@
           "need_parts": {
             "type": "boolean",
             "description": "Нужны запчасти."
-          },
-          "prepayment": {
-            "$ref": "#/components/schemas/Money",
-            "description": "Предоплата, в копейках."
           },
           "received_at": {
             "type": "string",

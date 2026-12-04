@@ -48,6 +48,33 @@ async function bodyRows(): Promise<HTMLElement[]> {
 	return rows.slice(1); // the first one is the header row
 }
 
+it('a view can set visible columns over device preferences and hear a visibility change', async () => {
+	const ui = userEvent.setup();
+	const oncolumnschange = vi.fn();
+	const columns = [
+		...COLUMNS,
+		{ ...COLUMNS[0]!, id: 'paid', header: 'Оплачено', hiddenByDefault: true }
+	];
+	const props = {
+		rows: ROWS,
+		columns,
+		rowId: (r: unknown) => (r as Item).id,
+		storageKey: 'test',
+		ariaLabel: 'Тест',
+		visibleColumns: ['paid'],
+		oncolumnschange
+	};
+	const table = render(DataTable, { props });
+	expect(screen.getByRole('columnheader', { name: 'Оплачено' })).toBeInTheDocument();
+	expect(screen.queryByRole('columnheader', { name: 'Имя' })).toBeNull();
+	await ui.click(screen.getByRole('button', { name: 'Колонки' }));
+	// В jsdom всплывающее меню не получает координат, подпись флажка уже доступна.
+	await ui.click(await screen.findByLabelText('Имя'));
+	expect(oncolumnschange).toHaveBeenCalledExactlyOnceWith(['name', 'paid']);
+	await table.rerender({ ...props, visibleColumns: ['name'] });
+	expect(screen.queryByRole('columnheader', { name: 'Оплачено' })).toBeNull();
+});
+
 describe('DataTable rows for assistive technology', () => {
 	it('not selectable: the current row is aria-current, no row carries aria-selected', async () => {
 		const grid = setup(false);

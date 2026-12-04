@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { display } from '#lib/design/prefs.svelte.js';
+	import { ru } from '#lib/i18n/ru.js';
 	import Printer from '@lucide/svelte/icons/printer';
 	import { onMount } from 'svelte';
 	import type { OrderListItem } from '$api/OrderListItem';
 	import { DEMO_NOW, DEMO_POINTS, DEMO_STATUSES, makeOrders, sortOrders } from '#lib/demo/fake.js';
-	import { deviceOf, estimateText } from '#lib/orders/view.js';
+	import { deviceOf, estimateText, remaining } from '#lib/orders/view.js';
 	import {
 		countLabel,
 		displayName,
@@ -166,6 +167,22 @@
 			hiddenByDefault: true,
 			cell: prepaymentCell
 		},
+		{
+			id: 'paid',
+			header: ru.order.payments.paid,
+			width: 120,
+			align: 'end',
+			hiddenByDefault: true,
+			cell: paidCell
+		},
+		{
+			id: 'remaining',
+			header: ru.order.payments.remaining,
+			width: 120,
+			align: 'end',
+			hiddenByDefault: true,
+			cell: remainingCell
+		},
 		{ id: 'barcode', header: 'Штрихкод', width: 140, hiddenByDefault: true, cell: barcodeCell }
 	];
 </script>
@@ -212,6 +229,11 @@
 {/snippet}
 {#snippet prepaymentCell(o: OrderListItem)}
 	{o.prepayment > 0 ? formatMoney(o.prepayment) : '—'}
+{/snippet}
+{#snippet paidCell(o: OrderListItem)}{formatMoney(o.paid)}{/snippet}
+{#snippet remainingCell(o: OrderListItem)}
+	{@const due = remaining(o, o.paid)}
+	{#if due !== null}{formatMoney(due)}{/if}
 {/snippet}
 {#snippet barcodeCell(o: OrderListItem)}{o.barcode}{/snippet}
 

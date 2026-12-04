@@ -31,10 +31,6 @@ received_at: string,
  */
 issued_at: string | null, 
 /**
- * Когда внесена предоплата (местное время предприятия).
- */
-prepaid_at: string | null, 
-/**
  * Тип устройства.
  */
 device_type: string, 

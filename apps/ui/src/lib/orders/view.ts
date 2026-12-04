@@ -11,7 +11,7 @@ import { formatDate, parseLocalDateTime, type LocalDateTime } from '#lib/format/
 import { formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
 import type { SortState } from '#lib/ui/table/types.js';
-import { SORT_FIELD } from './columns.js';
+import { ORDER_COLUMN_IDS, SORT_FIELD } from './columns.js';
 
 export type AttentionKey = 'call' | 'parts' | 'longDiagnostics' | 'longReady';
 export const ATTENTION_KEYS: readonly AttentionKey[] = [
@@ -45,6 +45,7 @@ export interface OrdersView {
 	query: string;
 	filters: OrderFilters;
 	sort: SortState;
+	columns?: string[];
 	clientId: number | null;
 }
 
@@ -174,6 +175,9 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
 	v.attention = ATTENTION_KEYS.find((k) => k === p.get('attention')) ?? null;
 	v.query = p.get('q') ?? '';
 	v.clientId = positive(p.get('client')) ?? null;
+	const columns = new Set((p.get('columns') ?? '').split(','));
+	const visible = ORDER_COLUMN_IDS.filter((id) => columns.has(id));
+	if (visible.length) v.columns = visible;
 	const sort = p.get('sort');
 	if (sort !== null && sortable(sort)) v.sort.columnId = sort;
 	v.sort.descending = flag(p.get('desc')) ?? DEFAULT_SORT.descending;
@@ -205,6 +209,7 @@ export function viewToSearch(v: OrdersView): string {
 	put('attention', v.attention);
 	if (v.query !== '') put('q', v.query);
 	put('client', v.clientId);
+	if (v.columns?.length) put('columns', v.columns.join(','));
 	if (v.sort.columnId !== DEFAULT_SORT.columnId || v.sort.descending !== DEFAULT_SORT.descending) {
 		put('sort', v.sort.columnId);
 		put('desc', v.sort.descending ? 1 : 0);
@@ -243,12 +248,12 @@ export function displayedChips(v: OrdersView): string[] {
 
 /** Anything narrower than the default view (the sort is not a filter). */
 export function hasFilters(v: OrdersView): boolean {
-	return viewToSearch({ ...v, sort: DEFAULT_SORT }) !== '';
+	return viewToSearch({ ...v, sort: DEFAULT_SORT, columns: undefined }) !== '';
 }
 
 /** «Сбросить фильтры»: the default view, in the same sort. */
 export function resetFilters(v: OrdersView): OrdersView {
-	return { ...defaultView(), sort: { ...v.sort } };
+	return { ...defaultView(), sort: { ...v.sort }, ...(v.columns ? { columns: v.columns } : {}) };
 }
 
 export interface AppliedFilter {
@@ -401,11 +406,6 @@ export function estimateText(o: Pick<OrderListItem, 'estimate_from' | 'estimate_
 	return to === undefined || to === from ? money(from) : `${money(from)}–${money(to)}`;
 }
 
-/** «К оплате» (spec 6.2): final price minus prepayment and discount; null without a final price. */
-export function toPay(o: { final_price: number | null; prepayment: number; discount: number }) {
-	return o.final_price === null ? null : o.final_price - o.prepayment - o.discount;
-}
-
 /** «Без гарантии» by the term the server derived from the text: «0 мес» and «0 дней» alike. */
 export function isNoWarranty(o: { warranty_term: WarrantyTerm | null }): boolean {
 	return o.warranty_term?.value === 0;
@@ -459,4 +459,12 @@ export function parseSavedViews(raw: string | null): SavedView[] {
 			? [{ name, search }]
 			: [];
 	});
+}
+
+/** Остаток по заказу в копейках. Отрицательная сумма означает переплату. */
+export function remaining(
+	o: { final_price: number | null; discount: number },
+	paid: number
+): number | null {
+	return o.final_price === null ? null : o.final_price - o.discount - paid;
 }

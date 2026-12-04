@@ -2,7 +2,7 @@
 //!
 //! Платёж и пересчёт `orders.prepayment` идут одной транзакцией `begin_write()`. Версия заказа и
 //! `updated_at` не меняются (как у запчастей). `orders.prepayment` — сумма платежей этапа
-//! «до выдачи»; `paid` — сумма всех платежей. Складывает копейки одна функция, `sum_kopecks`.
+//! «до выдачи»; `paid` — сумма всех платежей.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ use mw_domain::validation::FieldError;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, NotSet,
-    QueryFilter, QueryOrder, Set,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -92,39 +92,51 @@ fn validation(field: &str, code: &str) -> CoreError {
     CoreError::Validation(vec![FieldError::new(field, code)])
 }
 
-/// Сумма копеек; переполнение при пределах платежа недостижимо.
-pub(crate) fn sum_kopecks(amounts: impl IntoIterator<Item = i64>) -> Result<Money, CoreError> {
-    let mut total: i64 = 0;
-    for a in amounts {
-        total = total.checked_add(a).ok_or_else(|| {
-            CoreError::Internal("сумма платежей заказа не помещается в число".into())
-        })?;
-    }
-    Ok(Money::from_kopecks(total))
+fn add_kopecks(total: Money, amount: i64) -> Result<Money, CoreError> {
+    total
+        .kopecks()
+        .checked_add(amount)
+        .map(Money::from_kopecks)
+        .ok_or_else(|| CoreError::Internal("сумма платежей заказа не помещается в число".into()))
 }
 
-/// Сколько уплачено по каждому заказу из списка; заказа без платежей в карте нет.
-pub(crate) async fn paid_by_order(
+pub(crate) fn sum_kopecks(amounts: impl IntoIterator<Item = i64>) -> Result<Money, CoreError> {
+    amounts.into_iter().try_fold(Money::ZERO, add_kopecks)
+}
+
+#[derive(Default)]
+pub(crate) struct PaymentSums {
+    pub(crate) paid: Money,
+    pub(crate) prepayment: Money,
+}
+
+/// Предоплата и оплаченная сумма из одной выборки платежей каждого заказа.
+pub(crate) async fn payment_sums_by_order(
     conn: &impl ConnectionTrait,
     ids: &[i64],
-) -> Result<HashMap<i64, Money>, CoreError> {
-    let mut by_order: HashMap<i64, Vec<i64>> = HashMap::new();
+) -> Result<HashMap<i64, PaymentSums>, CoreError> {
+    let mut by_order: HashMap<i64, PaymentSums> = HashMap::new();
     for chunk in ids.chunks(ID_CHUNK) {
-        let rows: Vec<(i64, i64)> = order_payment::Entity::find()
+        let rows: Vec<(i64, i64, String)> = order_payment::Entity::find()
+            .select_only()
+            .columns([
+                order_payment::Column::OrderId,
+                order_payment::Column::Amount,
+                order_payment::Column::Stage,
+            ])
             .filter(order_payment::Column::OrderId.is_in(chunk.iter().copied()))
+            .into_tuple()
             .all(conn)
-            .await?
-            .into_iter()
-            .map(|p| (p.order_id, p.amount))
-            .collect();
-        for (order_id, amount) in rows {
-            by_order.entry(order_id).or_default().push(amount);
+            .await?;
+        for (order_id, amount, stage) in rows {
+            let sums = by_order.entry(order_id).or_default();
+            sums.paid = add_kopecks(sums.paid, amount)?;
+            if stage == PaymentStage::BeforeIssue.as_str() {
+                sums.prepayment = add_kopecks(sums.prepayment, amount)?;
+            }
         }
     }
-    by_order
-        .into_iter()
-        .map(|(id, amounts)| Ok((id, sum_kopecks(amounts)?)))
-        .collect()
+    Ok(by_order)
 }
 
 /// Кто принял по умолчанию: имя пользователя; без входа (открытый режим) — пусто.
@@ -197,6 +209,30 @@ pub(crate) async fn restage_payments(
         .exec(tx)
         .await?;
     recount_prepayment(tx, order_id).await?;
+    Ok(())
+}
+
+/// При смене вида статуса переводит платежи всех его заказов, в том числе удалённых.
+pub(crate) async fn restage_payments_for_status(
+    tx: &DatabaseTransaction,
+    status_id: i64,
+) -> Result<(), CoreError> {
+    let payments_to_restage = order_payment::Entity::find()
+        .select_only()
+        .column(order_payment::Column::OrderId)
+        .filter(order_payment::Column::Stage.ne(PaymentStage::BeforeIssue.as_str()))
+        .into_query();
+    let ids = order::Entity::find()
+        .select_only()
+        .column(order::Column::Id)
+        .filter(order::Column::StatusId.eq(status_id))
+        .filter(order::Column::Id.in_subquery(payments_to_restage))
+        .into_tuple::<i64>()
+        .all(tx)
+        .await?;
+    for id in ids {
+        restage_payments(tx, id).await?;
+    }
     Ok(())
 }
 
@@ -299,10 +335,6 @@ impl Core {
 
         let tx = self.begin_write().await?;
         let order = live_order(&tx, order_id).await?;
-        let now = self.now();
-        if new.day < order.received_at.date() || new.day > now.date() {
-            return Err(validation("day", "payment_day"));
-        }
         if let Some(row) = order_payment::Entity::find()
             .filter(order_payment::Column::OrderId.eq(order_id))
             .filter(order_payment::Column::RequestKey.eq(&new.request_key))
@@ -321,6 +353,10 @@ impl Core {
             return Ok(payments);
         }
 
+        let now = self.now();
+        if new.day < order.received_at.date() || new.day > now.date() {
+            return Err(validation("day", "payment_day"));
+        }
         let issued = status::Entity::find_by_id(order.status_id)
             .one(&tx)
             .await?

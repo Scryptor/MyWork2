@@ -1,9 +1,12 @@
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
+import type { StatusKind } from '$api/StatusKind';
 import type { OrderPage } from '$api/OrderPage';
 import { listOrders } from '#lib/api/orders.js';
 import { createPagedList } from '#lib/app/paged-list.svelte.js';
+
+import type { PaymentSums } from './events.js';
 
 export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
 
@@ -11,7 +14,7 @@ export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
  * The fields of a row that come from the order itself; the client's stay as the list has them. The list
  * of orders and the client's card take a changed order into its row with it.
  */
-export function withOrder(row: OrderListItem, o: Order): OrderListItem {
+export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): OrderListItem {
 	return {
 		...row,
 		received_at: o.received_at,
@@ -26,7 +29,9 @@ export function withOrder(row: OrderListItem, o: Order): OrderListItem {
 		master: o.master,
 		estimate_from: o.estimate_from,
 		estimate_to: o.estimate_to,
-		prepayment: o.prepayment,
+		// Платежи не меняют версию заказа. После возврата в работу все они снова до выдачи.
+		prepayment:
+			row.status_id !== o.status_id && kind && kind !== 'issued' ? row.paid : row.prepayment,
 		final_price: o.final_price,
 		discount: o.discount,
 		need_call: o.need_call,
@@ -35,6 +40,10 @@ export function withOrder(row: OrderListItem, o: Order): OrderListItem {
 		deleted_at: o.deleted_at,
 		version: o.version
 	};
+}
+
+export function withPaid(row: OrderListItem, sums: PaymentSums): OrderListItem {
+	return { ...row, prepayment: sums.prepayment, paid: sums.paid };
 }
 
 /**
@@ -46,8 +55,8 @@ export function createOrderList(
 ) {
 	const list = createPagedList<OrderListItem, OrderListQuery>(fetchPage);
 	return Object.assign(list, {
-		replace(o: Order): void {
-			list.update(o.id, (row) => (o.version < row.version ? undefined : withOrder(row, o)));
+		replace(o: Order, kind?: StatusKind): void {
+			list.update(o.id, (row) => (o.version < row.version ? undefined : withOrder(row, o, kind)));
 		}
 	});
 }
