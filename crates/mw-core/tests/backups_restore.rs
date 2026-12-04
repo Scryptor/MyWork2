@@ -503,6 +503,62 @@ async fn unreadable_marker_files_are_treated_as_absent() {
 }
 
 #[tokio::test]
+async fn a_lost_marker_after_moving_the_database_keeps_both_copies_for_recovery() {
+    for env in envs().await {
+        if !env.sqlite() {
+            continue;
+        }
+        let p = prepare(&env).await;
+        p.core.request_restore(&admin(), &p.name).await.unwrap();
+        close(p.core, p.db).await;
+        let data = &env.data;
+        assert!(
+            apply_pending_restore_until(data, RestoreStop::AfterMovedAside)
+                .await
+                .is_err()
+        );
+        let marker = data.join(RESTORE_MARKER);
+        let original = std::fs::read(&marker).unwrap();
+        let safety = safety_of_phase(data);
+        let previous = env.backups().join(&safety).join("mywork.db");
+        let staged = data.join(RESTORE_STAGING).join("mywork.db");
+        let phase_path = data.join(RESTORE_STAGING).join("phase.json");
+        let original_phase = std::fs::read(&phase_path).unwrap();
+        let mut other_request: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        other_request["copy_path"] = serde_json::json!(data.join("missing-copy"));
+        let other_request = serde_json::to_vec(&other_request).unwrap();
+        let mut unknown_phase: serde_json::Value = serde_json::from_slice(&original_phase).unwrap();
+        unknown_phase["phase"] = serde_json::json!("unknown");
+        let unknown_phase = serde_json::to_vec(&unknown_phase).unwrap();
+        let valid_marker = Some(original.as_slice());
+        let valid_phase = Some(original_phase.as_slice());
+        for (marker_bytes, phase_bytes) in [
+            (None, valid_phase),
+            (Some(b"{".as_slice()), valid_phase),
+            (Some(other_request.as_slice()), valid_phase),
+            (valid_marker, Some(b"{".as_slice())),
+            (valid_marker, Some(unknown_phase.as_slice())),
+            (valid_marker, None),
+        ] {
+            for (file, bytes) in [(&marker, marker_bytes), (&phase_path, phase_bytes)] {
+                match bytes {
+                    Some(bytes) => std::fs::write(file, bytes).unwrap(),
+                    None => std::fs::remove_file(file).unwrap(),
+                }
+            }
+            assert!(apply_pending_restore(data).await.is_err());
+            assert_eq!(std::fs::read(&marker).ok().as_deref(), marker_bytes);
+            assert_eq!(std::fs::read(&phase_path).ok().as_deref(), phase_bytes);
+            assert!(!data.join("mywork.db").exists());
+            assert!(previous.is_file() && staged.is_file());
+        }
+        std::fs::write(&phase_path, original_phase).unwrap();
+        assert!(apply_pending_restore(data).await.unwrap().unwrap().ok);
+        check_restored(&env, &p.files_a, &p.files_ab, &safety).await;
+    }
+}
+
+#[tokio::test]
 async fn restore_needs_both_rights() {
     for env in envs().await {
         let (core, _db) = env.open().await;

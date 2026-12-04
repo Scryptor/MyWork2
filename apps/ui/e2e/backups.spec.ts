@@ -13,15 +13,20 @@ test('makes_restores_and_deletes_a_copy', async ({ page }) => {
 	await page.goto('/settings');
 	await page.getByRole('link', { name: 'Резервные копии' }).click();
 	await expect(page.getByRole('heading', { name: 'Резервные копии', level: 1 })).toBeVisible();
-	await expect(page.getByText('Копий пока нет')).toBeVisible();
+	// Пока очередь доходит до этого сценария, сервер уже может сделать ежедневную автокопию.
+	const manual = page
+		.getByRole('list', { name: 'Копии' })
+		.getByRole('listitem')
+		.filter({
+			has: page.getByText('Вручную', { exact: true })
+		});
+	await expect(manual).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Сделать копию сейчас' }).click();
 	await expect(page.getByText('Копия сохранена')).toBeVisible();
-	const list = page.getByRole('list', { name: 'Копии' });
-	await expect(list.getByRole('listitem')).toHaveCount(1);
-	await expect(list.getByText('Вручную')).toBeVisible();
+	await expect(manual).toBeVisible();
 
-	await list.getByRole('button', { name: /^Восстановить копию от/ }).click();
+	await manual.getByRole('button', { name: /^Восстановить копию от/ }).click();
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog.getByText('Восстановить данные из копии?')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Восстановить', exact: true }).click();
@@ -36,10 +41,10 @@ test('makes_restores_and_deletes_a_copy', async ({ page }) => {
 	await page.getByRole('button', { name: 'Отменить восстановление' }).click();
 	await expect(pending).toHaveCount(0);
 
-	await list.getByRole('button', { name: /^Удалить копию от/ }).click();
+	await manual.getByRole('button', { name: /^Удалить копию от/ }).click();
 	const confirm = page.getByRole('alertdialog');
 	await confirm.getByRole('button', { name: 'Удалить', exact: true }).click();
 	await expect(confirm).toBeHidden();
-	await expect(page.getByText('Вручную')).toHaveCount(0);
-	await expect(page.getByText('Копий пока нет')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Сделать копию сейчас' })).toBeVisible();
+	await expect(manual).toHaveCount(0);
 });
