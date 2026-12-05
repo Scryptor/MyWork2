@@ -100,6 +100,19 @@ export function formatDate(value: string): string {
 	return t ? dotted(t) : value;
 }
 
+/** Local calendar range with the common month and year printed once. */
+export function formatDateRange(from: string, to: string): string {
+	const first = parseLocalDateTime(from);
+	const last = parseLocalDateTime(to);
+	if (!first || !last) return `${from} – ${to}`;
+	const end = `${last.day} ${FULL_MONTHS[last.month - 1]} ${last.year}`;
+	if (first.year === last.year && first.month === last.month) {
+		return first.day === last.day ? end : `${first.day}–${end}`;
+	}
+	const start = `${first.day} ${FULL_MONTHS[first.month - 1]}`;
+	return `${first.year === last.year ? start : `${start} ${first.year}`} – ${end}`;
+}
+
 /** «2026-03-07» of a moment: the day as a date field and the server write it. */
 export function isoDay(t: LocalDateTime): string {
 	return `${t.year}-${p2(t.month)}-${p2(t.day)}`;

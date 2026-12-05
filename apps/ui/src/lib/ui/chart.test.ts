@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chartOption } from './chart.js';
 
 const colors = { 1: '#aa0001', 2: '#aa0002', 3: '#aa0003' } as const;
-const text = { color: '#bb0001', muted: '#bb0002', grid: '#bb0003' };
+const text = { color: '#bb0001', muted: '#bb0002', grid: '#bb0003', surface: '#bb0004' };
 const format = (v: number) => `${v} ₽`;
 const input = {
 	categories: ['Янв', 'Фев'],
@@ -73,5 +73,79 @@ describe('chartOption', () => {
 		for (const f of found) expect(allowed.has(f)).toBe(true);
 		expect(json).toContain(colors[1]);
 		expect(json).toContain(text.grid);
+	});
+});
+
+describe('report timeline', () => {
+	const reportTimeline = {
+		profit: { name: 'Прибыль', values: [70, -20, 0, -30] },
+		costs: { name: 'Затраты', values: [30, 60, 0, 30] },
+		revenue: { name: 'Выручка', values: [100, 40, 0, 0] }
+	};
+	const timeline = () =>
+		chartOption(
+			{ categories: ['01.12', '02.12', '03.12', '04.12'], series: [], reportTimeline, format },
+			colors,
+			text
+		) as unknown as Omit<Opt, 'series'> & {
+			series: (Opt['series'][number] & {
+				stack?: string;
+				data: number[];
+				label?: { formatter: (p: { dataIndex: number; value: number }) => string };
+				labelLayout?: { hideOverlap: boolean };
+			})[];
+		};
+
+	it('stacks only profit and costs and preserves losses below zero', () => {
+		const bars = timeline().series.filter((s) => s.type === 'bar');
+		expect(bars).toHaveLength(2);
+		expect(bars[0]).toMatchObject({
+			name: 'Прибыль',
+			data: [70, -20, 0, -30],
+			itemStyle: { color: colors[3] }
+		});
+		expect(bars[1]).toMatchObject({
+			name: 'Затраты',
+			data: [30, 60, 0, 30],
+			stack: bars[0]!.stack,
+			itemStyle: { color: colors[2] }
+		});
+		expect(bars[0]!.stack).toBeTruthy();
+	});
+
+	it('anchors labels at the actual revenue even on loss days and skips empty dates', () => {
+		const revenue = timeline().series.find((s) => s.name === 'Выручка');
+		expect(revenue).toMatchObject({ type: 'scatter', data: [100, 40, 0, 0] });
+		const labels = revenue!.data.map((value, dataIndex) =>
+			revenue!.label!.formatter({ value, dataIndex })
+		);
+		expect(labels).toEqual(['100 ₽', '40 ₽', '', '0 ₽']);
+		expect(revenue!.labelLayout?.hideOverlap).toBe(true);
+	});
+
+	it('keeps sparse periods legible with broad columns and four target intervals', () => {
+		const chart = timeline();
+		const bar = chart.series.find((s) => s.type === 'bar');
+		expect(bar).toMatchObject({ barMaxWidth: 96 });
+		expect(chart.yAxis).toMatchObject({ splitNumber: 4 });
+	});
+
+	it('keeps money axis ticks at least one kopeck apart for very small totals', () => {
+		expect(timeline().yAxis).toMatchObject({ minInterval: 1 });
+	});
+
+	it('shows all original amounts for a loss date in the tooltip', () => {
+		const chart = timeline();
+		const html = chart.tooltip.formatter(
+			chart.series.map((s) => ({
+				axisValueLabel: '02.12',
+				seriesName: s.name,
+				value: s.data[1],
+				dataIndex: 1
+			}))
+		);
+		for (const expected of ['02.12', 'Прибыль', '-20 ₽', 'Затраты', '60 ₽', 'Выручка', '40 ₽']) {
+			expect(html).toContain(expected);
+		}
 	});
 });

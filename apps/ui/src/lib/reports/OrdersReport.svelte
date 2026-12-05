@@ -1,8 +1,5 @@
-<!-- The report of the issued orders: the tiles, the two charts (by time and by the grouping), the table
-     of the groups with its total. The numbers are kopecks as the server counts them. -->
 <script lang="ts">
 	import type { OrderReport } from '$api/OrderReport';
-	import type { OrderReportGroup } from '$api/OrderReportGroup';
 	import type { ReportGroupBy } from '$api/ReportGroupBy';
 	import type { ReportTotals } from '$api/ReportTotals';
 	import { formatDayMonth, formatMonthYear } from '#lib/format/date.js';
@@ -11,218 +8,261 @@
 	import Chart from '#lib/ui/Chart.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
-	import StatTile from '#lib/ui/StatTile.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 
-	let { report, groupBy }: { report: OrderReport; groupBy: ReportGroupBy } = $props();
+	let {
+		report,
+		groupBy,
+		ongroupchange
+	}: {
+		report: OrderReport;
+		groupBy: ReportGroupBy;
+		ongroupchange: (by: ReportGroupBy) => void;
+	} = $props();
 
 	const t = ru.reports;
-	/** The groups drawn one by one; the rest is one bar. */
-	const CHART_GROUPS = 10;
-	const GROUP_TITLE: Record<ReportGroupBy, string> = {
-		master: t.groupByMaster,
-		service_point: t.groupByPoint,
-		device_type: t.groupByType,
-		brand: t.groupByBrand,
-		source: t.groupBySource
+	const groupColumns: Record<ReportGroupBy, string> = {
+		master: t.master,
+		service_point: t.point,
+		device_type: t.deviceType,
+		brand: t.brand,
+		source: t.source
 	};
-
+	const groupOptions = (Object.keys(groupColumns) as ReportGroupBy[]).map((value) => ({
+		value,
+		label: t.comparisonGroups[value]
+	}));
 	const totals = $derived(report.totals);
 	const average = $derived(totals.orders > 0 ? Math.round(totals.profit / totals.orders) : 0);
-
-	const sum = (list: ReportTotals[]): ReportTotals =>
-		list.reduce(
-			(a, x) => ({
-				orders: a.orders + x.orders,
-				without_repair: a.without_repair + x.without_repair,
-				revenue: a.revenue + x.revenue,
-				discounts: a.discounts + x.discounts,
-				costs: a.costs + x.costs,
-				profit: a.profit + x.profit,
-				master_pay: a.master_pay + x.master_pay
-			}),
-			{ orders: 0, without_repair: 0, revenue: 0, discounts: 0, costs: 0, profit: 0, master_pay: 0 }
-		);
-
-	/** The first groups and, when there are more, «Остальные» with the sum of the rest. */
-	const chartGroups = $derived.by<Pick<OrderReportGroup, 'label' | 'totals'>[]>(() => {
-		const all = report.groups;
-		if (all.length <= CHART_GROUPS) return all;
-		return [
-			...all.slice(0, CHART_GROUPS),
-			{ label: t.others, totals: sum(all.slice(CHART_GROUPS).map((g) => g.totals)) }
-		];
-	});
-
+	const highestRevenue = $derived(
+		report.groups.reduce((highest, group) => Math.max(highest, group.totals.revenue), 0)
+	);
+	const timeTitle = $derived(report.step === 'month' ? t.monthlyTimeline : t.dailyTimeline);
 	const timeLabel = $derived(report.step === 'month' ? formatMonthYear : formatDayMonth);
-	const timeCategories = $derived(report.timeline.map((p) => timeLabel(p.start)));
-	const timeSeries = $derived([
-		{
-			name: t.revenue,
-			kind: 'bar' as const,
-			tone: 1 as const,
-			values: report.timeline.map((p) => p.totals.revenue)
-		},
-		{
-			name: t.costs,
-			kind: 'bar' as const,
-			tone: 2 as const,
-			values: report.timeline.map((p) => p.totals.costs)
-		},
-		{
-			name: t.profit,
-			kind: 'line' as const,
-			tone: 3 as const,
-			values: report.timeline.map((p) => p.totals.profit)
-		}
-	]);
-	const groupSeries = $derived([
-		{
-			name: t.revenue,
-			kind: 'bar' as const,
-			tone: 1 as const,
-			values: chartGroups.map((g) => g.totals.revenue)
-		},
-		{
-			name: t.costs,
-			kind: 'bar' as const,
-			tone: 2 as const,
-			values: chartGroups.map((g) => g.totals.costs)
-		},
-		{
-			name: t.profit,
-			kind: 'bar' as const,
-			tone: 3 as const,
-			values: chartGroups.map((g) => g.totals.profit)
-		}
-	]);
-	/** A bar of three needs room: the chart grows with the number of groups. */
-	const groupHeight = $derived(Math.max(200, chartGroups.length * 64 + 40));
-	const money = (kopecks: number) => formatMoney(kopecks);
+	const timeCategories = $derived(report.timeline.map((point) => timeLabel(point.start)));
+	const timeline = $derived({
+		revenue: { name: t.revenue, values: report.timeline.map((p) => p.totals.revenue) },
+		profit: { name: t.profit, values: report.timeline.map((p) => p.totals.profit) },
+		costs: { name: t.costs, values: report.timeline.map((p) => p.totals.costs) }
+	});
+	const id = $props.id();
 </script>
 
 <div class="report">
-	<div class="tiles" role="group" aria-label={t.tiles}>
-		<div class="tile">
-			<StatTile
-				label={t.ordersTile}
-				value={String(totals.orders)}
-				hint={t.withoutRepair(totals.without_repair)}
-			/>
-			<span class="help"><HelpHint title={t.ordersTile} text={t.ordersHint} /></span>
+	<section class="summary" aria-label={t.issuedOrders}>
+		<h2>{t.issuedOrders}</h2>
+		<div role="group" aria-label={t.tiles}>
+			<dl class="metrics">
+				{@render metric(
+					t.revenue,
+					formatMoney(totals.revenue),
+					t.discounts(formatMoney(totals.discounts)),
+					'revenue'
+				)}
+				{@render metric(t.costs, formatMoney(totals.costs), t.costsHint, 'costs')}
+				{@render metric(
+					t.profit,
+					formatMoney(totals.profit),
+					t.profitBeforePay,
+					'profit',
+					t.profitAverage(formatMoney(average))
+				)}
+				{@render metric(
+					t.masterPay,
+					formatMoney(totals.master_pay),
+					t.masterPayHint(report.master_percent)
+				)}
+				{@render metric(
+					t.ordersTile,
+					String(totals.orders),
+					t.withoutRepair(totals.without_repair),
+					undefined,
+					t.ordersHint
+				)}
+			</dl>
 		</div>
-		<StatTile
-			label={t.revenue}
-			value={money(totals.revenue)}
-			hint={t.discounts(money(totals.discounts))}
-		/>
-		<StatTile label={t.costs} value={money(totals.costs)} hint={t.costsHint} />
-		<StatTile
-			label={t.profit}
-			value={money(totals.profit)}
-			hint={t.profitAverage(money(average))}
-		/>
-		<StatTile
-			label={t.masterPay}
-			value={money(totals.master_pay)}
-			hint={t.masterPayHint(report.master_percent)}
-		/>
-	</div>
+	</section>
 
 	{#if totals.orders === 0}
 		<EmptyState title={t.empty} />
 	{:else}
-		<section class="block">
-			<h2>{t.timeline}</h2>
-			<Chart label={t.timeline} categories={timeCategories} series={timeSeries} format={money} />
-		</section>
-		<section class="block">
-			<h2>{GROUP_TITLE[groupBy]}</h2>
-			<Chart
-				label={GROUP_TITLE[groupBy]}
-				categories={chartGroups.map((g) => g.label)}
-				series={groupSeries}
-				horizontal
-				format={money}
-				height={groupHeight}
-			/>
-		</section>
-		<!-- A named section is a region; the keyboard reaches the scrolling table through it. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<section class="block scroll" aria-label={t.groupsRegion} tabindex="0">
-			<table aria-label={t.groupsTable}>
-				<thead>
-					<tr>
-						<th scope="col" class="text">{GROUP_TITLE[groupBy]}</th>
-						<th scope="col">{t.columnOrders}</th>
-						<th scope="col">{t.columnWithoutRepair}</th>
-						<th scope="col">{t.columnRevenue}</th>
-						<th scope="col">{t.columnCosts}</th>
-						<th scope="col">{t.columnProfit}</th>
-						<th scope="col">{t.columnMasterPay}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each report.groups as g (g.key)}
-						{@render line(g.label, g.totals)}
-					{/each}
-				</tbody>
-				<tfoot>
-					{@render line(t.total, totals)}
-				</tfoot>
-			</table>
+		{#if timeCategories.length}
+			<section class="timeline" aria-label={timeTitle}>
+				<Chart
+					label={timeTitle}
+					categories={timeCategories}
+					reportTimeline={timeline}
+					format={formatMoney}
+					height={216}
+				/>
+			</section>
+		{/if}
+		<section class="comparison" aria-labelledby="{id}-comparison">
+			<div class="comparison-head">
+				<h2 id="{id}-comparison">{t.comparison}</h2>
+				<SegmentedControl
+					label={t.groupBy}
+					options={groupOptions}
+					bind:value={() => groupBy, ongroupchange}
+				/>
+			</div>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="scroll" role="region" aria-label={t.groupsRegion} tabindex="0">
+				<table aria-label={t.groupsTable}>
+					<thead>
+						<tr>
+							<th scope="col" class="text">{groupColumns[groupBy]}</th>
+							<th scope="col">{t.columnOrders}</th>
+							<th scope="col">{t.columnWithoutRepair}</th>
+							<th scope="col" class="revenue-cell">{t.columnRevenue}</th>
+							<th scope="col">{t.columnCosts}</th>
+							<th scope="col">{t.columnProfit}</th>
+							<th scope="col">{t.columnMasterPay}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each report.groups as group (group.key)}
+							{@render line(group.label, group.totals, true)}
+						{/each}
+					</tbody>
+					<tfoot>
+						{@render line(t.total, totals, false)}
+					</tfoot>
+				</table>
+			</div>
 		</section>
 	{/if}
 </div>
 
-{#snippet line(label: string, x: ReportTotals)}
+{#snippet metric(label: string, value: string, hint: string, tone?: string, help?: string)}
+	<div class="metric">
+		<dt>{label}</dt>
+		<dd
+			class="value num"
+			class:revenue={tone === 'revenue'}
+			class:costs={tone === 'costs'}
+			class:profit={tone === 'profit'}
+		>
+			{value}
+		</dd>
+		<dd class="hint">
+			{hint}
+			{#if help}<HelpHint title={label} text={help} />{/if}
+		</dd>
+	</div>
+{/snippet}
+
+{#snippet line(label: string, x: ReportTotals, withBar: boolean)}
 	<tr>
 		<th scope="row" class="text">{label}</th>
 		<td class="num">{x.orders}</td>
 		<td class="num">{x.without_repair}</td>
-		<td class="num">{money(x.revenue)}</td>
-		<td class="num">{money(x.costs)}</td>
-		<td class="num">{money(x.profit)}</td>
-		<td class="num">{money(x.master_pay)}</td>
+		<td class="revenue-cell num">
+			{formatMoney(x.revenue)}
+			{#if withBar && x.revenue > 0}
+				<meter aria-hidden="true" min="0" max={highestRevenue} value={x.revenue}></meter>
+			{/if}
+		</td>
+		<td class="costs num">{formatMoney(x.costs)}</td>
+		<td class="profit num">{formatMoney(x.profit)}</td>
+		<td class="num">{formatMoney(x.master_pay)}</td>
 	</tr>
 {/snippet}
 
 <style>
 	.report {
-		display: flex;
-		flex-direction: column;
+		display: grid;
 		gap: var(--space-4);
 		min-width: 0;
 	}
-	.tiles {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-		gap: var(--space-3);
-	}
-	.tile {
-		position: relative;
-		min-width: 0;
-	}
-	.help {
-		position: absolute;
-		top: var(--space-2);
-		right: var(--space-2);
-	}
-	.block {
-		min-width: 0;
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		background: var(--surface);
+	.summary {
+		padding: var(--space-3) 0 var(--space-5);
+		border-bottom: 1px solid var(--border-strong);
 	}
 	h2 {
-		margin: 0 0 var(--space-2);
-		font-size: var(--text-md);
-		font-weight: 600;
+		margin: 0;
+		font-size: var(--text-xl);
+		font-weight: 650;
+		line-height: var(--leading-tight);
 	}
-	/* The table scrolls inside its block; the page does not scroll sideways. */
+	.metrics {
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		margin: var(--space-4) 0 0;
+	}
+	.metric {
+		min-width: 0;
+		padding-inline: var(--space-4);
+		border-inline-start: 1px solid var(--border-strong);
+	}
+	.metric:first-child {
+		border-inline-start: 0;
+	}
+	dt {
+		font-size: var(--text-md);
+		color: var(--text-2);
+	}
+	dd {
+		margin: 0;
+	}
+	.value {
+		margin-block: var(--space-1);
+		font-size: var(--text-2xl);
+		font-weight: 700;
+		line-height: var(--leading-tight);
+		overflow-wrap: anywhere;
+	}
+	.hint {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1);
+		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+	.revenue {
+		color: var(--chart-1);
+	}
+	.costs {
+		color: var(--warning-text);
+	}
+	.profit {
+		color: var(--chart-3);
+	}
+	.timeline {
+		min-width: 0;
+	}
+	.comparison {
+		min-width: 0;
+		overflow: hidden;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+	}
+	.comparison-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-6);
+		padding: var(--space-3);
+		border-bottom: 1px solid var(--border);
+	}
+	.comparison-head :global([role='radiogroup']) {
+		gap: var(--space-1);
+		padding: 0;
+		border: 0;
+		background: none;
+	}
+	.comparison-head :global(label:has(input:checked)) {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+		box-shadow: none;
+	}
 	.scroll {
 		overflow-x: auto;
-		padding: 0;
+	}
+	.scroll:focus-visible {
+		outline-offset: -2px;
 	}
 	table {
 		width: 100%;
@@ -237,19 +277,59 @@
 		white-space: nowrap;
 	}
 	thead th {
-		color: var(--text-3);
+		color: var(--text-2);
 		font-size: var(--text-sm);
 		font-weight: 500;
 	}
-	.text {
+	.text,
+	.revenue-cell {
 		text-align: left;
+	}
+	.revenue-cell {
+		padding-inline-start: var(--space-5);
 	}
 	tbody th {
 		font-weight: 500;
 	}
+	meter {
+		display: block;
+		appearance: none;
+		box-sizing: border-box;
+		width: 100%;
+		height: var(--space-1);
+		margin-block-start: var(--space-0-5);
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--border-strong);
+	}
+	meter::-webkit-meter-bar {
+		height: 100%;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--border-strong);
+		box-shadow: none;
+	}
+	meter::-webkit-meter-optimum-value {
+		border-radius: var(--radius-full);
+		background: var(--chart-1);
+	}
+	meter::-moz-meter-bar {
+		border-radius: var(--radius-full);
+		background: var(--chart-1);
+	}
 	tfoot th,
 	tfoot td {
-		border-bottom: 0;
-		font-weight: 600;
+		border: 0;
+		background: var(--surface-3);
+		font-weight: 650;
+	}
+	:global([data-width='sm']) .metrics,
+	:global([data-width='xs']) .metrics {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		row-gap: var(--space-4);
+	}
+	:global([data-width='sm']) .metric:nth-child(odd),
+	:global([data-width='xs']) .metric:nth-child(odd) {
+		border-inline-start: 0;
 	}
 </style>

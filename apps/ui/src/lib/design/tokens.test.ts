@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import css from './tokens.css?raw';
+import report from '../reports/OrdersReport.svelte?raw';
 import { contrastRatio } from './contrast.js';
 import { STATUS_HUES } from './status-colors.js';
 import { ROW_REM } from '../ui/table/sizes.js';
@@ -42,6 +43,19 @@ describe('tokens: contrast pairs of spec 3.1', () => {
 					expect(
 						contrastRatio(get(map, fg), get(map, bg)),
 						`${fg} on ${bg}`
+					).toBeGreaterThanOrEqual(4.5);
+				}
+			}
+		});
+		it(`report figures on the summary, table and total >= 4.5 (${name})`, () => {
+			for (const metric of ['revenue', 'costs', 'profit']) {
+				const rule = new RegExp(`\\.${metric}\\s*\\{[^}]*?color:\\s*var\\((--[\\w-]+)\\)`);
+				const token = report.match(rule)?.[1];
+				if (!token) throw new Error(`Missing report text color for ${metric}`);
+				for (const background of ['--bg', '--surface', '--surface-3']) {
+					expect(
+						contrastRatio(get(map, token), get(map, background)),
+						`${metric} on ${background}`
 					).toBeGreaterThanOrEqual(4.5);
 				}
 			}

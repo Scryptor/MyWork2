@@ -1,13 +1,10 @@
-<!-- Stands in for the chart in unit tests: shows what it was given. -->
 <script lang="ts">
 	let {
 		label,
 		categories,
-		series
-	}: { label: string; categories: string[]; series: { name: string; values: number[] }[] } =
-		$props();
+		reportTimeline
+	}: { label: string; categories: string[]; reportTimeline?: object } = $props();
 </script>
 
-<div role="img" aria-label={label} data-categories={categories.join('|')}>
-	{series.map((s) => s.name).join(',')}
-</div>
+{#if reportTimeline}<h2>{label}</h2>{/if}
+<div role="img" aria-label={label} data-categories={categories.join('|')}></div>

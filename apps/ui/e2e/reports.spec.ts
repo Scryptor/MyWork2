@@ -36,6 +36,11 @@ async function signIn(page: Page) {
 	await expect(page).toHaveURL(/\/orders/);
 }
 
+async function selectPeriod(page: Page, name: string) {
+	await page.getByRole('combobox', { name: 'Период', exact: true }).click();
+	await page.getByRole('option', { name, exact: true }).click();
+}
+
 async function issue(api: APIRequestContext, id: number, version: number) {
 	const issued = await api.post(`/api/v1/orders/${id}/issue?version=${version}`, {
 		headers: { 'Content-Type': 'application/json' },
@@ -131,7 +136,8 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 			.click();
 		await expect(page).toHaveURL(/\/reports/);
 
-		await page.getByRole('radio', { name: 'Всё время' }).click();
+		await selectPeriod(page, 'Всё время');
+		await page.getByRole('button', { name: /^Ещё фильтры/ }).click();
 		await page.getByRole('combobox', { name: /^Бренд/ }).fill(brand);
 		await page.getByRole('combobox', { name: /^Бренд/ }).press('Enter');
 		await expect(page).toHaveURL(/period=all/);
@@ -145,8 +151,8 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 
 		const tiles = page.getByRole('group', { name: 'Итоги' });
 		const tile = (name: string) => tiles.getByText(name, { exact: true }).locator('xpath=..');
-		await expect(tile('Заказов')).toContainText('2');
-		await expect(tile('Заказов')).toContainText('без ремонта: 1');
+		await expect(tile('Выдано заказов')).toContainText('2');
+		await expect(tile('Выдано заказов')).toContainText('без ремонта: 1');
 		await expect(tile('Выручка').locator('.value')).toHaveText(money(140_000));
 		await expect(tile('Выручка')).toContainText('скидки: 100 ₽');
 		await expect(tile('Затраты').locator('.value')).toHaveText(money(30_000));
@@ -154,7 +160,9 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		await expect(tile('Оплата мастерам').locator('.value')).toHaveText(
 			money(sums.totals.master_pay)
 		);
-		await expect(tile('Оплата мастерам')).toContainText(`${sums.master_percent} % прибыли`);
+		await expect(tile('Оплата мастерам')).toContainText(
+			`Ставка мастера · ${sums.master_percent} %`
+		);
 
 		const table = page.getByRole('table', { name: 'Итоги по группам' });
 		await expect(table.getByRole('row')).toHaveCount(4);
@@ -164,8 +172,27 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		await expect(total).toBeVisible();
 		await expect(total.getByRole('cell').nth(0)).toHaveText('2');
 
-		await page.getByRole('combobox', { name: 'Группировать' }).click();
-		await page.getByRole('option', { name: 'По брендам' }).click();
+		// И живой график, и подписи должны перекрашиваться вместе с приложением.
+		const chart = page.getByRole('img', { name: 'Динамика по месяцам' });
+		for (const theme of ['dark', 'light'] as const) {
+			await page.emulateMedia({ colorScheme: theme });
+			await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+			await expect
+				.poll(() =>
+					chart.evaluate((el) => {
+						const style = getComputedStyle(el);
+						const painted = Array.from(el.querySelectorAll('svg path'), (path) =>
+							path.getAttribute('fill')?.toLowerCase()
+						);
+						return ['--chart-2', '--chart-3'].every((token) =>
+							painted.includes(style.getPropertyValue(token).trim().toLowerCase())
+						);
+					})
+				)
+				.toBe(true);
+		}
+
+		await page.getByRole('radio', { name: 'Бренды', exact: true }).click();
 		await expect(page).toHaveURL(/by=brand/);
 		await expect(table.getByRole('row')).toHaveCount(3);
 		await expect(table.getByRole('row', { name: new RegExp(brand) })).toBeVisible();
@@ -173,9 +200,12 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		// The address holds the whole view: a reload shows the same.
 		await expect(page).toHaveURL(/period=all/);
 		await page.reload();
-		await expect(page.getByRole('radio', { name: 'Всё время' })).toBeChecked();
+		await expect(page.getByRole('combobox', { name: 'Период', exact: true })).toContainText(
+			'Всё время'
+		);
+		await page.getByRole('button', { name: /^Ещё фильтры/ }).click();
 		await expect(page.getByRole('combobox', { name: /^Бренд/ })).toHaveValue(brand);
-		await expect(page.getByRole('combobox', { name: 'Группировать' })).toContainText('По брендам');
+		await expect(page.getByRole('radio', { name: 'Бренды', exact: true })).toBeChecked();
 		await expect(
 			page
 				.getByRole('table', { name: 'Итоги по группам' })
@@ -197,13 +227,13 @@ test('«Свой период» starts from the days of the period before it, an
 }) => {
 	await signIn(page);
 	await page.goto('/reports');
-	await page.getByRole('radio', { name: 'Свой период' }).click();
+	await selectPeriod(page, 'Свой период');
 	await expect(page).toHaveURL(/period=custom&from=\d{4}-\d{2}-01&to=\d{4}-\d{2}-\d{2}/);
 	await expect(page.getByLabel('С', { exact: true })).toHaveValue(/^01\.\d{2}\.\d{4}$/);
 	await expect(page.getByLabel('По', { exact: true })).not.toHaveValue('');
 
-	await page.getByRole('radio', { name: 'Всё время' }).click();
-	await page.getByRole('radio', { name: 'Свой период' }).click();
+	await selectPeriod(page, 'Всё время');
+	await selectPeriod(page, 'Свой период');
 	await expect(page).toHaveURL(/period=custom$/);
 	await expect(page.getByLabel('С', { exact: true })).toHaveValue('');
 	await expect(page.getByLabel('По', { exact: true })).toHaveValue('');

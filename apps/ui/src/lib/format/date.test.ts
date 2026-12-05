@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	dayNumber,
 	formatDate,
+	formatDateRange,
 	formatDay,
 	formatDayMonth,
 	formatFull,
@@ -105,5 +106,16 @@ describe('chart labels', () => {
 	it('what is not a date stays as it is', () => {
 		expect(formatDayMonth('вчера')).toBe('вчера');
 		expect(formatMonthYear('вчера')).toBe('вчера');
+	});
+});
+
+describe('formatDateRange', () => {
+	it.each([
+		['2026-12-01', '2026-12-01', '1 декабря 2026'],
+		['2026-12-01', '2026-12-05', '1–5 декабря 2026'],
+		['2026-11-30', '2026-12-05', '30 ноября – 5 декабря 2026'],
+		['2025-12-30', '2026-01-03', '30 декабря 2025 – 3 января 2026']
+	])('formats %s through %s', (from, to, expected) => {
+		expect(formatDateRange(from, to)).toBe(expected);
 	});
 });

@@ -19,6 +19,7 @@
 	import MovesReportView from '#lib/reports/MovesReport.svelte';
 	import OrdersReport from '#lib/reports/OrdersReport.svelte';
 	import ReportFilters from '#lib/reports/ReportFilters.svelte';
+	import ReportHeader from '#lib/reports/ReportHeader.svelte';
 	import {
 		movesQuery,
 		reportQuery,
@@ -143,12 +144,12 @@
 
 {#if !canView}
 	<div class="reports">
-		<h1 class="title">{t.title}</h1>
+		<ReportHeader orders={false} onexport={exportFile} />
 		<EmptyState icon={ChartColumn} title={t.noAccess} />
 	</div>
 {:else}
 	<div class="reports" class:phone={display.phone}>
-		<h1 class="title">{t.title}</h1>
+		<ReportHeader orders={!moves} {exporting} disabled={reversed} onexport={exportFile} />
 		<Tabs
 			items={tabItems}
 			bind:value={
@@ -156,7 +157,7 @@
 				(tab) => navigate((v) => ({ ...v, tab: tab === 'moves' ? 'moves' : 'orders' }))
 			}
 		/>
-		<ReportFilters {view} {today} {exporting} onchange={navigate} onexport={exportFile} />
+		<ReportFilters {view} {today} onchange={navigate} />
 		{#if error}
 			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
 		{/if}
@@ -168,7 +169,11 @@
 						onorder={(id, ids) => void orderPanel.open(id, { neighbors: () => [...ids] })}
 					/>
 				{:else if report}
-					<OrdersReport {report} groupBy={view.groupBy} />
+					<OrdersReport
+						{report}
+						groupBy={view.groupBy}
+						ongroupchange={(groupBy) => navigate((v) => ({ ...v, groupBy }))}
+					/>
 				{/if}
 			</div>
 		{:else if loading}
@@ -189,16 +194,6 @@
 	}
 	.reports.phone {
 		padding: var(--space-3);
-	}
-	/* The heading is for screen readers and the window title. */
-	.title {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: -1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 	.body {
 		min-width: 0;

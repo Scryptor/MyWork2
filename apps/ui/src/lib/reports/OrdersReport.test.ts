@@ -1,6 +1,7 @@
-import { render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { OrderReport } from '$api/OrderReport';
+import type { ReportGroupBy } from '$api/ReportGroupBy';
 import type { ReportTotals } from '$api/ReportTotals';
 import { formatMoney as format } from '#lib/format/index.js';
 import OrdersReport from './OrdersReportHarness.test-helper.svelte';
@@ -37,23 +38,32 @@ const report = (over: Partial<OrderReport> = {}): OrderReport => ({
 	...over
 });
 
-const show = (r: OrderReport, groupBy = 'master' as const) =>
-	render(OrdersReport, { report: r, groupBy });
+const show = (r: OrderReport, groupBy: ReportGroupBy = 'master', ongroupchange = vi.fn()) =>
+	render(OrdersReport, { report: r, groupBy, ongroupchange });
 
 describe('OrdersReport', () => {
-	it('the tiles show the sums as money with their notes', () => {
-		show(report());
+	it('shows issued orders and explains that profit precedes the master’s pay', async () => {
+		show(report({ totals: totals({ master_pay: rub(400) }) }));
+		expect(screen.getByRole('heading', { name: 'Выданные заказы' })).toBeVisible();
 		const tiles = screen.getByRole('group', { name: 'Итоги' });
+		expect(
+			within(tiles)
+				.getAllByRole('term')
+				.map((term) => term.textContent)
+		).toEqual(['Выручка', 'Затраты', 'Прибыль', 'Оплата мастерам', 'Выдано заказов']);
+		expect(within(tiles).getByText('До оплаты мастерам')).toBeVisible();
 		expect(within(tiles).getByText(formatMoney(rub(1400)))).toBeInTheDocument();
 		expect(within(tiles).getByText(`скидки: ${formatMoney(rub(100))}`)).toBeInTheDocument();
 		expect(within(tiles).getByText(formatMoney(rub(300)))).toBeInTheDocument();
 		expect(within(tiles).getByText('расходы и запчасти')).toBeInTheDocument();
 		expect(within(tiles).getByText(formatMoney(rub(1100)))).toBeInTheDocument();
-		expect(
-			within(tiles).getByText(`в среднем ${formatMoney(rub(550))} с заказа`)
-		).toBeInTheDocument();
 		expect(within(tiles).getByText('без ремонта: 1')).toBeInTheDocument();
-		expect(within(tiles).getByText('50 % прибыли')).toBeInTheDocument();
+		expect(within(tiles).getByText(formatMoney(rub(400)))).toBeVisible();
+		expect(within(tiles).getByText('Ставка мастера · 50 %')).toBeVisible();
+		await fireEvent.click(within(tiles).getByRole('button', { name: 'Что такое «Прибыль»' }));
+		expect(
+			within(screen.getByRole('dialog')).getByText(`в среднем ${formatMoney(rub(550))} с заказа`)
+		).toBeVisible();
 	});
 
 	it('the scrolling table is a named region the keyboard can reach', () => {
@@ -96,31 +106,54 @@ describe('OrdersReport', () => {
 		expect(screen.queryByRole('table')).toBeNull();
 	});
 
-	it('twelve groups make eleven bars: ten and «Остальные»', () => {
+	it('compares every group on the same revenue scale and leaves the total unplotted', () => {
 		const groups = Array.from({ length: 12 }, (_, i) => ({
 			key: String(i),
 			label: `Мастер ${i + 1}`,
-			totals: totals({ orders: 1 })
+			totals: totals({ orders: 1, revenue: rub(1200 - i * 100) })
 		}));
 		show(report({ groups }));
-		const chart = screen.getByRole('img', { name: 'По мастерам' });
-		const categories = chart.dataset.categories!.split('|');
-		expect(categories).toHaveLength(11);
-		expect(categories[0]).toBe('Мастер 1');
-		expect(categories[10]).toBe('Остальные');
+		const bars = screen.getAllByRole('meter', { hidden: true }) as HTMLMeterElement[];
+		expect(bars).toHaveLength(12);
+		expect(bars[0]!.value).toBe(rub(1200));
+		expect(bars[11]!.value).toBe(rub(100));
+		expect(bars.every((bar) => bar.max === rub(1200))).toBe(true);
 		// The table keeps all twelve, and the total.
 		expect(
 			within(screen.getByRole('table', { name: 'Итоги по группам' })).getAllByRole('row')
 		).toHaveLength(14);
 	});
 
+	it('offers all five groupings in the comparison itself', async () => {
+		const change = vi.fn();
+		show(report(), 'source', change);
+		const comparison = screen.getByRole('region', { name: 'Сравнение' });
+		const choices = within(comparison).getByRole('radiogroup', { name: 'Группировать' });
+		expect(within(choices).getAllByRole('radio')).toHaveLength(5);
+		expect(within(choices).getByRole('radio', { name: 'Источники' })).toBeChecked();
+		expect(within(comparison).getByRole('columnheader', { name: 'Источник' })).toBeVisible();
+		await fireEvent.click(within(choices).getByRole('radio', { name: 'Типы устройств' }));
+		expect(change).toHaveBeenCalledWith('device_type');
+	});
+
+	it('zero revenue displays its amount without filling a revenue bar', () => {
+		show(report({ groups: [{ key: '1', label: 'Антон', totals: totals({ revenue: 0 }) }] }));
+		const row = screen.getByRole('row', { name: /Антон/ });
+		expect(within(row).getByText(formatMoney(0))).toBeVisible();
+		expect(within(row).queryByRole('meter', { hidden: true })).toBeNull();
+	});
+
 	it('the time chart has the labels of days', () => {
 		show(report());
-		expect(screen.getByRole('img', { name: 'По времени' }).dataset.categories).toBe('24.11|25.11');
+		expect(screen.getByRole('img', { name: 'Динамика по дням' }).dataset.categories).toBe(
+			'24.11|25.11'
+		);
 	});
 
 	it('the time chart of months has «ноя 2026»', () => {
 		show(report({ step: 'month', timeline: [{ start: '2026-11-01', totals: totals() }] }));
-		expect(screen.getByRole('img', { name: 'По времени' }).dataset.categories).toBe('ноя 2026');
+		expect(screen.getByRole('img', { name: 'Динамика по месяцам' }).dataset.categories).toBe(
+			'ноя 2026'
+		);
 	});
 });

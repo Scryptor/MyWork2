@@ -7,15 +7,19 @@ export type ChartSeries = {
 	tone: 1 | 2 | 3;
 };
 
+type NamedValues = Pick<ChartSeries, 'name' | 'values'>;
+export type ReportTimeline = { revenue: NamedValues; profit: NamedValues; costs: NamedValues };
+
 export type ChartInput = {
 	categories: string[];
-	series: ChartSeries[];
+	series?: ChartSeries[];
+	reportTimeline?: ReportTimeline;
 	horizontal?: boolean;
 	format: (value: number) => string;
 };
 
 export type ChartColors = Record<1 | 2 | 3, string>;
-export type ChartText = { color: string; muted: string; grid: string };
+export type ChartText = { color: string; muted: string; grid: string; surface: string };
 
 function escapeHtml(s: string): string {
 	return s
@@ -42,7 +46,7 @@ export function chartOption(
 	colors: ChartColors,
 	text: ChartText
 ): EChartsCoreOption {
-	const { categories, series, horizontal = false, format } = input;
+	const { categories, series = [], reportTimeline, horizontal = false, format } = input;
 	const category = {
 		type: 'category' as const,
 		data: categories,
@@ -53,15 +57,23 @@ export function chartOption(
 	};
 	const value = {
 		type: 'value' as const,
+		...(reportTimeline ? { minInterval: 1, splitNumber: 4 } : {}),
 		axisLabel: { color: text.muted, formatter: (v: number) => format(v) },
 		splitLine: { lineStyle: { color: text.grid } }
 	};
 	return {
 		animation: false,
 		textStyle: { color: text.color },
-		grid: { left: 8, right: 16, top: series.length > 1 ? 40 : 16, bottom: 8, containLabel: true },
+		grid: {
+			left: 8,
+			right: reportTimeline ? 28 : 16,
+			top: reportTimeline ? 24 : series.length > 1 ? 40 : 16,
+			bottom: 8,
+			outerBoundsMode: 'same',
+			outerBoundsContain: 'axisLabel'
+		},
 		legend: {
-			show: series.length > 1,
+			show: !reportTimeline && series.length > 1,
 			top: 0,
 			textStyle: { color: text.color }
 		},
@@ -82,18 +94,64 @@ export function chartOption(
 		},
 		xAxis: horizontal ? value : category,
 		yAxis: horizontal ? category : value,
-		series: series.map((s) => {
-			const color = colors[s.tone];
-			return s.kind === 'bar'
-				? { type: 'bar' as const, name: s.name, data: s.values, itemStyle: { color } }
-				: {
-						type: 'line' as const,
-						name: s.name,
-						data: s.values,
-						itemStyle: { color },
-						lineStyle: { color },
-						symbolSize: 6
-					};
-		})
+		series: reportTimeline
+			? reportBars(reportTimeline, colors, text.surface, format)
+			: series.map((s) => {
+					const color = colors[s.tone];
+					return s.kind === 'bar'
+						? { type: 'bar' as const, name: s.name, data: s.values, itemStyle: { color } }
+						: {
+								type: 'line' as const,
+								name: s.name,
+								data: s.values,
+								itemStyle: { color },
+								lineStyle: { color },
+								symbolSize: 6
+							};
+				})
 	};
+}
+
+/** При убытке затраты видны над нулём, а прибыль под ним. Метка остаётся на уровне выручки. */
+function reportBars(
+	timeline: ReportTimeline,
+	colors: ChartColors,
+	surface: string,
+	format: ChartInput['format']
+) {
+	const { profit, costs, revenue } = timeline;
+	const bar = (metric: NamedValues, color: string) => ({
+		type: 'bar' as const,
+		name: metric.name,
+		data: metric.values,
+		stack: 'report',
+		barMaxWidth: 96,
+		itemStyle: { color }
+	});
+	const hasTurnover = (index: number) => profit.values[index] !== 0 || costs.values[index] !== 0;
+	return [
+		bar(profit, colors[3]),
+		bar(costs, colors[2]),
+		{
+			type: 'scatter' as const,
+			name: revenue.name,
+			data: revenue.values,
+			z: 4,
+			symbol: 'rect',
+			symbolSize: (_value: number, p: { dataIndex: number }) =>
+				(profit.values[p.dataIndex] ?? 0) < 0 ? [12, 3] : 0,
+			itemStyle: { color: colors[1], opacity: 1 },
+			label: {
+				show: true,
+				position: 'top',
+				color: colors[1],
+				fontWeight: 600,
+				textBorderColor: surface,
+				textBorderWidth: 3,
+				formatter: (p: { dataIndex: number; value: number }) =>
+					hasTurnover(p.dataIndex) ? format(p.value) : ''
+			},
+			labelLayout: { hideOverlap: true }
+		}
+	];
 }
