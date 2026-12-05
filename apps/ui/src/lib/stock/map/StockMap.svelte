@@ -199,7 +199,7 @@
 	<RackDialog
 		bind:open={rackDialog.open}
 		rack={rackDialog.rack}
-		points={app.activePoints}
+		points={app.points}
 		onsaved={() => void load()}
 	/>
 	<ConfirmDialog

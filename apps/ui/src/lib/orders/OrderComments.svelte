@@ -12,6 +12,7 @@
 		latestCommentId,
 		sendComment
 	} from './comment-drafts.svelte.js';
+	import { commentParts } from './comment-links.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
@@ -59,7 +60,15 @@
 						<strong>{note.author_name}</strong>
 						<time datetime={note.created_at}>{formatFull(note.created_at)}</time>
 					</div>
-					<p class="body">{note.body}</p>
+					<p class="body">
+						{#each commentParts(note.body) as part, index (index)}
+							{#if part.link}
+								<a href={part.text} rel="external noreferrer">{part.text}</a>
+							{:else}
+								{part.text}
+							{/if}
+						{/each}
+					</p>
 				</li>
 			{/each}
 		</ol>
@@ -108,6 +117,9 @@
 	}
 	.body {
 		white-space: pre-wrap;
+	}
+	.body a {
+		color: var(--accent-text);
 	}
 	.error {
 		color: var(--danger-text);

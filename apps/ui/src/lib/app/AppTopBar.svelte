@@ -13,6 +13,7 @@
 	import Sun from '@lucide/svelte/icons/sun';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { SEARCH_SHORTCUT } from '#lib/ui/commands.js';
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -57,7 +58,7 @@
 			<Search size={14} aria-hidden="true" />
 			<span>{ru.palette.title}…</span>
 			<!-- A phone leaves the whole room to the words (and a touch screen has no keys: Kbd). -->
-			{#if !display.phone}<Kbd shortcut="Mod+K" />{/if}
+			{#if !display.phone}<Kbd shortcut={SEARCH_SHORTCUT} />{/if}
 		</button>
 	{/snippet}
 	{#snippet actions()}

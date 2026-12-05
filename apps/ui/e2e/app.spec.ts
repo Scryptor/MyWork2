@@ -92,10 +92,10 @@ test('«Требуют внимания» links to the orders that need a call',
 	await expect(call).toHaveAttribute('aria-current', 'page');
 });
 
-test('Ctrl K finds an order by number and Enter opens its panel', async ({ page, request }) => {
+test('Ctrl F finds an order by number and Enter opens its panel', async ({ page, request }) => {
 	const o = await createOrder(request, { model: uniq('M') });
 	await openOrders(page);
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const palette = paletteOf(page);
 	await expect(palette).toBeVisible();
 	await palette.getByRole('combobox').fill(String(o.id));
@@ -109,7 +109,7 @@ test('Ctrl K finds an order by number and Enter opens its panel', async ({ page,
 	// The order is now among «Недавние» of an empty palette.
 	await page.keyboard.press('Escape');
 	await expect(panelOf(page, o.id)).toBeHidden();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	await expect(palette.getByText('Недавние')).toBeVisible();
 	await expect(palette.getByRole('option', { name: number(o.id) })).toBeVisible();
 });

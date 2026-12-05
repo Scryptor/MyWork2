@@ -8,6 +8,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Users from '@lucide/svelte/icons/users';
 	import Wrench from '@lucide/svelte/icons/wrench';
+	import { SEARCH_SHORTCUT } from '#lib/ui/commands.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import {
 		AppShell,
@@ -94,7 +95,7 @@
 		{
 			title: 'Общие',
 			items: [
-				{ label: 'Найти или выполнить', shortcut: 'Mod+K' },
+				{ label: 'Найти или выполнить', shortcut: SEARCH_SHORTCUT },
 				{ label: 'Справка по клавишам', shortcut: '?' },
 				{ label: 'Закрыть', shortcut: 'Escape' }
 			]
@@ -145,7 +146,7 @@
 					<button type="button" class="find" onclick={() => (paletteOpen = true)}>
 						<Search size={14} aria-hidden="true" />
 						<span>{ru.palette.title}…</span>
-						<Kbd shortcut="Mod+K" />
+						<Kbd shortcut={SEARCH_SHORTCUT} />
 					</button>
 				{/snippet}
 				{#snippet actions()}

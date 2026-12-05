@@ -1,4 +1,4 @@
-<!-- The frame of every screen of the program (spec 5.1): shell, Ctrl K, the scanner, undo, and the
+<!-- The frame of every screen of the program (spec 5.1): shell, global search, the scanner, undo, and the
      layers that open from anywhere: the order panel, the intake sheet and the preview of a document. -->
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -25,6 +25,7 @@
 	import { logout, revokeToken } from '#lib/api/auth.js';
 	import { ApiError, errorMessage, setUnauthenticatedHandler } from '#lib/api/client.js';
 	import { getClient, listClients } from '#lib/api/clients.js';
+	import { listStock } from '#lib/api/stock.js';
 	import { getOrder, listOrders, ordersByBarcode } from '#lib/api/orders.js';
 	import {
 		clearToken,
@@ -62,6 +63,7 @@
 	import { intake } from '#lib/intake/intake.svelte.js';
 	import IntakeSheet from '#lib/intake/IntakeSheet.svelte';
 	import { onOrderChanged } from '#lib/orders/events.js';
+	import { stockItemHref } from '#lib/stock/view.js';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import DisputeDialog from '#lib/orders/DisputeDialog.svelte';
 	import OrderPanel from '#lib/orders/OrderPanel.svelte';
@@ -73,7 +75,7 @@
 	import type { NavItem } from '#lib/ui/shell/nav.js';
 	import Button from '#lib/ui/Button.svelte';
 	import CommandPalette from '#lib/ui/CommandPalette.svelte';
-	import type { CommandItem } from '#lib/ui/commands.js';
+	import { SEARCH_SHORTCUT, type CommandItem } from '#lib/ui/commands.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import ShortcutsHelp from '#lib/ui/ShortcutsHelp.svelte';
@@ -184,18 +186,17 @@
 		if (app.can('stock_view')) stockCount.refresh();
 	});
 
-	// Ctrl K (spec 6.10).
+	// Global search (spec 6.10).
 	let paletteOpen = $state(false);
 	let paletteQuery = $state('');
 	let results = $state.raw<PaletteResults | null>(null);
 	let recent = $state.raw<OrderListItem[]>([]);
 	const search = createPaletteSearch(
-		{ listOrders, getOrder, listClients },
+		{ listOrders, getOrder, listClients, listStock },
 		{
 			result: (r) => (results = r),
-			// The query is answered (nothing found), so the spinner stops; the toast says why.
-			error: (e, query) => {
-				results = { query, orders: [], exact: null, clients: [] };
+			// Results from the other sections stay available when one request fails.
+			error: (e) => {
 				toast.show({ message: errorMessage(e), tone: 'danger' });
 			}
 		}
@@ -204,7 +205,8 @@
 	$effect(() => {
 		if (!paletteOpen) return untrack(() => search.cancel());
 		const query = paletteQuery;
-		untrack(() => search.search(query));
+		const access = { clients: app.can('clients_view') || canIntake, stock: app.can('stock_view') };
+		untrack(() => search.search(query, access));
 	});
 	$effect(() => {
 		if (!paletteOpen) return;
@@ -251,6 +253,7 @@
 			orders: current?.orders ?? [],
 			exact: current?.exact ?? null,
 			clients: current?.clients ?? [],
+			stock: current?.stock ?? [],
 			recent,
 			commands,
 			statusOf: (id) => app.statusById(id)
@@ -267,6 +270,7 @@
 		}
 		// A client: their panel on «Клиенты», with their orders.
 		if (kind === 'client') return void goto(resolve(clientHref(Number(value))));
+		if (kind === 'stock') return void goto(resolve(stockItemHref(Number(value))));
 		const [command, arg] = value.split(':');
 		if (command === 'intake') intake.open();
 		else if (command === 'blankAct') void printDocument('blank_intake_act', {});
@@ -309,7 +313,7 @@
 		})
 	);
 
-	// Keys of the frame; Ctrl/⌘+K and ? come with the palette and the help.
+	// Keys of the frame; Ctrl/⌘+F and ? come with the palette and the help.
 	$effect(() => {
 		if (canIntake) return registerHotkey('N', () => intake.open());
 	});
@@ -324,7 +328,7 @@
 		{
 			title: ru.shortcuts.general,
 			items: [
-				{ label: ru.shortcuts.find, shortcut: 'Mod+K' },
+				{ label: ru.shortcuts.find, shortcut: SEARCH_SHORTCUT },
 				{ label: ru.shortcuts.intake, shortcut: 'N' },
 				{ label: ru.shortcuts.undo, shortcut: 'Mod+Z' },
 				{ label: ru.shortcuts.help, shortcut: '?' },

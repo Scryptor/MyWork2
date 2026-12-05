@@ -27,7 +27,7 @@
 		open: boolean;
 		/** The rack to change; none — a new one. */
 		rack?: StockRack;
-		/** The points that can be chosen: not archived. */
+		/** Полный справочник нужен для подписи текущей точки, если она в архиве. */
 		points: ServicePoint[];
 		onsaved: (rack: StockRack) => void;
 	} = $props();
@@ -65,8 +65,13 @@
 
 	/** The points to choose from; the rack's own stays even when it has been archived since. */
 	const pointItems = $derived.by(() => {
-		const items = points.map((p) => ({ value: String(p.id), label: p.name }));
 		const own = rack?.service_point_id;
+		const items = points
+			.filter((p) => !p.archived || p.id === own)
+			.map((p) => ({
+				value: String(p.id),
+				label: p.archived ? ru.order.pointArchived(p.name) : p.name
+			}));
 		if (own != null && !items.some((i) => i.value === String(own))) {
 			items.push({ value: String(own), label: `№ ${own}` });
 		}

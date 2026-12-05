@@ -48,6 +48,20 @@ it('shows the feed without a composer to a reader', async () => {
 	expect(screen.queryByRole('textbox')).toBeNull();
 });
 
+it('links HTTP and HTTPS addresses in a comment and preserves the surrounding text', async () => {
+	const https = 'https://parts.example.test/плата_(v2)?id=7&rev=3';
+	const http = 'http://manual.example.test/repair#step2';
+	const body = `Плата (${https}), см. «${http}».\nОставить <b>текст</b> и javascript:alert(1), file:///tmp/x и https://:80 как есть.`;
+	vi.mocked(orderComments).mockResolvedValue({ items: [{ ...entry, body }], total: 1 });
+	render(OrderComments, { orderId: 20, canPost: false });
+	const paragraph = (await screen.findByRole('listitem')).querySelector('p')!;
+	expect(paragraph.textContent).toBe(body);
+	expect(paragraph.querySelector('b')).toBeNull();
+	const links = screen.getAllByRole('link');
+	expect(links.map((link) => link.textContent)).toEqual([https, http]);
+	expect(links.map((link) => link.getAttribute('href'))).toEqual([https, http]);
+});
+
 it('keeps its cursor and stops at the oldest entry if another master posts between pages', async () => {
 	const page = [4, 3, 2, 1].map((id) => ({ ...entry, id, body: `Запись ${id}` }));
 	vi.mocked(orderComments).mockImplementation(async (_orderId, limit, beforeId) => ({

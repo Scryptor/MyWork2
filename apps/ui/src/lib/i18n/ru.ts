@@ -479,7 +479,7 @@ export const ru = {
 	},
 	palette: {
 		title: 'Найти или выполнить',
-		placeholder: 'Найти заказ, клиента или команду…',
+		placeholder: 'Введите имя, название, номер или команду…',
 		empty: 'Ничего не найдено',
 		recent: 'Недавние',
 		orders: 'Заказы',
@@ -1117,7 +1117,7 @@ export const ru = {
 		timelineCut: (entries: string) => `Показаны последние ${entries}`,
 		entryForms: ['запись', 'записи', 'записей'],
 		notFound: (id: string) => `Заказ № ${id} не найден`,
-		notFoundHint: 'Проверьте номер или найдите заказ через Ctrl K'
+		notFoundHint: 'Проверьте номер или воспользуйтесь общим поиском'
 	},
 	bulk: {
 		status: 'Статус',
@@ -1713,6 +1713,7 @@ export const ru = {
 		noPoint: 'Не выбрана',
 		defaultMaster: 'Мастер по умолчанию',
 		defaultWarranty: 'Гарантия по умолчанию',
+		warrantyLoadFailed: 'Не удалось загрузить справочник гарантий',
 		noWarranty: 'Не задана',
 		notInDictionary: (value: string) => `${value} (нет в справочнике)`,
 		diagnosticsDays: 'Долгая диагностика, дней',
@@ -1826,7 +1827,7 @@ export const ru = {
 		} satisfies Record<DocumentKind, string>,
 		/** The menu of an order and its button. */
 		print: 'Печать',
-		/** A word Ctrl K finds «Пустой акт приёма» by. */
+		/** A word the global search finds «Пустой акт приёма» by. */
 		blankKeyword: 'бланк',
 		previewItem: 'Предпросмотр…',
 		/** The title of the preview: the document of an order, a sample of one, or the document itself. */

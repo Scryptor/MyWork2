@@ -14,13 +14,24 @@ test('a note from the panel and a reply from the card keep their authors, times 
 	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${order.id}(?!\\d)`) });
 	const section = { name: 'Комментарии мастеров', exact: true };
 	const notes = panel.getByRole('region', section);
-	await notes.getByRole('textbox', { name: 'Новая запись' }).fill('Проверил разъём');
+	const partUrl = 'https://parts.example.test/catalog/razem';
+	await notes
+		.getByRole('textbox', { name: 'Новая запись' })
+		.fill(`Проверил разъём. Деталь: ${partUrl}.`);
 	await notes.getByRole('button', { name: 'Добавить запись' }).click();
 	await expect(notes.getByRole('listitem')).toContainText('Проверил разъём');
+	await expect(notes.getByRole('link', { name: partUrl, exact: true })).toHaveAttribute(
+		'href',
+		partUrl
+	);
 	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
 	const card = page.getByRole('main');
 	const feed = card.getByRole('region', section);
 	await expect(feed.getByRole('listitem')).toContainText('Проверил разъём');
+	await expect(feed.getByRole('link', { name: partUrl, exact: true })).toHaveAttribute(
+		'href',
+		partUrl
+	);
 	await feed.getByRole('textbox', { name: 'Новая запись' }).fill('Деталь пришла');
 	await feed.getByRole('button', { name: 'Добавить запись' }).click();
 	await expect(feed.getByRole('listitem').first()).toContainText('Деталь пришла');

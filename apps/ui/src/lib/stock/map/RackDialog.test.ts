@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { POINTS } from '#lib/app/fixtures.test-helper.js';
 import { rack } from '../places.test-helper.js';
 
 const api = vi.hoisted(() => ({ createStockRack: vi.fn(), updateStockRack: vi.fn() }));
@@ -25,6 +26,30 @@ const current = { ...rack(4, 'B', 3, 5), label: 'Дисплеи' };
 beforeEach(() => vi.clearAllMocks());
 
 describe('RackDialog', () => {
+	it('shows the name of the current archived point and keeps it when renaming the rack', async () => {
+		const ui = userEvent.setup();
+		const rack = { ...current, service_point_id: 2 };
+		const points = [...POINTS, { id: 3, name: 'Филиал', sort_order: 3, archived: true }];
+		api.updateStockRack.mockResolvedValue({ ...rack, label: 'Экраны' });
+		render(Harness, { rack, points });
+		const point = screen.getByRole('combobox', { name: 'Точка' });
+		expect(point).toHaveTextContent('Склад (в архиве)');
+		point.focus();
+		await ui.keyboard('{Enter}');
+		const options = await screen.findAllByRole('option', { hidden: true });
+		expect(options.map((option) => option.textContent?.trim())).toEqual([
+			'Без точки',
+			'Центр',
+			'Склад (в архиве)'
+		]);
+		await ui.keyboard('{Escape}');
+		const label = screen.getByRole('textbox', { name: 'Подпись' });
+		await ui.clear(label);
+		await ui.type(label, 'Экраны');
+		await ui.click(screen.getByRole('button', { name: 'Сохранить' }));
+		expect(api.updateStockRack).toHaveBeenCalledWith(rack.id, { label: 'Экраны' });
+	});
+
 	it('warns when codes will change', async () => {
 		const ui = userEvent.setup();
 		render(Harness, { rack: current });

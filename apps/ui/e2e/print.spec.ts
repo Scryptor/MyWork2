@@ -400,10 +400,10 @@ test('«Выдать» after a warranty case opens the issue act after warranty'
 	await expectPage(previewOf(page, `Акт выдачи после гарантии · № ${o.id}`));
 });
 
-test('Ctrl K «Пустой акт приёма» opens the blank act', async ({ page }) => {
+test('Ctrl F «Пустой акт приёма» opens the blank act', async ({ page }) => {
 	await page.goto('/orders');
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await expect(palette).toBeVisible();
 	await palette.getByRole('combobox').fill('пустой акт');

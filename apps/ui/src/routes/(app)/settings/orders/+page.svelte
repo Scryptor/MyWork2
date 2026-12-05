@@ -44,6 +44,7 @@
 	let masters = $state.raw<MasterList>(null);
 	/** The warranties of the dictionary, not archived; `null` while not read (or not readable). */
 	let warranties = $state<string[] | null>(null);
+	let warrantyLoadFailed = $state(false);
 	// Each on its own: one not read leaves the other.
 	onMount(() => {
 		listMasters().then(
@@ -53,8 +54,7 @@
 		);
 		listDictionary('warranty').then(
 			(w) => (warranties = w.filter((i) => !i.archived).map((i) => i.value)),
-			// The warranty list keeps the saved one.
-			() => {}
+			() => (warrantyLoadFailed = true)
 		);
 	});
 	const master = $derived(editor.value('default_master_user_id', s.default_master_user_id) ?? null);
@@ -114,6 +114,7 @@
 		<Select
 			label={t.defaultWarranty}
 			help={ru.help.orders.defaultWarranty}
+			hint={warrantyLoadFailed ? t.warrantyLoadFailed : undefined}
 			items={warrantyItems}
 			disabled={locked}
 			error={editor.fieldError('default_warranty')}

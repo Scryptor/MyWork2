@@ -1,7 +1,10 @@
 import type { ClientListQuery } from '$api/ClientListQuery';
 import type { ClientPage } from '$api/ClientPage';
 import type { Order } from '$api/Order';
+import type { StockListQuery } from '$api/StockListQuery';
+import type { StockPage } from '$api/StockPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stockItem } from '#lib/stock/places.test-helper.js';
 import { ApiError } from '#lib/api/client.js';
 import type { CommandItem } from '#lib/ui/commands.js';
 import { STATUSES, client, clientListItem, item, order } from './fixtures.test-helper.js';
@@ -13,6 +16,8 @@ import {
 	paletteGroups,
 	type PaletteResults
 } from './palette.js';
+
+const allSources = { clients: true, stock: true };
 
 const COMMANDS: CommandItem[] = [
 	{ id: 'cmd:intake', label: 'Принять устройство' },
@@ -27,6 +32,7 @@ describe('paletteGroups', () => {
 			orders: [item(10481), item(104)],
 			exact: order(104),
 			clients: [],
+			stock: [],
 			recent: [],
 			commands: []
 		});
@@ -39,6 +45,7 @@ describe('paletteGroups', () => {
 			orders: [item(5)],
 			exact: null,
 			clients: [clientListItem(7)],
+			stock: [],
 			recent: [item(3), item(1)],
 			commands: COMMANDS
 		});
@@ -53,6 +60,7 @@ describe('paletteGroups', () => {
 			orders: [item(4200, { brand: 'Samsung', model: 'A52', client_name: 'ПЕТРОВ ВИКТОР' })],
 			exact: order(42, { brand: '', model: '', device_type: 'Ноутбук', status_id: 3 }),
 			clients: [],
+			stock: [],
 			recent: [],
 			commands: [],
 			statusOf
@@ -67,7 +75,7 @@ describe('paletteGroups', () => {
 		expect(other).toMatchObject({ label: '№ 4200', hint: 'Samsung A52 · Петров В.' });
 	});
 
-	it('a query gives orders, clients and the commands that match it', () => {
+	it('shows matching orders, clients, stock and commands', () => {
 		const g = paletteGroups({
 			query: 'тём',
 			orders: [],
@@ -78,14 +86,18 @@ describe('paletteGroups', () => {
 					phones: [{ phone: '89211234567', note: '' }]
 				})
 			],
+			stock: [stockItem()],
 			recent: [item(1)],
 			commands: COMMANDS
 		});
-		expect(g.map((x) => x.title)).toEqual(['Заказы', 'Клиенты', 'Команды']);
+		expect(g.map((x) => x.title)).toEqual(['Заказы', 'Клиенты', 'Склад', 'Команды']);
 		expect(g[1]!.items).toEqual([
 			{ id: 'client:7', label: 'Тёмкин Олег', hint: '+7 921 123-45-67' }
 		]);
-		expect(g[2]!.items.map((i) => i.id)).toEqual(['cmd:theme:dark']);
+		expect(g[2]!.items).toEqual([
+			{ id: 'stock:7', label: 'Дисплей iPhone', hint: 'Арт. 7 · 5 шт.' }
+		]);
+		expect(g[3]!.items.map((i) => i.id)).toEqual(['cmd:theme:dark']);
 	});
 });
 
@@ -116,6 +128,9 @@ describe('createPaletteSearch', () => {
 			),
 			listClients: vi.fn<(q: ClientListQuery, signal?: AbortSignal) => Promise<ClientPage>>(
 				async () => ({ items: [clientListItem(7)], total: 1 })
+			),
+			listStock: vi.fn<(q: StockListQuery, signal?: AbortSignal) => Promise<StockPage>>(
+				async () => ({ items: [stockItem()], total: 1, place: null })
 			)
 		};
 		const results: (PaletteResults | null)[] = [];
@@ -129,9 +144,9 @@ describe('createPaletteSearch', () => {
 
 	it('waits 150 ms after the last key and asks orders, the exact number and clients', async () => {
 		const { deps, results, search } = setup();
-		search.search('1');
-		search.search('10');
-		search.search('104');
+		search.search('1', allSources);
+		search.search('10', allSources);
+		search.search('104', allSources);
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS - 1);
 		expect(deps.listOrders).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1);
@@ -139,9 +154,45 @@ describe('createPaletteSearch', () => {
 		expect(deps.listOrders.mock.calls[0]![0]).toEqual({ query: '104', limit: 5 });
 		expect(deps.getOrder.mock.calls[0]![0]).toBe(104);
 		expect(deps.listClients.mock.calls[0]![0]).toEqual({ query: '104', limit: 5 });
+		expect(deps.listStock).toHaveBeenCalledWith(
+			{ query: '104', limit: 5 },
+			expect.any(AbortSignal)
+		);
 		expect(results).toEqual([
-			{ query: '104', orders: [item(104)], exact: order(104), clients: [clientListItem(7)] }
+			{
+				query: '104',
+				orders: [item(104)],
+				exact: order(104),
+				clients: [clientListItem(7)],
+				stock: [stockItem()]
+			}
 		]);
+	});
+
+	it('only searches the sources available to this employee', async () => {
+		const { deps, results, search } = setup();
+		search.search('деталь', { clients: false, stock: true });
+		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
+		expect(deps.listClients).not.toHaveBeenCalled();
+		expect(results[0]).toMatchObject({ stock: [stockItem()], clients: [] });
+
+		search.search('Петров', { clients: true, stock: false });
+		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
+		expect(deps.listStock).toHaveBeenCalledTimes(1);
+		expect(results[1]).toMatchObject({ stock: [], clients: [clientListItem(7)] });
+	});
+
+	it('a stock failure keeps the orders and clients that were found', async () => {
+		const { deps, results, errors, search } = setup();
+		deps.listStock.mockRejectedValueOnce(new Error('Нет связи'));
+		search.search('Петров', allSources);
+		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
+		expect(results[0]).toMatchObject({
+			orders: [item(104)],
+			clients: [clientListItem(7)],
+			stock: []
+		});
+		expect(errors).toHaveLength(1);
 	});
 
 	it('a new query aborts the request in flight; its late answer is dropped', async () => {
@@ -152,9 +203,9 @@ describe('createPaletteSearch', () => {
 			await new Promise<void>((done) => (release = done));
 			return { items: [item(1)], total: 1 };
 		});
-		search.search('старый');
+		search.search('старый', allSources);
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
-		search.search('новый');
+		search.search('новый', allSources);
 		expect(signals[0]!.aborted).toBe(true);
 		release();
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
@@ -164,10 +215,10 @@ describe('createPaletteSearch', () => {
 	it('a missing exact number is silent, a text query does not ask for it', async () => {
 		const { deps, results, errors, search } = setup();
 		deps.getOrder.mockRejectedValueOnce(new ApiError(404, 'not_found', 'Нет', null));
-		search.search('999');
+		search.search('999', allSources);
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
 		expect(results[0]).toMatchObject({ exact: null });
-		search.search('Петров');
+		search.search('Петров', allSources);
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
 		expect(deps.getOrder).toHaveBeenCalledTimes(1);
 		expect(errors).toEqual([]);
@@ -175,16 +226,16 @@ describe('createPaletteSearch', () => {
 
 	it('an empty query answers null at once; other failures go to error', async () => {
 		const { deps, results, errors, search } = setup();
-		search.search('   ');
+		search.search('   ', allSources);
 		expect(results).toEqual([null]);
 		deps.listClients.mockRejectedValueOnce(
 			new ApiError(0, 'network', 'Нет связи с сервером', null)
 		);
-		search.search('Петров');
+		search.search('Петров', allSources);
 		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
 		expect(errors).toHaveLength(1);
 		expect(errors[0]![1]).toBe('Петров');
-		expect(results).toEqual([null]);
+		expect(results[1]).toMatchObject({ orders: [item(104)], stock: [stockItem()], clients: [] });
 	});
 });
 

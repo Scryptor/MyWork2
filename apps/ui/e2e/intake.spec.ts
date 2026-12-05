@@ -283,6 +283,24 @@ test('missing required fields block «Принять» and are listed', async ({
 	await expect(toastsOf(page)).not.toContainText('Принят');
 });
 
+test('после Tab ввод с клавиатуры заменяет всю сумму в поле «Оценка до»', async ({ page }) => {
+	await openIntake(page);
+	const sheet = sheetOf(page);
+	const estimate = sheet.getByRole('textbox', { name: 'Оценка до' });
+	const original = '12345,67';
+	await estimate.fill(original);
+	await sheet.getByRole('textbox', { name: 'Оценка от' }).focus();
+	await expect(estimate).toHaveValue(/^12\s345,67$/);
+
+	await page.keyboard.press('Tab');
+	await expect(estimate).toBeFocused();
+	await expect(estimate).toHaveValue(original);
+	await expect(estimate).toHaveJSProperty('selectionStart', 0);
+	await expect(estimate).toHaveJSProperty('selectionEnd', original.length);
+	await page.keyboard.type('98,76');
+	await expect(estimate).toHaveValue('98,76');
+});
+
 test('a wrong amount blocks «Принять» until fixed', async ({ page }) => {
 	await openIntake(page);
 	await phoneOf(page).fill(uniqPhone());

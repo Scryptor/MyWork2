@@ -182,10 +182,10 @@ test('compact density makes table rows 28px', async ({ page, request }) => {
 	expect(Math.round(box!.height)).toBe(28);
 });
 
-test('Ctrl K «Внешний вид» opens the section', async ({ page }) => {
+test('Ctrl F «Внешний вид» opens the section', async ({ page }) => {
 	await page.goto('/orders');
 	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const dialog = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await dialog.getByRole('combobox').fill('Внешний вид');
 	await dialog.getByRole('option', { name: /Внешний вид/ }).click();

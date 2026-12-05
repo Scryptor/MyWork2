@@ -76,8 +76,8 @@ test.describe('navigation', () => {
 		await expect(section.getByText('Содержимое: history')).toBeVisible();
 	});
 
-	test('CommandPalette: Mod+K, filter, Enter selects, Esc closes', async ({ page }) => {
-		await page.keyboard.press(`${await mod(page)}+KeyK`);
+	test('CommandPalette: Mod+F, filter, Enter selects, Esc closes', async ({ page }) => {
+		await page.keyboard.press(`${await mod(page)}+KeyF`);
 		const dialog = page.getByRole('dialog', { name: 'Найти или выполнить' });
 		await expect(dialog).toBeVisible();
 		const input = dialog.getByRole('combobox');
@@ -89,7 +89,7 @@ test.describe('navigation', () => {
 		await expect(dialog).toBeHidden();
 		await expect(page.getByText('Выбрано: Принять устройство')).toBeVisible();
 
-		await page.keyboard.press(`${await mod(page)}+KeyK`);
+		await page.keyboard.press(`${await mod(page)}+KeyF`);
 		await expect(dialog).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(dialog).toBeHidden();
@@ -97,7 +97,7 @@ test.describe('navigation', () => {
 
 	test('CommandPalette: Mod+Enter passes alt', async ({ page }) => {
 		const m = await mod(page);
-		await page.keyboard.press(`${m}+KeyK`);
+		await page.keyboard.press(`${m}+KeyF`);
 		const dialog = page.getByRole('dialog', { name: 'Найти или выполнить' });
 		await dialog.getByRole('combobox').fill('прин');
 		await page.keyboard.press(`${m}+Enter`);

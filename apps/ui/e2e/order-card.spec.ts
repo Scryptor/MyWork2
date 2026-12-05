@@ -143,7 +143,7 @@ test('warranty case on an issued order', async ({ page, request }) => {
 	expect(after.issued_at).toBe(issuedAt);
 });
 
-test('the card edits the device and opens from Ctrl K with Ctrl/⌘+Enter', async ({
+test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', async ({
 	page,
 	request
 }) => {
@@ -156,7 +156,7 @@ test('the card edits the device and opens from Ctrl K with Ctrl/⌘+Enter', asyn
 	});
 	await page.goto('/orders');
 	await expect(gridOf(page)).toBeVisible();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await palette.getByRole('combobox').fill(String(o.id));
 	await expect(palette.getByRole('option').first()).toContainText(`№ ${o.id}`);
@@ -311,7 +311,7 @@ test('the order of the card does not open in the panel over it', async ({ page, 
 	];
 	await openCard(page, shown.id);
 	async function find(id: number) {
-		await page.keyboard.press(`${await mod(page)}+KeyK`);
+		await page.keyboard.press(`${await mod(page)}+KeyF`);
 		const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 		await palette.getByRole('combobox').fill(String(id));
 		await expect(palette.getByRole('option').first()).toContainText(`№ ${id}`);

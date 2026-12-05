@@ -7,6 +7,9 @@ import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderPage } from '$api/OrderPage';
 import type { Status } from '$api/Status';
+import type { StockItem } from '$api/StockItem';
+import type { StockListQuery } from '$api/StockListQuery';
+import type { StockPage } from '$api/StockPage';
 import { ApiError } from '#lib/api/client.js';
 import { displayName, formatPhone, shortName } from '#lib/format/index.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -49,14 +52,15 @@ export interface PaletteInput {
 	/** The order whose number is the query, if there is one. */
 	exact: Order | null;
 	clients: ClientListItem[];
+	stock: StockItem[];
 	recent: OrderListItem[];
 	commands: CommandItem[];
 	statusOf?: (id: number) => Status | undefined;
 }
 
 /**
- * Groups of Ctrl K (spec 6.10): an empty query gives «Недавние» and «Команды»; otherwise «Заказы» (the
- * order with this number first, once), «Клиенты» and the matching «Команды».
+ * Global search groups (spec 6.10): an empty query gives «Недавние» and «Команды»; otherwise «Заказы» (the
+ * order with this number first, once), «Клиенты», «Склад» and the matching «Команды».
  */
 export function paletteGroups(input: PaletteInput): CommandGroup[] {
 	const { statusOf } = input;
@@ -85,6 +89,15 @@ export function paletteGroups(input: PaletteInput): CommandGroup[] {
 		},
 		{ id: 'clients', title: ru.palette.clients, items: input.clients.map(clientCommand) },
 		{
+			id: 'stock',
+			title: ru.stock.title,
+			items: input.stock.map((item) => ({
+				id: `stock:${item.id}`,
+				label: item.display_name,
+				hint: `${ru.stock.article(item.id)} · ${ru.stock.pieces(item.quantity)}`
+			}))
+		},
+		{
 			id: 'commands',
 			title: ru.palette.commands,
 			items: filterCommands(input.commands, input.query)
@@ -105,19 +118,26 @@ export interface PaletteResults {
 	orders: OrderListItem[];
 	exact: Order | null;
 	clients: ClientListItem[];
+	stock: StockItem[];
 }
 
 export interface PaletteDeps {
 	listOrders(q: OrderListQuery, signal?: AbortSignal): Promise<OrderPage>;
 	getOrder(id: number, signal?: AbortSignal): Promise<Order>;
 	listClients(q: ClientListQuery, signal?: AbortSignal): Promise<ClientPage>;
+	listStock(q: StockListQuery, signal?: AbortSignal): Promise<StockPage>;
+}
+
+interface SearchAccess {
+	clients: boolean;
+	stock: boolean;
 }
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /**
- * The searches of Ctrl K: PALETTE_DELAY_MS after the last key, each one aborting the one before.
+ * Global search: PALETTE_DELAY_MS after the last key, each one aborting the one before.
  * An empty query answers `null` at once (the palette shows «Недавние»).
  */
 export function createPaletteSearch(
@@ -134,29 +154,35 @@ export function createPaletteSearch(
 		controller = null;
 	}
 
-	async function run(query: string, c: AbortController) {
+	async function run(query: string, c: AbortController, access: SearchAccess) {
 		const n = exactNumber(query);
-		try {
-			const [orders, exact, clients] = await Promise.all([
-				deps.listOrders({ query, limit: LIMIT }, c.signal).then((p) => p.items),
-				n === null
-					? null
-					: deps.getOrder(n, c.signal).catch((e: unknown) => {
-							if (isNotFound(e)) return null;
-							throw e;
-						}),
-				deps.listClients({ query, limit: LIMIT }, c.signal).then((p) => p.items)
-			]);
-			if (!c.signal.aborted) on.result({ query, orders, exact, clients });
-		} catch (e) {
-			if (!c.signal.aborted && !isAbort(e)) on.error(e, query);
-		} finally {
-			if (controller === c) controller = null;
-		}
+		const page = { query, limit: LIMIT };
+		const [orders, exact, clients, stock] = await Promise.allSettled([
+			deps.listOrders(page, c.signal).then((p) => p.items),
+			n === null
+				? null
+				: deps.getOrder(n, c.signal).catch((e: unknown) => {
+						if (isNotFound(e)) return null;
+						throw e;
+					}),
+			access.clients ? deps.listClients(page, c.signal).then((p) => p.items) : [],
+			access.stock ? deps.listStock(page, c.signal).then((p) => p.items) : []
+		]);
+		if (c.signal.aborted) return;
+		controller = null;
+		on.result({
+			query,
+			orders: orders.status === 'fulfilled' ? orders.value : [],
+			exact: exact.status === 'fulfilled' ? exact.value : null,
+			clients: clients.status === 'fulfilled' ? clients.value : [],
+			stock: stock.status === 'fulfilled' ? stock.value : []
+		});
+		const failure = [orders, exact, clients, stock].find((r) => r.status === 'rejected');
+		if (failure && !isAbort(failure.reason)) on.error(failure.reason, query);
 	}
 
 	return {
-		search(raw: string): void {
+		search(raw: string, access: SearchAccess): void {
 			cancel();
 			const query = raw.trim();
 			if (query === '') {
@@ -167,7 +193,7 @@ export function createPaletteSearch(
 				timer = undefined;
 				const c = new AbortController();
 				controller = c;
-				void run(query, c);
+				void run(query, c, access);
 			}, PALETTE_DELAY_MS);
 		},
 		cancel

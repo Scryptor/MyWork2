@@ -189,6 +189,12 @@ test('without stock_view there is no «Склад»', async ({ page, browser }) 
 		await expect(nav.getByRole('link', { name: 'Заказы' })).toBeVisible();
 		await expect(nav.getByRole('link', { name: /^Склад/ })).toHaveCount(0);
 
+		await user.page.keyboard.press(`${await mod(user.page)}+KeyF`);
+		const palette = panelOf(user.page, 'Найти или выполнить');
+		await palette.getByRole('combobox').fill(uniq('Деталь'));
+		await expect(palette.getByText('Ничего не найдено')).toBeVisible();
+		await user.page.keyboard.press('Escape');
+
 		await user.page.goto('/stock');
 		await expect(user.page.getByText('Нет доступа к складу')).toBeVisible();
 		await expect(user.page.getByText('Нужно право «Просмотр склада»')).toBeVisible();
@@ -291,14 +297,23 @@ test('an item is deleted', async ({ page }) => {
 	expect(gone.status()).toBe(404);
 });
 
-test('readonly without stock_edit', async ({ page, browser }) => {
+test('global search opens a stock item for an employee with only stock_view', async ({
+	page,
+	browser
+}) => {
 	const id = uniq('r');
 	await signInAdmin(page);
 	const item = await makeItem(page, id, { name: `Чтение ${id}` });
 	const login = await makeUser(page, ['stock_view']);
 	const user = await signInAs(browser, login);
 	try {
-		await user.page.goto(`/stock?item=${item.id}`);
+		await user.page.keyboard.press(`${await mod(user.page)}+KeyF`);
+		const palette = panelOf(user.page, 'Найти или выполнить');
+		await palette.getByRole('combobox').fill(id);
+		const result = palette.getByRole('option', { name: new RegExp(item.display_name) });
+		await expect(result).toHaveAttribute('aria-selected', 'true');
+		await user.page.keyboard.press('Enter');
+		await expect(user.page).toHaveURL(new RegExp(`/stock\\?item=${item.id}$`));
 		const panel = panelOf(user.page, `Чтение ${id}`);
 		await expect(panel).toBeVisible();
 		await expect(panel.getByRole('textbox', { name: 'Цена' })).toBeDisabled();

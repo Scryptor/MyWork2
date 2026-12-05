@@ -10,6 +10,7 @@ vi.mock('#lib/api/catalogs.js', () => api);
 const masters = vi.hoisted(() => ({ listMasters: vi.fn() }));
 vi.mock('#lib/api/masters.js', () => masters);
 const state = vi.hoisted(() => ({
+	canManageSettings: true,
 	settings: {
 		default_service_point_id: null,
 		default_master_user_id: null,
@@ -23,7 +24,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
-		can: () => true,
+		can: (permission: string) => permission === 'settings_manage' && state.canManageSettings,
 		get settings() {
 			return state.settings;
 		},
@@ -50,6 +51,7 @@ const item = (id: number, value: string, archived = false) => ({
 });
 
 beforeEach(() => {
+	state.canManageSettings = true;
 	api.listDictionary.mockReset();
 	api.updateSettings.mockReset();
 	api.listDictionary.mockImplementation(async (kind: string) =>
@@ -187,13 +189,42 @@ describe('«Гарантия по умолчанию»', () => {
 		expect(hint).not.toHaveTextContent('пишите его');
 	});
 
-	it('the dictionary not read: the saved value is shown as it is, without a mark', async () => {
+	it('при сбое справочника показывает причину у поля и оставляет доступные варианты', async () => {
 		api.listDictionary.mockRejectedValue(new TypeError('Failed to fetch'));
 		state.settings = { ...state.settings, default_warranty: '45 суток' };
 		render(Page);
-		await waitFor(() => expect(api.listDictionary).toHaveBeenCalled());
-		expect(screen.getByRole('combobox', { name: 'Гарантия по умолчанию' })).toHaveTextContent(
-			/^45 суток$/
+		const box = screen.getByRole('combobox', { name: 'Гарантия по умолчанию' });
+		await waitFor(() =>
+			expect(box).toHaveAccessibleDescription('Не удалось загрузить справочник гарантий')
 		);
+		expect(box).toHaveTextContent(/^45 суток$/);
+		await openWarranty();
+		expect(optionTexts()).toEqual(['Не задана', '45 суток']);
+		expect(api.updateSettings).not.toHaveBeenCalled();
+		await userEvent.click(option('Не задана'));
+		await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ default_warranty: '' }));
+	});
+
+	it('пустой справочник сохраняет варианты без сообщения о сбое', async () => {
+		api.listDictionary.mockResolvedValue([]);
+		render(Page);
+		const box = screen.getByRole('combobox', { name: 'Гарантия по умолчанию' });
+		await waitFor(() => expect(box).toHaveTextContent('30 дней (нет в справочнике)'));
+		expect(box).not.toHaveAccessibleDescription(/не удалось/i);
+		await openWarranty();
+		expect(optionTexts()).toEqual(['Не задана', '30 дней (нет в справочнике)']);
+	});
+
+	it('без права изменения настроек показывает сбой и сохранённую гарантию в закрытом для записи поле', async () => {
+		state.canManageSettings = false;
+		api.listDictionary.mockRejectedValue(new TypeError('Failed to fetch'));
+		render(Page);
+		const box = screen.getByRole('combobox', { name: 'Гарантия по умолчанию' });
+		await waitFor(() =>
+			expect(box).toHaveAccessibleDescription('Не удалось загрузить справочник гарантий')
+		);
+		expect(box).toHaveTextContent(/^30 дней$/);
+		expect(box).toBeDisabled();
+		expect(api.updateSettings).not.toHaveBeenCalled();
 	});
 });

@@ -206,7 +206,7 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		'[role="menuitem"]',
 		'[role="menuitemradio"]',
 		'[role="menuitemcheckbox"]',
-		// Ctrl K: its commands and found records are the options of a listbox.
+		// Ctrl F: its commands and found records are the options of a listbox.
 		'[role="option"]',
 		// The sidebar, the subsections of «Настройки», «открыть» and the other links.
 		'a[href]',

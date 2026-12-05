@@ -28,7 +28,7 @@ import {
 
 test.describe.configure({ mode: 'parallel' });
 
-// The program writes the keys as on the system: «⌘K» on a Mac, «Ctrl K» elsewhere, which is longer. The
+// The program writes the keys as on the system: «⌘F» on a Mac, «Ctrl F» elsewhere, which is longer. The
 // sweep goes with the longer one everywhere (as CI on Linux does), so a Mac does not hide a cut label.
 test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() =>
@@ -843,10 +843,10 @@ for (const c of SCREEN_CASES) {
 			await page.keyboard.press('Escape');
 			await expect(issue).toBeHidden();
 
-			// Ctrl K with the orders found.
+			// Ctrl F with the orders found.
 			await page.goto('/orders');
 			await expect(grid).toBeVisible();
-			await page.keyboard.press(`${await mod(page)}+KeyK`);
+			await page.keyboard.press(`${await mod(page)}+KeyF`);
 			const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 			await palette.getByRole('combobox').fill(seed.marker);
 			await expect(palette.getByRole('option').nth(3)).toBeVisible();

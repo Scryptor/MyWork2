@@ -250,7 +250,7 @@ test('an order of the client opens its panel with «← к клиенту», and
 
 // MyWork 2 did not open an order clicked in the client's list of earlier orders: here every way to
 // the client's panel ends in an order panel, for the older order as well as the newer one.
-test('earlier orders open from the client panel reached by Ctrl K and by «открыть»', async ({
+test('earlier orders open from the client panel reached by Ctrl F and by «открыть»', async ({
 	page,
 	request
 }) => {
@@ -265,10 +265,10 @@ test('earlier orders open from the client panel reached by Ctrl K and by «от�
 			.getByRole('list', { name: 'Заказы клиента' })
 			.getByRole('button', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 
-	// Ctrl K: the client, then the older order of their list.
+	// Ctrl F: the client, then the older order of their list.
 	await page.goto('/orders?chips=all');
 	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await palette.getByRole('combobox').fill(name);
 	await palette.getByRole('option', { name: new RegExp(`^${name}`) }).click();
@@ -416,7 +416,7 @@ test('«Похожие» shows clients with a twin; the panel offers the twin', 
 	await expect(page).toHaveURL(new RegExp(`client=${b.id}`));
 });
 
-test('«Клиенты» is in the menu; a client of an order and of Ctrl K opens there', async ({
+test('«Клиенты» is in the menu; a client of an order and of Ctrl F opens there', async ({
 	page,
 	request
 }) => {
@@ -430,10 +430,10 @@ test('«Клиенты» is in the menu; a client of an order and of Ctrl K open
 	await expect(page).toHaveURL(/\/clients$/);
 	await expect(gridOf(page)).toBeVisible();
 
-	// Ctrl K: a client opens on «Клиенты».
+	// Ctrl F: a client opens on «Клиенты».
 	await page.goto('/orders?chips=all');
 	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
-	await page.keyboard.press(`${await mod(page)}+KeyK`);
+	await page.keyboard.press(`${await mod(page)}+KeyF`);
 	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await palette.getByRole('combobox').fill(name);
 	await palette.getByRole('option', { name: new RegExp(`^${name}`) }).click();
