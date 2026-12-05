@@ -61,6 +61,16 @@ jobs:
         working-directory: apps/ui
       - run: npm ci
         working-directory: apps/desktop
+      # Apple принимает три числа для версии приложения и отдельный возрастающий номер сборки.
+      - name: Подготовить версию приложения для macOS
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          version=$(node -p "require('./tauri.conf.json').version.split(/[+-]/)[0]")
+          test -f Info.plist || plutil -create xml1 Info.plist
+          plutil -replace CFBundleShortVersionString -string "$version" Info.plist
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" Info.plist
       - name: Собрать установщик
         working-directory: apps/desktop
         env:

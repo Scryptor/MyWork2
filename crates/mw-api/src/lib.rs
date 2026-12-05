@@ -98,7 +98,7 @@ impl Modify for CommonDoc {
     fn modify(&self, openapi: &mut OpenApi) {
         openapi.info = InfoBuilder::new()
             .title("MyWork 3 API")
-            .version(env!("CARGO_PKG_VERSION"))
+            .version(mw_domain::product_version())
             .description(Some(API_DESCRIPTION))
             .license(Some(
                 LicenseBuilder::new()

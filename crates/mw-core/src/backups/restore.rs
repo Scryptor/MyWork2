@@ -604,7 +604,7 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
         format: MANIFEST_FORMAT,
         kind: BackupKind::BeforeRestore,
         created_at: marker.requested_at,
-        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+        app_version: mw_domain::product_version().to_owned(),
         source: std::fs::canonicalize(data_dir)
             .unwrap_or_else(|_| data_dir.to_path_buf())
             .to_string_lossy()

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// Сервер MyWork.
 #[derive(Parser)]
-#[command(name = "mw-server", version, about = "Сервер MyWork")]
+#[command(name = "mw-server", version = mw_domain::product_version(), about = "Сервер MyWork")]
 pub struct Cli {
     /// Адрес и порт, на которых слушает сервер.
     #[arg(long, env = "MW_LISTEN", default_value = DEFAULT_LISTEN)]

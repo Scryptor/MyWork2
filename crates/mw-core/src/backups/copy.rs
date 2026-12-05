@@ -175,7 +175,7 @@ pub(crate) fn finish_copy(
             format: MANIFEST_FORMAT,
             kind: plan.kind,
             created_at: plan.at,
-            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            app_version: mw_domain::product_version().to_owned(),
             source: plan.source.clone(),
             database_bytes: std::fs::metadata(partial.join("mywork.db"))?.len(),
             files: stats.files,

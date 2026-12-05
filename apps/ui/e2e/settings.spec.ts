@@ -471,14 +471,16 @@ test.describe('server settings', () => {
 		const installer = JSON.parse(
 			await readFile(new URL('../../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')
 		) as { version: string };
+		// В SemVer установщика четвёртый компонент стабильного выпуска записан как +N.
+		const shownVersion = installer.version.replace(/^(\d+\.\d+\.\d+)\+(\d+)$/, '$1.$2');
 		const info = (await (await request.get('/api/v1/server-info')).json()) as ServerInfo;
 		const about = (await (await request.get('/api/v1/about')).json()) as AboutInfo;
 		await page.goto('/settings/about');
 		await expect(page.getByRole('heading', { name: 'О программе' })).toBeVisible();
-		expect(info.version).toBe(installer.version);
-		expect(about.version).toBe(installer.version);
+		expect(info.version).toBe(shownVersion);
+		expect(about.version).toBe(shownVersion);
 		expect(info.api_version).toBe(1);
-		await expect(page.getByText(installer.version, { exact: true })).toBeVisible();
+		await expect(page.getByText(shownVersion, { exact: true })).toBeVisible();
 		await expect(page.getByText(about.database, { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Скопировать' })).toBeVisible();
 	});

@@ -71,3 +71,6 @@ pub mod stock;
 pub mod stock_place;
 pub mod validation;
 pub mod warranty;
+
+mod version;
+pub use version::product_version;

@@ -24,7 +24,7 @@ pub(super) async fn server_info(
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
         app: "mw".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: mw_domain::product_version().into(),
         api_version: crate::API_VERSION,
         auth_required: !(state.config.loopback() && open_mode),
         has_users: !open_mode,
@@ -59,7 +59,7 @@ pub(super) async fn about(
 ) -> Result<Json<AboutInfo>, ApiError> {
     let (orders, clients) = state.core.about_totals(&actor).await?;
     Ok(Json(AboutInfo {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: mw_domain::product_version().into(),
         database: state.core.database_label().into(),
         data_dir: state
             .core

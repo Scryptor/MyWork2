@@ -103,7 +103,7 @@ pub fn run() {
         }
     };
     install_crash_report(log_dir.map(|dir| dir.join(CRASH_FILE)));
-    tracing::info!("MyWork {} для компьютера", env!("CARGO_PKG_VERSION"));
+    tracing::info!("MyWork {} для компьютера", mw_server::product_version());
 
     let desktop = Desktop {
         running: Mutex::new(None),

@@ -452,7 +452,7 @@ async fn dictionary_archive_usage_next_number_and_about() {
 
         let r = t.get("/api/v1/about", Some(&admin)).await;
         assert_eq!(r.status, 200);
-        assert_eq!(r.body["version"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(r.body["version"], json!(mw_domain::product_version()));
         assert_eq!(
             (&r.body["orders"], &r.body["clients"]),
             (&json!(0), &json!(0))
