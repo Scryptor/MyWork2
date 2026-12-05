@@ -2,7 +2,7 @@
 
 1. Заведите issue с описанием задачи: https://github.com/Scryptor/MyWork2/issues.
 2. Создайте ветку от `main` под эту задачу.
-3. Откройте pull request в https://github.com/Scryptor/MyWork2: все проверки (fmt, clippy, тесты, для интерфейса — `npm run verify` и `npm run test:e2e`) должны быть зелёными.
+3. Откройте pull request в https://github.com/Scryptor/MyWork2: для изменений программы, сборки или тестов должны пройти fmt, clippy и тесты, для интерфейса — `npm run verify` и `npm run test:e2e`. Для правок только документации, TODO и иллюстраций проверьте текст, ссылки и изображения, как описано в [правилах проекта](AGENTS.md).
 4. Правила работы с кодом описаны в [AGENTS.md](AGENTS.md).
 
 ## Интерфейс
