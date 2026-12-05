@@ -26,6 +26,8 @@ pub enum CoreError {
     InUse(String),
     #[error("недостаточно прав: {}", .0.label_ru())]
     Forbidden(Permission),
+    #[error("Отмечать выполнение могут автор и исполнители поручения")]
+    AssignmentParticipationRequired,
     #[error("неверный логин или пароль")]
     InvalidCredentials,
     #[error("Программа уже настроена")]

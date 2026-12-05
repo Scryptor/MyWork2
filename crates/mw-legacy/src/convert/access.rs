@@ -101,6 +101,14 @@ fn group_permissions(
             }
         }
     }
+    // Полный администратор MyWork 2 получает и новые права мастерской.
+    if FLAG_PERMISSIONS
+        .iter()
+        .flat_map(|(_, permissions)| permissions.iter())
+        .all(|permission| set.contains(*permission))
+    {
+        set.insert(Permission::AssignmentsUse);
+    }
     set
 }
 

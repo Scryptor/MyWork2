@@ -47,17 +47,22 @@ pub struct ImportTarget {
     pub audit_entries: u64,
     /// Позиции склада, и удалённые тоже: их номера заняты.
     pub stock_items: u64,
+    pub assignments: u64,
+    /// Непустые закреплённые объявления.
+    pub assignment_notices: u64,
 }
 
 impl ImportTarget {
     /// База считается пустой, если в ней нет ни клиентов, ни заказов, ни пользователей, ни журнала,
-    /// ни позиций склада.
+    /// ни позиций склада, поручений и закреплённого объявления.
     pub fn is_empty(&self) -> bool {
         self.clients == 0
             && self.orders == 0
             && self.users == 0
             && self.audit_entries == 0
             && self.stock_items == 0
+            && self.assignments == 0
+            && self.assignment_notices == 0
     }
 }
 

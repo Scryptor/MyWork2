@@ -18,6 +18,7 @@
 </script>
 
 <script lang="ts">
+	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import Bookmark from '@lucide/svelte/icons/bookmark';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
@@ -41,6 +42,7 @@
 	const STOCK = resolve('stock');
 	const REPORTS = resolve('reports');
 	const SETTINGS = resolve('settings');
+	const ASSIGNMENTS = resolve('assignments');
 
 	// «Мои виды»: views of the orders list saved on this device (the «Фильтры ▾» menu saves them).
 	const views = $derived<NavItem[]>(
@@ -109,6 +111,16 @@
 					: []),
 				...(canSeeReports
 					? [{ id: 'reports', label: ru.app.reports, icon: ChartColumn, href: REPORTS }]
+					: []),
+				...(app.can('assignments_use')
+					? [
+							{
+								id: 'assignments',
+								label: ru.app.assignments,
+								icon: ClipboardList,
+								href: ASSIGNMENTS
+							}
+						]
 					: [])
 			]
 		},
@@ -134,6 +146,7 @@
 		if (page.url.pathname === CLIENTS) return 'clients';
 		if (page.url.pathname === STOCK) return 'stock';
 		if (page.url.pathname === REPORTS) return 'reports';
+		if (page.url.pathname === ASSIGNMENTS) return 'assignments';
 		// The template editor is opened from «Документы и реквизиты»: it belongs to «Настройки» too.
 		if (page.url.pathname.startsWith(SETTINGS) || page.route.id?.startsWith('/(app)/templates/'))
 			return 'settings';

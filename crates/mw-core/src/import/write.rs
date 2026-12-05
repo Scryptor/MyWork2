@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{
-    attachment, audit_log, client, client_phone, dictionary_item, legacy_import, legacy_row, order,
-    order_comment, order_part, order_payment, order_tracking, role, service_point, session,
-    setting, status, stock_item, stock_place, stock_rack, user,
+    assignment, assignment_notice, attachment, audit_log, client, client_phone, dictionary_item,
+    legacy_import, legacy_row, order, order_comment, order_part, order_payment, order_tracking,
+    role, service_point, session, setting, status, stock_item, stock_place, stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
@@ -270,6 +270,11 @@ async fn target_state(conn: &impl ConnectionTrait) -> Result<ImportTarget, CoreE
         users: user::Entity::find().count(conn).await?,
         audit_entries: audit_log::Entity::find().count(conn).await?,
         stock_items: stock_item::Entity::find().count(conn).await?,
+        assignments: assignment::Entity::find().count(conn).await?,
+        assignment_notices: assignment_notice::Entity::find()
+            .filter(assignment_notice::Column::Text.ne(""))
+            .count(conn)
+            .await?,
     })
 }
 
@@ -296,6 +301,8 @@ where
 }
 
 async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
+    use sea_orm::sea_query::{Expr, ExprTrait};
+
     session::Entity::delete_many().exec(conn).await?;
     attachment::Entity::delete_many().exec(conn).await?;
     legacy_row::Entity::delete_many().exec(conn).await?;
@@ -311,6 +318,16 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     stock_item::Entity::delete_many().exec(conn).await?;
     client_phone::Entity::delete_many().exec(conn).await?;
     client::Entity::delete_many().exec(conn).await?;
+    assignment::Entity::delete_many().exec(conn).await?;
+    assignment_notice::Entity::update_many()
+        .col_expr(assignment_notice::Column::Text, Expr::value(""))
+        .col_expr(
+            assignment_notice::Column::Version,
+            Expr::col(assignment_notice::Column::Version).add(1),
+        )
+        .filter(assignment_notice::Column::Text.ne(""))
+        .exec(conn)
+        .await?;
     user::Entity::delete_many().exec(conn).await?;
     role::Entity::delete_many().exec(conn).await?;
     status::Entity::delete_many().exec(conn).await?;

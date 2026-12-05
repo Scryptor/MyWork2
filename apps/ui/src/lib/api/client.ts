@@ -37,7 +37,7 @@ export function errorMessage(e: unknown): string {
  * «Проверьте введённые данные» and the real reason in its first field; any other error is `errorMessage`.
  */
 export function errorReason(e: unknown): string {
-	const reason = e instanceof ApiError ? e.body?.fields[0]?.message : undefined;
+	const reason = e instanceof ApiError ? e.body?.fields?.[0]?.message : undefined;
 	return reason || errorMessage(e);
 }
 

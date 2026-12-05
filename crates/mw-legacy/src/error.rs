@@ -24,8 +24,8 @@ pub enum LegacyError {
     Core(#[from] CoreError),
     #[error(
         "В базе MyWork 3 уже есть данные (клиенты: {}, заказы: {}, пользователи: {}, записи журнала: {}, \
-         позиции склада: {})",
-        .0.clients, .0.orders, .0.users, .0.audit_entries, .0.stock_items
+         позиции склада: {}, поручения: {}, закреплённые объявления: {})",
+        .0.clients, .0.orders, .0.users, .0.audit_entries, .0.stock_items, .0.assignments, .0.assignment_notices
     )]
     TargetNotEmpty(ImportTarget),
     #[error("Папка вложений не пуста: {0}")]

@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::http::{Method, Request};
 use chrono::Duration;
 use common::{Listen, TEST_PASSWORD, apis};
+use mw_domain::permission::Permission;
 use serde_json::json;
 
 #[tokio::test]
@@ -127,7 +128,10 @@ async fn open_mode_only_on_loopback_and_only_without_users() {
             "{}",
             t.label
         );
-        assert_eq!(me.body["permissions"].as_array().unwrap().len(), 18);
+        assert_eq!(
+            me.body["permissions"].as_array().unwrap().len(),
+            Permission::ALL.len()
+        );
         assert_eq!(
             t.get("/api/v1/auth/me", Some(&"0".repeat(64))).await.status,
             401

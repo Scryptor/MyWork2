@@ -27,15 +27,16 @@ use utoipa::{Modify, OpenApi as _, ToSchema};
 pub use auth::{ACCOUNT_FAILURE_LIMIT, FAILURE_WINDOW_SECS, IP_FAILURE_LIMIT, OPEN_MODE_ACTOR};
 pub use contract::export_typescript;
 pub use dto::{
-    AboutInfo, AttachmentNameQuery, AuditListQuery, AuditPage, BarcodeQuery, BlockCode,
-    BlockCodeRequest, CaptionPatch, ChangePasswordRequest, ClientExportQuery, ClientListQuery,
-    ClientPage, ContactsExportQuery, CurrentUser, DictionaryListQuery, DictionaryValue,
-    DocumentBatch, DocumentFieldsQuery, DocumentFormat, DocumentPages, DocumentQuery, HistoryQuery,
-    IncludeArchived, LegacyImportCheck, LegacyImportStart, LoginRequest, LoginResponse,
-    MovesReportQuery, NewServicePoint, NextOrderNumber, OrderCommentPage, OrderCommentQuery,
-    OrderExportQuery, OrderListQuery, OrderPage, OrderReportQuery, OrderSummaryQuery,
-    OrderValuesQuery, PageQuery, PhoneQuery, ReorderRequest, ServerInfo, SetPasswordRequest,
-    StatusChange, StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
+    AboutInfo, AssignmentListQuery, AssignmentPage, AttachmentNameQuery, AuditListQuery, AuditPage,
+    BarcodeQuery, BlockCode, BlockCodeRequest, CaptionPatch, ChangePasswordRequest,
+    ClientExportQuery, ClientListQuery, ClientPage, ContactsExportQuery, CurrentUser,
+    DictionaryListQuery, DictionaryValue, DocumentBatch, DocumentFieldsQuery, DocumentFormat,
+    DocumentPages, DocumentQuery, HistoryQuery, IncludeArchived, LegacyImportCheck,
+    LegacyImportStart, LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint,
+    NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery,
+    OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
+    ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange, StockListQuery, StockPage,
+    StockRackQuery, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
 pub use mw_core::documents::CellStickerRequest;
@@ -155,6 +156,8 @@ impl Modify for CommonDoc {
 #[derive(utoipa::OpenApi)]
 #[openapi(components(schemas(
     mw_domain::dictionary::DictionaryKind,
+    mw_core::AssignmentPeriod,
+    mw_core::AssignmentScope,
     mw_core::IssuedFilter,
     mw_core::OrderSortField,
     mw_core::ClientSortField,

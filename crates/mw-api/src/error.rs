@@ -268,6 +268,9 @@ impl From<CoreError> for ApiError {
                 ErrorCode::Conflict,
                 "Программа уже настроена",
             ),
+            CoreError::AssignmentParticipationRequired => {
+                Self::new(StatusCode::FORBIDDEN, ErrorCode::Forbidden, err.to_string())
+            }
             CoreError::Forbidden(p) => {
                 let mut e = Self::new(
                     StatusCode::FORBIDDEN,
@@ -406,6 +409,12 @@ mod tests {
                 409,
                 "conflict",
                 "Запись изменена другим пользователем: клиент № 7. Обновите данные",
+            ),
+            (
+                CoreError::AssignmentParticipationRequired,
+                403,
+                "forbidden",
+                "Отмечать выполнение могут автор и исполнители поручения",
             ),
             (
                 CoreError::Forbidden(Permission::OrdersEdit),

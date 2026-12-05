@@ -39,7 +39,7 @@ fn argon2_hashes_are_salted_and_verify() {
 async fn users_validation_and_last_admin_guard() -> Result<(), CoreError> {
     for t in cores().await {
         assert!(t.core.is_open_mode().await?, "{}", t.label);
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let admin_role = role_by_name(&t.core, "Администратор").await;
         let irina = t
             .core
             .create_user(
@@ -47,7 +47,7 @@ async fn users_validation_and_last_admin_guard() -> Result<(), CoreError> {
                 NewUser {
                     login: "Ирина".into(),
                     display_name: "Ирина".into(),
-                    role_id: admin_role,
+                    role_id: admin_role.id,
                     password: "1234".into(),
                     can_sign_in: true,
                     is_master: false,
@@ -62,7 +62,7 @@ async fn users_validation_and_last_admin_guard() -> Result<(), CoreError> {
                     NewUser {
                         login: " ирина ".into(),
                         display_name: String::new(),
-                        role_id: admin_role,
+                        role_id: admin_role.id,
                         password: "12".into(),
                         can_sign_in: true,
                         is_master: false,
@@ -113,8 +113,8 @@ async fn users_validation_and_last_admin_guard() -> Result<(), CoreError> {
             t.core
                 .update_role(
                     &admin(),
-                    admin_role,
-                    2,
+                    admin_role.id,
+                    admin_role.version,
                     RolePatch {
                         permissions: Some(PermissionSet::from_codes(["orders_create"])),
                         ..Default::default()
@@ -130,7 +130,7 @@ async fn users_validation_and_last_admin_guard() -> Result<(), CoreError> {
                 NewUser {
                     login: "boss".into(),
                     display_name: "Шеф".into(),
-                    role_id: admin_role,
+                    role_id: admin_role.id,
                     password: "qwerty".into(),
                     can_sign_in: true,
                     is_master: false,

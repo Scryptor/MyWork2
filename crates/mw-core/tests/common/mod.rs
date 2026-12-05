@@ -227,13 +227,16 @@ pub async fn status_name(core: &Core, id: i64) -> String {
 }
 
 pub async fn role_id_by_name(core: &Core, name: &str) -> i64 {
+    role_by_name(core, name).await.id
+}
+
+pub async fn role_by_name(core: &Core, name: &str) -> role::Model {
     role::Entity::find()
         .filter(role::Column::Name.eq(name))
         .one(core.db())
         .await
         .unwrap()
         .unwrap_or_else(|| panic!("нет роли {name}"))
-        .id
 }
 
 pub fn sample_new_order() -> mw_core::NewOrder {

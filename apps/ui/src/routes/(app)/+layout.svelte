@@ -1,6 +1,7 @@
 <!-- The frame of every screen of the program (spec 5.1): shell, Ctrl K, the scanner, undo, and the
      layers that open from anywhere: the order panel, the intake sheet and the preview of a document. -->
 <script lang="ts">
+	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import KeyRound from '@lucide/svelte/icons/key-round';
@@ -459,6 +460,11 @@
 		{#if canSeeStock}
 			<Button icon={Warehouse} href={resolve('stock')} onclick={() => (moreOpen = false)}
 				>{ru.app.stock}</Button
+			>
+		{/if}
+		{#if app.can('assignments_use')}
+			<Button icon={ClipboardList} href={resolve('assignments')} onclick={() => (moreOpen = false)}
+				>{ru.app.assignments}</Button
 			>
 		{/if}
 		<Button icon={Settings} href={resolve('settings')} onclick={() => (moreOpen = false)}

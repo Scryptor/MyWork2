@@ -225,7 +225,7 @@ async fn builtin_roles_get_stock_view_only_when_untouched() {
             r#"UPDATE roles SET permissions = '["orders_create"]' WHERE name = 'Приёмщик'"#,
         )
         .await;
-        mw_db::migrate(&db).await.unwrap();
+        mw_db::migrate_up_to(&db, 1).await.unwrap();
         assert_eq!(
             role(&db, "Мастер").await,
             (set(&["orders_edit", "stock_view", "clients_view"]), 2),
@@ -236,9 +236,9 @@ async fn builtin_roles_get_stock_view_only_when_untouched() {
             (set(&["orders_create"]), 1),
             "{label}"
         );
-        // Администратору склад не нужен — у него есть всё; версия 2 — от права «Выгрузка».
+        // Администратор уже мог просматривать склад, его роль не меняется.
         let admin = role(&db, "Администратор").await;
-        assert_eq!(admin.1, 2, "{label}: только право «Выгрузка»");
+        assert_eq!(admin.1, 1, "{label}");
     }
 }
 
@@ -263,7 +263,7 @@ async fn data_export_goes_to_roles_with_all_seventeen_rights() {
             &format!("INSERT INTO roles (name, permissions, version) VALUES ('Без журнала', '{without_audit}', 1)"),
         )
         .await;
-        mw_db::migrate(&db).await.unwrap();
+        mw_db::migrate_up_to(&db, 1).await.unwrap();
         let mut all: BTreeSet<String> = serde_json::from_str(ALL_17).unwrap();
         all.insert("data_export".to_owned());
         assert_eq!(

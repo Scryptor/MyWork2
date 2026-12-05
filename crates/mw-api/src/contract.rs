@@ -24,6 +24,12 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
         .with_out_dir(dir);
     // Единый список корневых типов: каждая следующая задача добавляет сюда
     // свои типы тел, ответов и параметров запросов.
+    crate::AssignmentListQuery::export_all(&cfg)?;
+    crate::AssignmentPage::export_all(&cfg)?;
+    mw_core::NewAssignment::export_all(&cfg)?;
+    mw_core::AssignmentMark::export_all(&cfg)?;
+    mw_core::AssignmentNotice::export_all(&cfg)?;
+    mw_core::AssignmentNoticeUpdate::export_all(&cfg)?;
     ErrorBody::export_all(&cfg)?;
     ServerInfo::export_all(&cfg)?;
     LoginRequest::export_all(&cfg)?;

@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::Method;
-use common::{Listen, apis, role_id_by_name};
+use common::{Listen, apis, role_by_name, role_id_by_name};
 use mw_domain::permission::Permission;
 use serde_json::json;
 
@@ -128,11 +128,11 @@ async fn last_admin_is_protected_over_http() {
                 &json!({ "field": "active", "code": "last_admin", "message": "Нельзя оставить программу без администратора" })
             )
         );
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let role = role_by_name(&t.core, "Администратор").await;
         let r = t
             .send(
                 Method::PATCH,
-                &format!("/api/v1/roles/{admin_role}?version=2"),
+                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
                 Some(&admin),
                 Some(json!({ "permissions": ["orders_create"] })),
             )
@@ -279,11 +279,11 @@ async fn masters_list_works_in_open_mode() {
 #[tokio::test]
 async fn last_users_manage_role_is_not_deleted_over_http() {
     for t in apis(Listen::Loopback).await {
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let role = role_by_name(&t.core, "Администратор").await;
         let r = t
             .send(
                 Method::DELETE,
-                &format!("/api/v1/roles/{admin_role}?version=2"),
+                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
                 None,
                 None,
             )
@@ -304,11 +304,11 @@ async fn last_users_manage_role_is_not_deleted_over_http() {
 #[tokio::test]
 async fn last_users_manage_role_keeps_the_permission_over_http() {
     for t in apis(Listen::Loopback).await {
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let role = role_by_name(&t.core, "Администратор").await;
         let r = t
             .send(
                 Method::PATCH,
-                &format!("/api/v1/roles/{admin_role}?version=2"),
+                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
                 None,
                 Some(json!({ "permissions": ["orders_create"] })),
             )

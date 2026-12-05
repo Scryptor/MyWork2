@@ -318,6 +318,12 @@ describe('errorReason', () => {
 		expect(errorReason(e)).toBe(VALIDATION_BODY.fields[0]!.message);
 	});
 
+	it('показывает сообщение прокси, даже если в ответе нет списка ошибок полей', async () => {
+		stubFetch(503, { code: 'unavailable', message: 'Сервис временно недоступен' });
+		const message = await request('GET', '/assignments').catch(errorReason);
+		expect(message).toBe('Сервис временно недоступен');
+	});
+
 	it('is the message of any other error', () => {
 		expect(errorReason(new ApiError(0, 'network', 'Нет связи с сервером', null))).toBe(
 			'Нет связи с сервером'
