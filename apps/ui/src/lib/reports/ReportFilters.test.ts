@@ -23,29 +23,36 @@ const view: ReportView = {
 
 const today = '2026-11-25';
 
-describe('ReportFilters', () => {
-	it('shows the preset and the actual dates through the enterprise day', async () => {
-		const onchange = vi.fn();
-		render(ReportFilters, { view, today, onchange });
-		expect(screen.getByRole('combobox', { name: 'Период' })).toHaveTextContent('Месяц');
-		const range = screen.getByRole('button', { name: /1–25 ноября 2026/ });
-		range.focus();
-		await userEvent.keyboard('{Enter}');
-		expect(onchange.mock.calls[0]?.[0](view)).toMatchObject({
-			period: 'custom',
-			from: '2026-11-01',
-			to: today
-		});
-	});
+function periodTrigger() {
+	const trigger = screen.getByRole('button', { name: /^Период/ });
+	// У JSDOM нет раскладки: задаём якорь для позиционирования всплывающего элемента.
+	vi.spyOn(trigger, 'getClientRects').mockReturnValue([
+		trigger.getBoundingClientRect()
+	] as unknown as DOMRectList);
+	return trigger;
+}
 
-	it('focuses the start date after the keyboard opens the custom dates', async () => {
-		const onchange = vi.fn();
-		const { rerender } = render(ReportFilters, { view, today, onchange });
-		screen.getByRole('button', { name: /1–25 ноября 2026/ }).focus();
-		await userEvent.keyboard('{Enter}');
-		await rerender({ view: onchange.mock.calls[0]?.[0](view), today, onchange });
-		expect(screen.getByRole('textbox', { name: 'С' })).toHaveFocus();
-	});
+describe('ReportFilters', () => {
+	it.each(['orders', 'moves'] as const)(
+		'changes the %s report only when the period is applied',
+		async (tab) => {
+			const onchange = vi.fn();
+			const existing = { ...view, tab, brand: 'Acme', servicePointId: 8 };
+			render(ReportFilters, { view: existing, today, onchange });
+			const trigger = periodTrigger();
+			trigger.focus();
+			await userEvent.keyboard('{Enter}');
+			await userEvent.click(screen.getByRole('button', { name: 'Вчера' }));
+			expect(onchange).not.toHaveBeenCalled();
+			await userEvent.click(screen.getByRole('button', { name: 'Применить' }));
+			expect(onchange.mock.calls[0]?.[0](existing)).toEqual({
+				...existing,
+				period: 'yesterday',
+				from: null,
+				to: null
+			});
+		}
+	);
 
 	it.each([
 		[{ deviceType: 'Телефон', brand: 'Acme' }, 'Тип устройства', 'Снять фильтр «Бренд»: Acme'],
@@ -73,14 +80,25 @@ describe('ReportFilters', () => {
 		expect(point).toBeEnabled();
 	});
 
-	it('shows the date fields and feedback for a reversed custom period', () => {
+	it('explains a saved reversed custom range before the picker is opened', () => {
 		render(ReportFilters, {
 			view: { ...view, period: 'custom', from: '2026-11-25', to: '2026-11-01' },
 			today,
 			onchange: vi.fn()
 		});
-		expect(screen.getByRole('textbox', { name: 'С' })).toHaveValue('25.11.2026');
-		expect(screen.getByRole('textbox', { name: 'По' })).toHaveAttribute('aria-invalid', 'true');
+		expect(screen.getByText('Начало периода позже конца')).toBeVisible();
+	});
+
+	it('keeps a saved open-ended period when reopening the report filters', async () => {
+		const onchange = vi.fn();
+		render(ReportFilters, {
+			view: { ...view, period: 'custom', from: '2026-11-11', to: null },
+			today,
+			onchange
+		});
+		await userEvent.click(periodTrigger());
+		expect(screen.getByRole('textbox', { name: 'С' })).toHaveValue('11.11.2026');
+		expect(screen.getByRole('textbox', { name: 'По' })).toHaveValue('');
 	});
 
 	it('can reveal extra filters and remove one from the address while collapsed', async () => {

@@ -1,6 +1,5 @@
 <!-- Filters of the visible report. The address holds their values, including the collapsed fields. -->
 <script lang="ts">
-	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import X from '@lucide/svelte/icons/x';
 	import { untrack } from 'svelte';
@@ -8,14 +7,12 @@
 	import { listMasters } from '#lib/api/masters.js';
 	import { orderValues } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { formatDateRange } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
-	import DateInput from '#lib/ui/DateInput.svelte';
-	import PeriodPicker from '#lib/ui/PeriodPicker.svelte';
+	import DateRangePicker from '#lib/ui/DateRangePicker.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import { periodRange, type PeriodKind } from '#lib/ui/period.js';
+	import type { PeriodKind } from '#lib/ui/period.js';
 	import type { ReportView } from './view.js';
 
 	let {
@@ -34,12 +31,6 @@
 	const t = ru.reports;
 	const uid = $props.id();
 	let extraOpen = $state(false);
-	const periods = (['today', 'week', 'month', 'last_month', 'year', 'all', 'custom'] as const).map(
-		(value) => ({ value, label: ru.period[value] })
-	);
-	const range = $derived(
-		view.period === 'custom' ? [view.from, view.to] : periodRange(view.period, today)
-	);
 	const activeExtra = $derived(
 		(
 			[
@@ -56,19 +47,6 @@
 	const ANY_SOURCE = '';
 	const SUGGEST_MS = 150;
 
-	let focusStartDate = false;
-	function editDates() {
-		focusStartDate = true;
-		changePeriod('custom', null, null);
-	}
-
-	function focusDateFields(node: HTMLElement) {
-		if (focusStartDate) {
-			focusStartDate = false;
-			node.querySelector('input')?.focus();
-		}
-	}
-
 	function removeExtra(field: 'deviceType' | 'brand' | 'source', button: HTMLButtonElement) {
 		if (button === document.activeElement) {
 			const next =
@@ -80,19 +58,8 @@
 		onchange((v) => ({ ...v, [field]: undefined }));
 	}
 
-	function changePeriod(kind: PeriodKind, from: string | null, to: string | null) {
-		onchange((v) => {
-			// «Свой период» opens with the days of the period it replaces; after «Всё время» they stay empty.
-			if (kind === 'custom' && v.period !== 'custom' && from === null && to === null) {
-				[from, to] = periodRange(v.period, today);
-			}
-			return {
-				...v,
-				period: kind,
-				from: kind === 'custom' ? from : null,
-				to: kind === 'custom' ? to : null
-			};
-		});
+	function changePeriod(period: PeriodKind, from: string | null, to: string | null) {
+		onchange((v) => ({ ...v, period, from, to }));
 	}
 
 	// The masters (the disabled ones too: old orders have them) and the sources of clients.
@@ -212,30 +179,20 @@
 </script>
 
 <div class="filters" role="group" aria-label={t.filters}>
-	{#if view.tab === 'moves'}
-		<PeriodPicker kind={view.period} from={view.from} to={view.to} onchange={changePeriod} />
-	{/if}
 	<div class="toolbar">
-		{#if view.tab === 'orders'}
-			<div class="choice">
-				<Select
-					ariaLabel={ru.period.label}
-					items={periods}
-					bind:value={() => view.period, (next) => next && changePeriod(next, null, null)}
-				/>
-			</div>
-			{#if view.period !== 'custom'}
-				<div class="range">
-					<Button icon={CalendarDays} title={t.changeDates} onclick={editDates}>
-						{range[0] && range[1] ? formatDateRange(range[0], range[1]) : t.unboundedDates}
-					</Button>
-				</div>
-			{/if}
-		{/if}
+		<div class="period">
+			<DateRangePicker
+				title={ru.period.reportTitle}
+				kind={view.period}
+				from={view.from}
+				to={view.to}
+				{today}
+				onchange={changePeriod}
+			/>
+		</div>
 		{#if view.tab === 'orders' || pointItems.length > 1}
 			<div class="choice">
 				<Select
-					label={view.tab === 'moves' ? t.point : undefined}
 					ariaLabel={t.point}
 					items={pointItems}
 					disabled={pointItems.length === 1}
@@ -268,20 +225,10 @@
 			>
 		{/if}
 	</div>
+	{#if view.period === 'custom' && view.from && view.to && view.to < view.from}
+		<span class="period-error" role="alert">{ru.period.reversed}</span>
+	{/if}
 	{#if view.tab === 'orders'}
-		{#if view.period === 'custom'}
-			<div class="date-fields" {@attach focusDateFields}>
-				<DateInput
-					label={ru.period.from}
-					bind:value={() => view.from, (v) => changePeriod('custom', v, view.to)}
-				/>
-				<DateInput
-					label={ru.period.to}
-					error={view.from && view.to && view.to < view.from ? ru.period.reversed : undefined}
-					bind:value={() => view.to, (v) => changePeriod('custom', view.from, v)}
-				/>
-			</div>
-		{/if}
 		<div id={uid} hidden={!extraOpen}>
 			{#if extraOpen}
 				<div class="extra">
@@ -338,32 +285,28 @@
 	}
 	.toolbar,
 	.extra,
-	.date-fields,
 	.active {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.toolbar:empty {
-		display: none;
-	}
 	.choice {
 		width: 17ch;
 		min-width: 0;
 	}
-	.range {
+	.period {
 		min-width: 0;
+		max-width: 100%;
 	}
-	.range :global(.btn) {
-		width: 100%;
+	.period-error {
+		font-size: var(--text-sm);
+		color: var(--danger-text);
 	}
-	.extra,
-	.date-fields {
+	.extra {
 		align-items: flex-start;
 	}
-	.extra > :global(.field),
-	.date-fields > :global(.field) {
+	.extra > :global(.field) {
 		width: 24ch;
 		max-width: 100%;
 	}
@@ -390,17 +333,15 @@
 	.chip :global(svg) {
 		flex: none;
 	}
-	:global([data-width='xs']) .toolbar,
-	:global([data-width='xs']) .date-fields {
+	:global([data-width='xs']) .toolbar {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	:global([data-width='xs']) .toolbar:empty {
-		display: none;
+	:global([data-width='xs']) .period {
+		grid-column: 1 / -1;
 	}
 	:global([data-width='xs']) .choice,
-	:global([data-width='xs']) .extra > :global(.field),
-	:global([data-width='xs']) .date-fields > :global(.field) {
+	:global([data-width='xs']) .extra > :global(.field) {
 		width: 100%;
 	}
 </style>

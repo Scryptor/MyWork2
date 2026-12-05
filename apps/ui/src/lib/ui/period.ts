@@ -1,5 +1,17 @@
-/** Quick periods of a report; `custom` carries its own two days. */
-export type PeriodKind = 'today' | 'week' | 'month' | 'last_month' | 'year' | 'all' | 'custom';
+/** Порядок вариантов в выборе периода и значения для ссылок на отчёты. */
+export const REPORT_PERIODS = [
+	'today',
+	'yesterday',
+	'week',
+	'last_7',
+	'last_30',
+	'month',
+	'last_month',
+	'year',
+	'all',
+	'custom'
+] as const;
+export type PeriodKind = (typeof REPORT_PERIODS)[number];
 
 function pad(n: number, width = 2): string {
 	return String(n).padStart(width, '0');
@@ -30,12 +42,21 @@ export function periodRange(
 	const t = parse(today);
 	const y = t.getUTCFullYear();
 	const m = t.getUTCMonth() + 1;
+	const daysAgo = (count: number) => fromDate(new Date(t.getTime() - count * 86_400_000));
 	switch (kind) {
 		case 'today':
 			return [today, today];
+		case 'yesterday': {
+			const yesterday = daysAgo(1);
+			return [yesterday, yesterday];
+		}
+		case 'last_7':
+			return [daysAgo(6), today];
+		case 'last_30':
+			return [daysAgo(29), today];
 		case 'week': {
 			const sinceMonday = (t.getUTCDay() + 6) % 7;
-			return [fromDate(new Date(t.getTime() - sinceMonday * 86_400_000)), today];
+			return [daysAgo(sinceMonday), today];
 		}
 		case 'month':
 			return [iso(y, m, 1), today];

@@ -20,6 +20,7 @@
 		help,
 		error,
 		required = false,
+		withCalendar = true,
 		disabled = false,
 		id
 	}: {
@@ -34,6 +35,8 @@
 		help?: string | readonly string[];
 		error?: string;
 		required?: boolean;
+		/** Turn the extra calendar off when editing beside a shared calendar. */
+		withCalendar?: boolean;
 		disabled?: boolean;
 		id?: string;
 	} = $props();
@@ -168,9 +171,11 @@
 				}}
 			/>
 			<Popover.Root bind:open>
-				<Popover.Trigger {disabled} class="cal-btn" aria-label={ru.fields.openCalendar}>
-					<CalendarIcon size={16} aria-hidden="true" />
-				</Popover.Trigger>
+				{#if withCalendar}
+					<Popover.Trigger {disabled} class="cal-btn" aria-label={ru.fields.openCalendar}>
+						<CalendarIcon size={16} aria-hidden="true" />
+					</Popover.Trigger>
+				{/if}
 				<Popover.Portal>
 					<Popover.Content class="mw-popup cal" sideOffset={4} align="end">
 						<Calendar.Root

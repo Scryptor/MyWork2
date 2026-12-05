@@ -3,9 +3,10 @@ import type { CurrentUser } from '$api/CurrentUser';
 import type { LoginRequest } from '$api/LoginRequest';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { ServerInfo } from '$api/ServerInfo';
-import { request } from './client.js';
+import { request, requestWithHeaders } from './client.js';
 
-export const serverInfo = () => request<ServerInfo>('GET', '/server-info');
+export const serverInfoWithHeaders = () => requestWithHeaders<ServerInfo>('GET', '/server-info');
+export const serverInfo = async () => (await serverInfoWithHeaders()).data;
 
 export const me = () => request<CurrentUser>('GET', '/auth/me');
 

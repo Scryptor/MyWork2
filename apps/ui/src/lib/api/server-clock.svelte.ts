@@ -1,3 +1,4 @@
+import { CalendarDateTime, fromAbsolute, toCalendarDate } from '@internationalized/date';
 import { parseLocalDateTime, nowLocal, type LocalDateTime } from '#lib/format/date.js';
 
 /** Moment as a number of milliseconds that behaves like a UTC clock for local-time fields. */
@@ -20,15 +21,74 @@ class ServerClock {
 	/** Server time minus `Date.now()` at the moment of the last sync; null before the first sync. */
 	offset = $state<number | null>(null);
 
-	sync(serverTime: string): void {
+	/** Смещение UTC-часов сервера нужно только для календарного дня в часовом поясе предприятия. */
+	#utcOffset = $state<number | null>(null);
+
+	sync(
+		serverTime: string,
+		timeZone?: string,
+		receivedAt = Date.now(),
+		httpDate?: string | null
+	): void {
 		const t = parseLocalDateTime(serverTime);
 		if (!t) return;
-		this.offset = asMillis(t) - Date.now();
+		this.offset = asMillis(t) - receivedAt;
+		this.#utcOffset = null;
+		if (timeZone) {
+			try {
+				const local = new CalendarDateTime(t.year, t.month, t.day, t.hour, t.minute, t.second);
+				const earlier = local.toDate(timeZone, 'earlier').getTime();
+				const later = local.toDate(timeZone, 'later').getTime();
+				// Осенью показание локальных часов повторяется. Заголовок Date различает два момента.
+				const hint = httpDate ? Date.parse(httpDate) : NaN;
+				const reference = Number.isFinite(hint) ? hint : receivedAt;
+				const instant =
+					Math.abs(later - reference) < Math.abs(earlier - reference) ? later : earlier;
+				this.#utcOffset = instant - receivedAt;
+			} catch (error) {
+				// Старый движок может ещё не знать новую зону из справочника сервера.
+				if (!(error instanceof RangeError)) throw error;
+			}
+		}
 	}
 
 	/** Enterprise local time by the server clock. */
 	now(): LocalDateTime {
 		return this.offset === null ? nowLocal() : fromMillis(Date.now() + this.offset);
+	}
+
+	#zonedNow(timeZone: string) {
+		if (this.#utcOffset !== null) {
+			try {
+				return fromAbsolute(Date.now() + this.#utcOffset, timeZone);
+			} catch (error) {
+				if (!(error instanceof RangeError)) throw error;
+			}
+		}
+		// Без зонных данных сохраняем локальные часы, полученные с сервера.
+		return fromAbsolute(asMillis(this.now()), 'UTC');
+	}
+
+	/** День предприятия меняется в полночь, в спящей вкладке — при её возвращении. */
+	watchDay(timeZone: string, changed: (value: string) => void): () => void {
+		let timer: ReturnType<typeof setTimeout>;
+		const update = () => {
+			clearTimeout(timer);
+			const now = this.#zonedNow(timeZone);
+			const day = toCalendarDate(now);
+			changed(day.toString());
+			const midnight = day.add({ days: 1 }).toDate(now.timeZone);
+			timer = setTimeout(update, midnight.getTime() - now.toDate().getTime());
+		};
+		const resume = () => {
+			if (!document.hidden) update();
+		};
+		update();
+		document.addEventListener('visibilitychange', resume);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', resume);
+		};
 	}
 }
 

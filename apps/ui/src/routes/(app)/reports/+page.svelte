@@ -39,7 +39,8 @@
 	const canView = $derived(app.can('reports_view'));
 	const view = $derived(reportViewFromSearch(page.url.searchParams));
 	/** The enterprise's local day by the server's clock, not the browser's UTC day. */
-	const today = $derived(isoDay(serverClock.now()));
+	let today = $state(isoDay(serverClock.now()));
+	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
 	const query = $derived(reportQuery(view, today));
 	const moves = $derived(view.tab === 'moves');
 	/** What is asked for the tab shown: the tabs never ask for each other's report. */

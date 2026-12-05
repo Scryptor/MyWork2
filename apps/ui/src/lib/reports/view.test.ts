@@ -37,6 +37,35 @@ describe('report view in the address', () => {
 		expect(reportViewToSearch(view)).toBe(search);
 	});
 
+	it.each(['yesterday', 'last_7', 'last_30'] as const)(
+		'keeps %s relative in links on either tab',
+		(period) => {
+			for (const tab of ['orders', 'moves'] as const) {
+				const view = { ...plain, tab, period, servicePointId: 3 };
+				const query = reportViewToSearch(view);
+				expect(query).toContain(`period=${period}`);
+				expect(query).not.toContain('from=');
+				expect(fromSearch(query)).toEqual(view);
+			}
+		}
+	);
+
+	it('recalculates the same saved rolling period on a later enterprise day in both reports', () => {
+		const view = fromSearch('period=last_7&p=8');
+		for (const query of [reportQuery, movesQuery]) {
+			expect(query(view, '2026-01-02')).toMatchObject({
+				from: '2025-12-27',
+				to: '2026-01-02',
+				service_point_id: 8
+			});
+			expect(query(view, '2026-01-03')).toMatchObject({
+				from: '2025-12-28',
+				to: '2026-01-03',
+				service_point_id: 8
+			});
+		}
+	});
+
 	it('every filter and the other tab survive the trip', () => {
 		const search = 'tab=moves&period=all&by=type&m=7&p=2&t=%D0%A1%D0%BC%D0%B0%D1%80%D1%82&s=%D0%90';
 		expect(reportViewToSearch(fromSearch(search))).toBe(search);

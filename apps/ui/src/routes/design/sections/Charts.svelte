@@ -1,6 +1,12 @@
 <script lang="ts">
-	import { Chart, PeriodPicker } from '#lib/ui/index.js';
+	import { Chart, DateRangePicker, PeriodPicker } from '#lib/ui/index.js';
 	import { periodRange, type PeriodKind } from '#lib/ui/period.js';
+
+	let reportPeriod = $state<{ kind: PeriodKind; from: string | null; to: string | null }>({
+		kind: 'month',
+		from: null,
+		to: null
+	});
 
 	const rub = (kopecks: number) => `${Math.round(kopecks / 100).toLocaleString('ru-RU')} ₽`;
 
@@ -63,6 +69,13 @@
 <p class="range" data-testid="period-range">
 	{range[0] ?? '…'} — {range[1] ?? '…'}
 </p>
+
+<h3>Выбор диапазона дат</h3>
+<DateRangePicker
+	{...reportPeriod}
+	today="2026-11-25"
+	onchange={(kind, from, to) => (reportPeriod = { kind, from, to })}
+/>
 
 <style>
 	.range {

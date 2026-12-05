@@ -36,9 +36,22 @@ async function signIn(page: Page) {
 	await expect(page).toHaveURL(/\/orders/);
 }
 
+function periodButton(page: Page) {
+	return page.getByRole('button', { name: /^Период/ });
+}
+
+async function openPeriod(page: Page) {
+	await periodButton(page).click();
+	const dialog = page.getByRole('dialog', { name: 'Период отчёта' });
+	await expect(dialog).toBeVisible();
+	return dialog;
+}
+
 async function selectPeriod(page: Page, name: string) {
-	await page.getByRole('combobox', { name: 'Период', exact: true }).click();
-	await page.getByRole('option', { name, exact: true }).click();
+	const dialog = await openPeriod(page);
+	await dialog.getByRole('button', { name, exact: true }).click();
+	await dialog.getByRole('button', { name: 'Применить' }).click();
+	await expect(dialog).toBeHidden();
 }
 
 async function issue(api: APIRequestContext, id: number, version: number) {
@@ -200,9 +213,7 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		// The address holds the whole view: a reload shows the same.
 		await expect(page).toHaveURL(/period=all/);
 		await page.reload();
-		await expect(page.getByRole('combobox', { name: 'Период', exact: true })).toContainText(
-			'Всё время'
-		);
+		await expect(periodButton(page)).toContainText('Всё время');
 		await page.getByRole('button', { name: /^Ещё фильтры/ }).click();
 		await expect(page.getByRole('combobox', { name: /^Бренд/ })).toHaveValue(brand);
 		await expect(page.getByRole('radio', { name: 'Бренды', exact: true })).toBeChecked();
@@ -222,21 +233,66 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 	});
 });
 
-test('«Свой период» starts from the days of the period before it, and empty after «Всё время»', async ({
+test('выбор дат между двумя месяцами применяется одним действием и переживает перезагрузку', async ({
 	page
 }) => {
 	await signIn(page);
-	await page.goto('/reports');
-	await selectPeriod(page, 'Свой период');
-	await expect(page).toHaveURL(/period=custom&from=\d{4}-\d{2}-01&to=\d{4}-\d{2}-\d{2}/);
-	await expect(page.getByLabel('С', { exact: true })).toHaveValue(/^01\.\d{2}\.\d{4}$/);
-	await expect(page.getByLabel('По', { exact: true })).not.toHaveValue('');
+	const original = '/reports?period=custom&from=2026-11-29&to=2026-12-05';
+	await page.goto(original);
+	const dialog = await openPeriod(page);
+	await expect(dialog.getByRole('textbox', { name: 'С', exact: true })).toHaveValue('29.11.2026');
+	await expect(dialog.getByRole('textbox', { name: 'По', exact: true })).toHaveValue('05.12.2026');
+	await dialog.getByRole('button', { name: /30 ноября 2026/i }).click();
+	await dialog.getByRole('button', { name: /\b4 декабря 2026/i }).click();
+	await expect(dialog.getByText('5 дней', { exact: true })).toBeVisible();
+	await expect(page).toHaveURL(original);
+	const refreshed = page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		return (
+			url.pathname === '/api/v1/reports/orders' &&
+			url.searchParams.get('from') === '2026-11-30' &&
+			url.searchParams.get('to') === '2026-12-04'
+		);
+	});
+	await dialog.getByRole('button', { name: 'Применить' }).click();
+	await refreshed;
+	await expect(page).toHaveURL('/reports?period=custom&from=2026-11-30&to=2026-12-04');
+	await page.reload();
+	await openPeriod(page);
+	await expect(dialog.getByRole('textbox', { name: 'С', exact: true })).toHaveValue('30.11.2026');
+	await expect(dialog.getByRole('textbox', { name: 'По', exact: true })).toHaveValue('04.12.2026');
+	await dialog.getByRole('button', { name: 'Последние 30 дней', exact: true }).click();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(periodButton(page)).toBeFocused();
+	await expect(page).toHaveURL('/reports?period=custom&from=2026-11-30&to=2026-12-04');
+});
 
-	await selectPeriod(page, 'Всё время');
-	await selectPeriod(page, 'Свой период');
-	await expect(page).toHaveURL(/period=custom$/);
-	await expect(page.getByLabel('С', { exact: true })).toHaveValue('');
-	await expect(page.getByLabel('По', { exact: true })).toHaveValue('');
+test('на узком экране можно исправить дату вручную, отменить правку и применить готовый период', async ({
+	page
+}) => {
+	await signIn(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/reports?period=custom&from=2026-02-01');
+	const dialog = await openPeriod(page);
+	const end = dialog.getByRole('textbox', { name: 'По', exact: true });
+	const apply = dialog.getByRole('button', { name: 'Применить' });
+	await expect(end).toHaveValue('');
+	await end.fill('31.02.2026');
+	await end.press('Tab');
+	await expect(apply).toBeDisabled();
+	await end.fill('28.02.2026');
+	await expect(apply).toBeEnabled();
+	await dialog.getByRole('button', { name: 'Отмена' }).click();
+	await expect(page).toHaveURL('/reports?period=custom&from=2026-02-01');
+	await openPeriod(page);
+	await expect(end).toHaveValue('');
+	await dialog.getByRole('button', { name: 'Последние 7 дней', exact: true }).click();
+	await expect(dialog.getByText('7 дней', { exact: true })).toBeVisible();
+	await expect(apply).toBeInViewport();
+	await apply.click();
+	await expect(page).toHaveURL('/reports?period=last_7');
+	await expect(periodButton(page)).toContainText('Последние 7 дней');
 });
 
 test('the transfers tab counts a move between two points and opens the order', async ({
@@ -266,7 +322,7 @@ test('the transfers tab counts a move between two points and opens the order', a
 		await page.goto('/reports');
 		await page.getByRole('tab', { name: 'Перемещения' }).click();
 		await expect(page).toHaveURL(/tab=moves/);
-		await page.getByRole('radio', { name: 'Всё время' }).click();
+		await selectPeriod(page, 'Всё время');
 		await page.getByRole('combobox', { name: 'Точка', exact: true }).click();
 		await page.getByRole('option', { name: first }).click();
 		await expect(page).toHaveURL(/period=all/);

@@ -4,7 +4,7 @@ import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
 import type { ReportGroupBy } from '$api/ReportGroupBy';
 import { parseLocalDateTime } from '#lib/format/date.js';
-import { periodRange, type PeriodKind } from '#lib/ui/period.js';
+import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export interface ReportView {
 	/** `moves` is the transfer report of its own tab; the default is the orders. */
@@ -23,15 +23,6 @@ export interface ReportView {
 
 export const DEFAULT_PERIOD: PeriodKind = 'month';
 
-const PERIODS: readonly PeriodKind[] = [
-	'today',
-	'week',
-	'month',
-	'last_month',
-	'year',
-	'all',
-	'custom'
-];
 /** The word of the address for each grouping; the master is the default and has none. */
 const GROUP_PARAM: Record<Exclude<ReportGroupBy, 'master'>, string> = {
 	service_point: 'point',
@@ -48,7 +39,7 @@ const day = (s: string | null): string | null =>
 	s !== null && /^\d{4}-\d{2}-\d{2}$/.test(s) && parseLocalDateTime(s) !== null ? s : null;
 
 export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportView {
-	const period = PERIODS.find((k) => k === p.get('period')) ?? DEFAULT_PERIOD;
+	const period = REPORT_PERIODS.find((k) => k === p.get('period')) ?? DEFAULT_PERIOD;
 	const by = p.get('by');
 	const groupBy =
 		(Object.keys(GROUP_PARAM) as (keyof typeof GROUP_PARAM)[]).find((k) => GROUP_PARAM[k] === by) ??
