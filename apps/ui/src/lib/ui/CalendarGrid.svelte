@@ -10,23 +10,38 @@
 
 	let {
 		today,
-		from,
-		to,
+		selection,
 		anchor,
+		minValue,
+		maxValue,
+		label,
 		onday
 	}: {
 		today: string;
-		from: string | null;
-		to: string | null;
-		/** Последний видимый месяц при открытии или внешней смене периода. */
+		selection: { day: string | null } | { from: string | null; to: string | null };
+		/** Последний видимый месяц при открытии или внешней смене даты. */
 		anchor: string;
+		minValue?: DateValue;
+		maxValue?: DateValue;
+		label: string;
 		onday: (day: string) => void;
 	} = $props();
 
 	let calendar = $state<HTMLElement | null>(null);
-	const numberOfMonths = $derived(display.phone ? 1 : 2);
+	const single = $derived('day' in selection);
+	const from = $derived('day' in selection ? selection.day : selection.from);
+	const to = $derived('day' in selection ? selection.day : selection.to);
+	const numberOfMonths = $derived(single || display.phone ? 1 : 2);
 	const monthFormat = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
-	let placeholder: DateValue = $derived(parseDate(anchor).subtract({ months: numberOfMonths - 1 }));
+
+	function constrain(date: DateValue): DateValue {
+		if (minValue && date.compare(minValue) < 0) return minValue;
+		if (maxValue && date.compare(maxValue) > 0) return maxValue;
+		return date;
+	}
+	let placeholder: DateValue = $derived(
+		constrain(parseDate(anchor)).subtract({ months: numberOfMonths - 1 })
+	);
 
 	function monthName(date: DateValue): string {
 		const name = monthFormat.format(date.toDate('UTC'));
@@ -54,6 +69,7 @@
 				return;
 		}
 		event.preventDefault();
+		target = constrain(target);
 		placeholder = target;
 		await tick();
 		calendar?.querySelector<HTMLButtonElement>(`button[data-value="${target}"]`)?.focus();
@@ -70,7 +86,9 @@
 		locale="ru-RU"
 		weekStartsOn={1}
 		weekdayFormat="short"
-		calendarLabel={ru.period.label}
+		calendarLabel={label}
+		{minValue}
+		{maxValue}
 		{numberOfMonths}
 		bind:ref={calendar}
 		bind:placeholder
@@ -80,15 +98,22 @@
 		}}
 	>
 		{#snippet children({ months, weekdays })}
-			<div class="months">
-				{#each months as month, i (month.value.toString())}
+			<div class="months" class:single>
+				<!-- При перелистывании остаются те же кнопки заголовка и фокус на нажатой стрелке. -->
+				{#each months as month, i (i)}
 					{@const name = monthName(month.value)}
 					<div class="month">
 						<div class="month-header">
 							{#if i === 0}
 								<Calendar.PrevButton>
 									{#snippet child({ props })}
-										<button {...props} class="prev" aria-label={ru.fields.prevMonth}>
+										<button
+											{...props}
+											disabled={false}
+											tabindex={props.disabled ? -1 : undefined}
+											class="prev"
+											aria-label={ru.fields.prevMonth}
+										>
 											<ChevronLeft aria-hidden="true" />
 										</button>
 									{/snippet}
@@ -98,7 +123,13 @@
 							{#if i === months.length - 1}
 								<Calendar.NextButton>
 									{#snippet child({ props })}
-										<button {...props} class="next" aria-label={ru.fields.nextMonth}>
+										<button
+											{...props}
+											disabled={false}
+											tabindex={props.disabled ? -1 : undefined}
+											class="next"
+											aria-label={ru.fields.nextMonth}
+										>
 											<ChevronRight aria-hidden="true" />
 										</button>
 									{/snippet}
@@ -108,7 +139,7 @@
 						<Calendar.Grid
 							class="range-grid"
 							aria-label="{name} {month.value.year}"
-							aria-multiselectable="true"
+							aria-multiselectable={single ? undefined : true}
 						>
 							<Calendar.GridHead>
 								<Calendar.GridRow>
@@ -128,9 +159,10 @@
 													{#snippet child({ props })}
 														<td {...props} class="range-cell" aria-selected={selected}>
 															<Calendar.Day>
-																{#snippet child({ props: dayProps })}
+																{#snippet child({ props: dayProps, disabled })}
 																	<button
 																		{...dayProps}
+																		{disabled}
 																		type="button"
 																		class="day"
 																		onfocus={() => (placeholder = date)}
@@ -248,6 +280,20 @@
 		font-variant-numeric: tabular-nums;
 		cursor: pointer;
 	}
+	.single :global(.range-weekday) {
+		height: calc(var(--text-sm) * var(--leading-normal) + var(--space-1));
+	}
+	.single .day {
+		min-height: var(--control-md);
+	}
+	.day:disabled,
+	.prev[aria-disabled='true'],
+	.next[aria-disabled='true'] {
+		color: var(--text-disabled);
+		background: transparent;
+		cursor: not-allowed;
+	}
+
 	.selected,
 	.selected:hover {
 		border-radius: 0;

@@ -128,6 +128,68 @@ test('a pinned notice and a whole-shift assignment are visible together', async 
 	await expect(page.getByRole('checkbox', { name: 'Выполнено', exact: true })).toBeChecked();
 });
 
+test('компактный календарь выбирает крайний срок и сохраняет время', async ({ page }) => {
+	await signIn(page, E2E_ADMIN_LOGIN);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/assignments');
+	await page.getByRole('button', { name: 'Дать поручение' }).click();
+	const form = page.getByRole('dialog', { name: 'Дать поручение' });
+	await form.getByRole('textbox', { name: 'Название' }).fill(uniq('Проверить поставку'));
+	await form.getByRole('checkbox', { name: 'Вся смена' }).check();
+	const date = form.getByRole('textbox', { name: 'Крайний срок' });
+	const time = form.getByRole('textbox', { name: 'Время', exact: true });
+	await date.fill('28.02.2028');
+	const trigger = form.getByRole('button', { name: 'Открыть календарь' });
+	await trigger.click();
+	await time.click();
+	await expect(time).toBeFocused();
+	await page.keyboard.type('12:30');
+	await trigger.click();
+	const month = page.getByRole('grid', { name: 'Февраль 2028' });
+	await expect(month).toBeInViewport({ ratio: 1 });
+	await expect(page.getByRole('grid')).toHaveCount(1);
+	// Поповер привязан ко всей рамке даты и оставляет поле доступным для ввода.
+	const box = await trigger.evaluate((button) => {
+		const { x, top, bottom } = button.closest('.mw-box')!.getBoundingClientRect();
+		return { x, top, bottom };
+	});
+	const popup = page.getByRole('dialog', { name: 'Крайний срок' });
+	await expect
+		.poll(async () => {
+			const rect = await popup.boundingBox();
+			return (
+				rect !== null &&
+				Math.abs(rect.x - box.x) <= 1 &&
+				(rect.y >= box.bottom || rect.y + rect.height <= box.top)
+			);
+		})
+		.toBe(true);
+	const nextMonth = page.getByRole('button', { name: 'Следующий месяц' });
+	await nextMonth.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('grid', { name: 'Март 2028' })).toBeVisible();
+	await expect(nextMonth).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('grid', { name: 'Апрель 2028' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(trigger).toBeFocused();
+	await expect(date).toHaveValue('28.02.2028');
+	await trigger.click();
+	await expect(month.getByRole('button', { name: '28 февраля 2028 г.' })).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(month).toBeHidden();
+	await expect(date).toHaveValue('29.02.2028');
+	await expect(time).toHaveValue('12:30');
+	await form.getByRole('button', { name: 'Дать поручение' }).click();
+	const deadline = page
+		.getByRole('region', { name: 'Карточка поручения' })
+		.getByText('29 февраля 2028, 12:30');
+	await expect(deadline).toBeVisible();
+	await page.reload();
+	await expect(deadline).toBeVisible();
+});
+
 test('deadline filters compose with urgency and survive a reload', async ({ page }) => {
 	await signIn(page, E2E_ADMIN_LOGIN);
 	const headers = { Authorization: `Bearer ${await sessionToken(page)}` };

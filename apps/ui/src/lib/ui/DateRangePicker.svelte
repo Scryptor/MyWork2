@@ -13,7 +13,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from './Button.svelte';
 	import DateInput from './DateInput.svelte';
-	import DateRangeCalendar from './DateRangeCalendar.svelte';
+	import CalendarGrid from './CalendarGrid.svelte';
 	import { periodRange, REPORT_PERIODS, type PeriodKind } from './period.js';
 
 	let {
@@ -183,7 +183,13 @@
 						>
 					</div>
 					{#key calendarVersion}
-						<DateRangeCalendar {today} from={start} to={end} {anchor} onday={pickDay} />
+						<CalendarGrid
+							{today}
+							selection={{ from: start, to: end }}
+							{anchor}
+							label={title}
+							onday={pickDay}
+						/>
 					{/key}
 				</div>
 			</div>

@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { Calendar, Popover } from 'bits-ui';
-	import { CalendarDate, parseDate } from '@internationalized/date';
+	import { Popover } from 'bits-ui';
+	import { type CalendarDate, parseDate } from '@internationalized/date';
 	import CalendarIcon from '@lucide/svelte/icons/calendar';
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { isoDay } from '#lib/format/date.js';
+	import CalendarGrid from './CalendarGrid.svelte';
 	import { untrack } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -13,6 +14,7 @@
 	let {
 		value = $bindable(null),
 		invalid = $bindable(false),
+		today,
 		min,
 		max,
 		label,
@@ -27,6 +29,7 @@
 		value: string | null;
 		/** Out: the text is not a date within min and max (the value stays); forms do not submit. */
 		invalid?: boolean;
+		today?: string;
 		min?: string;
 		max?: string;
 		label?: string;
@@ -44,6 +47,24 @@
 	const uid = $props.id();
 	const fid = $derived(id ?? uid);
 	let open = $state(false);
+	let openingDay = $state('');
+	let trigger = $state<HTMLButtonElement | null>(null);
+	let popup = $state<HTMLElement | null>(null);
+	let anchorBox = $state<HTMLDivElement | null>(null);
+	let outside = false;
+
+	function toggle(next: boolean) {
+		if (next) {
+			openingDay = today ?? isoDay(serverClock.now());
+			outside = false;
+		}
+		open = next;
+	}
+	function pickDay(iso: string) {
+		show(iso);
+		value = iso;
+		open = false;
+	}
 	let text = $state('');
 	let problem = $state<string | undefined>();
 	let focused = false;
@@ -91,7 +112,28 @@
 		});
 	});
 	$effect(() => {
-		if (open) return untrack(() => layers.open('popup', () => (open = false)));
+		if (!open) return;
+		const release = untrack(() => layers.open('popup', () => (open = false)));
+		// Закрываем до того, как браузер передаст фокус нажатому полю. Его обычный клик
+		// и положение каретки сохраняются. Нажатиями за пределами модального окна управляет само окно.
+		function pointerDown(event: PointerEvent) {
+			const target = event.target;
+			if (
+				event.button !== 0 ||
+				!(target instanceof Node) ||
+				popup?.contains(target) ||
+				trigger?.contains(target) ||
+				!layers.takesInput(target)
+			)
+				return;
+			outside = true;
+			open = false;
+		}
+		document.addEventListener('pointerdown', pointerDown, true);
+		return () => {
+			document.removeEventListener('pointerdown', pointerDown, true);
+			release();
+		};
 	});
 
 	const calValue = $derived(tryIso(value ?? undefined));
@@ -142,7 +184,7 @@
 
 <Field {label} {hint} {help} error={error ?? problem} {required} id={fid}>
 	{#snippet children(f)}
-		<div class="mw-box" class:invalid={f.invalid} class:disabled>
+		<div bind:this={anchorBox} class="mw-box" class:invalid={f.invalid} class:disabled>
 			<input
 				class="mw-input num"
 				id={f.id}
@@ -170,67 +212,56 @@
 					if (e.key === 'Enter') commit();
 				}}
 			/>
-			<Popover.Root bind:open>
-				{#if withCalendar}
-					<Popover.Trigger {disabled} class="cal-btn" aria-label={ru.fields.openCalendar}>
+			{#if withCalendar}
+				<Popover.Root bind:open={() => open, toggle}>
+					<Popover.Trigger
+						bind:ref={trigger}
+						{disabled}
+						class="cal-btn"
+						aria-label={ru.fields.openCalendar}
+					>
 						<CalendarIcon size={16} aria-hidden="true" />
 					</Popover.Trigger>
-				{/if}
-				<Popover.Portal>
-					<Popover.Content class="mw-popup cal" sideOffset={4} align="end">
-						<Calendar.Root
-							type="single"
-							locale="ru"
-							weekStartsOn={1}
-							value={calValue}
-							{minValue}
-							{maxValue}
-							onValueChange={(v) => {
-								if (v) {
-									const iso = toIso(new CalendarDate(v.year, v.month, v.day));
-									show(iso);
-									value = iso;
-									open = false;
+					<Popover.Portal>
+						<Popover.Content
+							bind:ref={popup}
+							class="mw-popup cal"
+							customAnchor={anchorBox}
+							align="start"
+							sideOffset={4}
+							collisionPadding={8}
+							role="dialog"
+							aria-label={label ?? ru.fields.openCalendar}
+							onOpenAutoFocus={(event) => {
+								const day = popup?.querySelector<HTMLButtonElement>(
+									'button[data-bits-day][tabindex="0"]'
+								);
+								if (day) {
+									event.preventDefault();
+									day.focus({ preventScroll: true });
 								}
 							}}
+							onInteractOutside={(event) => {
+								outside = !(event.target instanceof Node && trigger?.contains(event.target));
+							}}
+							onCloseAutoFocus={(event) => {
+								event.preventDefault();
+								if (!outside && !open) trigger?.focus({ preventScroll: true });
+							}}
 						>
-							{#snippet children({ months, weekdays })}
-								<Calendar.Header class="cal-head">
-									<Calendar.PrevButton class="cal-nav" aria-label={ru.fields.prevMonth}>
-										<ChevronLeft size={16} aria-hidden="true" />
-									</Calendar.PrevButton>
-									<Calendar.Heading class="cal-title" />
-									<Calendar.NextButton class="cal-nav" aria-label={ru.fields.nextMonth}>
-										<ChevronRight size={16} aria-hidden="true" />
-									</Calendar.NextButton>
-								</Calendar.Header>
-								{#each months as month (month.value.toString())}
-									<Calendar.Grid class="cal-grid">
-										<Calendar.GridHead>
-											<Calendar.GridRow class="cal-row">
-												{#each weekdays as day, d (d)}
-													<Calendar.HeadCell class="cal-headcell">{day}</Calendar.HeadCell>
-												{/each}
-											</Calendar.GridRow>
-										</Calendar.GridHead>
-										<Calendar.GridBody>
-											{#each month.weeks as week, w (w)}
-												<Calendar.GridRow class="cal-row">
-													{#each week as date (date.toString())}
-														<Calendar.Cell {date} month={month.value} class="cal-cell">
-															<Calendar.Day class="cal-day" />
-														</Calendar.Cell>
-													{/each}
-												</Calendar.GridRow>
-											{/each}
-										</Calendar.GridBody>
-									</Calendar.Grid>
-								{/each}
-							{/snippet}
-						</Calendar.Root>
-					</Popover.Content>
-				</Popover.Portal>
-			</Popover.Root>
+							<CalendarGrid
+								today={today ?? openingDay}
+								anchor={calValue?.toString() ?? today ?? openingDay}
+								selection={{ day: calValue?.toString() ?? null }}
+								{minValue}
+								{maxValue}
+								label={label ?? ru.fields.openCalendar}
+								onday={pickDay}
+							/>
+						</Popover.Content>
+					</Popover.Portal>
+				</Popover.Root>
+			{/if}
 		</div>
 	{/snippet}
 </Field>
@@ -249,78 +280,17 @@
 		color: var(--text);
 	}
 	:global(.mw-popup.cal) {
-		padding: var(--space-3);
+		width: min(
+			calc(7 * var(--control-md) + 2 * var(--space-2) + 2px),
+			calc(100vw - var(--space-4))
+		);
 		min-width: 0;
-	}
-	:global(.cal-head) {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: var(--space-2);
-	}
-	:global(.cal-title) {
-		font-weight: 500;
-		text-transform: capitalize;
-	}
-	:global(.cal-nav) {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: var(--control-sm);
-		height: var(--control-sm);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--text);
-		cursor: pointer;
-	}
-	:global(.cal-nav:hover) {
-		background: var(--surface-3);
-	}
-	:global(.cal-grid) {
-		border-collapse: collapse;
-	}
-	:global(.cal-row) {
-		display: flex;
-	}
-	:global(.cal-headcell) {
-		width: var(--control-sm);
-		text-align: center;
-		font-size: var(--text-xs);
-		color: var(--text-3);
-		font-weight: 500;
-	}
-	:global(.cal-cell) {
-		padding: 1px;
-	}
-	:global(.cal-day) {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: var(--control-sm);
-		height: var(--control-sm);
-		border-radius: var(--radius-sm);
-		cursor: pointer;
-		font-variant-numeric: tabular-nums;
-	}
-	:global(.cal-day:hover) {
-		background: var(--surface-3);
-	}
-	:global(.cal-day[data-outside-month]) {
-		color: var(--text-disabled);
-	}
-	:global(.cal-day[data-today]) {
-		border: 1px solid var(--accent);
-	}
-	:global(.cal-day[data-selected]) {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	:global(.cal-day[data-disabled]),
-	:global(.cal-day[data-unavailable]) {
-		color: var(--text-disabled);
-		cursor: not-allowed;
-		text-decoration: line-through;
+		max-height: min(
+			calc(100dvh - var(--space-4)),
+			var(--bits-popover-content-available-height, 100dvh)
+		);
+		padding: var(--space-2);
+		overscroll-behavior: contain;
 	}
 	@media (pointer: coarse) {
 		:global(.cal-btn) {
@@ -328,14 +298,6 @@
 			min-width: var(--control-md);
 			min-height: var(--control-md);
 			margin: 0 calc(-1 * var(--space-3));
-		}
-		:global(.cal-nav),
-		:global(.cal-day) {
-			width: var(--control-md);
-			height: var(--control-md);
-		}
-		:global(.cal-headcell) {
-			width: var(--control-md);
 		}
 	}
 </style>

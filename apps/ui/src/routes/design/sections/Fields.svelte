@@ -6,6 +6,7 @@
 		ChipGroup,
 		Combobox,
 		DateInput,
+		DateTimeInput,
 		HelpHint,
 		MoneyInput,
 		MultiCombobox,
@@ -105,6 +106,7 @@
 	let dateErr = $state<string | null>(null);
 	let dateOff = $state<string | null>('2026-11-15');
 	let dateSm = $state<string | null>(null);
+	let deadline = $state<string | null>('2026-12-05T15:00');
 
 	let masters = $state<string[]>(['Петров', 'Сидоров']);
 	let mastersErr = $state<string[]>([]);
@@ -209,10 +211,19 @@
 		filter={false}
 	/>
 	<Combobox bind:value={comboSm} items={BRANDS} label="Только из списка" allowCustom={false} />
+</div>
+
+<h3>Дата и время</h3>
+<div class="grid">
 	<DateInput bind:value={date} label="Дата" />
 	<DateInput bind:value={dateErr} label="Дата с ошибкой" error="Дата обязательна" />
 	<DateInput bind:value={dateOff} label="Дата отключённая" disabled />
 	<DateInput bind:value={dateSm} label="Дата с подсказкой" hint="дд.мм.гггг" min="2026-01-01" />
+	<div>
+		<DateTimeInput bind:value={deadline} label="Крайний срок" />
+		<output class="muted" aria-label="Значение крайнего срока">{deadline ?? 'Срок не задан'}</output
+		>
+	</div>
 </div>
 
 <h3>Список значений</h3>

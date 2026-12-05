@@ -4,12 +4,14 @@
 	import type { AssignmentPerson } from '$api/AssignmentPerson';
 	import { assignmentEmployees, createAssignment } from '#lib/api/assignments.js';
 	import { errorReason } from '#lib/api/client.js';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
-	import Field from '#lib/ui/Field.svelte';
+	import DateTimeInput from '#lib/ui/DateTimeInput.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 
@@ -17,11 +19,12 @@
 		open = $bindable(false),
 		oncreated
 	}: { open: boolean; oncreated: (assignment: Assignment) => void } = $props();
-	const uid = $props.id();
 	let title = $state('');
 	let wholeTeam = $state(false);
 	let chosen = $state<number[]>([]);
-	let deadline = $state('');
+	let deadline = $state<string | null>(null);
+	let invalidDeadline = $state(false);
+	let today = $state<string>();
 	let urgent = $state(false);
 	let steps = $state('');
 	let note = $state('');
@@ -31,6 +34,11 @@
 	let employeeError = $state('');
 	let reload = $state(0);
 	let form = $state<HTMLFormElement | null>(null);
+
+	$effect(() => {
+		if (!open) return;
+		return serverClock.watchDay(app.settings.timezone, (day) => (today = day));
+	});
 
 	$effect(() => {
 		if (!open) return;
@@ -51,7 +59,9 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
-			title = deadline = steps = note = problem = '';
+			title = steps = note = problem = '';
+			deadline = null;
+			invalidDeadline = false;
 			urgent = wholeTeam = false;
 			chosen = [];
 		});
@@ -68,6 +78,10 @@
 		}
 		if (!wholeTeam && !chosen.length) {
 			problem = 'Выберите исполнителей или всю смену';
+			return;
+		}
+		if (invalidDeadline) {
+			problem = 'Проверьте дату и время крайнего срока';
 			return;
 		}
 		busy = true;
@@ -130,13 +144,14 @@
 			{/if}
 		</fieldset>
 		<div class="schedule">
-			<Field id={uid + '-deadline'} label="Крайний срок">
-				{#snippet children(f)}
-					<div class="mw-box">
-						<input class="mw-input" id={f.id} type="datetime-local" bind:value={deadline} />
-					</div>
-				{/snippet}
-			</Field>
+			{#if open}
+				<DateTimeInput
+					label="Крайний срок"
+					{today}
+					bind:value={deadline}
+					bind:invalid={invalidDeadline}
+				/>
+			{/if}
 			<Checkbox label="Срочно" bind:checked={urgent} />
 		</div>
 		<Textarea label="Шаги" hint="Каждый шаг с новой строки" bind:value={steps} />

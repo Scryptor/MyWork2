@@ -56,6 +56,24 @@ test.describe('fields', () => {
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 	});
 
+	test('выбор дня для крайнего срока сохраняет введённое время', async ({ page }) => {
+		const deadline = page.getByRole('textbox', { name: 'Крайний срок', exact: true });
+		const time = page.getByRole('textbox', { name: 'Время', exact: true });
+		await expect(deadline).toHaveValue('05.12.2026');
+		await time.fill('16:45');
+		const field = page.locator('div.field').filter({ has: deadline });
+		await field.getByRole('button', { name: 'Открыть календарь' }).click();
+		await page
+			.getByRole('grid')
+			.getByRole('button', { name: /16 декабря 2026/ })
+			.click();
+		await expect(deadline).toHaveValue('16.12.2026');
+		await expect(time).toHaveValue('16:45');
+		await expect(page.getByRole('status', { name: 'Значение крайнего срока' })).toHaveText(
+			'2026-12-16T16:45'
+		);
+	});
+
 	test('date input: calendar pick fills dd.mm.yyyy', async ({ page }) => {
 		const date = page.getByRole('textbox', { name: 'Дата приёма' });
 		const field = page.locator('div.field').filter({ has: date });
@@ -94,15 +112,17 @@ test.describe('coarse pointer', () => {
 			expect(await height(loc)).toBeGreaterThanOrEqual(44);
 		}
 		await calendar.first().click();
-		const popup = page.locator('.mw-popup.cal');
+		const popup = page.getByRole('dialog');
 		await expect(popup).toBeVisible();
+		const day = popup.getByRole('grid').getByRole('button').first();
 		for (const loc of [
-			popup.locator('.cal-nav').first(),
-			popup.locator('.cal-nav').last(),
-			popup.locator('.cal-day:not([data-outside-month])')
+			popup.getByRole('button', { name: 'Предыдущий месяц' }),
+			popup.getByRole('button', { name: 'Следующий месяц' }),
+			day
 		]) {
 			expect(await height(loc)).toBeGreaterThanOrEqual(44);
 		}
+		expect((await day.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(44);
 		await page.keyboard.press('Escape');
 		const font = (loc: ReturnType<typeof page.locator>) =>
 			loc.first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
