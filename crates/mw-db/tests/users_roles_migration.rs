@@ -12,7 +12,7 @@ const BEFORE_USER_FLAGS: u32 = 7;
 const BEFORE_BUILTIN_ROLES: u32 = 8;
 
 /// Права готовых ролей на новой базе — те же, что добавляет импорт (`mw_db::roles`); с
-/// `m20261124_000002_stock_data` — с просмотром склада, поэтому версия 2.
+/// просмотром склада и поручениями после двух миграций данных, поэтому версия 3.
 const MASTER_PERMISSIONS: &str = mw_db::masters::MASTER_ROLE_PERMISSIONS;
 const CLERK_PERMISSIONS: &str = mw_db::roles::RECEPTIONIST_ROLE_PERMISSIONS;
 
@@ -52,12 +52,12 @@ async fn new_base_has_builtin_master_and_clerk_roles() {
         );
         assert_eq!(
             roles["Мастер"],
-            (MASTER_PERMISSIONS.to_owned(), 2),
+            (MASTER_PERMISSIONS.to_owned(), 3),
             "{label}"
         );
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 2),
+            (CLERK_PERMISSIONS.to_owned(), 3),
             "{label}"
         );
     }
@@ -103,7 +103,7 @@ async fn existing_role_with_the_same_name_is_neither_doubled_nor_changed() {
         assert_eq!(roles["Мастер"], ("[]".to_owned(), 1), "{label}");
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 2),
+            (CLERK_PERMISSIONS.to_owned(), 3),
             "{label}"
         );
     }

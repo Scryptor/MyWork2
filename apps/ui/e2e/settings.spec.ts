@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
 import type { AboutInfo } from '$api/AboutInfo';
@@ -466,12 +467,18 @@ test.describe('server settings', () => {
 		}
 	});
 
-	test('«О программе» shows the version the server reports', async ({ page, request }) => {
+	test('«О программе» показывает версию установщика', async ({ page, request }) => {
+		const installer = JSON.parse(
+			await readFile(new URL('../../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')
+		) as { version: string };
 		const info = (await (await request.get('/api/v1/server-info')).json()) as ServerInfo;
 		const about = (await (await request.get('/api/v1/about')).json()) as AboutInfo;
 		await page.goto('/settings/about');
 		await expect(page.getByRole('heading', { name: 'О программе' })).toBeVisible();
-		await expect(page.getByText(info.version, { exact: true })).toBeVisible();
+		expect(info.version).toBe(installer.version);
+		expect(about.version).toBe(installer.version);
+		expect(info.api_version).toBe(1);
+		await expect(page.getByText(installer.version, { exact: true })).toBeVisible();
 		await expect(page.getByText(about.database, { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Скопировать' })).toBeVisible();
 	});

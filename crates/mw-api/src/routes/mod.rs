@@ -6,6 +6,7 @@ use utoipa_axum::routes;
 
 use crate::state::AppState;
 
+mod assignments;
 mod attachments;
 mod audit;
 mod auth;
@@ -38,6 +39,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(file_routes())
         .merge(meta_routes())
         .merge(catalog_routes())
+        .merge(assignment_routes())
         .merge(client_routes())
         .merge(stock_routes())
         .merge(stock_map_routes())
@@ -126,6 +128,24 @@ fn catalog_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(catalogs::update_service_point))
         .routes(routes!(catalogs::reorder_service_points))
+}
+
+/// Поручения сотрудников и закреплённое объявление смены.
+#[inline(never)]
+fn assignment_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            assignments::list_assignments,
+            assignments::create_assignment
+        ))
+        .routes(routes!(assignments::get_assignment))
+        .routes(routes!(assignments::set_assignment_done))
+        .routes(routes!(assignments::set_assignment_step))
+        .routes(routes!(assignments::assignment_employees))
+        .routes(routes!(
+            assignments::assignment_notice,
+            assignments::set_assignment_notice
+        ))
 }
 
 /// Клиенты.

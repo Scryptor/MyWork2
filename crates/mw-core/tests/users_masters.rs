@@ -111,14 +111,14 @@ async fn masters_without_sign_in_keep_open_mode() -> Result<(), CoreError> {
 #[tokio::test]
 async fn users_without_sign_in_do_not_keep_admin_access() -> Result<(), CoreError> {
     for t in cores().await {
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let admin_role = role_by_name(&t.core, "Администратор").await;
         let boss = t
             .core
-            .create_user(&admin(), with_sign_in("boss", "Шеф", admin_role, "1234"))
+            .create_user(&admin(), with_sign_in("boss", "Шеф", admin_role.id, "1234"))
             .await?;
         // У администратора без входа права есть, но войти и вернуть доступ он не может.
         t.core
-            .create_user(&admin(), master_without_sign_in("Зам", admin_role))
+            .create_user(&admin(), master_without_sign_in("Зам", admin_role.id))
             .await?;
         assert_validation(
             t.core
@@ -159,7 +159,12 @@ async fn users_without_sign_in_do_not_keep_admin_access() -> Result<(), CoreErro
         };
         assert_validation(
             t.core
-                .update_role(&admin(), admin_role, 2, only_orders.clone())
+                .update_role(
+                    &admin(),
+                    admin_role.id,
+                    admin_role.version,
+                    only_orders.clone(),
+                )
                 .await,
             &[("permissions", "last_admin")],
         );
@@ -173,7 +178,7 @@ async fn users_without_sign_in_do_not_keep_admin_access() -> Result<(), CoreErro
             .await?;
         assert!(!boss.can_sign_in, "{}", t.label);
         t.core
-            .update_role(&admin(), admin_role, 2, only_orders)
+            .update_role(&admin(), admin_role.id, admin_role.version, only_orders)
             .await?;
         assert!(!t.core.is_open_mode().await?);
     }
@@ -571,10 +576,14 @@ async fn imported_user_without_password_stays_editable() -> Result<(), CoreError
 async fn last_role_with_users_manage_is_not_deleted() -> Result<(), CoreError> {
     const LAST: &str = "Нельзя удалить последнюю роль с правом «Пользователи и права»";
     for t in cores().await {
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let admin_role = role_by_name(&t.core, "Администратор").await;
         // Свежая база в режиме без входа: пользователей нет, но без этой роли не создать администратора.
         assert!(t.core.is_open_mode().await?);
-        match t.core.delete_role(&admin(), admin_role, 2).await {
+        match t
+            .core
+            .delete_role(&admin(), admin_role.id, admin_role.version)
+            .await
+        {
             Err(CoreError::InUse(message)) => assert_eq!(message, LAST, "{}", t.label),
             other => panic!("{}: ожидался отказ, получено {other:?}", t.label),
         }
@@ -588,7 +597,9 @@ async fn last_role_with_users_manage_is_not_deleted() -> Result<(), CoreError> {
                 },
             )
             .await?;
-        t.core.delete_role(&admin(), admin_role, 2).await?;
+        t.core
+            .delete_role(&admin(), admin_role.id, admin_role.version)
+            .await?;
         match t.core.delete_role(&admin(), chiefs.id, 1).await {
             Err(CoreError::InUse(message)) => assert_eq!(message, LAST, "{}", t.label),
             other => panic!("{}: ожидался отказ, получено {other:?}", t.label),
@@ -612,23 +623,24 @@ async fn last_role_keeps_users_manage() -> Result<(), CoreError> {
         ..Default::default()
     };
     for t in cores().await {
-        let admin_role = role_id_by_name(&t.core, "Администратор").await;
+        let admin_role = role_by_name(&t.core, "Администратор").await;
         // Режим без входа: пользователей нет, защита от потери доступа молчит — но роль с правом нужна.
         assert!(t.core.is_open_mode().await?);
         match t
             .core
-            .update_role(&admin(), admin_role, 2, only_orders())
+            .update_role(&admin(), admin_role.id, admin_role.version, only_orders())
             .await
         {
             Err(CoreError::InUse(message)) => assert_eq!(message, LAST, "{}", t.label),
             other => panic!("{}: ожидался отказ, получено {other:?}", t.label),
         }
         // Переименовать последнюю роль с правом можно.
-        t.core
+        let renamed = t
+            .core
             .update_role(
                 &admin(),
-                admin_role,
-                2,
+                admin_role.id,
+                admin_role.version,
                 RolePatch {
                     name: Some("Админы".into()),
                     ..Default::default()
@@ -646,7 +658,7 @@ async fn last_role_keeps_users_manage() -> Result<(), CoreError> {
             )
             .await?;
         t.core
-            .update_role(&admin(), admin_role, 3, only_orders())
+            .update_role(&admin(), renamed.id, renamed.version, only_orders())
             .await?;
         match t
             .core

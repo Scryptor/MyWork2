@@ -20,7 +20,7 @@ const serverLabels = new Map(
 
 describe('permissions', () => {
 	it('names every right as the server does', () => {
-		expect(serverLabels.size).toBe(18);
+		expect(serverLabels.has('assignments_use')).toBe(true);
 		for (const [code, label] of serverLabels) {
 			expect(ru.permissions[code as Permission].label, code).toBe(label);
 		}

@@ -1,5 +1,8 @@
 //! SeaORM-сущности; поля совпадают со схемой миграций.
 
+pub mod assignment;
+pub mod assignment_assignee;
+pub mod assignment_notice;
 pub mod attachment;
 pub mod audit_log;
 pub mod client;

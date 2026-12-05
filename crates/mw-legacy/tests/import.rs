@@ -519,7 +519,8 @@ async fn builtin_roles_stay_next_to_the_legacy_groups() -> Res {
                 "stock_view",
                 "clients_view",
                 "clients_create",
-                "clients_edit"
+                "clients_edit",
+                "assignments_use"
             ])
         );
         assert_eq!(r.summary.roles, 7, "{}", t.label);

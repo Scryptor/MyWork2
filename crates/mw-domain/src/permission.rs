@@ -23,11 +23,12 @@ code_enum! {
         SettingsManage => "settings_manage",
         UsersManage => "users_manage",
         AuditView => "audit_view",
+        AssignmentsUse => "assignments_use",
     }
 }
 
 impl Permission {
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Self::OrdersCreate,
         Self::OrdersEdit,
         Self::OrdersDelete,
@@ -46,6 +47,7 @@ impl Permission {
         Self::SettingsManage,
         Self::UsersManage,
         Self::AuditView,
+        Self::AssignmentsUse,
     ];
 
     pub fn label_ru(self) -> &'static str {
@@ -68,6 +70,7 @@ impl Permission {
             Self::SettingsManage => "Настройки",
             Self::UsersManage => "Пользователи и права",
             Self::AuditView => "Журнал действий",
+            Self::AssignmentsUse => "Поручения",
         }
     }
 }
@@ -131,7 +134,7 @@ mod tests {
             serde_json::to_string(&set).unwrap(),
             r#"["orders_create","users_manage"]"#
         );
-        assert_eq!(PermissionSet::all().iter().count(), 18);
+        assert_eq!(PermissionSet::all().iter().count(), 19);
         assert_eq!(
             Permission::DataExport.label_ru(),
             "Выгрузка заказов, клиентов и контактов"

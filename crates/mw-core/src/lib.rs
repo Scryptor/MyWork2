@@ -1,6 +1,7 @@
 //! Прикладной слой MyWork2: бизнес-правила поверх `mw-db`. Все операции — методы `Core`.
 
 mod actor;
+mod assignments;
 pub mod attachments;
 mod audit;
 mod auth;
@@ -33,6 +34,10 @@ mod stock;
 mod usage;
 
 pub use actor::Actor;
+pub use assignments::{
+    Assignment, AssignmentFilter, AssignmentMark, AssignmentNotice, AssignmentNoticeUpdate,
+    AssignmentPeriod, AssignmentPerson, AssignmentScope, AssignmentStep, NewAssignment,
+};
 pub use attachments::{Attachment, AttachmentFile, AttachmentKind, AttachmentVariant, FirmLogo};
 pub use audit::{AuditEntry, AuditFilter};
 pub use auth::{

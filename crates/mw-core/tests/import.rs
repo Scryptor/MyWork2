@@ -647,6 +647,46 @@ async fn order_count_in_file(path: &std::path::Path) -> u64 {
 }
 
 #[tokio::test]
+async fn import_target_counts_workshop_assignments_and_only_pinned_notices() {
+    for t in cores().await {
+        let target = t.core.import_target_state().await.unwrap();
+        assert_eq!((target.assignments, target.assignment_notices), (0, 0));
+        make_board_content(&t.core).await;
+        let target = t.core.import_target_state().await.unwrap();
+        assert_eq!((target.assignments, target.assignment_notices), (1, 1));
+        assert_validation(
+            t.core
+                .import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
+                .await,
+            &[("database", "not_empty")],
+        );
+    }
+}
+
+async fn make_board_content(core: &Core) {
+    core.create_assignment(
+        &admin(),
+        mw_core::NewAssignment {
+            title: "Сдать кассу".into(),
+            whole_team: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let notice = core.assignment_notice(&admin()).await.unwrap();
+    core.set_assignment_notice(
+        &admin(),
+        mw_core::AssignmentNoticeUpdate {
+            text: "Курьер приедет после обеда".into(),
+            version: notice.version,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
     let dir = tempfile::tempdir().unwrap();
     let core = file_sqlite_core(&dir.path().join("mywork.db")).await;
@@ -656,6 +696,7 @@ async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
     core.create_order(&admin(), sample_new_order())
         .await
         .unwrap();
+    make_board_content(&core).await;
     let backup = dir.path().join("backups").join("before.db");
     core.import_bundle(
         &admin(),
@@ -667,6 +708,9 @@ async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
     .await
     .unwrap();
     assert_eq!(order_count_in_file(&backup).await, 4);
+    let restored = core.import_target_state().await.unwrap();
+    assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));
+    make_board_content(&core).await;
     assert_eq!(core.import_target_state().await.unwrap().orders, 3);
     assert!(
         core.import_bundle(
@@ -919,7 +963,12 @@ async fn import_turns_master_names_into_master_users() {
         let master_role = roles.iter().find(|r| r.name == "Мастер").unwrap();
         assert_eq!(
             master_role.permissions,
-            PermissionSet::from_codes(["orders_edit", "stock_view", "clients_view"])
+            PermissionSet::from_codes([
+                "orders_edit",
+                "stock_view",
+                "clients_view",
+                "assignments_use"
+            ])
         );
         for id in [5, 6, 10] {
             let o = t.core.get_order(&admin(), id).await.unwrap();
@@ -999,7 +1048,8 @@ async fn import_keeps_the_builtin_roles() {
                     "stock_view",
                     "clients_view",
                     "clients_create",
-                    "clients_edit"
+                    "clients_edit",
+                    "assignments_use"
                 ])
             ),
             "{}",
@@ -1009,7 +1059,12 @@ async fn import_keeps_the_builtin_roles() {
         assert_eq!(master.len(), 1, "{}", t.label);
         assert_eq!(
             master[0].permissions,
-            PermissionSet::from_codes(["orders_edit", "stock_view", "clients_view"])
+            PermissionSet::from_codes([
+                "orders_edit",
+                "stock_view",
+                "clients_view",
+                "assignments_use"
+            ])
         );
         assert_eq!(roles.len(), 4);
     }

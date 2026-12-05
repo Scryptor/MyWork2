@@ -26,6 +26,8 @@ mod m20261125_000003_data_export_permission;
 mod m20261125_000004_stock_places;
 mod m20261126_000001_order_payments;
 mod m20261126_000002_order_payments_from_prepayment;
+mod m20261205_000001_assignments;
+mod m20261205_000002_assignment_permissions;
 
 pub struct Migrator;
 
@@ -55,6 +57,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261125_000004_stock_places::Migration),
             Box::new(m20261126_000001_order_payments::Migration),
             Box::new(m20261126_000002_order_payments_from_prepayment::Migration),
+            Box::new(m20261205_000001_assignments::Migration),
+            Box::new(m20261205_000002_assignment_permissions::Migration),
         ]
     }
 }

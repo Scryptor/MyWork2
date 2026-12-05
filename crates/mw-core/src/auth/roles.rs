@@ -64,7 +64,7 @@ pub struct RolePatch {
     pub permissions: Option<PermissionSet>,
 }
 
-pub(super) fn parse_permissions(json: &str) -> PermissionSet {
+pub(crate) fn parse_permissions(json: &str) -> PermissionSet {
     serde_json::from_str(json).unwrap_or_default()
 }
 

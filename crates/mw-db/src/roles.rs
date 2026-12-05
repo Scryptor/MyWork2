@@ -14,7 +14,7 @@ use crate::masters::{MASTER_ROLE, MASTER_ROLE_PERMISSIONS};
 /// Готовая роль приёмщика.
 pub const RECEPTIONIST_ROLE: &str = "Приёмщик";
 /// Права роли «Приёмщик» в JSON, в порядке `Permission`.
-pub const RECEPTIONIST_ROLE_PERMISSIONS: &str = r#"["orders_create","orders_edit","stock_view","clients_view","clients_create","clients_edit"]"#;
+pub const RECEPTIONIST_ROLE_PERMISSIONS: &str = r#"["orders_create","orders_edit","stock_view","clients_view","clients_create","clients_edit","assignments_use"]"#;
 
 /// (название, права в JSON) готовых ролей. «Администратор» (все права) сюда не входит: он есть в
 /// пакете импорта и в начальной настройке.

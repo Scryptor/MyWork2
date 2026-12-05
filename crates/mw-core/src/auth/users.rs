@@ -220,7 +220,7 @@ pub(super) fn user_signs_in(u: &user::Model) -> bool {
 }
 
 /// [`signs_in`] условием SQL — для подсчёта и для обновлений «только если всё ещё может войти».
-pub(super) fn signs_in_condition() -> Condition {
+pub(crate) fn signs_in_condition() -> Condition {
     Condition::all()
         .add(user::Column::Active.eq(true))
         .add(user::Column::CanSignIn.eq(true))
@@ -298,16 +298,19 @@ fn too_short(password: &str) -> bool {
     password.chars().count() < MIN_PASSWORD_CHARS
 }
 
+pub(crate) async fn is_open_mode_on(conn: &impl ConnectionTrait) -> Result<bool, CoreError> {
+    Ok(user::Entity::find()
+        .filter(signs_in_condition())
+        .count(conn)
+        .await?
+        == 0)
+}
+
 impl Core {
-    /// Истина, пока нет ни одного пользователя, который может войти ([`signs_in`]): вход не
-    /// требуется. Пользователи без входа (мастера, которые в программе не работают) и без пароля
-    /// (импорт MyWork 2 с непереносимым паролем) не считаются: войти они всё равно не могут.
+    /// Истина, пока нет ни одного пользователя, который может войти: сотрудники без пароля или
+    /// с отключённым входом не переводят мастерскую в персональный режим.
     pub async fn is_open_mode(&self) -> Result<bool, CoreError> {
-        let can_sign_in = user::Entity::find()
-            .filter(signs_in_condition())
-            .count(&self.db)
-            .await?;
-        Ok(can_sign_in == 0)
+        is_open_mode_on(&self.db).await
     }
 
     pub async fn list_users(&self, actor: &Actor) -> Result<Vec<User>, CoreError> {
