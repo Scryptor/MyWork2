@@ -6,7 +6,7 @@ use mw_core::{Client, ClientListItem, ClientPatch, MergeClients, NewClient};
 
 use crate::DEFAULT_PAGE_LIMIT;
 use crate::auth::CurrentActor;
-use crate::dto::{ClientListQuery, ClientPage, PhoneQuery, VersionParam};
+use crate::dto::{ClientListQuery, ClientPage, ClientSuggestionsQuery, PhoneQuery, VersionParam};
 use crate::error::ApiError;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -53,6 +53,25 @@ pub(super) async fn clients_by_phone(
 ) -> Result<Json<Vec<Client>>, ApiError> {
     Ok(Json(
         state.core.find_clients_by_phone(&actor, &q.phone).await?,
+    ))
+}
+
+/// Подбор клиента по началу телефона или фрагментам ФИО (право `clients_view` или `orders_create`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/clients/suggestions",
+    tag = "Клиенты",
+    security(("bearer" = [])),
+    params(ClientSuggestionsQuery),
+    responses((status = 200, description = "До 20 клиентов по ФИО и номеру записи", body = Vec<Client>))
+)]
+pub(super) async fn client_suggestions(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<ClientSuggestionsQuery>,
+) -> Result<Json<Vec<Client>>, ApiError> {
+    Ok(Json(
+        state.core.suggest_clients(&actor, q.field, &q.q).await?,
     ))
 }
 

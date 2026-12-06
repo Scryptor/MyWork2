@@ -339,8 +339,8 @@ test('«Новый заказ» replaces a draft already accepted: this client, 
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
 	const sheet = sheetOf(page);
-	await expect(sheet.getByRole('textbox', { name: 'Телефон' })).toBeFocused();
-	await sheet.getByRole('textbox', { name: 'Телефон' }).fill(uniqPhone());
+	await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
+	await sheet.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
 	for (const [label, value] of [
 		[/^Тип устройства/, 'Телефон'],
 		[/^Бренд/, 'Тест'],

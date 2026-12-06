@@ -135,7 +135,7 @@ test('size keys work over the open intake, in its phone field; Shift does not ma
 	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
 	await page.keyboard.press('n');
 	const sheet = page.getByRole('dialog', { name: 'Новый заказ' });
-	const phone = sheet.getByRole('textbox', { name: 'Телефон' });
+	const phone = sheet.getByRole('combobox', { name: 'Телефон', exact: true });
 	await expect(phone).toBeFocused();
 	const m = await mod(page);
 	await page.keyboard.press(`${m}+Equal`);

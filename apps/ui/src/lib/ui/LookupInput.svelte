@@ -1,0 +1,172 @@
+<script lang="ts" generics="T extends { id: number }">
+	import { Combobox } from 'bits-ui';
+	import { untrack, type Snippet } from 'svelte';
+	import { layers } from '#lib/design/layers.svelte.js';
+	import { formatPhone, phoneDigits } from '#lib/format/phone.js';
+	import Field from './Field.svelte';
+	import './popup.css';
+
+	let {
+		value = $bindable(''),
+		id,
+		label,
+		listLabel,
+		help,
+		error,
+		phone = false,
+		lookup,
+		option,
+		onpick,
+		manualLabel,
+		manual = $bindable(false),
+		onmanual
+	}: {
+		value: string;
+		id?: string;
+		label: string;
+		listLabel: string;
+		help?: string | readonly string[];
+		error?: string;
+		phone?: boolean;
+		lookup: (query: string, signal: AbortSignal) => Promise<T[]>;
+		option: Snippet<[T, string]>;
+		onpick: (item: T) => void;
+		manualLabel: string;
+		manual?: boolean;
+		onmanual?: () => void;
+	} = $props();
+
+	const uid = $props.id();
+	let editing = $state<string | null>(null);
+	// В заказе хранятся цифры. Знак «+» относится к запросу именно для введённого номера.
+	let explicitNumber = $state<string | null>(null);
+	let searching = $state(false);
+	let open = $state(false);
+	let items = $state.raw<T[]>([]);
+	const withPlus = $derived(phone && explicitNumber === value);
+	const query = $derived(withPlus && value ? '+' + value : value.trim());
+	const shown = $derived.by(() => {
+		if (editing !== null) return editing;
+		if (!phone) return value;
+		if (withPlus && !/^7\d{10}$/.test(value)) return '+' + value;
+		return formatPhone(value);
+	});
+
+	function close() {
+		open = false;
+		searching = false;
+	}
+
+	$effect(() => {
+		const q = query;
+		items = [];
+		open = false;
+		if (!searching || !q || (phone && /^(?:\+?7|8)$/.test(q))) return;
+		const controller = new AbortController();
+		const timer = setTimeout(async () => {
+			try {
+				const result = await lookup(q, controller.signal);
+				if (!controller.signal.aborted) {
+					items = result;
+					open = result.length > 0;
+				}
+			} catch {
+				// Ошибка поиска не мешает ввести данные вручную.
+			}
+		}, 200);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	});
+
+	$effect(() => {
+		if (open) return untrack(() => layers.open('popup', close));
+	});
+
+	function select(key: string) {
+		const item = items.find((row) => String(row.id) === key);
+		close();
+		if (item) onpick(item);
+		else if (key === 'manual') {
+			manual = true;
+			onmanual?.();
+		}
+	}
+
+	function onInput(e: Event & { currentTarget: HTMLInputElement }) {
+		editing = e.currentTarget.value;
+		value = phone ? phoneDigits(editing) : editing;
+		explicitNumber = phone && editing.trimStart().startsWith('+') ? value : null;
+		startSearch();
+	}
+
+	function startSearch() {
+		manual = false;
+		searching = true;
+	}
+</script>
+
+<Field id={id ?? uid} {label} {help} {error}>
+	{#snippet children(f)}
+		<Combobox.Root
+			type="single"
+			value=""
+			bind:open={
+				() => open,
+				(next) => {
+					if (!next) close();
+					else if (items.length) open = true;
+				}
+			}
+			inputValue={shown}
+			onValueChange={select}
+		>
+			<div class="mw-box" class:invalid={f.invalid}>
+				<Combobox.Input
+					id={f.id}
+					class={phone ? 'mw-input num' : 'mw-input'}
+					type={phone ? 'tel' : 'text'}
+					inputmode={phone ? 'tel' : 'text'}
+					autocomplete="off"
+					aria-describedby={f.describedBy}
+					aria-invalid={f.invalid ? 'true' : undefined}
+					onfocus={() => (searching = !manual)}
+					onclick={() => (searching = !manual)}
+					oninput={onInput}
+					onkeydown={(e) => {
+						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.preventDefault();
+						if (e.key === 'ArrowDown' || e.key === 'ArrowUp') startSearch();
+					}}
+					onblur={() => {
+						editing = null;
+						close();
+					}}
+				>
+					{#snippet child({ props })}
+						<input {...props} value={shown} />
+					{/snippet}
+				</Combobox.Input>
+			</div>
+			<Combobox.Portal>
+				<Combobox.Content class="mw-popup lookup-list" aria-label={listLabel} sideOffset={4}>
+					{#each items as item (item.id)}
+						<Combobox.Item class="mw-option" value={String(item.id)}>
+							<span>{@render option(item, query)}</span>
+						</Combobox.Item>
+					{/each}
+					{#if items.length}<Combobox.Item class="mw-option" value="manual"
+							>{manualLabel}</Combobox.Item
+						>{/if}
+				</Combobox.Content>
+			</Combobox.Portal>
+		</Combobox.Root>
+	{/snippet}
+</Field>
+
+<style>
+	:global(.lookup-list) {
+		min-width: var(--bits-combobox-anchor-width);
+		max-width: calc(100vw - var(--space-4));
+	}
+</style>

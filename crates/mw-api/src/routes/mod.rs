@@ -154,6 +154,7 @@ fn client_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(clients::list_clients, clients::create_client))
         .routes(routes!(clients::clients_by_phone))
+        .routes(routes!(clients::client_suggestions))
         .routes(routes!(clients::merge_clients))
         .routes(routes!(clients::similar_clients))
         .routes(routes!(clients::get_client, clients::update_client))

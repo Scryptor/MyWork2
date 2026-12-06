@@ -2,6 +2,7 @@ import type { Client } from '$api/Client';
 import type { ClientListItem } from '$api/ClientListItem';
 import type { ClientListQuery } from '$api/ClientListQuery';
 import type { ClientPage } from '$api/ClientPage';
+import type { ClientSuggestionsQuery } from '$api/ClientSuggestionsQuery';
 import type { ClientPatch } from '$api/ClientPatch';
 import type { MergeClients } from '$api/MergeClients';
 import { request } from './client.js';
@@ -9,8 +10,8 @@ import { request } from './client.js';
 export const listClients = (q: ClientListQuery, signal?: AbortSignal) =>
 	request<ClientPage>('GET', '/clients', { query: q, signal });
 
-export const clientsByPhone = (phone: string, signal?: AbortSignal) =>
-	request<Client[]>('GET', '/clients/by-phone', { query: { phone }, signal });
+export const suggestClients = (query: ClientSuggestionsQuery, signal?: AbortSignal) =>
+	request<Client[]>('GET', '/clients/suggestions', { query, signal });
 
 export const getClient = (id: number) => request<Client>('GET', `/clients/${id}`);
 

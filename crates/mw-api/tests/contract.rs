@@ -132,7 +132,7 @@ fn every_schema_reference_resolves() {
 
 #[test]
 fn parameters_match_their_paths() {
-    const REQUIRED_QUERY: [&str; 6] = ["version", "phone", "code", "field", "name", "format"];
+    const REQUIRED_QUERY: [&str; 7] = ["version", "phone", "code", "field", "name", "format", "q"];
     let api: serde_json::Value =
         serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
     for (path, item) in api["paths"].as_object().unwrap() {
@@ -179,7 +179,7 @@ fn parameters_match_their_paths() {
     }
 }
 
-/// Каждая строка «Карты API» (140, включая `openapi.json`) описана в документе OpenAPI.
+/// Каждая строка «Карты API» (141, включая `openapi.json`) описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
     let api = serde_json::to_value(mw_api::openapi()).unwrap();
@@ -191,7 +191,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 140, "{ops:#?}");
+    assert_eq!(ops.len(), 141, "{ops:#?}");
     for expected in [
         "GET /api/v1/assignments",
         "POST /api/v1/assignments",
@@ -207,6 +207,7 @@ fn documented_operations_match_the_api_map() {
         "PUT /api/v1/statuses/order",
         "DELETE /api/v1/dictionary-items/{id}",
         "GET /api/v1/clients/by-phone",
+        "GET /api/v1/clients/suggestions",
         "GET /api/v1/reports/moves",
         "POST /api/v1/clients/merge",
         "GET /api/v1/clients/{id}/similar",

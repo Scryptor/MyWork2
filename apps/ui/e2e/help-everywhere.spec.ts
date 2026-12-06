@@ -28,9 +28,11 @@ test('the intake explains the IMEI lookup, the chips and the money', async ({ pa
 	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
 	await page.keyboard.press('n');
 	const sheet = page.getByRole('dialog', { name: 'Новый заказ' });
-	await expect(sheet.getByRole('textbox', { name: 'Телефон' })).toBeFocused();
+	await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
 
 	await expectHint(page, sheet, 'IMEI или серийный номер', 'Этот IMEI уже был');
+	await expectHint(page, sheet, 'Телефон', '+7');
+	await expectHint(page, sheet, 'Внешнее состояние', 'Настройки → Справочники → Состояние');
 	// Esc closed the hint only: the sheet and what is typed stay.
 	await expect(sheet).toBeVisible();
 	await expectHint(page, sheet, 'Комплектность', 'чаще встречаются в заказах');
@@ -217,7 +219,7 @@ test.describe('a touch screen', () => {
 		await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
 		await page.keyboard.press('n');
 		const sheet = page.getByRole('dialog', { name: 'Новый заказ' });
-		await expect(sheet.getByRole('textbox', { name: 'Телефон' })).toBeFocused();
+		await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
 		const top = async (control: Locator) => {
 			await control.scrollIntoViewIfNeeded();
 			return (await control.boundingBox())!.y;

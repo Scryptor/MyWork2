@@ -52,7 +52,7 @@ pub use backups::{
 };
 pub use clients::{
     Client, ClientFilter, ClientListItem, ClientPatch, ClientPhone, ClientSort, ClientSortField,
-    MAX_CLIENT_PHONES, NewClient,
+    ClientSuggestionField, MAX_CLIENT_PHONES, NewClient,
 };
 pub use clients_merge::{MAX_MERGE_SOURCES, MAX_SIMILAR_CLIENTS, MergeClients, VersionedId};
 pub use clock::{Clock, FixedClock, SystemClock};

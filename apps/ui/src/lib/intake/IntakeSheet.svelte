@@ -53,8 +53,10 @@
 		photoLock,
 		photosMayBeOrders,
 		readRecord,
+		selectedMalfunctions,
 		startsAnotherOrder,
 		toNewOrder,
+		updateMalfunctionChips,
 		withPrefill,
 		type IntakeDraft,
 		type RequiredKey
@@ -409,14 +411,21 @@
 	// Suggestions: the dictionary, then the values of past orders, asked a moment after the last key.
 	function suggestions(field: OrderValueField, text: () => string, brand?: () => string) {
 		let values = $state.raw<string[]>([]);
+		let previousBrand: string | undefined;
 		$effect(() => {
 			if (!intake.isOpen) return;
 			const query = text().trim();
 			const of = brand?.().trim() || undefined;
+			if (previousBrand !== of) {
+				previousBrand = of;
+				values = [];
+			}
 			const controller = new AbortController();
 			const timer = setTimeout(() => {
 				orderValues(field, query, of, controller.signal).then(
-					(v) => (values = v),
+					(v) => {
+						if (!controller.signal.aborted) values = v;
+					},
 					() => {}
 				);
 			}, PAUSE_MS);
@@ -453,6 +462,15 @@
 	const frequent = $derived(
 		mergeSuggestions(dictionaries.malfunction.slice(0, FREQUENT), draft.malfunctionChips)
 	);
+	const selectedFrequent = $derived(selectedMalfunctions(draft.malfunction, frequent));
+	function editMalfunction(text: string) {
+		draft.malfunction = text;
+		draft.malfunctionChips = selectedMalfunctions(text, frequent);
+	}
+	function chooseMalfunctions(selected: string[]) {
+		draft.malfunction = updateMalfunctionChips(draft.malfunction, selectedFrequent, selected);
+		draft.malfunctionChips = selected;
+	}
 	const statusItems = $derived(
 		intakeStatuses(app.statuses).map((s) => ({ value: s.id, label: s.name }))
 	);
@@ -725,7 +743,7 @@
 					id={FIELDS.malfunction}
 					label={t.malfunction}
 					required
-					bind:value={draft.malfunction}
+					bind:value={() => draft.malfunction, editMalfunction}
 					error={errors.malfunction}
 				/>
 				{#if frequent.length > 0}
@@ -733,7 +751,7 @@
 						label={t.frequent}
 						help={ru.help.intake.frequent}
 						options={frequent}
-						bind:selected={draft.malfunctionChips}
+						bind:selected={() => selectedFrequent, chooseMalfunctions}
 					/>
 				{/if}
 			</Section>

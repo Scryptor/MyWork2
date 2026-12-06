@@ -59,6 +59,7 @@ export interface IntakeDraft {
 	pattern: string;
 	completeness: string[];
 	condition: string[];
+	/** Выбранные подсказки сохраняются, даже если справочник поменяют до следующего открытия. */
 	malfunctionChips: string[];
 	malfunction: string;
 	/** The master — a user marked «Мастер»; null — not chosen. */
@@ -86,8 +87,8 @@ export interface IntakeDraft {
 /** Kept in localStorage of this device until the order is accepted or the intake cancelled. */
 export const INTAKE_DRAFT_KEY = 'mw.intake.draft';
 
-/** Phones and serials are looked up from this many characters. */
-export const LOOKUP_MIN = 5;
+/** Минимальная длина для поиска по серийному номеру. */
+const SERIAL_LOOKUP_MIN = 5;
 
 const byOrder = (a: Status, b: Status) => a.sort_order - b.sort_order || a.id - b.id;
 
@@ -241,6 +242,11 @@ export function parseDraft(
 	const statusId = positiveId(o.statusId);
 	// A draft of 5.1 has no key: it gets the new one.
 	const key = typeof o.key === 'string' && KEY_PATTERN.test(o.key) ? o.key : base.key;
+	const malfunctionChips = mergeSuggestions([], readChips(o, 'malfunctionChips'));
+	const malfunction = readText(o, 'malfunction');
+	// В старых черновиках выбранные фразы хранились отдельно от текста и шли перед ним.
+	const present = selectedMalfunctions(malfunction, malfunctionChips);
+	const missingChips = malfunctionChips.filter((chip) => !present.includes(chip));
 	return {
 		owner: positiveId(o.owner),
 		key,
@@ -260,8 +266,8 @@ export function parseDraft(
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
 		completeness: readChips(o, 'completeness'),
 		condition: readChips(o, 'condition'),
-		malfunctionChips: readChips(o, 'malfunctionChips'),
-		malfunction: readText(o, 'malfunction'),
+		malfunctionChips,
+		malfunction: missingChips.length ? joinChips([...missingChips, malfunction]) : malfunction,
 		// A draft of an older version kept the master as text: it gets the default master.
 		masterId: 'masterId' in o ? positiveId(o.masterId) : base.masterId,
 		statusId: intakeStatuses(statuses).some((s) => s.id === statusId) ? statusId : base.statusId,
@@ -330,17 +336,23 @@ function attemptClient(attempt: string): ClientRef | null {
 }
 
 /**
- * The client chosen is not the one an earlier attempt of the draft was for: this is another order, with
- * a key of its own. Nothing sent yet — the same draft. A new client sent may have been made by the
- * server: a client with one of its phones (found by it after Esc and N) is that client.
+ * После потери ответа выбранную карточку мог создать сервер при первом приёме. Совпадение телефона
+ * или полного ФИО при отсутствии номеров у обеих сторон сохраняет ключ для повтора.
  */
-export function startsAnotherOrder(d: IntakeDraft, client: Pick<Client, 'id' | 'phones'>): boolean {
+export function startsAnotherOrder(
+	d: IntakeDraft,
+	client: Pick<Client, 'id' | 'full_name' | 'phones'>
+): boolean {
 	if (d.acceptedAs !== null) return d.acceptedAs.clientId !== client.id;
 	if (d.attempt === null) return false;
 	const sent = attemptClient(d.attempt);
 	if (sent === null) return true;
 	if ('existing' in sent) return sent.existing !== client.id;
 	const keys = sent.new.phones.map((p) => phoneKey(p.phone)).filter((k) => k !== '');
+	if (keys.length === 0 && client.phones.length === 0) {
+		const name = normalizeSearch(sent.new.full_name);
+		return name === '' || name !== normalizeSearch(client.full_name);
+	}
 	return !client.phones.some((p) => keys.includes(phoneKey(p.phone)));
 }
 
@@ -375,6 +387,55 @@ export function splitChips(text: string): string[] {
 		.filter(Boolean);
 }
 
+/** split сохраняет разделители на нечётных позициях. Запятая в конце строки — часть её переноса. */
+const MALFUNCTION_SEPARATOR = /(,[ \t]*(?:\r\n|[\r\n])?|\r\n|[\r\n])/;
+
+function malfunctionMatches(parts: readonly string[], phrase: string) {
+	const key = normalizeSearch(phrase);
+	// Многострочное название из старого справочника может занимать несколько частей.
+	const width = phrase.split(MALFUNCTION_SEPARATOR).length;
+	const matches: { start: number; width: number }[] = [];
+	for (let i = 0; i + width <= parts.length; i += 2) {
+		if (normalizeSearch(parts.slice(i, i + width).join('')) === key) {
+			matches.push({ start: i, width });
+			i += width - 1;
+		}
+	}
+	return matches;
+}
+
+export function selectedMalfunctions(text: string, options: readonly string[]): string[] {
+	const parts = text.split(MALFUNCTION_SEPARATOR);
+	return options.filter((phrase) => malfunctionMatches(parts, phrase).length > 0);
+}
+
+export function updateMalfunctionChips(
+	text: string,
+	before: readonly string[],
+	after: readonly string[]
+): string {
+	for (const phrase of before.filter((value) => !after.includes(value))) {
+		const parts = text.split(MALFUNCTION_SEPARATOR);
+		// Справа налево, чтобы индексы оставшихся совпадений не сдвигались.
+		for (const { start, width } of malfunctionMatches(parts, phrase).reverse()) {
+			// Между соседними фразами оставляем один разделитель. Перевод строки важнее запятой.
+			const left = parts[start - 1];
+			const removeLeft =
+				left !== undefined && (start + width === parts.length || !/[\r\n]/.test(left));
+			parts.splice(removeLeft ? start - 1 : start, width + 1);
+		}
+		text = parts.join('');
+	}
+	for (const phrase of after.filter((value) => !before.includes(value))) {
+		if (selectedMalfunctions(text, [phrase]).length > 0) continue;
+		if (!text.trim()) text = phrase;
+		else if (text.endsWith(',')) text += ' ' + phrase;
+		else if (/[,\r\n][ \t]*$/.test(text)) text += phrase;
+		else text += ', ' + phrase;
+	}
+	return text;
+}
+
 export type RequiredKey = 'contact' | 'deviceType' | 'brand' | 'model' | 'malfunction';
 export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 	contact: 'Телефон или ФИО',
@@ -388,7 +449,7 @@ export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 const MIN_PHONE_DIGITS = 5;
 
 /**
- * Spec 6.5: a phone or a name (or a found client), the device type, the malfunction (text or a chip).
+ * Spec 6.5: a phone or a name (or a found client), the device type and the malfunction.
  * `strict` is the setting «intake_required_fields»: then the server also wants the brand and the model.
  * In the order of the form.
  */
@@ -400,7 +461,7 @@ export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
 	if (blank(d.deviceType)) missing.push('deviceType');
 	if (strict && blank(d.brand)) missing.push('brand');
 	if (strict && blank(d.model)) missing.push('model');
-	if (blank(d.malfunction) && d.malfunctionChips.length === 0) missing.push('malfunction');
+	if (blank(d.malfunction)) missing.push('malfunction');
 	return missing;
 }
 
@@ -437,7 +498,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null, photos = fals
 		device_pattern: d.pattern,
 		completeness: joinChips(d.completeness),
 		device_condition: joinChips(d.condition),
-		malfunction: joinChips([...d.malfunctionChips, d.malfunction]),
+		malfunction: d.malfunction.trim(),
 		internal_comment: d.comment.trim(),
 		master_user_id: d.masterId,
 		estimate_from: d.estimateFrom,
@@ -470,16 +531,10 @@ export function mergeSuggestions(
 
 // The right column.
 
-/** The digits of the first phone to look clients up by, from five digits. */
-export function phoneQuery(d: IntakeDraft): string | null {
-	const digits = phoneDigits(d.phones[0]?.phone ?? '');
-	return digits.length >= LOOKUP_MIN ? digits : null;
-}
-
 /** The serial to look past orders up by, from five characters. */
 export function serialQuery(serial: string): string | null {
 	const text = serial.trim();
-	return text.length >= LOOKUP_MIN ? text : null;
+	return text.length >= SERIAL_LOOKUP_MIN ? text : null;
 }
 
 /** «Этот IMEI уже был»: of the orders the search found, those whose serial has the typed text. */

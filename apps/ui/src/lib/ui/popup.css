@@ -3,7 +3,13 @@
 	z-index: var(--z-popover);
 	box-sizing: border-box;
 	min-width: var(--bits-select-anchor-width, 12rem);
-	max-height: min(20rem, var(--bits-select-content-available-height, 20rem));
+	max-height: min(
+		var(--popup-max-height),
+		var(
+			--bits-combobox-content-available-height,
+			var(--bits-select-content-available-height, var(--popup-max-height))
+		)
+	);
 	overflow-y: auto;
 	padding: var(--space-1);
 	border: 1px solid var(--border-strong);

@@ -277,14 +277,9 @@ async function openOrderPanel(page: Page, c: ScreenCase, seed: Seed, id: number)
 /** The intake sheet just opened: the client found by the phone and chosen, then the sheet closed. */
 async function intakeScene(page: Page, c: ScreenCase, seed: Seed, pending: () => number) {
 	const sheet = page.getByRole('dialog', { name: 'Новый заказ' });
-	await expect(sheet.getByRole('textbox', { name: 'Телефон' })).toBeFocused();
+	await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
 	await page.keyboard.type(seed.client.phones[0]!.phone);
-	await sheet
-		.getByRole('list', { name: 'Найденные клиенты' })
-		.getByRole('listitem')
-		.filter({ hasText: seed.client.full_name })
-		.getByRole('button', { name: 'Это он' })
-		.click();
+	await page.getByRole('option').filter({ hasText: seed.client.full_name }).click();
 	await expect(sheet.getByRole('region', { name: 'Клиент заказа' })).toContainText(
 		seed.client.full_name
 	);

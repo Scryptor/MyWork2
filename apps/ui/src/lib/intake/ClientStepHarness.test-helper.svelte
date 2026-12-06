@@ -1,0 +1,37 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { Tooltip } from 'bits-ui';
+	import ClientStep from './ClientStep.svelte';
+	import { emptyDraft, toNewOrder } from './draft.js';
+
+	let { phone = '', manual = false }: { phone?: string; manual?: boolean } = $props();
+	let draft = $state({
+		...emptyDraft(
+			{
+				currency_symbol: '₽',
+				master_percent: 40,
+				diagnostics_overdue_days: 3,
+				ready_stale_days: 14,
+				default_warranty: '30 дней',
+				intake_required_fields: false,
+				issue_required: [],
+				default_service_point_id: null,
+				default_master_user_id: null,
+				firm_name: '',
+				firm_phone: '',
+				firm_details: '',
+				firm_legal_details: '',
+				firm_links: [],
+				intake_terms: '',
+				issue_terms: '',
+				timezone: 'UTC'
+			},
+			[]
+		),
+		phones: [{ phone: untrack(() => phone), note: '' }],
+		newClient: untrack(() => manual)
+	});
+</script>
+
+<Tooltip.Provider><ClientStep bind:draft sources={[]} errors={{}} /></Tooltip.Provider>
+<output data-testid="client">{JSON.stringify(toNewOrder(draft, null).client)}</output>

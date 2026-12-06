@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { matchesQuery } from '#lib/format/search.js';
 	import Search from '@lucide/svelte/icons/search';
 	import {
 		Checkbox,
@@ -8,6 +9,7 @@
 		DateInput,
 		DateTimeInput,
 		HelpHint,
+		LookupInput,
 		MoneyInput,
 		MultiCombobox,
 		PhoneInput,
@@ -97,6 +99,11 @@
 		}
 	];
 	let zone = $state<string | null>('Europe/Moscow');
+	let lookupText = $state('');
+	const contacts = [
+		{ id: 1, name: 'Петров Иван' },
+		{ id: 2, name: 'Петрова Анна' }
+	];
 	let combo = $state('');
 	let comboErr = $state('');
 	let comboOff = $state('Apple');
@@ -162,6 +169,18 @@
 	<PhoneInput bind:value={phoneOff} label="Телефон отключённый" disabled />
 	<PhoneInput bind:value={phoneSm} label="Телефон с подсказкой" hint="Любой формат" />
 </div>
+
+<h3>Поиск записи при вводе</h3>
+<LookupInput
+	bind:value={lookupText}
+	label="Найти клиента по ФИО"
+	listLabel="Найденные клиенты"
+	lookup={async (q) => contacts.filter((c) => matchesQuery(c.name, q))}
+	onpick={(c) => (lookupText = c.name)}
+	manualLabel="Новый клиент"
+>
+	{#snippet option(c)}{c.name}{/snippet}
+</LookupInput>
 
 <h3>Количество</h3>
 <div class="grid">

@@ -121,6 +121,7 @@
 					aria-describedby={f.describedBy}
 					aria-invalid={f.invalid ? 'true' : undefined}
 					aria-required={required ? 'true' : undefined}
+					onclick={() => (open = true)}
 					oninput={onInput}
 					onkeydown={onKeydown}
 					onblur={onBlur}

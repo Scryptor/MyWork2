@@ -34,6 +34,7 @@ export { default as InfiniteList } from './InfiniteList.svelte';
 export { default as Kbd } from './Kbd.svelte';
 export { default as KeyValue } from './KeyValue.svelte';
 export { default as ListCard } from './ListCard.svelte';
+export { default as LookupInput } from './LookupInput.svelte';
 export { default as MoneyInput } from './MoneyInput.svelte';
 export { default as MultiCombobox } from './MultiCombobox.svelte';
 export { default as OptionCard } from './OptionCard.svelte';

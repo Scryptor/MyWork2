@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.2"
+    "version": "0.0.8.3"
   },
   "paths": {
     "/api/v1/about": {
@@ -1478,6 +1478,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clients/suggestions": {
+      "get": {
+        "tags": [
+          "Клиенты"
+        ],
+        "summary": "Подбор клиента по началу телефона или фрагментам ФИО (право `clients_view` или `orders_create`).",
+        "operationId": "client_suggestions",
+        "parameters": [
+          {
+            "name": "field",
+            "in": "query",
+            "description": "Искать по телефону или по ФИО.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ClientSuggestionField"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Введённое начало номера (с +7, с 8 или без кода) или часть ФИО.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "До 20 клиентов по ФИО и номеру записи",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Client"
+                  }
                 }
               }
             }
@@ -9860,6 +9919,14 @@
           "name",
           "last_order",
           "orders_count"
+        ]
+      },
+      "ClientSuggestionField": {
+        "type": "string",
+        "description": "Поле подбора клиента при приёме заказа.",
+        "enum": [
+          "phone",
+          "name"
         ]
       },
       "CodeDiagnostic": {

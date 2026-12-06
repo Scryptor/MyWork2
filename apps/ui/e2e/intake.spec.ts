@@ -27,8 +27,9 @@ async function mod(page: Page): Promise<'Meta' | 'Control'> {
 }
 
 const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Новый заказ' });
-const phoneOf = (page: Page) => sheetOf(page).getByRole('textbox', { name: 'Телефон' });
-const nameOf = (page: Page) => sheetOf(page).getByRole('textbox', { name: 'ФИО' });
+const phoneOf = (page: Page) =>
+	sheetOf(page).getByRole('combobox', { name: 'Телефон', exact: true });
+const nameOf = (page: Page) => sheetOf(page).getByRole('combobox', { name: 'ФИО', exact: true });
 const typeOf = (page: Page) => sheetOf(page).getByRole('combobox', { name: /^Тип устройства/ });
 const malfunctionOf = (page: Page) =>
 	sheetOf(page).getByRole('textbox', { name: /^Неисправность/ });
@@ -191,23 +192,22 @@ test('an existing client is found by a second phone', async ({ page, request }) 
 		model: uniq('M')
 	});
 	await openIntake(page);
-	await page.keyboard.type(second);
-	const card = sheetOf(page)
-		.getByRole('list', { name: 'Найденные клиенты' })
-		.getByRole('listitem')
-		.filter({ hasText: name });
 	const shown = (phone: string) =>
 		`+7 ${phone.slice(2, 5)} ${phone.slice(5, 8)}-${phone.slice(8, 10)}-${phone.slice(10)}`;
-	await expect(card).toContainText(`${shown(first)} · основной`);
-	await expect(card).toContainText(`${shown(second)} · жена`);
-	await expect(card).toContainText('1 заказ');
-	await expect(card).toContainText('Тестовая заметка');
-	// A client found: no fields of a new one until «Новый клиент».
-	await expect(nameOf(page)).toHaveCount(0);
-	await card.getByRole('button', { name: 'Это он' }).click();
+	const match = page.getByRole('option').filter({ hasText: name });
+	const prefix = second.slice(2, -1);
+	for (const start of ['+7 ', '8 ', '']) {
+		await phoneOf(page).fill(start + prefix);
+		await expect(match).toContainText(shown(second));
+		await expect(match).toContainText(name);
+	}
+	await match.click();
 
 	const chosen = sheetOf(page).getByRole('region', { name: 'Клиент заказа' });
 	await expect(chosen).toContainText(name);
+	await expect(chosen).toContainText(`${shown(first)} · основной`);
+	await expect(chosen).toContainText(`${shown(second)} · жена`);
+	await expect(chosen).toContainText('Тестовая заметка');
 	const pastOrders = summaryOf(page).getByRole('list', { name: 'Прошлые заказы' });
 	await expect(pastOrders).toContainText(`№ ${past.id}`);
 
@@ -220,17 +220,107 @@ test('an existing client is found by a second phone', async ({ page, request }) 
 	expect((await fetchOrder(request, id)).client_id).toBe(past.client_id);
 });
 
-test('«Новый клиент» opens the form with the typed phone', async ({ page, request }) => {
+test('a name fragment offers the client with their phone and Enter selects them', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Пётр');
+	const client = await createClient(request, { full_name: `Тестов ${marker} Иванович` });
+	await openIntake(page);
+	const field = nameOf(page);
+	await field.fill(marker.toLowerCase().replace('ё', 'е'));
+	const match = page.getByRole('option').filter({ hasText: client.full_name });
+	await expect(match).toBeVisible();
+	await expect(match).toContainText(client.phones[0]!.phone.slice(-2));
+	await field.press('Enter');
+	await expect(sheetOf(page).getByRole('region', { name: 'Клиент заказа' })).toContainText(
+		client.full_name
+	);
+	await expect(typeOf(page)).toBeFocused();
+});
+
+test('«Новый клиент» keeps the typed phone for manual entry', async ({ page, request }) => {
 	const phone = uniqPhone();
 	await createOrder(request, { phone, model: uniq('M') });
 	await openIntake(page);
 	await phoneOf(page).fill(phone);
-	const found = sheetOf(page).getByRole('list', { name: 'Найденные клиенты' });
-	await expect(found.getByRole('listitem')).toHaveCount(1);
-	await sheetOf(page).getByRole('button', { name: 'Новый клиент' }).click();
-	await expect(found).toHaveCount(0);
+	await page.getByRole('option', { name: 'Новый клиент', exact: true }).click();
+	await expect(page.getByRole('listbox')).toHaveCount(0);
 	await expect(nameOf(page)).toBeVisible();
 	await expect(phoneOf(page)).toHaveValue(new RegExp(`${phone.slice(-2)}$`));
+});
+
+test('a click opens device suggestions before typing, and the brand narrows models', async ({
+	page,
+	request
+}) => {
+	const brand = uniq('Бренд');
+	const model = uniq('Модель');
+	const other = uniq('Другая');
+	const otherBrand = uniq('Марка');
+	await createOrder(request, { brand, model });
+	await createOrder(request, { brand: otherBrand, model: other });
+	await openIntake(page);
+	const type = typeOf(page);
+	await type.click();
+	await expect(page.getByRole('option', { name: 'Ноутбук', exact: true })).toBeVisible();
+	await type.fill('ноут');
+	await page.getByRole('option', { name: 'Ноутбук', exact: true }).click();
+	await expect(type).toHaveValue('Ноутбук');
+	const brandField = sheetOf(page).getByRole('combobox', { name: /^Бренд/ });
+	const modelField = sheetOf(page).getByRole('combobox', { name: /^Модель/ });
+	await brandField.fill(otherBrand);
+	await modelField.click();
+	await expect(page.getByRole('option', { name: other, exact: true })).toBeVisible();
+	const waiting = page.waitForRequest((req) => {
+		const url = new URL(req.url());
+		return url.pathname.endsWith('/orders/values') && url.searchParams.get('brand') === brand;
+	});
+	let release!: () => void;
+	const paused = new Promise<void>((done) => (release = done));
+	await page.route(
+		(url) => url.searchParams.get('brand') === brand,
+		async (route) => {
+			await paused;
+			await route.continue();
+		}
+	);
+	await brandField.fill(brand);
+	await modelField.click();
+	try {
+		await waiting;
+		await expect(page.getByRole('option', { name: other, exact: true })).toHaveCount(0);
+	} finally {
+		release();
+	}
+	await page.getByRole('option', { name: model, exact: true }).click();
+	await expect(modelField).toHaveValue(model);
+});
+
+test('fault badges and the description stay in sync through acceptance', async ({
+	page,
+	request
+}) => {
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await fillDevice(page);
+	const field = malfunctionOf(page);
+	const badge = (name: string) => sheetOf(page).getByRole('button', { name, exact: true });
+	await badge('Не включается').click();
+	await expect(field).toHaveValue('Не включается');
+	await badge('Нет звука').click();
+	await expect(field).toHaveValue('Не включается, Нет звука');
+	await field.fill('Не включается после падения, Нет звука');
+	await expect(badge('Не включается')).toHaveAttribute('aria-pressed', 'false');
+	await expect(badge('Нет звука')).toHaveAttribute('aria-pressed', 'true');
+	await badge('Нет звука').click();
+	await expect(field).toHaveValue('Не включается после падения');
+	await sheetOf(page)
+		.getByRole('button', { name: /^Принять/ })
+		.click();
+	expect((await fetchOrder(request, await acceptedNumber(page))).malfunction).toBe(
+		'Не включается после падения'
+	);
 });
 
 test('draft survives a reload', async ({ page }) => {
@@ -464,8 +554,6 @@ test('an edit after N, then Esc before the answer: the next N says the draft is 
 	await openIntake(page);
 	await expect(acceptedNote(page, id)).toBeVisible();
 	await expect(malfunctionOf(page)).toHaveValue(marker);
-	// После приёма сервер уже знает этот телефон. Открываем поля черновика после поиска клиента.
-	await sheetOf(page).getByRole('button', { name: 'Новый клиент', exact: true }).click();
 	await expect(nameOf(page)).toHaveValue('Тестов Пётр');
 	await expect(commentOf(page)).toHaveValue('Позвонить вечером');
 	expect(await ordersWith(request, marker)).toBe(1);
@@ -614,37 +702,36 @@ test('«Принять» again after no answer and an edit: the order is that of
 	await expect(page.getByRole('dialog', { name: /^Акт приёма/ })).toHaveCount(0);
 });
 
-test('no answer for a new client, Esc, N: the client that attempt made is found, «Это он» keeps it one order', async ({
-	page,
-	request
-}) => {
-	const marker = uniq('Не включается');
-	const name = `Тестов ${uniq('Н')}`;
-	await page.clock.install();
-	await openIntake(page);
-	await phoneOf(page).fill(uniqPhone());
-	await nameOf(page).fill(name);
-	await fillByHand(page, marker);
-	const late = await answerLate(page);
-	await page.keyboard.press(`${await mod(page)}+Enter`);
-	await expect.poll(() => ordersWith(request, marker)).toBe(1);
-	await page.clock.fastForward(30_000);
-	await expect(sheetOf(page).getByRole('alert')).toContainText('нет ответа от сервера');
-	// Esc, a look at the list, N: the phone finds the client the first attempt made.
-	await page.keyboard.press('Escape');
-	await expect(sheetOf(page)).toBeHidden();
-	late.letGo();
-	await openIntake(page);
-	const card = sheetOf(page)
-		.getByRole('list', { name: 'Найденные клиенты' })
-		.getByRole('listitem')
-		.filter({ hasText: name });
-	await card.getByRole('button', { name: 'Это он' }).click();
-	await page.keyboard.press(`${await mod(page)}+Enter`);
-	// The same attempt: the order of the first one, not a second order.
-	await expect(acceptedNote(page).or(toastsOf(page).getByText(/^Принят № \d+$/))).toBeVisible();
-	expect(await ordersWith(request, marker)).toBe(1);
-});
+for (const by of ['телефону', 'ФИО']) {
+	test(`После потери ответа выбор клиента по ${by} сохраняет единственный заказ`, async ({
+		page,
+		request
+	}) => {
+		const marker = uniq('Не включается');
+		const name = `Тестов ${uniq('Н')}`;
+		await page.clock.install();
+		await openIntake(page);
+		if (by === 'телефону') await phoneOf(page).fill(uniqPhone());
+		await nameOf(page).fill(name);
+		await fillByHand(page, marker);
+		const late = await answerLate(page);
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await expect.poll(() => ordersWith(request, marker)).toBe(1);
+		await page.clock.fastForward(30_000);
+		await expect(sheetOf(page).getByRole('alert')).toContainText('нет ответа от сервера');
+		// Esc, a look at the list, N: the phone finds the client the first attempt made.
+		await page.keyboard.press('Escape');
+		await expect(sheetOf(page)).toBeHidden();
+		late.letGo();
+		await openIntake(page);
+		if (by === 'ФИО') await nameOf(page).click();
+		await page.getByRole('option').filter({ hasText: name }).click();
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		// The same attempt: the order of the first one, not a second order.
+		await expect(acceptedNote(page).or(toastsOf(page).getByText(/^Принят № \d+$/))).toBeVisible();
+		expect(await ordersWith(request, marker)).toBe(1);
+	});
+}
 
 test('the order of the attempt was deleted meanwhile: «Принять» says so, the next one is a new order', async ({
 	page,
@@ -924,11 +1011,11 @@ test('the found clients go as soon as the phone is changed', async ({ page, requ
 	await createOrder(request, { phone, model: uniq('M') });
 	await openIntake(page);
 	await phoneOf(page).fill(phone);
-	const found = sheetOf(page).getByRole('list', { name: 'Найденные клиенты' });
-	await expect(found.getByRole('listitem')).toHaveCount(1);
+	const found = page.getByRole('option').filter({ hasText: phone.slice(-2) });
+	await expect(found).toBeVisible();
 	// The lookup of the new number does not answer: the cards of the old one must not stay meanwhile.
 	await page.route(
-		(url) => url.pathname === '/api/v1/clients/by-phone',
+		(url) => url.pathname === '/api/v1/clients/suggestions',
 		() => {}
 	);
 	await phoneOf(page).fill(uniqPhone());

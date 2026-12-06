@@ -14,16 +14,17 @@ import {
 	missingRequired,
 	newDraftKey,
 	parseDraft,
-	phoneQuery,
 	photoLock,
 	photosMayBeOrders,
 	REQUIRED_LABELS,
 	serialHits,
 	startsAnotherOrder,
 	serialQuery,
+	selectedMalfunctions,
 	splitChips,
 	toNewOrder,
 	underWarranty,
+	updateMalfunctionChips,
 	warrantyUntil,
 	withPrefill,
 	type IntakeDraft
@@ -171,7 +172,7 @@ describe('toNewOrder', () => {
 			completeness: ['Чехол', 'Зарядка'],
 			condition: ['Царапины'],
 			malfunctionChips: ['Не включается', 'Залит'],
-			malfunction: ' после падения ',
+			malfunction: ' Не включается, Залит, после падения ',
 			masterId: 3,
 			statusId: 6,
 			estimateFrom: 500_000,
@@ -268,7 +269,9 @@ describe('missingRequired', () => {
 		expect(missingRequired({ ...base, clientId: 5 })).toEqual([]);
 		expect(missingRequired(filled({ deviceType: ' ' }))).toEqual(['deviceType']);
 		expect(missingRequired(filled({ malfunction: ' ' }))).toEqual(['malfunction']);
-		expect(missingRequired(filled({ malfunction: '', malfunctionChips: ['Залит'] }))).toEqual([]);
+		expect(missingRequired(filled({ malfunction: '', malfunctionChips: ['Залит'] }))).toEqual([
+			'malfunction'
+		]);
 	});
 
 	it('with «intake_required_fields» the brand and the model too, as the server checks', () => {
@@ -287,7 +290,83 @@ describe('missingRequired', () => {
 	});
 });
 
+describe('редактирование неисправности', () => {
+	const options = ['Не включается', 'Перегрев', 'Разбит экран'];
+
+	it('узнаёт фразы без учёта регистра и ё, сохраняя знаки и написание в поле', () => {
+		const text = 'После  воды,\nне включается, РАЗЪЕМ  C++';
+		const chips = ['Не включается', 'Разъём C++'];
+		expect(selectedMalfunctions(text, [...chips, 'Разъём C+'])).toEqual(chips);
+		expect(updateMalfunctionChips(text, [], chips)).toBe(text);
+		expect(updateMalfunctionChips(text, chips, ['Разъём C++'])).toBe('После  воды,\nРАЗЪЕМ  C++');
+		const restored = parseDraft(
+			JSON.stringify({ malfunction: text, malfunctionChips: chips }),
+			SETTINGS,
+			STATUS_LIST
+		);
+		expect(restored.malfunction).toBe(text);
+		expect(toNewOrder(restored, null).malfunction).toBe(text);
+	});
+
+	it('оставляет вторую или первую фразу при снятии соседней через перенос строки', () => {
+		const both = ['Не включается', 'Перегрев'];
+		for (const sep of ['\n', '\r\n', ',\n', ', \r\n']) {
+			const text = 'Не включается' + sep + 'Перегрев';
+			expect(updateMalfunctionChips(text, both, ['Перегрев'])).toBe('Перегрев');
+			expect(updateMalfunctionChips(text, both, ['Не включается'])).toBe('Не включается');
+		}
+	});
+
+	it('добавляет отдельную фразу и сохраняет введённый текст и остальные отметки', () => {
+		const note = 'Не включается после дождя,\n  проверить разъём';
+		const first = updateMalfunctionChips(note, [], ['Не включается']);
+		expect(first).toBe(note + ', Не включается');
+		const both = updateMalfunctionChips(first, ['Не включается'], ['Не включается', 'Перегрев']);
+		expect(selectedMalfunctions(both, options)).toEqual(['Не включается', 'Перегрев']);
+		expect(updateMalfunctionChips(both, ['Не включается', 'Перегрев'], ['Перегрев'])).toBe(
+			note + ', Перегрев'
+		);
+	});
+
+	it('узнаёт только целую фразу, введённую вручную, и сохраняет изменённое описание', () => {
+		const text = 'Не включается иногда,\nРазбит экран,  Перегрев';
+		expect(selectedMalfunctions(text, options)).toEqual(['Перегрев', 'Разбит экран']);
+		expect(updateMalfunctionChips(text, [], ['Разбит экран'])).toBe(text);
+		expect(updateMalfunctionChips(text, options, ['Перегрев'])).toBe(
+			'Не включается иногда,\nПерегрев'
+		);
+	});
+
+	it('снимает отметку в начале и конце отдельной строки, в том числе у старого многострочного названия', () => {
+		const phrase = 'Шлейф (экран)\nотошёл';
+		expect(selectedMalfunctions(phrase + ', мигает', [phrase])).toEqual([phrase]);
+		expect(updateMalfunctionChips(phrase + ', мигает', [phrase], [])).toBe('мигает');
+		expect(updateMalfunctionChips('Мигает\r\n' + phrase, [phrase], [])).toBe('Мигает');
+	});
+
+	it('продолжает начатую строку или список, сохраняя разделители вокруг свободного текста', () => {
+		for (const text of ['Мигает, ', 'Мигает\n  ']) {
+			expect(updateMalfunctionChips(text, [], ['Перегрев'])).toBe(text + 'Перегрев');
+		}
+		expect(updateMalfunctionChips('Мигает,', [], ['Перегрев'])).toBe('Мигает, Перегрев');
+		expect(updateMalfunctionChips('Мигает, Перегрев\n  после воды', ['Перегрев'], [])).toBe(
+			'Мигает\n  после воды'
+		);
+	});
+});
+
 describe('parseDraft', () => {
+	it('переносит старые отметки в описание, включая убранные из справочника', () => {
+		const old = JSON.stringify({
+			malfunctionChips: ['Редкая поломка', 'Перегрев'],
+			malfunction: 'Перегрев,\nпроверить разъём'
+		});
+		const d = parseDraft(old, SETTINGS, STATUS_LIST);
+		expect(d.malfunction).toBe('Редкая поломка, Перегрев,\nпроверить разъём');
+		expect(d.malfunctionChips).toEqual(['Редкая поломка', 'Перегрев']);
+		expect(parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST)).toEqual(d);
+		expect(toNewOrder(d, null).malfunction).toBe(d.malfunction);
+	});
 	it('garbage in storage gives an empty draft', () => {
 		for (const raw of [null, '', '{', '[]', 'null', '42', '"x"']) {
 			const d = parseDraft(raw, SETTINGS, STATUS_LIST);
@@ -311,6 +390,7 @@ describe('parseDraft', () => {
 			completeness: ['Чехол'],
 			condition: ['Царапины'],
 			malfunctionChips: ['Залит'],
+			malfunction: 'Залит, не заряжается',
 			masterId: null,
 			statusId: 1,
 			estimateFrom: 1,
@@ -464,13 +544,6 @@ describe('mergeSuggestions', () => {
 });
 
 describe('lookups', () => {
-	it('the phone is looked up from five digits', () => {
-		const d = (phone: string) => filled({ phones: [{ phone, note: '' }] });
-		expect(phoneQuery(d('1234'))).toBeNull();
-		expect(phoneQuery(d('12345'))).toBe('12345');
-		expect(phoneQuery(d('+7 921 123-45-67'))).toBe('79211234567');
-	});
-
 	it('the serial is looked up from five characters', () => {
 		expect(serialQuery(' 3560 ')).toBeNull();
 		expect(serialQuery(' 35600 ')).toBe('35600');
@@ -563,6 +636,11 @@ describe('lateAnswer', () => {
 
 describe('an earlier «Принять» of the draft that may have made the order', () => {
 	const mark = (d: IntakeDraft, clientId: number) => ({ id: 9, key: d.key, clientId });
+	const client = (id: number, ...phones: string[]) => ({
+		id,
+		full_name: '',
+		phones: phones.map((phone) => ({ phone, note: '' }))
+	});
 
 	it('locks the photos: they would not go to that order', () => {
 		const d = filled();
@@ -600,10 +678,6 @@ describe('an earlier «Принять» of the draft that may have made the orde
 	});
 
 	it('another client than the one it was sent for starts another order', () => {
-		const client = (id: number, ...phones: string[]) => ({
-			id,
-			phones: phones.map((phone) => ({ phone, note: '' }))
-		});
 		const fresh = filled();
 		expect(startsAnotherOrder(fresh, client(5))).toBe(false);
 		const existing = filled({ clientId: 5 });
@@ -617,10 +691,6 @@ describe('an earlier «Принять» of the draft that may have made the orde
 	});
 
 	it('the client a new-client attempt may have made is the same client: one with its phone', () => {
-		const client = (id: number, ...phones: string[]) => ({
-			id,
-			phones: phones.map((phone) => ({ phone, note: '' }))
-		});
 		const fresh = filled({ phones: [{ phone: '89211234567', note: '' }] });
 		const timedOut = { ...fresh, attempt: attemptOf(fresh) };
 		// Found by that phone after Esc and N: as the server keeps it, among others or not first.
@@ -631,6 +701,23 @@ describe('an earlier «Принять» of the draft that may have made the orde
 		// Sent with a name only: a client found by a phone typed later is another one.
 		const named = filled({ phones: [{ phone: '', note: '' }], fullName: 'Тестов' });
 		expect(startsAnotherOrder({ ...named, attempt: attemptOf(named) }, client(5, '1'))).toBe(true);
+	});
+
+	it('сохраняет ключ после потери ответа, если найден клиент без номера с отправленным полным ФИО', () => {
+		const sent = filled({ phones: [{ phone: '', note: '' }], fullName: 'Тестов Пётр' });
+		const restored = parseDraft(
+			JSON.stringify({ ...sent, fullName: 'Тес', attempt: attemptOf(sent) }),
+			SETTINGS,
+			STATUS_LIST
+		);
+		const chosen = { ...client(5), full_name: 'ТЕСТОВ  Петр' };
+		expect(startsAnotherOrder(restored, chosen)).toBe(false);
+		expect(startsAnotherOrder(restored, { ...chosen, full_name: 'Тестов' })).toBe(true);
+		expect(startsAnotherOrder(restored, { ...chosen, full_name: 'Тес' })).toBe(true);
+		expect(
+			startsAnotherOrder(restored, { ...client(5, '123456'), full_name: chosen.full_name })
+		).toBe(true);
+		expect(startsAnotherOrder({ ...restored, acceptedAs: mark(restored, 6) }, chosen)).toBe(true);
 	});
 });
 

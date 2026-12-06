@@ -232,9 +232,9 @@ test.describe('intake', () => {
 		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 		await page.keyboard.press('n');
 		const sheet = sheetOf(page);
-		await expect(sheet.getByRole('textbox', { name: 'Телефон' })).toBeFocused();
-		await sheet.getByRole('textbox', { name: 'Телефон' }).fill(uniqPhone());
-		await sheet.getByRole('textbox', { name: 'ФИО' }).fill(`Тестов ${uniq('П')}`);
+		await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
+		await sheet.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
+		await sheet.getByRole('combobox', { name: 'ФИО', exact: true }).fill(`Тестов ${uniq('П')}`);
 		await sheet.getByRole('combobox', { name: /^Тип устройства/ }).fill('Телефон');
 		await sheet.getByRole('combobox', { name: /^Бренд/ }).fill('Тест');
 		await sheet.getByRole('combobox', { name: /^Модель/ }).fill('Модель 1');

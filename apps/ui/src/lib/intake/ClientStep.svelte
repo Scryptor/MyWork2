@@ -1,5 +1,3 @@
-<!-- «Клиент» of the intake (spec 6.5): the phone first; the clients with that number as cards to choose
-     from, or the fields of a new client. -->
 <script lang="ts" module>
 	/** The first field of the intake. */
 	export const PHONE_ID = 'intake-phone';
@@ -9,21 +7,23 @@
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import type { Client } from '$api/Client';
+	import type { ClientSuggestionField } from '$api/ClientSuggestionField';
 	import type { ClientPhone } from '$api/ClientPhone';
 	import { errorMessage } from '#lib/api/client.js';
-	import { clientsByPhone, getClient } from '#lib/api/clients.js';
-	import { listOrders } from '#lib/api/orders.js';
-	import { countLabel, displayName, formatPhone } from '#lib/format/index.js';
+	import { getClient, suggestClients } from '#lib/api/clients.js';
+	import { displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Avatar from '#lib/ui/Avatar.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
+	import LookupInput from '#lib/ui/LookupInput.svelte';
 	import PhoneInput from '#lib/ui/PhoneInput.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
-	import { phoneQuery, type IntakeDraft } from './draft.js';
+	import { clientSuggestion } from './client-suggestions.js';
+	import type { IntakeDraft } from './draft.js';
 
 	let {
 		draft = $bindable(),
@@ -40,64 +40,11 @@
 	} = $props();
 
 	const NAME_ID = 'intake-name';
-	/** Pause after the last digit before the lookup. */
-	const LOOKUP_MS = 300;
 	const t = ru.intake;
 
-	interface Found {
-		client: Client;
-		/** The number of their orders; null until counted. */
-		orders: number | null;
-	}
-	let found = $state.raw<Found[]>([]);
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
 	let addressOpen = $state(untrack(() => draft.address !== ''));
-
-	// The clients with this phone, a moment after the last digit; a newer number aborts the older lookup.
-	// The cards of the old number go at once: they are not about the number typed. While a client is
-	// chosen nothing is asked, and «Другой клиент» shows the cards again at once.
-	const query = $derived(phoneQuery(draft));
-	const choosing = $derived(draft.clientId === null);
-	let foundFor: string | null = null;
-	$effect(() => {
-		const q = query;
-		if (q !== foundFor) {
-			foundFor = q;
-			found = [];
-		}
-		if (q === null || !choosing) return;
-		const controller = new AbortController();
-		const timer = setTimeout(() => void lookUp(q, controller.signal), LOOKUP_MS);
-		return () => {
-			clearTimeout(timer);
-			controller.abort();
-		};
-	});
-
-	async function lookUp(phone: string, signal: AbortSignal) {
-		let clients: Client[];
-		try {
-			clients = await clientsByPhone(phone, signal);
-		} catch {
-			// No connection: the lookup is a help, the form works without it (and shows no cards of an
-			// older number). Aborted: a newer lookup is on its way.
-			if (!signal.aborted) found = [];
-			return;
-		}
-		if (signal.aborted) return;
-		found = clients.map((client) => ({ client, orders: null }));
-		const counts = await Promise.all(
-			clients.map((c) =>
-				listOrders({ client_id: c.id, limit: 1 }, signal).then(
-					(p) => p.total,
-					() => null
-				)
-			)
-		);
-		if (!signal.aborted)
-			found = clients.map((client, i) => ({ client, orders: counts[i] ?? null }));
-	}
 
 	// The chosen client as the server has them (also for a draft or a prefill that has only the number).
 	$effect(() => {
@@ -123,9 +70,6 @@
 		};
 	});
 
-	const showFound = $derived(draft.clientId === null && found.length > 0 && !draft.newClient);
-	const newForm = $derived(draft.clientId === null && !showFound);
-
 	function choose(c: Client) {
 		chosen = c;
 		chosenError = null;
@@ -145,13 +89,9 @@
 	}
 
 	function other() {
+		draft.newClient = false;
 		draft.clientId = null;
 		void focus(PHONE_ID);
-	}
-
-	function newClient() {
-		draft.newClient = true;
-		void focus(NAME_ID);
 	}
 
 	function addPhone() {
@@ -165,7 +105,7 @@
 	}
 </script>
 
-{#snippet card(c: Client, orders: number | null)}
+{#snippet card(c: Client)}
 	<div class="head">
 		<Avatar name={c.full_name || formatPhone(c.phones[0]?.phone ?? '')} />
 		<strong>{displayName(c.full_name) || t.noName}</strong>
@@ -176,24 +116,21 @@
 			<span class="num">{phoneLine(p, i === 0 && c.phones.length > 1)}</span>
 		{/each}
 	</div>
-	{#if orders !== null || c.source}
-		<p class="muted">
-			{[
-				orders === null ? '' : countLabel(orders, ru.orders.forms),
-				c.source ? t.sourceLine(c.source) : ''
-			]
-				.filter(Boolean)
-				.join(' · ')}
-		</p>
-	{/if}
+	{#if c.source}<p class="muted">{t.sourceLine(c.source)}</p>{/if}
 	{#if c.note}<p class="note">{c.note}</p>{/if}
+{/snippet}
+
+{#snippet suggestion(c: Client, field: ClientSuggestionField, query: string)}
+	{@const row = clientSuggestion(c, field, query)}
+	{#each row.primary as part, index (index)}{#if part.match}<mark>{part.text}</mark
+			>{:else}{part.text}{/if}{/each}{#if row.detail}{` · ${row.detail}`}{/if}
 {/snippet}
 
 <Section title={t.client}>
 	{#if draft.clientId !== null}
 		<section class="client" aria-label={t.chosen}>
 			{#if chosen}
-				{@render card(chosen, null)}
+				{@render card(chosen)}
 			{:else if chosenError}
 				<p class="error">{chosenError}</p>
 			{:else}
@@ -206,84 +143,70 @@
 		</section>
 	{:else}
 		<div class="grid two">
-			<PhoneInput
+			<LookupInput
 				id={PHONE_ID}
 				label={t.phone}
-				bind:value={draft.phones[0]!.phone}
+				listLabel={t.found}
+				help={ru.help.intake.phone}
 				error={errors.contact ?? errors.phones}
+				phone
+				bind:value={draft.phones[0]!.phone}
+				lookup={(q, signal) => suggestClients({ field: 'phone', q }, signal)}
+				onpick={choose}
+				manualLabel={t.newClient}
+				bind:manual={draft.newClient}
+				onmanual={() => void focus(NAME_ID)}
+			>
+				{#snippet option(c, q)}{@render suggestion(c, 'phone', q)}{/snippet}
+			</LookupInput>
+			<TextInput
+				label={t.phoneNote}
+				help={ru.help.intake.phoneNote}
+				bind:value={draft.phones[0]!.note}
 			/>
-			{#if newForm}
-				<TextInput
-					label={t.phoneNote}
-					help={ru.help.intake.phoneNote}
-					bind:value={draft.phones[0]!.note}
-				/>
-			{/if}
 		</div>
-
-		{#if showFound}
-			<ul class="found" aria-label={t.found}>
-				{#each found as f (f.client.id)}
-					<li class="client">
-						{@render card(f.client, f.orders)}
-						<div class="actions">
-							<Button size="sm" variant="primary" onclick={() => choose(f.client)}
-								>{t.itsThem}</Button
-							>
-						</div>
-					</li>
-				{/each}
-			</ul>
-			<div>
-				<Button size="sm" onclick={newClient}>{t.newClient}</Button>
-			</div>
-		{:else}
-			{#if found.length > 0}
-				<div>
-					<Button size="sm" variant="ghost" onclick={() => (draft.newClient = false)}
-						>{t.showFound(countLabel(found.length, t.clientForms))}</Button
-					>
-				</div>
-			{/if}
-			{#each draft.phones as p, i (i)}
-				{#if i > 0}
-					<div class="grid two">
-						<PhoneInput id="intake-phone-{i}" label={t.phoneN(i + 1)} bind:value={p.phone} />
-						<div class="note-row">
-							<TextInput label={t.phoneNoteN(i + 1)} bind:value={p.note} />
-							<IconButton label={t.removePhone(i + 1)} icon={X} onclick={() => removePhone(i)} />
-						</div>
+		{#each draft.phones as p, i (i)}
+			{#if i > 0}
+				<div class="grid two">
+					<PhoneInput id="intake-phone-{i}" label={t.phoneN(i + 1)} bind:value={p.phone} />
+					<div class="note-row">
+						<TextInput label={t.phoneNoteN(i + 1)} bind:value={p.note} />
+						<IconButton label={t.removePhone(i + 1)} icon={X} onclick={() => removePhone(i)} />
 					</div>
-				{/if}
-			{/each}
-			<div>
-				<Button size="sm" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
-			</div>
-			<div class="grid two">
-				<TextInput
-					id={NAME_ID}
-					label={t.fullName}
-					bind:value={draft.fullName}
-					error={errors.contact}
-				/>
-				<Combobox
-					label={t.source}
-					items={sources.map((value) => ({ value }))}
-					bind:value={draft.source}
-				/>
-			</div>
-			{#if addressOpen}
-				<TextInput label={t.address} bind:value={draft.address} />
-			{:else}
-				<div>
-					<Button
-						size="sm"
-						variant="ghost"
-						aria-expanded="false"
-						onclick={() => (addressOpen = true)}>{t.more}</Button
-					>
 				</div>
 			{/if}
+		{/each}
+		<div>
+			<Button size="sm" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
+		</div>
+		<div class="grid two">
+			<LookupInput
+				id={NAME_ID}
+				label={t.fullName}
+				listLabel={t.found}
+				bind:value={draft.fullName}
+				error={errors.contact}
+				lookup={(q, signal) => suggestClients({ field: 'name', q }, signal)}
+				onpick={choose}
+				manualLabel={t.newClient}
+				bind:manual={draft.newClient}
+			>
+				{#snippet option(c, q)}{@render suggestion(c, 'name', q)}{/snippet}
+			</LookupInput>
+			<Combobox
+				label={t.source}
+				items={sources.map((value) => ({ value }))}
+				bind:value={draft.source}
+			/>
+		</div>
+		{#if addressOpen}
+			<TextInput label={t.address} bind:value={draft.address} />
+		{:else}
+			<div>
+				<Button size="sm" variant="ghost" aria-expanded="false" onclick={() => (addressOpen = true)}
+					>{t.more}</Button
+				>
+			</div>
 		{/if}
 	{/if}
 </Section>
@@ -304,13 +227,10 @@
 	.note-row > :global(:first-child) {
 		flex: 1 1 auto;
 	}
-	.found {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		margin: 0;
-		padding: 0;
-		list-style: none;
+	mark {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+		font-weight: 700;
 	}
 	.client {
 		display: flex;

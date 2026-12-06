@@ -7,7 +7,7 @@ use mw_domain::phone::{normalize_phone, phone_key};
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
 use mw_domain::validation::FieldError;
 use sea_orm::ExprTrait;
-use sea_orm::sea_query::{Expr, Order, Query};
+use sea_orm::sea_query::{Condition, Expr, LikeExpr, Order, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, NotSet,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set,
@@ -292,6 +292,18 @@ pub enum ClientSortField {
     LastOrder,
     /// Число заказов.
     OrdersCount,
+}
+
+/// Поле подбора клиента при приёме заказа.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientSuggestionField {
+    /// Начало любого из телефонов клиента.
+    Phone,
+    /// Слова или части слов в ФИО.
+    Name,
 }
 
 /// Порядок списка клиентов.
@@ -717,6 +729,107 @@ impl Core {
             .await?;
         with_phones(&self.db, models).await
     }
+
+    /// Первые 20 подходящих клиентов по имени и номеру записи, со всеми телефонами.
+    pub async fn suggest_clients(
+        &self,
+        actor: &Actor,
+        field: ClientSuggestionField,
+        query: &str,
+    ) -> Result<Vec<Client>, CoreError> {
+        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        let mut select = client::Entity::find().filter(client::Column::DeletedAt.is_null());
+        match field {
+            ClientSuggestionField::Phone => {
+                let Some(matched) = phone_suggestion_ids(query) else {
+                    return Ok(Vec::new());
+                };
+                select = select.filter(client::Column::Id.in_subquery(matched));
+            }
+            ClientSuggestionField::Name => {
+                let name = normalize_search(query);
+                if name.is_empty() {
+                    return Ok(Vec::new());
+                }
+                for word in name.split_whitespace() {
+                    select = select.filter(
+                        Expr::col(client::Column::NameKey)
+                            .like(LikeExpr::new(like_contains(word)).escape('\\')),
+                    );
+                }
+            }
+        }
+        let models = select
+            .order_by_asc(text_sort(
+                self.db.get_database_backend(),
+                client::Column::NameKey.into_expr(),
+            ))
+            .order_by_asc(client::Column::Id)
+            .limit(20)
+            .all(&self.db)
+            .await?;
+        with_phones(&self.db, models).await
+    }
+}
+
+/// Индексируемый диапазон строк из цифр: «129» входит в [129, 13), «99» — в [99, +∞).
+fn digit_prefix(column: client_phone::Column, digits: &str) -> Condition {
+    let mut range = Condition::all().add(column.gte(digits));
+    let base = digits.trim_end_matches('9');
+    if let Some((&last, leading)) = base.as_bytes().split_last() {
+        let mut upper = base[..leading.len()].to_owned();
+        upper.push(char::from(last + 1));
+        range = range.add(column.lt(upper));
+    }
+    range
+}
+
+/// Номера для подбора при приёме. Десять цифр, либо одиннадцать с 7/8 — как при показе
+/// с +7. У остальных номеров код не отделяется. Голое «812» допускает и код города 812.
+fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
+    let digits = normalize_phone(query);
+    let plus = query.trim_start().starts_with('+');
+    if digits.is_empty() || digits == "7" || (digits == "8" && !plus) {
+        return None;
+    }
+    let phone = client_phone::Column::Phone;
+    let key = client_phone::Column::PhoneKey;
+    let domestic = Condition::any()
+        .add(phone.like("__________"))
+        .add(phone.like("7__________"))
+        .add(phone.like("8__________"));
+    let direct = || {
+        Condition::all()
+            .add(digit_prefix(phone, &digits))
+            .add(domestic.clone().not())
+    };
+    let matched = if plus && !digits.starts_with('7') {
+        direct()
+    } else {
+        let stripped = digits.strip_prefix(['7', '8']);
+        let prefix = stripped.unwrap_or(&digits);
+        let mobile_with_code = stripped.is_some() && prefix.starts_with('9');
+        let by_national = |p: &str| {
+            Condition::all()
+                .add(digit_prefix(key, p))
+                .add(domestic.clone())
+        };
+        let mut any = Condition::any().add(by_national(prefix));
+        if !plus && stripped.is_some() && !mobile_with_code {
+            any = any.add(by_national(&digits));
+        }
+        if !plus && !mobile_with_code {
+            any = any.add(direct());
+        }
+        any
+    };
+    Some(
+        Query::select()
+            .column(client_phone::Column::ClientId)
+            .from(client_phone::Entity)
+            .cond_where(matched)
+            .to_owned(),
+    )
 }
 
 /// Условия списка клиентов; общие для списка и выгрузки.
@@ -776,7 +889,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-    use super::{HAS_SIMILAR_SQL, load_phones, order_stats};
+    use super::{HAS_SIMILAR_SQL, load_phones, order_stats, phone_suggestion_ids};
     use chrono::NaiveDate;
     use mw_db::entity::{client, client_phone};
     use sea_orm::{ActiveModelTrait, Set};
@@ -865,5 +978,40 @@ mod tests {
             "клиенты перебираются один раз, снаружи:\n{text}"
         );
         assert!(!text.contains("SCAN c2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn phone_suggestions_use_prefix_indexes_in_sqlite() {
+        for (label, db) in mw_db::testing::all_backends().await {
+            if label != "sqlite" {
+                continue;
+            }
+            for input in ["9", "+7 900", "8 900", "812", "+44 198"] {
+                let query = phone_suggestion_ids(input)
+                    .unwrap()
+                    .to_string(sea_orm::sea_query::SqliteQueryBuilder);
+                let plan = db
+                    .query_all_raw(Statement::from_string(
+                        DbBackend::Sqlite,
+                        format!("EXPLAIN QUERY PLAN {query}"),
+                    ))
+                    .await
+                    .unwrap();
+                let steps: Vec<String> = plan
+                    .iter()
+                    .map(|row| row.try_get_by_index(3).unwrap())
+                    .collect();
+                assert!(
+                    steps
+                        .iter()
+                        .any(|s| s.contains("SEARCH client_phones USING INDEX")),
+                    "{input}: {steps:?}"
+                );
+                assert!(
+                    !steps.iter().any(|s| s.contains("SCAN client_phones")),
+                    "{input}: {steps:?}"
+                );
+            }
+        }
     }
 }

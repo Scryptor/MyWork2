@@ -9,6 +9,89 @@ use mw_domain::permission::Permission;
 use serde_json::json;
 
 #[tokio::test]
+async fn intake_suggestions_search_names_and_any_phone() {
+    for t in apis(Listen::Network).await {
+        let token = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let viewer = t.token_with("viewer", &[Permission::ClientsView]).await;
+        let denied = t.token_with("other", &[Permission::ReportsView]).await;
+        let mut clients = Vec::new();
+        for (name, phones) in [
+            (
+                "Пётр Тестовый",
+                vec!["123456", "89001234567", "9001234568", "441987654321"],
+            ),
+            ("Анна Тестовая", vec!["+7 900 222-33-44"]),
+            (
+                "Тест кодов",
+                vec!["+7 812 123-45-67", "+7 890 033-44-55", "+81 1234 567890"],
+            ),
+        ] {
+            let phones: Vec<_> = phones
+                .iter()
+                .map(|p| json!({"phone": p, "note": ""}))
+                .collect();
+            let new = json!({
+                "full_name": name,
+                "phones": phones,
+                "address": "", "note": "Семён", "source": "", "blacklisted": false
+            });
+            let r = t
+                .send(Method::POST, "/api/v1/clients", Some(&token), Some(new))
+                .await;
+            assert_eq!(r.status, 201, "{}", t.label);
+            clients.push(r.body);
+        }
+        let path = "/api/v1/clients/suggestions";
+        for (field, query, expected) in [
+            ("phone", "9", vec![&clients[1], &clients[0]]),
+            ("phone", "90012", vec![&clients[0]]),
+            ("phone", "8%20(900)%2012", vec![&clients[0]]),
+            ("phone", "%2B7%20(900)%2012", vec![&clients[0]]),
+            ("phone", "44", vec![&clients[0]]),
+            ("phone", "198765", vec![]),
+            ("phone", "123", vec![&clients[0]]),
+            ("phone", "81", vec![&clients[2]]), // «812» без кода и +81; городской 123456 сюда не входит.
+            ("phone", "%2B7123", vec![]),
+            ("phone", "%2B7812", vec![&clients[2]]),
+            ("phone", "%2B81234", vec![]), // Международный код, а не российский телефон 812….
+            ("phone", "%2B811234", vec![&clients[2]]),
+            ("phone", "890033", vec![]), // 8 900 33; национальный номер 890 033… начинается иначе.
+            ("phone", "22233", vec![]),
+            ("phone", "8", vec![]),
+            ("phone", "%2B7", vec![]),
+            ("name", "%D0%BF%D0%B5%D1%82", vec![&clients[0]]), // «пет» в имени «Пётр»
+            (
+                "name",
+                "%D1%82%D0%B5%D1%81+%D0%BF%D0%B5%D1%82",
+                vec![&clients[0]],
+            ), // «тес пет»
+            ("name", "%D1%81%D0%B5%D0%BC", vec![]),            // «сем» встречается лишь в заметке
+            ("name", "%25", vec![]),
+            ("name", "", vec![]),
+        ] {
+            let r = t
+                .get(&format!("{path}?field={field}&q={query}"), Some(&token))
+                .await;
+            assert_eq!(
+                (r.status, r.body),
+                (200, json!(expected)),
+                "{} {field} {query}",
+                t.label
+            );
+        }
+        let query = format!("{path}?field=phone&q=9");
+        assert_eq!(t.get(&query, Some(&viewer)).await.status, 200);
+        assert_eq!(t.get(&query, Some(&denied)).await.status, 403);
+        assert_eq!(
+            t.get(&format!("{path}?field=note&q=x"), Some(&token))
+                .await
+                .status,
+            400
+        );
+    }
+}
+
+#[tokio::test]
 async fn client_endpoints() {
     for t in apis(Listen::Network).await {
         let token = t

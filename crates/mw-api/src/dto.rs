@@ -466,6 +466,17 @@ pub struct PhoneQuery {
     pub phone: String,
 }
 
+/// Подбор существующего клиента при приёме заказа.
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ClientSuggestionsQuery {
+    /// Искать по телефону или по ФИО.
+    pub field: mw_core::ClientSuggestionField,
+    /// Введённое начало номера (с +7, с 8 или без кода) или часть ФИО.
+    pub q: String,
+}
+
 /// Имя загружаемого файла.
 #[derive(Debug, Clone, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]

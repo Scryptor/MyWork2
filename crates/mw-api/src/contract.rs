@@ -48,6 +48,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::RewriteResult::export_all(&cfg)?;
     NewServicePoint::export_all(&cfg)?;
     ClientListQuery::export_all(&cfg)?;
+    crate::ClientSuggestionsQuery::export_all(&cfg)?;
     PhoneQuery::export_all(&cfg)?;
     AttachmentNameQuery::export_all(&cfg)?;
     CaptionPatch::export_all(&cfg)?;
