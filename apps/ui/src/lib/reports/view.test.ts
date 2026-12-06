@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	movesQuery,
+	pointQuery,
 	reportQuery,
 	reportViewFromSearch,
 	reportViewToSearch,
@@ -125,5 +126,30 @@ describe('movesQuery', () => {
 			)
 		).toEqual({ from: '2026-11-01', to: '2026-11-25', service_point_id: 3 });
 		expect(movesQuery({ ...plain, period: 'all' }, '2026-11-25')).toEqual({});
+	});
+});
+
+describe('выбранный столбик', () => {
+	it('сохраняет дату в адресе отчёта, проверяет дату и вкладку', () => {
+		const search = 'period=all&point=2028-02-01';
+		expect(fromSearch(search).point).toBe('2028-02-01');
+		expect(reportViewToSearch(fromSearch(search))).toBe(search);
+		expect(fromSearch('point=2026-02-30').point).toBeUndefined();
+		expect(fromSearch('tab=moves&point=2028-02-01').point).toBeUndefined();
+	});
+	it('учитывает оба края периода, високосный февраль и фильтры', () => {
+		const query = { brand: 'A', from: '2028-01-19', to: '2028-03-08' };
+		expect(pointQuery(query, 'month', '2028-01-01')).toEqual({ ...query, to: '2028-01-31' });
+		expect(pointQuery(query, 'month', '2028-02-01')).toEqual({
+			...query,
+			from: '2028-02-01',
+			to: '2028-02-29'
+		});
+		expect(pointQuery(query, 'month', '2028-03-01')).toEqual({ ...query, from: '2028-03-01' });
+		expect(pointQuery(query, 'day', '2028-01-20')).toEqual({
+			...query,
+			from: '2028-01-20',
+			to: '2028-01-20'
+		});
 	});
 });

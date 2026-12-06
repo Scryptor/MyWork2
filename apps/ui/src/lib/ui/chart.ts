@@ -14,6 +14,7 @@ export type ChartInput = {
 	categories: string[];
 	series?: ChartSeries[];
 	reportTimeline?: ReportTimeline;
+	selectablePoints?: boolean[];
 	horizontal?: boolean;
 	format: (value: number) => string;
 };
@@ -95,7 +96,7 @@ export function chartOption(
 		xAxis: horizontal ? value : category,
 		yAxis: horizontal ? category : value,
 		series: reportTimeline
-			? reportBars(reportTimeline, colors, text.surface, format)
+			? reportBars(reportTimeline, colors, text.surface, format, input.selectablePoints)
 			: series.map((s) => {
 					const color = colors[s.tone];
 					return s.kind === 'bar'
@@ -117,7 +118,8 @@ function reportBars(
 	timeline: ReportTimeline,
 	colors: ChartColors,
 	surface: string,
-	format: ChartInput['format']
+	format: ChartInput['format'],
+	selectablePoints?: boolean[]
 ) {
 	const { profit, costs, revenue } = timeline;
 	const bar = (metric: NamedValues, color: string) => ({
@@ -128,7 +130,8 @@ function reportBars(
 		barMaxWidth: 96,
 		itemStyle: { color }
 	});
-	const hasTurnover = (index: number) => profit.values[index] !== 0 || costs.values[index] !== 0;
+	const showRevenue = (index: number) =>
+		selectablePoints?.[index] || profit.values[index] !== 0 || costs.values[index] !== 0;
 	return [
 		bar(profit, colors[3]),
 		bar(costs, colors[2]),
@@ -149,7 +152,7 @@ function reportBars(
 				textBorderColor: surface,
 				textBorderWidth: 3,
 				formatter: (p: { dataIndex: number; value: number }) =>
-					hasTurnover(p.dataIndex) ? format(p.value) : ''
+					showRevenue(p.dataIndex) ? format(p.value) : ''
 			},
 			labelLayout: { hideOverlap: true }
 		}

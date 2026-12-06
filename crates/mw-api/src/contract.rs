@@ -142,6 +142,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::ContactsExportQuery::export_all(&cfg)?;
     mw_core::ContactsFormat::export_all(&cfg)?;
     mw_core::OrderReport::export_all(&cfg)?;
+    mw_core::OrderReportDetails::export_all(&cfg)?;
     crate::MovesReportQuery::export_all(&cfg)?;
     mw_core::MovesReport::export_all(&cfg)?;
     mw_core::ReportGroupBy::export_all(&cfg)?;

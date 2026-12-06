@@ -13,10 +13,14 @@
 	let {
 		report,
 		groupBy,
+		selectedPoint,
+		onpointselect,
 		ongroupchange
 	}: {
 		report: OrderReport;
 		groupBy: ReportGroupBy;
+		selectedPoint?: number;
+		onpointselect?: (index: number) => void;
 		ongroupchange: (by: ReportGroupBy) => void;
 	} = $props();
 
@@ -63,9 +67,9 @@
 				{@render metric(
 					t.profit,
 					formatMoney(totals.profit),
-					t.profitBeforePay,
+					t.profitAverage(formatMoney(average)),
 					'profit',
-					t.profitAverage(formatMoney(average))
+					t.profitHelp
 				)}
 				{@render metric(
 					t.masterPay,
@@ -92,6 +96,9 @@
 					label={timeTitle}
 					categories={timeCategories}
 					reportTimeline={timeline}
+					selectablePoints={report.timeline.map((point) => point.totals.orders > 0)}
+					{selectedPoint}
+					{onpointselect}
 					format={formatMoney}
 					height={216}
 				/>
@@ -136,7 +143,10 @@
 
 {#snippet metric(label: string, value: string, hint: string, tone?: string, help?: string)}
 	<div class="metric">
-		<dt>{label}</dt>
+		<dt>
+			{label}
+			{#if tone === 'profit' && help}<HelpHint title={label} text={help} />{/if}
+		</dt>
 		<dd
 			class="value num"
 			class:revenue={tone === 'revenue'}
@@ -147,7 +157,7 @@
 		</dd>
 		<dd class="hint">
 			{hint}
-			{#if help}<HelpHint title={label} text={help} />{/if}
+			{#if tone !== 'profit' && help}<HelpHint title={label} text={help} />{/if}
 		</dd>
 	</div>
 {/snippet}
@@ -199,6 +209,10 @@
 		border-inline-start: 0;
 	}
 	dt {
+		min-height: var(--control-sm);
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 		font-size: var(--text-md);
 		color: var(--text-2);
 	}

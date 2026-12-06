@@ -2,7 +2,12 @@
 
 use axum::extract::State;
 use axum::response::Response;
-use mw_core::{MovesReport, OrderReport};
+use mw_core::{MovesReport, OrderReport, OrderReportDetails};
+use utoipa::IntoParams;
+use utoipa::openapi::{
+    Required,
+    path::{Parameter, ParameterIn},
+};
 
 use super::headers::export_response;
 use crate::auth::CurrentActor;
@@ -26,6 +31,44 @@ pub(super) async fn order_report(
     Query(q): Query<OrderReportQuery>,
 ) -> Result<Json<OrderReport>, ApiError> {
     Ok(Json(state.core.order_report(&actor, &q.filter()).await?))
+}
+
+/// В расшифровке действуют фильтры отчёта, но обе границы периода обязательны.
+struct DetailParams;
+
+impl IntoParams for DetailParams {
+    fn into_params(location: impl Fn() -> Option<ParameterIn>) -> Vec<Parameter> {
+        let mut params = OrderReportQuery::into_params(location);
+        for param in &mut params {
+            let description = match param.name.as_str() {
+                "from" => "Первый день выбранного столбика, включительно.",
+                "to" => "Последний день выбранного столбика, в том же месяце, включительно.",
+                _ => continue,
+            };
+            param.required = Required::True;
+            param.description = Some(description.into());
+        }
+        params
+    }
+}
+
+/// Заказы одного столбика отчёта (право `reports_view`). Обе даты входят в один календарный месяц.
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/orders/details",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    params(DetailParams),
+    responses((status = 200, description = "Выданные заказы и их итоги", body = OrderReportDetails))
+)]
+pub(super) async fn order_report_details(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<OrderReportQuery>,
+) -> Result<Json<OrderReportDetails>, ApiError> {
+    Ok(Json(
+        state.core.order_report_details(&actor, &q.filter()).await?,
+    ))
 }
 
 /// Отчёт по заказам файлом Excel: листы «Итоги», разрез и «Заказы» (право `reports_view`).

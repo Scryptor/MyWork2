@@ -1,0 +1,165 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import ReportOrdersPanel from './ReportOrdersPanelHarness.test-helper.svelte';
+
+const api = vi.hoisted(() => ({ orderReportDetails: vi.fn() }));
+vi.mock('#lib/api/reports.js', () => api);
+
+const query = { from: '2026-11-17', to: '2026-11-17', brand: 'Альфа' };
+const props = () => ({
+	open: true,
+	title: 'Выданные заказы за 17 ноября',
+	query,
+	onorder: vi.fn(),
+	onclose: vi.fn()
+});
+const data = {
+	totals: {
+		orders: 2,
+		costs: 50000,
+		revenue: 1700000,
+		profit: 1650000,
+		discounts: 0,
+		without_repair: 0,
+		master_pay: 0
+	},
+	rows: [
+		{
+			id: 21,
+			device: 'Планшет Альфа',
+			issued_at: '2026-11-17T14:37:00',
+			client_name: 'Клиент А',
+			master: 'Мастер Б',
+			work_done: 'Замена экрана',
+			discount: 20000,
+			costs: 50000,
+			revenue: 900000,
+			profit: 850000
+		},
+		{
+			id: 24,
+			device: 'Ноутбук Альфа',
+			issued_at: null,
+			client_name: '',
+			master: '',
+			work_done: '',
+			discount: 0,
+			costs: 0,
+			revenue: 800000,
+			profit: 800000
+		}
+	]
+};
+
+beforeEach(() => {
+	api.orderReportDetails.mockReset();
+});
+
+describe('ReportOrdersPanel', () => {
+	it('shows the totals and opens a row among the orders matching the selected period', async () => {
+		api.orderReportDetails.mockResolvedValue(data);
+		const options = props();
+		render(ReportOrdersPanel, options);
+		const panel = within(screen.getByRole('dialog', { name: options.title }));
+		const row = await panel.findByRole('button', { name: /№ 21.*Планшет Альфа/ });
+		expect(api.orderReportDetails).toHaveBeenCalledWith(query, expect.any(AbortSignal));
+		expect(panel.getByText('2 заказа')).toBeVisible();
+		for (const sum of ['17 000 ₽', '16 500 ₽', '500 ₽']) {
+			expect(panel.getAllByText(sum)[0]).toBeVisible();
+		}
+		for (const value of [
+			'9 000 ₽',
+			'8 500 ₽',
+			'500 ₽',
+			'200 ₽',
+			'Клиент А',
+			'Мастер Б',
+			'Замена экрана',
+			'17 ноября 2026, 14:37'
+		]) {
+			expect(within(row).getByText(value)).toBeVisible();
+		}
+		const spare = panel.getByRole('button', { name: /№ 24/ });
+		expect(within(spare).queryByText('Скидка')).toBeNull();
+		expect(within(spare).queryByText('Клиент')).toBeNull();
+		await fireEvent.click(row);
+		expect(options.onorder).toHaveBeenCalledWith(21, [21, 24]);
+		expect(row).toHaveFocus();
+		await fireEvent.click(panel.getByRole('button', { name: 'Закрыть' }));
+		expect(options.onclose).toHaveBeenCalledOnce();
+	});
+
+	it('ignores a late response for the previous date and cancels outstanding requests on close', async () => {
+		const first = Promise.withResolvers<typeof data>();
+		const last = Promise.withResolvers<typeof data>();
+		api.orderReportDetails.mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
+		const onloaded = vi.fn();
+		const { rerender } = render(ReportOrdersPanel, { ...props(), onloaded });
+		await waitFor(() => expect(api.orderReportDetails).toHaveBeenCalledOnce());
+		const firstSignal = api.orderReportDetails.mock.calls[0]![1] as AbortSignal;
+		await rerender({
+			query: { ...query, from: '2026-11-18', to: '2026-11-18' },
+			title: 'Выданные заказы за 18 ноября'
+		});
+		expect(firstSignal.aborted).toBe(true);
+		const totals = { ...data.totals, orders: 1, costs: 0, revenue: 800000, profit: 800000 };
+		last.resolve({ totals, rows: [data.rows[1]!] });
+		await screen.findByRole('button', { name: /№ 24/ });
+		first.resolve(data);
+		await tick();
+		expect(screen.queryByRole('button', { name: /№ 21/ })).toBeNull();
+		expect(onloaded).toHaveBeenCalledExactlyOnceWith(totals);
+		api.orderReportDetails.mockReturnValueOnce(new Promise(() => {}));
+		await rerender({ query });
+		const finalSignal = api.orderReportDetails.mock.calls.at(-1)![1] as AbortSignal;
+		await rerender({ open: false });
+		expect(finalSignal.aborted).toBe(true);
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('offers another attempt when the details fail to load', async () => {
+		api.orderReportDetails
+			.mockRejectedValueOnce(new Error('Ошибка сети'))
+			.mockResolvedValueOnce(data);
+		render(ReportOrdersPanel, props());
+		await fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByRole('button', { name: /№ 21/ })).toBeVisible();
+	});
+
+	it('refreshes in place after returning from the overlaid card', async () => {
+		const changed = Promise.withResolvers<typeof data>();
+		api.orderReportDetails.mockResolvedValueOnce(data).mockReturnValueOnce(changed.promise);
+		const { rerender } = render(ReportOrdersPanel, props());
+		const row = await screen.findByRole('button', { name: /№ 21/ });
+		await rerender({ revision: 1 });
+		expect(row).toBeVisible();
+		changed.resolve({ ...data, rows: [{ ...data.rows[0]!, work_done: 'Замена аккумулятора' }] });
+		expect(await screen.findByText('Замена аккумулятора')).toBeVisible();
+		expect(screen.getByRole('button', { name: /№ 21/ })).toBe(row);
+	});
+
+	it('shows fifty more orders at a time and keeps the expanded list until the period changes', async () => {
+		const rows = Array.from({ length: 103 }, (_, index) => ({ ...data.rows[1]!, id: index + 1 }));
+		api.orderReportDetails.mockResolvedValue({
+			rows,
+			totals: { ...data.totals, orders: rows.length }
+		});
+		const { rerender } = render(ReportOrdersPanel, props());
+		const items = () => within(screen.getByRole('list')).getAllByRole('listitem');
+		await screen.findByRole('list');
+		expect(items()).toHaveLength(50);
+		const more = () => screen.getByRole('button', { name: 'Показать ещё' });
+		await fireEvent.click(more());
+		expect(items()).toHaveLength(100);
+		await rerender({ revision: 1 });
+		expect(items()).toHaveLength(100);
+		await fireEvent.click(more());
+		expect(items()).toHaveLength(103);
+		expect(within(items()[100]!).getByRole('button')).toHaveFocus();
+		expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+		await rerender({ query: { ...query, from: '2026-11-18', to: '2026-11-18' } });
+		await screen.findByRole('list');
+		expect(items()).toHaveLength(50);
+	});
+});

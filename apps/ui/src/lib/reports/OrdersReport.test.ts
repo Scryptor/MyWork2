@@ -49,9 +49,9 @@ describe('OrdersReport', () => {
 		expect(
 			within(tiles)
 				.getAllByRole('term')
-				.map((term) => term.textContent)
+				.map((term) => term.textContent?.trim())
 		).toEqual(['Выручка', 'Затраты', 'Прибыль', 'Оплата мастерам', 'Выдано заказов']);
-		expect(within(tiles).getByText('До оплаты мастерам')).toBeVisible();
+		expect(within(tiles).getByText(`В среднем ${formatMoney(rub(550))} с заказа`)).toBeVisible();
 		expect(within(tiles).getByText(formatMoney(rub(1400)))).toBeInTheDocument();
 		expect(within(tiles).getByText(`скидки: ${formatMoney(rub(100))}`)).toBeInTheDocument();
 		expect(within(tiles).getByText(formatMoney(rub(300)))).toBeInTheDocument();
@@ -61,9 +61,7 @@ describe('OrdersReport', () => {
 		expect(within(tiles).getByText(formatMoney(rub(400)))).toBeVisible();
 		expect(within(tiles).getByText('Ставка мастера · 50 %')).toBeVisible();
 		await fireEvent.click(within(tiles).getByRole('button', { name: 'Что такое «Прибыль»' }));
-		expect(
-			within(screen.getByRole('dialog')).getByText(`в среднем ${formatMoney(rub(550))} с заказа`)
-		).toBeVisible();
+		expect(within(screen.getByRole('dialog')).getByText(/до оплаты мастерам/i)).toBeVisible();
 	});
 
 	it('the scrolling table is a named region the keyboard can reach', () => {

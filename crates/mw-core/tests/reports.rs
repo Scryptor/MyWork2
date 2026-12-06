@@ -601,6 +601,53 @@ async fn timeline_steps_by_day_or_month() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn report_details_describe_the_issued_order() -> Result<(), CoreError> {
+    for t in cores().await {
+        relax_issue(&t).await;
+        let master = make_master(&t.core, "Антон").await;
+        let issued = at(2026, 3, 10, 23, 59);
+        let brand = "Расшифровка";
+        let (id, _) = make(
+            &t,
+            Spec {
+                brand,
+                master_user_id: Some(master),
+                work_done: "Замена дисплея",
+                price: 2000,
+                discount: 150,
+                extra_costs: 600,
+                issued_at: Some(issued),
+                ..Default::default()
+            },
+        )
+        .await;
+        let filter = ReportFilter {
+            from: Some(issued.date()),
+            to: Some(issued.date()),
+            ..brand_filter(brand)
+        };
+        let details = t
+            .core
+            .order_report_details(&actor_with(&[Permission::ReportsView]), &filter)
+            .await?;
+        assert_eq!(details.totals.orders, 1, "{}", t.label);
+        assert_eq!(details.rows.len(), 1);
+        let row = &details.rows[0];
+        assert_eq!(row.id, id);
+        assert_eq!(row.device, "Телефон Расшифровка Модель");
+        assert_eq!(row.client_name, "Клиент");
+        assert_eq!(row.issued_at, Some(issued));
+        assert_eq!(row.master, "Антон");
+        assert_eq!(row.work_done, "Замена дисплея");
+        assert_eq!(row.discount, rub(150));
+        assert_eq!(row.revenue, rub(1850));
+        assert_eq!(row.costs, rub(600));
+        assert_eq!(row.profit, rub(1250));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn report_needs_reports_view() -> Result<(), CoreError> {
     for t in cores().await {
         let res = t

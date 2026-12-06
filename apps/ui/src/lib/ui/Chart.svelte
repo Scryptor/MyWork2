@@ -24,6 +24,9 @@
 		categories,
 		series,
 		reportTimeline,
+		selectablePoints,
+		selectedPoint = -1,
+		onpointselect,
 		horizontal = false,
 		format,
 		height = 280
@@ -33,6 +36,9 @@
 		categories: string[];
 		series?: ChartSeries[];
 		reportTimeline?: ReportTimeline;
+		selectablePoints?: boolean[];
+		selectedPoint?: number;
+		onpointselect?: (index: number) => void;
 		horizontal?: boolean;
 		format: (value: number) => string;
 		height?: number;
@@ -40,6 +46,50 @@
 
 	let host = $state<HTMLDivElement | null>(null);
 	let chart: EChartsType | null = null;
+	let firstCenter = $state(0);
+	let bandWidth = $state(0);
+	let buttons = $state<HTMLButtonElement[]>([]);
+	const dates = $derived(
+		onpointselect && reportTimeline
+			? categories.map((_, i) => i).filter((i) => !selectablePoints || selectablePoints[i])
+			: []
+	);
+	let tabStop = $derived(dates.includes(selectedPoint) ? selectedPoint : dates[0]);
+
+	function positionDates(c: EChartsType) {
+		if (!dates.length) return;
+		const axis = { xAxisIndex: 0 };
+		const center = c.convertToPixel(axis, 0);
+		firstCenter = center;
+		bandWidth = categories.length === 1 ? c.getWidth() : c.convertToPixel(axis, 1) - center;
+	}
+
+	function moveFocus(event: KeyboardEvent, position: number) {
+		let next: number | undefined;
+		switch (event.key) {
+			case 'ArrowRight':
+				next = dates[position + 1];
+				break;
+			case 'ArrowLeft':
+				next = dates[position - 1];
+				break;
+			case 'Home':
+				next = dates[0];
+				break;
+			case 'End':
+				next = dates.at(-1);
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
+		if (next !== undefined) buttons[next]?.focus();
+	}
+
+	function selectPoint(index: number) {
+		buttons[index]?.focus({ preventScroll: true });
+		onpointselect?.(index);
+	}
 
 	function token(style: CSSStyleDeclaration, name: string): string {
 		return style.getPropertyValue(name).trim();
@@ -49,7 +99,15 @@
 		if (!host) return;
 		const c = init(host, undefined, { renderer: 'svg' });
 		chart = c;
-		const observer = new ResizeObserver(() => c.resize());
+		c.on('click', (event) => {
+			if (event.componentType === 'series' && dates.includes(event.dataIndex)) {
+				selectPoint(event.dataIndex);
+			}
+		});
+		const observer = new ResizeObserver(() => {
+			c.resize();
+			positionDates(c);
+		});
 		observer.observe(host);
 		return () => {
 			observer.disconnect();
@@ -61,7 +119,7 @@
 	$effect(() => {
 		// The resolved theme: the tokens change under the chart, so read them again.
 		void prefs.resolvedTheme;
-		const input = { categories, series, reportTimeline, horizontal, format };
+		const input = { categories, series, reportTimeline, selectablePoints, horizontal, format };
 		if (!chart || !host) return;
 		const style = getComputedStyle(host);
 		const option = chartOption(
@@ -80,6 +138,7 @@
 			borderColor: token(style, '--border-strong')
 		};
 		chart.setOption(option, true);
+		positionDates(chart);
 	});
 </script>
 
@@ -98,7 +157,28 @@
 			</div>
 		</figcaption>
 	{/if}
-	<div class="host" role="img" aria-label={label} bind:this={host}></div>
+	<div class="plot">
+		<div class="host" role="img" aria-label={label} bind:this={host}></div>
+		{#each dates as index, position (index)}
+			<div
+				class="date-column"
+				class:selected={index === selectedPoint}
+				style:left="{firstCenter + bandWidth * index}px"
+				style:width="{bandWidth}px"
+			>
+				<button
+					type="button"
+					aria-label={`${ru.reports.issuedOrders} · ${categories[index]}`}
+					aria-pressed={index === selectedPoint}
+					tabindex={tabStop === index ? 0 : -1}
+					bind:this={buttons[index]}
+					onfocus={() => (tabStop = index)}
+					onkeydown={(event) => moveFocus(event, position)}
+					onclick={() => selectPoint(index)}
+				></button>
+			</div>
+		{/each}
+	</div>
 </figure>
 
 <style>
@@ -108,10 +188,36 @@
 		margin: 0;
 		min-width: 0;
 	}
-	.host {
-		width: 100%;
+	.plot {
+		position: relative;
 		flex: 1;
 		min-height: 0;
+	}
+	.host {
+		width: 100%;
+		height: 100%;
+	}
+	.date-column {
+		position: absolute;
+		inset-block: 0;
+		transform: translateX(-50%);
+		max-width: calc(2 * var(--space-12));
+		pointer-events: none;
+	}
+	.date-column.selected {
+		background: color-mix(in srgb, var(--accent) 10%, transparent);
+		border-block-end: 2px solid var(--accent);
+	}
+	.date-column button {
+		position: absolute;
+		inset-inline: 0;
+		bottom: 0;
+		height: var(--control-sm);
+		padding: 0;
+		background: transparent;
+		border: 0;
+		pointer-events: auto;
+		cursor: pointer;
 	}
 	figcaption {
 		display: flex;

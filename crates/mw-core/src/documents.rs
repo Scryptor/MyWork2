@@ -28,7 +28,7 @@ use sea_orm::EntityTrait;
 
 use crate::core::CodeRenderer;
 use crate::money_text::currency_symbol;
-use crate::orders::{PaymentSums, payment_sums_by_order};
+use crate::orders::{PaymentSums, device_line, payment_sums_by_order};
 use crate::{Actor, AppSettings, Client, Core, CoreError, Order};
 
 /// Сколько документов строится одновременно; остальные ждут своей очереди.
@@ -1034,16 +1034,6 @@ fn date_ru(date: NaiveDate) -> String {
         .copied()
         .unwrap_or_default();
     format!("{} {month} {}", date.day(), date.year())
-}
-
-/// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».
-fn device_line(device_type: &str, brand: &str, model: &str) -> String {
-    [device_type, brand, model]
-        .map(str::trim)
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// «от 1 000 до 2 500 руб.»; одна граница или равные — одна сумма; без оценки — пусто. Как

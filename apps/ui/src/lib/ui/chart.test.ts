@@ -130,6 +130,28 @@ describe('report timeline', () => {
 		expect(chart.yAxis).toMatchObject({ splitNumber: 4 });
 	});
 
+	it('marks issued dates with zero turnover so their orders can be selected', () => {
+		const option = chartOption(
+			{
+				categories: ['01.12', '02.12'],
+				reportTimeline: {
+					profit: { name: 'Прибыль', values: [0, 0] },
+					costs: { name: 'Затраты', values: [0, 0] },
+					revenue: { name: 'Выручка', values: [0, 0] }
+				},
+				selectablePoints: [true, false],
+				format
+			},
+			colors,
+			text
+		) as unknown as {
+			series: { label?: { formatter: (p: { dataIndex: number; value: number }) => string } }[];
+		};
+		const label = option.series.find((s) => s.label)!.label!;
+		expect(label.formatter({ dataIndex: 0, value: 0 })).toBe('0 ₽');
+		expect(label.formatter({ dataIndex: 1, value: 0 })).toBe('');
+	});
+
 	it('keeps money axis ticks at least one kopeck apart for very small totals', () => {
 		expect(timeline().yAxis).toMatchObject({ minInterval: 1 });
 	});

@@ -13,11 +13,13 @@ use mw_domain::permission::Permission;
 use mw_domain::report::{is_without_repair, master_pay};
 use mw_domain::search::normalize_search;
 use mw_domain::status::StatusKind;
+use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, EntityTrait, StatementBuilder};
 use serde::{Deserialize, Serialize};
 
 use super::{check_period, period_bounds, point_title};
+use crate::orders::device_line;
 use crate::{Actor, Core, CoreError};
 
 /// Самый длинный период, который рисуется по дням; дальше — по месяцам.
@@ -139,6 +141,41 @@ pub struct OrderReport {
     pub timeline: Vec<ReportPoint>,
     /// Процент оплаты мастеру, по которому посчитаны итоги.
     pub master_percent: u8,
+}
+
+/// Заказ в расшифровке столбика отчёта.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct ReportDetailRow {
+    /// Номер заказа.
+    pub id: i64,
+    /// Дата и время выдачи по местному времени предприятия.
+    #[schema(required = true)]
+    pub issued_at: Option<NaiveDateTime>,
+    /// Имя клиента в заказе.
+    pub client_name: String,
+    /// Тип, бренд и модель устройства.
+    pub device: String,
+    /// Имя мастера.
+    pub master: String,
+    /// Выполненные работы.
+    pub work_done: String,
+    /// Скидка на заказ.
+    pub discount: Money,
+    /// Выручка после скидки.
+    pub revenue: Money,
+    /// Расходы и запчасти.
+    pub costs: Money,
+    /// Прибыль до оплаты мастеру.
+    pub profit: Money,
+}
+
+/// Выданные заказы за выбранный день или часть календарного месяца.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct OrderReportDetails {
+    /// Заказы по возрастанию времени выдачи, затем номера.
+    pub rows: Vec<ReportDetailRow>,
+    /// Итоги по всем строкам списка.
+    pub totals: ReportTotals,
 }
 
 /// Заказ отчёта со всем, что нужно листу «Заказы» в Excel.
@@ -282,10 +319,7 @@ fn order_status_join(
 
 impl Core {
     /// Заказы отчёта по возрастанию даты выдачи, затем номера, с посчитанными суммами.
-    pub(crate) async fn report_rows(
-        &self,
-        filter: &ReportFilter,
-    ) -> Result<Vec<ReportOrderRow>, CoreError> {
+    async fn report_rows(&self, filter: &ReportFilter) -> Result<Vec<ReportOrderRow>, CoreError> {
         let backend = self.db.get_database_backend();
         let percent = self.settings().master_percent;
 
@@ -472,6 +506,45 @@ impl Core {
         filter: &ReportFilter,
     ) -> Result<OrderReport, CoreError> {
         Ok(self.report_with_rows(actor, filter).await?.0)
+    }
+
+    /// Строки и суммы одного столбика; нужны право «Отчёты» и обе даты в одном месяце.
+    pub async fn order_report_details(
+        &self,
+        actor: &Actor,
+        filter: &ReportFilter,
+    ) -> Result<OrderReportDetails, CoreError> {
+        actor.require(Permission::ReportsView)?;
+        check_period(filter.from, filter.to)?;
+        let required = |field| CoreError::Validation(vec![FieldError::new(field, "required")]);
+        let from = filter.from.ok_or_else(|| required("from"))?;
+        let to = filter.to.ok_or_else(|| required("to"))?;
+        if month_start(from) != month_start(to) {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "to",
+                "out_of_range",
+                "Выберите дни в пределах одного календарного месяца",
+            )]));
+        }
+        let orders = self.report_rows(filter).await?;
+        let mut totals = ReportTotals::default();
+        let mut rows = Vec::with_capacity(orders.len());
+        for order in orders {
+            totals.add_row(&order)?;
+            rows.push(ReportDetailRow {
+                id: order.id,
+                issued_at: order.issued_at,
+                client_name: order.client_name,
+                device: device_line(&order.device_type, &order.brand, &order.model),
+                master: order.master,
+                work_done: order.work_done,
+                discount: order.discount,
+                revenue: order.revenue,
+                costs: order.costs,
+                profit: order.profit,
+            });
+        }
+        Ok(OrderReportDetails { rows, totals })
     }
 
     /// Отчёт и заказы, по которым он посчитан (одна выборка): для файла Excel.

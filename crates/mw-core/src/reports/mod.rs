@@ -10,8 +10,8 @@ use crate::CoreError;
 
 pub use moves::{MoveItem, MoveRoute, MovesFilter, MovesReport};
 pub use orders::{
-    OrderReport, OrderReportGroup, ReportFilter, ReportGroupBy, ReportPoint, ReportStep,
-    ReportTotals,
+    OrderReport, OrderReportDetails, OrderReportGroup, ReportDetailRow, ReportFilter,
+    ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
 };
 
 /// Период в одном отчёте не может кончаться раньше начала: `period_reversed` у поля `to`.

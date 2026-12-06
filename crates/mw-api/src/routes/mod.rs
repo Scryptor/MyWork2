@@ -236,6 +236,7 @@ fn order_payment_routes() -> OpenApiRouter<AppState> {
 fn report_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(reports::order_report))
+        .routes(routes!(reports::order_report_details))
         .routes(routes!(reports::order_report_xlsx))
         .routes(routes!(reports::moves_report))
 }

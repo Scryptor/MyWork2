@@ -154,10 +154,15 @@ fn parameters_match_their_paths() {
                     }
                     "query" => {
                         let required = p["required"].as_bool().unwrap_or(false);
-                        assert!(
-                            !required || REQUIRED_QUERY.contains(&name),
-                            "{at}: параметр запроса {name} обязателен"
-                        );
+                        if path == "/api/v1/reports/orders/details" && matches!(name, "from" | "to")
+                        {
+                            assert!(required, "{at}: для расшифровки нужен параметр {name}");
+                        } else {
+                            assert!(
+                                !required || REQUIRED_QUERY.contains(&name),
+                                "{at}: параметр запроса {name} обязателен"
+                            );
+                        }
                         let ty = &p["schema"]["type"];
                         let nullable = ty.as_array().is_some_and(|a| a.contains(&"null".into()))
                             || ty == "null"
@@ -174,7 +179,7 @@ fn parameters_match_their_paths() {
     }
 }
 
-/// Каждая строка «Карты API» (139, включая `openapi.json`) описана в документе OpenAPI.
+/// Каждая строка «Карты API» (140, включая `openapi.json`) описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
     let api = serde_json::to_value(mw_api::openapi()).unwrap();
@@ -186,7 +191,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 139, "{ops:#?}");
+    assert_eq!(ops.len(), 140, "{ops:#?}");
     for expected in [
         "GET /api/v1/assignments",
         "POST /api/v1/assignments",
@@ -234,6 +239,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/audit",
         "GET /api/v1/stock",
         "GET /api/v1/reports/orders",
+        "GET /api/v1/reports/orders/details",
         "GET /api/v1/reports/orders/xlsx",
         "GET /api/v1/exports/orders",
         "GET /api/v1/exports/clients",

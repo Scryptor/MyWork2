@@ -120,6 +120,57 @@ async fn report_endpoint_returns_totals() {
 }
 
 #[tokio::test]
+async fn issued_order_details_match_the_selected_report_point() {
+    for t in apis(Listen::Network).await {
+        let token = t
+            .token_with(
+                "details",
+                &[Permission::OrdersCreate, Permission::ReportsView],
+            )
+            .await;
+        two_issued(&t, &token, "MockBrand").await;
+        two_issued(&t, &token, "OtherBrand").await;
+        let query = "from=2026-11-11&to=2026-11-11&brand=mockbrand";
+        let report = t
+            .get(&format!("/api/v1/reports/orders?{query}"), Some(&token))
+            .await;
+        let path = "/api/v1/reports/orders/details";
+        let details = t.get(&format!("{path}?{query}"), Some(&token)).await;
+        assert_eq!(details.status, 200, "{}: {}", t.label, details.body);
+        assert_eq!(details.body["totals"], report.body["timeline"][0]["totals"]);
+        let rows = details.body["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, amount) in rows.iter().zip([10_000, 20_000]) {
+            assert!(row["id"].as_i64().unwrap() > 0);
+            assert_eq!(row["device"], "Телефон MockBrand Модель");
+            assert_eq!(row["revenue"], amount);
+            assert_eq!(row["costs"], 0);
+            assert_eq!(row["profit"], amount);
+        }
+        let empty = t
+            .get(
+                &format!("{path}?from=2026-11-12&to=2026-11-12"),
+                Some(&token),
+            )
+            .await;
+        assert_eq!(empty.body["rows"], json!([]));
+        for (invalid, field, code) in [
+            ("to=2026-11-11", "from", "required"),
+            ("from=2026-11-11", "to", "required"),
+            ("from=2026-11-11&to=2026-11-10", "to", "period_reversed"),
+            ("from=2026-10-31&to=2026-11-01", "to", "out_of_range"),
+        ] {
+            let r = t.get(&format!("{path}?{invalid}"), Some(&token)).await;
+            assert_eq!(r.status, 422, "{}: {}", t.label, r.body);
+            assert_eq!(r.body["fields"][0]["field"], field);
+            assert_eq!(r.body["fields"][0]["code"], code);
+        }
+        let plain = t.token_with("plain", &[Permission::OrdersEdit]).await;
+        assert_eq!(t.get(path, Some(&plain)).await.status, 403);
+    }
+}
+
+#[tokio::test]
 async fn report_xlsx_has_a_russian_file_name() {
     for t in apis(Listen::Network).await {
         let token = t
@@ -155,7 +206,11 @@ async fn report_xlsx_has_a_russian_file_name() {
 async fn unknown_query_fields_are_refused() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("otchet", &[Permission::ReportsView]).await;
-        for path in ["/api/v1/reports/orders", "/api/v1/reports/orders/xlsx"] {
+        for path in [
+            "/api/v1/reports/orders",
+            "/api/v1/reports/orders/xlsx",
+            "/api/v1/reports/orders/details",
+        ] {
             let r = t.get(&format!("{path}?brandd=x"), Some(&token)).await;
             assert_eq!(
                 (r.status, &r.body["code"]),

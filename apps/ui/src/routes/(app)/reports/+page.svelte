@@ -8,20 +8,23 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { MovesReport } from '$api/MovesReport';
+	import type { ReportTotals } from '$api/ReportTotals';
 	import type { OrderReport } from '$api/OrderReport';
 	import { errorReason } from '#lib/api/client.js';
 	import { downloadOrderReport, movesReport, orderReport } from '#lib/api/reports.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { isoDay } from '#lib/format/date.js';
+	import { formatDateRange, isoDay } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import MovesReportView from '#lib/reports/MovesReport.svelte';
 	import OrdersReport from '#lib/reports/OrdersReport.svelte';
+	import ReportOrdersPanel from '#lib/reports/ReportOrdersPanel.svelte';
 	import ReportFilters from '#lib/reports/ReportFilters.svelte';
 	import ReportHeader from '#lib/reports/ReportHeader.svelte';
 	import {
 		movesQuery,
+		pointQuery,
 		reportQuery,
 		reportViewFromSearch,
 		reportViewToSearch,
@@ -56,8 +59,9 @@
 
 	// The view the address is going to have: a change made before the last one has arrived builds on it.
 	let pending: ReportView | null = null;
-	function navigate(change: (v: ReportView) => ReportView, replace = false) {
-		const next = change(pending ?? view);
+	async function navigate(change: (v: ReportView) => ReportView, replace = false) {
+		if (view.point && orderPanel.id !== null && !(await orderPanel.close())) return;
+		const next = change({ ...(pending ?? view), point: undefined });
 		const search = reportViewToSearch(next);
 		if (search === reportViewToSearch(pending ?? view)) return;
 		pending = next;
@@ -75,6 +79,31 @@
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let controller: AbortController | null = null;
+
+	let loadedKey = $state('');
+	const selected = $derived(
+		report && loadedKey === queryKey ? report.timeline.findIndex((p) => p.start === view.point) : -1
+	);
+	const details = $derived(
+		report && selected >= 0
+			? pointQuery(query, report.step, report.timeline[selected]!.start)
+			: null
+	);
+	const periodLabel = $derived(details ? formatDateRange(details.from, details.to) : '');
+
+	function selectPoint(index: number) {
+		const point = report?.timeline[index];
+		if (!point?.totals.orders || loadedKey !== queryKey) return;
+		navigate((v) => ({ ...v, point: point.start }), true);
+	}
+
+	let revision = $state(0);
+	let wasViewingOrder = false;
+	$effect(() => {
+		const viewing = orderPanel.id !== null;
+		if (wasViewingOrder && !viewing && details) untrack(() => revision++);
+		wasViewingOrder = viewing;
+	});
 
 	async function load(
 		tab: ReportView['tab'],
@@ -94,6 +123,7 @@
 			} else {
 				const next = await orderReport(ask, mine.signal);
 				if (controller !== mine) return;
+				loadedKey = JSON.stringify(ask);
 				report = next;
 			}
 		} catch (e) {
@@ -107,8 +137,25 @@
 		}
 	}
 
+	/** Цену или состав заказов могли изменить с другого рабочего места после открытия отчёта. */
+	function syncTotals(totals: ReportTotals) {
+		const previous = report?.timeline[selected]?.totals;
+		if (!previous || loading) return;
+		if (
+			previous.orders !== totals.orders ||
+			previous.revenue !== totals.revenue ||
+			previous.costs !== totals.costs ||
+			previous.master_pay !== totals.master_pay ||
+			previous.discounts !== totals.discounts ||
+			previous.without_repair !== totals.without_repair
+		) {
+			void load(view.tab, query, movesQuery(view, today));
+		}
+	}
+
 	$effect(() => {
 		void queryKey;
+		void revision;
 		if (!canView) return;
 		if (reversed) {
 			untrack(() => {
@@ -173,6 +220,8 @@
 					<OrdersReport
 						{report}
 						groupBy={view.groupBy}
+						selectedPoint={selected}
+						onpointselect={selectPoint}
 						ongroupchange={(groupBy) => navigate((v) => ({ ...v, groupBy }))}
 					/>
 				{/if}
@@ -181,6 +230,25 @@
 			<Skeleton height="8rem" radius="md" />
 		{/if}
 	</div>
+{/if}
+
+{#if canView && !moves && details}
+	<ReportOrdersPanel
+		open
+		title={t.issuedFor(periodLabel)}
+		query={details}
+		onloaded={syncTotals}
+		{revision}
+		onclose={() => navigate((v) => v, true)}
+		onorder={(id, ids) =>
+			void orderPanel.open(id, {
+				neighbors: () => ids,
+				back: {
+					label: t.backToPeriod(periodLabel),
+					href: resolve(`reports?${reportViewToSearch(view)}`)
+				}
+			})}
+	/>
 {/if}
 
 <style>

@@ -104,6 +104,7 @@ async function makeOrders(api: APIRequestContext, brand: string, master: string)
 
 	const c = await createOrder(api, { brand, status_id: ready });
 	await patchOrder(api, c.id, { final_price: 70_000 });
+	return { a: a.id, b: b.id };
 }
 
 /** A sum of kopecks as the screen writes it («1 400 ₽»); the spaces are any of the white ones. */
@@ -119,7 +120,12 @@ function money(kopecks: number): RegExp {
 async function withOrders(
 	page: Page,
 	playwright: PlaywrightWorkerArgs['playwright'],
-	run: (api: APIRequestContext, brand: string, master: string) => Promise<void>
+	run: (
+		api: APIRequestContext,
+		brand: string,
+		master: string,
+		orders: { a: number; b: number }
+	) => Promise<void>
 ) {
 	await signIn(page);
 	const token = await sessionToken(page);
@@ -130,8 +136,8 @@ async function withOrders(
 	try {
 		const brand = uniq('Бренд');
 		const master = uniq('Мастер');
-		await makeOrders(api, brand, master);
-		await run(api, brand, master);
+		const orders = await makeOrders(api, brand, master);
+		await run(api, brand, master, orders);
 	} finally {
 		await api.dispose();
 	}
@@ -293,6 +299,83 @@ test('на узком экране можно исправить дату вру
 	await apply.click();
 	await expect(page).toHaveURL('/reports?period=last_7');
 	await expect(periodButton(page)).toContainText('Последние 7 дней');
+});
+
+test('столбик открывает состав выручки с возвратом из заказа', async ({ page, playwright }) => {
+	await withOrders(page, playwright, async (api, brand, _master, { a }) => {
+		await page.goto('/reports?period=all&b=' + encodeURIComponent(brand));
+		const chart = page.getByRole('img', { name: 'Динамика по месяцам' });
+		const color = await chart.evaluate((el) =>
+			getComputedStyle(el).getPropertyValue('--chart-3').trim()
+		);
+		const bar = chart.locator(`svg path[fill="${color}" i]`).first();
+		await bar.hover();
+		await expect(chart.getByText(/^Выручка:/)).toBeVisible();
+		const panel = page.getByRole('dialog', { name: /^Выданные заказы за/ });
+		await expect(panel).toBeHidden();
+		// Пока отчёт был открыт, на другом рабочем месте поправили цену заказа.
+		await patchOrder(api, a, { final_price: 110_000 });
+		// Курсор уже на столбике, который ECharts подсветил при наведении.
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect(panel).toBeVisible();
+		await expect(panel.getByText(money(150_000))).toBeVisible();
+		await expect(
+			page.getByRole('group', { name: 'Итоги' }).getByText(money(150_000))
+		).toBeVisible();
+		await expect(panel.getByText('Замена дисплея', { exact: false })).toBeVisible();
+		await expect(panel.getByText('Без ремонта', { exact: false })).toBeVisible();
+		const orders = panel.getByRole('button', { name: /№/ });
+		await expect(orders).toHaveCount(2);
+		await orders.first().click();
+		const card = page.getByRole('dialog', { name: /^№/ });
+		await expect(card).toBeVisible();
+		await card.getByRole('link', { name: /К заказам за/ }).click();
+		await expect(card).toBeHidden();
+		await expect(orders.first()).toBeFocused();
+		await orders.last().click();
+		await expect(card).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(card).toBeHidden();
+		await expect(orders.last()).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+	});
+});
+
+test('другой день можно выбрать, пока открыта карточка заказа', async ({ page, playwright }) => {
+	await withOrders(page, playwright, async (api, brand, _master, { a, b }) => {
+		await patchOrder(api, a, { issued_at: '2026-11-01T10:00:00' });
+		await patchOrder(api, b, { issued_at: '2026-11-03T10:00:00' });
+		await page.goto(
+			'/reports?period=custom&from=2026-11-01&to=2026-11-04&b=' + encodeURIComponent(brand)
+		);
+		await page.getByRole('button', { name: 'Выданные заказы · 03.11' }).click();
+		const panel = page.getByRole('dialog', { name: /^Выданные заказы за/ });
+		await panel.getByRole('button', { name: new RegExp(`№ ${b}\\b`) }).click();
+		const card = page.getByRole('dialog', { name: /^№/ });
+		await expect(card).toBeVisible();
+		await page.getByRole('button', { name: 'Выданные заказы · 01.11' }).click();
+		await expect(card).toBeHidden();
+		await expect(panel).toHaveAccessibleName('Выданные заказы за 1 ноября 2026');
+		await expect(panel.getByRole('button', { name: new RegExp(`№ ${a}\\b`) })).toBeVisible();
+	});
+});
+
+test.describe('отчёт на телефоне', () => {
+	test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+	test('тап по дате открывает заказ с нулевой выручкой', async ({ page, playwright }) => {
+		await withOrders(page, playwright, async (api, brand, _master, { b }) => {
+			await patchOrder(api, b, { issued_at: '2026-10-11T12:00:00', final_price: 0 });
+			await page.goto(
+				'/reports?period=custom&from=2026-10-11&to=2026-10-11&b=' + encodeURIComponent(brand)
+			);
+			await page.getByRole('button', { name: 'Выданные заказы · 11.10' }).tap();
+			const panel = page.getByRole('dialog', { name: 'Выданные заказы за 11 октября 2026' });
+			await expect(panel.getByText('Без ремонта', { exact: true })).toBeInViewport();
+			await expect(panel.getByRole('button', { name: new RegExp(`№ ${b}\\b`) })).toBeVisible();
+		});
+	});
 });
 
 test('the transfers tab counts a move between two points and opens the order', async ({

@@ -19,3 +19,13 @@ pub(crate) use payments::{PaymentSums, payment_sums_by_order};
 pub use summary::{OrderSummary, OrderValueField, StatusCount};
 pub(crate) use types::warranty_columns;
 pub use types::{ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch};
+
+/// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».
+pub(crate) fn device_line(device_type: &str, brand: &str, model: &str) -> String {
+    [device_type, brand, model]
+        .map(str::trim)
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}

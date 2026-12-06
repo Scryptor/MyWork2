@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.1"
+    "version": "0.0.8.2"
   },
   "paths": {
     "/api/v1/about": {
@@ -5563,6 +5563,120 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrderReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/orders/details": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Заказы одного столбика отчёта (право `reports_view`). Обе даты входят в один календарный месяц.",
+        "operationId": "order_report_details",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Первый день выбранного столбика, включительно.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Последний день выбранного столбика, в том же месяце, включительно.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "service_point_id",
+            "in": "query",
+            "description": "Только эта точка обслуживания.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "master_user_id",
+            "in": "query",
+            "description": "Только этот мастер (пользователь).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "description": "Только этот тип устройства (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Только этот бренд (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Только этот источник клиентов (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "description": "Разрез итогов; по умолчанию по мастерам.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReportGroupBy"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Выданные заказы и их итоги",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReportDetails"
                 }
               }
             }
@@ -12501,6 +12615,27 @@
           }
         }
       },
+      "OrderReportDetails": {
+        "type": "object",
+        "description": "Выданные заказы за выбранный день или часть календарного месяца.",
+        "required": [
+          "rows",
+          "totals"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportDetailRow"
+            },
+            "description": "Заказы по возрастанию времени выдачи, затем номера."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ReportTotals",
+            "description": "Итоги по всем строкам списка."
+          }
+        }
+      },
       "OrderReportGroup": {
         "type": "object",
         "description": "Группа разреза.",
@@ -12721,6 +12856,69 @@
           }
         },
         "additionalProperties": false
+      },
+      "ReportDetailRow": {
+        "type": "object",
+        "description": "Заказ в расшифровке столбика отчёта.",
+        "required": [
+          "id",
+          "issued_at",
+          "client_name",
+          "device",
+          "master",
+          "work_done",
+          "discount",
+          "revenue",
+          "costs",
+          "profit"
+        ],
+        "properties": {
+          "client_name": {
+            "type": "string",
+            "description": "Имя клиента в заказе."
+          },
+          "costs": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Расходы и запчасти."
+          },
+          "device": {
+            "type": "string",
+            "description": "Тип, бренд и модель устройства."
+          },
+          "discount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Скидка на заказ."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Номер заказа."
+          },
+          "issued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Дата и время выдачи по местному времени предприятия."
+          },
+          "master": {
+            "type": "string",
+            "description": "Имя мастера."
+          },
+          "profit": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Прибыль до оплаты мастеру."
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Выручка после скидки."
+          },
+          "work_done": {
+            "type": "string",
+            "description": "Выполненные работы."
+          }
+        }
       },
       "ReportEntry": {
         "type": "object",

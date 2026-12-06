@@ -3,7 +3,8 @@
 import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
 import type { ReportGroupBy } from '$api/ReportGroupBy';
-import { parseLocalDateTime } from '#lib/format/date.js';
+import type { ReportStep } from '$api/ReportStep';
+import { daysInMonth, isoDay, parseLocalDateTime } from '#lib/format/date.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export interface ReportView {
@@ -14,6 +15,8 @@ export interface ReportView {
 	from: string | null;
 	to: string | null;
 	groupBy: ReportGroupBy;
+	/** Дата выбранного столбика в отчёте по заказам. */
+	point?: string;
 	masterUserId?: number;
 	servicePointId?: number;
 	deviceType?: string;
@@ -62,6 +65,8 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 	set('deviceType', text(p.get('t')));
 	set('brand', text(p.get('b')));
 	set('source', text(p.get('s')));
+	const point = day(p.get('point'));
+	if (view.tab === 'orders' && point) view.point = point;
 	return view;
 }
 
@@ -80,6 +85,7 @@ export function reportViewToSearch(v: ReportView): string {
 	if (v.deviceType) out.push(['t', v.deviceType]);
 	if (v.brand) out.push(['b', v.brand]);
 	if (v.source) out.push(['s', v.source]);
+	if (v.tab === 'orders' && v.point) out.push(['point', v.point]);
 	return out.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
 }
 
@@ -105,4 +111,15 @@ export function movesQuery(v: ReportView, today: string): MovesReportQuery {
 	if (to !== null) q.to = to;
 	if (v.servicePointId !== undefined) q.service_point_id = v.servicePointId;
 	return q;
+}
+
+/** Пересечение столбика с выбранным периодом, с теми же фильтрами, что у графика. */
+export function pointQuery(query: OrderReportQuery, step: ReportStep, start: string) {
+	const day = parseLocalDateTime(start)!;
+	const end = step === 'month' ? isoDay({ ...day, day: daysInMonth(day.year, day.month) }) : start;
+	return {
+		...query,
+		from: query.from && query.from > start ? query.from : start,
+		to: query.to && query.to < end ? query.to : end
+	};
 }
