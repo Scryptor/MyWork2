@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	clearAttachmentCache,
+	addOrderFile,
+	createOrderFolder,
+	deleteOrderFile,
+	downloadOrderFile,
 	attachmentUrl,
 	MAX_ORIGINAL_BYTES,
 	uploadMobilePhoto,
@@ -175,4 +179,49 @@ describe('uploadOrderAttachment', () => {
 		expect((init.headers as Headers).get('Content-Type')).toBe('application/octet-stream');
 		expect(init.body).toBe(file);
 	});
+});
+
+it('отправляет оригинал в папку заказа без преобразования, в том числе изображение', async () => {
+	const file = new File(['плата'], 'board #3.png', { type: 'image/png' });
+	const sent = stubFetch(() => Response.json({ name: file.name, size: file.size }));
+	await addOrderFile(17, file);
+	const [url, init] = sent.mock.calls[0]!;
+	expect(url).toBe('/api/v1/orders/17/files?name=board+%233.png');
+	expect(init.method).toBe('POST');
+	expect((init.headers as Headers).get('Content-Type')).toBe('application/octet-stream');
+	expect(init.body).toBe(file);
+});
+
+it('скачивает по одноразовой ссылке, в URL нет токена сотрудника или имени файла', async () => {
+	setToken('session', false, 42);
+	const sent = stubFetch(() => Response.json('once+1'));
+	const clicked: string[][] = [];
+	const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		clicked.push([this.getAttribute('href')!, this.download]);
+	});
+	try {
+		await downloadOrderFile(17, 'dir/плата.bin');
+	} finally {
+		spy.mockRestore();
+	}
+	expect(sent).toHaveBeenCalledTimes(1);
+	const [url, init] = sent.mock.calls[0]!;
+	expect(url).toBe('/api/v1/orders/17/download?name=dir%2F%D0%BF%D0%BB%D0%B0%D1%82%D0%B0.bin');
+	expect(init.method).toBe('POST');
+	expect((init.headers as Headers).get('Authorization')).toBe('Bearer session');
+	expect(clicked).toEqual([['/api/v1/orders/17/download?ticket=once%2B1', 'плата.bin']]);
+});
+
+it('вложенный путь кодируется целиком при создании папки, добавлении и удалении', async () => {
+	const sent = stubFetch(() => Response.json({}));
+	await createOrderFolder(4, 'chip #1/v2');
+	await addOrderFile(4, new File(['x'], 'v2.bin'), 'chip #1/v2');
+	await deleteOrderFile(4, 'chip #1/v2/v2.bin');
+	expect(sent.mock.calls.map(([url, opts]) => [opts.method, url])).toEqual([
+		['POST', '/api/v1/orders/4/folders?name=chip+%231%2Fv2'],
+		['POST', '/api/v1/orders/4/files?name=chip+%231%2Fv2%2Fv2.bin'],
+		['DELETE', '/api/v1/orders/4/files?name=chip+%231%2Fv2%2Fv2.bin']
+	]);
 });

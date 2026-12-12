@@ -672,14 +672,19 @@ test('новый клиент появляется после приёма в о
 	expect(limits).toEqual(['1']);
 });
 
-test('файлы клиента сохраняются отдельно от заказов, скачиваются и удаляются', async ({
+test('папка клиента открывает отдельную папку каждого заказа, загрузки в корень нет', async ({
 	page,
 	request
 }) => {
 	const name = clientName();
-	const order = await createOrder(request, { clientName: name });
-	const panel = await openPanel(page, order.client_id, name);
-	const files = panel.getByRole('region', { name: 'Файлы клиента' });
+	const first = await createOrder(request, { clientName: name });
+	const next = await createOrder(request, { client: { existing: first.client_id } });
+	const panel = await openPanel(page, first.client_id, name);
+	await expect(panel.getByRole('button', { name: 'Добавить файл' })).toHaveCount(0);
+	await panel.getByRole('button', { name: 'Открыть папку клиента' }).click();
+	const folders = page.getByRole('dialog', { name: `Папка клиента № ${first.client_id}` });
+	await folders.getByRole('button', { name: `Заказ № ${first.id}`, exact: true }).click();
+	const files = page.getByRole('dialog', { name: `Файлы заказа № ${first.id}` });
 	const picker = page.waitForEvent('filechooser');
 	await files.getByRole('button', { name: 'Добавить файл' }).click();
 	const flash = {
@@ -689,27 +694,12 @@ test('файлы клиента сохраняются отдельно от з�
 	};
 	await (await picker).setFiles([flash, { ...flash, name: 'схема.brd' }]);
 	await expect(files.getByRole('listitem')).toHaveCount(2);
-	const row = files.getByRole('listitem').filter({ hasText: flash.name });
-	await row.getByRole('button', { name: /^Подпись/ }).click();
-	const dialog = page.getByRole('dialog', { name: 'Подпись к файлу' });
-	await dialog.getByRole('textbox', { name: 'Подпись' }).fill('Сборка 2');
-	await dialog.getByRole('button', { name: 'Сохранить' }).click();
-	await expect(dialog).toBeHidden();
-	await page.reload();
-	await expect(row).toContainText('Сборка 2');
-	const download = page.waitForEvent('download');
-	await row.getByRole('button', { name: /^Скачать/ }).click();
-	const saved = await download;
-	expect(saved.suggestedFilename()).toBe(flash.name);
-	const { readFile } = await import('node:fs/promises');
-	expect(await readFile(await saved.path())).toEqual(flash.buffer);
-	expect(await (await request.get(`/api/v1/orders/${order.id}/attachments`)).json()).toEqual([]);
-	await row.getByRole('button', { name: /^Удалить файл/ }).click();
-	await expect(row).toHaveCount(0);
-	await expect(files.getByRole('listitem')).toHaveCount(1);
-	await page
-		.getByRole('status', { name: 'Уведомления' })
-		.getByRole('button', { name: 'Отменить' })
-		.click();
-	await expect(row).toContainText('Сборка 2');
+	await files.getByRole('button', { name: 'Все заказы клиента' }).click();
+	await folders.getByRole('button', { name: `Заказ № ${next.id}`, exact: true }).click();
+	await expect(
+		page.getByRole('dialog', { name: `Файлы заказа № ${next.id}` }).getByText('Файлов нет')
+	).toBeVisible();
+	expect(
+		await (await request.get(`/api/v1/clients/${first.client_id}/attachments`)).json()
+	).toEqual([]);
 });

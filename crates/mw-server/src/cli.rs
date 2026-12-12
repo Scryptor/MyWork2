@@ -7,7 +7,7 @@ use crate::server::{
     Server, connect_and_migrate, core_message, log_timezone, shutdown_signal, system_timezone,
 };
 use clap::{Parser, Subcommand};
-use mw_core::{Actor, BackupKind, Core, SystemClock};
+use mw_core::{Actor, Core, SystemClock};
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -94,11 +94,18 @@ pub enum Command {
     /// Выгрузить мастерскую в новую папку с mywork.db и вложениями. Остановите сервер.
     ExportSqlite { folder: PathBuf },
     /// Сохранить резервную копию данных; программа при этом может работать.
-    Backup,
+    Backup {
+        /// Включить папки клиентов и заказов в эту копию.
+        #[arg(long)]
+        include_workfiles: bool,
+    },
     /// Сохранить PostgreSQL и вложения в новую подпапку хранилища. Остановите сервер.
     PgBackup {
         /// Папка для копий вне папки данных.
         folder: PathBuf,
+        /// Включить папки клиентов и заказов в эту копию.
+        #[arg(long)]
+        include_workfiles: bool,
     },
     /// Восстановить PostgreSQL и вложения в пустые базу и папку данных.
     PgRestore {
@@ -270,13 +277,17 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             crate::transfer::print_report(&report);
             Ok(())
         }
-        Some(Command::Backup) => run_backup(&config).await,
-        Some(Command::PgBackup { folder }) => {
+        Some(Command::Backup { include_workfiles }) => run_backup(&config, include_workfiles).await,
+        Some(Command::PgBackup {
+            folder,
+            include_workfiles,
+        }) => {
             let _lock = lock_data_dir(&config)?;
             let path = mw_core::backups::postgres::backup(
                 &config.database_url(),
                 &config.data_dir,
                 &folder,
+                include_workfiles,
             )
             .await
             .map_err(|source| ServerError::Io {
@@ -332,12 +343,12 @@ async fn open_core(config: &Config) -> Result<(Core, sea_orm::DatabaseConnection
 
 /// `mw-server backup`: без замка папки данных — копия базы (`VACUUM INTO`) безопасна рядом с работающей
 /// программой.
-async fn run_backup(config: &Config) -> Result<(), ServerError> {
+async fn run_backup(config: &Config, include_workfiles: bool) -> Result<(), ServerError> {
     require_data_dir_base(config)?;
     let (core, db) = open_core(config).await?;
     let actor = Actor::unrestricted(CLI_WHO);
     let result = async {
-        let copy = core.create_backup(&actor, BackupKind::Manual).await?;
+        let copy = core.create_manual_backup(&actor, include_workfiles).await?;
         let overview = core.backup_overview(&actor).await?;
         Ok::<_, mw_core::CoreError>(PathBuf::from(overview.folder).join(copy.name))
     }

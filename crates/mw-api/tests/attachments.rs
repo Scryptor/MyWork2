@@ -470,3 +470,122 @@ async fn client_files_require_client_rights_and_download_as_originals() {
         assert_eq!(body, bytes);
     }
 }
+
+#[tokio::test]
+async fn work_files_stream_past_photo_limit_and_download_once() {
+    use axum::http::Method;
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let order = create_order(&t, &token, new_order("Клиент", "", "A", "B")).await;
+        let id = order["id"].as_i64().unwrap();
+        let folders = format!("/api/v1/clients/{}/folders", order["client_id"]);
+        assert_eq!(t.get(&folders, Some(&token)).await.body, json!([id]));
+        let base = format!("/api/v1/orders/{id}");
+        let path = format!("{base}/files?name=board.bin");
+        assert_eq!(
+            upload(&t, &path, &token, "text/plain", vec![2])
+                .await
+                .status,
+            415
+        );
+        let reader = t.token_with("reader", &[]).await;
+        assert_eq!(upload(&t, &path, &reader, OCTET, vec![2]).await.status, 403);
+        let large = vec![37; 26 * 1024 * 1024];
+        let saved = upload(&t, &path, &token, OCTET, large.clone()).await;
+        assert_eq!(saved.status, 201, "{}", saved.body);
+        assert_eq!(
+            saved.body,
+            json!({"name":"board.bin","size":large.len(),"directory":false})
+        );
+        assert_eq!(
+            t.get(&format!("{base}/files"), Some(&token)).await.body,
+            json!([saved.body])
+        );
+        let ticket = t
+            .send(
+                Method::POST,
+                &format!("{base}/download?name=board.bin"),
+                Some(&token),
+                None,
+            )
+            .await;
+        let url = format!("{base}/download?ticket={}", ticket.body.as_str().unwrap());
+        let (status, headers, bytes) = t.get_raw(&url, &token).await;
+        assert_eq!(status, 200);
+        assert!(
+            headers["content-disposition"]
+                .to_str()
+                .unwrap()
+                .starts_with("attachment")
+        );
+        assert_eq!(bytes.len(), large.len());
+        assert!(bytes == large);
+        assert_eq!(t.get(&url, None).await.status, 401);
+        assert_eq!(
+            t.send(Method::DELETE, &path, Some(&reader), None)
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            t.send(Method::DELETE, &path, Some(&token), None)
+                .await
+                .status,
+            204
+        );
+        assert_eq!(
+            t.get(&format!("{base}/files"), Some(&token)).await.body,
+            json!([])
+        );
+    }
+}
+
+#[tokio::test]
+async fn downloads_expire_and_follow_session_revocation() {
+    use axum::http::Method;
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let order = create_order(&t, &token, new_order("Клиент", "", "A", "B")).await;
+        let base = format!("/api/v1/orders/{}", order["id"]);
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &format!("{base}/folders?name=work"),
+                Some(&token),
+                None
+            )
+            .await
+            .status,
+            201
+        );
+        assert_eq!(
+            upload(
+                &t,
+                &format!("{base}/files?name=work%2Ffirmware.bin"),
+                &token,
+                OCTET,
+                vec![4]
+            )
+            .await
+            .status,
+            201
+        );
+        let link = || async {
+            let code = t
+                .send(
+                    Method::POST,
+                    &format!("{base}/download?name=work%2Ffirmware.bin"),
+                    Some(&token),
+                    None,
+                )
+                .await;
+            format!("{base}/download?ticket={}", code.body.as_str().unwrap())
+        };
+        let url = link().await;
+        t.clock.advance(chrono::Duration::minutes(1));
+        assert_eq!(t.get(&url, None).await.status, 401);
+        let url = link().await;
+        t.core.logout(&token).await.unwrap();
+        assert_eq!(t.get(&url, None).await.status, 401);
+    }
+}

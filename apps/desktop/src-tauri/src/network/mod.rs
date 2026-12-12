@@ -213,6 +213,31 @@ impl Network {
             .map_err(|_| "Нет доступа к папке резервных копий".into())
     }
 
+    /// На рабочем месте и при доступе только для чтения остаёмся в диалоге MyWork.
+    /// Номер заказа, сеанс и подпапку проверяет то же ядро, что обслуживает окно.
+    pub(crate) async fn work_folder(
+        &self,
+        token: &str,
+        id: i64,
+        subfolder: &str,
+    ) -> Result<Option<PathBuf>, String> {
+        let _mode = self.change_mode()?;
+        let Some(core) = &self.core else {
+            return Ok(None);
+        };
+        if self.state.lock().await.settings.peer.is_some() {
+            return Err("Дождитесь перезапуска после смены режима сети".into());
+        }
+        let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
+        let actor = local_actor(core, token).await?;
+        match core.order_subfolder(&actor, id, subfolder).await {
+            Ok(path) => crate::system::work_folder_path(&path).map(Some),
+            Err(mw_core::CoreError::Forbidden(_)) => Ok(None),
+            Err(mw_core::CoreError::NotFound { .. }) => Err("Заказ или папка не найдены".into()),
+            Err(_) => Err("Не удалось открыть папку заказа. Обновите список файлов".into()),
+        }
+    }
+
     pub async fn start(
         data: &Path,
         ui: &Path,

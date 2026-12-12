@@ -640,3 +640,90 @@ async fn only_signed_in_local_admin_can_prepare_the_transfer() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn work_folders_require_a_local_session_and_a_known_target() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into());
+        let net = Network::start(
+            data.path(),
+            data.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        assert!(net.work_folder("", 1, "").await.is_err());
+        let admin = mw_core::Actor::unrestricted(mw_api::OPEN_MODE_ACTOR);
+        let id = core
+            .create_order(
+                &admin,
+                mw_core::NewOrder {
+                    client: mw_core::ClientRef::New(mw_core::NewClient {
+                        full_name: "Тест".into(),
+                        phones: vec![mw_core::ClientPhone {
+                            phone: "79001111111".into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                    device_type: "Телефон".into(),
+                    brand: "Тест".into(),
+                    model: "Один".into(),
+                    malfunction: "Не включается".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        assert!(net.work_folder("недействительный", id, "").await.is_err());
+        assert!(!data.path().join("attachments/workfiles").exists());
+        let root = net.work_folder("", id, "").await.unwrap().unwrap();
+        assert!(root.is_dir());
+        std::fs::create_dir(root.join("Схемы")).unwrap();
+        std::fs::write(root.join("файл"), b"file").unwrap();
+        assert_eq!(
+            net.work_folder("", id, "Схемы").await.unwrap(),
+            Some(root.join("Схемы"))
+        );
+        for subfolder in ["../other", "Схемы/..", "файл", "/"] {
+            assert!(
+                net.work_folder("", id, subfolder).await.is_err(),
+                "{subfolder}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(data.path(), root.join("alias")).unwrap();
+            assert!(net.work_folder("", id, "alias").await.is_err());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::create_dir(root.join("Example.app")).unwrap();
+            assert!(net.work_folder("", id, "Example.app").await.is_err());
+        }
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        assert!(net.work_folder("", id, "").await.is_err());
+        let viewer = login_for_update(&core, "observer", &[Permission::ClientsView]).await;
+        assert_eq!(net.work_folder(&viewer, id, "").await.unwrap(), None);
+        let editor = login_for_update(&core, "editor", &[Permission::OrdersEdit]).await;
+        assert_eq!(net.work_folder(&editor, id, "").await.unwrap(), Some(root));
+        let switching = net.change_mode().unwrap();
+        assert!(net.work_folder(&editor, id, "").await.is_err());
+        drop(switching);
+        net.state.lock().await.settings.peer = Some(Peer {
+            address: "127.0.0.1:1".into(),
+            pin: "a".repeat(64),
+        });
+        assert!(net.work_folder(&editor, id, "").await.is_err());
+    }
+    let data = tempfile::tempdir().unwrap();
+    let remote = Network::start(data.path(), data.path(), None, Settings::default()).await;
+    assert_eq!(remote.work_folder("", 1, "").await.unwrap(), None);
+}

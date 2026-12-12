@@ -41,6 +41,7 @@
 	import OrderFields from '#lib/orders/OrderFields.svelte';
 	import OrderDates from '#lib/orders/OrderDates.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
+	import WorkFolder from '#lib/orders/WorkFolder.svelte';
 	import { createOrderPayments, type OrderPaymentsState } from '#lib/orders/payments.svelte.js';
 	import OrderParts from '#lib/orders/OrderParts.svelte';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
@@ -463,7 +464,11 @@
 					</div>
 					<div class="s4">
 						<Section title={c.files} region>
-							<OrderFiles {media} readonly={!canEdit} />
+							{#if order}
+								{#key order.id}
+									<OrderFiles orderId={order.id} {media} readonly={!canEdit} />
+								{/key}
+							{/if}
 						</Section>
 					</div>
 				{/if}
@@ -482,6 +487,11 @@
 			</div>
 			{#if order}
 				<div class="actions">
+					{#if media}
+						{#key order.id}
+							<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} full />
+						{/key}
+					{/if}
 					{#if !issued}
 						<Button
 							variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}

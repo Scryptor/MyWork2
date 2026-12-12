@@ -22,9 +22,14 @@ test('makes_restores_and_deletes_a_copy', async ({ page }) => {
 		});
 	await expect(manual).toHaveCount(0);
 
+	const include = page.getByRole('checkbox', { name: /Включить папки заказов/ });
+	await expect(include).not.toBeChecked();
+	await include.check();
 	await page.getByRole('button', { name: 'Сделать копию сейчас' }).click();
 	await expect(page.getByText('Копия сохранена')).toBeVisible();
 	await expect(manual).toBeVisible();
+	await expect(manual).toContainText('С папками заказов');
+	await expect(include).not.toBeChecked();
 
 	await manual.getByRole('button', { name: /^Восстановить копию от/ }).click();
 	const dialog = page.getByRole('alertdialog');

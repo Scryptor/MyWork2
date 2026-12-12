@@ -54,6 +54,7 @@
 	} from './masters.js';
 	import { orderCost } from './parts.svelte.js';
 	import OrderPayments from './OrderPayments.svelte';
+	import WorkFolder from './WorkFolder.svelte';
 	import type { OrderPaymentsState } from './payments.svelte.js';
 	import { patternText } from './pattern.js';
 	import { formatDate } from '#lib/format/date.js';
@@ -429,6 +430,11 @@
 
 	<Section title={t.client}>
 		{#snippet actions()}
+			{#if app.can('clients_view')}
+				{#key order.client_id}
+					<WorkFolder kind="client" id={order.client_id} {order} {client} small />
+				{/key}
+			{/if}
 			{#if canOpenClient}
 				<a class="open-client" href={resolve(clientHref(order.client_id))} onclick={onopenclient}
 					>{ru.client.open}</a
@@ -894,6 +900,7 @@
 		color: var(--accent);
 	}
 	.open-client {
+		align-self: center;
 		font-size: var(--text-sm);
 	}
 	.link {

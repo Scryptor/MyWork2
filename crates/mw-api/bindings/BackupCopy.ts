@@ -28,4 +28,8 @@ files: number,
 /**
  * Размер файлов вложений, байт.
  */
-files_bytes: number, };
+files_bytes: number, 
+/**
+ * Включены папки заказов и клиентов. В прежних копиях этих папок нет.
+ */
+includes_workfiles: boolean, };

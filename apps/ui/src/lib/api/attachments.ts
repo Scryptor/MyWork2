@@ -1,6 +1,7 @@
 import type { Attachment } from '$api/Attachment';
-import { onSessionReset } from '#lib/app/session-reset.js';
-import { request, requestBlob, upload } from './client.js';
+import type { OrderFile } from '$api/OrderFile';
+import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
+import { apiUrl, request, requestBlob, upload } from './client.js';
 
 export const listOrderAttachments = (orderId: number) =>
 	request<Attachment[]>('GET', `/orders/${orderId}/attachments`);
@@ -11,8 +12,41 @@ export const uploadOrderAttachment = (orderId: number, file: File) =>
 export const listClientAttachments = (clientId: number) =>
 	request<Attachment[]>('GET', `/clients/${clientId}/attachments`);
 
-export const uploadClientAttachment = (clientId: number, file: File) =>
-	upload<Attachment>(`/clients/${clientId}/attachments`, file, { name: file.name });
+export const listClientFolders = (clientId: number) =>
+	request<number[]>('GET', `/clients/${clientId}/folders`);
+
+export const listOrderFiles = (orderId: number) =>
+	request<OrderFile[]>('GET', `/orders/${orderId}/files`);
+
+export const createOrderFolder = (orderId: number, name: string) =>
+	request<OrderFile>('POST', `/orders/${orderId}/folders`, { query: { name } });
+
+export const addOrderFile = (orderId: number, file: File, path = '', signal?: AbortSignal) =>
+	upload<OrderFile>(
+		`/orders/${orderId}/files`,
+		file,
+		{ name: path ? `${path}/${file.name}` : file.name },
+		'POST',
+		undefined,
+		signal
+	);
+
+export const deleteOrderFile = (orderId: number, name: string) =>
+	request<void>('DELETE', `/orders/${orderId}/files`, { query: { name } });
+
+/** Браузер пишет на диск сразу, многогигабайтный файл не собирается в памяти окна. */
+export async function downloadOrderFile(orderId: number, name: string): Promise<void> {
+	const epoch = sessionEpoch();
+	const path = `/orders/${orderId}/download`;
+	const ticket = await request<string>('POST', path, { query: { name } });
+	if (epoch !== sessionEpoch()) return;
+	const link = document.createElement('a');
+	link.href = apiUrl(path, { ticket });
+	link.download = name.split('/').pop() ?? name;
+	document.body.append(link);
+	link.click();
+	link.remove();
+}
 
 /** Устройство не передаёт серверу ни имя файла, ни номер заказа. */
 export const uploadMobilePhoto = (token: string, file: Blob) =>

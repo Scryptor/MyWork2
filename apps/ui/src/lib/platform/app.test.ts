@@ -2,7 +2,7 @@ import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import { clearToken, setToken } from '#lib/api/session.js';
-import { canControlProgram, openFolder, restartProgram } from './app.js';
+import { canControlProgram, openFolder, openWorkFolder, restartProgram } from './app.js';
 
 // The program restarts and opens a folder through its own commands; in a browser both say why not.
 
@@ -57,4 +57,20 @@ describe('in the desktop program', () => {
 		desktop({ command: 'restart_app', error: { code: 7 } });
 		await expect(restartProgram()).rejects.toThrow('Программа не смогла выполнить команду');
 	});
+});
+
+it('передаёт только номер заказа, подпапку и сеанс, браузеру достаётся встроенный список', async () => {
+	expect(await openWorkFolder(41, '')).toBe(false);
+	const calls: [string, unknown][] = [];
+	mockIPC((cmd, args) => {
+		calls.push([cmd, args]);
+		return true;
+	});
+	setToken('test-session', false, 1);
+	expect(await openWorkFolder(41, '')).toBe(true);
+	expect(await openWorkFolder(41, 'Схемы/Платы')).toBe(true);
+	expect(calls).toEqual([
+		['open_work_folder', { id: 41, subfolder: '', token: 'test-session' }],
+		['open_work_folder', { id: 41, subfolder: 'Схемы/Платы', token: 'test-session' }]
+	]);
 });

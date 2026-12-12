@@ -26,6 +26,7 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ClientFields from './ClientFields.svelte';
 	import ClientFiles from './ClientFiles.svelte';
+	import WorkFolder from '#lib/orders/WorkFolder.svelte';
 	import ClientOrders from './ClientOrders.svelte';
 	import { phonesText } from './columns.js';
 	import {
@@ -227,6 +228,13 @@
 </script>
 
 <SlideOver bind:open={() => clientId !== null, (v) => !v && void close()} {title}>
+	{#snippet actions()}
+		{#if client && clientId === client.id && app.can('clients_view')}
+			{#key client.id}
+				<WorkFolder kind="client" id={client.id} {client} />
+			{/key}
+		{/if}
+	{/snippet}
 	{#snippet header()}
 		{#if client && editor}
 			<p class="meta num">
@@ -280,7 +288,7 @@
 					onflashend={(f) => ed.endFlash(f)}
 				/>
 				{#if app.can('clients_view')}
-					<ClientFiles clientId={client.id} readonly={!app.can('clients_edit')} />
+					<ClientFiles clientId={client.id} />
 				{/if}
 				<ClientOrders clientId={client.id} onopen={openOrder} />
 			{/key}

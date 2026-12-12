@@ -190,7 +190,8 @@ impl Core {
         counts: TransferCounts,
     ) -> Result<TransferReport, CoreError> {
         let stats =
-            attachments::transfer::copy_verified(db, source, dir, self.shutdown_token()).await?;
+            attachments::transfer::copy_verified(db, source, dir, self.shutdown_token(), true)
+                .await?;
         Ok(TransferReport {
             orders: counts.orders,
             clients: counts.clients,

@@ -63,6 +63,9 @@ async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
         let data = root.path().join("мастерская");
         let copy = root.path().join("копия");
         let path = "attachments/orders/5/check.txt";
+        let board = "attachments/workfiles/1/5/check.brd";
+        fs::create_dir_all(data.join("attachments/workfiles/1/5")).unwrap();
+        fs::write(data.join(board), b"board").unwrap();
         fs::create_dir_all(data.join("attachments/orders/5")).unwrap();
         fs::write(data.join(path), b"check").unwrap();
         let mut bundle = sample_bundle();
@@ -78,7 +81,8 @@ async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
             .unwrap();
         core.login("Ирина", "1234", "test").await.unwrap();
         let report = core.export_workshop(&admin(), &copy).await.unwrap();
-        assert_eq!((report.orders, report.clients, report.files), (3, 2, 1));
+        assert_eq!((report.orders, report.clients, report.files), (3, 2, 2));
+        assert_eq!(fs::read(copy.join(board)).unwrap(), b"board");
         assert_eq!(fs::read(copy.join(path)).unwrap(), b"check");
         let file = copy.join("mywork.db");
         assert!(mw_db::backup::inspect_copy(&file).await.unwrap().intact);

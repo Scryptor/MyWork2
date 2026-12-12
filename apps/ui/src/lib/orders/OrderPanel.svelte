@@ -47,6 +47,7 @@
 	import { orderPanel } from './panel.svelte.js';
 	import { createOrderMedia, limitPhotos, type OrderMedia } from './photos.svelte.js';
 	import SaveIndicator from './SaveIndicator.svelte';
+	import WorkFolder from './WorkFolder.svelte';
 	import { deviceOf } from './view.js';
 
 	const t = ru.order;
@@ -326,6 +327,11 @@
 	onnext={orderPanel.hasNext(1) ? () => orderPanel.next(1) : undefined}
 >
 	{#snippet actions()}
+		{#if order && orderPanel.id === order.id && media}
+			{#key order.id}
+				<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} />
+			{/key}
+		{/if}
 		{#if display.phone}
 			{#if order}{@render printMenu(order, true)}{/if}
 			{@render moreMenu('ghost')}

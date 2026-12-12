@@ -19,6 +19,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -43,6 +44,13 @@
 
 	let restoring = $state<BackupCopy | null>(null);
 	let removing = $state<BackupCopy | null>(null);
+	let includeWorkfiles = $state(false);
+
+	function makeCopy() {
+		const include = includeWorkfiles;
+		includeWorkfiles = false;
+		void screen.makeCopy(include);
+	}
 
 	const sizeOf = (c: BackupCopy) =>
 		t.size(formatBytes(c.database_bytes + c.files_bytes), countLabel(c.files, t.fileForms));
@@ -210,8 +218,14 @@
 		<Card>
 			<div class="fields">
 				<h2 id="{uid}-copies">{t.copiesCard}</h2>
+				<Checkbox
+					label={t.includeWorkfiles}
+					hint={t.workfilesHint}
+					bind:checked={includeWorkfiles}
+					disabled={screen.making}
+				/>
 				<div class="buttons">
-					<Button variant="primary" busy={screen.making} onclick={() => screen.makeCopy()}>
+					<Button variant="primary" busy={screen.making} onclick={makeCopy}>
 						{t.makeNow}
 					</Button>
 				</div>
@@ -228,6 +242,7 @@
 							<li class="copy">
 								<span class="when">{formatFull(c.created_at)}</span>
 								<Badge tone={tones[c.kind]}>{t.kinds[c.kind]}</Badge>
+								{#if c.includes_workfiles}<Badge tone="neutral">{t.withWorkfiles}</Badge>{/if}
 								<span class="size">{sizeOf(c)}</span>
 								{#if mayChange}
 									<span class="row-actions">
@@ -259,7 +274,11 @@
 		bind:open={() => restoring !== null, (v) => !v && (restoring = null)}
 		tone="primary"
 		title={t.restoreTitle}
-		description={t.restoreText(formatFull(target.created_at), target.kind === 'before_import')}
+		description={t.restoreText(
+			formatFull(target.created_at),
+			target.kind === 'before_import',
+			target.includes_workfiles
+		)}
 		confirmLabel={t.restoreConfirm}
 		onconfirm={() => screen.restore(target.name)}
 	/>

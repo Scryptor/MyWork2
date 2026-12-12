@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkNotesFile, prepareDraft, releaseConfig, saveNotes } from './update-release.mjs';
+import { checkNotesFile, prepareDraft, releaseConfig, saveNotes, stagePackages } from './update-release.mjs';
 
 const version = '0.1.1-beta.1';
 const tag = 'v' + version;
@@ -15,22 +15,23 @@ const body = '## Печать\r\n\r\n- **Готово** — и в сети.\r\n'
 const notesHash = createHash('sha256').update(body).digest('hex');
 const draft = { id: 8, draft: true, tag_name: tag, prerelease: true, body, assets: [] };
 const files = [
-	['linux-x64', 'MyWork_0.1.1-beta.1_amd64.AppImage'],
-	['windows-x64', 'MyWork_0.1.1-beta.1_x64-setup.exe'],
-	['macos-universal', 'MyWork.app.tar.gz'],
-	['linux-x64', 'MyWork_0.1.1-beta.1_amd64.deb'],
-	['macos-universal', 'MyWork_0.1.1-beta.1_universal.dmg']
+	['linux-x64', '04-MyWork_0.1.1-beta.1_amd64.AppImage', 'appimage', '94'],
+	['windows-x64', '01-MyWork_0.1.1-beta.1_x64-setup.exe', 'nsis', '91'],
+	['macos-universal', '90-MyWork.app.tar.gz', 'macos', '92'],
+	['linux-x64', '03-MyWork_0.1.1-beta.1_amd64.deb', 'deb', '93'],
+	['macos-universal', '02-MyWork_0.1.1-beta.1_universal.dmg', 'dmg']
 ];
 const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'mywork-update-'));
 const root = join(dir, 'assets');
+const bundle = join(dir, 'bundle');
 const paths = files.map(([platform, name]) => join(root, 'mywork-' + platform, name));
 const source = { version, tag, sha: 'a'.repeat(40), repository: 'Scryptor/MyWork2', ref: 'refs/heads/main' };
-let publicKey;
+let publicKey, signingEnv;
 
 after(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(() => rmSync(join(root, 'latest.json'), { force: true }));
-before(() => {
+before(async () => {
 	const key = join(dir, 'test.key');
 	const password = randomBytes(16).toString('hex');
 	const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password };
@@ -41,10 +42,18 @@ before(() => {
 	});
 	signer('generate', '--ci', '--password', password, '--write-keys', key);
 	publicKey = readFileSync(key + '.pub', 'utf8');
-	for (const [i, file] of paths.entries()) {
-		mkdirSync(join(root, 'mywork-' + files[i][0]), { recursive: true });
-		writeFileSync(file, 'Синтетический файл ' + i);
-		if (i < 4) signer('sign', '--app-version', version, '--private-key-path', key, file);
+	signingEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(key, 'utf8') };
+	mkdirSync(root);
+	for (const [platform, name, folder, signature] of files) {
+		mkdirSync(join(bundle, folder), { recursive: true });
+		const file = join(bundle, folder, name.slice(3));
+		writeFileSync(file, 'Синтетическая сборка ' + platform);
+		if (signature) signer('sign', '--app-version', version, '--private-key-path', key, file);
+	}
+	for (const platform of new Set(files.map(([platform]) => platform))) {
+		await stagePackages({
+			bundle, output: join(root, 'mywork-' + platform), platform, version, publicKey, env: signingEnv
+		});
 	}
 });
 
@@ -53,9 +62,9 @@ function prepare(release = draft, upload = () => {}) {
 	const assets = [...release.assets];
 	return prepareDraft({
 		root, version, publicKey, notesHash, readDraft: () => ({ ...release, assets }),
-		upload(id, path) {
-			upload(id, path);
-			assets.push({ name: basename(path), size: readFileSync(path).length });
+		upload(id, path, asset) {
+			upload(id, path, asset);
+			assets.push({ ...asset, size: readFileSync(path).length });
 		}
 	});
 }
@@ -91,17 +100,49 @@ test('подпись разрешена только для доверенног
 	}
 });
 
-test('применяет штатные подписи Tauri к четырём платформам и сохраняет Markdown без изменений', async () => {
+test('нумерует копии пакетов до подписи и сохраняет без изменений байты сборки', () => {
+	for (const [i, path] of paths.entries()) {
+		const [, name, folder, signature] = files[i];
+		assert.deepEqual(readFileSync(path), readFileSync(join(bundle, folder, name.slice(3))));
+		if (!signature) continue;
+		const signed = Buffer.from(readFileSync(path + '.sig', 'utf8'), 'base64').toString();
+		assert.ok(signed.includes('\tfile:' + name + '\tversion:' + version));
+	}
+});
+
+test('не подписывает повторно пакет, изменённый после tauri bundle', async () => {
+	const [platform, name, folder] = files[1];
+	const source = join(bundle, folder, name.slice(3));
+	const original = readFileSync(source);
+	try {
+		writeFileSync(source, 'Подмена');
+		await assert.rejects(stagePackages({
+			bundle, output: join(dir, 'modified'), platform, version, publicKey, env: signingEnv
+		}), /Подпись не подходит/);
+	} finally {
+		writeFileSync(source, original);
+	}
+});
+
+test('загружает пронумерованные файлы с русскими названиями и завершает черновик манифестом', async () => {
 	const sent = [];
 	let manifest;
-	await prepare(draft, (id, path) => {
+	await prepare(draft, (id, path, { name, label }) => {
 		assert.equal(id, draft.id);
-		sent.push(basename(path));
-		if (basename(path) === 'latest.json') manifest = JSON.parse(readFileSync(path, 'utf8'));
+		sent.push(name);
+		if (name === 'latest.json') {
+			assert.equal(label, 'Служебный файл обновлений MyWork (latest.json)');
+			manifest = JSON.parse(readFileSync(path, 'utf8'));
+		} else {
+			assert.ok(label.startsWith(name.slice(0, 2) + ' · '));
+			assert.match(label, /[А-Яа-яЁё]/u);
+			assert.equal(basename(path).slice(3), name.slice(3));
+		}
 	});
 	assert.equal(sent.at(-1), 'latest.json');
-	assert.deepEqual(sent.slice(0, -1).sort(), [
-		...paths.map(path => basename(path)), ...paths.slice(0, 4).map(path => basename(path) + '.sig')
+	assert.deepEqual(sent.slice(0, -1), [
+		...paths.map(path => basename(path)),
+		...files.flatMap(([, name, , signature]) => signature ? [signature + name.slice(2) + '.sig'] : [])
 	].sort());
 	assert.equal(manifest.notes, body);
 	assert.equal(manifest.version, version);
@@ -117,6 +158,22 @@ test('применяет штатные подписи Tauri к четырём �
 			signature: readFileSync(file + '.sig', 'utf8')
 		});
 	}
+});
+
+test('пропуск нумерации, неверный номер и отсутствие подписи DEB исключают загрузку', async () => {
+	let sent = 0;
+	const file = paths[4];
+	for (const prefix of ['', '03-']) {
+		const other = join(root, 'mywork-macos-universal', prefix + basename(file).slice(3));
+		renameSync(file, other);
+		try { await assert.rejects(prepare(draft, () => { sent++; })); }
+		finally { renameSync(other, file); }
+	}
+	const signature = paths[3] + '.sig';
+	renameSync(signature, join(dir, 'backup.sig'));
+	try { await assert.rejects(prepare(draft, () => { sent++; })); }
+	finally { renameSync(join(dir, 'backup.sig'), signature); }
+	assert.equal(sent, 0);
 });
 
 test('не пишет в опубликованный, непустой, чужой или неверно помеченный выпуск', async () => {
@@ -180,6 +237,18 @@ test('посторонний файл, добавленный в чернови�
 		upload: () => { sent++; }
 	}), /изменился/);
 	assert.equal(sent, 1);
+});
+
+test('изменение названия уже отправленного файла прерывает загрузку', async () => {
+	const assets = [];
+	await assert.rejects(prepareDraft({
+		root, version, publicKey, notesHash,
+		readDraft: () => ({ ...draft, assets }),
+		upload(id, path, { name }) {
+			assets.push({ name, label: 'Другое название', size: readFileSync(path).length });
+		}
+	}), /изменился/);
+	assert.equal(assets.length, 1);
 });
 
 test('не допускает дубликаты пакетов и небезопасные имена', async () => {

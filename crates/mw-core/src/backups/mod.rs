@@ -70,14 +70,23 @@ pub enum BackupKind {
 #[derive(Clone, Copy)]
 enum BackupRun {
     Regular(BackupKind),
+    WithWorkfiles,
     BeforeUpdate,
 }
 
 impl BackupRun {
+    fn manual(include_workfiles: bool) -> Self {
+        if include_workfiles {
+            Self::WithWorkfiles
+        } else {
+            Self::Regular(BackupKind::Manual)
+        }
+    }
+
     fn kind(self) -> BackupKind {
         match self {
             Self::Regular(kind) => kind,
-            Self::BeforeUpdate => BackupKind::Manual,
+            Self::WithWorkfiles | Self::BeforeUpdate => BackupKind::Manual,
         }
     }
 
@@ -108,6 +117,10 @@ pub struct BackupCopy {
     /// Размер файлов вложений, байт.
     #[ts(type = "number")]
     pub files_bytes: u64,
+    /// Включены папки заказов и клиентов. В прежних копиях этих папок нет.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub includes_workfiles: bool,
 }
 
 /// Настройки копий.
@@ -798,7 +811,10 @@ impl Core {
                         client_id: None,
                         stock_item_id: None,
                         summary: format!("Сделана резервная копия {}", copy.name),
-                        details: Some(serde_json::json!({ "name": copy.name })),
+                        details: Some(serde_json::json!({
+                            "name": copy.name,
+                            "includes_workfiles": copy.includes_workfiles,
+                        })),
                     },
                 )
                 .await?;
@@ -864,20 +880,42 @@ impl Core {
         actor: &Actor,
         kind: BackupKind,
     ) -> Result<BackupCopy, CoreError> {
+        self.create_snapshot(actor, BackupRun::Regular(kind)).await
+    }
+
+    /// Разовый выбор состава копии в команде сервера.
+    pub async fn create_manual_backup(
+        &self,
+        actor: &Actor,
+        include_workfiles: bool,
+    ) -> Result<BackupCopy, CoreError> {
+        self.create_snapshot(actor, BackupRun::manual(include_workfiles))
+            .await
+    }
+
+    async fn create_snapshot(
+        &self,
+        actor: &Actor,
+        run: BackupRun,
+    ) -> Result<BackupCopy, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
+        let kind = run.kind();
         let dir = match kind {
             BackupKind::Manual => self.manual_target(&data_dir)?,
             _ => self.backups_root()?.0,
         };
         let guard = self.backup_guard()?;
         self.job_begin(kind, None);
-        self.run_backup(&guard, BackupRun::Regular(kind), dir, Some(actor))
-            .await
+        self.run_backup(&guard, run, dir, Some(actor)).await
     }
 
     /// Ручная копия фоном: сразу возвращает ход.
-    pub async fn start_backup(&self, actor: &Actor) -> Result<BackupJob, CoreError> {
+    pub async fn start_backup(
+        &self,
+        actor: &Actor,
+        include_workfiles: bool,
+    ) -> Result<BackupJob, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let dir = self.manual_target(&data_dir)?;
@@ -888,7 +926,7 @@ impl Core {
         self.spawn_background(async move {
             core.run_backup(
                 &guard,
-                BackupRun::Regular(BackupKind::Manual),
+                BackupRun::manual(include_workfiles),
                 dir,
                 Some(&actor),
             )

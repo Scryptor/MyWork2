@@ -56,6 +56,9 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     ClientListQuery::export_all(&cfg)?;
     crate::ClientSuggestionsQuery::export_all(&cfg)?;
     PhoneQuery::export_all(&cfg)?;
+    crate::dto::WorkFileQuery::export_all(&cfg)?;
+    crate::dto::DownloadQuery::export_all(&cfg)?;
+    mw_core::attachments::OrderFile::export_all(&cfg)?;
     AttachmentNameQuery::export_all(&cfg)?;
     CaptionPatch::export_all(&cfg)?;
     mw_core::Attachment::export_all(&cfg)?;
@@ -141,6 +144,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::LegacyStockState::export_all(&cfg)?;
     mw_core::StockImportSummary::export_all(&cfg)?;
     mw_core::TransferReport::export_all(&cfg)?;
+    crate::BackupCreateQuery::export_all(&cfg)?;
     mw_core::BackupOverview::export_all(&cfg)?;
     mw_core::BackupSettings::export_all(&cfg)?;
     mw_core::BackupSettingsPatch::export_all(&cfg)?;

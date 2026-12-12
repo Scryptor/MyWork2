@@ -91,6 +91,45 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn workfiles_are_excluded_from_all_ordinary_copies_and_checksums() {
+    for t in cores().await {
+        if !t.sqlite() {
+            continue;
+        }
+        let rel = "attachments/workfiles/4/5/dump.bin";
+        put(&t.data, rel, b"firmware");
+        put(&t.data, "attachments/orders/5/workfiles/test", b"legacy");
+        let auto = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        let manual = t
+            .core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        for copy in [auto, manual] {
+            assert!(
+                !t.backups()
+                    .join(&copy.name)
+                    .join("attachments/workfiles")
+                    .exists()
+            );
+            assert_eq!((copy.files, copy.files_bytes), (1, 6));
+        }
+        // Если проверка сумм заходит внутрь workfiles, она откажет из-за ссылки.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(t.data.join(rel), t.data.join("attachments/workfiles/link"))
+            .unwrap();
+        let before = t
+            .core
+            .create_backup(&admin(), BackupKind::BeforeImport)
+            .await
+            .unwrap();
+        assert_eq!(before.files, 1);
+        let (update, _guard) = t.core.backup_before_update(&admin()).await.unwrap();
+        assert!(!update.join("attachments/workfiles").exists());
+    }
+}
+
+#[tokio::test]
 async fn update_backup_is_independent_verified_and_blocks_import_until_shutdown() {
     use mw_core::backups::RestoreSource;
 
@@ -244,7 +283,7 @@ async fn check_refusal(t: &T) {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        t.core.start_backup(&admin()).await,
+        t.core.start_backup(&admin(), false).await,
         Err(CoreError::Unavailable(_))
     ));
     assert!(matches!(
@@ -802,7 +841,7 @@ async fn a_manual_copy_runs_in_the_background() {
             check_refusal(&t).await;
             continue;
         }
-        let job = t.core.start_backup(&admin()).await.unwrap();
+        let job = t.core.start_backup(&admin(), false).await.unwrap();
         assert_eq!(job.kind, BackupKind::Manual);
         assert!(job.finished_at.is_none());
         // `wait_background` отменяет знак остановки и прервал бы копию: сначала ждём её конец.
@@ -834,7 +873,10 @@ async fn a_second_copy_while_one_runs_is_refused() {
         let held = t.core.hold_backup_lock_for_tests().unwrap();
         for result in [
             t.core.create_backup(&admin(), BackupKind::Manual).await,
-            t.core.start_backup(&admin()).await.map(|_| unreachable!()),
+            t.core
+                .start_backup(&admin(), false)
+                .await
+                .map(|_| unreachable!()),
         ] {
             match result {
                 Err(CoreError::InUse(m)) => assert_eq!(m, "Копия уже делается — дождитесь её"),

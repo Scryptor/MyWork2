@@ -34,6 +34,8 @@ openssl rand -hex 24 | "$server" create-admin --login local_admin >/dev/null
 mkdir -p "$MW_DATA_DIR/attachments/drafts" "$work/backups" "$work/empty"
 printf 'file' > "$MW_DATA_DIR/attachments/synthetic"
 printf 'draft' > "$MW_DATA_DIR/attachments/drafts/temporary"
+mkdir -p "$MW_DATA_DIR/attachments/workfiles/7/10" "$work/full"
+printf 'firmware' > "$MW_DATA_DIR/attachments/workfiles/7/10/dump.bin"
 # Ошибка запуска pg_dump не публикует неполную копию.
 if PATH="$work/empty" "$server" pg-backup "$work/backups" >"$work/error" 2>&1; then exit 1; fi
 grep -q pg_dump "$work/error"
@@ -42,6 +44,9 @@ test -z "$(ls -A "$work/backups")"
 copy=$(echo "$work"/backups/pg-*)
 test -f "$copy/mywork-postgres.json"
 test ! -e "$copy/attachments/drafts"
+test ! -e "$copy/attachments/workfiles"
+"$server" pg-backup "$work/full" --include-workfiles
+cmp "$work"/full/pg-*/attachments/workfiles/7/10/dump.bin "$MW_DATA_DIR/attachments/workfiles/7/10/dump.bin"
 # Ни существующая папка, ни действующая база не принимаются в качестве цели.
 if "$server" pg-restore "$copy" 2>/dev/null; then exit 1; fi
 export MW_DATA_DIR="$work/restored"

@@ -16,6 +16,7 @@ mod clients;
 mod document_templates;
 mod documents;
 mod exports;
+pub(crate) mod folders;
 mod headers;
 mod legacy_import;
 mod logo;
@@ -39,6 +40,7 @@ mod users;
 pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(file_routes())
+        .merge(folder_routes())
         .merge(meta_routes())
         .merge(mobile_routes())
         .merge(catalog_routes())
@@ -55,6 +57,15 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(user_routes())
         .merge(legacy_import_routes())
         .merge(backup_routes())
+}
+
+#[inline(never)]
+fn folder_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(folders::client_folders))
+        .routes(routes!(folders::files, folders::upload, folders::remove))
+        .routes(routes!(folders::create_folder))
+        .routes(routes!(folders::prepare_download, folders::download))
 }
 
 #[inline(never)]

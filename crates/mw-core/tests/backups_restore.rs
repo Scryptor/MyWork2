@@ -348,6 +348,82 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
 }
 
 #[tokio::test]
+async fn full_backup_restores_workfiles_and_keeps_current_files_in_safety_copy() {
+    for env in envs().await {
+        if !env.sqlite() {
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let rel = "attachments/workfiles/4/5/boards/board.brd";
+        let path = env.data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"old").unwrap();
+        let copy = core.create_manual_backup(&admin(), true).await.unwrap();
+        assert!(copy.includes_workfiles);
+        assert_eq!((copy.files, copy.files_bytes), (1, 3));
+        std::fs::write(&path, b"new").unwrap();
+        core.request_restore(&admin(), &copy.name).await.unwrap();
+        close(core, db).await;
+        let result = apply_pending_restore(&env.data).await.unwrap().unwrap();
+        assert!(result.ok);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        let saved = env.backups().join(result.safety.unwrap());
+        assert_eq!(std::fs::read(saved.join(rel)).unwrap(), b"new");
+        let source = mw_core::backups::RestoreSource::inspect(&env.data, &saved)
+            .await
+            .unwrap();
+        assert!(source.copy().includes_workfiles);
+        assert_eq!((source.copy().files, source.copy().files_bytes), (1, 3));
+    }
+}
+
+#[tokio::test]
+async fn workfiles_survive_interrupted_restore_without_copying_them() {
+    for env in envs().await {
+        if !env.sqlite() {
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let (copy, guard) = core.backup_before_update(&admin()).await.unwrap();
+        drop(guard);
+        let rel = "attachments/workfiles/3/8/firmware.bin";
+        let path = env.data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"new").unwrap();
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&path).unwrap());
+        core.request_restore(&admin(), copy.file_name().unwrap().to_str().unwrap())
+            .await
+            .unwrap();
+        close(core, db).await;
+        assert!(
+            apply_pending_restore_until(&env.data, RestoreStop::AfterMovedAside)
+                .await
+                .is_err()
+        );
+        // При утрате фазы временная папка может быть очищена. До переноса
+        // базы живые папки должны оставаться с прежними данными.
+        let safety = env.backups().join(safety_of_phase(&env.data));
+        assert_eq!(std::fs::read(safety.join(rel)).unwrap(), b"new");
+        assert!(!env.data.join(RESTORE_STAGING).join(rel).exists());
+        let result = apply_pending_restore(&env.data).await.unwrap().unwrap();
+        assert!(result.ok);
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        #[cfg(unix)]
+        assert_eq!(
+            inode,
+            std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&path).unwrap())
+        );
+        assert!(
+            !env.backups()
+                .join(result.safety.unwrap())
+                .join(rel)
+                .exists()
+        );
+    }
+}
+
+#[tokio::test]
 async fn restore_brings_back_the_base_and_the_files() {
     for env in envs().await {
         if !env.sqlite() {

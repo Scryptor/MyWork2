@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BackupCopy, BackupKind, MANIFEST_FILE, PARTIAL_PREFIX};
 use crate::CoreError;
-use crate::attachments::tree::{copy_tree, file_digest, package_digest, tree_digest};
+use crate::attachments::tree::{Scope, copy_tree, digest, file_digest, tree_digest};
 
 /// Версия формата описания.
 pub(crate) const MANIFEST_FORMAT: u32 = 1;
@@ -25,6 +25,8 @@ pub(crate) struct Manifest {
     pub database_bytes: u64,
     pub files: u64,
     pub files_bytes: u64,
+    #[serde(default)]
+    pub includes_workfiles: bool,
     /// Перед импортом или установкой обновления сверяем и базу, и дерево вложений.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<Checksums>,
@@ -38,9 +40,17 @@ pub(crate) struct Checksums {
 
 impl Checksums {
     pub(crate) fn read(database: &Path, attachments: &Path) -> std::io::Result<Self> {
+        Self::read_scope(database, attachments, Scope::ALL)
+    }
+
+    pub(super) fn read_scope(
+        database: &Path,
+        attachments: &Path,
+        scope: Scope,
+    ) -> std::io::Result<Self> {
         Ok(Self {
             database: file_digest(database)?,
-            attachments: package_digest(attachments)?,
+            attachments: digest(attachments, scope)?,
         })
     }
 }
@@ -55,6 +65,7 @@ impl Manifest {
             database_bytes: self.database_bytes,
             files: self.files,
             files_bytes: self.files_bytes,
+            includes_workfiles: self.includes_workfiles,
         }
     }
 }
@@ -209,14 +220,18 @@ pub(super) fn stage_copy(
                 })
                 .map(|(path, _, _)| path.join("attachments"))
         };
+        let includes_workfiles = matches!(plan.run, super::BackupRun::WithWorkfiles);
         let mut stats = copy_tree(
+            Scope::live(includes_workfiles),
             &plan.attachments_dir,
             &partial.join("attachments"),
             link_from.as_deref(),
             cancel,
         )?;
         let sha256 = if plan.run.verified() {
-            if tree_digest(&plan.attachments_dir)? != tree_digest(&partial.join("attachments"))? {
+            if tree_digest(&plan.attachments_dir, false)?
+                != tree_digest(&partial.join("attachments"), false)?
+            {
                 return Err(std::io::Error::other(
                     "копия вложений не совпадает с исходными файлами",
                 ));
@@ -243,6 +258,7 @@ pub(super) fn stage_copy(
             database_bytes: std::fs::metadata(partial.join("mywork.db"))?.len(),
             files: stats.files,
             files_bytes: stats.bytes,
+            includes_workfiles,
         };
         write_manifest(&partial, &manifest)?;
         Ok::<_, std::io::Error>(manifest.to_copy(&plan.name))

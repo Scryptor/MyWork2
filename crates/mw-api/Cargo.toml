@@ -9,6 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+http-body-util = { workspace = true }
 mw-core = { path = "../mw-core" }
 mw-domain = { path = "../mw-domain" }
 mw-docs = { path = "../mw-docs" }
@@ -34,7 +35,6 @@ mw-legacy = { path = "../mw-legacy", features = ["fixtures", "testing"] }
 mw-db = { path = "../mw-db" }
 mw-core = { path = "../mw-core", features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-http-body-util = { workspace = true }
 tracing-subscriber = { workspace = true }
 sea-orm = { workspace = true }
 futures = "0.3"

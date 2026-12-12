@@ -1,21 +1,17 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
+import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Attachment } from '$api/Attachment';
-import {
-	downloadAttachment,
-	listClientAttachments,
-	updateAttachmentCaption
-} from '#lib/api/attachments.js';
+import { downloadAttachment, listClientAttachments } from '#lib/api/attachments.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import ClientFiles from './ClientFiles.svelte';
 
 vi.mock('#lib/api/attachments.js', async (original) => ({
 	...(await original<typeof import('#lib/api/attachments.js')>()),
 	listClientAttachments: vi.fn(),
-	downloadAttachment: vi.fn(),
-	updateAttachmentCaption: vi.fn()
+	downloadAttachment: vi.fn(async () => {})
 }));
 
 const firmware: Attachment = {
@@ -43,8 +39,8 @@ afterEach(() => {
 it('с правом просмотра можно скачать оригинал, а редактирование и недоступный файл отключены', async () => {
 	const missing = { ...firmware, id: 12, name: 'плата.brd', missing: true };
 	vi.mocked(listClientAttachments).mockResolvedValue([firmware, missing]);
-	render(ClientFiles, { clientId: 7, readonly: true }, { wrapper: Tooltip.Provider });
-	const files = within(screen.getByRole('region', { name: 'Файлы клиента' }));
+	render(ClientFiles, { clientId: 7 }, { wrapper: Tooltip.Provider });
+	const files = within(await screen.findByRole('region', { name: 'Прежние файлы клиента' }));
 	const button = await files.findByRole('button', { name: 'Скачать: прошивка.bin' });
 	expect(listClientAttachments).toHaveBeenCalledWith(7);
 	expect(files.getAllByRole('button', { name: /^Скачать/ })).toHaveLength(1);
@@ -54,35 +50,11 @@ it('с правом просмотра можно скачать оригина�
 	expect(downloadAttachment).toHaveBeenCalledWith(firmware);
 });
 
-it('после ошибки подписи можно повторить сохранение без повторного ввода', async () => {
-	vi.mocked(listClientAttachments).mockResolvedValue([firmware]);
-	vi.mocked(updateAttachmentCaption)
-		.mockRejectedValueOnce(new Error())
-		.mockResolvedValueOnce({ ...firmware, caption: 'Сборка 3' });
-	render(ClientFiles, { clientId: 7, readonly: false }, { wrapper: Tooltip.Provider });
-	await userEvent.click(await screen.findByRole('button', { name: 'Подпись: прошивка.bin' }));
-	const dialog = within(await screen.findByRole('dialog', { name: 'Подпись к файлу' }));
-	const field = dialog.getByRole('textbox', { name: 'Подпись' });
-	await userEvent.clear(field);
-	await userEvent.type(field, 'Сборка 3');
-	const save = dialog.getByRole('button', { name: /^Сохранить/ });
-	await userEvent.click(save);
-	expect(updateAttachmentCaption).toHaveBeenCalledWith(11, 'Сборка 3');
-	expect(field).toHaveValue('Сборка 3');
-	expect(screen.getByText('Версия 2')).toBeVisible();
-	await userEvent.click(save);
-	expect(await screen.findByText('Сборка 3')).toBeVisible();
-});
-
-it('отмена удаления после повторного открытия восстанавливает файл на экране', async () => {
-	vi.mocked(listClientAttachments).mockResolvedValue([firmware]);
-	const open = () =>
-		render(ClientFiles, { clientId: 7, readonly: false }, { wrapper: Tooltip.Provider });
-	const pane = open();
-	await userEvent.click(await screen.findByRole('button', { name: 'Удалить файл: прошивка.bin' }));
-	pane.unmount();
-	open();
-	expect(screen.queryByText(firmware.name)).toBeNull();
-	await toast.items[0]?.action?.run();
-	expect(await screen.findByText(firmware.name)).toBeVisible();
+it('у клиента без старых файлов нет отдельного блока и кнопки загрузки', async () => {
+	vi.mocked(listClientAttachments).mockResolvedValue([]);
+	render(ClientFiles, { clientId: 7 }, { wrapper: Tooltip.Provider });
+	await tick();
+	expect(listClientAttachments).toHaveBeenCalledWith(7);
+	expect(screen.queryByRole('region')).toBeNull();
+	expect(screen.queryByRole('button')).toBeNull();
 });

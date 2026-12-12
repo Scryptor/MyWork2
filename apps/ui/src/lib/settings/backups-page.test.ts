@@ -72,6 +72,26 @@ afterEach(() => {
 });
 
 describe('the copies', () => {
+	it('включает папки заказов только в одну копию по явному выбору', async () => {
+		const user = userEvent.setup();
+		const full = { ...copy('full', 'manual', '2026-11-25T10:00:00'), includes_workfiles: true };
+		api.getBackups.mockResolvedValue(overview({ copies: [full] }));
+		api.startBackup.mockResolvedValue({ kind: 'manual', finished_at: '2026-11-25T10:00:00' });
+		render(Page);
+		const check = await screen.findByRole('checkbox', { name: /Включить папки заказов/ });
+		const make = screen.getByRole('button', { name: 'Сделать копию сейчас' });
+		expect(check).not.toBeChecked();
+		await user.click(check);
+		await user.click(make);
+		expect(api.startBackup).toHaveBeenLastCalledWith(true);
+		expect(check).not.toBeChecked();
+		await user.click(make);
+		expect(api.startBackup).toHaveBeenLastCalledWith(false);
+		expect(screen.getByRole('listitem')).toHaveTextContent('С папками заказов');
+		await user.click(screen.getByRole('button', { name: /^Восстановить копию от/ }));
+		expect(await screen.findByRole('alertdialog')).toHaveTextContent('Папки заказов заменятся');
+	});
+
 	it('shows the copies newest first with their kinds', async () => {
 		api.getBackups.mockResolvedValue(
 			overview({
@@ -268,9 +288,8 @@ describe('the restore', () => {
 		await user.click(await screen.findByRole('button', { name: /^Восстановить копию от/ }));
 		const dialog = await screen.findByRole('alertdialog');
 		expect(dialog).toHaveTextContent('Восстановить данные из копии?');
-		expect(dialog).toHaveTextContent(
-			'Все данные программы заменятся копией от 25 ноября 2026, 10:00'
-		);
+		expect(dialog).toHaveTextContent('25 ноября 2026, 10:00');
+		expect(dialog).toHaveTextContent('Папки заказов останутся на месте');
 		await user.click(within(dialog).getByRole('button', { name: 'Восстановить' }));
 		await waitFor(() => expect(api.requestRestore).toHaveBeenCalledWith('c1'));
 		expect(await screen.findByText(/при следующем запуске программы/)).toBeInTheDocument();
@@ -517,9 +536,8 @@ describe('the settings of the copies', () => {
 			render(Page);
 			await user.click(await screen.findByRole('button', { name: 'Что такое «Папка копий»' }));
 			const dialog = await screen.findByRole('dialog', { name: 'Папка копий' });
-			expect(dialog).toHaveTextContent(
-				'удалите из папки данных файлы mywork.db-wal и mywork.db-shm'
-			);
+			expect(dialog).toHaveTextContent('mw-server restore');
+			expect(dialog).toHaveTextContent('attachments/workfiles');
 		});
 
 	it('returns the folder to the default', async () => {

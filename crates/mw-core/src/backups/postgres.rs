@@ -128,7 +128,12 @@ fn verify_copy(copy: &Path) -> io::Result<Checksums> {
 }
 
 /// Создаёт новую папку в существующем хранилище вне папки данных.
-pub async fn backup(address: &str, data: &Path, root: &Path) -> io::Result<PathBuf> {
+pub async fn backup(
+    address: &str,
+    data: &Path,
+    root: &Path,
+    include_workfiles: bool,
+) -> io::Result<PathBuf> {
     let mut cmd = tool("pg_dump", address)?;
     let root = root.canonicalize()?;
     if root.starts_with(data.canonicalize()?) {
@@ -151,7 +156,7 @@ pub async fn backup(address: &str, data: &Path, root: &Path) -> io::Result<PathB
         return Err(Error::other("pg_dump не смог сохранить базу PostgreSQL"));
     }
     fs::create_dir(dir.join("attachments"))?;
-    copy_verified(&tx, data, dir, CancellationToken::new())
+    copy_verified(&tx, data, dir, CancellationToken::new(), include_workfiles)
         .await
         .map_err(Error::other)?;
     let bytes = serde_json::to_vec_pretty(&checksums(dir)?).map_err(Error::other)?;

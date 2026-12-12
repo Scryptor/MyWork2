@@ -370,3 +370,35 @@ async fn merge_keeps_both_files_with_the_same_name() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn merge_keeps_each_order_in_its_own_subfolder() -> Result<(), CoreError> {
+    for t in cores().await {
+        let dir = tempfile::tempdir().map_err(|e| CoreError::Internal(e.to_string()))?;
+        let core = t.core.clone().with_attachments_dir(dir.path().into());
+        let target = make_client(&t, "Основной", &[]).await;
+        let source = make_client(&t, "Дубликат", &[]).await;
+        let a = make_order_for(&t, target.id).await;
+        let b = make_order_for(&t, source.id).await;
+        let before = core.order_folder(&admin(), b.id).await?;
+        let mut upload = core.start_order_file(&admin(), b.id, "dump.img").await?;
+        upload.write(b"123").await?;
+        core.finish_order_file(&admin(), upload).await?;
+        core.merge_clients(&admin(), merge(&target, &[(source.id, source.version)]))
+            .await?;
+        let parent = core
+            .order_folder(&admin(), a.id)
+            .await?
+            .parent()
+            .ok_or(CoreError::Internal("нет родителя".into()))?
+            .to_owned();
+        assert_eq!(
+            core.order_folder(&admin(), b.id).await?.parent(),
+            Some(parent.as_path())
+        );
+        assert!(!before.exists());
+        assert_eq!(core.order_files(&admin(), b.id).await?.len(), 1);
+        assert!(core.order_files(&admin(), a.id).await?.is_empty());
+    }
+    Ok(())
+}

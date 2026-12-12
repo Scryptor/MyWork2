@@ -138,6 +138,9 @@ impl Server {
         let mut core = Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config))
             .await?
             .with_attachments_dir(config.data_dir.clone());
+        if let Err(error) = core.cleanup_order_uploads() {
+            tracing::warn!(%error, "не удалось удалить остатки прерванных загрузок");
+        }
         if config.database_url.is_none() {
             core = core.with_backups();
             if core.database_kind() == mw_core::DatabaseKind::Sqlite {

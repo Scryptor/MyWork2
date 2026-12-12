@@ -65,6 +65,13 @@ fn time_limit(method: &Method, path: &str, ordinary: Duration) -> Duration {
         return ordinary;
     };
     let parts: Vec<_> = path.splitn(8, '/').collect();
+    // Запись каждого следующего блока ограничена по времени в обработчике.
+    // Сетевой клиент использует этот же срок ожидания ответа от главного компьютера.
+    if method == Method::POST
+        && matches!(parts.as_slice(), ["orders", id, "files"] if !id.is_empty())
+    {
+        return Duration::from_secs(24 * 60 * 60);
+    }
     let render = matches!(
         (method, parts.as_slice()),
         (
@@ -167,6 +174,7 @@ fn is_upload_route(req: &Request) -> bool {
     }
     let path = req.uri().path();
     [
+        ("/api/v1/orders/", "/files"),
         ("/api/v1/orders/", "/attachments"),
         ("/api/v1/clients/", "/attachments"),
         ("/api/v1/intake-drafts/", "/attachments"),

@@ -24,6 +24,7 @@ export { default as EmptyState } from './EmptyState.svelte';
 export { default as Field } from './Field.svelte';
 export { default as FileDrop } from './FileDrop.svelte';
 export { default as FileList } from './FileList.svelte';
+export { default as FolderList } from './FolderList.svelte';
 export { default as FilterChips } from './FilterChips.svelte';
 export { default as FlagIcons } from './FlagIcons.svelte';
 export { default as HelpHint } from './HelpHint.svelte';

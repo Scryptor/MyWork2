@@ -201,11 +201,12 @@ export async function upload<T>(
 	query?: Query,
 	method: 'POST' | 'PUT' = 'POST',
 	/** Разовое разрешение камеры независимо от сеанса вкладки. */
-	token?: string
+	token?: string,
+	signal?: AbortSignal
 ): Promise<T> {
 	const headers = authHeaders(token);
 	headers.set('Content-Type', 'application/octet-stream');
-	const response = await send(method, path, query, { headers, body });
+	const response = await send(method, path, query, { headers, body, signal });
 	if (!response.ok) return fail(response, method, path, headers, token !== undefined);
 	return (await readBody(response)) as T;
 }

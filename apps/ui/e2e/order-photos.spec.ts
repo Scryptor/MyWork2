@@ -272,3 +272,87 @@ test('repair fields precede device details and a large album can be folded', asy
 	await card.getByRole('button', { name: 'Свернуть фото' }).click();
 	await expect(tilesOf(card)).toHaveCount(4);
 });
+
+test('папка заказа открывается при редактировании в панели и полной карточке', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Папка');
+	const order = await createOrder(request, { model: marker });
+	await openPanel(page, marker, order.id);
+	const panel = panelOf(page, order.id);
+	await panel.getByRole('textbox', { name: 'Неисправность' }).fill(marker);
+	await panel.getByRole('button', { name: 'Открыть папку заказа' }).click();
+	const files = page.getByRole('dialog', { name: `Файлы заказа № ${order.id}` });
+	const picker = page.waitForEvent('filechooser');
+	await files.getByRole('button', { name: 'Добавить файл' }).click();
+	await (await picker).setFiles(png('схема.png', 7));
+	await expect(files.getByText('схема.png')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(files).toBeHidden();
+	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(marker);
+	await expect(tilesOf(panel)).toHaveCount(0);
+	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
+	const card = cardOf(page);
+	await expect(card.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(marker);
+	await expect(card.getByRole('region', { name: 'Файлы' }).getByText('схема.png')).toBeVisible();
+	await card.getByRole('button', { name: 'Открыть папку заказа' }).click();
+	await files.getByRole('button', { name: 'Удалить файл: схема.png' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Удалить', exact: true }).click();
+	await expect(files.getByText('Файлов нет')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(card.getByRole('region', { name: 'Файлы' }).getByText('Файлов нет')).toBeVisible();
+	await card.getByRole('button', { name: 'Открыть папку клиента' }).click();
+	await expect(
+		page
+			.getByRole('dialog', { name: `Папка клиента № ${order.client_id}` })
+			.getByRole('button', { name: `Заказ № ${order.id}` })
+	).toBeVisible();
+});
+
+test('папка заказа сохраняет вложенный файл больше 25 МБ и выделяет исходный заказ', async ({
+	page,
+	request
+}) => {
+	const source = await createOrder(request, { model: uniq('Плата') });
+	const sibling = await createOrder(request, { client: { existing: source.client_id } });
+	await openCard(page, source.id);
+	await page.getByRole('button', { name: 'Открыть папку заказа' }).click();
+	const tree = page.getByRole('navigation', { name: 'Папки заказов' });
+	const current = tree.getByRole('button', { name: `Заказ № ${source.id}`, exact: true });
+	await expect(current).toContainText('Текущий');
+	const content = page
+		.getByRole('dialog', { name: `Файлы заказа № ${source.id}` })
+		.getByRole('region', { name: 'Содержимое папки' });
+	await content.getByRole('button', { name: 'Новая папка' }).click();
+	const prompt = page.getByRole('dialog', { name: 'Новая папка' });
+	await prompt.getByRole('textbox', { name: 'Имя папки' }).fill('Прошивки');
+	await prompt.getByRole('button', { name: /^Создать/ }).click();
+	await tree.getByRole('button', { name: 'Прошивки' }).click();
+	await expect(tree.getByRole('button', { name: 'Прошивки' })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	const picker = page.waitForEvent('filechooser');
+	await content.getByRole('button', { name: 'Добавить файлы' }).click();
+	const bytes = Buffer.alloc(26 * 1024 * 1024, 17);
+	await (
+		await picker
+	).setFiles({ name: 'BIOS.bin', mimeType: 'application/octet-stream', buffer: bytes });
+	await expect(content.getByRole('listitem').filter({ hasText: 'BIOS.bin' })).toContainText(
+		'26 МБ'
+	);
+	await tree.getByRole('button', { name: `Заказ № ${sibling.id}`, exact: true }).click();
+	await expect(current).toContainText('Текущий');
+	await expect(
+		page.getByRole('dialog', { name: `Файлы заказа № ${sibling.id}` }).getByText('Файлов нет')
+	).toBeVisible();
+	await current.click();
+	await tree.getByRole('button', { name: 'Прошивки' }).click();
+	const download = page.waitForEvent('download');
+	await content.getByRole('button', { name: 'Скачать: BIOS.bin' }).click();
+	const saved = await download;
+	expect(saved.suggestedFilename()).toBe('BIOS.bin');
+	const { readFile } = await import('node:fs/promises');
+	expect((await readFile(await saved.path())).equals(bytes)).toBe(true);
+});

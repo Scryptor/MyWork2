@@ -39,6 +39,36 @@
 	width: min(40rem, 100% - 2 * var(--space-4));
 }
 
+.mw-dialog.xl {
+	width: min(calc(2 * var(--panel-width)), 100% - 2 * var(--space-4));
+}
+.mw-dialog.xl .mw-dialog-head {
+	padding-block: var(--space-4);
+}
+.mw-dialog.xl .mw-dialog-title {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.mw-dialog.xl .mw-dialog-title svg {
+	color: var(--accent);
+	flex: none;
+}
+.mw-dialog-detail {
+	padding-inline-start: var(--space-3);
+	border-inline-start: 1px solid var(--border-strong);
+	color: var(--text-3);
+	font-size: var(--text-md);
+	font-weight: 400;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.mw-dialog.xl .mw-dialog-body {
+	padding: 0;
+	border-top: 1px solid var(--border);
+}
+
 /* Sheet: a wide modal panel pinned to the right edge for the whole height. */
 .mw-dialog.mw-sheet {
 	inset: 0 0 0 auto;

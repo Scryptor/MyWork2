@@ -1,7 +1,10 @@
-// Подписанный выпуск для GitHub. Закрытый ключ нужен только штатному tauri bundle.
+// Подписанный выпуск для GitHub. Закрытый ключ остаётся на шаге упаковки и подписи Tauri.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { appendFileSync, createReadStream, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+	appendFileSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync,
+	readdirSync, statSync, writeFileSync
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,12 +40,19 @@ export function releaseConfig({ repository: repo, ref, sha, tagSha, version, tag
 	return { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: publicKey } } };
 }
 
+async function fileHash(path, algorithm) {
+	const hash = createHash(algorithm);
+	for await (const chunk of createReadStream(path)) hash.update(chunk);
+	return hash.digest();
+}
+
 // Tauri использует формат Minisign. Проверяем и пакет (Ed25519 по BLAKE2b-512),
 // и подписанный комментарий, привязывающий пакет к версии из latest.json.
-async function checkedSignature(file, version, key) {
-	const name = basename(file);
-	check(statSync(file + '.sig').size <= 8192, 'Слишком большая подпись ' + name);
-	const encoded = readFileSync(file + '.sig', 'utf8');
+async function checkedSignature(file, version, key, signedFile = file) {
+	const name = basename(signedFile);
+	const stat = lstatSync(signedFile + '.sig');
+	check(stat.isFile() && stat.size <= 8192, 'Недопустимый файл подписи ' + name);
+	const encoded = readFileSync(signedFile + '.sig', 'utf8');
 	const [title, data, comment, global] = decode(encoded).toString().trimEnd().split(/\r?\n/);
 	const packet = decode(data);
 	check(title.startsWith('untrusted comment: ') && packet.length === 74 &&
@@ -60,45 +70,99 @@ async function checkedSignature(file, version, key) {
 	const signature = packet.subarray(10);
 	check(verify(null, Buffer.concat([signature, Buffer.from(message)]), publicKey, decode(global)),
 		'Подменён комментарий к подписи ' + name);
-	const hash = createHash('blake2b512');
-	for await (const chunk of createReadStream(file)) hash.update(chunk);
-	check(verify(null, hash.digest(), publicKey, signature), 'Подпись не подходит к пакету ' + name);
+	check(verify(null, await fileHash(file, 'blake2b512'), publicKey, signature), 'Подпись не подходит к пакету ' + name);
 	return encoded;
+}
+
+// Номера файлов и их русские названия одинаковы у стабильных выпусков и предрелизов.
+function formats(version) {
+	check(semver.test(version), 'Неверный формат версии');
+	const base = 'MyWork_' + version + '_';
+	return {
+		'windows-x64': [{
+			folder: 'nsis', name: base + 'x64-setup.exe', targets: ['windows-x86_64'],
+			number: '01', label: 'Скачать MyWork для Windows x64 (.exe)',
+			signature: '91', signatureLabel: 'Цифровая подпись установщика Windows (.exe.sig)'
+		}],
+		'macos-universal': [{
+			folder: 'dmg', name: base + 'universal.dmg',
+			number: '02', label: 'Скачать MyWork для Mac с Intel или Apple Silicon (.dmg)'
+		}, {
+			folder: 'macos', name: 'MyWork.app.tar.gz', targets: ['darwin-x86_64', 'darwin-aarch64'],
+			number: '90', label: 'Пакет встроенного обновления Mac (.app.tar.gz)',
+			signature: '92', signatureLabel: 'Цифровая подпись обновления Mac (.app.tar.gz.sig)'
+		}],
+		'linux-x64': [{
+			folder: 'deb', name: base + 'amd64.deb',
+			number: '03', label: 'Скачать MyWork для Ubuntu и Debian x64 (.deb)',
+			signature: '93', signatureLabel: 'Цифровая подпись пакета Ubuntu и Debian (.deb.sig)'
+		}, {
+			folder: 'appimage', name: base + 'amd64.AppImage', targets: ['linux-x86_64'],
+			number: '04', label: 'Скачать MyWork для Linux x64 без установки (.AppImage)',
+			signature: '94', signatureLabel: 'Цифровая подпись приложения Linux (.AppImage.sig)'
+		}]
+	};
+}
+
+function packageSize(path) {
+	const stat = lstatSync(path);
+	check(stat.isFile() && stat.size > 0 && stat.size <= 512 * mib, 'Недопустимый файл ' + basename(path));
+	return stat.size;
+}
+
+// Подпись от tauri bundle привязана к исходному имени. Подписываем заново только
+// пронумерованные копии. В артефакт запуска не попадают исходные файлы и подписи.
+export async function stagePackages({ bundle, output, platform, version, publicKey, env = process.env }) {
+	const items = formats(version)[platform];
+	check(Array.isArray(items), 'Неизвестная платформа');
+	const key = readPublicKey(publicKey);
+	const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
+	mkdirSync(output);
+	for (const item of items) {
+		const source = join(bundle, item.folder, item.name);
+		const path = join(output, item.number + '-' + item.name);
+		packageSize(source);
+		copyFileSync(source, path, constants.COPYFILE_EXCL);
+		const original = await fileHash(source, 'sha256');
+		check(original.equals(await fileHash(path, 'sha256')), 'При копировании изменился файл ' + item.name);
+		if (!item.signature) continue;
+		// Проверяем копию по исходной подписи. Для DEB tauri bundle может её не создать.
+		if (item.targets || existsSync(source + '.sig')) await checkedSignature(path, version, key, source);
+		execFileSync(process.execPath, [tauri, 'signer', 'sign', '--app-version', version, path], {
+			env, stdio: 'ignore'
+		});
+		await checkedSignature(path, version, key);
+	}
 }
 
 async function packages(root, version, publicKey) {
 	const key = readPublicKey(publicKey);
 	const files = [];
 	const platforms = {};
-	for (const [platform, formats] of [
-		['windows-x64', [['-setup.exe', ['windows-x86_64']]]],
-		['macos-universal', [['.app.tar.gz', ['darwin-x86_64', 'darwin-aarch64']], ['.dmg']]],
-		['linux-x64', [['.AppImage', ['linux-x86_64']], ['.deb']]]
-	]) {
+	for (const [platform, items] of Object.entries(formats(version))) {
 		const dir = join(root, 'mywork-' + platform);
-		const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
-		check(entries.every(e => e.isFile() || e.isDirectory()), 'Посторонняя ссылка в ' + platform);
-		const found = entries.filter(e => e.isFile()).map(e => join(e.parentPath, e.name));
-		const selected = [];
-		for (const [extension, targets] of formats) {
-			const matching = found.filter(path => path.endsWith(extension));
-			check(matching.length === 1, 'Нужен ровно один файл ' + extension);
-			const [path] = matching;
-			const name = basename(path);
-			check(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) && !name.includes('..'), 'Небезопасное имя файла');
-			const size = statSync(path).size;
-			check(size > 0 && size <= 512 * mib, 'Недопустимый размер файла ' + name);
-			selected.push(path);
-			if (targets || found.includes(path + '.sig')) {
-				const signature = await checkedSignature(path, version, key);
-				selected.push(path + '.sig');
-				const url = 'https://github.com/' + repository + '/releases/download/v' + version + '/' + name;
-				for (const target of targets ?? []) platforms[target] = { url, size, signature };
-			}
+		const entries = readdirSync(dir, { withFileTypes: true });
+		check(entries.every(e => e.isFile()), 'Посторонняя ссылка или папка в ' + platform);
+		const found = new Set(entries.map(e => e.name));
+		for (const item of items) {
+			const name = item.number + '-' + item.name;
+			check(found.delete(name), 'Не найден пакет для версии ' + version + ' с именем ' + name);
+			const path = join(dir, name);
+			const size = packageSize(path);
+			files.push({ path, name, label: item.number + ' · ' + item.label });
+			if (!item.signature) continue;
+			check(found.delete(name + '.sig'), 'Нет подписи ' + name);
+			const signature = await checkedSignature(path, version, key);
+			files.push({
+				path: path + '.sig', name: item.signature + '-' + item.name + '.sig',
+				label: item.signature + ' · ' + item.signatureLabel
+			});
+			const url = 'https://github.com/' + repository + '/releases/download/v' + version + '/' + name;
+			for (const target of item.targets ?? []) platforms[target] = { url, size, signature };
 		}
-		check(found.length === selected.length, 'Лишние файлы в ' + platform);
-		files.push(...selected);
+		check(found.size === 0, 'Лишние файлы в ' + platform);
 	}
+	files.sort((a, b) => a.name.localeCompare(b.name));
 	return { platforms, files };
 }
 
@@ -136,15 +200,17 @@ export async function prepareDraft({ root, version, publicKey, notesHash, readDr
 	check(Buffer.byteLength(json) <= mib, 'Манифест больше 1 МиБ');
 	const manifest = join(root, 'latest.json');
 	writeFileSync(manifest, json, { flag: 'wx' });
+	files.push({ path: manifest, name: 'latest.json', label: 'Служебный файл обновлений MyWork (latest.json)' });
 	const sent = new Map();
-	for (const path of [...files, manifest]) {
+	for (const { path, name, label } of files) {
 		const current = await readDraft();
 		check(current.id === id && current.draft === true && current.body === body &&
 			current.tag_name === draft.tag_name && current.prerelease === draft.prerelease &&
-			current.assets.length === sent.size && current.assets.every(a => sent.get(a.name) === a.size),
+			current.assets.length === sent.size && current.assets.every(a =>
+				sent.get(a.name)?.size === a.size && sent.get(a.name)?.label === a.label),
 			'Черновик изменился во время подготовки');
-		await upload(id, path);
-		sent.set(basename(path), statSync(path).size);
+		await upload(id, path, { name, label });
+		sent.set(name, { size: statSync(path).size, label });
 	}
 }
 
@@ -171,6 +237,14 @@ async function main() {
 		writeFileSync(join(env.RUNNER_TEMP, 'updater.json'), JSON.stringify(config), { flag: 'wx' });
 		return;
 	}
+	if (process.argv[2] === 'stage') {
+		await stagePackages({
+			bundle: join(env.GITHUB_WORKSPACE, 'apps/desktop/src-tauri/target', env.RELEASE_TARGET, 'release/bundle'),
+			output: join(env.RUNNER_TEMP, 'mywork-' + env.RELEASE_PLATFORM),
+			platform: env.RELEASE_PLATFORM, version, publicKey
+		});
+		return;
+	}
 	check(['notes', 'draft'].includes(process.argv[2]) && env.GH_TOKEN, 'Ожидался режим подготовки черновика');
 	const base = 'https://api.github.com/repos/' + repository + '/releases';
 	if (process.argv[2] === 'notes') {
@@ -191,15 +265,17 @@ async function main() {
 	await prepareDraft({
 		version, publicKey, notesHash: env.RELEASE_NOTES_SHA256, root: join(env.RUNNER_TEMP, 'packages'),
 		readDraft: () => github(base + '/' + id),
-		upload: async (release, file) => {
-			const name = basename(file);
+		upload: async (release, file, { name, label }) => {
 			const size = statSync(file).size;
-			const url = 'https://uploads.github.com/repos/' + repository + '/releases/' + release + '/assets?name=' + name;
+			const url = new URL('https://uploads.github.com/repos/' + repository + '/releases/' + release + '/assets');
+			url.searchParams.set('name', name);
+			url.searchParams.set('label', label);
 			const asset = await github(url, {
 				method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(size) },
 				body: createReadStream(file), duplex: 'half'
 			});
-			check(asset.name === name && asset.size === size && asset.state === 'uploaded', 'Не подтверждена загрузка ' + name);
+			check(asset.name === name && asset.label === label && asset.size === size && asset.state === 'uploaded',
+				'Не подтверждена загрузка ' + name);
 			console.log('В черновик загружен ' + name);
 		}
 	});

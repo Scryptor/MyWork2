@@ -108,6 +108,16 @@ impl fmt::Debug for ChangePasswordRequest {
     }
 }
 
+/// Разовый выбор состава ручной резервной копии.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct BackupCreateQuery {
+    /// Включить папки заказов только в эту копию. По умолчанию выключено.
+    pub include_workfiles: Option<bool>,
+}
+
 /// Параметр списков с архивными записями.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -579,6 +589,23 @@ pub struct ClientSuggestionsQuery {
     pub field: mw_core::ClientSuggestionField,
     /// Введённое начало номера (с +7, с 8 или без кода) или часть ФИО.
     pub q: String,
+}
+
+/// Имя внутри рабочей папки заказа.
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct WorkFileQuery {
+    /// Относительное имя с подпапками через «/».
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct DownloadQuery {
+    /// Билет, полученный в ответ на POST.
+    pub ticket: String,
 }
 
 /// Имя загружаемого файла.

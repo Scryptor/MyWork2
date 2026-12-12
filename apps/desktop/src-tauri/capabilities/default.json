@@ -17,6 +17,7 @@
 		"allow-print-pages",
 		"allow-restart-app",
 		"allow-open-folder",
+		"allow-open-work-folder",
 		"allow-update-status",
 		"allow-check-update",
 		"allow-download-update",

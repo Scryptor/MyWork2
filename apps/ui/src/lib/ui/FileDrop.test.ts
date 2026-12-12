@@ -143,3 +143,15 @@ describe('FileDrop', () => {
 		expect(onfiles).not.toHaveBeenCalled();
 	});
 });
+
+it('рядом с блоком фото папка принимает перетаскивание и оставляет вставку снимку', () => {
+	const files = vi.fn();
+	const photos = vi.fn();
+	const { container } = render(FileDrop, { accept: '', paste: false, onfiles: files });
+	render(FileDrop, { onfiles: photos });
+	fire(document.body, 'paste', { clipboardData: transfer([image]) });
+	expect(photos).toHaveBeenCalledWith([image]);
+	expect(files).not.toHaveBeenCalled();
+	fire(container.firstElementChild!, 'drop', { dataTransfer: transfer([image, pdf]) });
+	expect(files).toHaveBeenCalledWith([image, pdf]);
+});

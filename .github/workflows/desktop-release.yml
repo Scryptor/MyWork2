@@ -158,12 +158,16 @@ jobs:
           MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
           MW_RELEASE_NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: npm run tauri build -- --ci --target ${{ matrix.target }} --config "$RUNNER_TEMP/updater.json" --no-bundle -- --locked
-      - name: Упаковать и подписать обновления Tauri
+      - name: Упаковать и подписать пронумерованные пакеты обновлений Tauri
         if: inputs.mode == 'draft'
         working-directory: apps/desktop
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: '-'
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_PLATFORM: ${{ matrix.platform }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -172,7 +176,15 @@ jobs:
             exit 1
           }
           npm run tauri bundle -- --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --config "$RUNNER_TEMP/updater.json"
+          node scripts/update-release.mjs stage
       - uses: actions/upload-artifact@v5
+        if: inputs.mode == 'draft'
+        with:
+          name: mywork-${{ matrix.platform }}
+          path: ${{ runner.temp }}/mywork-${{ matrix.platform }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        if: inputs.mode == 'manual'
         with:
           name: mywork-${{ matrix.platform }}
           path: |

@@ -60,7 +60,7 @@ export interface BackupsScreen {
 	setFolder(folder: string | null): void;
 	retrySave(): void;
 	reload(): Promise<void>;
-	makeCopy(): Promise<void>;
+	makeCopy(includeWorkfiles: boolean): Promise<void>;
 	restore(name: string): Promise<void>;
 	remove(name: string): Promise<void>;
 	/** «Отменить восстановление» and «Скрыть»: the same call. */
@@ -274,11 +274,11 @@ export function createBackupsScreen(opts: {
 		},
 		retrySave: () => inner.retry(),
 		reload,
-		async makeCopy() {
+		async makeCopy(includeWorkfiles) {
 			if (starting || running(overview)) return;
 			starting = true;
 			try {
-				const job = await startBackup();
+				const job = await startBackup(includeWorkfiles);
 				watched = true;
 				if (overview) overview = { ...overview, job };
 				await reload();

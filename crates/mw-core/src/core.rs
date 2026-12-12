@@ -52,6 +52,8 @@ pub struct Core {
     pub(crate) print_warnings: Arc<crate::document_templates::PrintWarnings>,
     /// Корень папки данных: файлы вложений лежат в `<корень>/attachments`.
     pub(crate) data_dir: Option<PathBuf>,
+    /// Где лежат папки ремонтов после смены или объединения клиентов.
+    pub(crate) work_folders: Arc<std::sync::Mutex<crate::attachments::FolderIndex>>,
     /// Фоновые задачи, которые нельзя бросать при остановке (перенос файлов черновиков, импорт).
     pub(crate) background: TaskTracker,
     /// Остановка началась (`wait_background`): задачи, которые можно прервать без вреда, прерываются.
@@ -99,6 +101,7 @@ impl Core {
             code_renderer: CodeRenderer::Missing,
             print_warnings: Arc::default(),
             data_dir: None,
+            work_folders: Arc::default(),
             background: TaskTracker::new(),
             shutdown: CancellationToken::new(),
             order_creations: tokio::sync::watch::Sender::new(()),
@@ -137,6 +140,7 @@ impl Core {
     /// Задаёт папку данных; без неё операции с файлами вложений недоступны.
     pub fn with_attachments_dir(mut self, data_dir: PathBuf) -> Core {
         self.data_dir = Some(data_dir);
+        self.work_folders = Arc::default();
         self
     }
 

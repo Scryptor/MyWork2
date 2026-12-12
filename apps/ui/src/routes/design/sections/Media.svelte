@@ -5,11 +5,13 @@
 	import { DEMO_STATUSES } from '#lib/demo/fake.js';
 	import { demoPhoto } from '#lib/demo/photos.js';
 	import type { Attachment } from '$api/Attachment';
+	import type { OrderFile } from '$api/OrderFile';
 	import {
 		Button,
 		CameraDialog,
 		FileDrop,
 		FileList,
+		FolderList,
 		PhotoStrip,
 		PhotoViewer,
 		StatusPicker
@@ -60,6 +62,11 @@
 		attachment(2, 'kryshka.png', { caption: 'Задняя крышка' }),
 		attachment(3, 'razyom.png', { caption: 'Разъём зарядки' })
 	]);
+	const folderFiles: OrderFile[] = [
+		{ name: 'Прошивки', size: 0, directory: true },
+		{ name: 'Дамп.bin', size: 5 * 1024 ** 3, directory: false },
+		{ name: 'Схема.pdf', size: 12_345_678, directory: false }
+	];
 	const demoFiles: Attachment[] = [
 		attachment(11, 'Акт.pdf', { kind: 'file', content_type: 'application/pdf', size: 1_234_567 }),
 		attachment(12, 'Квитанция.pdf', {
@@ -166,6 +173,14 @@
 </div>
 <CameraDialog bind:open={cameraOpen} max={MAX - shot} oncapture={() => (shot += 1)} />
 
+<h3>Папка заказа</h3>
+<FolderList
+	files={folderFiles}
+	onopen={(name) => (opened = name)}
+	ondownload={(name) => (downloaded = name)}
+	ondelete={() => {}}
+/>
+<p class="muted">Открыто в папке заказа · {opened || 'ничего'}</p>
 <h3>Список файлов</h3>
 <FileList files={demoFiles} ondownload={(f) => (downloaded = f.name)} ondelete={() => {}} />
 <p class="muted">Скачано: {downloaded || 'ничего'}</p>

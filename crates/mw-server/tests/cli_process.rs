@@ -227,6 +227,39 @@ fn requested_at() -> chrono::NaiveDateTime {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn workfiles_are_optional_in_the_backup_command() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        create_admin_on(&data, "first");
+        let rel = "attachments/workfiles/4/5/board.brd";
+        std::fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(data.join(rel), b"board").unwrap();
+        let out = run_on(
+            &data,
+            &["backup".as_ref(), "--include-workfiles".as_ref()],
+            "",
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let full = std::fs::read_dir(data.join("backups"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(std::fs::read(full.join(rel)).unwrap(), b"board");
+        assert!(!backup_on(&data).join(rel).exists());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn backup_and_restore_commands_bring_the_data_back() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");

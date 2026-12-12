@@ -17,7 +17,7 @@ use super::{
     BackupCopy, BackupKind, BackupRestorePending, BackupRestoreResult, MANIFEST_FILE,
     default_backups_dir,
 };
-use crate::attachments::tree::{copy_package, copy_tree, package_stats, tree_stats};
+use crate::attachments::tree::{Scope, WORKFILES, copy_tree, count};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Отметка «восстановить при запуске» в папке данных.
@@ -200,7 +200,8 @@ async fn check_snapshot(
         // У обычной копии есть число и общий размер вложений, даже если нет сумм SHA-256.
         // Потерянные файлы нельзя молча заменить пустой папкой.
         let attachments = attachments.to_owned();
-        let actual = tokio::task::spawn_blocking(move || tree_stats(&attachments))
+        let scope = Scope::live(copy.includes_workfiles);
+        let actual = tokio::task::spawn_blocking(move || count(&attachments, scope))
             .await
             .map_err(|_| "backup_damaged")?;
         return (actual == (copy.files, copy.files_bytes))
@@ -211,11 +212,14 @@ async fn check_snapshot(
     let dir = dir.to_owned();
     let attachments = attachments.to_owned();
     let (database_bytes, files, files_bytes) = (copy.database_bytes, copy.files, copy.files_bytes);
+    // После обрыва шага 3 живые папки уже могут находиться среди
+    // подготовленных файлов. Проверяем только исходный состав снимка.
+    let scope = Scope::package(copy.includes_workfiles);
     let valid = tokio::task::spawn_blocking(move || {
         std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == database_bytes)
             && !exists(&dir.join(DB_WAL))
-            && package_stats(&attachments) == (files, files_bytes)
-            && Checksums::read(&path, &attachments).is_ok_and(|sums| sums == expected)
+            && count(&attachments, scope) == (files, files_bytes)
+            && Checksums::read_scope(&path, &attachments, scope).is_ok_and(|sums| sums == expected)
     })
     .await
     .map_err(|_| "backup_damaged")?;
@@ -618,7 +622,8 @@ async fn apply(
     let has_wal = phase
         .has_wal
         .unwrap_or_else(|| exists(&marker.copy_path.join(DB_WAL)));
-    run_blocking(move || move_into_place(&d, &s, has_wal)).await?;
+    let preserve = (!marker.copy.includes_workfiles).then(|| phase.safety.clone());
+    run_blocking(move || move_into_place(&d, &s, has_wal, preserve.as_deref())).await?;
     // Без базы на месте подключение создало бы пустую: это не успех.
     if !data_dir.join(DB_FILE).is_file() {
         return Err(CoreError::Internal(format!(
@@ -703,8 +708,12 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
         Err(code) => return Err(code_text(code)),
     }
     let (src, dst) = (copy_dir.clone(), staging.to_path_buf());
-    let verified = marker.sha256.is_some();
-    tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst, verified))
+    let scope = if marker.sha256.is_some() {
+        Scope::package(marker.copy.includes_workfiles)
+    } else {
+        Scope::live(marker.copy.includes_workfiles)
+    };
+    tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst, scope))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Не удалось подготовить копию к восстановлению: {e}"))?;
@@ -724,7 +733,7 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
     ))
 }
 
-fn copy_into_staging(copy_dir: &Path, staging: &Path, verified: bool) -> std::io::Result<()> {
+fn copy_into_staging(copy_dir: &Path, staging: &Path, scope: Scope) -> std::io::Result<()> {
     remove_dir_checked(staging)?;
     std::fs::create_dir_all(staging)?;
     std::fs::copy(copy_dir.join(DB_FILE), staging.join(DB_FILE))?;
@@ -734,11 +743,7 @@ fn copy_into_staging(copy_dir: &Path, staging: &Path, verified: bool) -> std::io
     }
     let src = copy_dir.join(ATTACHMENTS);
     let dst = staging.join(ATTACHMENTS);
-    if verified {
-        copy_package(&src, &dst)?;
-    } else {
-        copy_tree(&src, &dst, None, &CancellationToken::new())?;
-    }
+    copy_tree(scope, &src, &dst, None, &CancellationToken::new())?;
     Ok(())
 }
 
@@ -801,6 +806,41 @@ fn move_aside(data_dir: &Path, staging: &Path, safety: &str) -> Result<(), CoreE
     Ok(())
 }
 
+/// Если в выбранной копии нет папок заказов, возвращаем живую папку целиком
+/// переименованием на том же диске. Повтор после обрыва не затрагивает уже
+/// перенесённую папку. До завершения этого шага отметка восстановления остаётся.
+fn preserve_workfiles(data_dir: &Path, safety: &str) -> Result<(), CoreError> {
+    let previous = default_backups_dir(data_dir).join(safety).join(ATTACHMENTS);
+    let prepared = data_dir.join(ATTACHMENTS);
+    let old = previous.join(WORKFILES);
+    let next = prepared.join(WORKFILES);
+    let fail = |e| io_err("не удалось сохранить папки заказов", &old, e);
+    for path in [&previous, &prepared] {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(fail(std::io::Error::other("ожидалась папка вложений"))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(fail(e)),
+        }
+    }
+    match std::fs::symlink_metadata(&old) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(fail(e)),
+        Ok(_) => {}
+    }
+    std::fs::create_dir_all(&prepared).map_err(fail)?;
+    match std::fs::symlink_metadata(&next) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(fail(e)),
+        Ok(_) => {
+            return Err(fail(std::io::Error::other(
+                "такая папка уже есть в папке данных",
+            )));
+        }
+    }
+    std::fs::rename(&old, next).map_err(fail)
+}
+
 /// Описание страховочной копии: после сведения базы к одному файлу, чтобы размер был итоговым.
 fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Result<(), CoreError> {
     let safety_dir = default_backups_dir(data_dir).join(safety);
@@ -811,7 +851,11 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
             safety_dir.display()
         ))
     };
-    let (files, files_bytes) = tree_stats(&safety_dir.join(ATTACHMENTS));
+    let includes_workfiles = marker.copy.includes_workfiles;
+    let (files, files_bytes) = count(
+        &safety_dir.join(ATTACHMENTS),
+        Scope::live(includes_workfiles),
+    );
     let manifest = Manifest {
         format: MANIFEST_FORMAT,
         kind: BackupKind::BeforeRestore,
@@ -825,12 +869,18 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
         database_bytes: std::fs::metadata(safety_dir.join(DB_FILE)).map_or(0, |m| m.len()),
         files,
         files_bytes,
+        includes_workfiles,
     };
     write_manifest(&safety_dir, &manifest).map_err(fail)
 }
 
 /// Шаг 3: копия из `.restore/` встаёт на место; вложения раньше базы, база — последней.
-fn move_into_place(data_dir: &Path, staging: &Path, has_wal: bool) -> Result<(), CoreError> {
+fn move_into_place(
+    data_dir: &Path,
+    staging: &Path,
+    has_wal: bool,
+    preserve: Option<&str>,
+) -> Result<(), CoreError> {
     // Файлы чужой базы могут остаться и без самой базы. Не открываем снимок с чужим журналом.
     if exists(&staging.join(DB_FILE)) {
         for name in [DB_SHM, DB_JOURNAL, DB_WAL] {
@@ -854,6 +904,13 @@ fn move_into_place(data_dir: &Path, staging: &Path, has_wal: bool) -> Result<(),
     }
     for name in names {
         let from = staging.join(name);
+        // Живые папки не помещаем во временную .restore. После установки
+        // вложений возвращаем их прямо на место, до переноса базы.
+        if name == DB_FILE
+            && let Some(safety) = preserve
+        {
+            preserve_workfiles(data_dir, safety)?;
+        }
         if exists(&from) {
             let to = data_dir.join(name);
             if exists(&to) {

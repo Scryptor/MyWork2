@@ -118,6 +118,54 @@ async fn overview_settings_and_errors() {
 }
 
 #[tokio::test]
+async fn workfiles_require_an_explicit_option_for_each_backup() {
+    for t in backup_apis(Listen::Loopback).await {
+        if t.label != "sqlite" {
+            continue;
+        }
+        let token = t.admin_token().await;
+        let bad = t
+            .send(
+                Method::POST,
+                &format!("{BACKUPS}?include_workfiles=yes"),
+                Some(&token),
+                None,
+            )
+            .await;
+        assert_eq!(bad.status, 400);
+        for (suffix, included) in [("?include_workfiles=true", true), ("", false)] {
+            let r = t
+                .send(
+                    Method::POST,
+                    &format!("{BACKUPS}{suffix}"),
+                    Some(&token),
+                    None,
+                )
+                .await;
+            assert_eq!(r.status, 202, "{}", r.body);
+            let started = Instant::now();
+            loop {
+                let r = t.get(BACKUPS, Some(&token)).await;
+                let job = &r.body["job"];
+                if job["finished_at"] != Value::Null {
+                    assert_eq!(job["error"], Value::Null);
+                    let copy = r.body["copies"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|c| c["name"] == job["copy"])
+                        .unwrap();
+                    assert_eq!(copy["includes_workfiles"], included);
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(10));
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn manual_copy_restore_and_cancel() {
     for t in backup_apis(Listen::Loopback).await {
         if t.label != "sqlite" {

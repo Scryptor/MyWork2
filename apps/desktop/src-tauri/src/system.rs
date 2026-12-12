@@ -51,6 +51,46 @@ fn backup_folder(path: &str, active: &Path) -> Result<PathBuf, String> {
     existing_folder(path)
 }
 
+/// Путь получен от ядра, а не из окна. Повторно проверяем, что открываем
+/// каталог. Текст системной ошибки с путём к данным в окно не передаём.
+pub(crate) fn work_folder_path(path: &Path) -> Result<PathBuf, String> {
+    let message = "Выберите обычную папку заказа без ссылок и пакетов приложений";
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Err(message.into());
+    }
+    existing_folder(path.to_str().ok_or(message)?).map_err(|_| message.into())
+}
+
+/// Пустая подпапка означает саму папку заказа. Абсолютный путь в окне не нужен.
+#[tauri::command]
+pub(crate) async fn open_work_folder(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    id: i64,
+    subfolder: String,
+) -> Result<bool, String> {
+    let Some(mut folder) = net.work_folder(&token, id, &subfolder).await? else {
+        return Ok(false);
+    };
+    // Завершающий разделитель оставляет путь каталогом даже при подмене файла.
+    folder.push("");
+    #[cfg(target_os = "macos")]
+    {
+        let opened = tokio::process::Command::new("/usr/bin/open")
+            .args(["-a", "/System/Library/CoreServices/Finder.app"])
+            .arg(folder)
+            .status()
+            .await
+            .is_ok_and(|status| status.success());
+        if !opened {
+            return Err("Не удалось открыть папку заказа в Finder".into());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    open::that_detached(folder).map_err(|_| "Не удалось открыть папку заказа")?;
+    Ok(true)
+}
+
 /// Путь как передан, если это полный путь к существующей папке, иначе «Папки нет: <путь>». Без
 /// `canonicalize`: на Windows он даёт `\\?\C:\…`, а такой путь Проводник не открывает.
 pub(crate) fn existing_folder(path: &str) -> Result<PathBuf, String> {
@@ -83,6 +123,23 @@ pub(crate) fn existing_folder(path: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_folder_rejects_files_and_links_without_sending_the_path_to_webview() {
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("test.bin");
+        std::fs::write(&file, b"file").unwrap();
+        assert!(work_folder_path(data.path()).is_ok());
+        let message = work_folder_path(&file).unwrap_err();
+        assert!(!message.contains(data.path().to_str().unwrap()));
+        assert!(work_folder_path(Path::new(".")).is_err());
+        #[cfg(unix)]
+        {
+            let link = data.path().join("link");
+            std::os::unix::fs::symlink(data.path(), &link).unwrap();
+            assert!(work_folder_path(&link).is_err());
+        }
+    }
 
     #[test]
     fn only_the_current_backup_folder_is_allowed() {

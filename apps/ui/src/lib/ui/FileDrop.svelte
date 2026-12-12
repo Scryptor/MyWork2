@@ -12,6 +12,7 @@
 	let {
 		accept = 'image/*',
 		multiple = true,
+		paste = true,
 		label = ru.media.files,
 		showChoose = true,
 		disabled = false,
@@ -20,6 +21,8 @@
 	}: {
 		accept?: string;
 		multiple?: boolean;
+		/** Если рядом есть область фото, оставляем ей вставку со всей страницы. */
+		paste?: boolean;
 		/** Accessible name of the zone. */
 		label?: string;
 		/** The «Выбрать файлы» button of the zone itself; off when the parent calls `open()`. */
@@ -76,6 +79,7 @@
 	// A paste anywhere on the page takes images from the clipboard; a paste with text into a field
 	// stays a text paste.
 	$effect(() => {
+		if (!paste) return;
 		function onpaste(e: ClipboardEvent) {
 			const data = e.clipboardData;
 			if (e.defaultPrevented || !data || data.files.length === 0 || !takes()) return;

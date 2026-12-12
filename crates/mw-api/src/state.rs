@@ -86,6 +86,7 @@ pub(crate) struct AppState {
     pub(crate) openapi_json: Bytes,
     /// Ограничители неудачных попыток входа и смены пароля.
     pub(crate) limits: Arc<Limits>,
+    pub(crate) downloads: Arc<crate::routes::folders::Downloads>,
     pub(crate) order_tickets: Arc<crate::routes::order_events::Tickets>,
     /// Импорт из MyWork 2, запущенный из интерфейса.
     pub(crate) import: Arc<ImportJobs>,

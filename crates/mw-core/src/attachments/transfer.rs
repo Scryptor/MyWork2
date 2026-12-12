@@ -70,14 +70,23 @@ pub(crate) async fn copy_verified(
     source: &Path,
     target: &Path,
     cancel: CancellationToken,
+    include_workfiles: bool,
 ) -> Result<tree::TreeStats, CoreError> {
     let saved = retained_files(db).await?;
     let (source, dest) = (source.to_owned(), target.to_owned());
     let src = source.join("attachments");
     let dst = target.join("attachments");
     let stats = tokio::task::spawn_blocking(move || {
-        let mut stats = tree::copy_tree(&src, &dst, None, &cancel)?;
-        if tree::tree_digest(&src)? != tree::tree_digest(&dst)? {
+        let mut stats = tree::copy_tree(
+            tree::Scope::live(include_workfiles),
+            &src,
+            &dst,
+            None,
+            &cancel,
+        )?;
+        if tree::tree_digest(&src, include_workfiles)?
+            != tree::tree_digest(&dst, include_workfiles)?
+        {
             return Err(std::io::Error::other(
                 "контрольные суммы вложений отличаются",
             ));

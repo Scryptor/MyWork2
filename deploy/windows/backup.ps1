@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string] $Folder
+    [string] $Folder,
+    [switch] $IncludeWorkfiles
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +20,11 @@ if (!(Test-Path -LiteralPath $Folder -PathType Container)) {
 }
 try {
     Stop-Service -InputObject $service
-    & (Join-Path $PSScriptRoot 'mw-server.exe') pg-backup $Folder
+    $options = @()
+    if ($IncludeWorkfiles) {
+        $options += '--include-workfiles'
+    }
+    & (Join-Path $PSScriptRoot 'mw-server.exe') pg-backup $Folder @options
     if ($LASTEXITCODE -ne 0) {
         throw 'Не удалось создать копию MyWork'
     }

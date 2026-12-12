@@ -2,6 +2,7 @@
 // desktop program's own (`apps/desktop/src-tauri/src/system.rs`); a browser has neither.
 
 import type { InvokeArgs } from '@tauri-apps/api/core';
+import { currentSessionToken } from '#lib/api/client.js';
 import { getToken } from '#lib/api/session.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
@@ -29,3 +30,13 @@ export const restartProgram = () => desktopCommand('restart_app');
 /** Показывает текущую папку копий на компьютере мастерской. */
 export const openFolder = (path: string) =>
 	desktopCommand('open_folder', { path, token: getToken() ?? '' });
+
+/** Путь к файлам определяет программа по номеру. На другом рабочем месте показываем список в MyWork. */
+export async function openWorkFolder(id: number, subfolder: string): Promise<boolean> {
+	if (!isTauri()) return false;
+	return desktopCommand<boolean>('open_work_folder', {
+		id,
+		subfolder,
+		token: currentSessionToken() ?? ''
+	});
+}

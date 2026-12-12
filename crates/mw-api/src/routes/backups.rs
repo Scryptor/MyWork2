@@ -11,9 +11,10 @@ use mw_core::{
     BackupSettings, BackupSettingsPatch,
 };
 
+use crate::BackupCreateQuery;
 use crate::auth::CurrentActor;
 use crate::error::ApiError;
-use crate::extract::{Json, Path};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 /// Копиями управляют только на компьютере, где работает сервер.
@@ -71,16 +72,23 @@ pub(super) async fn update_backup_settings(
     path = "/api/v1/backups",
     tag = "Резервные копии",
     security(("bearer" = [])),
+    params(BackupCreateQuery),
     responses((status = 202, description = "Копия начата", body = BackupJob))
 )]
 pub(super) async fn start_backup(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
+    Query(options): Query<BackupCreateQuery>,
 ) -> Result<(StatusCode, Json<BackupJob>), ApiError> {
     local_only(&state)?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(state.core.start_backup(&actor).await?),
+        Json(
+            state
+                .core
+                .start_backup(&actor, options.include_workfiles.unwrap_or_default())
+                .await?,
+        ),
     ))
 }
 

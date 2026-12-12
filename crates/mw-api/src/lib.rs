@@ -30,14 +30,14 @@ pub use auth::{ACCOUNT_FAILURE_LIMIT, FAILURE_WINDOW_SECS, IP_FAILURE_LIMIT, OPE
 pub use contract::export_typescript;
 pub use dto::{
     AboutInfo, AssignmentListQuery, AssignmentPage, AttachmentNameQuery, AuditListQuery, AuditPage,
-    BarcodeQuery, BlockCode, BlockCodeRequest, CaptionPatch, ChangePasswordRequest,
-    ClientExportQuery, ClientListQuery, ClientPage, ClientSuggestionsQuery, ContactsExportQuery,
-    CurrentUser, DictionaryListQuery, DictionaryValue, DocumentBatch, DocumentFieldsQuery,
-    DocumentFormat, DocumentPages, DocumentQuery, HandoffDetailsQuery, HandoffPage,
-    HandoffReportQuery, HistoryQuery, IncludeArchived, LegacyImportCheck, LegacyImportStart,
-    LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint, NextOrderNumber,
-    OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery, OrderPage,
-    OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
+    BackupCreateQuery, BarcodeQuery, BlockCode, BlockCodeRequest, CaptionPatch,
+    ChangePasswordRequest, ClientExportQuery, ClientListQuery, ClientPage, ClientSuggestionsQuery,
+    ContactsExportQuery, CurrentUser, DictionaryListQuery, DictionaryValue, DocumentBatch,
+    DocumentFieldsQuery, DocumentFormat, DocumentPages, DocumentQuery, HandoffDetailsQuery,
+    HandoffPage, HandoffReportQuery, HistoryQuery, IncludeArchived, LegacyImportCheck,
+    LegacyImportStart, LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint,
+    NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery,
+    OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
     ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
     StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
 };
@@ -87,6 +87,7 @@ HTTP API учёта сервисного центра MyWork 3.
 (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, \
 `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): \
 тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.
+В папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.
 
 **Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, \
 `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона \
@@ -245,6 +246,7 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
             config,
             openapi_json,
             limits: Arc::new(Limits::new()),
+            downloads: Arc::default(),
             order_tickets: Arc::default(),
             import: Arc::new(ImportJobs::default()),
         })

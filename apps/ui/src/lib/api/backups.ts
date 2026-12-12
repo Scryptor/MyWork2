@@ -1,3 +1,4 @@
+import type { BackupCreateQuery } from '$api/BackupCreateQuery';
 import type { BackupJob } from '$api/BackupJob';
 import type { BackupOverview } from '$api/BackupOverview';
 import type { BackupRestorePending } from '$api/BackupRestorePending';
@@ -17,7 +18,10 @@ export const updateBackupSettings = (body: BackupSettingsPatch) =>
 	request<BackupSettings>('PATCH', '/backups/settings', { body });
 
 /** Starts a manual copy in the background (202); its progress is `job` of the overview. */
-export const startBackup = () => request<BackupJob>('POST', '/backups');
+export function startBackup(includeWorkfiles: boolean) {
+	const query: BackupCreateQuery = includeWorkfiles ? { include_workfiles: true } : {};
+	return request<BackupJob>('POST', '/backups', { query });
+}
 
 export const deleteBackup = (name: string) =>
 	request<void>('DELETE', `/backups/${encodeURIComponent(name)}`);

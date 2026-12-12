@@ -16,3 +16,5 @@ script = (Path(__file__).parents[1] / "windows" / "backup.ps1").read_text()
 assert "MyWork.xml" in script
 assert script.index("Stop-Service") < script.index("pg-backup") < script.index("finally") < script.index("Start-Service")
 assert "$LASTEXITCODE" in script
+assert "[switch] $IncludeWorkfiles" in script
+assert "if ($IncludeWorkfiles)" in script and "--include-workfiles" in script
