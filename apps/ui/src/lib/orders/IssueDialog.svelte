@@ -523,7 +523,7 @@
 						<AdjustmentInput
 							id={IDS.discount}
 							label={t.discount}
-							{price}
+							price={priceInvalid ? null : price}
 							bind:value={
 								() => discount,
 								(v) => {
@@ -540,7 +540,7 @@
 						<AdjustmentInput
 							id={IDS.urgency}
 							label={t.urgency}
-							{price}
+							price={priceInvalid ? null : price}
 							urgency
 							bind:value={
 								() => urgency,

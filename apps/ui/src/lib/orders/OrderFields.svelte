@@ -562,7 +562,7 @@
 						<AdjustmentInput
 							id={idOf(f)}
 							label={LABELS[f] ?? f}
-							price={money('final_price')}
+							price={invalid.final_price ? null : shown('final_price')}
 							urgency={f === 'urgency_rule'}
 							oninvalid={() => autosave.discard(f)}
 							disabled={readonly}

@@ -1,11 +1,47 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setCurrencySymbol } from './currency.svelte.js';
-import { formatMoney, MAX_MONEY_KOPECKS, parseMoney } from './money.js';
+import { convertAdjustment, formatMoney, MAX_MONEY_KOPECKS, parseMoney } from './money.js';
 
 const N = ' ';
 const B = ' ';
 
 afterEach(() => setCurrencySymbol(null));
+
+describe('Переключение суммы и процента', () => {
+	it('округляет половину сотой процента вверх', () => {
+		expect(convertAdjustment({ amount: 2001 }, 20_000, false)).toEqual({ percent_bps: 1001 });
+	});
+
+	it('не превращает ненулевую сумму или ставку в ноль из-за округления', () => {
+		expect(convertAdjustment({ amount: 1 }, 600_000, false)).toBeNull();
+		expect(convertAdjustment({ percent_bps: 1 }, 100, false)).toBeNull();
+	});
+
+	it('допускает наценку свыше 100 %, но не скидку даже на копейку больше цены', () => {
+		expect(convertAdjustment({ amount: 600_001 }, 600_000, false)).toBeNull();
+		expect(convertAdjustment({ amount: 600_000 }, 600_000, false)).toEqual({
+			percent_bps: 10_000
+		});
+		expect(convertAdjustment({ amount: 900_000 }, 600_000, true)).toEqual({
+			percent_bps: 15_000
+		});
+	});
+
+	it('не подставляет наценку, которую нельзя ввести в выбранных единицах', () => {
+		expect(convertAdjustment({ amount: MAX_MONEY_KOPECKS }, 1, true)).toBeNull();
+		expect(convertAdjustment({ percent_bps: 20_000 }, MAX_MONEY_KOPECKS, true)).toBeNull();
+	});
+
+	it('не допускает выхода за предел суммы при округлении процента наценки', () => {
+		// 1 666 666 667 сотых процента от 6 000 ₽ дадут на 21 копейку больше предела.
+		expect(convertAdjustment({ amount: MAX_MONEY_KOPECKS }, 600_000, true)).toBeNull();
+	});
+
+	it('не допускает выхода за предел ставки при обратном пересчёте наценки', () => {
+		// При цене 2 копейки наценка округлится до 429 497 копеек (2 147 485 000 сотых процента).
+		expect(convertAdjustment({ percent_bps: 2_147_483_647 }, 2, true)).toBeNull();
+	});
+});
 
 describe('formatMoney', () => {
 	it('formats kopecks', () => {

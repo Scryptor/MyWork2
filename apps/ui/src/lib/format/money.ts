@@ -36,6 +36,32 @@ export function adjustmentAmount(rule: PriceAdjustment, price: number | null): n
 	return Number((BigInt(price ?? 0) * BigInt(rule.percent_bps) + 5000n) / 10000n);
 }
 
+export function maxAdjustmentBps(urgency: boolean): number {
+	return urgency ? 2_147_483_647 : 10_000;
+}
+
+/** При смене единиц не даём автосохранению затереть ненулевую скидку или наценку нулём. */
+export function convertAdjustment(
+	rule: PriceAdjustment,
+	price: number | null,
+	urgency: boolean
+): PriceAdjustment | null {
+	const percent = 'percent_bps' in rule;
+	if (percent && rule.percent_bps === 0) return { amount: 0 };
+	if (!percent && rule.amount === 0) return { percent_bps: 0 };
+	if (price === null || price <= 0) return null;
+
+	// После округления обе единицы должны оставаться доступными.
+	const amount = adjustmentAmount(rule, price);
+	if (amount <= 0 || amount > MAX_MONEY_KOPECKS || (!urgency && amount > price)) return null;
+	const base = BigInt(price);
+	const bps = Number((BigInt(amount) * 10_000n + base / 2n) / base);
+	if (bps <= 0 || bps > maxAdjustmentBps(urgency)) return null;
+	if (percent) return { amount };
+	const rate = { percent_bps: bps };
+	return adjustmentAmount(rate, price) <= MAX_MONEY_KOPECKS ? rate : null;
+}
+
 export function adjustmentText(rule: PriceAdjustment): string {
 	return 'amount' in rule
 		? formatMoney(rule.amount)

@@ -1,7 +1,13 @@
 <script lang="ts">
 	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	import { currencySymbol } from '#lib/format/currency.svelte.js';
-	import { adjustmentAmount, formatMoney } from '#lib/format/money.js';
+	import {
+		adjustmentAmount,
+		adjustmentText,
+		convertAdjustment,
+		formatMoney,
+		maxAdjustmentBps
+	} from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import MoneyInput from './MoneyInput.svelte';
 
@@ -41,20 +47,20 @@
 	function enter(v: number | null) {
 		value = percent ? { percent_bps: v ?? 0 } : { amount: v ?? 0 };
 	}
-	const amount = $derived(adjustmentAmount(value, price ?? null));
-	const hint = $derived(
-		price === undefined
-			? t.clientDiscountHint
-			: percent && !invalid
-				? price === null
-					? t.pendingAmount
-					: formatMoney(amount)
-				: undefined
-	);
-	function change(next: boolean) {
-		if (next === percent) return;
-		invalid = false;
-		value = next ? { percent_bps: 0 } : { amount };
+	const converted = $derived(invalid ? null : convertAdjustment(value, price ?? null, urgency));
+	const hint = $derived.by(() => {
+		if (invalid) return;
+		if (price === undefined)
+			return converted ? t.clientDiscountHint : `${t.clientDiscountHint} ${t.clearToSwitch}`;
+		if (!converted) return price ? `${t.conversionLimit} ${t.clearToSwitch}` : t.priceToSwitch;
+		if ('amount' in converted)
+			return price === null ? t.pendingAmount : formatMoney(converted.amount);
+		const rounded = adjustmentAmount(converted, price);
+		if ('amount' in value && rounded !== value.amount)
+			return t.roundedAdjustment(adjustmentText(converted), formatMoney(rounded));
+	});
+	function change(toPercent: boolean) {
+		if (toPercent !== percent && converted) value = converted;
 	}
 </script>
 
@@ -68,7 +74,7 @@
 		nullable={false}
 		bind:invalid={() => invalid, validate}
 		help={price === undefined ? undefined : t.percentHint}
-		max={percent ? (urgency ? 2147483647 : 10000) : undefined}
+		max={percent ? maxAdjustmentBps(urgency) : undefined}
 		rangeError={percent && !urgency ? t.percentRange : undefined}
 		bind:value={() => ('amount' in shown ? shown.amount : shown.percent_bps), enter}
 	>
@@ -76,14 +82,14 @@
 			<div class="units">
 				<button
 					type="button"
-					{disabled}
+					disabled={disabled || (percent && !converted)}
 					aria-label={t.moneyUnit(label)}
 					aria-pressed={!percent}
 					onclick={() => change(false)}>{currencySymbol()}</button
 				>
 				<button
 					type="button"
-					{disabled}
+					disabled={disabled || (!percent && !converted)}
 					aria-label={t.percentUnit(label)}
 					aria-pressed={percent}
 					onclick={() => change(true)}>%</button

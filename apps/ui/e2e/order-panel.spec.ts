@@ -117,6 +117,35 @@ test('edits save by themselves and survive a reload', async ({ page, request }) 
 	);
 });
 
+test('переключение скидки из рублей в проценты и обратно сохраняет сумму заказа', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M') });
+	await patchOrder(request, o.id, { final_price: 600_000 });
+	await openPanel(page, o.model, o.id);
+	const panel = panelOf(page, o.id);
+	const discount = panel.getByRole('textbox', { name: 'Скидка' });
+	await discount.fill('600');
+	await panel.getByRole('button', { name: 'Скидка в процентах' }).click();
+	await expect(discount).toHaveValue('10');
+	await expect
+		.poll(() => fetchOrder(request, o.id))
+		.toMatchObject({
+			discount: 60_000,
+			discount_rule: { percent_bps: 1000 }
+		});
+
+	await panel.getByRole('button', { name: 'Скидка суммой' }).click();
+	await expect(discount).toHaveValue('600');
+	await expect
+		.poll(() => fetchOrder(request, o.id))
+		.toMatchObject({
+			discount: 60_000,
+			discount_rule: { amount: 60_000 }
+		});
+});
+
 test('the point of an order changes from the panel and history says where it went', async ({
 	page,
 	request

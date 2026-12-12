@@ -330,6 +330,68 @@ it('скидку и срочность считает от одной цены �
 	);
 });
 
+it('переводит наценку в проценты от текущей цены и обратно в фиксированную сумму', async () => {
+	const { ui, onissue } = show(0, 600_000);
+	const fee = () => screen.getByRole('textbox', { name: 'За срочность' });
+	await ui.clear(fee());
+	await ui.type(fee(), '750');
+	await ui.click(screen.getByRole('button', { name: 'За срочность в процентах' }));
+	expect(fee()).toHaveValue('12,50');
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	await ui.clear(price);
+	await ui.type(price, '4000');
+	await ui.click(screen.getByRole('button', { name: 'За срочность суммой' }));
+	expect(fee()).toHaveValue('500');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({ urgency_rule: { amount: 50_000 }, payment: 450_000 })
+	);
+});
+
+it('показывает сумму после округления до переключения скидки на проценты', async () => {
+	const { ui } = show(0, 600_000);
+	const discount = () => screen.getByRole('textbox', { name: 'Скидка' });
+	await ui.clear(discount());
+	await ui.type(discount(), '100');
+	expect(discount()).toHaveAccessibleDescription(/1,67\s%.*100,20\s₽/);
+	expect(amount()).toHaveDisplayValue(/5\s900/);
+	await ui.click(screen.getByRole('button', { name: 'Скидка в процентах' }));
+	expect(discount()).toHaveValue('1,67');
+	expect(amount()).toHaveDisplayValue(/5\s899,80/);
+});
+
+it.each([null, 0])('при цене %s сохраняет ненулевую скидку в исходных единицах', async (price) => {
+	const { ui } = show(0, price);
+	const discount = () => screen.getByRole('textbox', { name: 'Скидка' });
+	const percent = () => screen.getByRole('button', { name: 'Скидка в процентах' });
+	await ui.clear(discount());
+	await ui.type(discount(), '600');
+	expect(percent()).toBeDisabled();
+	await ui.clear(discount());
+	await ui.click(percent());
+	await ui.type(discount(), '10');
+	expect(screen.getByRole('button', { name: 'Скидка суммой' })).toBeDisabled();
+	expect(discount()).toHaveValue('10');
+});
+
+it('не пересчитывает скидку по части ошибочно введённой цены или скидки', async () => {
+	const { ui } = show(0, 600_000);
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const discount = screen.getByRole('textbox', { name: 'Скидка' });
+	const percent = screen.getByRole('button', { name: 'Скидка в процентах' });
+	await ui.clear(discount);
+	await ui.type(discount, '600');
+	await ui.clear(price);
+	await ui.type(price, '4000x');
+	expect(percent).toBeDisabled();
+	await ui.clear(price);
+	await ui.type(price, '4000');
+	expect(percent).toBeEnabled();
+	await ui.clear(discount);
+	await ui.type(discount, '100x');
+	expect(percent).toBeDisabled();
+});
+
 it('при выдаче передаёт способ и время платежа', async () => {
 	const { ui, onissue } = show();
 	await ui.click(screen.getByRole('radio', { name: 'Карта' }));

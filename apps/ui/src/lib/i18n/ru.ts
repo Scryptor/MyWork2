@@ -1020,6 +1020,11 @@ export const ru = {
 		percentHint:
 			'Процент от поля «Итог». Скидку и наценку считаем отдельно и округляем каждую до копейки.',
 		pendingAmount: 'Сумма появится после ввода итога',
+		clearToSwitch: 'Чтобы сменить единицу, очистите поле.',
+		priceToSwitch: 'Для пересчёта укажите цену больше нуля или очистите поле.',
+		conversionLimit: 'В других единицах значение выходит за допустимые пределы.',
+		roundedAdjustment: (rate: string, amount: string) =>
+			`Если выбрать ${rate}, сумма составит ${amount}.`,
 		percentRange: 'Укажите от 0 до 100 %',
 		percentUnit: (label: string) => label + ' в процентах',
 		moneyUnit: (label: string) => label + ' суммой',

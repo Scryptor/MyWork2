@@ -101,6 +101,24 @@ it('сохраняет персональную скидку клиента с �
 	expect(saved.at(-1)).toEqual({ discount_rule: { percent_bps: 725 } });
 });
 
+it('не обнуляет персональную скидку при смене единиц без цены заказа', async () => {
+	const { autosave, saved } = recordingAutosave();
+	render(ClientFields, {
+		client: client(5, { discount_rule: { percent_bps: 1000 } }),
+		autosave,
+		sources: []
+	});
+	const money = screen.getByRole('button', { name: 'Персональная скидка суммой' });
+	await userEvent.click(money);
+	await autosave.flush();
+	expect(saved).toHaveLength(0);
+	const input = screen.getByRole('textbox', { name: 'Персональная скидка' });
+	expect(input).toHaveValue('10');
+	await userEvent.clear(input);
+	expect(money).toBeEnabled();
+	autosave.dispose();
+});
+
 it('не отправляет часть ошибочно введённого процента', async () => {
 	const { autosave, saved } = recordingAutosave();
 	render(ClientFields, {
