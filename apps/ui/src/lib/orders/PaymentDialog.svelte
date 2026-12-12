@@ -21,12 +21,14 @@
 	let {
 		open = $bindable(false),
 		order,
+		prepayment = false,
 		balance,
 		masters,
 		onaccept
 	}: {
 		open: boolean;
 		order: Order;
+		prepayment?: boolean;
 		balance: number | null;
 		masters: MasterList;
 		onaccept: (payment: Omit<NewOrderPayment, 'request_key'>) => Promise<void>;
@@ -62,7 +64,7 @@
 			time = formatTime(now);
 			method = 'cash';
 			day = max;
-			amount = balance !== null && balance > 0 ? balance : null;
+			amount = !prepayment && balance !== null && balance > 0 ? balance : null;
 			receivedBy = app.me.open_mode ? '' : app.me.name;
 			invalidDay = false;
 			invalidAmount = false;
@@ -120,7 +122,11 @@
 	}
 </script>
 
-<Dialog bind:open title={t.dialogTitle(order.id)} dismissible={!busy}>
+<Dialog
+	bind:open
+	title={prepayment ? t.prepaymentTitle(order.id) : t.dialogTitle(order.id)}
+	dismissible={!busy}
+>
 	<div class="form">
 		{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
 		<DateInput

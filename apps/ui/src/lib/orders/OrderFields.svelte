@@ -46,14 +46,17 @@
 	import type { Conflict, OrderField, OrderValues } from './editor.svelte.js';
 	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
 	import { orderCost } from './parts.svelte.js';
+	import OrderPayments from './OrderPayments.svelte';
+	import type { OrderPaymentsState } from './payments.svelte.js';
 	import { patternText } from './pattern.js';
 	import { formatDate } from '#lib/format/date.js';
 	import type { WarrantyCases } from './warranty-cases.svelte.js';
-	import { estimateText, isNoWarranty } from './view.js';
+	import { estimateText, isNoWarranty, orderTotal } from './view.js';
 
 	let {
 		order,
 		autosave,
+		payments,
 		client,
 		dictionaries,
 		readonly = false,
@@ -71,6 +74,7 @@
 	}: {
 		order: Order;
 		autosave: Autosave<OrderValues>;
+		payments: OrderPaymentsState | null;
 		client: Client | null;
 		dictionaries: {
 			/** The masters: users marked «Мастер»; `null` until read, `'failed'` when not read. */
@@ -259,8 +263,10 @@
 	type MoneyField = 'final_price' | 'extra_costs';
 	const MONEY: MoneyField[] = ['final_price', 'extra_costs'];
 	const fields = ['final_price', 'discount_rule', 'urgency_rule', 'extra_costs'] as const;
-	let invalid = $state<Record<MoneyField, boolean>>({
+	let invalid = $state({
 		final_price: false,
+		discount_rule: false,
+		urgency_rule: false,
 		extra_costs: false
 	});
 	const held: Partial<Record<MoneyField, number | null>> = {};
@@ -277,22 +283,37 @@
 	});
 
 	const estimate = $derived(estimateText(order));
+	const total = $derived(
+		invalid.final_price || invalid.discount_rule || invalid.urgency_rule
+			? null
+			: orderTotal({
+					final_price: shown('final_price'),
+					discount_rule: shown('discount_rule'),
+					urgency_rule: shown('urgency_rule')
+				})
+	);
 
 	/** The password and the pattern key are shown (one button for both). */
 	let revealed = $state(false);
 	let passwordOpen = $state(false);
 	let passwordDraft = $state('');
+	let patternDraft = $state('');
 
 	function editPassword() {
 		revealed = false;
 		passwordDraft = shown('device_password');
+		patternDraft = shown('device_pattern');
 		passwordOpen = true;
 	}
 
 	function savePassword() {
-		if (!readonly && passwordDraft !== shown('device_password'))
-			autosave.commit('device_password', passwordDraft);
 		passwordOpen = false;
+		if (readonly) return;
+		const passwordChanged = passwordDraft !== shown('device_password');
+		const patternChanged = patternDraft !== shown('device_pattern');
+		if (passwordChanged) autosave.edit('device_password', passwordDraft);
+		if (patternChanged) autosave.edit('device_pattern', patternDraft);
+		if (passwordChanged || patternChanged) void autosave.flush().catch(() => {});
 	}
 
 	$effect(() => {
@@ -337,7 +358,8 @@
 		if (f === 'service_point_id') return typeof v === 'number' ? pointLabel(v) : t.noPoint;
 		if (typeof v === 'boolean') return v ? t.yes : t.no;
 		if (v === null || v === '') return t.empty;
-		if (f === 'device_password' && !revealed) return '••••';
+		if (!revealed && (f === 'device_password' || (f === 'device_pattern' && !editDevice)))
+			return '••••';
 		if (f === 'master_user_id' && typeof v === 'number') {
 			return masterName(dictionaries.masters, v, String(v));
 		}
@@ -551,10 +573,17 @@
 		</div>
 	{/if}
 
-	<Section title={t.money}>
-		<p class="line muted num">
-			{estimate ? `${t.estimate} ${estimate}` : t.noEstimate}
-		</p>
+	<OrderPayments
+		{order}
+		{payments}
+		{total}
+		masters={dictionaries.masters}
+		canEdit={app.can('cash')}
+		prepayment={statusKind !== 'issued'}
+	>
+		{#if estimate}
+			<p class="line muted num">{t.estimate} {estimate}</p>
+		{/if}
 		<div class="money">
 			{#each fields as f (f)}
 				<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
@@ -564,6 +593,7 @@
 							label={LABELS[f] ?? f}
 							price={invalid.final_price ? null : shown('final_price')}
 							urgency={f === 'urgency_rule'}
+							bind:invalid={invalid[f]}
 							oninvalid={() => autosave.discard(f)}
 							disabled={readonly}
 							bind:value={() => shown(f), (v) => autosave.edit(f, v)}
@@ -593,7 +623,7 @@
 				</div>
 			{/each}
 		</div>
-	</Section>
+	</OrderPayments>
 
 	{#if editDevice}
 		<Section title={t.device}>
@@ -665,7 +695,9 @@
 				{#snippet actions()}
 					{#if !readonly}
 						<Button size="sm" onclick={editPassword}>
-							{order.device_password ? t.changeDevicePassword : t.addDevicePassword}
+							{order.device_password || order.device_pattern
+								? t.changeDevicePassword
+								: t.addDevicePassword}
 						</Button>
 					{/if}
 				{/snippet}
@@ -702,6 +734,7 @@
 					</p>
 				{/if}
 				{@render dispute('device_password')}
+				{@render dispute('device_pattern')}
 				{#each DEVICE_NOTES as f (f)}
 					{#if order[f]}<p class="line muted">{LABELS[f]}: {order[f]}</p>{/if}
 				{/each}
@@ -765,6 +798,7 @@
 {#if !editDevice && !readonly}
 	<Dialog bind:open={passwordOpen} title={t.devicePasswordTitle} size="sm">
 		<form
+			class="password-form"
 			onsubmit={(e) => {
 				e.preventDefault();
 				savePassword();
@@ -776,6 +810,11 @@
 				autocomplete="off"
 				revealable
 				bind:value={passwordDraft}
+			/>
+			<PatternField
+				label={t.devicePattern}
+				value={patternDraft}
+				onchange={(v) => (patternDraft = v)}
 			/>
 		</form>
 		{#snippet footer()}
@@ -872,7 +911,8 @@
 		align-items: start;
 		gap: var(--space-3);
 	}
-	.side {
+	.side,
+	.password-form {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);

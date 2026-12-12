@@ -67,7 +67,7 @@ it('после выдачи коллегой оставляет несохран
 		screen.getByRole('textbox', { name: 'Выполненные работы' }),
 		'Чистка{Enter}Замена разъёма'
 	);
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	await ui.clear(price);
 	await ui.type(price, '4200');
 	onissue.mockImplementationOnce(async () => {
@@ -125,7 +125,7 @@ it('после конфликта показывает новые работы, 
 it('после изменения комментария коллегой сохраняет свой текст и цену, но пересчитывает оплату', async () => {
 	const { ui, onissue, props, rerender } = show();
 	const work = screen.getByRole('textbox', { name: 'Выполненные работы' });
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	await ui.type(work, 'Чистка{Enter}Замена разъёма');
 	await ui.clear(price);
 	await ui.type(price, '4000');
@@ -157,7 +157,7 @@ it('после изменения комментария коллегой сох
 
 it('при спорной цене сохраняет отдельно свою сумму, в расчёте участвует новая цена и своя скидка', async () => {
 	const { ui, onissue, props, rerender } = show();
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	await ui.clear(price);
 	await ui.type(price, '4800');
 	await ui.type(screen.getByRole('textbox', { name: 'Скидка' }), '200');
@@ -178,9 +178,18 @@ it('при спорной цене сохраняет отдельно свою 
 it('offers to take the rest, showing all payments in the calculation', () => {
 	show();
 	expect(screen.getByText('К оплате 3 000 ₽')).toBeInTheDocument();
-	expect(screen.getByText(/Итог 3 500 ₽ − оплачено 500 ₽ − скидка 0 ₽/)).toBeInTheDocument();
+	expect(screen.getByText(/Итого за заказ 3 500 ₽ − оплачено 500 ₽/)).toBeInTheDocument();
 	expect(take()).toBeChecked();
 	expect(amount()).toHaveDisplayValue(/3\s000/);
+});
+
+it('после снижения цены показывает переплату вместо отрицательной суммы к оплате', async () => {
+	const { ui } = show(150_000, 200_000);
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
+	await ui.clear(price);
+	await ui.type(price, '1000');
+	expect(screen.getByText('Переплата 500 ₽')).toBeInTheDocument();
+	expect(take()).toBeNull();
 });
 
 it.each([
@@ -205,7 +214,7 @@ it('takes the amount entered by the operator', async () => {
 
 it('updates the suggested amount after entering the price and discount', async () => {
 	const { ui } = show(50_000, null);
-	await ui.type(screen.getByRole('textbox', { name: 'Итоговая цена' }), '3500');
+	await ui.type(screen.getByRole('textbox', { name: 'Базовая цена' }), '3500');
 	await ui.type(screen.getByRole('textbox', { name: 'Скидка' }), '200');
 	expect(amount()).toHaveDisplayValue(/2\s800/);
 });
@@ -331,13 +340,11 @@ it('скидку и срочность считает от одной цены �
 		await ui.type(field, value);
 	}
 	expect(amount()).toHaveDisplayValue(/3\s262,50/);
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	await ui.clear(price);
 	await ui.type(price, '1000,04');
 	expect(amount()).toHaveDisplayValue('575,04');
-	expect(
-		screen.getByText('Итог 1 000,04 ₽ + за срочность 200,01 ₽ − оплачено 500 ₽ − скидка 125,01 ₽')
-	).toBeInTheDocument();
+	expect(screen.getByText('Итого за заказ 1 075,04 ₽ − оплачено 500 ₽')).toBeInTheDocument();
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -355,7 +362,7 @@ it('переводит наценку в проценты от текущей ц
 	await ui.type(fee(), '750');
 	await ui.click(screen.getByRole('button', { name: 'За срочность в процентах' }));
 	expect(fee()).toHaveValue('12,50');
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	await ui.clear(price);
 	await ui.type(price, '4000');
 	await ui.click(screen.getByRole('button', { name: 'За срочность суммой' }));
@@ -366,15 +373,18 @@ it('переводит наценку в проценты от текущей ц
 	);
 });
 
-it('показывает сумму после округления до переключения скидки на проценты', async () => {
+it('пересчитывает стоимость при переключении скидки на проценты', async () => {
 	const { ui } = show(0, 600_000);
 	const discount = () => screen.getByRole('textbox', { name: 'Скидка' });
 	await ui.clear(discount());
 	await ui.type(discount(), '100');
-	expect(discount()).toHaveAccessibleDescription(/1,67\s%.*100,20\s₽/);
+	expect(discount()).not.toHaveAccessibleDescription(/1,67\s%/);
+	expect(screen.getByText('К оплате 5 900 ₽')).toBeInTheDocument();
 	expect(amount()).toHaveDisplayValue(/5\s900/);
 	await ui.click(screen.getByRole('button', { name: 'Скидка в процентах' }));
 	expect(discount()).toHaveValue('1,67');
+	expect(screen.getByText('К оплате 5 899,80 ₽')).toBeInTheDocument();
+	expect(discount()).toHaveAccessibleDescription(/^100,20\s₽$/);
 	expect(amount()).toHaveDisplayValue(/5\s899,80/);
 });
 
@@ -394,7 +404,7 @@ it.each([null, 0])('при цене %s сохраняет ненулевую с�
 
 it('не пересчитывает скидку по части ошибочно введённой цены или скидки', async () => {
 	const { ui } = show(0, 600_000);
-	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	const price = screen.getByRole('textbox', { name: 'Базовая цена' });
 	const discount = screen.getByRole('textbox', { name: 'Скидка' });
 	const percent = screen.getByRole('button', { name: 'Скидка в процентах' });
 	await ui.clear(discount);

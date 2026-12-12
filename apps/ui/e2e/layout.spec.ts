@@ -833,7 +833,7 @@ for (const c of SCREEN_CASES) {
 			const readyPanel = await openOrderPanel(page, c, seed, seed.ready);
 			await readyPanel.getByRole('button', { name: /^Выдать/ }).click();
 			const issue = page.getByRole('dialog', { name: `Выдача заказа № ${seed.ready}` });
-			await expect(issue.getByRole('textbox', { name: /^Итоговая цена/ })).toBeVisible();
+			await expect(issue.getByRole('textbox', { name: /^Базовая цена/ })).toBeVisible();
 			await scene(page, c, 'issue', dialogBars(issue), pending);
 			await page.keyboard.press('Escape');
 			await expect(issue).toBeHidden();

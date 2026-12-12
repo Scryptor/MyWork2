@@ -612,7 +612,7 @@ describe('payments at issue', () => {
 			);
 			expect(load).toHaveBeenCalledTimes(changed ? 0 : 1);
 			expect(toast.items.map((t) => t.message.replace(/\s/g, ' '))).toContain(
-				'Платёж 3 000 ₽ остался в заказе — удалите его в «Платежах», если он ошибочный'
+				'Платёж 3 000 ₽ остался в заказе — удалите его в разделе «Деньги», если он ошибочный'
 			);
 		}
 	);

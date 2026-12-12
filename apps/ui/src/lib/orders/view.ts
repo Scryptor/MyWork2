@@ -4,6 +4,7 @@
 import type { HandoffDetailsQuery } from '$api/HandoffDetailsQuery';
 import type { HandoffPerson } from '$api/HandoffPerson';
 import type { HandoffStamp } from '$api/HandoffStamp';
+import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderSummary } from '$api/OrderSummary';
@@ -11,7 +12,7 @@ import type { Status } from '$api/Status';
 import type { StatusKind } from '$api/StatusKind';
 import type { WarrantyTerm } from '$api/WarrantyTerm';
 import { formatDate, parseLocalDateTime, type LocalDateTime } from '#lib/format/date.js';
-import { formatMoney } from '#lib/format/money.js';
+import { adjustmentAmount, formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
 import type { SortState } from '#lib/ui/table/types.js';
 import { ORDER_COLUMN_IDS, SORT_FIELD } from './columns.js';
@@ -574,10 +575,23 @@ export function parseSavedViews(raw: string | null): SavedView[] {
 	});
 }
 
+type OrderPrice =
+	| Pick<Order, 'final_price' | 'discount_rule' | 'urgency_rule'>
+	| (Pick<OrderListItem, 'final_price' | 'discount'> & Partial<Pick<OrderListItem, 'urgency_fee'>>);
+
+/** В карточке берём правила из текущего ввода, в списке — уже рассчитанные суммы. */
+export function orderTotal(o: OrderPrice): number | null {
+	const price = o.final_price;
+	if (price === null) return null;
+	if ('discount_rule' in o)
+		return (
+			price + adjustmentAmount(o.urgency_rule, price) - adjustmentAmount(o.discount_rule, price)
+		);
+	return price + (o.urgency_fee ?? 0) - o.discount;
+}
+
 /** Остаток по заказу в копейках. Отрицательная сумма означает переплату. */
-export function remaining(
-	o: { final_price: number | null; discount: number; urgency_fee?: number },
-	paid: number
-): number | null {
-	return o.final_price === null ? null : o.final_price + (o.urgency_fee ?? 0) - o.discount - paid;
+export function remaining(o: OrderPrice, paid: number): number | null {
+	const total = orderTotal(o);
+	return total === null ? null : total - paid;
 }

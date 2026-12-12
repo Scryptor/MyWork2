@@ -40,7 +40,6 @@
 	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
-	import OrderPayments from './OrderPayments.svelte';
 	import { createOrderPayments, type OrderPaymentsState } from './payments.svelte.js';
 	import OrderParts from './OrderParts.svelte';
 	import OrderPhotos from './OrderPhotos.svelte';
@@ -364,6 +363,7 @@
 				<OrderFields
 					order={ed.order}
 					autosave={ed.autosave}
+					payments={orderPanel.id === ed.order.id ? payments : null}
 					client={shownClient}
 					{dictionaries}
 					readonly={!canEdit}
@@ -378,14 +378,6 @@
 					{warrantyCases}
 					onwarranty={(e) => void openCard(e, true)}
 				/>
-				{#if payments && orderPanel.id === ed.order.id}
-					<OrderPayments
-						{payments}
-						order={ed.current}
-						masters={dictionaries.masters}
-						canEdit={app.can('cash')}
-					/>
-				{/if}
 				<OrderComments
 					orderId={ed.order.id}
 					canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}

@@ -76,7 +76,7 @@ test('bulk issue now stamps the date and reports an order it could not issue', a
 
 	await expect(toastsOf(page)).toContainText('Статус «Выдан» у 1 заказа');
 	await expect(toastsOf(page)).toContainText(
-		`Не удалось у 1 заказа: № ${bad.id} — заполните: итоговая цена, мастер, выполненные работы`
+		`Не удалось у 1 заказа: № ${bad.id} — заполните: базовая цена, мастер, выполненные работы`
 	);
 	const done = await fetchOrder(request, good.id);
 	expect(done.status_id).toBe(issued);

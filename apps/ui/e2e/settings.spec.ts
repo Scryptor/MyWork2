@@ -389,9 +389,9 @@ test.describe('server settings', () => {
 		await expect(row).toContainText(/3\s500\s\$/);
 		await row.getByRole('gridcell').nth(3).click();
 		const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
-		const payments = panel.getByRole('region', { name: 'Платежи', exact: true });
-		await expect(payments).toContainText(/Оплачено\s*500\s*\$/);
-		await expect(payments).toContainText(/Остаток\s*3\s000\s*\$/);
+		const money = panel.getByRole('region', { name: 'Деньги', exact: true });
+		await expect(money).toContainText(/Предоплата\s*500\s*\$/);
+		await expect(money).toContainText(/К оплате\s*3\s000\s*\$/);
 		await expect(panel.getByText('$', { exact: true }).first()).toBeVisible();
 		// No amount shows ₽; the history keeps «…, предоплата 500 ₽» as written when the order was taken.
 		await expect(panel.getByText('₽', { exact: true })).toHaveCount(0);

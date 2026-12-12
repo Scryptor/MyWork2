@@ -121,7 +121,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		await page.goto(`${origin}/settings/orders`);
 		const group = page.getByRole('group', { name: 'Обязательно при выдаче' });
 		await expect(group.getByRole('checkbox')).toHaveCount(4);
-		await expect(group.getByRole('checkbox', { name: 'Итоговая цена' })).toBeChecked();
+		await expect(group.getByRole('checkbox', { name: 'Базовая цена' })).toBeChecked();
 		await expect(group.getByRole('checkbox', { name: 'Выполненные работы' })).toBeChecked();
 		await expect(group.getByRole('checkbox', { name: 'Мастер' })).toBeChecked();
 		await expect(group.getByRole('checkbox', { name: 'Гарантия' })).not.toBeChecked();
@@ -166,7 +166,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		);
 
 		await warranty.fill('14 дней');
-		const price = dialog.getByRole('textbox', { name: /^Итоговая цена/ });
+		const price = dialog.getByRole('textbox', { name: /^Базовая цена/ });
 		await price.click();
 		await price.fill('1200');
 		await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
@@ -219,7 +219,7 @@ test('bulk issue skips an order that lacks what the set requires', async ({ page
 		const toasts = page.getByRole('status', { name: 'Уведомления' });
 		await expect(toasts).toContainText('Статус «Выдан» у 1 заказа');
 		await expect(toasts).toContainText(
-			`Не удалось у 1 заказа: № ${bad.id} — заполните: итоговая цена`
+			`Не удалось у 1 заказа: № ${bad.id} — заполните: базовая цена`
 		);
 		// As before: the selection is dropped after the batch.
 		await expect(bar).toBeHidden();

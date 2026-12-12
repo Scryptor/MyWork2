@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import type { Order } from '$api/Order';
@@ -20,29 +21,29 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { MasterList } from './masters.js';
 	import PaymentDialog from './PaymentDialog.svelte';
-	import type { OrderPaymentsState } from './payments.svelte.js';
-	import { adjustmentAmount } from '#lib/format/money.js';
-	import { remaining } from './view.js';
+	import { paymentsReady, type OrderPaymentsState } from './payments.svelte.js';
 
 	let {
 		order,
 		payments,
 		masters,
-		canEdit
-	}: { order: Order; payments: OrderPaymentsState; masters: MasterList; canEdit: boolean } =
-		$props();
+		canEdit,
+		prepayment,
+		total,
+		children
+	}: {
+		order: Order;
+		payments: OrderPaymentsState | null;
+		masters: MasterList;
+		canEdit: boolean;
+		prepayment: boolean;
+		total: number | null;
+		children?: Snippet;
+	} = $props();
 	const t = ru.order.payments;
 	const editable = $derived(canEdit && order.deleted_at === null);
-	const balance = $derived(
-		remaining(
-			{
-				final_price: order.final_price,
-				discount: adjustmentAmount(order.discount_rule, order.final_price),
-				urgency_fee: adjustmentAmount(order.urgency_rule, order.final_price)
-			},
-			payments.paid
-		)
-	);
+	const paid = $derived(paymentsReady(payments) ? payments.paid : null);
+	const balance = $derived(total !== null && paid !== null ? total - paid : null);
 	let accepting = $state(false);
 	let selected = $state<OrderPayment | null>(null);
 	const dateText = (day: string) =>
@@ -51,7 +52,7 @@
 			: formatDate(day);
 
 	async function remove() {
-		if (!selected) return;
+		if (!selected || !payments) return;
 		try {
 			await payments.remove(selected.id);
 		} catch (e) {
@@ -60,73 +61,84 @@
 	}
 </script>
 
-<Section title={t.title} help={ru.help.order.payments} region>
+<Section title={ru.order.money} help={ru.help.order.payments} region>
 	{#snippet actions()}
-		{#if editable}
-			<Button
-				size="sm"
-				icon={Plus}
-				disabled={!payments.loaded || payments.loading || !!payments.error || payments.adding}
-				onclick={() => (accepting = true)}>{t.add}</Button
+		{#if editable && payments}
+			<Button size="sm" icon={Plus} disabled={paid === null} onclick={() => (accepting = true)}
+				>{prepayment ? t.addPrepayment : t.add}</Button
 			>
 		{/if}
 	{/snippet}
-	{#if payments.error}
+	{@render children?.()}
+	<div class="order-total num" role="status" aria-label={ru.order.orderTotal}>
+		<div class="total">
+			<span>{ru.order.orderTotal}</span>
+			<strong>{total === null ? '—' : formatMoney(total)}</strong>
+		</div>
+		<div class="balance">
+			{#if payments && paid !== null}
+				{#if paid === payments.prepayment}
+					<span>{ru.intake.prepayment} {formatMoney(paid)}</span>
+				{:else}
+					<span>{t.paid} {formatMoney(paid)}</span>
+				{/if}
+			{:else}
+				<span>{t.paid} —</span>
+			{/if}
+			<span class="due">
+				{balance !== null && balance < 0 ? t.overpaid : ru.order.toPay}
+				<strong>{balance === null ? '—' : formatMoney(Math.abs(balance))}</strong>
+			</span>
+		</div>
+		{#if payments && paid !== null && payments.prepayment > 0 && payments.prepayment < paid}
+			<div class="muted">{t.includingPrepayment(formatMoney(payments.prepayment))}</div>
+		{/if}
+	</div>
+	{#if payments?.error}
 		<p class="error" role="alert">{payments.error}</p>
 		<div>
-			<Button size="sm" busy={payments.loading} onclick={() => void payments.load()}
+			<Button size="sm" busy={payments.loading} onclick={() => void payments?.load()}
 				>{ru.common.retry}</Button
 			>
 		</div>
-	{:else if !payments.loaded}
+	{:else if !payments?.loaded}
 		<p class="muted" aria-busy="true">{ru.common.loading}</p>
-	{:else}
-		{#if payments.payments.length}
-			<ul>
-				{#each payments.payments as p (p.id)}
-					<li>
-						<span class="num"
-							><time datetime={p.day}
-								>{dateText(p.day)}{p.payment_time
-									? ' ' + formatPaymentTime(p.payment_time)
-									: ''}</time
-							>
-							· {formatMoney(p.amount)}{p.received_by ? ' · ' + p.received_by : ''} · {t.methods[
-								p.payment_method ?? 'unknown'
-							]}</span
+	{:else if payments.payments.length}
+		<ul aria-label={t.title}>
+			{#each payments.payments as p (p.id)}
+				<li>
+					<span class="num"
+						><time datetime={p.day}
+							>{dateText(p.day)}{p.payment_time
+								? ' ' + formatPaymentTime(p.payment_time)
+								: ''}</time
 						>
-						{#if editable}
-							<IconButton
-								size="sm"
-								icon={Trash2}
-								label={t.remove}
-								disabled={payments.isRemoving(p.id)}
-								onclick={() => (selected = p)}
-							/>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		{:else}
-			<p class="muted">{t.empty}</p>
-		{/if}
-		<div class="totals num">
-			<p>{t.paid} {formatMoney(payments.paid)}</p>
-			<p>
-				{balance === null
-					? t.noTotal
-					: `${balance < 0 ? t.overpaid : t.remaining} ${formatMoney(Math.abs(balance))}`}
-			</p>
-		</div>
+						· <strong>{formatMoney(p.amount)}</strong>{p.received_by ? ' · ' + p.received_by : ''} · {t
+							.methods[p.payment_method ?? 'unknown']}</span
+					>
+					{#if editable}
+						<IconButton
+							size="sm"
+							icon={Trash2}
+							label={t.remove}
+							disabled={payments.isRemoving(p.id)}
+							onclick={() => (selected = p)}
+						/>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	{/if}
 </Section>
-{#if editable}
+{#if editable && payments}
+	{@const current = payments}
 	<PaymentDialog
+		{prepayment}
 		bind:open={accepting}
 		{order}
 		{masters}
 		{balance}
-		onaccept={(input) => payments.add(input)}
+		onaccept={(input) => current.add(input)}
 	/>
 	<ConfirmDialog
 		bind:open={
@@ -153,19 +165,56 @@
 		padding: 0;
 		list-style: none;
 	}
-	li,
-	.totals {
+	li {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
-	}
-	li {
 		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
+		color: var(--text-2);
+		padding-block: var(--space-1);
 	}
-	.totals {
-		flex-wrap: wrap;
+	li + li {
+		border-top: 1px solid var(--border);
+	}
+	li strong {
+		color: var(--text);
 		font-weight: 500;
+	}
+	.order-total {
+		margin-top: var(--space-1);
+		padding: var(--space-3) var(--space-4);
+		background: var(--surface-2);
+		border-radius: var(--radius-md);
+	}
+	.total,
+	.balance {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		justify-content: space-between;
+		align-items: baseline;
+	}
+	.total {
+		font-size: var(--text-lg);
+		font-weight: 600;
+	}
+	.total strong {
+		color: var(--accent-text);
+		font-size: var(--text-xl);
+	}
+	.balance {
+		border-top: 1px solid var(--border);
+		margin-top: var(--space-2);
+		padding-top: var(--space-2);
+		color: var(--text-2);
+	}
+	.due {
+		color: var(--text);
+	}
+	.order-total strong {
+		font-weight: 600;
 	}
 	.muted {
 		color: var(--text-3);

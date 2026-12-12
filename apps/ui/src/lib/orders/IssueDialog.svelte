@@ -26,7 +26,7 @@
 	import { formatTime, paymentTime } from '#lib/format/date.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { isMac, submitShortcut } from '#lib/design/hotkeys.svelte.js';
-	import { formatMoney, adjustmentAmount, adjustmentText } from '#lib/format/money.js';
+	import { formatMoney, adjustmentText } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
 	import { canPrintDirectly } from '#lib/print/platform.js';
@@ -44,7 +44,7 @@
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
 	import { mergeRemote, sameValue } from './merge.js';
-	import { isNoWarranty, issueWarranty, remaining } from './view.js';
+	import { isNoWarranty, issueWarranty, orderTotal } from './view.js';
 
 	let {
 		open = $bindable(false),
@@ -136,9 +136,11 @@
 	let discount = $state<PriceAdjustment>({ amount: 0 });
 	let urgency = $state<PriceAdjustment>({ amount: 0 });
 	let urgencyInvalid = $state(false);
-	const total = $derived(repaired ? price : diagnostic);
-	const discountSum = $derived(repaired ? adjustmentAmount(discount, price) : 0);
-	const urgencySum = $derived(repaired ? adjustmentAmount(urgency, price) : 0);
+	const total = $derived(
+		repaired
+			? orderTotal({ final_price: price, discount_rule: discount, urgency_rule: urgency })
+			: diagnostic
+	);
 	let warranty = $state('');
 	let takePayment = $state(true);
 	let method = $state<PaymentMethod>('cash');
@@ -167,7 +169,7 @@
 	const draftLabels = {
 		work: t.workDone,
 		master: t.master,
-		price: t.issuePrice,
+		price: t.finalPrice,
 		discount: t.discount,
 		urgency: t.urgency,
 		warranty: t.warranty
@@ -281,7 +283,7 @@
 	const wrong = $derived(
 		repaired
 			? [
-					...(priceInvalid ? [t.issuePrice] : []),
+					...(priceInvalid ? [t.finalPrice] : []),
 					...(discountInvalid ? [t.discount] : []),
 					...(urgencyInvalid ? [t.urgency] : [])
 				]
@@ -290,11 +292,7 @@
 				: []
 	);
 	// A wrong amount leaves the sum unknown.
-	const pay = $derived(
-		paid !== null && wrong.length === 0
-			? remaining({ final_price: total, discount: discountSum, urgency_fee: urgencySum }, paid)
-			: null
-	);
+	const pay = $derived(total !== null && paid !== null && wrong.length === 0 ? total - paid : null);
 	const canCollect = $derived(app.can('cash') && pay !== null && pay > 0);
 	const collecting = $derived(canCollect && takePayment);
 	const amount = $derived(enteredPayment === undefined ? pay : enteredPayment);
@@ -310,11 +308,15 @@
 		warranty: missing.warranty
 	});
 	const refund = $derived(!repaired && pay !== null && pay < 0);
-	const payLine = $derived(
-		refund && pay !== null
-			? t.toRefund(formatMoney(-pay))
-			: `${t.toPay} ${pay === null ? '—' : formatMoney(pay)}`
-	);
+	const payLine = $derived.by(() => {
+		if (pay === null) return `${t.toPay} —`;
+		if (pay < 0) {
+			return repaired
+				? `${t.payments.overpaid} ${formatMoney(-pay)}`
+				: t.toRefund(formatMoney(-pay));
+		}
+		return `${t.toPay} ${formatMoney(pay)}`;
+	});
 	const noWarranty = $derived(order !== null && isNoWarranty(order) && warranty === order.warranty);
 
 	function drop(k: Key) {
@@ -505,7 +507,7 @@
 			{#if repaired}
 				<MoneyInput
 					id={IDS.price}
-					label={t.issuePrice}
+					label={t.finalPrice}
 					required={needs.price}
 					bind:value={
 						() => price,
@@ -597,12 +599,7 @@
 					{#if refund}<p class="wrong">{t.refundHint}</p>{/if}
 				{:else}
 					<p class="muted">
-						{t.issueBreakdown(
-							price === null ? '—' : formatMoney(price),
-							urgencySum ? formatMoney(urgencySum) : '',
-							formatMoney(paid),
-							formatMoney(discountSum)
-						)}
+						{t.issueBreakdown(total === null ? '—' : formatMoney(total), formatMoney(paid))}
 					</p>
 				{/if}
 			</div>

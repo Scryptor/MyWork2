@@ -154,7 +154,7 @@ describe('failure texts', () => {
 				{ field: 'warranty', code: 'required_for_issue', message: 'Заполните перед выдачей' }
 			]
 		});
-		expect(bulkErrorMessage(configured)).toBe('заполните: итоговая цена, гарантия');
+		expect(bulkErrorMessage(configured)).toBe('заполните: базовая цена, гарантия');
 		const other = apiError('validation', {
 			fields: [{ field: 'status_id', code: 'invalid', message: 'Недопустимое значение' }]
 		});

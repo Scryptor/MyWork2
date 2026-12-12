@@ -307,9 +307,9 @@ test('hovering an earlier order shows its brief', async ({ page, request }) => {
 	const row = panel
 		.getByRole('list', { name: 'Заказы клиента' })
 		.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
-	const total = page.getByText('Итог: 2 500 ₽', { exact: true });
+	const total = page.getByText('Итог: 2 300 ₽', { exact: true });
 	// With hover the row has no second line: the card tells it.
-	await expect(row.getByText('2 500 ₽', { exact: true })).toBeHidden();
+	await expect(row.getByText('2 300 ₽', { exact: true })).toBeHidden();
 	await row.hover();
 	await expect(total).toBeVisible();
 	await expect(page.getByText('Скидка: 200 ₽', { exact: true })).toBeVisible();
@@ -496,7 +496,7 @@ test.describe('on a phone', () => {
 		const row = panel
 			.getByRole('list', { name: 'Заказы клиента' })
 			.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
-		await expect(row.getByText('2 500 ₽', { exact: true })).toBeVisible();
+		await expect(row.getByText('2 300 ₽', { exact: true })).toBeVisible();
 		await row.hover();
 		await page.waitForTimeout(600);
 		await expect(page.getByText('Скидка: 200 ₽', { exact: true })).toHaveCount(0);

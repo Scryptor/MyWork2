@@ -27,6 +27,17 @@ export interface OrderPaymentsState {
 	detach(): void;
 }
 
+/** Во время записи или перечитывания платежей точный остаток ещё неизвестен. */
+export function paymentsReady(p: OrderPaymentsState | null): p is OrderPaymentsState {
+	return (
+		!!p?.loaded &&
+		!p.loading &&
+		!p.error &&
+		!p.adding &&
+		!p.payments.some((row) => p.isRemoving(row.id))
+	);
+}
+
 export function createOrderPayments(orderId: number): OrderPaymentsState {
 	let snapshot = $state.raw<OrderPayments | null>(null);
 	let loading = $state(false);

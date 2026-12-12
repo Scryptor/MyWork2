@@ -57,10 +57,15 @@ test('the order panel explains the money and the marks', async ({ page, request 
 	const panel = panelOf(page, o.id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 
-	await expectHint(page, panel, 'Расходы', '«К оплате» не входит');
-	await expectHint(page, panel, 'Расходы', 'Себестоимость заказа = «Расходы» + запчасти со склада');
+	await expectHint(page, panel, 'Расходы сервиса', '«К оплате» не входит');
+	await expectHint(
+		page,
+		panel,
+		'Расходы сервиса',
+		'Себестоимость заказа = «Расходы сервиса» + запчасти со склада'
+	);
 	await expect(panel).toBeVisible();
-	for (const name of ['Итог', 'Срок гарантии', 'Позвонить', 'Заказать запчасть']) {
+	for (const name of ['Базовая цена', 'Срок гарантии', 'Позвонить', 'Заказать запчасть']) {
 		await expect(panel.getByRole('button', { name: `Что такое «${name}»` })).toBeVisible();
 	}
 });

@@ -51,11 +51,13 @@ afterEach(() => orderPanel.reset());
 function mockPanelReads(
 	firstPayments: Promise<ReturnType<typeof sums>> | ReturnType<typeof sums>,
 	second?: Promise<Order>,
-	cases: () => Promise<OrderWarrantyCase[]> = async () => []
+	cases: () => Promise<OrderWarrantyCase[]> = async () => [],
+	issued = false
 ) {
 	request.mockImplementation(async (method: string, path: string) => {
 		if (method !== 'GET') throw new Error('unexpected write');
-		if (path === '/orders/7') return order(7);
+		if (path === '/orders/7')
+			return order(7, issued ? { status_id: 4, issued_at: '2026-11-18T12:00:00' } : {});
 		if (path === '/orders/8') return second;
 		if (path === '/orders/7/warranty-cases') return cases();
 		if (path === '/orders/7/payments') return firstPayments;
@@ -68,6 +70,7 @@ function mockPanelReads(
 }
 
 it.each([
+	['Внести предоплату…', 'dialog', 'Предоплата по заказу № 7'],
 	['Принять оплату…', 'dialog', 'Оплата по заказу № 7'],
 	['Удалить платёж', 'alertdialog', 'Удалить платёж']
 ] as const)(
@@ -77,7 +80,7 @@ it.each([
 		const second = new Promise<Order>((resolve) => {
 			answer = resolve;
 		});
-		mockPanelReads(sums(payment), second);
+		mockPanelReads(sums(payment), second, undefined, action === 'Принять оплату…');
 		render(OrderPanel, {}, { wrapper: Tooltip.Provider });
 		await orderPanel.open(7);
 		await userEvent.click(await screen.findByRole('button', { name: action }));
@@ -89,11 +92,11 @@ it.each([
 		expect(dialog).not.toBeInTheDocument();
 		answer(order(8));
 		await waitFor(() =>
-			expect(screen.getByRole('region', { name: 'Платежи' })).toHaveTextContent('Платежей нет')
+			expect(screen.getByRole('region', { name: 'Деньги' })).toHaveTextContent('Предоплата 0 ₽')
 		);
 		expect(screen.queryByRole('alertdialog')).toBeNull();
-		await userEvent.click(screen.getByRole('button', { name: 'Принять оплату…' }));
-		expect(screen.getByRole('dialog', { name: 'Оплата по заказу № 8' })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Внести предоплату…' }));
+		expect(screen.getByRole('dialog', { name: 'Предоплата по заказу № 8' })).toBeInTheDocument();
 		expect(screen.getByRole('textbox', { name: /Сумма/ })).toHaveValue('');
 		expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
 	}
@@ -110,7 +113,7 @@ it('a payment list arriving after leaving the app does not update the next sessi
 	try {
 		const { unmount } = render(OrderPanel, {}, { wrapper: Tooltip.Provider });
 		await orderPanel.open(7);
-		await screen.findByRole('region', { name: 'Платежи' });
+		await screen.findByRole('region', { name: 'Деньги' });
 		unmount();
 		answer(sums(payment));
 		await pending;
@@ -125,8 +128,8 @@ it('после отмены пароля перечитывает отложен
 	mockPanelReads(sums());
 	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
 	await orderPanel.open(7);
-	const payments = await screen.findByRole('region', { name: 'Платежи' });
-	await waitFor(() => expect(payments).toHaveTextContent('Платежей нет'));
+	const money = await screen.findByRole('region', { name: 'Деньги' });
+	await waitFor(() => expect(money).toHaveTextContent('Предоплата 0 ₽'));
 	await userEvent.click(screen.getByRole('button', { name: /Добавить пароль/ }));
 	const dialog = await screen.findByRole('dialog', { name: 'Пароль устройства' });
 	mockPanelReads(sums(payment));
@@ -137,7 +140,10 @@ it('после отмены пароля перечитывает отложен
 	expect(request.mock.calls.some(([, path]) => path === '/orders/7')).toBe(false);
 	await userEvent.keyboard('{Escape}');
 	await waitFor(() => expect(dialog).not.toBeInTheDocument());
-	await waitFor(() => expect(payments).toHaveTextContent('Иванов'));
+	await waitFor(() => expect(money).toHaveTextContent('Иванов'));
+	expect(screen.queryByRole('region', { name: 'Платежи' })).toBeNull();
+	expect(money).toHaveTextContent('Предоплата 1 500 ₽');
+	expect(money).not.toHaveTextContent('Без оценки');
 	expect(request.mock.calls.filter(([, path]) => path === '/orders/7')).toHaveLength(1);
 	expect(request.mock.calls.some(([, path]) => path.startsWith('/clients/'))).toBe(true);
 	changes.get('stock')!();
@@ -177,7 +183,7 @@ it('показывает текущую жалобу отдельно и уби�
 	await tick();
 	expect(block).not.toBeInTheDocument();
 	answer(order(8));
-	await screen.findByRole('region', { name: 'Платежи' });
+	await screen.findByRole('region', { name: 'Деньги' });
 	expect(screen.queryByText(current.complaint)).toBeNull();
 });
 

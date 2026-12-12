@@ -55,6 +55,9 @@
 		if (!converted) return price ? `${t.conversionLimit} ${t.clearToSwitch}` : t.priceToSwitch;
 		if ('amount' in converted)
 			return price === null ? t.pendingAmount : formatMoney(converted.amount);
+	});
+	const percentTitle = $derived.by(() => {
+		if (price == null || !converted || !('percent_bps' in converted)) return;
 		const rounded = adjustmentAmount(converted, price);
 		if ('amount' in value && rounded !== value.amount)
 			return t.roundedAdjustment(adjustmentText(converted), formatMoney(rounded));
@@ -91,6 +94,7 @@
 					type="button"
 					disabled={disabled || (!percent && !converted)}
 					aria-label={t.percentUnit(label)}
+					title={percentTitle}
 					aria-pressed={percent}
 					onclick={() => change(true)}>%</button
 				>

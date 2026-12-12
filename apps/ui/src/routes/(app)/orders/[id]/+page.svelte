@@ -41,7 +41,6 @@
 	import OrderFields from '#lib/orders/OrderFields.svelte';
 	import OrderDates from '#lib/orders/OrderDates.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
-	import OrderPayments from '#lib/orders/OrderPayments.svelte';
 	import { createOrderPayments, type OrderPaymentsState } from '#lib/orders/payments.svelte.js';
 	import OrderParts from '#lib/orders/OrderParts.svelte';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
@@ -347,6 +346,7 @@
 			bind:this={orderFields}
 			order={ed.order}
 			autosave={ed.autosave}
+			payments={id === ed.order.id ? payments : null}
 			client={shownClient}
 			{dictionaries}
 			readonly={!canEdit}
@@ -361,14 +361,6 @@
 			ontake={(f) => ed.take(f)}
 			onflashend={(f) => ed.endFlash(f)}
 		/>
-		{#if payments && id === ed.order.id}
-			<OrderPayments
-				{payments}
-				order={ed.current}
-				masters={dictionaries.masters}
-				canEdit={app.can('cash')}
-			/>
-		{/if}
 		<OrderComments
 			orderId={ed.order.id}
 			canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}

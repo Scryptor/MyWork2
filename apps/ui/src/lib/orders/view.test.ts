@@ -15,6 +15,7 @@ import {
 	isNoWarranty,
 	isOverdueDiagnostics,
 	issueWarranty,
+	orderTotal,
 	parseSavedViews,
 	moreFilterMenu,
 	quickFilterItems,
@@ -650,6 +651,18 @@ describe('saved views', () => {
 			{ name: 'Все', search: '' }
 		]);
 	});
+});
+
+it('считает итог по текущим правилам, округляя скидку и срочность по отдельности', () => {
+	const draft = {
+		final_price: 100_004,
+		discount_rule: { percent_bps: 1250 },
+		urgency_rule: { percent_bps: 2000 }
+	};
+	expect(orderTotal(draft)).toBe(107_504);
+	expect(remaining(draft, 50_000)).toBe(57_504);
+	expect(orderTotal({ ...draft, final_price: null })).toBeNull();
+	expect(orderTotal({ ...draft, final_price: 0 })).toBe(0);
 });
 
 it('remaining uses all payments and the discount and keeps an overpayment', () => {

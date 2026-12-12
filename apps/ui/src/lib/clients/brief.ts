@@ -6,7 +6,7 @@ import type { StatusKind } from '$api/StatusKind';
 import { formatDate } from '#lib/format/date.js';
 import { formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
-import { deviceOf } from '#lib/orders/view.js';
+import { deviceOf, orderTotal } from '#lib/orders/view.js';
 
 const t = ru.client.brief;
 
@@ -33,7 +33,8 @@ export function orderBrief(
 	const lines = [deviceOf(o)];
 	const malfunction = firstLine(o.malfunction);
 	if (malfunction) lines.push(malfunction);
-	lines.push(o.final_price === null ? t.noTotal : t.total(formatMoney(o.final_price)));
+	const total = orderTotal(o);
+	lines.push(total === null ? t.noTotal : t.total(formatMoney(total)));
 	if (o.prepayment > 0) lines.push(t.prepayment(formatMoney(o.prepayment)));
 	if (o.urgency_fee > 0) lines.push(ru.order.urgency + ': ' + formatMoney(o.urgency_fee));
 	if (o.discount > 0) lines.push(t.discount(formatMoney(o.discount)));
@@ -58,7 +59,6 @@ export function phoneLine(o: OrderListItem, kind: StatusKind | undefined): strin
 			: kind === 'issued'
 				? t.issuedShort(formatDate(o.issued_at))
 				: t.issuedBeforeShort(formatDate(o.issued_at));
-	return [o.final_price === null ? '' : formatMoney(o.final_price), issued]
-		.filter(Boolean)
-		.join(' · ');
+	const total = orderTotal(o);
+	return [total === null ? '' : formatMoney(total), issued].filter(Boolean).join(' · ');
 }

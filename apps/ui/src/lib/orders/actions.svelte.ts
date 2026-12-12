@@ -25,7 +25,7 @@ import { printSettings } from '#lib/print/settings.svelte.js';
 import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
-import type { OrderPaymentsState } from './payments.svelte.js';
+import { paymentsReady, type OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues, RepairValues } from './IssueDialog.svelte';
 import { sameValue } from './merge.js';
 import { issueWarranty } from './view.js';
@@ -114,16 +114,7 @@ export class OrderActions {
 	get paid(): number | null {
 		if (!this.#payments) return this.editor?.order.prepayment ?? 0;
 		const p = this.payments;
-		if (
-			!p?.loaded ||
-			p.loading ||
-			p.error ||
-			p.adding ||
-			p.payments.some((row) => p.isRemoving(row.id))
-		) {
-			return null;
-		}
-		return p.paid;
+		return paymentsReady(p) ? p.paid : null;
 	}
 	async #reloadPayments(id: number): Promise<void> {
 		const p = this.payments;

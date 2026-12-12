@@ -43,7 +43,9 @@ test.use({ viewport: { width: 1280, height: 720 }, screen: { width: 1280, height
 
 const panelOf = (page: Page, id: number) =>
 	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
-const blockOf = (scope: Locator) => scope.getByRole('region', { name: 'Платежи', exact: true });
+const moneyOf = (scope: Locator) => scope.getByRole('region', { name: 'Деньги', exact: true });
+const paymentRows = (money: Locator) =>
+	money.getByRole('list', { name: 'Платежи', exact: true }).getByRole('listitem');
 const listUrl = (model: string) => `/orders?q=${encodeURIComponent(model)}&chips=all`;
 
 async function openPanel(page: Page, id: number, model: string) {
@@ -52,9 +54,9 @@ async function openPanel(page: Page, id: number, model: string) {
 	return panelOf(page, id);
 }
 
-async function paymentDialog(page: Page, block: Locator, id: number) {
-	await block.getByRole('button', { name: /^Принять оплату/ }).click();
-	return page.getByRole('dialog', { name: `Оплата по заказу № ${id}` });
+async function prepaymentDialog(page: Page, money: Locator, id: number) {
+	await money.getByRole('button', { name: 'Внести предоплату…' }).click();
+	return page.getByRole('dialog', { name: `Предоплата по заказу № ${id}` });
 }
 
 async function takePayment(dialog: Locator, amount: string) {
@@ -65,6 +67,48 @@ async function takePayment(dialog: Locator, amount: string) {
 
 test.describe('Платежи с входом', () => {
 	test.use({ baseURL: adminOrigin });
+
+	test('предоплату можно внести частями из панели и карточки, даже пока цена не задана', async ({
+		page,
+		admin
+	}) => {
+		const order = await createOrder(admin, { model: uniq('Аванс') });
+		const panel = await openPanel(page, order.id, order.model);
+		const money = moneyOf(panel);
+		const dialog = page.getByRole('dialog', { name: `Предоплата по заказу № ${order.id}` });
+		const add = money.getByRole('button', { name: 'Внести предоплату…' });
+		await expect(add).toBeEnabled();
+		await expect(money).toContainText('Предоплата 0 ₽');
+		await expect(money.getByRole('list', { name: 'Платежи' })).toHaveCount(0);
+		await expect(panel.getByRole('region', { name: 'Платежи' })).toHaveCount(0);
+		await expect(panel.getByRole('button', { name: 'Принять оплату…' })).toHaveCount(0);
+		await add.click();
+		await dialog.getByRole('radio', { name: 'Карта' }).check();
+		await takePayment(dialog, '500');
+		await expect(money).toContainText('Предоплата 500 ₽');
+		await expect(money).toContainText('К оплате —');
+		await expect(paymentRows(money)).toContainText('Карта');
+		await money.getByRole('textbox', { name: 'Базовая цена' }).fill('4300');
+		await money.getByRole('textbox', { name: 'Скидка' }).fill('92,89');
+		await expect(money).toContainText('К оплате 3 707,11 ₽');
+		await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+
+		await page.goto(`/orders/${order.id}`);
+		const card = moneyOf(page.getByRole('main'));
+		await card.getByRole('button', { name: 'Внести предоплату…' }).click();
+		await expect(dialog.getByRole('textbox', { name: /^Сумма/ })).toHaveValue('');
+		await takePayment(dialog, '700');
+		await expect(paymentRows(card)).toHaveCount(2);
+		await expect(page.getByRole('region', { name: 'Платежи' })).toHaveCount(0);
+		await expect(card.getByRole('status', { name: 'Итого за заказ' })).toHaveCount(1);
+		await expect(card).toContainText('Предоплата 1 200 ₽');
+		await expect(card).toContainText('К оплате 3 007,11 ₽');
+		const result = await fetchPayments(admin, order.id);
+		expect(result.payments.map((p) => [p.stage, p.amount])).toEqual([
+			['before_issue', 50_000],
+			['before_issue', 70_000]
+		]);
+	});
 
 	test('бесплатный отказ без мастера сохраняет предоплату и не списывает её автоматически', async ({
 		page,
@@ -151,28 +195,29 @@ test.describe('Платежи с входом', () => {
 		await patchOrder(admin, id, { final_price: 350_000, work_done: 'Замена экрана' });
 		const me = await (await admin.get('/api/v1/auth/me')).json();
 		const panel = await openPanel(page, id, model);
-		const block = blockOf(panel);
-		await expect(block.getByRole('listitem')).toHaveCount(1);
-		await expect(block).toContainText(/Оплачено\s*500\s₽/);
-		await expect(block).toContainText(/Остаток\s*3\s000\s₽/);
+		const money = moneyOf(panel);
+		const total = money.getByRole('status', { name: 'Итого за заказ' });
+		await expect(paymentRows(money)).toHaveCount(1);
+		await expect(total).toContainText('Предоплата 500 ₽');
+		await expect(total).toContainText('К оплате 3 000 ₽');
 
-		const dialog = await paymentDialog(page, block, id);
+		const dialog = await prepaymentDialog(page, money, id);
 		const info = await (await admin.get('/api/v1/server-info')).json();
 		await expect(dialog.getByRole('textbox', { name: /^День/ })).toHaveValue(
 			info.server_time.slice(0, 10).split('-').reverse().join('.')
 		);
 		await expect(dialog.getByRole('combobox', { name: 'Кто принял' })).toHaveValue(me.name);
-		await expect(dialog.getByRole('textbox', { name: /^Сумма/ })).toHaveValue(/^3\s000$/);
+		await expect(dialog.getByRole('textbox', { name: /^Сумма/ })).toHaveValue('');
 		await dialog.getByRole('combobox', { name: 'Кто принял' }).fill('Иванов');
 		await dialog.getByRole('radio', { name: 'Карта' }).check();
 		await dialog.getByLabel('Время оплаты').fill('00:00');
 		await takePayment(dialog, '1000');
-		const receipt = block.getByRole('listitem').filter({ hasText: 'Иванов' });
+		const receipt = paymentRows(money).filter({ hasText: 'Иванов' });
 		await expect(receipt).toContainText(/1\s000\s₽/);
 		await expect(receipt).toContainText('Карта');
 		await expect(receipt).toContainText('00:00');
-		await expect(block).toContainText(/Оплачено\s*1\s500\s₽/);
-		await expect(block).toContainText(/Остаток\s*2\s000\s₽/);
+		await expect(total).toContainText('Предоплата 1 500 ₽');
+		await expect(total).toContainText('К оплате 2 000 ₽');
 		await expect(panel).toContainText(/Принята оплата 1\s000\s₽[^·]*· Иванов/);
 		const malfunction = 'Полосы на экране';
 		await panel.getByRole('textbox', { name: 'Неисправность' }).fill(malfunction);
@@ -189,8 +234,12 @@ test.describe('Платежи с входом', () => {
 		await issue.getByLabel('Время оплаты').fill('00:00');
 		await issue.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(issue).toBeHidden();
-		await expect(block).toContainText(/Оплачено\s*3\s500\s₽/);
-		await expect(block).toContainText(/Остаток\s*0\s₽/);
+		await expect(total).toContainText('из них предоплата 1 500 ₽');
+		await expect(total).toContainText('Оплачено 3 500 ₽');
+		await expect(total).toContainText('К оплате 0 ₽');
+		await expect(paymentRows(money)).toHaveCount(3);
+		await expect(money.getByRole('button', { name: 'Внести предоплату…' })).toHaveCount(0);
+		await expect(money.getByRole('button', { name: 'Принять оплату…' })).toBeEnabled();
 		expect((await fetchPayments(admin, id)).payments.at(-1)).toMatchObject({
 			amount: 200_000,
 			stage: 'at_issue',
@@ -209,6 +258,7 @@ test.describe('Платежи с входом', () => {
 		await expect(back).toBeHidden();
 		const before = await fetchPayments(admin, id);
 		expect(before.prepayment).toBe(350_000);
+		await expect(total).toContainText('Предоплата 3 500 ₽');
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		await expect(issue).toContainText(/К оплате\s*0\s₽/);
 		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
@@ -221,20 +271,26 @@ test.describe('Платежи с входом', () => {
 		const confirm = page.getByRole('alertdialog');
 		await expect(confirm).toContainText(/Удалить платёж 1\s000\s₽ от/);
 		await confirm.getByRole('button', { name: 'Удалить', exact: true }).click();
-		await expect(block).toContainText(/Оплачено\s*2\s500\s₽/);
-		await expect(block).toContainText(/Остаток\s*1\s000\s₽/);
+		await expect(paymentRows(money)).toHaveCount(2);
+		await expect(total).toContainText('Предоплата 2 500 ₽');
+		await expect(total).toContainText('К оплате 1 000 ₽');
 
 		await page.goto(`/orders/${id}`);
-		const card = blockOf(page.getByRole('main'));
-		await expect(card).toContainText(/Оплачено\s*2\s500\s₽/);
-		await expect(card).toContainText(/Остаток\s*1\s000\s₽/);
-		await takePayment(await paymentDialog(page, card, id), '100');
+		const card = moneyOf(page.getByRole('main'));
+		await expect(card).toContainText('Предоплата 2 500 ₽');
+		await expect(card).toContainText('К оплате 1 000 ₽');
+		await card.getByRole('button', { name: 'Принять оплату…' }).click();
+		const payment = page.getByRole('dialog', { name: `Оплата по заказу № ${id}` });
+		await expect(payment.getByRole('textbox', { name: /^Сумма/ })).toHaveValue(/^1\s000$/);
+		await takePayment(payment, '100');
 		await expect(page.getByRole('region', { name: 'История изменений' })).toContainText(
 			/Принята оплата 100\s₽/
 		);
 		await page.setViewportSize({ width: 900, height: 800 });
 		await expect(page.getByRole('tab', { name: 'Заказ' })).toHaveAttribute('aria-selected', 'true');
-		await expect(card).toContainText(/Оплачено\s*2\s600\s₽/);
+		await expect(card).toContainText('Оплачено 2 600 ₽');
+		await expect(card).toContainText('из них предоплата 2 500 ₽');
+		await expect(card).toContainText('К оплате 900 ₽');
 	});
 
 	test('issue rechecks the balance when another terminal takes a payment', async ({
@@ -411,7 +467,7 @@ test.describe('Платежи с входом', () => {
 		await expect(due).toContainText('600');
 		await idCell.click();
 		const panel = panelOf(page, id);
-		await takePayment(await paymentDialog(page, blockOf(panel), id), '200');
+		await takePayment(await prepaymentDialog(page, moneyOf(panel), id), '200');
 		await page.keyboard.press('Escape');
 		await expect(panel).toBeHidden();
 		await expect(paid).toContainText('500');
@@ -426,8 +482,8 @@ test('an open-mode payment keeps an empty receiver and a lost reply can be retri
 	const model = uniq('Модель');
 	const { id } = await createOrder(request, { model });
 	const panel = await openPanel(page, id, model);
-	const block = blockOf(panel);
-	const dialog = await paymentDialog(page, block, id);
+	const money = moneyOf(panel);
+	const dialog = await prepaymentDialog(page, money, id);
 	await expect(dialog.getByRole('combobox', { name: 'Кто принял' })).toHaveValue('');
 	// Сервер принял платёж, но первый ответ до кассира не дошёл.
 	await page.route(
@@ -443,7 +499,7 @@ test('an open-mode payment keeps an empty receiver and a lost reply can be retri
 	await dialog.getByRole('button', { name: /^Принять/ }).click();
 	await expect(dialog).toContainText('Нет связи с сервером');
 	await takePayment(dialog, '100');
-	await expect(block.getByRole('listitem')).toContainText(/100\s₽/);
+	await expect(paymentRows(money)).toContainText(/100\s₽/);
 	expect((await fetchPayments(request, id)).payments).toMatchObject([
 		{ amount: 10_000, received_by: '' }
 	]);

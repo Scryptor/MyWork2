@@ -27,11 +27,17 @@ describe('orderBrief', () => {
 			lines: [
 				'Samsung Galaxy A52',
 				'Не включается',
-				'Итог: ' + rub('2 500'),
+				'Итог: ' + rub('2 300'),
 				'Скидка: ' + rub('200'),
 				'Выдан ' + formatDate(issued.issued_at!)
 			]
 		});
+	});
+
+	it('итог в карточке и на телефоне учитывает срочность и скидку, платежи его не уменьшают', () => {
+		const o = { ...issued, urgency_fee: 35000, prepayment: 50000, paid: 100000 };
+		expect(orderBrief(o, ISSUED).lines).toContain('Итог: ' + rub('2 650'));
+		expect(phoneLine(o, 'issued')).toBe(rub('2 650') + ' · выдан ' + formatDate(o.issued_at!));
 	});
 
 	it('no total says so; no discount, no line; a prepayment comes after the total', () => {
@@ -49,7 +55,7 @@ describe('orderBrief', () => {
 		const o = { ...issued, issued_at: null, malfunction: '  ' };
 		expect(orderBrief(o, { name: 'Диагностика', kind: 'diagnostics' }).lines).toEqual([
 			'Samsung Galaxy A52',
-			'Итог: ' + rub('2 500'),
+			'Итог: ' + rub('2 300'),
 			'Скидка: ' + rub('200'),
 			'Диагностика'
 		]);
@@ -85,16 +91,16 @@ describe('orderBrief', () => {
 describe('phoneLine', () => {
 	it('the total and the day it was issued', () => {
 		expect(phoneLine(issued, 'issued')).toBe(
-			rub('2 500') + ' · выдан ' + formatDate(issued.issued_at!)
+			rub('2 300') + ' · выдан ' + formatDate(issued.issued_at!)
 		);
 	});
 
 	it('back in work after it was issued: «выдавался», beside the badge of its status', () => {
 		expect(phoneLine(issued, 'open')).toBe(
-			rub('2 500') + ' · выдавался ' + formatDate(issued.issued_at!)
+			rub('2 300') + ' · выдавался ' + formatDate(issued.issued_at!)
 		);
 		expect(phoneLine(issued, undefined)).toBe(
-			rub('2 500') + ' · выдавался ' + formatDate(issued.issued_at!)
+			rub('2 300') + ' · выдавался ' + formatDate(issued.issued_at!)
 		);
 	});
 
@@ -102,7 +108,7 @@ describe('phoneLine', () => {
 		expect(phoneLine({ ...issued, final_price: null }, 'issued')).toBe(
 			'выдан ' + formatDate(issued.issued_at!)
 		);
-		expect(phoneLine({ ...issued, issued_at: null }, 'ready')).toBe(rub('2 500'));
+		expect(phoneLine({ ...issued, issued_at: null }, 'ready')).toBe(rub('2 300'));
 		expect(phoneLine({ ...issued, final_price: null, issued_at: null }, 'open')).toBe('');
 	});
 });

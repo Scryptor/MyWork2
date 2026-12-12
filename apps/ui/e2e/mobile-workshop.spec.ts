@@ -101,7 +101,7 @@ test('Из списка доступны звонок, смена статуса
 	await card.getByRole('button', { name: /^Выдать/ }).tap();
 	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
 	await issue.getByRole('textbox', { name: /^Выполненные работы/ }).fill('Чистка');
-	const price = issue.getByRole('textbox', { name: /^Итоговая цена/ });
+	const price = issue.getByRole('textbox', { name: /^Базовая цена/ });
 	await price.tap();
 	await price.fill('3500');
 	await fitsScreen(page);

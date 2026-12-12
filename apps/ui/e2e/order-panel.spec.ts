@@ -77,6 +77,77 @@ test('a late device password can be added, cancelled and changed in the panel', 
 	await expect(panel.getByText('Пароль test-5678')).toBeVisible();
 });
 
+test('в панели можно задать графический ключ без пароля и изменить их вместе', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M') });
+	await openPanel(page, o.model, o.id);
+	const panel = panelOf(page, o.id);
+	const dialog = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
+	const field = dialog.getByRole('button', { name: 'Графический ключ', exact: true });
+	const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+	const save = dialog.getByRole('button', { name: /^Сохранить/ });
+	const edit = panel.getByRole('button', { name: 'Изменить пароль…' });
+
+	await panel.getByRole('button', { name: 'Добавить пароль…' }).click();
+	await expect(field).toHaveText('Не задан');
+	await field.click();
+	for (const n of [1, 5, 9, 6]) {
+		await grid.getByRole('button', { name: `Точка ${n}` }).click();
+	}
+	await page.keyboard.press(`${await mod(page)}+Enter`);
+	await expect(field).toHaveText('Задан, 4 точки');
+	expect((await fetchOrder(request, o.id)).device_pattern).toBe('');
+	await save.click();
+	await expect(panel.getByText('Ключ ••••')).toBeVisible();
+	const saved = await fetchOrder(request, o.id);
+	expect(saved).toMatchObject({ device_pattern: '1596', device_password: '' });
+
+	await edit.click();
+	await field.click();
+	await grid.getByRole('button', { name: 'Сбросить' }).click();
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await dialog.getByRole('button', { name: 'Отмена' }).click();
+	await edit.click();
+	await expect(field).toHaveText('Задан, 4 точки');
+	await field.click();
+	await grid.getByRole('button', { name: 'Точка 3' }).click();
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await dialog.getByLabel('Новый пароль', { exact: true }).fill('test-panel');
+	await save.click();
+	await expect
+		.poll(() => fetchOrder(request, o.id))
+		.toMatchObject({
+			device_pattern: '15963',
+			device_password: 'test-panel',
+			version: saved.version + 1
+		});
+});
+
+test('при конфликте графического ключа панель скрывает точки и даёт подтвердить удаление', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M'), device_pattern: '1596' });
+	await openPanel(page, o.model, o.id);
+	const panel = panelOf(page, o.id);
+	await panel.getByRole('button', { name: 'Изменить пароль…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
+	await dialog.getByRole('button', { name: 'Графический ключ', exact: true }).click();
+	const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+	await grid.getByRole('button', { name: 'Сбросить' }).click();
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await patchOrder(request, o.id, { device_pattern: '7536' });
+	await dialog.getByRole('button', { name: /^Сохранить/ }).click();
+	const dispute = panel.getByRole('group', { name: /^Графический ключ:/ });
+	await expect(dispute).toContainText('Там: ••••');
+	await expect(panel).not.toContainText('7 · 5 · 3 · 6');
+	await dispute.getByRole('button', { name: 'Оставить моё' }).click();
+	await expect(panel.getByRole('button', { name: 'Добавить пароль…' })).toBeVisible();
+	expect((await fetchOrder(request, o.id)).device_pattern).toBe('');
+});
+
 test('a read-only panel keeps the device password masked and has no edit action', async ({
 	page,
 	request
@@ -98,6 +169,25 @@ test('a read-only panel keeps the device password masked and has no edit action'
 	await expect(panel.getByText('test-readonly', { exact: false })).toHaveCount(0);
 });
 
+test('без права на кассу в деньгах видна предоплата, но нельзя её внести', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M'), prepayment: 50_000 });
+	await page.route('**/api/v1/auth/me', async (route) => {
+		const response = await route.fetch();
+		const me: CurrentUser = await response.json();
+		await route.fulfill({
+			response,
+			json: { ...me, permissions: me.permissions.filter((p) => p !== 'cash') }
+		});
+	});
+	await openPanel(page, o.model, o.id);
+	const money = panelOf(page, o.id).getByRole('region', { name: 'Деньги' });
+	await expect(money).toContainText('Предоплата 500 ₽');
+	await expect(money.getByRole('button', { name: 'Внести предоплату…' })).toHaveCount(0);
+});
+
 test('edits save by themselves and survive a reload', async ({ page, request }) => {
 	const m = uniq('M');
 	const o = await createOrder(request, { model: m, malfunction: 'Не включается' });
@@ -115,6 +205,47 @@ test('edits save by themselves and survive a reload', async ({ page, request }) 
 	await expect(panelOf(page, o.id).getByRole('textbox', { name: 'Неисправность' })).toHaveValue(
 		'Не включается!'
 	);
+});
+
+test('стоимость заказа меняется при вводе скидки и срочности, платежи уменьшают только остаток', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M'), prepayment: 50_000 });
+	await openPanel(page, o.model, o.id);
+	const panel = panelOf(page, o.id);
+	const total = panel.getByRole('status', { name: 'Итого за заказ' });
+	const price = panel.getByRole('textbox', { name: 'Базовая цена' });
+	const discount = panel.getByRole('textbox', { name: 'Скидка' });
+	const urgency = panel.getByRole('textbox', { name: 'За срочность' });
+	await expect(total).toContainText('—');
+	await price.fill('4300');
+	await panel.getByRole('textbox', { name: 'Расходы сервиса' }).fill('1400');
+	await discount.fill('92,89');
+	await expect(total).toContainText('4 207,11 ₽');
+	await expect(total).toContainText('3 707,11 ₽');
+	await expect(panel.getByText(/Если выбрать/)).toHaveCount(0);
+	await panel.getByRole('button', { name: 'За срочность в процентах' }).click();
+	await urgency.fill('10');
+	await expect(total).toContainText('4 637,11 ₽');
+	await expect(total).toContainText('4 137,11 ₽');
+	await expect(price).toHaveValue(/^4\s300$/);
+
+	await urgency.fill('10x');
+	await expect(total).toContainText('—');
+	await expect(total).not.toContainText('4 637,11 ₽');
+	await urgency.fill('10');
+	await panel.getByRole('button', { name: 'Скидка в процентах' }).click();
+	await expect(discount).toHaveValue('2,16');
+	await expect(total).toContainText('4 637,12 ₽');
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+	await page.goto(`/orders/${o.id}`);
+	const cardTotal = page.getByRole('status', { name: 'Итого за заказ' });
+	await expect(cardTotal).toContainText('4 637,12 ₽');
+	await expect(cardTotal).toContainText('4 137,12 ₽');
+	await page.getByRole('textbox', { name: 'Базовая цена' }).fill('0');
+	await expect(cardTotal).toContainText('Переплата');
+	await expect(cardTotal).toContainText('500 ₽');
 });
 
 test('переключение скидки из рублей в проценты и обратно сохраняет сумму заказа', async ({
@@ -456,13 +587,13 @@ test('Alt+↓ moves to the next order and money typed does not leak into it', as
 	await patchOrder(request, older.id, { final_price: 120000 });
 	// Newest first: the older order is next after the newer one.
 	await openPanel(page, m, newer.id);
-	const total = panelOf(page, newer.id).getByRole('textbox', { name: 'Итог' });
+	const total = panelOf(page, newer.id).getByRole('textbox', { name: 'Базовая цена' });
 	await total.click();
 	await page.keyboard.type('7777');
 	await page.keyboard.press('Alt+ArrowDown');
 
 	await expect(panelOf(page, older.id)).toBeVisible();
-	const nextTotal = panelOf(page, older.id).getByRole('textbox', { name: 'Итог' });
+	const nextTotal = panelOf(page, older.id).getByRole('textbox', { name: 'Базовая цена' });
 	await expect(nextTotal).toBeFocused();
 	await expect(nextTotal).toHaveValue('1200');
 	await page.keyboard.press('Tab');
@@ -473,7 +604,7 @@ test('Alt+↓ moves to the next order and money typed does not leak into it', as
 
 	// Alt+↑ goes back and shows what was typed there.
 	await page.keyboard.press('Alt+ArrowUp');
-	await expect(panelOf(page, newer.id).getByRole('textbox', { name: 'Итог' })).toHaveValue(
+	await expect(panelOf(page, newer.id).getByRole('textbox', { name: 'Базовая цена' })).toHaveValue(
 		/^7\s777$/
 	);
 });
@@ -522,13 +653,13 @@ test('a wrong total in the issue dialog blocks issuing and names the field', asy
 		.click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
 	await expect(dialog).toBeVisible();
-	const price = dialog.getByRole('textbox', { name: /^Итоговая цена/ });
+	const price = dialog.getByRole('textbox', { name: /^Базовая цена/ });
 	await price.click();
 	await price.fill('4 O5O');
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeVisible();
 	await expect(price).toHaveAttribute('aria-invalid', 'true');
-	await expect(dialog.getByText('Неверная сумма: Итоговая цена')).toBeVisible();
+	await expect(dialog.getByText('Неверная сумма: Базовая цена')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeVisible();
 
@@ -570,7 +701,7 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	// The master is a user marked «Мастер»: chosen from the list.
 	await dialog.getByRole('combobox', { name: /^Мастер/ }).click();
 	await page.getByRole('option', { name: 'Тестов', exact: true }).click();
-	const price = dialog.getByRole('textbox', { name: /^Итоговая цена/ });
+	const price = dialog.getByRole('textbox', { name: /^Базовая цена/ });
 	await price.click();
 	await price.fill('3500');
 	await expect(dialog.getByText(/^К оплате/)).toHaveText(/^К оплате\s3\s000\s₽$/);
