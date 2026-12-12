@@ -1,16 +1,17 @@
 // Bulk actions of the orders list (spec 6.1): one order after another, each on its newest version; one
 // «Отменить» for the whole batch puts back what every order had before.
+import type { IssueRequest } from '$api/IssueRequest';
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';
 import { ApiError, errorMessage } from '#lib/api/client.js';
-import { changeStatus, getOrder, updateOrder } from '#lib/api/orders.js';
+import { changeStatus, getOrder, updateOrder, issueOrder } from '#lib/api/orders.js';
 import { undo as appUndo } from '#lib/app/undo.svelte.js';
 import { countLabel } from '#lib/format/plural.js';
 import { ru } from '#lib/i18n/ru.js';
 import { toast as appToast } from '#lib/ui/toast/toast.svelte.js';
-import { emitOrderChanged } from './events.js';
+import { emitOrderChanged, emitOrderPaid } from './events.js';
 
 /** An order of the batch and the version the request is sent with. */
 export interface BulkRow {
@@ -29,6 +30,8 @@ export interface BulkResult {
 }
 
 export interface BulkDeps {
+	/** Суммы утверждены для определённой версии заказа. После конфликта нужен новый просмотр. */
+	retryConflicts?: boolean;
 	getOrder?: (id: number) => Promise<Order>;
 	/** Every changed order goes here: lists, the summary and open editors catch up. */
 	emit?: (o: Order) => void;
@@ -57,7 +60,7 @@ export async function runBulk(
 			try {
 				o = await apply(row);
 			} catch (e) {
-				if (!isConflict(e)) throw e;
+				if (deps.retryConflicts === false || !isConflict(e)) throw e;
 				const fresh = await reload(row.id);
 				o = await apply({ id: row.id, version: fresh.version });
 			}
@@ -101,7 +104,12 @@ export function failureText(
 
 /** What the selection bar changes. */
 export type BulkChange =
-	| { kind: 'status'; statusId: number; stamp?: boolean }
+	| {
+			kind: 'status';
+			statusId: number;
+			stamp?: boolean;
+			requests?: ReadonlyMap<number, IssueRequest>;
+	  }
 	/** `masterId` null — «Снять мастера»; `name` — for the toast. */
 	| { kind: 'master'; masterId: number | null; name: string }
 	| { kind: 'flag'; flag: 'need_call' | 'need_parts'; value: boolean };
@@ -119,6 +127,7 @@ export interface BulkContext {
 }
 
 export interface PerformDeps {
+	issue?: typeof issueOrder;
 	api?: BulkApi;
 	emit?: (o: Order) => void;
 	undo?: { push: (label: string, run: () => Promise<void>) => void };
@@ -219,13 +228,36 @@ export async function performBulk(
 	const api = deps.api ?? DEFAULT_API;
 	const undo = deps.undo ?? appUndo;
 	const toast = deps.toast ?? appToast;
-	const runDeps: BulkDeps = { getOrder: api.getOrder, emit: deps.emit };
+	const runDeps: BulkDeps = {
+		getOrder: api.getOrder,
+		emit: deps.emit,
+		retryConflicts: !(change.kind === 'status' && change.requests)
+	};
 	// What each order had a moment before its own change: «Отменить» puts back this, not what the list
 	// showed when it was loaded (the order may have been changed since).
 	const before = new Map<number, Order>();
 	const apply = async (row: BulkRow): Promise<Order> => {
 		const current = await api.getOrder(row.id);
 		before.set(row.id, current);
+		if (change.kind === 'status' && change.requests) {
+			const req = change.requests.get(row.id);
+			if (!req || current.version !== row.version)
+				throw new ApiError(409, 'conflict', ru.order.issueChanged, null);
+			const { order, replayed } = await (deps.issue ?? issueOrder)(row.id, row.version, {
+				...req,
+				status_id: change.statusId,
+				stamp_issued_at: change.stamp
+			});
+			if (replayed)
+				throw new ApiError(409, 'conflict', ru.order.alreadyIssued(row.id, !!req.payment), null);
+			if (req.payment && req.expected_paid !== undefined) {
+				emitOrderPaid(row.id, {
+					paid: req.expected_paid + req.payment,
+					prepayment: order.prepayment
+				});
+			}
+			return order;
+		}
 		return send(change, { id: row.id, version: current.version }, api);
 	};
 

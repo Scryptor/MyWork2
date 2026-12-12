@@ -457,6 +457,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
         Reply::Done {
             page_count,
             page_size_mm,
+            barcode_text_only,
             format,
             frames,
         } => {
@@ -481,6 +482,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
             Event::Done(JobResult {
                 page_count,
                 page_size_mm,
+                barcode_text_only,
                 bytes,
             })
         }
@@ -525,6 +527,7 @@ mod tests {
         Reply::Done {
             page_count,
             page_size_mm: (58.0, 40.0),
+            barcode_text_only: false,
             format,
             frames,
         }

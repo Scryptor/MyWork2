@@ -215,3 +215,35 @@ async fn the_map_marks_found_cells() {
         assert!(list(StockFilter::default()).await.is_empty(), "{}", t.label);
     }
 }
+
+#[tokio::test]
+async fn the_map_filters_scanned_places_by_restock_and_never_highlights_other_cells() {
+    for t in cores().await {
+        let f = fixture(&t).await;
+        let rack = t
+            .core
+            .list_stock_racks(&admin(), &StockFilter::default())
+            .await
+            .unwrap()[0]
+            .id;
+        put(&t, f.display, rack, 3, 5).await;
+        let found = async |code: &str| {
+            let filter = StockFilter {
+                restock: true,
+                ..query(code)
+            };
+            t.core
+                .list_stock_racks(&admin(), &filter)
+                .await
+                .unwrap()
+                .into_iter()
+                .flat_map(|r| r.cells)
+                .filter(|c| c.found)
+                .map(|c| c.code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("B").await, ["B-2-4", "B-3-5"], "{}", t.label);
+        assert!(found("и-1-1").await.is_empty());
+        assert_eq!(found("b-2-4").await, ["B-2-4"]);
+    }
+}

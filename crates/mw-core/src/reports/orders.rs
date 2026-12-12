@@ -96,7 +96,7 @@ pub struct ReportTotals {
     pub orders: u64,
     /// Из них закрыто без ремонта.
     pub without_repair: u64,
-    /// Выручка: итог минус скидка.
+    /// Выручка с учётом наценки за срочность и скидки.
     pub revenue: Money,
     /// Скидки.
     pub discounts: Money,
@@ -161,7 +161,9 @@ pub struct ReportDetailRow {
     pub work_done: String,
     /// Скидка на заказ.
     pub discount: Money,
-    /// Выручка после скидки.
+    /// Наценка за срочность в копейках.
+    pub urgency_fee: Money,
+    /// Выручка с учётом срочности и скидки.
     pub revenue: Money,
     /// Расходы и запчасти.
     pub costs: Money,
@@ -207,10 +209,12 @@ pub(crate) struct ReportOrderRow {
     pub source_key: String,
     pub device_type_key: String,
     pub brand_key: String,
-    /// Итог (окончательная стоимость до скидки).
+    /// Итог до применения скидки и наценки.
     pub price: Money,
     pub discount: Money,
-    /// Итог минус скидка.
+    /// Наценка за срочность в копейках.
+    pub urgency_fee: Money,
+    /// Итог плюс наценка за срочность минус скидка.
     pub revenue: Money,
     /// Расходы и запчасти.
     pub costs: Money,
@@ -349,6 +353,7 @@ impl Core {
             (client::Entity, client::Column::Source),
         ])
         .column((client_phone::Entity, client_phone::Column::Phone))
+        .column(o(order::Column::UrgencyFee))
         .from(order::Entity);
         order_status_join(&mut q)
             .inner_join(
@@ -411,7 +416,8 @@ impl Core {
             let discount = Money::from_kopecks(r.try_get_by_index(13)?);
             let extra_costs = Money::from_kopecks(r.try_get_by_index(14)?);
 
-            let revenue = sub(price, discount)?;
+            let urgency_fee = Money::from_kopecks(r.try_get_by_index(20)?);
+            let revenue = sub(add(price, urgency_fee)?, discount)?;
             let costs = add(
                 extra_costs,
                 Money::from_kopecks(parts.get(&id).copied().unwrap_or(0)),
@@ -451,6 +457,7 @@ impl Core {
                 brand_key: r.try_get_by_index(16)?,
                 price,
                 discount,
+                urgency_fee,
                 revenue,
                 costs,
                 profit,
@@ -539,6 +546,7 @@ impl Core {
                 master: order.master,
                 work_done: order.work_done,
                 discount: order.discount,
+                urgency_fee: order.urgency_fee,
                 revenue: order.revenue,
                 costs: order.costs,
                 profit: order.profit,

@@ -105,3 +105,49 @@ describe('dialogFocus', () => {
 		expect(e.defaultPrevented).toBe(false);
 	});
 });
+
+it('после закрытия вложенного диалога с удалённой кнопкой фокус остаётся во внешнем окне', async () => {
+	const { layers } = await import('#lib/design/layers.svelte.js');
+	const { b } = page();
+	const panel = document.createElement('section');
+	panel.tabIndex = -1;
+	panel.append(b);
+	document.body.append(panel);
+	const leave = layers.open(
+		'panel',
+		() => {},
+		() => panel
+	);
+	try {
+		b.focus();
+		const f = dialogFocus();
+		f.opened();
+		b.remove();
+		f.closed(closeEvent());
+		await tick();
+		expect(document.activeElement).toBe(panel);
+	} finally {
+		leave();
+	}
+});
+
+it('закрытый диалог не перехватывает фокус у открытого следом диалога', async () => {
+	const { layers } = await import('#lib/design/layers.svelte.js');
+	const { a, b } = page();
+	const f = dialogFocus();
+	a.focus();
+	f.opened();
+	const leave = layers.open(
+		'modal',
+		() => {},
+		() => b
+	);
+	try {
+		b.focus();
+		f.closed(closeEvent());
+		await tick();
+		expect(document.activeElement).toBe(b);
+	} finally {
+		leave();
+	}
+});

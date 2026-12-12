@@ -430,3 +430,70 @@ async fn stock_photo_endpoints() {
         assert_eq!(r.0, 403, "{}", t.label);
     }
 }
+
+#[tokio::test]
+async fn compatible_parts_and_deleted_items_have_separate_rights_and_versions() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let reader = t.token_with("reader", &[Permission::StockView]).await;
+        let intake = t.token_with("intake", &[Permission::OrdersEdit]).await;
+        let mut matches = vec![];
+        for (brand, model, name, quantity) in [
+            ("B", "A52", "A52 B", 10),
+            ("A", "A52s", "A52 B", 5),
+            ("A", "A52", "Дисплей", 0),
+            ("a", "a52", "Шлейф", 2),
+        ] {
+            let r = t
+                .send(
+                    Method::POST,
+                    "/api/v1/stock",
+                    Some(&admin),
+                    Some(json!({
+                        "name": name, "brand": brand, "model": model, "quantity": quantity
+                    })),
+                )
+                .await;
+            assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
+            if name != "A52 B" {
+                matches.push(r.body["id"].as_i64().unwrap());
+            }
+        }
+        let query = "/api/v1/stock?brand=a&model=A52&sort=quantity&descending=true";
+        assert_eq!(t.get(query, Some(&intake)).await.status, 403);
+        let first = t.get(&format!("{query}&limit=1"), Some(&reader)).await;
+        assert_eq!(first.status, 200, "{}: {}", t.label, first.body);
+        assert_eq!(ids(&first.body), [matches[1]]);
+        assert_eq!(first.body["total"], 2);
+        let second = t
+            .get(&format!("{query}&limit=1&offset=1"), Some(&reader))
+            .await;
+        assert_eq!(ids(&second.body), [matches[0]]);
+        let id = matches[0];
+        let delete = format!("/api/v1/stock/{id}?version=1");
+        assert_eq!(
+            t.send(Method::DELETE, &delete, Some(&admin), None)
+                .await
+                .status,
+            204
+        );
+        assert_eq!(ids(&t.get(query, Some(&reader)).await.body), [matches[1]]);
+        let deleted = "/api/v1/stock?deleted=true&query=a52";
+        assert_eq!(t.get(deleted, Some(&reader)).await.status, 403);
+        let page = t.get(deleted, Some(&admin)).await;
+        assert_eq!(ids(&page.body), [id]);
+        assert_eq!(page.body["items"][0]["version"], 2);
+        let restore = format!("/api/v1/stock/{id}/restore?version=2");
+        assert_eq!(
+            t.send(Method::POST, &restore, Some(&reader), None)
+                .await
+                .status,
+            403
+        );
+        let r = t.send(Method::POST, &restore, Some(&admin), None).await;
+        assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+        assert_eq!(r.body["version"], 3);
+        assert_eq!(t.get(deleted, Some(&admin)).await.body["total"], 0);
+        assert_eq!(t.get(query, Some(&reader)).await.body["total"], 2);
+    }
+}

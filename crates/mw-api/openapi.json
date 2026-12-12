@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.4"
+    "version": "0.0.8.5"
   },
   "paths": {
     "/api/v1/about": {
@@ -1654,6 +1654,57 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/clients/{id}/merged-into": {
+      "get": {
+        "tags": [
+          "Клиенты"
+        ],
+        "summary": "Куда перенесены данные клиента после объединения, включая последующие объединения.",
+        "operationId": "merged_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер прежней карточки",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующая карточка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет объединённой карточки"
           },
           "default": {
             "description": "Ошибка",
@@ -5281,7 +5332,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Приём платежа (право `orders_edit`). День вне отрезка «приём заказа — сегодня» — 422, поле\n`day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет\nплатёж; с другим — 422, поле `request_key`, код `duplicate`. Версия заказа не меняется.",
+        "summary": "Приём платежа (право `cash`). День вне отрезка «приём заказа — сегодня» — 422, поле\n`day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет\nплатёж; с другим — 422, поле `request_key`, код `duplicate`. Версия заказа не меняется.",
         "operationId": "add_order_payment",
         "parameters": [
           {
@@ -5339,7 +5390,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Удаление платежа (право `orders_edit`). Платёж другого заказа или уже удалённый — 404.",
+        "summary": "Удаление платежа (право `cash`). Платёж другого заказа или уже удалённый — 404.",
         "operationId": "remove_order_payment",
         "parameters": [
           {
@@ -5957,6 +6008,74 @@
                     "format": "int32",
                     "minimum": 0
                   }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/receipts": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Поступления по неудалённым заказам по дням оплаты и способам (право `reports_view`).",
+        "operationId": "receipts_report",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Первый день периода, включительно; без параметра — без нижней границы.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Последний день периода, включительно; без параметра — без верхней границы.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "service_point_id",
+            "in": "query",
+            "description": "Только платежи по заказам, принятым в этой точке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Поступления за период",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptsReport"
                 }
               }
             }
@@ -6964,6 +7083,33 @@
             "name": "query",
             "in": "query",
             "description": "Слова поиска по наименованию и полям позиции (все должны найтись); без учёта регистра и\n«ё». Одно целое число находит ещё позицию с этим номером. Пусто — все позиции.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "description": "Только удалённые позиции. Требуются права `stock_view` и `stock_delete`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Точный бренд без учёта регистра, лишних пробелов и различия «ё» и «е».",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "description": "Точная модель по тем же правилам, что и бренд.",
             "required": false,
             "schema": {
               "type": "string"
@@ -8212,6 +8358,64 @@
         "responses": {
           "200": {
             "description": "Позиция после снятия с ячейки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/{id}/restore": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Восстановление удалённой позиции по версии записи (права `stock_view` и `stock_delete`).\nОстаток сохраняется, раскладка по ячейкам не восстанавливается.",
+        "operationId": "restore_stock_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Восстановленная позиция",
             "content": {
               "application/json": {
                 "schema": {
@@ -9818,6 +10022,7 @@
         "type": "object",
         "description": "Клиент.",
         "required": [
+          "discount_rule",
           "id",
           "full_name",
           "phones",
@@ -9842,6 +10047,10 @@
             "type": "string",
             "format": "date-time",
             "description": "Когда создано (местное время предприятия)."
+          },
+          "discount_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Скидка для новых заказов клиента."
           },
           "full_name": {
             "type": "string",
@@ -9994,6 +10203,10 @@
           "blacklisted": {
             "type": "boolean",
             "description": "Клиент в чёрном списке."
+          },
+          "discount_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Скидка для будущих заказов. Нулевая сумма снимает скидку."
           },
           "full_name": {
             "type": "string",
@@ -10471,6 +10684,8 @@
         "type": "object",
         "description": "Документ как страницы PNG.",
         "required": [
+          "barcode_text_only",
+          "standard_fallback",
           "layout",
           "dpi",
           "width_mm",
@@ -10478,6 +10693,10 @@
           "pages"
         ],
         "properties": {
+          "barcode_text_only": {
+            "type": "boolean",
+            "description": "Хотя бы один штрихкод не поместился, на его месте напечатан текст."
+          },
           "dpi": {
             "type": "integer",
             "format": "int32",
@@ -10500,6 +10719,10 @@
             },
             "description": "Страницы: PNG в base64."
           },
+          "standard_fallback": {
+            "type": "boolean",
+            "description": "Документ построен по стандартному шаблону из-за ошибки сохранённого."
+          },
           "width_mm": {
             "type": "number",
             "format": "float",
@@ -10518,7 +10741,8 @@
           "custom",
           "version",
           "updated_at",
-          "presets"
+          "presets",
+          "print_warning"
         ],
         "properties": {
           "custom": {
@@ -10539,6 +10763,13 @@
               "$ref": "#/components/schemas/TemplatePreset"
             },
             "description": "Готовые варианты шаблона этого вида (пусто у наклейки и калибровки)."
+          },
+          "print_warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Причина замены этой версии при печати, только администратору настроек."
           },
           "standard": {
             "$ref": "#/components/schemas/Template",
@@ -11012,6 +11243,18 @@
           "payment": {
             "$ref": "#/components/schemas/Money",
             "description": "Принятая при выдаче сумма, в копейках: 1…99 999 999 999."
+          },
+          "payment_method": {
+            "$ref": "#/components/schemas/PaymentMethod",
+            "description": "Способ оплаты."
+          },
+          "payment_time": {
+            "type": "string",
+            "description": "Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00."
+          },
+          "stamp_issued_at": {
+            "type": "boolean",
+            "description": "При массовой выдаче можно оставить дату выдачи пустой. По умолчанию ставится текущая."
           },
           "status_id": {
             "type": "integer",
@@ -11695,6 +11938,14 @@
             "type": "boolean",
             "description": "Нужны запчасти."
           },
+          "payment_method": {
+            "$ref": "#/components/schemas/PaymentMethod",
+            "description": "Способ оплаты."
+          },
+          "payment_time": {
+            "type": "string",
+            "description": "Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00."
+          },
           "prepayment": {
             "$ref": "#/components/schemas/Money",
             "description": "Предоплата, в копейках."
@@ -11795,6 +12046,14 @@
             "type": "string",
             "format": "date",
             "description": "День оплаты: не раньше дня приёма заказа и не позже сегодняшнего."
+          },
+          "payment_method": {
+            "$ref": "#/components/schemas/PaymentMethod",
+            "description": "Способ оплаты."
+          },
+          "payment_time": {
+            "type": "string",
+            "description": "Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00."
           },
           "received_by": {
             "type": "string",
@@ -12059,6 +12318,8 @@
           "id",
           "client_id",
           "service_point_id",
+          "pickup_point_id",
+          "storage_cell",
           "status_id",
           "received_at",
           "issued_at",
@@ -12084,6 +12345,9 @@
           "prepayment",
           "extra_costs",
           "discount",
+          "discount_rule",
+          "urgency_fee",
+          "urgency_rule",
           "warranty",
           "warranty_term",
           "need_call",
@@ -12154,6 +12418,10 @@
           "discount": {
             "$ref": "#/components/schemas/Money",
             "description": "Скидка, в копейках."
+          },
+          "discount_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Способ расчёта скидки от исходного итога."
           },
           "estimate_from": {
             "oneOf": [
@@ -12237,6 +12505,14 @@
             "type": "boolean",
             "description": "Нужны запчасти."
           },
+          "pickup_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Точка выдачи. Пусто — по месту приёма."
+          },
           "prepayment": {
             "$ref": "#/components/schemas/Money",
             "description": "Предоплата, в копейках."
@@ -12263,10 +12539,29 @@
             "format": "int64",
             "description": "Номер статуса."
           },
+          "storage_cell": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StockCellRef",
+                "description": "Где хранится устройство до выдачи."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
             "description": "Когда изменено (местное время предприятия)."
+          },
+          "urgency_fee": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Начисленная сумма за срочность, в копейках."
+          },
+          "urgency_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Способ расчёта наценки от исходного итога."
           },
           "version": {
             "type": "integer",
@@ -12367,6 +12662,7 @@
           "paid",
           "final_price",
           "discount",
+          "urgency_fee",
           "need_call",
           "need_parts",
           "barcode",
@@ -12518,6 +12814,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер статуса."
+          },
+          "urgency_fee": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Наценка за срочность в копейках."
           },
           "version": {
             "type": "integer",
@@ -12691,6 +12991,10 @@
             "$ref": "#/components/schemas/Money",
             "description": "Скидка, в копейках."
           },
+          "discount_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Скидка суммой или процентом. Не передавать одновременно с discount."
+          },
           "estimate_from": {
             "oneOf": [
               {
@@ -12764,6 +13068,14 @@
             "type": "boolean",
             "description": "Нужны запчасти."
           },
+          "pickup_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Точка выдачи. Пусто — по месту приёма."
+          },
           "received_at": {
             "type": "string",
             "format": "date-time",
@@ -12780,6 +13092,21 @@
             ],
             "format": "int64",
             "description": "Номер точки обслуживания; пусто — не указана."
+          },
+          "storage_cell": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StockCellRef",
+                "description": "Место устройства в шкафу. Пусто — снять с хранения."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "urgency_rule": {
+            "$ref": "#/components/schemas/PriceAdjustment",
+            "description": "Наценка за срочность суммой или процентом."
           },
           "warranty": {
             "type": "string",
@@ -12798,6 +13125,8 @@
         "required": [
           "id",
           "day",
+          "payment_method",
+          "payment_time",
           "amount",
           "received_by",
           "stage",
@@ -12832,6 +13161,24 @@
           "legacy": {
             "type": "boolean",
             "description": "Перенесён из предоплаты заказа или из MyWork 2."
+          },
+          "payment_method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaymentMethod",
+                "description": "Способ оплаты, если известен."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Фактическое время оплаты, если известно. Не зависит от времени внесения записи."
           },
           "received_by": {
             "type": "string",
@@ -13086,6 +13433,14 @@
           }
         ]
       },
+      "PaymentMethod": {
+        "type": "string",
+        "enum": [
+          "cash",
+          "card",
+          "transfer"
+        ]
+      },
       "PaymentStage": {
         "type": "string",
         "enum": [
@@ -13115,7 +13470,8 @@
           "settings_manage",
           "users_manage",
           "audit_view",
-          "assignments_use"
+          "assignments_use",
+          "cash"
         ]
       },
       "PermissionSet": {
@@ -13125,6 +13481,99 @@
         },
         "description": "Упорядоченное (по порядку объявления) множество прав.",
         "uniqueItems": true
+      },
+      "PriceAdjustment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "amount"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "percent_bps"
+            ],
+            "properties": {
+              "percent_bps": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          }
+        ],
+        "description": "Скидка или наценка. Процент задаётся в сотых долях (1250 = 12,5 %)."
+      },
+      "ReceiptDay": {
+        "type": "object",
+        "description": "Поступления за один день.",
+        "required": [
+          "day",
+          "totals"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ReceiptTotals"
+          }
+        }
+      },
+      "ReceiptTotals": {
+        "type": "object",
+        "description": "Общая сумма поступлений и суммы по способам оплаты.",
+        "required": [
+          "cash",
+          "card",
+          "transfer",
+          "unknown",
+          "total"
+        ],
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "cash": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "unknown": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Платежи без сведений о способе оплаты."
+          }
+        }
+      },
+      "ReceiptsReport": {
+        "type": "object",
+        "description": "Дни с платежами в календарном порядке и итог за весь период.",
+        "required": [
+          "days",
+          "totals"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDay"
+            }
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ReceiptTotals"
+          }
+        }
       },
       "ReorderRequest": {
         "type": "object",
@@ -13163,6 +13612,7 @@
           "master",
           "work_done",
           "discount",
+          "urgency_fee",
           "revenue",
           "costs",
           "profit"
@@ -13207,7 +13657,11 @@
           },
           "revenue": {
             "$ref": "#/components/schemas/Money",
-            "description": "Выручка после скидки."
+            "description": "Выручка с учётом срочности и скидки."
+          },
+          "urgency_fee": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Наценка за срочность в копейках."
           },
           "work_done": {
             "type": "string",
@@ -13374,7 +13828,7 @@
           },
           "revenue": {
             "$ref": "#/components/schemas/Money",
-            "description": "Выручка: итог минус скидка."
+            "description": "Выручка с учётом наценки за срочность и скидки."
           },
           "without_repair": {
             "type": "integer",
@@ -13500,13 +13954,24 @@
         "required": [
           "id",
           "name",
+          "address",
+          "hours",
+          "phone",
           "sort_order",
           "archived"
         ],
         "properties": {
+          "address": {
+            "type": "string",
+            "description": "Адрес точки для актов."
+          },
           "archived": {
             "type": "boolean",
             "description": "Скрыт из выбора (в архиве)."
+          },
+          "hours": {
+            "type": "string",
+            "description": "Часы работы."
           },
           "id": {
             "type": "integer",
@@ -13516,6 +13981,10 @@
           "name": {
             "type": "string",
             "description": "Название."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Телефон точки."
           },
           "sort_order": {
             "type": "integer",
@@ -13528,13 +13997,25 @@
         "type": "object",
         "description": "Частичное изменение точки обслуживания; не переданное поле не меняется.",
         "properties": {
+          "address": {
+            "type": "string",
+            "description": "Адрес точки для актов."
+          },
           "archived": {
             "type": "boolean",
             "description": "Скрыт из выбора (в архиве)."
           },
+          "hours": {
+            "type": "string",
+            "description": "Часы работы."
+          },
           "name": {
             "type": "string",
             "description": "Название."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Телефон точки."
           }
         },
         "additionalProperties": false

@@ -34,4 +34,8 @@ updated_at: string | null,
 /**
  * Готовые варианты шаблона этого вида (пусто у наклейки и калибровки).
  */
-presets: Array<TemplatePreset>, };
+presets: Array<TemplatePreset>, 
+/**
+ * Причина замены этой версии при печати, только администратору настроек.
+ */
+print_warning: string | null, };

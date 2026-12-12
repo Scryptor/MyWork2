@@ -34,13 +34,27 @@ function setStack(next: Entry[]) {
 	changed = next;
 }
 
+// В процессе закрытия вложенного окна стек может измениться до всплытия того же события.
+const escapeOwner = new WeakMap<KeyboardEvent, Entry>();
+function captureEscape(e: KeyboardEvent) {
+	if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+	const top = stack.at(-1);
+	if (!top) return;
+	if (e.repeat) {
+		e.preventDefault();
+		e.stopPropagation();
+		return;
+	}
+	escapeOwner.set(e, top);
+}
+
 function onKeydown(e: KeyboardEvent) {
 	// A bits-ui layer that handled this Escape calls preventDefault (it may already be gone from the
 	// stack by now); Escape during IME input cancels the composition.
 	if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
 	const top = stack[stack.length - 1];
 	// bits-ui closes popups and modals itself; only panels are ours to close.
-	if (top?.kind === 'panel') top.close();
+	if (top?.kind === 'panel' && escapeOwner.get(e) === top) top.close();
 }
 
 /** Stack of open overlays: tells hotkeys to stand down and closes the top panel on Esc. */
@@ -48,6 +62,7 @@ export const layers = {
 	/** `element`: of a modal or a panel, read when needed (it may render after the layer opens). */
 	open(kind: LayerKind, close: () => void, element?: () => Element | null): () => void {
 		if (!listening) {
+			window.addEventListener('keydown', captureEscape, true);
 			window.addEventListener('keydown', onKeydown);
 			listening = true;
 		}
@@ -79,6 +94,14 @@ export const layers = {
 			return entry.element?.()?.contains(node) ?? false;
 		}
 		return true;
+	},
+	/** Оставшееся окно или панель, куда можно вернуть фокус. */
+	focusSurface(exclude?: Element | null): HTMLElement | null {
+		for (let i = stack.length - 1; i >= 0; i--) {
+			const root = stack[i]?.element?.();
+			if (root instanceof HTMLElement && root.isConnected && root !== exclude) return root;
+		}
+		return null;
 	},
 	get topKind(): LayerKind | null {
 		void changed;

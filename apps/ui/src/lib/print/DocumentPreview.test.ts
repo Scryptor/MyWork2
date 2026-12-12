@@ -42,6 +42,8 @@ afterEach(() => {
 const live = () => made.filter((u) => !revoked.includes(u));
 
 const pages = (n: number, width_mm = 210, height_mm = 297): DocumentPages => ({
+	barcode_text_only: false,
+	standard_fallback: false,
 	dpi: 110,
 	layout: 'two_per_a4',
 	width_mm,
@@ -68,6 +70,18 @@ const request = (over: Partial<PreviewRequest> = {}): PreviewRequest => ({
 });
 
 describe('the preview', () => {
+	it('warns when a barcode only prints as text or a saved template fails', async () => {
+		render(DocumentPreview, {
+			request: request({ kind: 'cell_sticker', kinds: ['cell_sticker'], target: { rackId: 7 } }),
+			load: async () => ({ ...pages(1, 40, 30), barcode_text_only: true, standard_fallback: true }),
+			save: vi.fn(),
+			print: null,
+			onclose: () => {}
+		});
+		expect(await screen.findByText(/Штрихкод не помещается/)).toBeInTheDocument();
+		expect(screen.getByText(/Использован стандартный шаблон/)).toBeInTheDocument();
+	});
+
 	it('shows the pages of the document as pictures of blob addresses', async () => {
 		render(DocumentPreview, {
 			request: request(),

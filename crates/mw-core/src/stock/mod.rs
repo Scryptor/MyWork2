@@ -5,6 +5,7 @@ mod items;
 mod parts;
 mod photos;
 mod places;
+pub(crate) use places::resolve_cell;
 pub(crate) mod racks;
 
 pub use parts::{NewOrderPart, OrderPart, OrderParts};
@@ -256,6 +257,11 @@ pub struct StockFilter {
     /// Слова поиска (все должны найтись); одно целое число находит ещё позицию с этим номером.
     /// Пусто — все позиции.
     pub query: String,
+    /// Искать только среди удалённых позиций.
+    pub deleted: bool,
+    /// Точное совпадение бренда и модели после нормализации, если они заданы.
+    pub brand: Option<String>,
+    pub model: Option<String>,
     /// Только «Докупить»: остаток ниже порога.
     pub restock: bool,
     /// Код шкафа или ячейки (явный): только позиции оттуда, слова `query` действуют вместе с ним.

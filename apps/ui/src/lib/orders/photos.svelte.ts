@@ -165,10 +165,11 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 		const run = (async () => {
 			try {
 				const list = await api.list(owner);
+				if (mine !== listSeq) return;
 				attachments = [...list, ...arrived.filter((a) => !list.some((l) => l.id === a.id))];
 				error = null;
 			} catch (e) {
-				error = errorMessage(e);
+				if (mine === listSeq) error = errorMessage(e);
 			} finally {
 				if (mine === listSeq) loading = false;
 			}
@@ -281,7 +282,22 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 		}));
 		pending = [...pending, ...batch.map((b) => b.tile)];
 		const run = tail.then(async () => {
-			for (const { file, tile } of batch) await send(file, tile);
+			// Пока загружался список, на сервере могли уже быть фотографии.
+			// Плитки сразу видны в очереди, но свободные места проверяем перед отправкой.
+			let notified = false;
+			for (const { file, tile } of batch) {
+				if (guard && tile.photo) {
+					while (loading) await listing;
+					if (error || photos.length >= guard.max) {
+						pending = pending.filter((p) => p.id !== tile.id);
+						if (!notified)
+							toast.show({ message: error ? ru.media.loadFailed : guard.limitMessage });
+						notified = true;
+						continue;
+					}
+				}
+				await send(file, tile);
+			}
 		});
 		tail = run;
 		return run;

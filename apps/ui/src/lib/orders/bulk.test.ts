@@ -484,3 +484,33 @@ describe('performBulk', () => {
 		expect(h.toasts[0]?.message).toMatch(/^Не удалось у 1 заказа/);
 	});
 });
+
+it('при массовой выдаче сверяет сумму, не повторяет платёж после конфликта и не отменяет чужую выдачу', async () => {
+	const { api } = fakeServer([order(1), order(2), order(3)]);
+	const h = harness();
+	const issue = vi.fn(async (id: number) => {
+		if (id === 1) throw apiError('conflict');
+		return { order: order(id, { status_id: 4 }), replayed: id === 2 };
+	});
+	const requests = new Map([
+		[1, { payment: 10000, expected_paid: 5000 }],
+		[2, { payment: 1000, expected_paid: 0 }],
+		[3, { expected_paid: 0 }]
+	]);
+	const result = await performBulk(
+		[item(1), item(2), item(3)],
+		{ kind: 'status', statusId: 4, stamp: true, requests },
+		{ statusName, canClearIssuedAt: true },
+		{ api, issue, ...h.deps }
+	);
+	expect(issue).toHaveBeenCalledTimes(3);
+	expect(issue).toHaveBeenCalledWith(1, 1, {
+		payment: 10000,
+		expected_paid: 5000,
+		stamp_issued_at: true,
+		status_id: 4
+	});
+	expect(result.done.map((o) => o.id)).toEqual([3]);
+	expect(result.failed.map((o) => o.id)).toEqual([1, 2]);
+	expect(api.changeStatus).not.toHaveBeenCalled();
+});

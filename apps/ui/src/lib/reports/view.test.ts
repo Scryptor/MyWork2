@@ -41,7 +41,7 @@ describe('report view in the address', () => {
 	it.each(['yesterday', 'last_7', 'last_30'] as const)(
 		'keeps %s relative in links on either tab',
 		(period) => {
-			for (const tab of ['orders', 'moves'] as const) {
+			for (const tab of ['orders', 'moves', 'receipts'] as const) {
 				const view = { ...plain, tab, period, servicePointId: 3 };
 				const query = reportViewToSearch(view);
 				expect(query).toContain(`period=${period}`);

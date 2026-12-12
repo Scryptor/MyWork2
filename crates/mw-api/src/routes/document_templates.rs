@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use mw_core::documents::{DocumentBytes, DocumentOutput, DocumentRequest};
+use mw_core::documents::{DocumentOutput, DocumentRequest};
 use mw_core::{
     DocumentField, DocumentTemplate, DocumentTemplateInfo, LegacyTemplate, TemplateSave,
 };
@@ -133,15 +133,7 @@ pub(super) async fn preview_template(
         .core
         .export_document(&actor, request, DocumentOutput::Png { dpi })
         .await?;
-    let DocumentBytes::Png(pages) = file.bytes else {
-        return Err(mw_core::CoreError::Internal("Превью вернуло не PNG".into()).into());
-    };
-    Ok(no_store(png_response(
-        &pages,
-        file.page_size_mm,
-        file.layout,
-        dpi,
-    )))
+    Ok(no_store(png_response(file, dpi)?))
 }
 
 /// Typst-код, который печатает то же, что блок шаблона (право «настройки»). Блок, который в код не

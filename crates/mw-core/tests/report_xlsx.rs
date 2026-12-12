@@ -100,7 +100,8 @@ async fn seed(t: &TestCore, brand: &str) -> Result<(), CoreError> {
             a.id,
             a.version,
             OrderPatch {
-                final_price: Some(Some(rub(1000))),
+                final_price: Some(Some(rub(950))),
+                urgency_rule: Some(mw_domain::money::PriceAdjustment::Amount(rub(50))),
                 discount: Some(rub(100)),
                 extra_costs: Some(rub(200)),
                 work_done: Some("Замена дисплея".into()),
@@ -206,10 +207,10 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 
         let orders = book.worksheet_range("Заказы").unwrap();
         let head: Vec<String> = orders.rows().next().unwrap().iter().map(text).collect();
-        assert_eq!(head.len(), 20);
+        assert_eq!(head.len(), 21);
         assert_eq!(head[0], "№ заказа");
         assert_eq!(head[3], "Дней в сервисе");
-        assert_eq!(head[19], "Без ремонта");
+        assert_eq!(head[20], "Без ремонта");
         for h in &head {
             assert!(!h.contains("Пароль") && !h.contains("ключ"), "{h}");
         }
@@ -219,7 +220,8 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
         assert_eq!(text(&body[0][col("Мастер")]), "Антон");
         assert_eq!(text(&body[0][col("Без ремонта")]), "");
         assert_eq!(text(&body[0][col("Выполненные работы")]), "Замена дисплея");
-        assert_eq!(num(&body[0][col("Итог")]), 1000.0);
+        assert_eq!(num(&body[0][col("Итог")]), 950.0);
+        assert_eq!(num(&body[0][col("За срочность")]), 50.0);
         assert_eq!(num(&body[0][col("Скидка")]), 100.0);
         assert_eq!(num(&body[0][col("Затраты")]), 300.0);
         assert_eq!(num(&body[0][col("Прибыль")]), 600.0);

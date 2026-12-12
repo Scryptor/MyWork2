@@ -35,8 +35,8 @@ pub use dto::{
     LegacyImportStart, LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint,
     NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery,
     OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
-    ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange, StockListQuery, StockPage,
-    StockRackQuery, TemplatePreview, VersionParam,
+    ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
+    StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
 pub use mw_core::documents::CellStickerRequest;

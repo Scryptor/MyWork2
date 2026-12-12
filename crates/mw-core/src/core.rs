@@ -45,6 +45,8 @@ pub struct Core {
     pub(crate) export_gate: BlockingGate,
     /// Где строятся шаблоны со своим Typst-кодом.
     pub(crate) code_renderer: CodeRenderer,
+    /// Последние отказы шаблонов этой базы за время работы сервера.
+    pub(crate) print_warnings: Arc<crate::document_templates::PrintWarnings>,
     /// Корень папки данных: файлы вложений лежат в `<корень>/attachments`.
     pub(crate) data_dir: Option<PathBuf>,
     /// Фоновые задачи, которые нельзя бросать при остановке (перенос файлов черновиков, импорт).
@@ -89,6 +91,7 @@ impl Core {
             render_gate: BlockingGate::new(MAX_CONCURRENT_RENDERS, "сбой построения документа"),
             export_gate: BlockingGate::new(MAX_CONCURRENT_EXPORTS, "сбой построения файла"),
             code_renderer: CodeRenderer::Missing,
+            print_warnings: Arc::default(),
             data_dir: None,
             background: TaskTracker::new(),
             shutdown: CancellationToken::new(),

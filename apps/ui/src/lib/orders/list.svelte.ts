@@ -34,6 +34,7 @@ export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): Orde
 			row.status_id !== o.status_id && kind && kind !== 'issued' ? row.paid : row.prepayment,
 		final_price: o.final_price,
 		discount: o.discount,
+		urgency_fee: o.urgency_fee,
 		need_call: o.need_call,
 		need_parts: o.need_parts,
 		barcode: o.barcode,

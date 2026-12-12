@@ -11,7 +11,7 @@
 	import type { ClientListItem } from '$api/ClientListItem';
 	import { listDictionary } from '#lib/api/catalogs.js';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
-	import { getClient, similarClients } from '#lib/api/clients.js';
+	import { getClient, mergedClient, similarClients } from '#lib/api/clients.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { countLabel, dialNumber, displayName } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -67,6 +67,7 @@
 	let loadError = $state<string | null>(null);
 	/** The client is not there: deleted, or merged into another. Asking again cannot help. */
 	let gone = $state(false);
+	let successor = $state.raw<Client | null>(null);
 	let sources = $state.raw<string[]>([]);
 	let similar = $state.raw<ClientListItem[]>([]);
 
@@ -105,6 +106,7 @@
 
 	async function load(id: number | null) {
 		const mine = ++token;
+		successor = null;
 		if (id === null) {
 			swap(null);
 			loadError = null;
@@ -124,8 +126,16 @@
 		} catch (e) {
 			if (mine !== token) return;
 			swap(null);
-			gone = e instanceof ApiError && e.code === 'not_found';
-			loadError = errorMessage(e);
+			if (e instanceof ApiError && e.code === 'not_found') {
+				try {
+					const next = await mergedClient(id);
+					if (mine === token) successor = next;
+				} catch (why) {
+					if (mine !== token) return;
+					gone = why instanceof ApiError && why.code === 'not_found';
+					loadError = errorMessage(why);
+				}
+			} else loadError = errorMessage(e);
 		}
 	}
 
@@ -270,8 +280,15 @@
 				/>
 				<ClientOrders clientId={client.id} onopen={openOrder} />
 			{/key}
+		{:else if successor}
+			{@const next = successor}
+			<Callout tone="info" title={t.mergedTitle}>
+				{t.movedTo(displayName(next.full_name) || t.noName, next.id)}
+				{#snippet actions()}
+					<Button size="sm" onclick={() => onopenclient(next.id)}>{t.goToClient}</Button>
+				{/snippet}
+			</Callout>
 		{:else if gone}
-			<!-- The server does not say where a merge went: the client is deleted or merged, no link. -->
 			<Callout tone="info" title={t.gone}>{t.goneHint}</Callout>
 		{:else if loadError}
 			<Callout tone="danger" title={t.loadFailed}>

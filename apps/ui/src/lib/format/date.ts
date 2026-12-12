@@ -66,7 +66,7 @@ export function nowLocal(): LocalDateTime {
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0');
-const time = (t: LocalDateTime) => `${p2(t.hour)}:${p2(t.minute)}`;
+export const formatTime = (t: LocalDateTime) => `${p2(t.hour)}:${p2(t.minute)}`;
 /** Day number for differences in calendar days; the time of day is ignored. */
 export const dayNumber = (t: LocalDateTime) => Date.UTC(t.year, t.month - 1, t.day) / 86_400_000;
 
@@ -78,16 +78,16 @@ export function formatRelative(value: string, now: LocalDateTime): string {
 	const t = parseLocalDateTime(value);
 	if (!t) return value;
 	const diff = dayNumber(now) - dayNumber(t);
-	if (diff === 0) return `сегодня ${time(t)}`;
-	if (diff === 1) return `вчера ${time(t)}`;
+	if (diff === 0) return `сегодня ${formatTime(t)}`;
+	if (diff === 1) return `вчера ${formatTime(t)}`;
 	if (t.year !== now.year) return dotted(t);
-	return `${t.day} ${SHORT_MONTHS[t.month - 1]} ${time(t)}`;
+	return `${t.day} ${SHORT_MONTHS[t.month - 1]} ${formatTime(t)}`;
 }
 
 export function formatFull(value: string): string {
 	const t = parseLocalDateTime(value);
 	if (!t) return value;
-	return `${t.day} ${FULL_MONTHS[t.month - 1]} ${t.year}, ${time(t)}`;
+	return `${t.day} ${FULL_MONTHS[t.month - 1]} ${t.year}, ${formatTime(t)}`;
 }
 
 /** «07.03.2026» of a moment already parsed (one computed here, such as the end of a warranty). */
@@ -131,4 +131,28 @@ export function formatDayMonth(value: string): string {
 export function formatMonthYear(value: string): string {
 	const t = parseLocalDateTime(value);
 	return t ? `${SHORT_MONTHS[t.month - 1]} ${t.year}` : value;
+}
+
+/** Время с точностью до минуты. На цифровой клавиатуре можно набрать четыре цифры подряд. */
+export function readTime(text: string): string | null {
+	const withColon = text.replace(/^(\d{2})(\d{2})$/, '$1:$2');
+	const match = /^(\d{1,2}):(\d{2})$/.exec(withColon);
+	if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return null;
+	return match[1]!.padStart(2, '0') + ':' + match[2];
+}
+
+/** Время платежа по местным часам предприятия. */
+export function paymentTime(text: string): string | undefined {
+	const clock = readTime(text);
+	return clock ? clock + ':00' : undefined;
+}
+
+export function formatPaymentTime(text: string): string {
+	return readTime(text.slice(0, 5)) ?? '';
+}
+
+/** Исправление календарного дня заказа сохраняет часы, минуты и секунды предприятия. */
+export function replaceDay(moment: string | null, day: string): string {
+	const t = moment && parseLocalDateTime(moment);
+	return t ? `${day}T${formatTime(t)}:${p2(t.second)}` : startOfDay(day);
 }

@@ -366,6 +366,23 @@ test('a point is added, archived and brought back', async ({ page }) => {
 	await field.press('Enter');
 	await expect(rowOf(page, name)).toContainText('в 0 заказах');
 	await expect(rowOf(page, name).getByRole('combobox')).toHaveCount(0);
+	const detailsButton = rowOf(page, name).getByRole('button', { name: /Реквизиты/ });
+	await detailsButton.click();
+	const details = page.getByRole('dialog', { name: `Реквизиты точки «${name}»` });
+	const address = details.getByRole('textbox', { name: 'Адрес' });
+	const hours = details.getByRole('textbox', { name: 'Часы работы' });
+	const phone = details.getByRole('textbox', { name: 'Телефон' });
+	await address.fill(`ул. Садовая, ${id}`);
+	await hours.fill('Ежедневно');
+	await phone.fill('11-22-33');
+	await phone.press('ControlOrMeta+Enter');
+	await expect(details).toHaveCount(0);
+	await page.reload();
+	await detailsButton.click();
+	await expect(address).toHaveValue(`ул. Садовая, ${id}`);
+	await expect(hours).toHaveValue('Ежедневно');
+	await expect(phone).toHaveValue('11-22-33');
+	await details.getByRole('button', { name: 'Отмена' }).click();
 
 	await rowOf(page, name).getByRole('button', { name: 'В архив' }).click();
 	await rowOf(page, name).getByRole('button', { name: 'Вернуть' }).click();

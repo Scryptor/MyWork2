@@ -29,6 +29,7 @@ export function editorOf(template: Template, api?: Partial<TemplateEditorApi>) {
 		custom: false,
 		version: 0,
 		updated_at: null,
+		print_warning: null,
 		presets: []
 	};
 	return createTemplateEditor(initial, {

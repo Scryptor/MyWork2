@@ -58,7 +58,9 @@ async fn same_values_change_nothing_anywhere() -> Result<(), CoreError> {
                     p.id,
                     ServicePointPatch {
                         name: Some("Центр ".into()),
-                        archived: Some(false)
+                        archived: Some(false),
+                        address: Some(" ".into()),
+                        ..Default::default()
                     }
                 )
                 .await?,

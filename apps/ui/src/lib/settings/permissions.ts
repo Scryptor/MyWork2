@@ -12,7 +12,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
 	{
 		id: 'orders',
 		label: ru.roles.groups.orders,
-		permissions: ['orders_create', 'orders_edit', 'orders_delete', 'order_dates_edit']
+		permissions: ['orders_create', 'orders_edit', 'orders_delete', 'order_dates_edit', 'cash']
 	},
 	{
 		id: 'clients',

@@ -974,7 +974,8 @@ async fn import_turns_master_names_into_master_users() {
                 "orders_edit",
                 "stock_view",
                 "clients_view",
-                "assignments_use"
+                "assignments_use",
+                "cash"
             ])
         );
         for id in [5, 6, 10] {
@@ -1056,7 +1057,8 @@ async fn import_keeps_the_builtin_roles() {
                     "clients_view",
                     "clients_create",
                     "clients_edit",
-                    "assignments_use"
+                    "assignments_use",
+                    "cash"
                 ])
             ),
             "{}",
@@ -1070,7 +1072,8 @@ async fn import_keeps_the_builtin_roles() {
                 "orders_edit",
                 "stock_view",
                 "clients_view",
-                "assignments_use"
+                "assignments_use",
+                "cash"
             ])
         );
         assert_eq!(roles.len(), 4);

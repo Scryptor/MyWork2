@@ -72,8 +72,8 @@ async fn insert_payment(
     order_id: i64,
     amount: i64,
     request_key: Option<&str>,
-) -> Result<order_payment::Model, DbErr> {
-    order_payment::ActiveModel {
+) -> Result<i64, DbErr> {
+    order_payment::Entity::insert(order_payment::ActiveModel {
         id: NotSet,
         order_id: Set(order_id),
         day: Set(NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
@@ -85,9 +85,11 @@ async fn insert_payment(
         added_at: Set(at(2026, 11, 20, 10, 0)),
         legacy: Set(false),
         request_key: Set(request_key.map(str::to_owned)),
-    }
-    .insert(db)
+        ..Default::default()
+    })
+    .exec(db)
     .await
+    .map(|row| row.last_insert_id)
 }
 
 async fn payments_of(db: &DatabaseConnection, order_id: i64) -> Vec<order_payment::Model> {
@@ -173,7 +175,11 @@ async fn orders_with_payments_are_left_alone() {
 
         mw_db::migrate(&db).await.unwrap();
 
-        assert_eq!(payments_of(&db, o).await, [existing], "{label}");
+        let payments = payments_of(&db, o).await;
+        assert_eq!(payments.len(), 1, "{label}");
+        assert_eq!((payments[0].id, payments[0].amount), (existing, 20_000));
+        assert_eq!(payments[0].payment_method, None);
+        assert_eq!(payments[0].payment_time, None);
     }
 }
 
@@ -197,5 +203,42 @@ async fn payments_need_an_order_and_a_unique_key() {
         insert_payment(&db, second, 100, Some("k")).await.unwrap();
         insert_payment(&db, first, 100, None).await.unwrap();
         insert_payment(&db, first, 100, None).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cash_permission_preserves_payment_access_without_extending_create_only_roles() {
+    use mw_db::entity::role;
+    for (label, db) in all_backends_up_to(28).await {
+        for (name, permissions) in [
+            ("Оператор", r#"["orders_create"]"#),
+            ("Редактор", r#"["orders_edit","unknown"]"#),
+        ] {
+            role::ActiveModel {
+                name: Set(name.to_owned()),
+                permissions: Set(permissions.to_owned()),
+                version: Set(10),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        mw_db::migrate(&db).await.unwrap();
+        for r in role::Entity::find().all(&db).await.unwrap() {
+            let permissions: Vec<String> = serde_json::from_str(&r.permissions).unwrap();
+            assert_eq!(
+                permissions.iter().any(|p| p == "cash"),
+                r.name != "Оператор",
+                "{label} {}",
+                r.name
+            );
+            if r.name == "Редактор" {
+                assert_eq!(r.version, 11);
+                assert!(permissions.iter().any(|p| p == "unknown"));
+            } else if r.name == "Оператор" {
+                assert_eq!(r.version, 10);
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { OrderPart } from '$api/OrderPart';
-	import { errorMessage } from '#lib/api/client.js';
+	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatRelative } from '#lib/format/date.js';
@@ -53,7 +53,7 @@
 		try {
 			await parts.giveBack(p.id);
 		} catch (e) {
-			toast.show({ message: t.giveBackFailed(errorMessage(e)), tone: 'danger' });
+			toast.show({ message: t.giveBackFailed(errorReason(e)), tone: 'danger' });
 		}
 	}
 </script>

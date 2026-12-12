@@ -1,3 +1,5 @@
+import type { ReceiptsReport } from '$api/ReceiptsReport';
+import type { ReceiptsReportQuery } from '$api/ReceiptsReportQuery';
 import type { DebtReport } from '$api/DebtReport';
 import type { MovesReport } from '$api/MovesReport';
 import type { MovesReportQuery } from '$api/MovesReportQuery';
@@ -31,3 +33,7 @@ export const orderReportDetails = (query: OrderReportQuery, signal?: AbortSignal
 /** Все положительные остатки по выданным заказам, в том числе за прошлые периоды. */
 export const debtReport = (signal?: AbortSignal) =>
 	request<DebtReport>('GET', '/reports/debts', { signal });
+
+/** Поступления за период группируются по фактическому дню оплаты. */
+export const receiptsReport = (query: ReceiptsReportQuery, signal?: AbortSignal) =>
+	request<ReceiptsReport>('GET', '/reports/receipts', { query, signal });

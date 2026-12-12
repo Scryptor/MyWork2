@@ -24,7 +24,8 @@ export const CLIENT_FIELDS = [
 	'address',
 	'note',
 	'source',
-	'blacklisted'
+	'blacklisted',
+	'discount_rule'
 ] as const satisfies readonly (keyof Client & keyof ClientPatch)[];
 
 export type ClientField = (typeof CLIENT_FIELDS)[number];

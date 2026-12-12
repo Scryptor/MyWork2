@@ -80,7 +80,7 @@ pub const LINK_SAMPLES: [(&str, &str); 5] = [
     ("google_maps", "https://maps.google.com/?q=example"),
 ];
 
-static FIELDS: [FieldDef; 41] = [
+static FIELDS: [FieldDef; 45] = [
     field("order.number", "заказ.номер", "Номер заказа", "1234", ""),
     field(
         "order.barcode",
@@ -185,6 +185,13 @@ static FIELDS: [FieldDef; 41] = [
         "500 руб.",
         "",
     ),
+    field(
+        "order.urgency_fee",
+        "заказ.срочность",
+        "За срочность",
+        "100 руб.",
+        "",
+    ),
     field("order.discount", "заказ.скидка", "Скидка", "200 руб.", ""),
     field(
         "order.price",
@@ -193,13 +200,13 @@ static FIELDS: [FieldDef; 41] = [
         "2 000 руб.",
         "",
     ),
-    field("order.due", "заказ.к_оплате", "К оплате", "1 300 руб.", ""),
+    field("order.due", "заказ.к_оплате", "К оплате", "1 400 руб.", ""),
     field("order.paid", "заказ.оплачено", "Оплачено", "500 руб.", ""),
     field(
         "order.remaining",
         "заказ.остаток",
         "Остаток",
-        "1 300 руб.",
+        "1 400 руб.",
         "",
     ),
     field(
@@ -285,8 +292,29 @@ static FIELDS: [FieldDef; 41] = [
     field(
         "point.name",
         "точка.название",
-        "Точка приёма",
+        "Точка обслуживания",
         "Центральная",
+        "",
+    ),
+    field(
+        "point.address",
+        "точка.адрес",
+        "Адрес точки",
+        "г. Энск, ул. Мастеров, д. 5",
+        "",
+    ),
+    field(
+        "point.hours",
+        "точка.часы",
+        "Часы работы точки",
+        "Ежедневно 10:00–20:00",
+        "",
+    ),
+    field(
+        "point.phone",
+        "точка.телефон",
+        "Телефон точки",
+        "+7 900 000-00-01",
         "",
     ),
     field(
@@ -376,7 +404,7 @@ mod tests {
 
     #[test]
     fn link_fields_are_not_static() {
-        assert_eq!(FIELDS.len(), 41);
+        assert_eq!(FIELDS.len(), 45);
         let issue: Vec<_> = fields_for(DocumentKind::IssueAct).map(|f| f.key).collect();
         assert!(issue.contains(&"order.paid") && issue.contains(&"order.remaining"));
         for key in ["firm.telegram", "firm.google_maps", "firm.yandex_maps"] {

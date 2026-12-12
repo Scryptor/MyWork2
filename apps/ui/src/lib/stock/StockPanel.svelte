@@ -8,9 +8,11 @@
 	import type { StockItem } from '$api/StockItem';
 	import type { StockRack } from '$api/StockRack';
 	import { listDictionary } from '#lib/api/catalogs.js';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { deleteStockItem, getStockItem, listStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { isConflict } from '#lib/app/entity-editor.svelte.js';
+	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
@@ -28,10 +30,12 @@
 	import {
 		closeStockEditor,
 		createStockEditor,
+		STOCK_EDIT_FIELDS,
 		stockUnsavedText,
+		type StockEditField,
 		type StockEditor
 	} from './editor.svelte.js';
-	import { MAX_STOCK_PHOTOS, stockFieldErrors } from './fields.js';
+	import { MAX_STOCK_PHOTOS, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import StockFields from './StockFields.svelte';
 	import StockPlaces from './StockPlaces.svelte';
 	import StockHistory from './StockHistory.svelte';
@@ -68,7 +72,8 @@
 		brand: [] as string[],
 		color: [] as string[]
 	});
-	let confirming = $state(false);
+	let deleting = $state.raw<StockItem | null>(null);
+	let previous = $state.raw<StockItem | null>(null);
 	/** The racks to put into; null until they are known (or when they could not be asked). */
 	let racks = $state.raw<StockRack[] | null>(null);
 
@@ -152,6 +157,7 @@
 	}
 
 	function swap(next: StockEditor | null) {
+		deleting = null;
 		const old = editor;
 		editor = next;
 		// What was typed is still saved; a failure is told.
@@ -204,22 +210,48 @@
 			})
 	);
 
-	/** «Удалить позицию»: on the newest version; what was typed goes first. */
+	async function askDelete() {
+		const ed = editor;
+		if (!ed || !(await saved(ed)) || ed !== editor) return;
+		previous = null;
+		deleting = ed.item;
+	}
+
+	function fieldText(row: StockItem, field: StockEditField) {
+		if (field === 'price') return formatMoney(row.price);
+		if (field === 'quantity') return t.pieces(row.quantity);
+		return String(row[field]) || '—';
+	}
+
+	const placement = (row: StockItem) =>
+		row.places.map((p) => t.places.line(p.code, p.quantity)).join(', ') || '—';
+
+	/** Разрешение на удаление относится только к той версии, которую видел сотрудник. */
 	async function remove() {
 		const ed = editor;
-		if (!ed) return;
+		const seen = deleting;
+		if (!ed || !seen || ed.item.id !== seen.id) return;
 		try {
-			await ed.run(async (version) => {
-				await deleteStockItem(ed.item.id, version);
-				return ed.item;
-			});
+			await ed.run(
+				async (version) => {
+					await deleteStockItem(seen.id, version);
+					return ed.item;
+				},
+				{ expectedVersion: seen.version }
+			);
 		} catch (e) {
-			// A refusal is told; the dialog stays for another try.
-			toast.show({ message: t.deleteFailed(errorMessage(e)), tone: 'danger' });
-			throw e;
+			if (editor !== ed) return;
+			if (isConflict(e) && ed.item.version > seen.version) {
+				previous = seen;
+				deleting = ed.item;
+			} else {
+				toast.show({ message: t.deleteFailed(errorReason(e)), tone: 'danger' });
+			}
+			return false;
 		}
 		stockCount.refresh();
 		toast.show({ message: t.deleted });
+		if (editor !== ed) return;
 		// Nothing of it is left to save.
 		ed.drop();
 		ondeleted?.();
@@ -227,7 +259,7 @@
 	}
 
 	const menu = $derived<MenuItem[]>([
-		{ label: t.deleteItem, icon: Trash2, danger: true, onselect: () => (confirming = true) }
+		{ label: t.deleteItem, icon: Trash2, danger: true, onselect: () => void askDelete() }
 	]);
 </script>
 
@@ -294,14 +326,46 @@
 </SlideOver>
 
 <ConfirmDialog
-	bind:open={confirming}
-	title={t.deleteTitle}
-	description={t.deleteText}
+	bind:open={() => deleting !== null, (v) => !v && (deleting = null)}
+	title={previous ? t.deleteConflict : t.deleteTitle}
+	description={previous ? t.deleteReview : t.deleteText}
 	confirmLabel={t.deleteItem}
 	onconfirm={remove}
-/>
+>
+	{#snippet details()}
+		{#if deleting}
+			<div class="review">
+				<strong>{deleting.display_name} · {t.article(deleting.id)}</strong>
+				{#if previous}
+					{#each STOCK_EDIT_FIELDS as field (field)}
+						{#if previous[field] !== deleting[field]}
+							<div>
+								{STOCK_FIELDS[field]} · {fieldText(previous, field)} →
+								<strong>{fieldText(deleting, field)}</strong>
+							</div>
+						{/if}
+					{/each}
+					{#if placement(previous) !== placement(deleting)}
+						<div>
+							{t.places.title} · {placement(previous)} → <strong>{placement(deleting)}</strong>
+						</div>
+					{/if}
+					<div>{t.deleteText}</div>
+				{:else}
+					<div>{t.pieces(deleting.quantity)} · {formatMoney(deleting.price)}</div>
+				{/if}
+			</div>
+		{/if}
+	{/snippet}
+</ConfirmDialog>
 
 <style>
+	.review {
+		display: grid;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+		overflow-wrap: anywhere;
+	}
 	.meta {
 		display: flex;
 		flex-wrap: wrap;

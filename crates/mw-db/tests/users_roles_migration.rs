@@ -52,12 +52,12 @@ async fn new_base_has_builtin_master_and_clerk_roles() {
         );
         assert_eq!(
             roles["Мастер"],
-            (MASTER_PERMISSIONS.to_owned(), 3),
+            (MASTER_PERMISSIONS.to_owned(), 4),
             "{label}"
         );
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 3),
+            (CLERK_PERMISSIONS.to_owned(), 4),
             "{label}"
         );
     }
@@ -103,7 +103,7 @@ async fn existing_role_with_the_same_name_is_neither_doubled_nor_changed() {
         assert_eq!(roles["Мастер"], ("[]".to_owned(), 1), "{label}");
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 3),
+            (CLERK_PERMISSIONS.to_owned(), 4),
             "{label}"
         );
     }

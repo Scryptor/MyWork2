@@ -220,3 +220,45 @@ async fn cell_sticker_is_not_for_order_batches() {
         );
     }
 }
+
+#[tokio::test]
+async fn preview_warns_only_about_text_barcodes_in_the_selection() {
+    for t in cores().await {
+        let rack = t
+            .core
+            .create_stock_rack(
+                &admin(),
+                NewStockRack {
+                    code: "ABCDEFGH".into(),
+                    label: "Полки".into(),
+                    shelves: 2,
+                    cells_per_shelf: 2,
+                    service_point_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        for (width, dpi, pages, expected) in [
+            (40.0, 203, None, true),
+            (40.0, 203, Some("1"), false),
+            (40.0, 203, Some("2"), true),
+            (58.0, 203, None, false),
+            (40.0, 300, None, false),
+        ] {
+            let mut request = req(rack.id, None);
+            request.options.label_mm = Some((width, 30.0));
+            request.options.dpi = Some(dpi);
+            request.pages = pages.map(|s| PageSelection::parse(s).unwrap());
+            let file = t
+                .core
+                .export_cell_stickers(&admin(), request, DocumentOutput::Png { dpi: 110 })
+                .await
+                .unwrap();
+            assert_eq!(
+                file.barcode_text_only, expected,
+                "{} {width} {dpi} {pages:?}",
+                t.label
+            );
+        }
+    }
+}

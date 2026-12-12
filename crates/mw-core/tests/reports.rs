@@ -825,6 +825,8 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
             }
         }
         let payment = |amount, key: &str| mw_core::NewOrderPayment {
+            payment_method: None,
+            payment_time: None,
             day: core.now().date(),
             amount: rub(amount),
             request_key: key.to_owned(),
@@ -857,6 +859,110 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
         let report = core.debt_report(&reader).await?;
         assert_eq!(report.total, rub(518));
         assert_eq!(report.clients[0].orders.len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn price_rules_follow_price_but_snapshot_the_client_at_intake() -> Result<(), CoreError> {
+    use serde_json::json;
+    for t in cores().await {
+        relax_issue(&t).await;
+        let core = &t.core;
+        let a = admin();
+        let seed = core.create_order(&a, sample_new_order()).await?;
+        let patch = |v| serde_json::from_value(v).unwrap();
+        let rule = json!({"percent_bps": 1250});
+        let c = core
+            .update_client(
+                &a,
+                seed.client_id,
+                1,
+                serde_json::from_value(json!({"discount_rule": rule})).unwrap(),
+            )
+            .await?;
+        assert!(
+            audit_json(core, "client.updated")
+                .await
+                .contains("персональная скидка")
+        );
+        let stale = core
+            .update_client(
+                &a,
+                c.id,
+                1,
+                serde_json::from_value(json!({"discount_rule": rule})).unwrap(),
+            )
+            .await?;
+        assert_eq!(stale.version, c.version);
+        assert_eq!(count_audit(core, "client.updated").await, 1);
+        let new = || NewOrder {
+            client: ClientRef::Existing(c.id),
+            prepayment: rub(100),
+            ..sample_new_order()
+        };
+        let o = core.create_order(&a, new()).await?;
+        assert_eq!(
+            o.discount_rule,
+            mw_domain::money::PriceAdjustment::PercentBps(1250)
+        );
+        assert_eq!(o.discount, Money::ZERO);
+        core.update_client(
+            &a,
+            c.id,
+            c.version,
+            serde_json::from_value(json!({"discount_rule":{"amount":5000}})).unwrap(),
+        )
+        .await?;
+        assert_eq!(core.create_order(&a, new()).await?.discount, rub(50));
+        let changed = core
+            .update_order(
+                &a,
+                o.id,
+                o.version,
+                patch(json!({"final_price":100004,"urgency_rule":{"percent_bps":2000}})),
+            )
+            .await?;
+        assert_eq!(changed.discount.kopecks(), 12501);
+        assert_eq!(changed.urgency_fee.kopecks(), 20001);
+        let same = core
+            .update_order(&a, o.id, 1, patch(json!({"discount_rule":rule})))
+            .await?;
+        assert_eq!(same.version, changed.version);
+        for invalid in [
+            json!({"discount_rule":{"percent_bps":10001}}),
+            json!({"urgency_rule":{"amount":-1}}),
+            json!({"discount":1,"discount_rule":rule}),
+        ] {
+            assert!(matches!(
+                core.update_order(&a, o.id, same.version, patch(invalid))
+                    .await,
+                Err(CoreError::Validation(_))
+            ));
+        }
+        let revised = core
+            .update_order(&a, o.id, same.version, patch(json!({"final_price":200000})))
+            .await?;
+        assert_eq!(revised.discount, rub(250));
+        core.issue_order(&a, o.id, revised.version).await?;
+        assert_eq!(core.debt_report(&a).await?.total, rub(2050));
+        let totals = core
+            .order_report(&a, &ReportFilter::default())
+            .await?
+            .totals;
+        assert_eq!((totals.revenue, totals.profit), (rub(2150), rub(2150)));
+        let other = core.create_order(&a, new()).await?;
+        let reset = core
+            .update_order(
+                &a,
+                other.id,
+                other.version,
+                patch(json!({"discount":0,"urgency_rule":{"amount":6000},"final_price":50000})),
+            )
+            .await?;
+        assert_eq!(reset.discount, Money::ZERO);
+        assert_eq!(reset.urgency_fee, rub(60));
+        assert_eq!(core.create_order(&a, new()).await?.discount, rub(50));
     }
     Ok(())
 }

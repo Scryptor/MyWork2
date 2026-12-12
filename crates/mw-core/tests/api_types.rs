@@ -49,6 +49,8 @@ const NULLABLE: &[(&str, &str)] = &[
     ("SettingsPatch", "default_service_point_id"),
     ("SettingsPatch", "default_master_user_id"),
     ("OrderPatch", "service_point_id"),
+    ("OrderPatch", "pickup_point_id"),
+    ("OrderPatch", "storage_cell"),
     ("OrderPatch", "master_user_id"),
     ("OrderPatch", "issued_at"),
     ("OrderPatch", "client_part"),
@@ -312,6 +314,23 @@ where
                 .contains("\"null\"")
         );
     }
+    if matches!(name.as_ref(), "NewOrder" | "NewOrderPayment") {
+        // Старые клиенты не передают способ и время. Явный null запрещён.
+        for (field, ty) in [
+            ("payment_method", "PaymentMethod"),
+            ("payment_time", "string"),
+        ] {
+            assert!(expected.remove(field));
+            assert_eq!(ts_field_type(&decl, field), ty);
+            assert!(!schema["properties"][field].to_string().contains("\"null\""));
+            let mut invalid = complete.clone();
+            invalid[field] = json!(null);
+            assert!(
+                serde_json::from_value::<T>(invalid).is_err(),
+                "{name}.{field}"
+            );
+        }
+    }
     assert_eq!(required, expected, "{name}: required в OpenAPI");
     assert_eq!(
         decl.matches("?:").count(),
@@ -335,9 +354,23 @@ where
 }
 
 #[test]
+fn payments_without_optional_details_round_trip() {
+    let old = json!({
+        "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1"
+    });
+    let payment: NewOrderPayment = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(payment).unwrap(), old);
+    let order = serde_json::to_value(NewOrder::default()).unwrap();
+    assert!(order.get("payment_time").is_none());
+    assert!(order.get("payment_method").is_none());
+    assert!(serde_json::from_value::<NewOrder>(order).is_ok());
+}
+
+#[test]
 fn request_bodies_agree_on_required_fields() {
     check_new::<NewOrderPayment>(
-        json!({ "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1" }),
+        json!({ "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1",
+                "payment_method": "card", "payment_time": "12:45:00" }),
     );
     check_new::<NewStatus>(json!({ "name": "А", "kind": "open", "color": "blue" }));
     check_new::<NewClient>(
@@ -367,7 +400,8 @@ fn request_bodies_agree_on_required_fields() {
         "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,
         "malfunction": "", "internal_comment": "", "master_user_id": null, "estimate_from": null,
         "estimate_to": null,
-        "prepayment": 0, "warranty": "30 дней", "need_call": false, "need_parts": false,
+        "prepayment": 1000, "payment_method": "cash", "payment_time": "11:15:00",
+        "warranty": "30 дней", "need_call": false, "need_parts": false,
         "attachment_draft": null, "request_key": null
     }));
 }

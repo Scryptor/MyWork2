@@ -15,7 +15,7 @@ async fn intake_creates_client_order_barcode_and_audit() -> Result<(), CoreError
         let o = t
             .core
             .create_order(
-                &actor_with(&[Permission::OrdersCreate]),
+                &actor_with(&[Permission::OrdersCreate, Permission::Cash]),
                 NewOrder {
                     prepayment: Money::from_rubles(2000),
                     ..sample_new_order()

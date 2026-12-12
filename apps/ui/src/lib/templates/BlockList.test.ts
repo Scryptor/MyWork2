@@ -66,6 +66,7 @@ function editorOf(blocks: Block[]) {
 		custom: false,
 		version: 0,
 		updated_at: null,
+		print_warning: null,
 		presets: []
 	};
 	const api: TemplateEditorApi = {

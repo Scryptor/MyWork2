@@ -22,13 +22,24 @@ async fn payments_are_added_listed_and_removed() {
                 Some(&token),
                 Some(json!({
                     "day": "2026-11-11", "amount": 150_000,
-                    "received_by": "Иванов", "request_key": "k-1"
+                    "received_by": "Иванов", "request_key": "k-1",
+                    "payment_method": "card", "payment_time": "08:24:00"
                 })),
             )
             .await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
         assert_eq!(r.body["payments"][0]["day"], json!("2026-11-11"));
         assert_eq!(r.body["paid"], json!(150_000));
+        assert_eq!(r.body["payments"][0]["payment_method"], "card");
+        assert_eq!(r.body["payments"][0]["payment_time"], "08:24:00");
+        let report = t
+            .get(
+                "/api/v1/reports/receipts?from=2026-11-11&to=2026-11-11",
+                Some(&token),
+            )
+            .await;
+        assert_eq!(report.status, 200);
+        assert_eq!(report.body["totals"]["card"], 150_000);
         assert_eq!(t.get(&url, Some(&token)).await.body, r.body);
         let pid = r.body["payments"][0]["id"].as_i64().unwrap();
         let del = format!("{url}/{pid}");

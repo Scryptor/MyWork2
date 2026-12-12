@@ -115,9 +115,10 @@ fn acts_have_their_own_rows_terms_and_signatures() {
         "МастерИванов И. И.",
         "Гарантия30 дней",
         "Стоимость2 000 руб.",
+        "За срочность100 руб.",
         "Скидка200 руб.",
         "Предоплата500 руб.",
-        "К оплате1 300 руб.",
+        "К оплате1 400 руб.",
         "претензий к внешнему виду",
         "Получил",
         "Выдал",
@@ -169,6 +170,7 @@ fn empty_fields_print_mywork2_texts_or_hide_the_row() {
     let mut data = sample_data(DocumentKind::IssueAct);
     for key in [
         "order.master",
+        "order.urgency_fee",
         "order.discount",
         "order.prepayment",
         "order.issued",
@@ -181,10 +183,11 @@ fn empty_fields_print_mywork2_texts_or_hide_the_row() {
     assert_eq!(out.matches("Акт выдачи № 1234 от").count(), 2, "{out:?}");
     // The sample firm is on «ул. Мастеров».
     let out = out.replace("Мастеров", "");
-    for hidden in ["Мастер", "Скидка", "Предоплата", "Телефон"] {
+    for hidden in ["Мастер", "За срочность", "Скидка", "Предоплата", "Телефон"]
+    {
         assert!(!out.contains(hidden), "{hidden}: {out:?}");
     }
-    assert_eq!(out.matches("К оплате1 300 руб.").count(), 2, "{out:?}");
+    assert_eq!(out.matches("К оплате1 400 руб.").count(), 2, "{out:?}");
 }
 
 #[test]
@@ -431,6 +434,45 @@ fn write_previews() {
         if name.contains("_203dpi") {
             let png = &doc.png_pages(400).expect("png")[0];
             std::fs::write(dir.join(format!("{name}-closeup.png")), png).expect("write");
+        }
+    }
+}
+
+#[test]
+fn acts_use_point_details_and_identify_the_intake_act() {
+    for (kind, _) in ACTS {
+        let mut data = sample_data(kind);
+        for (key, value) in [
+            ("point.address", "ул. Садовая, 17"),
+            ("point.hours", "Пн–Пт 09:00–18:00"),
+            ("point.phone", "11-22-33"),
+        ] {
+            data.values.insert(key.into(), value.into());
+        }
+        for template in [
+            standard_template(kind),
+            mw_docs::presets(kind).remove(0).template,
+        ] {
+            let out = render(&template, &data, &RenderOptions::default())
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}"))
+                .text();
+            for key in ["point.address", "point.hours", "point.phone"] {
+                assert_eq!(
+                    out.matches(&data.values[key]).count(),
+                    2,
+                    "{kind:?}: {key} {out:?}"
+                );
+            }
+            if matches!(
+                kind,
+                DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+            ) {
+                assert_eq!(
+                    out.matches("Акт приёма№ 1234 от 22 ноября 2026").count(),
+                    2,
+                    "{kind:?}: {out:?}"
+                );
+            }
         }
     }
 }

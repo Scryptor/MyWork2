@@ -4,6 +4,8 @@ import type { OrderPayments } from '$api/OrderPayments';
 export const payment: OrderPayment = {
 	id: 8,
 	day: '2026-11-18',
+	payment_method: null,
+	payment_time: null,
 	amount: 150_000,
 	received_by: 'Иванов',
 	stage: 'before_issue',

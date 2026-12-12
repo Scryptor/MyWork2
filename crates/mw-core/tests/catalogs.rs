@@ -566,6 +566,7 @@ async fn unchanged_names_skip_the_collision_check_for_legacy_data() -> Result<()
                 name: Set(name.into()),
                 sort_order: Set(i as i32),
                 archived: Set(false),
+                ..Default::default()
             }
             .insert(t.core.db())
             .await
@@ -580,6 +581,7 @@ async fn unchanged_names_skip_the_collision_check_for_legacy_data() -> Result<()
                 ServicePointPatch {
                     name: Some("Центр".into()),
                     archived: Some(true),
+                    ..Default::default()
                 },
             )
             .await?;

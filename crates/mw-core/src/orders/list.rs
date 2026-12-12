@@ -176,6 +176,8 @@ pub struct OrderListItem {
     pub final_price: Option<Money>,
     /// Скидка, в копейках.
     pub discount: Money,
+    /// Наценка за срочность в копейках.
+    pub urgency_fee: Money,
     /// Нужно позвонить клиенту.
     pub need_call: bool,
     /// Нужны запчасти.
@@ -211,6 +213,7 @@ struct Row {
     estimate_to: Option<i64>,
     final_price: Option<i64>,
     discount: i64,
+    urgency_fee: i64,
     need_call: bool,
     need_parts: bool,
     barcode: String,
@@ -243,6 +246,7 @@ impl OrderListItem {
             paid: sums.paid,
             final_price: r.final_price.map(Money::from_kopecks),
             discount: Money::from_kopecks(r.discount),
+            urgency_fee: Money::from_kopecks(r.urgency_fee),
             need_call: r.need_call,
             need_parts: r.need_parts,
             barcode: r.barcode,
@@ -361,6 +365,7 @@ impl Core {
             .expr_as(o(order::Column::EstimateTo), "estimate_to")
             .expr_as(o(order::Column::FinalPrice), "final_price")
             .expr_as(o(order::Column::Discount), "discount")
+            .expr_as(o(order::Column::UrgencyFee), "urgency_fee")
             .expr_as(o(order::Column::NeedCall), "need_call")
             .expr_as(o(order::Column::NeedParts), "need_parts")
             .expr_as(o(order::Column::Barcode), "barcode")

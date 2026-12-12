@@ -31,7 +31,7 @@
 	// Phone: the layer fills the screen and closes with «Назад» (←) at the top left.
 	const CloseIcon = $derived(display.phone ? ArrowLeft : X);
 
-	const focusReturn = dialogFocus();
+	const focusReturn = dialogFocus(() => content);
 	$effect(() => {
 		if (!open) return;
 		return untrack(() => {

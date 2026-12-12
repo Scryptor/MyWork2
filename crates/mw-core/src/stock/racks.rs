@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mw_db::entity::{service_point, stock_item, stock_place, stock_rack};
+use mw_db::entity::{order, service_point, stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
 use mw_domain::stock_place::{
     Grid, MAX_RACK_LABEL_CHARS, cell_code, codes_change, lost_cells, normalize_rack_code,
@@ -131,6 +131,35 @@ async fn all_rows(conn: &impl ConnectionTrait) -> Result<Vec<stock_rack::Model>,
         .await?)
 }
 
+/// Устройства клиентов не входят в остатки запчастей. Проверяем их отдельно.
+async fn check_devices(
+    conn: &impl ConnectionTrait,
+    rack: &stock_rack::Model,
+    new_grid: Option<Grid>,
+) -> Result<(), CoreError> {
+    let places = order::Entity::find()
+        .filter(order::Column::StorageRackId.eq(rack.id))
+        .filter(order::Column::DeletedAt.is_null())
+        .select_only()
+        .columns([
+            order::Column::Id,
+            order::Column::StorageShelf,
+            order::Column::StorageCell,
+        ])
+        .into_tuple::<(i64, i32, i32)>()
+        .all(conn)
+        .await?;
+    for (id, shelf, cell) in places {
+        if new_grid.is_none_or(|g| !g.contains(shelf, cell)) {
+            let code = cell_code(&rack.code, grid(rack), shelf, cell);
+            return Err(CoreError::InUse(format!(
+                "В ячейке {code} хранится устройство по заказу № {id}. Сначала измените место в заказе."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Занятые ячейки шкафа (с хотя бы одним местом), по полкам и ячейкам.
 pub(crate) async fn occupied_cells(
     conn: &impl ConnectionTrait,
@@ -175,38 +204,27 @@ pub(crate) fn occupied_refusal(code: &str, grid: Grid, cells: &[(i32, i32)]) -> 
     CoreError::InUse(text)
 }
 
-/// Занятые ячейки, подходящие под фильтр. Узнанное из `query` место — его занятые ячейки
-/// (без «Докупить»); явное место — вместе со словами и «Докупить».
+/// Подсвечиваем только ячейки в границах выбранного места. Для позиций в них
+/// действуют те же условия, что у списка, в том числе «Докупить».
 async fn found_cells(
     conn: &impl ConnectionTrait,
     filter: &StockFilter,
 ) -> Result<HashSet<(i64, i32, i32)>, CoreError> {
     let scope = place_scope(conn, filter).await?;
-    let mut places = stock_place::Entity::find();
-    match &scope {
-        Some(s) if !s.with_words => {
-            let live = stock_item::Entity::find()
-                .filter(stock_item::Column::DeletedAt.is_null())
-                .select_only()
-                .column(stock_item::Column::Id)
-                .into_query();
-            places = place_rows(s).filter(stock_place::Column::StockItemId.in_subquery(live));
-        }
-        _ => {
-            let words = !filter.query.trim().is_empty();
-            if scope.is_none() && !words && !filter.restock {
-                return Ok(HashSet::new());
-            }
-            let items = stock_item::Entity::find()
-                .filter(stock_item::Column::DeletedAt.is_null())
-                .filter(filter_condition(filter, scope.as_ref()))
-                .select_only()
-                .column(stock_item::Column::Id)
-                .into_query();
-            places = places.filter(stock_place::Column::StockItemId.in_subquery(items));
-        }
+    if scope.is_none() && filter.query.trim().is_empty() && !filter.restock {
+        return Ok(HashSet::new());
     }
+    let places = scope
+        .as_ref()
+        .map_or_else(stock_place::Entity::find, place_rows);
+    let items = stock_item::Entity::find()
+        .filter(stock_item::Column::DeletedAt.is_null())
+        .filter(filter_condition(filter, scope.as_ref()))
+        .select_only()
+        .column(stock_item::Column::Id)
+        .into_query();
     Ok(places
+        .filter(stock_place::Column::StockItemId.in_subquery(items))
         .all(conn)
         .await?
         .into_iter()
@@ -439,6 +457,7 @@ impl Core {
             return one(&tx, id).await;
         }
         if grid_touched {
+            check_devices(&tx, &current, Some(grid(&m))).await?;
             let lost: HashSet<(i32, i32)> =
                 lost_cells(grid(&current), grid(&m)).into_iter().collect();
             let blocked: Vec<(i32, i32)> = occupied_cells(&tx, id)
@@ -492,6 +511,7 @@ impl Core {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
         let rack = load(&tx, id).await?;
+        check_devices(&tx, &rack, None).await?;
         let occupied = occupied_cells(&tx, id).await?;
         if !occupied.is_empty() {
             return Err(occupied_refusal(&rack.code, grid(&rack), &occupied));

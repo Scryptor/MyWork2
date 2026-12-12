@@ -548,6 +548,49 @@ describe('«Повторить» of a failed upload to a draft', () => {
 });
 
 describe('createStockMedia', () => {
+	it('дожидается списка и делит одно свободное место между двумя добавлениями', async () => {
+		const list = deferred<Attachment[]>();
+		const api = stockApi({ list: () => list.promise });
+		const m = createStockMedia(9, api);
+		const first = m.add([file('a.png'), file('b.png')]);
+		const second = m.add([file('c.png')]);
+		await Promise.resolve();
+		expect(api.upload).not.toHaveBeenCalled();
+		list.resolve([attachment(1), attachment(2)]);
+		await Promise.all([first, second, m.idle()]);
+		expect(api.upload).toHaveBeenCalledTimes(1);
+		expect(m.photos.map((a) => a.name)).toEqual(['p1.png', 'p2.png', 'a.png']);
+		expect(m.pending).toEqual([]);
+		expect(messages()).toContain('У позиции не больше 3 фото');
+	});
+
+	it('запоздалый список не освобождает места после более нового ответа', async () => {
+		const first = deferred<Attachment[]>();
+		const api = stockApi({
+			list: vi
+				.fn()
+				.mockReturnValueOnce(first.promise)
+				.mockResolvedValue([attachment(1), attachment(2), attachment(3)])
+		});
+		const m = createStockMedia(9, api);
+		await m.reload();
+		first.resolve([]);
+		await m.add([file('a.png')]);
+		expect(api.upload).not.toHaveBeenCalled();
+		expect(m.photos).toHaveLength(3);
+	});
+
+	it('не отправляет вслепую при ошибке списка и разрешает после успешной загрузки', async () => {
+		const api = stockApi({
+			list: vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue([])
+		});
+		const m = createStockMedia(9, api);
+		await m.add([file('a.png')]);
+		expect(api.upload).not.toHaveBeenCalled();
+		await m.reload();
+		await m.add([file('a.png')]);
+		expect(api.upload).toHaveBeenCalledTimes(1);
+	});
 	function stockApi(over: Partial<MediaApi> = {}): MediaApi {
 		let next = 500;
 		return {

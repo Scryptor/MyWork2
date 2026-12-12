@@ -130,6 +130,10 @@
 							{#if row.client_name}{@render field(ru.order.client, row.client_name)}{/if}
 							{#if row.master}{@render field(ru.order.master, row.master)}{/if}
 							{#if row.work_done}{@render field(ru.order.workDone, row.work_done)}{/if}
+							{#if row.urgency_fee}{@render field(
+									ru.order.urgency,
+									formatMoney(row.urgency_fee)
+								)}{/if}
 							{#if row.discount}{@render field(ru.order.discount, formatMoney(row.discount))}{/if}
 							{@render sums(row)}
 						</span>

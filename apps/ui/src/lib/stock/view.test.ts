@@ -19,10 +19,17 @@ const plain: StockView = {
 	restock: false,
 	asText: false,
 	map: false,
+	deleted: false,
 	point: null
 };
 
 describe('stock view in the address', () => {
+	it('поиск удалённых позиций сохраняет запрос и не ищет по бывшему месту', () => {
+		const v = fromSearch('q=A&view=deleted');
+		expect(v).toMatchObject({ query: 'A', deleted: true, map: false });
+		expect(stockViewToSearch(v)).toBe('q=A&view=deleted');
+		expect(stockViewToQuery(v)).toMatchObject({ query: 'A', deleted: true, as_text: true });
+	});
 	it('the default view is an empty address: by name, A to Z, everything', () => {
 		expect(DEFAULT_STOCK_SORT).toEqual({ columnId: 'name', descending: false });
 		expect(stockViewToSearch(plain)).toBe('');
@@ -52,6 +59,7 @@ describe('stock view in the address', () => {
 			sort: { columnId: 'price', descending: true },
 			restock: true,
 			map: false,
+			deleted: false,
 			point: null
 		});
 	});

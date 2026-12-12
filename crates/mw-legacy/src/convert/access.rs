@@ -18,7 +18,7 @@ const SUFFIX: &str = "MyWork 2";
 /// Флаг группы → права.
 const FLAG_PERMISSIONS: &[(&str, &[Permission])] = &[
     ("addZapis", &[Permission::OrdersCreate]),
-    ("saveZapis", &[Permission::OrdersEdit]),
+    ("saveZapis", &[Permission::OrdersEdit, Permission::Cash]),
     ("delZapis", &[Permission::OrdersDelete]),
     ("editDates", &[Permission::OrderDatesEdit]),
     ("graf", &[Permission::ReportsView]),
@@ -371,7 +371,7 @@ mod tests {
         assert!(!roles[2].permissions.contains(Permission::DataExport));
         assert_eq!(
             roles[2].permissions,
-            PermissionSet::from_codes(["orders_edit", "clients_view", "clients_edit"])
+            PermissionSet::from_codes(["orders_edit", "clients_view", "clients_edit", "cash"])
         );
         assert_eq!(
             users

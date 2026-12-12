@@ -2,6 +2,7 @@ use chrono::NaiveDateTime;
 use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{client, client_phone, order};
+use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::permission::Permission;
 use mw_domain::phone::{normalize_phone, phone_key};
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
@@ -40,6 +41,8 @@ pub struct ClientPhone {
 /// Клиент.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct Client {
+    /// Скидка для новых заказов клиента.
+    pub discount_rule: PriceAdjustment,
     /// Номер клиента.
     pub id: i64,
     /// ФИО клиента.
@@ -66,6 +69,10 @@ impl Client {
     pub(crate) fn from_parts(m: client::Model, phones: Vec<ClientPhone>) -> Self {
         Self {
             id: m.id,
+            discount_rule: PriceAdjustment::from_parts(
+                Money::from_kopecks(m.discount),
+                m.discount_bps,
+            ),
             full_name: m.full_name,
             phones,
             address: m.address,
@@ -104,6 +111,10 @@ pub struct NewClient {
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct ClientPatch {
+    /// Скидка для будущих заказов. Нулевая сумма снимает скидку.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub discount_rule: Option<PriceAdjustment>,
     /// ФИО клиента.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -275,6 +286,9 @@ pub(crate) async fn insert_client(
         note: Set(new.note.trim().to_owned()),
         source: Set(new.source.trim().to_owned()),
         blacklisted: Set(new.blacklisted),
+        discount: Set(0),
+        discount_bps: Set(None),
+        merged_into_id: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
         deleted_at: Set(None),
@@ -440,6 +454,8 @@ pub(crate) async fn find_live(
 
 /// Новые значения полей клиента.
 pub(crate) struct ClientFields<'a> {
+    pub discount: Money,
+    pub discount_bps: Option<i32>,
     pub full_name: &'a str,
     pub phones: &'a [ClientPhone],
     pub address: &'a str,
@@ -468,6 +484,8 @@ pub(crate) async fn apply_client_fields(
         .col_expr(client::Column::Phone, Expr::value(main.clone()))
         .col_expr(client::Column::PhoneKey, Expr::value(phone_key(&main)))
         .col_expr(client::Column::Address, Expr::value(f.address))
+        .col_expr(client::Column::Discount, Expr::value(f.discount.kopecks()))
+        .col_expr(client::Column::DiscountBps, Expr::value(f.discount_bps))
         .col_expr(client::Column::Note, Expr::value(f.note))
         .col_expr(client::Column::Source, Expr::value(f.source))
         .col_expr(client::Column::Blacklisted, Expr::value(f.blacklisted))
@@ -595,6 +613,16 @@ impl Core {
             .source
             .map_or_else(|| current.source.clone(), |v| v.trim().to_owned());
         let blacklisted = patch.blacklisted.unwrap_or(current.blacklisted);
+        let previous = PriceAdjustment::from_parts(
+            Money::from_kopecks(current.discount),
+            current.discount_bps,
+        );
+        let rule = patch.discount_rule.unwrap_or(previous);
+        let (discount, discount_bps) =
+            rule.resolve(None, AdjustmentKind::Discount)
+                .ok_or_else(|| {
+                    CoreError::Validation(vec![FieldError::new("discount_rule", "out_of_range")])
+                })?;
 
         let validated = validate_client(&full_name, &raw_phones);
         let phones = validated
@@ -605,7 +633,11 @@ impl Core {
         let mut note_change = |field: &'static str, differs: bool, value: Value| {
             if differs {
                 changed.insert(field.to_owned(), value);
-                names.push(field);
+                names.push(if field == "discount_rule" {
+                    "персональная скидка"
+                } else {
+                    field
+                });
             }
         };
         note_change(
@@ -614,6 +646,7 @@ impl Core {
             json!(full_name),
         );
 
+        note_change("discount_rule", rule != previous, json!(rule));
         note_change("phones", phones != current_phones, json!(phones));
         note_change("address", address != current.address, json!(address));
         note_change("note", note != current.note, json!(note));
@@ -657,6 +690,8 @@ impl Core {
             expected_version,
             now,
             ClientFields {
+                discount,
+                discount_bps,
                 full_name: &full_name,
                 phones: &phones,
                 address: &address,

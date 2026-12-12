@@ -18,6 +18,7 @@
 		children,
 		footer,
 		dismissible = true,
+		abovePopup = false,
 		onclose
 	}: {
 		open: boolean;
@@ -31,6 +32,7 @@
 		footer?: Snippet;
 		/** `false` while a request runs: Esc, a click outside and «✕» leave the dialog open. */
 		dismissible?: boolean;
+		abovePopup?: boolean;
 		onclose?: () => void;
 	} = $props();
 
@@ -38,7 +40,7 @@
 	const CloseIcon = $derived(display.phone ? ArrowLeft : X);
 
 	let content = $state<HTMLElement | null>(null);
-	const focusReturn = dialogFocus();
+	const focusReturn = dialogFocus(() => content);
 	$effect(() => {
 		if (!open) return;
 		return untrack(() => {
@@ -64,7 +66,7 @@
 	}}
 >
 	<Dialog.Portal>
-		<Dialog.Overlay class="mw-scrim" />
+		<Dialog.Overlay class="mw-scrim {abovePopup ? 'above-popup' : ''}" />
 		<Dialog.Content
 			bind:ref={content}
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
@@ -73,9 +75,9 @@
 				if (!dismissible) e.preventDefault();
 			}}
 			onCloseAutoFocus={focusReturn.closed}
-			class="mw-dialog {size} {position === 'bottom' ? 'bottom' : ''} {display.phone
-				? 'phone'
-				: ''}"
+			class="mw-dialog {abovePopup ? 'above-popup' : ''} {size} {position === 'bottom'
+				? 'bottom'
+				: ''} {display.phone ? 'phone' : ''}"
 		>
 			<div class="mw-dialog-head">
 				<Dialog.Title class="mw-dialog-title" level={2}>{title}</Dialog.Title>

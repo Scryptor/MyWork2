@@ -257,3 +257,27 @@ test.describe('a touch screen', () => {
 		expect(tapped, 'a tap at the top of «Статус» goes to the field').toBe(true);
 	});
 });
+
+test('подсказка точки поверх фильтров сохраняет черновик и возвращает фокус', async ({
+	page,
+	request
+}) => {
+	const p = await request.post('/api/v1/service-points', { data: { name: uniq('Точка') } });
+	expect(p.ok()).toBe(true);
+	await page.goto('/orders');
+	await page.getByRole('button', { name: /^Фильтры/ }).click();
+	const menu = page.getByRole('dialog', { name: 'Фильтры' });
+	const field = menu.getByRole('combobox', { name: 'Бренд' });
+	await field.fill(uniq('Бренд'));
+	await field.press('Tab');
+	const before = await field.inputValue();
+	const icon = menu.getByRole('button', { name: 'Что такое «Точка»' });
+	await icon.click();
+	const hint = page.getByRole('dialog', { name: 'Точка', exact: true });
+	await expect(hint).toContainText('верхней панели');
+	await hint.getByRole('button', { name: 'Понятно' }).click();
+	await expect(icon).toBeFocused();
+	await expect(field).toHaveValue(before);
+	await expectHint(page, menu, 'Точка', 'верхней панели');
+	await expect(menu).toBeVisible();
+});

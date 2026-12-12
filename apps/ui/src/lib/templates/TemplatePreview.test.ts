@@ -21,6 +21,8 @@ afterEach(() => {
 const code = (s: string): Block => ({ copies: 'both', body: { type: 'typst_code', code: s } });
 const PAGES: DocumentPages = {
 	layout: 'one_per_page',
+	barcode_text_only: false,
+	standard_fallback: false,
 	dpi: 96,
 	width_mm: 210,
 	height_mm: 297,
@@ -77,4 +79,17 @@ describe('TemplatePreview: the errors of own code', () => {
 		await vi.advanceTimersByTimeAsync(400);
 		expect(editor.diagnostics).toEqual([]);
 	});
+});
+
+it('warns about a text-only barcode and clears the warning on a new preview', async () => {
+	vi.useFakeTimers();
+	previewTemplate.mockResolvedValueOnce({ ...PAGES, barcode_text_only: true });
+	const template = templateOf('cell_sticker', []);
+	const { rerender } = render(TemplatePreview, { kind: 'cell_sticker', template, orderId: null });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.getByText(/Штрихкод не помещается/)).toBeInTheDocument();
+	previewTemplate.mockResolvedValueOnce(PAGES);
+	await rerender({ template: { ...template, font_size_pt: 10 } });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.queryByText(/Штрихкод не помещается/)).toBeNull();
 });

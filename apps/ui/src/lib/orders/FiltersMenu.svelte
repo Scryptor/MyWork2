@@ -246,6 +246,7 @@
 			{#if pointItems.length > 1}
 				<Select
 					label={t.point}
+					help={t.pointHelp}
 					items={pointItems}
 					bind:value={() => draft.pointId, (v) => (draft.pointId = v ?? TOP_BAR_POINT)}
 				/>

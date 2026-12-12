@@ -44,11 +44,25 @@ export function pointOptions(
 	racks: readonly StockRack[],
 	points: readonly ServicePoint[]
 ): { value: string; label: string }[] {
-	const used = new Set(racks.map((r) => r.service_point_id));
+	const used = new Map<number | null, number>();
+	for (const r of racks) {
+		const id = r.service_point_id;
+		used.set(id, (used.get(id) ?? 0) + r.cells.filter((c) => c.found).length);
+	}
+	const option = (id: number | null, label: string) => {
+		const found = used.get(id);
+		used.delete(id);
+		return {
+			value: id === null ? NO_POINT : String(id),
+			label: found ? `${label} · ${found}` : label
+		};
+	};
 	const out = points
 		.filter((p) => used.has(p.id))
-		.map((p) => ({ value: String(p.id), label: p.name }));
-	if (used.has(null)) out.push({ value: NO_POINT, label: ru.stock.map.noPoint });
+		.map((p) => option(p.id, p.archived ? ru.order.pointArchived(p.name) : p.name));
+	// После изменения справочника в другом окне новая точка может быть только в ответе карты.
+	for (const id of used.keys()) if (id !== null) out.push(option(id, `№ ${id}`));
+	if (used.has(null)) out.push(option(null, ru.stock.map.noPoint));
 	return out;
 }
 

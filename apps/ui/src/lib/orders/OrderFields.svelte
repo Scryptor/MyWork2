@@ -8,6 +8,10 @@
 	import { resolve } from '$app/paths';
 	import type { Client } from '$api/Client';
 	import type { Order } from '$api/Order';
+	import type { StockRack } from '$api/StockRack';
+	import type { StockCellRef } from '$api/StockCellRef';
+	import { listStockRacks } from '#lib/api/stock.js';
+	import { cellOptions, sameCell } from '#lib/stock/places.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -27,6 +31,9 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
+	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
+	import { adjustmentText } from '#lib/format/money.js';
+	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import PatternField from '#lib/ui/PatternField.svelte';
 	import Section from '#lib/ui/Section.svelte';
@@ -105,8 +112,11 @@
 		work_done: t.workDone,
 		master_user_id: t.master,
 		service_point_id: t.point,
+		pickup_point_id: t.pickup,
+		storage_cell: t.storage,
 		final_price: t.finalPrice,
-		discount: t.discount,
+		discount_rule: t.discount,
+		urgency_rule: t.urgency,
 		extra_costs: t.extraCosts,
 		warranty: t.warrantyTerm,
 		need_call: ru.flags.needCall,
@@ -181,13 +191,69 @@
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
 
+	const statusKind = $derived(app.statusById(order.status_id)?.kind);
+	const pickupOptions = $derived.by(() => {
+		const intake = shown('service_point_id');
+		const options = pointOptions.filter((p) => p.value !== NO_POINT && !p.disabled);
+		options.unshift({
+			value: NO_POINT,
+			label: intake ? `${t.atIntake} · ${pointLabel(intake)}` : t.atIntake
+		});
+		const picked = order.pickup_point_id;
+		if (picked != null && !options.some((p) => p.value === picked))
+			options.push({ value: picked, label: t.pointArchived(pointLabel(picked)), disabled: true });
+		return options;
+	});
+
+	let racks = $state.raw<StockRack[]>([]);
+	let rackFailure = $state(false);
+	let reload = $state(0);
+	const mayStore = $derived(app.can('stock_view') && !order.deleted_at && statusKind !== 'issued');
+	$effect(() => {
+		if (!mayStore) return;
+		void reload;
+		let active = true;
+		rackFailure = false;
+		listStockRacks({}).then(
+			(result) => {
+				if (active) racks = result;
+			},
+			() => {
+				if (active) rackFailure = true;
+			}
+		);
+		return () => {
+			active = false;
+		};
+	});
+	const cells = $derived(cellOptions(racks));
+	const storageOptions = $derived.by(() => {
+		const labels = new Map(
+			racks.map((r) => [
+				r.id,
+				[r.label, r.service_point_id === null ? '' : pointLabel(r.service_point_id)]
+					.filter(Boolean)
+					.join(' · ')
+			])
+		);
+		return [
+			{ value: '-', label: t.unplaced },
+			...cells.map((c) => {
+				const name = labels.get(c.ref.rack_id);
+				return { value: c.value, label: name ? `${c.value} · ${name}` : c.value };
+			})
+		];
+	});
+	const codeOf = (at: StockCellRef | null) =>
+		at ? cells.find((c) => sameCell(at, c.ref))?.value : null;
+
 	// Money: an amount goes as it is typed; while the text is not an amount nothing is sent and the field
 	// keeps the last amount it wrote, so leaving it shows the error instead of the old sum.
-	type MoneyField = 'final_price' | 'discount' | 'extra_costs';
-	const MONEY: MoneyField[] = ['final_price', 'discount', 'extra_costs'];
+	type MoneyField = 'final_price' | 'extra_costs';
+	const MONEY: MoneyField[] = ['final_price', 'extra_costs'];
+	const fields = ['final_price', 'discount_rule', 'urgency_rule', 'extra_costs'] as const;
 	let invalid = $state<Record<MoneyField, boolean>>({
 		final_price: false,
-		discount: false,
 		extra_costs: false
 	});
 	const held: Partial<Record<MoneyField, number | null>> = {};
@@ -256,6 +322,11 @@
 	}
 
 	function asText(f: OrderField, v: unknown): string {
+		if (f === 'pickup_point_id') return typeof v === 'number' ? pointLabel(v) : t.atIntake;
+		if (f === 'storage_cell' && v) {
+			const at = v as StockCellRef;
+			return codeOf(at) ?? t.cellNumber(at.rack_id, at.shelf, at.cell);
+		}
 		if (f === 'service_point_id') return typeof v === 'number' ? pointLabel(v) : t.noPoint;
 		if (typeof v === 'boolean') return v ? t.yes : t.no;
 		if (v === null || v === '') return t.empty;
@@ -263,6 +334,7 @@
 		if (f === 'master_user_id' && typeof v === 'number') {
 			return masterName(dictionaries.masters, v, String(v));
 		}
+		if (f === 'discount_rule' || f === 'urgency_rule') return adjustmentText(v as PriceAdjustment);
 		if (MONEY.includes(f as MoneyField) && typeof v === 'number') return formatMoney(v);
 		if (f === 'device_pattern' && typeof v === 'string') return patternText(v);
 		return String(v);
@@ -284,6 +356,26 @@
 <div class="fields" onfocusout={leave}>
 	{#if conflicts.size > 0}
 		<Callout tone="warning" title={t.conflictTitle}>{t.conflictText}</Callout>
+	{/if}
+
+	{#if (statusKind === 'ready' && app.activePoints.length > 0) || order.pickup_point_id != null || conflicts.has('pickup_point_id')}
+		<div
+			class="flashable"
+			class:flash={flash(['pickup_point_id'])}
+			onanimationend={() => endFlash(['pickup_point_id'])}
+		>
+			<Select
+				id={idOf('pickup_point_id')}
+				label={t.pickup}
+				items={pickupOptions}
+				disabled={readonly}
+				bind:value={
+					() => shown('pickup_point_id') ?? NO_POINT,
+					(v) => autosave.commit('pickup_point_id', v === NO_POINT ? null : v)
+				}
+			/>
+			{@render dispute('pickup_point_id')}
+		</div>
 	{/if}
 
 	<Section title={t.client}>
@@ -399,22 +491,61 @@
 		</div>
 	</Section>
 
+	{#if mayStore && rackFailure}
+		<Callout tone="warning"
+			>{t.storageFailed}
+			{#snippet actions()}<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button
+				>{/snippet}
+		</Callout>
+	{:else if mayStore && cells.length}
+		<div
+			class="flashable"
+			class:flash={flash(['storage_cell'])}
+			onanimationend={() => endFlash(['storage_cell'])}
+		>
+			<Select
+				id={idOf('storage_cell')}
+				label={t.storage}
+				items={storageOptions}
+				help={t.storageHelp}
+				disabled={readonly}
+				bind:value={
+					() => codeOf(shown('storage_cell')) ?? '-',
+					(v) => autosave.commit('storage_cell', cells.find((c) => c.value === v)?.ref ?? null)
+				}
+			/>
+			{@render dispute('storage_cell')}
+		</div>
+	{/if}
+
 	<Section title={t.money}>
 		<p class="line muted num">
 			{estimate ? `${t.estimate} ${estimate}` : t.noEstimate}
 		</p>
 		<div class="money">
-			{#each MONEY as f (f)}
+			{#each fields as f (f)}
 				<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
-					<MoneyInput
-						id={idOf(f)}
-						label={LABELS[f]}
-						help={HELP[f]}
-						nullable={f === 'final_price'}
-						disabled={readonly}
-						bind:invalid={invalid[f]}
-						bind:value={() => money(f), (v) => setMoney(f, v)}
-					/>
+					{#if f === 'discount_rule' || f === 'urgency_rule'}
+						<AdjustmentInput
+							id={idOf(f)}
+							label={LABELS[f] ?? f}
+							price={money('final_price')}
+							urgency={f === 'urgency_rule'}
+							oninvalid={() => autosave.discard(f)}
+							disabled={readonly}
+							bind:value={() => shown(f), (v) => autosave.edit(f, v)}
+						/>
+					{:else}
+						<MoneyInput
+							id={idOf(f)}
+							label={LABELS[f]}
+							help={HELP[f]}
+							nullable={f === 'final_price'}
+							disabled={readonly}
+							bind:invalid={invalid[f]}
+							bind:value={() => money(f), (v) => setMoney(f, v)}
+						/>
+					{/if}
 					{@render dispute(f)}
 					{#if f === 'extra_costs' && partsTotal > 0 && !invalid[f]}
 						{@const extra = money(f) ?? 0}

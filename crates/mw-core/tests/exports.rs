@@ -35,7 +35,7 @@ fn sheet(bytes: Vec<u8>, name: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-const ORDER_COLUMNS: [&str; 26] = [
+const ORDER_COLUMNS: [&str; 27] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -54,6 +54,7 @@ const ORDER_COLUMNS: [&str; 26] = [
     "Оценка до",
     "Итог",
     "Скидка",
+    "За срочность",
     "Предоплата",
     "Расходы",
     "Запчасти",
@@ -80,6 +81,7 @@ async fn orders_export_follows_the_list_filter() -> Result<(), CoreError> {
                 device_pattern: (i == 0).then(|| "1235".to_owned()),
                 final_price: (i != 2).then_some(Some(rub(1000))),
                 discount: (i != 2).then_some(rub(100)),
+                urgency_rule: Some(mw_domain::money::PriceAdjustment::Amount(rub(50))),
                 serial: Some(format!("SN-{i}")),
                 ..Default::default()
             };
@@ -125,9 +127,10 @@ async fn orders_export_follows_the_list_filter() -> Result<(), CoreError> {
             } else {
                 assert_eq!(col("Итог"), "1000");
                 assert_eq!(col("Предоплата"), "300");
-                assert_eq!(col("К оплате"), "600", "итог − предоплата − скидка");
+                assert_eq!(col("За срочность"), "50");
+                assert_eq!(col("К оплате"), "650");
                 assert_eq!(col("Оплачено"), "300");
-                assert_eq!(col("Остаток"), "600", "итог − скидка − оплачено");
+                assert_eq!(col("Остаток"), "650");
             }
         }
         assert!(

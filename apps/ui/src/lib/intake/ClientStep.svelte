@@ -17,6 +17,7 @@
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import { displayName, formatPhone } from '#lib/format/index.js';
+	import { adjustmentText } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Avatar from '#lib/ui/Avatar.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -189,6 +190,9 @@
 			<span class="num">{phoneLine(p, i === 0 && c.phones.length > 1)}</span>
 		{/each}
 	</div>
+	{#if c.discount_rule && ('amount' in c.discount_rule ? c.discount_rule.amount : c.discount_rule.percent_bps)}
+		<p class="num">{ru.order.personal} · {adjustmentText(c.discount_rule)}</p>
+	{/if}
 	{#if c.address}<p>{c.address}</p>{/if}
 	{#if c.source}<p class="muted">{t.sourceLine(c.source)}</p>{/if}
 	{#if c.note}<p class="note">{c.note}</p>{/if}

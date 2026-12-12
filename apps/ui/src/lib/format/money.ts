@@ -1,3 +1,4 @@
+import type { PriceAdjustment } from '$api/PriceAdjustment';
 import { currencySymbol } from './currency.svelte.js';
 import { groupDigits } from './digits.js';
 
@@ -27,4 +28,16 @@ export function parseMoney(input: string): number | null {
 	const frac = Number((m[2] ?? '').padEnd(2, '0') || '0');
 	const kopecks = whole * 100 + frac;
 	return kopecks > MAX_MONEY_KOPECKS ? null : kopecks;
+}
+
+/** Обе доли считаем от исходной цены в копейках. Округление совпадает с PriceAdjustment::resolve. */
+export function adjustmentAmount(rule: PriceAdjustment, price: number | null): number {
+	if ('amount' in rule) return rule.amount;
+	return Number((BigInt(price ?? 0) * BigInt(rule.percent_bps) + 5000n) / 10000n);
+}
+
+export function adjustmentText(rule: PriceAdjustment): string {
+	return 'amount' in rule
+		? formatMoney(rule.amount)
+		: formatMoney(rule.percent_bps, { currency: '%' });
 }

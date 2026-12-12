@@ -114,6 +114,20 @@
 
 	type Pane = 'blocks' | 'properties' | 'preview';
 	let pane = $state<Pane>('blocks');
+	const errorBlock = $derived.by(() => {
+		for (const { place } of editor.diagnostics) {
+			if (place && blockAt(editor.template, place.block)?.body.type === 'typst_code')
+				return place.block;
+		}
+		return null;
+	});
+
+	function openErrorBlock() {
+		if (!errorBlock) return;
+		editor.select(errorBlock);
+		pane = 'properties';
+	}
+
 	const PANES: { value: Pane; label: string }[] = [
 		{ value: 'blocks', label: t.blocks },
 		{ value: 'properties', label: t.properties },
@@ -179,6 +193,16 @@
 				>
 			</div>
 		</div>
+		{#if editor.printWarning}
+			<Callout tone="warning" title={t.printWarning}>
+				{editor.printWarning}
+				{#snippet actions()}
+					{#if errorBlock}
+						<Button size="sm" onclick={openErrorBlock}>{t.openErrorBlock}</Button>
+					{/if}
+				{/snippet}
+			</Callout>
+		{/if}
 		{#if misfit}
 			<Callout tone="warning" title={t.misfitFile}>
 				<ul class="misfit">

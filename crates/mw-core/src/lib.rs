@@ -82,8 +82,8 @@ pub use orders::{
 pub use page::{Page, PageRequest};
 pub use reports::{
     ClientDebt, DebtOrder, DebtReport, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
-    OrderReportDetails, OrderReportGroup, ReportDetailRow, ReportFilter, ReportGroupBy,
-    ReportPoint, ReportStep, ReportTotals,
+    OrderReportDetails, OrderReportGroup, ReceiptDay, ReceiptTotals, ReceiptsReport,
+    ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
 };
 pub use search_index::{ReindexStats, SEARCH_INDEX_VERSION};
 pub use service_points::{ServicePoint, ServicePointPatch};

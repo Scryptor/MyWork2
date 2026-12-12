@@ -9,6 +9,10 @@ pub struct Model {
     pub order_id: i64,
     /// День оплаты.
     pub day: Date,
+    /// Время поступления по местным часам предприятия. У старых платежей может отсутствовать.
+    pub payment_time: Option<Time>,
+    /// Код `mw_domain::payment::PaymentMethod`.
+    pub payment_method: Option<String>,
     /// Сумма, копейки.
     pub amount: i64,
     /// Кто принял платёж (текст).

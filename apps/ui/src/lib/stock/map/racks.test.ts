@@ -8,6 +8,9 @@ const at = (r: StockRack, point: number | null): StockRack => ({ ...r, service_p
 const point = (id: number, name: string): ServicePoint => ({
 	id,
 	name,
+	address: '',
+	hours: '',
+	phone: '',
 	sort_order: id,
 	archived: false
 });
@@ -68,4 +71,22 @@ describe('the cell in the address', () => {
 		for (const s of [null, '', '3.2', '3.2.4.1', 'a.b.c', '0.1.1', '1.-1.1', '1.1.01'])
 			expect(parseCellParam(s)).toBeNull();
 	});
+});
+
+it('показывает число найденных ячеек в другой точке и отмечает архивные точки', () => {
+	const current = at(rack(1, 'A', 1, 1), 1);
+	const other = at(rack(2, 'B', 1, 2), 3);
+	other.cells[0]!.found = true;
+	other.cells[1]!.found = true;
+	const stale = at(rack(3, 'C', 1, 1), 4);
+	expect(
+		pointOptions(
+			[current, other, stale],
+			[point(1, 'Центр'), { ...point(3, 'Парк'), archived: true }]
+		)
+	).toEqual([
+		{ value: '1', label: 'Центр' },
+		{ value: '3', label: 'Парк (в архиве) · 2' },
+		{ value: '4', label: '№ 4' }
+	]);
 });

@@ -29,6 +29,7 @@
 	let remembered = $state.raw<StockItem | null>(null);
 	let quantity = $state(1);
 	let problem = $state<string | null>(null);
+	let attempt = 0;
 
 	const chosen = $derived(
 		chosenId === null ? null : (list.rows.find((r) => r.id === chosenId) ?? remembered)
@@ -37,7 +38,11 @@
 
 	// Every opening starts from an empty search.
 	$effect(() => {
-		if (!open) return;
+		attempt += 1;
+		if (!open) {
+			list.dispose();
+			return;
+		}
 		untrack(() => {
 			text = '';
 			chosenId = null;
@@ -76,19 +81,17 @@
 	});
 
 	function choose(item: StockItem) {
+		attempt += 1;
 		chosenId = item.id;
 		remembered = item;
 		quantity = Math.min(Math.max(quantity, 1), item.quantity);
 		problem = null;
 	}
 
-	/** The position as the server has it now; the list and the choice take it over. */
+	/** Проверяем актуальный остаток, даже если позиция ушла со страницы выдачи. */
 	async function refresh(id: number): Promise<StockItem | null> {
 		try {
-			const fresh = await getStockItem(id);
-			list.update(id, () => fresh);
-			remembered = fresh;
-			return fresh;
+			return await getStockItem(id);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) return null;
 			throw e;
@@ -98,12 +101,13 @@
 	async function submit() {
 		const item = chosen;
 		if (busy || !item || item.quantity === 0) return;
+		const mine = ++attempt;
 		problem = null;
 		try {
 			await parts.add(item.id, quantity);
-			open = false;
+			if (mine === attempt) open = false;
 		} catch (e) {
-			await explain(e, item);
+			if (mine === attempt) await explain(e, item, mine);
 		}
 	}
 
@@ -111,10 +115,11 @@
 	function gone() {
 		problem = t.deleted;
 		chosenId = null;
+		remembered = null;
 		list.load({ query: text.trim() || undefined, sort: 'name' });
 	}
 
-	async function explain(e: unknown, item: StockItem) {
+	async function explain(e: unknown, item: StockItem, mine: number) {
 		const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
 		const refused = (field: string, code: string) =>
 			fields.some((f) => f.field === field && f.code === code);
@@ -122,11 +127,18 @@
 		if (refused('quantity', 'not_enough_stock')) {
 			try {
 				const fresh = await refresh(item.id);
+				if (mine !== attempt) return;
 				if (fresh === null) return gone();
+				list.update(fresh.id, (row) => (row.version <= fresh.version ? fresh : undefined));
+				remembered = fresh;
+				list.refresh();
 				quantity = Math.min(Math.max(quantity, 1), Math.max(fresh.quantity, 1));
 				problem = t.notEnough(fresh.quantity);
 			} catch (again) {
-				problem = t.failed(errorMessage(again));
+				if (mine === attempt) {
+					list.refresh();
+					problem = t.failed(errorMessage(again));
+				}
 			}
 			return;
 		}
@@ -169,7 +181,7 @@
 							type="button"
 							class="row"
 							aria-pressed={chosenId === item.id}
-							disabled={item.quantity === 0 || busy}
+							disabled={item.quantity === 0 || busy || refreshing}
 							onclick={() => choose(item)}
 						>
 							<span class="name">{item.display_name}</span>

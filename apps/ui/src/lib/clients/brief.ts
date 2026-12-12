@@ -35,6 +35,7 @@ export function orderBrief(
 	if (malfunction) lines.push(malfunction);
 	lines.push(o.final_price === null ? t.noTotal : t.total(formatMoney(o.final_price)));
 	if (o.prepayment > 0) lines.push(t.prepayment(formatMoney(o.prepayment)));
+	if (o.urgency_fee > 0) lines.push(ru.order.urgency + ': ' + formatMoney(o.urgency_fee));
 	if (o.discount > 0) lines.push(t.discount(formatMoney(o.discount)));
 	if (status?.kind === 'issued' && o.issued_at !== null) {
 		lines.push(t.issued(formatDate(o.issued_at)));

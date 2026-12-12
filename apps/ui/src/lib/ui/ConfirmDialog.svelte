@@ -3,7 +3,7 @@
 	import { AlertDialog } from 'bits-ui';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import X from '@lucide/svelte/icons/x';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { dialogFocus } from './dialog.js';
@@ -14,6 +14,7 @@
 		open = $bindable(false),
 		title,
 		description,
+		details,
 		confirmLabel,
 		cancelLabel = ru.common.cancel,
 		tone = 'danger',
@@ -22,11 +23,13 @@
 		open: boolean;
 		title: string;
 		description: string;
+		details?: Snippet;
 		confirmLabel: string;
 		/** «Отмена» by default. */
 		cancelLabel?: string;
 		tone?: 'danger' | 'primary';
-		onconfirm: () => void | Promise<void>;
+		/** false оставляет окно открытым, чтобы показать новые данные и запросить решение заново. */
+		onconfirm: () => void | boolean | Promise<void | boolean>;
 	} = $props();
 
 	// Phone: the layer fills the screen and closes with «Назад» (←) at the top left.
@@ -34,7 +37,7 @@
 	let busy = $state(false);
 	let content = $state<HTMLElement | null>(null);
 
-	const focusReturn = dialogFocus();
+	const focusReturn = dialogFocus(() => content);
 	$effect(() => {
 		if (!open) return;
 		return untrack(() => {
@@ -51,8 +54,7 @@
 	async function confirm() {
 		busy = true;
 		try {
-			await onconfirm();
-			open = false;
+			if ((await onconfirm()) !== false) open = false;
 		} finally {
 			busy = false;
 		}
@@ -77,6 +79,7 @@
 			</div>
 			<div class="mw-dialog-body">
 				<AlertDialog.Description class="mw-dialog-desc">{description}</AlertDialog.Description>
+				{@render details?.()}
 			</div>
 			<div class="mw-dialog-foot">
 				<Button variant="secondary" disabled={busy} onclick={cancel}>{cancelLabel}</Button>

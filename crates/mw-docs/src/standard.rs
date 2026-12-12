@@ -163,8 +163,9 @@ fn act(
             align: Align::Left,
         }),
         text("{фирма.название}", Some(FIRM_NAME_PT), true, Align::Left),
-        text("{фирма.телефон}", None, false, Align::Left),
-        text("{фирма.сведения}", Some(DETAILS_PT), false, Align::Left),
+        text("{точка.телефон}", None, false, Align::Left),
+        text("{точка.адрес}", Some(DETAILS_PT), false, Align::Left),
+        text("{точка.часы}", Some(DETAILS_PT), false, Align::Left),
     ];
     let code = vec![
         both(BlockBody::Barcode {
@@ -233,6 +234,7 @@ fn intake_rows(warranty: bool) -> Vec<FieldRow> {
 
 fn issue_rows() -> Vec<FieldRow> {
     vec![
+        row("Акт приёма", "№ {заказ.номер} от {заказ.дата_приёма}"),
         row("Клиент", "{клиент.фио}"),
         optional_row("Телефон", "{клиент.телефон}"),
         row("Устройство", "{заказ.устройство}"),
@@ -242,6 +244,7 @@ fn issue_rows() -> Vec<FieldRow> {
         optional_row("Мастер", "{заказ.мастер}"),
         row("Гарантия", "{заказ.гарантия}"),
         row("Стоимость", "{заказ.стоимость}"),
+        optional_row("За срочность", "{заказ.срочность}"),
         optional_row("Скидка", "{заказ.скидка}"),
         optional_row("Предоплата", "{заказ.предоплата}"),
         FieldRow {

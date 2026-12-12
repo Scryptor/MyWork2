@@ -36,6 +36,8 @@ fn day(y: i32, m: u32, d: u32) -> NaiveDate {
 
 fn pay(day: NaiveDate, rubles: i64, by: &str, key: &str) -> NewOrderPayment {
     NewOrderPayment {
+        payment_method: None,
+        payment_time: None,
         day,
         amount: Money::from_rubles(rubles),
         received_by: by.into(),
@@ -415,13 +417,13 @@ async fn rights() -> Result<(), CoreError> {
             t.core
                 .add_order_payment(&created, o.id, pay(d, 100, "", "b"))
                 .await,
-            Err(CoreError::Forbidden(Permission::OrdersEdit))
+            Err(CoreError::Forbidden(Permission::Cash))
         ));
         assert!(matches!(
             t.core
                 .remove_order_payment(&created, o.id, r.payments[0].id)
                 .await,
-            Err(CoreError::Forbidden(Permission::OrdersEdit))
+            Err(CoreError::Forbidden(Permission::Cash))
         ));
         assert_eq!(
             t.core
@@ -876,6 +878,164 @@ async fn issue_without_payment_keeps_the_old_summary() -> Result<(), CoreError> 
         assert_eq!(a.summary.matches('«').count(), 2);
         assert!(a.details.unwrap().get("payment").is_none());
         assert_eq!(rows_of(&t, o.id).await, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cash_permission_is_separate_from_order_editing() -> Result<(), CoreError> {
+    for t in cores().await {
+        issuable(&t).await;
+        let editor = actor_with(&[Permission::OrdersEdit, Permission::OrdersCreate]);
+        let cashier = actor_with(&[Permission::Cash]);
+        let denied = t
+            .core
+            .create_order(
+                &editor,
+                NewOrder {
+                    prepayment: Money::from_rubles(10),
+                    ..sample_new_order()
+                },
+            )
+            .await;
+        assert!(matches!(
+            denied,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        let o = t.core.create_order(&editor, sample_new_order()).await?;
+        let p = pay(o.received_at.date(), 42, "", "only-cash");
+        assert!(matches!(
+            t.core.add_order_payment(&editor, o.id, p.clone()).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert!(matches!(
+            t.core
+                .issue_order_with(&editor, o.id, o.version, with_payment(10))
+                .await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert!(matches!(
+            t.core.issue_order(&cashier, o.id, o.version).await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        let paid = t.core.add_order_payment(&cashier, o.id, p).await?;
+        let id = paid.payments[0].id;
+        assert!(matches!(
+            t.core.remove_order_payment(&editor, o.id, id).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        t.core.remove_order_payment(&cashier, o.id, id).await?;
+        t.core.issue_order(&editor, o.id, o.version).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn receipts_follow_payment_day_and_preserve_missing_methods() -> Result<(), CoreError> {
+    use mw_domain::payment::PaymentMethod::{Card, Cash, Transfer};
+    for t in cores().await {
+        issuable(&t).await;
+        let core = &t.core;
+        let who = admin();
+        let d = core.now().date();
+        let time = chrono::NaiveTime::from_hms_opt(8, 41, 0).unwrap();
+        let o = core
+            .create_order(
+                &who,
+                NewOrder {
+                    prepayment: Money::from_rubles(10),
+                    payment_method: Some(Cash),
+                    payment_time: Some(time),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let req = IssueRequest {
+            payment_method: Some(Card),
+            payment_time: Some(time),
+            expected_paid: Some(Money::from_rubles(10)),
+            stamp_issued_at: Some(false),
+            ..with_payment(20)
+        };
+        let issued = core
+            .issue_order_with(&who, o.id, o.version, req.clone())
+            .await?;
+        assert_eq!(issued.issued_at, None);
+        assert!(core.issue_order_marked(&who, o.id, o.version, req).await?.1);
+        t.clock.advance(Duration::days(2));
+        let yesterday = d.succ_opt().unwrap();
+        let mut p = pay(yesterday, 30, "", "paid-after");
+        p.payment_method = Some(Transfer);
+        p.payment_time = Some(time);
+        let payments = core.add_order_payment(&who, o.id, p.clone()).await?;
+        assert_eq!(payments.payments.len(), 3);
+        for (row, method) in payments.payments.iter().zip([Cash, Card, Transfer]) {
+            assert_eq!(row.payment_method, Some(method));
+            assert_eq!(row.payment_time, Some(time));
+        }
+        assert_eq!(payments.payments[2].added_at, core.now());
+        assert_eq!(
+            payments,
+            core.add_order_payment(&who, o.id, p.clone()).await?
+        );
+        for different in [
+            NewOrderPayment {
+                payment_method: Some(Cash),
+                ..p.clone()
+            },
+            NewOrderPayment {
+                payment_time: None,
+                ..p.clone()
+            },
+        ] {
+            assert_validation(
+                core.add_order_payment(&who, o.id, different).await,
+                &[("request_key", "duplicate")],
+            );
+        }
+        let mut future = pay(core.now().date(), 1, "", "future");
+        future.payment_time = Some(chrono::NaiveTime::from_hms_opt(9, 1, 0).unwrap());
+        assert_validation(
+            core.add_order_payment(&who, o.id, future).await,
+            &[("payment_time", "payment_time")],
+        );
+        core.add_order_payment(&who, o.id, pay(yesterday, 5, "", "old"))
+            .await?;
+        let report = core.receipts_report(&who, None, None, None).await?;
+        assert_eq!(report.days.len(), 2);
+        assert_eq!(report.days[0].day, d);
+        assert_eq!(report.days[0].totals.cash, Money::from_rubles(10));
+        assert_eq!(report.days[0].totals.card, Money::from_rubles(20));
+        assert_eq!(report.days[1].totals.transfer, Money::from_rubles(30));
+        assert_eq!(report.totals.unknown, Money::from_rubles(5));
+        assert_eq!(report.totals.total, Money::from_rubles(65));
+        let one = core
+            .receipts_report(&who, Some(yesterday), Some(yesterday), None)
+            .await?;
+        assert_eq!(one.totals.total, Money::from_rubles(35));
+        assert!(
+            core.receipts_report(&who, None, None, Some(999))
+                .await?
+                .days
+                .is_empty()
+        );
+        assert_validation(
+            core.receipts_report(&who, Some(yesterday), Some(d), None)
+                .await,
+            &[("to", "period_reversed")],
+        );
+        assert!(matches!(
+            core.receipts_report(&actor_with(&[Permission::Cash]), None, None, None)
+                .await,
+            Err(CoreError::Forbidden(Permission::ReportsView))
+        ));
+        core.delete_order(&who, o.id, issued.version).await?;
+        assert!(
+            core.receipts_report(&who, None, None, None)
+                .await?
+                .days
+                .is_empty()
+        );
     }
     Ok(())
 }

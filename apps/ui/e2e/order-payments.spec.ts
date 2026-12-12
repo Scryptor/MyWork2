@@ -72,6 +72,41 @@ async function payments(api: APIRequestContext, id: number): Promise<OrderPaymen
 test.describe('Платежи с входом', () => {
 	test.use({ baseURL: adminOrigin });
 
+	test('поступления включают предоплаты до выдачи и старые платежи без способа', async ({
+		page,
+		admin
+	}) => {
+		const made = await admin.post('/api/v1/service-points', { data: { name: uniq('Касса') } });
+		expect(made.ok(), await made.text()).toBe(true);
+		const pointId = (await made.json()).id;
+		await createOrder(admin, {
+			model: uniq('Модель'),
+			service_point_id: pointId,
+			prepayment: 12345,
+			payment_method: 'card',
+			payment_time: '00:00:00'
+		});
+		await createOrder(admin, {
+			model: uniq('Модель'),
+			service_point_id: pointId,
+			prepayment: 20000
+		});
+		await page.goto(`/reports?p=${pointId}&period=all`);
+		await page.getByRole('tab', { name: 'Поступления' }).click();
+		await expect(page).toHaveURL(/tab=receipts/);
+		const table = page.getByRole('table', { name: 'Поступления за период' });
+		const total = table.getByRole('row', { name: /^Итого/ });
+		await expect(total.getByRole('cell')).toHaveText([
+			'0 ₽',
+			'123,45 ₽',
+			'0 ₽',
+			'200 ₽',
+			'323,45 ₽'
+		]);
+		await page.reload();
+		await expect(table.getByRole('columnheader', { name: 'Не указан' })).toBeVisible();
+	});
+
 	test('payments are taken, issued with the rest and survive a second issue', async ({
 		page,
 		admin
@@ -99,9 +134,13 @@ test.describe('Платежи с входом', () => {
 		await expect(dialog.getByRole('combobox', { name: 'Кто принял' })).toHaveValue(me.name);
 		await expect(dialog.getByRole('textbox', { name: /^Сумма/ })).toHaveValue(/^3\s000$/);
 		await dialog.getByRole('combobox', { name: 'Кто принял' }).fill('Иванов');
+		await dialog.getByRole('radio', { name: 'Карта' }).check();
+		await dialog.getByLabel('Время оплаты').fill('00:00');
 		await takePayment(dialog, '1000');
 		const receipt = block.getByRole('listitem').filter({ hasText: 'Иванов' });
 		await expect(receipt).toContainText(/1\s000\s₽/);
+		await expect(receipt).toContainText('Карта');
+		await expect(receipt).toContainText('00:00');
 		await expect(block).toContainText(/Оплачено\s*1\s500\s₽/);
 		await expect(block).toContainText(/Остаток\s*2\s000\s₽/);
 		await expect(panel).toContainText(/Принята оплата 1\s000\s₽[^·]*· Иванов/);
@@ -116,13 +155,17 @@ test.describe('Платежи с входом', () => {
 		await expect(issue).toContainText(/К оплате\s*2\s000\s₽/);
 		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
 		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^2\s000$/);
+		await issue.getByRole('radio', { name: 'Перевод' }).check();
+		await issue.getByLabel('Время оплаты').fill('00:00');
 		await page.keyboard.press('ControlOrMeta+Enter');
 		await expect(issue).toBeHidden();
 		await expect(block).toContainText(/Оплачено\s*3\s500\s₽/);
 		await expect(block).toContainText(/Остаток\s*0\s₽/);
 		expect((await payments(admin, id)).payments.at(-1)).toMatchObject({
 			amount: 200_000,
-			stage: 'at_issue'
+			stage: 'at_issue',
+			payment_method: 'transfer',
+			payment_time: '00:00:00'
 		});
 
 		await panel.getByRole('button', { name: 'Ещё действия' }).click();

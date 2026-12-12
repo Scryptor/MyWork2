@@ -33,6 +33,7 @@ const data = {
 			master: 'Мастер Б',
 			work_done: 'Замена экрана',
 			discount: 20000,
+			urgency_fee: 0,
 			costs: 50000,
 			revenue: 900000,
 			profit: 850000
@@ -45,6 +46,7 @@ const data = {
 			master: '',
 			work_done: '',
 			discount: 0,
+			urgency_fee: 0,
 			costs: 0,
 			revenue: 800000,
 			profit: 800000

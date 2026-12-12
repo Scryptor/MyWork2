@@ -15,6 +15,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
@@ -65,6 +66,7 @@
 			const next = await listStockRacks(query);
 			if (mine !== ask) return;
 			racks = next;
+			if (next.length === 0) editing = false;
 			failed = null;
 		} catch (e) {
 			if (mine !== ask) return;
@@ -82,7 +84,13 @@
 
 	const options = $derived(pointOptions(racks, app.points));
 	const chosen = $derived.by(() => {
-		const wanted = [point, app.point].map((p) => (p === null ? null : String(p)));
+		if (target) return String(target.point);
+		const firstMatch = racks.find((r) => r.cells.some((c) => c.found));
+		const wanted = [
+			point,
+			firstMatch ? (firstMatch.service_point_id ?? NO_POINT) : null,
+			app.point
+		].map((p) => (p === null ? null : String(p)));
 		return wanted.find((w) => options.some((o) => o.value === w)) ?? options[0]?.value ?? null;
 	});
 	const shown = $derived(
@@ -95,7 +103,9 @@
 		if (!cell) return null;
 		const rack = racks.find((r) => r.id === cell.rack_id);
 		const found = rack?.cells.find((c) => c.shelf === cell.shelf && c.cell === cell.cell);
-		return found ? { ref: cell, code: found.code } : null;
+		return found
+			? { ref: cell, code: found.code, point: rack?.service_point_id ?? NO_POINT }
+			: null;
 	});
 
 	async function move(rack: StockRack, dir: -1 | 1) {
@@ -142,8 +152,17 @@
 		<SegmentedControl
 			label={t.points}
 			{options}
+			hint={racks.some((r) => r.cells.some((c) => c.found)) ? t.foundHint : undefined}
 			bind:value={() => pointValue, (v) => onpoint(v === NO_POINT ? NO_POINT : Number(v))}
 		/>
+	{/if}
+	{#if loaded && !failed && cell && !target}
+		<Callout tone="warning">
+			{t.missingCell}
+			{#snippet actions()}
+				<Button size="sm" onclick={() => oncell(null)}>{ru.common.close}</Button>
+			{/snippet}
+		</Callout>
 	{/if}
 
 	{#if !loaded}
@@ -190,6 +209,7 @@
 
 <CellPanel
 	{target}
+	restock={query.restock}
 	{racks}
 	{canEdit}
 	onclose={() => oncell(null)}

@@ -4,7 +4,7 @@
 //! стандартной модели сбрасывает строку в `NULL`, а неразбираемая или не прошедшая проверку модель
 //! печатается как стандартная, чтобы документы не пропали из-за порчи данных.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use chrono::NaiveDateTime;
@@ -21,6 +21,37 @@ use serde_json::json;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 const ENTITY: &str = "document_template";
+
+/// Где взят шаблон. Ошибка черновика идёт автору без подмены документа.
+#[derive(Clone, Copy)]
+pub(crate) enum PrintSource {
+    Draft,
+    Standard,
+    Unusable,
+    Custom(i64),
+}
+
+/// Не более одной причины на вид. Позднее завершение старого задания не портит новую версию.
+#[derive(Default)]
+pub(crate) struct PrintWarnings(Mutex<HashMap<DocumentKind, (i64, String)>>);
+
+impl PrintWarnings {
+    pub(crate) fn record(&self, kind: DocumentKind, version: i64, reason: String) {
+        let mut warnings = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if warnings.get(&kind).is_none_or(|(v, _)| *v <= version) {
+            warnings.insert(kind, (version, reason));
+        }
+    }
+
+    fn reason(&self, kind: DocumentKind, version: i64) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&kind)
+            .filter(|(v, _)| *v == version)
+            .map(|(_, reason)| reason.clone())
+    }
+}
 
 /// Шаблон документа с его стандартным образцом.
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS, utoipa::ToSchema)]
@@ -41,6 +72,9 @@ pub struct DocumentTemplate {
     pub updated_at: Option<NaiveDateTime>,
     /// Готовые варианты шаблона этого вида (пусто у наклейки и калибровки).
     pub presets: Vec<TemplatePreset>,
+    /// Причина замены этой версии при печати, только администратору настроек.
+    #[schema(required = true)]
+    pub print_warning: Option<String>,
 }
 
 /// Готовый вариант шаблона: его можно выбрать в редакторе вместо текущего.
@@ -135,6 +169,7 @@ fn assemble(kind: DocumentKind, row: Option<&document_template::Model>) -> Docum
         id: kind.ordinal(),
         kind,
         custom: custom.is_some(),
+        print_warning: None,
         template: custom.unwrap_or_else(|| standard.clone()),
         standard,
         version: row.map_or(0, |r| r.version),
@@ -173,16 +208,35 @@ impl Core {
             .collect())
     }
 
+    fn template_for_editor(
+        &self,
+        actor: &Actor,
+        kind: DocumentKind,
+        row: Option<&document_template::Model>,
+    ) -> DocumentTemplate {
+        let mut info = assemble(kind, row);
+        if actor.permissions().contains(Permission::SettingsManage) {
+            info.print_warning = if info.custom {
+                self.print_warnings.reason(kind, info.version)
+            } else if row.is_some_and(|r| r.model.is_some()) {
+                Some("Сохранённый шаблон повреждён".to_owned())
+            } else {
+                None
+            };
+        }
+        info
+    }
+
     pub async fn get_document_template(
         &self,
-        _actor: &Actor,
+        actor: &Actor,
         kind: DocumentKind,
     ) -> Result<DocumentTemplate, CoreError> {
         ensure_editable(kind)?;
         let row = document_template::Entity::find_by_id(kind.as_str())
             .one(&self.db)
             .await?;
-        Ok(assemble(kind, row.as_ref()))
+        Ok(self.template_for_editor(actor, kind, row.as_ref()))
     }
 
     /// Сохраняет шаблон. Модель, равная стандартной, сбрасывает строку в `NULL`. Правка без
@@ -216,7 +270,7 @@ impl Core {
             .await?;
         let current = row.as_ref().map_or(0, |r| r.version);
         if row.as_ref().and_then(|r| r.model.as_ref()) == model.as_ref() {
-            return Ok(assemble(kind, row.as_ref()));
+            return Ok(self.template_for_editor(actor, kind, row.as_ref()));
         }
         if save.version != current {
             return Err(CoreError::Conflict {
@@ -325,14 +379,19 @@ impl Core {
     pub(crate) async fn template_for_print(
         &self,
         kind: DocumentKind,
-    ) -> Result<Template, CoreError> {
-        if !kind.editable() {
-            return Ok(standard_template(kind));
+    ) -> Result<(Template, PrintSource), CoreError> {
+        if kind.editable()
+            && let Some(row) = document_template::Entity::find_by_id(kind.as_str())
+                .one(&self.db)
+                .await?
+            && row.model.is_some()
+        {
+            return Ok(match usable_model(&row, kind) {
+                Some(template) => (template, PrintSource::Custom(row.version)),
+                None => (standard_template(kind), PrintSource::Unusable),
+            });
         }
-        let row = document_template::Entity::find_by_id(kind.as_str())
-            .one(&self.db)
-            .await?;
-        Ok(assemble(kind, row.as_ref()).template)
+        Ok((standard_template(kind), PrintSource::Standard))
     }
 }
 

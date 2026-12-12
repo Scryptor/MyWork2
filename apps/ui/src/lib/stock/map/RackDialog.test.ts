@@ -29,7 +29,10 @@ describe('RackDialog', () => {
 	it('shows the name of the current archived point and keeps it when renaming the rack', async () => {
 		const ui = userEvent.setup();
 		const rack = { ...current, service_point_id: 2 };
-		const points = [...POINTS, { id: 3, name: 'Филиал', sort_order: 3, archived: true }];
+		const points = [
+			...POINTS,
+			{ id: 3, name: 'Филиал', address: '', hours: '', phone: '', sort_order: 3, archived: true }
+		];
 		api.updateStockRack.mockResolvedValue({ ...rack, label: 'Экраны' });
 		render(Harness, { rack, points });
 		const point = screen.getByRole('combobox', { name: 'Точка' });

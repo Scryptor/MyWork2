@@ -94,6 +94,10 @@ final_price: Money | null,
  */
 discount: Money, 
 /**
+ * Наценка за срочность в копейках.
+ */
+urgency_fee: Money, 
+/**
  * Нужно позвонить клиенту.
  */
 need_call: boolean, 

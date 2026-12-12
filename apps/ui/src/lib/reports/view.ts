@@ -8,7 +8,7 @@ import { daysInMonth, isoDay, parseLocalDateTime } from '#lib/format/date.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export interface ReportView {
-	tab: 'orders' | 'moves' | 'debts';
+	tab: 'orders' | 'moves' | 'debts' | 'receipts';
 	/** Клиент, для которого показана расшифровка долга. */
 	clientId?: number;
 	period: PeriodKind;
@@ -50,7 +50,7 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 		'master';
 	const tab = p.get('tab');
 	const view: ReportView = {
-		tab: tab === 'moves' || tab === 'debts' ? tab : 'orders',
+		tab: tab === 'moves' || tab === 'debts' || tab === 'receipts' ? tab : 'orders',
 		period,
 		from: period === 'custom' ? day(p.get('from')) : null,
 		to: period === 'custom' ? day(p.get('to')) : null,
@@ -108,7 +108,7 @@ export function reportQuery(v: ReportView, today: string): OrderReportQuery {
 	return q;
 }
 
-/** The transfers use the period and the point of the view; the other filters are the orders' own. */
+/** Для перемещений и поступлений нужны только период и точка. */
 export function movesQuery(v: ReportView, today: string): MovesReportQuery {
 	const [from, to] = v.period === 'custom' ? [v.from, v.to] : periodRange(v.period, today);
 	const q: MovesReportQuery = {};

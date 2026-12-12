@@ -3807,7 +3807,7 @@ checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
 
 [[package]]
 name = "mw-api"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3832,7 +3832,7 @@ dependencies = [
 
 [[package]]
 name = "mw-core"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "argon2",
  "chrono",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "mw-db"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -3877,7 +3877,7 @@ dependencies = [
 
 [[package]]
 name = "mw-desktop"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3913,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "mw-docs"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "comemo",
  "fontdb",
@@ -3931,7 +3931,7 @@ dependencies = [
 
 [[package]]
 name = "mw-domain"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "mw-legacy"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "mw-server"
-version = "0.0.8+4"
+version = "0.0.8+5"
 dependencies = [
  "axum",
  "chrono",

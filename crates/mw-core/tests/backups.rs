@@ -563,6 +563,11 @@ async fn an_interrupted_copy_is_not_listed_and_is_cleaned_up() {
             continue;
         }
         let dir = t.backups();
+        put(
+            &dir,
+            ".partial-20260309-100000/.mywork-source",
+            t.data.canonicalize().unwrap().to_str().unwrap().as_bytes(),
+        );
         put(&dir, ".partial-20260309-100000/mywork.db", b"half");
         put(
             &dir,
@@ -815,4 +820,39 @@ async fn last_auto_without_history_is_derived_only_from_own_automatic_copies() {
         let o = t.core.backup_overview(&admin()).await.unwrap();
         assert_eq!(o.last_auto_at, Some(t.core.now()));
     }
+}
+
+#[tokio::test]
+async fn backup_cleanup_preserves_unrelated_and_other_workshops_folders() -> Result<(), CoreError> {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let dir = t.backups();
+        // Одно имя даже при полном совпадении времени не доказывает принадлежность папки.
+        put(&dir, ".partial-20260310-120000/mywork.db", b"unrelated");
+        put(&dir, ".partial-else/keep", b"keep");
+        put(
+            &dir,
+            ".partial-20260310-110000/.mywork-source",
+            b"another workshop",
+        );
+        let copy = t.core.create_backup(&admin(), BackupKind::Manual).await?;
+        assert_eq!(
+            std::fs::read(dir.join(".partial-else/keep")).unwrap(),
+            b"keep"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(".partial-20260310-120000/mywork.db")).unwrap(),
+            b"unrelated"
+        );
+        assert!(
+            dir.join(".partial-20260310-110000/.mywork-source")
+                .is_file()
+        );
+        assert_eq!(copy.name, "20260310-120000-2");
+        assert!(!dir.join(copy.name).join(".mywork-source").exists());
+    }
+    Ok(())
 }

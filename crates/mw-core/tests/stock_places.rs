@@ -598,3 +598,51 @@ async fn order_parts_show_places_to_who_sees_the_stock() {
         assert!(hidden.parts[0].places.is_empty());
     }
 }
+
+#[tokio::test]
+async fn restore_preserves_stock_but_never_refills_a_vacated_cell() -> Result<(), CoreError> {
+    for t in cores().await {
+        let rack = rack(&t, "A", 1, 2).await;
+        let old = item(&t, 4).await;
+        let placed = t
+            .core
+            .put_stock(&admin(), old.id, put(rack, 1, 1, 4))
+            .await?;
+        t.core
+            .delete_stock_item(&admin(), old.id, placed.version)
+            .await?;
+        let other = item(&t, 3).await;
+        let other = t
+            .core
+            .put_stock(&admin(), other.id, put(rack, 1, 1, 3))
+            .await?;
+        let version = placed.version + 1;
+        let viewer = actor_with(&[Permission::StockView]);
+        assert!(matches!(
+            t.core.restore_stock_item(&viewer, old.id, version).await,
+            Err(CoreError::Forbidden(Permission::StockDelete))
+        ));
+        assert!(matches!(
+            t.core.restore_stock_item(&admin(), old.id, placed.version).await,
+            Err(CoreError::Conflict { current_version, .. }) if current_version == version
+        ));
+        let restored = t.core.restore_stock_item(&admin(), old.id, version).await?;
+        assert_eq!(
+            (restored.quantity, restored.unplaced, restored.version),
+            (4, 4, version + 1),
+            "{}",
+            t.label
+        );
+        assert!(restored.places.is_empty());
+        assert_eq!(get(&t, other.id).await, other);
+        assert_eq!(get(&t, old.id).await, restored);
+        assert!(
+            t.core
+                .restore_stock_item(&admin(), old.id, version)
+                .await
+                .is_err()
+        );
+        assert_eq!(count_audit(&t.core, "stock.restored").await, 1);
+    }
+    Ok(())
+}

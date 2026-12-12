@@ -13,6 +13,18 @@ id: number,
  */
 name: string, 
 /**
+ * Адрес точки для актов.
+ */
+address: string, 
+/**
+ * Часы работы.
+ */
+hours: string, 
+/**
+ * Телефон точки.
+ */
+phone: string, 
+/**
  * Порядковый номер в списке.
  */
 sort_order: number, 

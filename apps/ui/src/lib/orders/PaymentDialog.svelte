@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { NewOrderPayment } from '$api/NewOrderPayment';
+	import type { PaymentMethod } from '$api/PaymentMethod';
+	import PaymentFields from '#lib/ui/PaymentFields.svelte';
 	import type { Order } from '$api/Order';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
-	import { isoDay, parseLocalDateTime } from '#lib/format/date.js';
+	import { isoDay, parseLocalDateTime, formatTime, paymentTime } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -43,17 +45,22 @@
 	let max = $state('');
 	let amount = $state<number | null>(null);
 	let receivedBy = $state('');
+	let method = $state<PaymentMethod>('cash');
+	let time = $state('');
 	let invalidDay = $state(false);
 	let invalidAmount = $state(false);
 	let busy = $state(false);
-	type Field = 'day' | 'amount' | 'received_by';
+	type Field = 'day' | 'amount' | 'received_by' | 'payment_time';
 	let errors = $state<Partial<Record<Field, string>>>({});
 	let failure = $state('');
 
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
-			max = isoDay(serverClock.now());
+			const now = serverClock.now();
+			max = isoDay(now);
+			time = formatTime(now);
+			method = 'cash';
 			day = max;
 			amount = balance !== null && balance > 0 ? balance : null;
 			receivedBy = app.me.open_mode ? '' : app.me.name;
@@ -75,18 +82,32 @@
 			errors.day = invalidDay ? ru.fields.dateRangeError : ru.fields.dateError;
 		if (amount === null || amount <= 0 || invalidAmount)
 			errors.amount = invalidAmount ? ru.fields.moneyError : t.positive;
-		if (errors.day || errors.amount || !day || amount === null) {
-			document.getElementById(uid + (errors.day ? '-day' : '-amount'))?.focus();
+		if (!paymentTime(time)) errors.payment_time = ru.fields.timeError;
+		if (errors.day || errors.amount || errors.payment_time || !day || amount === null) {
+			document
+				.getElementById(uid + (errors.day ? '-day' : errors.amount ? '-amount' : '-payment_time'))
+				?.focus();
 			return;
 		}
 		busy = true;
 		try {
-			await onaccept({ day, amount, received_by: receivedBy.trim() });
+			await onaccept({
+				day,
+				amount,
+				received_by: receivedBy.trim(),
+				payment_method: method,
+				payment_time: paymentTime(time)
+			});
 			open = false;
 		} catch (e) {
 			const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
 			for (const { field, message } of fields) {
-				if (field === 'day' || field === 'amount' || field === 'received_by')
+				if (
+					field === 'day' ||
+					field === 'amount' ||
+					field === 'received_by' ||
+					field === 'payment_time'
+				)
 					errors[field] = message;
 				else failure = message;
 			}
@@ -133,6 +154,19 @@
 			}
 			bind:invalid={invalidAmount}
 			error={errors.amount}
+		/>
+		<PaymentFields
+			id={uid + '-payment_time'}
+			bind:method
+			bind:time={
+				() => time,
+				(v) => {
+					time = v;
+					errors.payment_time = undefined;
+				}
+			}
+			disabled={busy}
+			error={errors.payment_time}
 		/>
 		<Combobox
 			id={uid + '-received_by'}

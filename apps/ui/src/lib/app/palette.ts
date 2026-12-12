@@ -225,6 +225,7 @@ export function listItemOf(o: Order, c: Client | null): OrderListItem {
 		paid: o.prepayment,
 		final_price: o.final_price,
 		discount: o.discount,
+		urgency_fee: o.urgency_fee,
 		need_call: o.need_call,
 		need_parts: o.need_parts,
 		barcode: o.barcode,

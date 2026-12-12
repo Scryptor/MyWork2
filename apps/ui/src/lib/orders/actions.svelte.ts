@@ -27,6 +27,7 @@ import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
 import type { OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues } from './IssueDialog.svelte';
+import { sameValue } from './merge.js';
 import { issueWarranty } from './view.js';
 
 const t = ru.order;
@@ -37,7 +38,9 @@ function issuePatch(order: Order, values: Omit<IssueValues, 'payment' | 'copies'
 	if (values.work_done.trim() !== order.work_done.trim()) patch.work_done = values.work_done.trim();
 	if (values.master_user_id !== order.master_user_id) patch.master_user_id = values.master_user_id;
 	if (values.final_price !== order.final_price) patch.final_price = values.final_price;
-	if (values.discount !== order.discount) patch.discount = values.discount;
+	if (!sameValue(values.discount_rule, order.discount_rule))
+		patch.discount_rule = values.discount_rule;
+	if (!sameValue(values.urgency_rule, order.urgency_rule)) patch.urgency_rule = values.urgency_rule;
 	if (values.warranty.trim() !== order.warranty.trim()) patch.warranty = values.warranty.trim();
 	return patch;
 }
@@ -271,7 +274,13 @@ export class OrderActions {
 					const result = await issueOrder(id, v, {
 						...(target === null ? {} : { status_id: target }),
 						expected_paid: paid,
-						...(values.payment === null ? {} : { payment: values.payment })
+						...(values.payment === null
+							? {}
+							: {
+									payment: values.payment,
+									...(values.payment_method && { payment_method: values.payment_method }),
+									...(values.payment_time && { payment_time: values.payment_time })
+								})
 					});
 					replayed = result.replayed;
 					return result.order;
@@ -304,7 +313,7 @@ export class OrderActions {
 		);
 		// «Печатать акт выдачи»: the order is issued already, a failure to print is only told. Issued from
 		// «Принят по гарантии»: the act after warranty.
-		if (printSettings.onIssue.act) {
+		if (printSettings.onIssue.act && !values.skipPrint) {
 			const kind = issueKind(app.statusById(before.status)?.warranty_intake);
 			if (values.copies === undefined) void printDocument(kind, { orderId: id });
 			else void printDocument(kind, { orderId: id }, { copies: values.copies });

@@ -37,6 +37,8 @@ pub(super) struct Generator {
     opts: RenderOptions,
     /// The barcode printed: its width in modules and guard bars.
     shape: Shape,
+    /// Хотя бы один видимый блок штрихкода перешёл на текст из-за нехватки места.
+    pub(super) barcode_text_only: std::cell::Cell<bool>,
     /// Module and bar height of `barcode.svg` (see [`Self::barcode_svg`]).
     pub(super) svg: Option<(f64, f64)>,
 }
@@ -53,6 +55,7 @@ impl Generator {
             opts: *opts,
             shape,
             svg: None,
+            barcode_text_only: std::cell::Cell::new(false),
         };
         generator.svg = generator.barcode_svg(template);
         generator
@@ -250,6 +253,7 @@ impl Generator {
                 // keeps its bars at the minimum module, as before). The zero-width spaces let a long
                 // value wrap anywhere.
                 if self.shape != Shape::UPC_A && !self.shape.fits(width_mm, self.opts.dpi) {
+                    self.barcode_text_only.set(true);
                     let _ = write!(
                         out,
                         "if data.barcode != none {{ align({}, text(size: {}, data.barcode.clusters().join(sym.zws))) }}",

@@ -176,3 +176,16 @@ it('a removal waits for a preceding write so the last snapshot includes both cha
 	expect(p.payments).toEqual([payment]);
 	expect(p.revision).toBe(2);
 });
+
+it.each([{ payment_time: '10:12:00' }, { payment_method: 'card' as const }])(
+	'после обрыва отличает изменённый платёж по способу или времени',
+	async (changed) => {
+		api.addOrderPayment.mockRejectedValueOnce(network()).mockResolvedValue(sums(payment));
+		const state = createOrderPayments(7);
+		await expect(state.add(input)).rejects.toThrow();
+		await state.add({ ...input, ...changed });
+		expect(api.addOrderPayment.mock.calls[0]![1].request_key).not.toBe(
+			api.addOrderPayment.mock.calls[1]![1].request_key
+		);
+	}
+);

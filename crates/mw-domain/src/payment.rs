@@ -11,6 +11,15 @@ code_enum! {
     }
 }
 
+code_enum! {
+    /// Способ приёма платежа. У платежа без сведений о способе хранится пустое значение.
+    PaymentMethod {
+        Cash => "cash",
+        Card => "card",
+        Transfer => "transfer",
+    }
+}
+
 /// Наибольшая сумма одного платежа: 999 999 999,99 ₽.
 pub const MAX_PAYMENT: Money = Money::from_kopecks(99_999_999_999);
 

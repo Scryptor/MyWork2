@@ -51,8 +51,9 @@ fn mywork2(kind: DocumentKind, title: &str, issue: bool) -> Preset {
             align: Align::Left,
         }),
         text("{фирма.название}", Some(FIRM_NAME_PT), true, Align::Left),
-        text("{фирма.телефон}", Some(BODY_PT), false, Align::Left),
-        text("{фирма.сведения}", Some(SMALL_PT), false, Align::Left),
+        text("{точка.телефон}", Some(BODY_PT), false, Align::Left),
+        text("{точка.адрес}", Some(SMALL_PT), false, Align::Left),
+        text("{точка.часы}", Some(SMALL_PT), false, Align::Left),
     ];
     let right = vec![
         both(BlockBody::Qr {
@@ -162,7 +163,7 @@ fn intake_rows(warranty: bool) -> Vec<FieldRow> {
 fn issue_rows() -> Vec<FieldRow> {
     vec![
         row("Номер заказа", "{заказ.номер}"),
-        row("Дата приёма", "{заказ.дата_приёма}"),
+        row("Акт приёма", "№ {заказ.номер} от {заказ.дата_приёма}"),
         row("Дата выдачи", "{заказ.дата_выдачи}"),
         row("ФИО клиента", "{клиент.фио}"),
         row("Телефон клиента", "{клиент.телефон}"),
@@ -171,6 +172,7 @@ fn issue_rows() -> Vec<FieldRow> {
         row("Выполненные работы", "{заказ.работы}"),
         row("Гарантия", "{заказ.гарантия}"),
         row("Стоимость", "{заказ.стоимость}"),
+        optional_row("За срочность", "{заказ.срочность}"),
         optional_row("Скидка", "{заказ.скидка}"),
         optional_row("Предоплата", "{заказ.предоплата}"),
         FieldRow {

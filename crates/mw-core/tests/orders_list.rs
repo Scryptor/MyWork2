@@ -440,6 +440,8 @@ async fn list_rows_carry_the_paid_sum() -> Result<(), CoreError> {
                 &admin(),
                 a.id,
                 NewOrderPayment {
+                    payment_method: None,
+                    payment_time: None,
                     day: t.core.now().date(),
                     amount: Money::from_rubles(700),
                     received_by: String::new(),

@@ -49,7 +49,9 @@
 			>
 				<span class="code">{c.code}</span>
 				<span class="meta">
-					{#if c.found}<Search size={14} aria-hidden="true" />{/if}
+					<span class="marker"
+						>{#if c.found}<Search size={14} aria-hidden="true" />{/if}</span
+					>
 					{#if c.positions > 0}<span class="num">{c.positions}</span>{/if}
 				</span>
 			</button>
@@ -95,7 +97,9 @@
 		color: var(--text);
 	}
 	.cell.found {
-		border: 2px solid var(--accent);
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+		outline-offset: -2px;
 	}
 	.cell[aria-pressed='true'] {
 		background: var(--accent-soft);
@@ -114,6 +118,12 @@
 		min-height: var(--space-4);
 		color: var(--accent-text);
 		font-weight: 600;
+	}
+	.marker {
+		display: grid;
+		place-items: center;
+		width: var(--space-4);
+		height: var(--space-4);
 	}
 	.cell.occupied .meta .num {
 		color: var(--text);

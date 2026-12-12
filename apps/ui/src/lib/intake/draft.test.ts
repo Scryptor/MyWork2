@@ -758,3 +758,14 @@ it.each([null, '', 'Дисплей'])(
 		expect(toNewOrder(restored, null).client_part).toBe(clientPart);
 	}
 );
+
+it('сохраняет способ и время внесения предоплаты в черновике', () => {
+	const draft = filled({ prepayment: 12345, paymentMethod: 'transfer', paymentTime: '8:17' });
+	const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+	expect(toNewOrder(restored, null)).toMatchObject({
+		prepayment: 12345,
+		payment_method: 'transfer',
+		payment_time: '08:17:00'
+	});
+	expect(toNewOrder({ ...restored, prepayment: null }, null)).not.toHaveProperty('payment_method');
+});

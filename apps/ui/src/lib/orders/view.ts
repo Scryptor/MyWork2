@@ -463,8 +463,8 @@ export function parseSavedViews(raw: string | null): SavedView[] {
 
 /** Остаток по заказу в копейках. Отрицательная сумма означает переплату. */
 export function remaining(
-	o: { final_price: number | null; discount: number },
+	o: { final_price: number | null; discount: number; urgency_fee?: number },
 	paid: number
 ): number | null {
-	return o.final_price === null ? null : o.final_price - o.discount - paid;
+	return o.final_price === null ? null : o.final_price + (o.urgency_fee ?? 0) - o.discount - paid;
 }

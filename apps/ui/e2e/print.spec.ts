@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
+	createClient,
+	fetchClient,
 	createOrder,
 	fetchOrder,
 	masterId,
@@ -469,4 +471,38 @@ test('settings: «Образец» of every document and «Пробная нак
 	await page.goto('/settings/print');
 	await page.getByRole('button', { name: 'Пробная наклейка' }).click();
 	await expectPage(previewOf(page, 'Пробная наклейка'));
+});
+
+test('скидка клиента, срочность и разовый пропуск печати при выдаче', async ({ page, request }) => {
+	const c = await createClient(request, { full_name: uniq('Клиент') });
+	await page.goto('/clients?client=' + c.id);
+	const client = page.getByRole('dialog', { name: c.full_name });
+	await client.getByRole('button', { name: 'Персональная скидка в процентах' }).click();
+	await client.getByRole('textbox', { name: 'Персональная скидка' }).fill('10');
+	await expect
+		.poll(async () => (await fetchClient(request, c.id)).discount_rule)
+		.toEqual({ percent_bps: 1000 });
+	const make = () =>
+		createOrder(request, { model: uniq('Срок'), client: { existing: c.id }, master: 'Тестов' });
+	const o = await make();
+	await patchOrder(request, o.id, { work_done: 'Чистка', final_price: 100000 });
+	const panel = await openPanel(page, o.model, o.id);
+	await expect(panel.getByRole('textbox', { name: 'Скидка' })).toHaveValue('10');
+	await panel.getByRole('button', { name: 'За срочность в процентах' }).click();
+	await panel.getByRole('textbox', { name: 'За срочность' }).fill('20');
+	await expect.poll(async () => (await fetchOrder(request, o.id)).urgency_fee).toBe(20000);
+	await panel.getByRole('button', { name: /^Выдать/ }).click();
+	const dialog = page.getByRole('dialog', { name: 'Выдача заказа № ' + o.id });
+	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/1\s100/);
+	await dialog.getByRole('switch', { name: 'Без печати только сейчас' }).click();
+	await dialog.getByRole('button', { name: /^Выдать/ }).click();
+	await expect(dialog).toBeHidden();
+	await expect.poll(async () => (await fetchOrder(request, o.id)).issued_at).not.toBeNull();
+	await expect(previewOf(page, 'Акт выдачи · № ' + o.id)).toHaveCount(0);
+	const next = await make();
+	const nextPanel = await openPanel(page, next.model, next.id);
+	await nextPanel.getByRole('button', { name: /^Выдать/ }).click();
+	const again = page.getByRole('dialog', { name: 'Выдача заказа № ' + next.id });
+	await expect(again.getByRole('switch', { name: 'Печатать акт выдачи' })).toBeChecked();
+	await expect(again.getByRole('switch', { name: 'Без печати только сейчас' })).not.toBeChecked();
 });

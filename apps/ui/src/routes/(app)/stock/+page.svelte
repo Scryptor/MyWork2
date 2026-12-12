@@ -13,10 +13,12 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { StockItem } from '$api/StockItem';
-	import { listStock } from '#lib/api/stock.js';
+	import { errorReason } from '#lib/api/client.js';
+	import { listStock, restoreStockItem } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, formatMoney } from '#lib/format/index.js';
+	import { formatFull } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { stockColumns } from '#lib/stock/columns.js';
 	import { createLegacyStock } from '#lib/stock/legacy.svelte.js';
@@ -28,6 +30,7 @@
 	import { placeCodes } from '#lib/stock/places.js';
 	import StockAddDialog from '#lib/stock/StockAddDialog.svelte';
 	import StockPanel from '#lib/stock/StockPanel.svelte';
+	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import {
 		defaultStockView,
 		openStockCell,
@@ -42,6 +45,7 @@
 	} from '#lib/stock/view.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import FilterChips from '#lib/ui/FilterChips.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
@@ -58,8 +62,13 @@
 
 	const canView = $derived(app.can('stock_view'));
 	const canCreate = $derived(app.can('stock_create'));
+	const canRestore = $derived(app.can('stock_delete'));
 	const canMigrate = $derived(app.can('settings_manage') && app.can('users_manage'));
-	const view = $derived(stockViewFromSearch(page.url.searchParams));
+	const view = $derived.by(() => {
+		const next = stockViewFromSearch(page.url.searchParams);
+		if (!canRestore) next.deleted = false;
+		return next;
+	});
 	const openId = $derived(openStockItemId(page.url.searchParams));
 	const openCell = $derived.by(() => {
 		const c = openStockCell(page.url.searchParams);
@@ -95,11 +104,14 @@
 	// The rows: a new view loads anew. Without the right to see the stock nothing is asked.
 	// The code of a rack or a cell the server took the text for («Место B-2-4»); `null`: it is only text.
 	let recognised = $state<string | null>(null);
-	const list = createStockList(async (q, signal) => {
+	const active = createStockList(async (q, signal) => {
 		const page = await listStock(q, signal);
 		if (!signal?.aborted) recognised = page.place;
 		return page;
 	});
+	// При смене вкладки старые строки не должны получить действие другой вкладки.
+	const archive = createStockList();
+	const list = $derived(view.deleted ? archive : active);
 	const query = $derived(stockViewToQuery(view));
 	const queryKey = $derived(JSON.stringify(query));
 	// Открытие панели и ввод фильтра меняют адрес, но список остаётся на экране.
@@ -112,10 +124,11 @@
 	});
 	$effect(() => {
 		if (!showingList) return;
-		const stop = watchListChanges('stock', () => list.refresh());
+		const current = list;
+		const stop = watchListChanges('stock', () => current.refresh());
 		return () => {
 			stop();
-			list.dispose();
+			current.dispose();
 		};
 	});
 	// A page more that failed keeps the rows; the toast offers to ask again.
@@ -148,6 +161,25 @@
 		filter.cancel();
 		navigate({ ...view, query: filter.text }, id, true);
 	}
+	let restoring = $state.raw<StockItem | null>(null);
+
+	function selectItem(item: StockItem) {
+		if (view.deleted) restoring = item;
+		else openItem(item.id);
+	}
+
+	async function restore() {
+		const item = restoring;
+		if (!item) return;
+		try {
+			await restoreStockItem(item.id, item.version);
+			stockCount.refresh();
+			toast.show({ message: t.restored, tone: 'success' });
+		} catch (e) {
+			toast.show({ message: t.restoreFailed(errorReason(e)), tone: 'danger' });
+		}
+		if (view.deleted) archive.load(query);
+	}
 
 	let adding = $state(false);
 	function created(item: StockItem) {
@@ -158,10 +190,21 @@
 	}
 
 	/** The tabs: the other view starts with no position and no cell open. */
-	function showMap(map: boolean) {
-		if (map === view.map) return;
+	const tab = $derived(view.map ? 'map' : view.deleted ? 'deleted' : 'list');
+	function showTab(value: string) {
+		if (tab === value) return;
 		filter.cancel();
-		navigate({ ...view, query: filter.text, map }, null, false);
+		navigate(
+			{
+				...view,
+				query: filter.text,
+				map: value === 'map',
+				deleted: value === 'deleted',
+				restock: value === 'deleted' ? false : view.restock
+			},
+			null,
+			false
+		);
 	}
 
 	/** A position of a cell opens in «Список», in its panel. */
@@ -231,11 +274,17 @@
 					size="sm"
 					onclick={() => {
 						filter.text = '';
-						change(() => ({ ...defaultStockView(), sort: { ...view.sort } }));
+						change(() => ({
+							...defaultStockView(),
+							deleted: view.deleted,
+							sort: { ...view.sort }
+						}));
 					}}>{t.resetFilter}</Button
 				>
 			{/snippet}
 		</EmptyState>
+	{:else if view.deleted}
+		<EmptyState title={t.archiveEmpty} />
 	{:else}
 		<EmptyState title={t.empty} description={canCreate ? t.emptyHint : undefined} />
 	{/if}
@@ -276,14 +325,15 @@
 	<Tabs
 		items={[
 			{ value: 'list', label: t.map.list },
-			{ value: 'map', label: t.map.map }
+			{ value: 'map', label: t.map.map },
+			...(canRestore ? [{ value: 'deleted', label: t.archive }] : [])
 		]}
-		bind:value={() => (view.map ? 'map' : 'list'), (v) => showMap(v === 'map')}
+		bind:value={() => tab, showTab}
 	/>
 {/snippet}
 
 {#snippet addButton()}
-	{#if canCreate && !view.map}
+	{#if canCreate && tab === 'list'}
 		<Button variant="primary" icon={Plus} onclick={() => (adding = true)}>{t.add}</Button>
 	{/if}
 {/snippet}
@@ -301,12 +351,12 @@
 		{@render tabs()}
 		{#if display.phone}
 			<div class="toolbar">{@render filterField()}</div>
-			{@render chips()}
-			<div class="toolbar">{@render addButton()}</div>
+			{#if !view.deleted}{@render chips()}{/if}
+			{#if tab === 'list'}<div class="toolbar">{@render addButton()}</div>{/if}
 		{:else}
 			<div class="toolbar">
 				{@render filterField()}
-				{@render chips()}
+				{#if !view.deleted}{@render chips()}{/if}
 				<span class="count num" aria-live="polite">
 					{#if !view.map && (!list.loading || list.rows.length > 0)}{countLabel(
 							list.total,
@@ -316,7 +366,9 @@
 				{@render addButton()}
 			</div>
 		{/if}
-		{#if !view.map && recognised !== null && !view.asText}
+		{#if view.deleted}
+			<p class="recognised">{t.archiveHint}</p>
+		{:else if !view.map && recognised !== null && !view.asText}
 			<p class="recognised">
 				<span>{t.places.placeLine(recognised)}</span>
 				<Button size="sm" variant="ghost" onclick={() => change((v) => ({ ...v, asText: true }))}
@@ -352,7 +404,7 @@
 						meta={placeCodes(s.places) || undefined}
 						status={s.needs_restock ? { name: t.restockBadge, color: 'orange' } : undefined}
 						active={openId === s.id}
-						onclick={() => openItem(s.id)}
+						onclick={() => selectItem(s)}
 					/>
 				{/snippet}
 			</InfiniteList>
@@ -367,7 +419,7 @@
 					sort={view.sort}
 					onsortchange={(sort) => change((v) => ({ ...v, sort }))}
 					bind:activeId
-					onopen={(s) => openItem(s.id)}
+					onopen={selectItem}
 					loading={list.loading}
 					onendreached={() => list.loadMore()}
 					{empty}
@@ -377,11 +429,28 @@
 	</div>
 
 	<StockPanel
-		itemId={view.map ? null : openId}
+		itemId={tab === 'list' ? openId : null}
 		onclose={() => openItem(null)}
 		onchanged={(item) => list.update(item.id, () => item)}
 		ondeleted={() => list.load(query)}
 	/>
+	{#if view.deleted}
+		<ConfirmDialog
+			bind:open={() => restoring !== null, (v) => !v && (restoring = null)}
+			title={t.restoreTitle}
+			description={restoring
+				? t.restoreText(
+						restoring.display_name,
+						restoring.id,
+						restoring.quantity,
+						formatFull(restoring.updated_at)
+					)
+				: ''}
+			confirmLabel={t.restore}
+			tone="primary"
+			onconfirm={restore}
+		/>
+	{/if}
 	{#if canCreate}
 		<StockAddDialog bind:open={adding} legacyPending={legacy.pending} oncreated={created} />
 	{/if}

@@ -25,6 +25,49 @@ use thiserror::Error;
 #[serde(transparent)]
 pub struct Money(i64);
 
+/// Скидка или наценка. Процент задаётся в сотых долях (1250 = 12,5 %).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PriceAdjustment {
+    Amount(Money),
+    PercentBps(i32),
+}
+
+/// У скидки есть верхняя граница в 100 %, наценка может быть больше.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AdjustmentKind {
+    Discount,
+    Urgency,
+}
+
+impl PriceAdjustment {
+    pub fn from_parts(amount: Money, bps: Option<i32>) -> Self {
+        bps.map_or(Self::Amount(amount), Self::PercentBps)
+    }
+
+    /// Обе доли считаются независимо от исходной цены. Полкопейки округляется вверх.
+    /// До назначения цены сохраняем ставку с нулевой расчётной суммой.
+    pub fn resolve(
+        self,
+        price: Option<Money>,
+        kind: AdjustmentKind,
+    ) -> Option<(Money, Option<i32>)> {
+        match self {
+            Self::Amount(v) if v >= Money::ZERO => Some((v, None)),
+            Self::PercentBps(bps)
+                if bps >= 0 && (kind == AdjustmentKind::Urgency || bps <= 10_000) =>
+            {
+                let base = price.unwrap_or_default().kopecks().max(0);
+                let rounded = (i128::from(base) * i128::from(bps) + 5_000) / 10_000;
+                Some((Money::from_kopecks(i64::try_from(rounded).ok()?), Some(bps)))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Ошибка разбора суммы, введённой человеком.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MoneyParseError {

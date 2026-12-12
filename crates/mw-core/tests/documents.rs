@@ -342,7 +342,8 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
             .collect();
         assert_eq!(after_title.len(), 2, "{}: {out:?}", t.label);
         for after in after_title {
-            assert!(after.starts_with("Клиент"), "{}: {out:?}", t.label);
+            let intake = format!("Акт приёма№ {} от 11 ноября 2026Клиент", order.id);
+            assert!(after.starts_with(&intake), "{}: {out:?}", t.label);
         }
 
         let master = make_master(&t.core, "Мастер Иванов").await;
@@ -1321,6 +1322,42 @@ async fn saved_broken_code_prints_the_standard() -> Result<(), CoreError> {
             .export_documents(&admin(), batch(DocumentKind::Sticker, ids.clone()))
             .await?;
         assert_eq!(both.page_count, 2, "{} {how}", t.label);
+        assert!(both.standard_fallback);
+        let kind = DocumentKind::Sticker;
+        let warning = t
+            .core
+            .get_document_template(&admin(), kind)
+            .await?
+            .print_warning
+            .unwrap();
+        assert!(
+            !warning.is_empty() && !warning.contains("nope"),
+            "{warning}"
+        );
+        assert!(
+            t.core
+                .get_document_template(&actor_with(&[]), kind)
+                .await?
+                .print_warning
+                .is_none()
+        );
+        t.core
+            .save_document_template(
+                &admin(),
+                kind,
+                mw_core::TemplateSave {
+                    template: mw_docs::standard_template(kind),
+                    version: 1,
+                },
+            )
+            .await?;
+        assert!(
+            t.core
+                .get_document_template(&admin(), kind)
+                .await?
+                .print_warning
+                .is_none()
+        );
     }
     Ok(())
 }
@@ -1835,6 +1872,120 @@ async fn issue_act_due_ignores_the_payment_at_issue() -> Result<(), CoreError> {
             &[
                 format!("Предоплата{}", sum("1 500_руб.")),
                 format!("К оплате{}", sum("3 000_руб.")),
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_headers_follow_the_point_of_intake_and_of_pickup() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut ids = Vec::new();
+        for (name, address, hours, phone) in [
+            ("Приём", "ул. Первая, 1", "Ежедневно", "123-45-67"),
+            ("Выдача", "ул. Вторая, 2", "По будням", "765-43-21"),
+        ] {
+            let point = t.core.create_service_point(&admin(), name).await?;
+            assert_eq!(
+                (&point.address[..], &point.hours[..], &point.phone[..]),
+                ("", "", "")
+            );
+            let patch = mw_core::ServicePointPatch {
+                address: Some(format!("  {address} ")),
+                hours: Some(hours.into()),
+                phone: Some(phone.into()),
+                ..Default::default()
+            };
+            assert!(matches!(
+                t.core
+                    .update_service_point(&actor_with(&[]), point.id, patch.clone())
+                    .await,
+                Err(CoreError::Forbidden(_))
+            ));
+            let saved = t
+                .core
+                .update_service_point(&admin(), point.id, patch)
+                .await?;
+            assert_eq!(saved.address, address);
+            ids.push(point.id);
+        }
+        let order = t
+            .core
+            .create_order(
+                &admin(),
+                NewOrder {
+                    service_point_id: Some(ids[0]),
+                    ..order_with_client(&[])
+                },
+            )
+            .await?;
+        let issue = text(&t, request(DocumentKind::IssueAct, Some(order.id))).await;
+        assert_twice(
+            t.label,
+            &issue,
+            &[
+                "ул. Первая, 1".into(),
+                "Ежедневно".into(),
+                "123-45-67".into(),
+            ],
+        );
+        let order = t
+            .core
+            .update_order(
+                &admin(),
+                order.id,
+                order.version,
+                OrderPatch {
+                    pickup_point_id: Some(Some(ids[1])),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
+            let issue = text(&t, request(kind, Some(order.id))).await;
+            assert_twice(
+                t.label,
+                &issue,
+                &[
+                    "ул. Вторая, 2".into(),
+                    "По будням".into(),
+                    "765-43-21".into(),
+                    format!("Акт приёма№ {} от 11 ноября 2026", order.id),
+                ],
+            );
+            assert!(!issue.contains("ул. Первая"));
+        }
+        for kind in [DocumentKind::IntakeAct, DocumentKind::WarrantyIntakeAct] {
+            let intake = text(&t, request(kind, Some(order.id))).await;
+            assert_twice(
+                t.label,
+                &intake,
+                &[
+                    "ул. Первая, 1".into(),
+                    "Ежедневно".into(),
+                    "123-45-67".into(),
+                ],
+            );
+            assert!(!intake.contains("ул. Вторая"));
+        }
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    default_service_point_id: Some(Some(ids[1])),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let blank = text(&t, request(DocumentKind::BlankIntakeAct, None)).await;
+        assert_twice(
+            t.label,
+            &blank,
+            &[
+                "ул. Вторая, 2".into(),
+                "По будням".into(),
+                "765-43-21".into(),
             ],
         );
     }

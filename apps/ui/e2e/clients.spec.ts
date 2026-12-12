@@ -571,7 +571,10 @@ test('a client merged into another says so at its old address', async ({ page, r
 	expect(response.ok()).toBe(true);
 	await page.goto(`/clients?client=${b.id}`);
 	const panel = page.getByRole('dialog');
-	await expect(panel.getByText('Клиент удалён или объединён')).toBeVisible();
+	await expect(panel).toContainText(a.full_name);
+	await panel.getByRole('button', { name: 'Перейти к клиенту' }).click();
+	await expect(page).toHaveURL(new RegExp(`[?&]client=${a.id}(?:&|$)`));
+	await expect(panel.getByRole('textbox', { name: 'ФИО' })).toHaveValue(a.full_name);
 	await expect(panel.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
 });
 

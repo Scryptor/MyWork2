@@ -52,6 +52,9 @@ export const updateStockItem = (id: number, version: number, p: StockItemPatch) 
 export const deleteStockItem = (id: number, version: number) =>
 	request<void>('DELETE', `/stock/${id}`, { query: { version } });
 
+export const restoreStockItem = (id: number, version: number) =>
+	request<StockItem>('POST', `/stock/${id}/restore`, { query: { version } });
+
 export const stockItemHistory = (id: number, page?: HistoryQuery) =>
 	request<AuditPage>('GET', `/stock/${id}/history`, { query: { ...page } });
 

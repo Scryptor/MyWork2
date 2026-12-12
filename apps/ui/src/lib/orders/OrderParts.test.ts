@@ -28,9 +28,23 @@ const part: OrderPart = {
 
 beforeEach(() => vi.clearAllMocks());
 
-it('a return that fails (not 404) is told in a toast and the row stays', async () => {
+it.each([
+	[new ApiError(0, 'network', 'Нет связи', null), 'Нет связи'],
+	[
+		new ApiError(422, 'validation', 'Проверьте введённые данные', {
+			code: 'validation',
+			message: 'Проверьте введённые данные',
+			fields: [{ field: 'quantity', code: 'out_of_range', message: 'Превышен предел остатка' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		}),
+		'Превышен предел остатка'
+	]
+])('при отказе в возврате видна причина, строка остаётся в заказе (%s)', async (error, reason) => {
 	const ui = userEvent.setup();
-	const giveBack = vi.fn().mockRejectedValue(new ApiError(0, 'network', 'Нет связи', null));
+	const giveBack = vi.fn().mockRejectedValue(error);
 	const parts: OrderPartsState = {
 		parts: [part],
 		total: 200_000,
@@ -50,7 +64,7 @@ it('a return that fails (not 404) is told in a toast and the row stays', async (
 	expect(giveBack).toHaveBeenCalledWith(3);
 	await vi.waitFor(() =>
 		expect(toast.show).toHaveBeenCalledWith(
-			expect.objectContaining({ message: 'Не удалось вернуть: Нет связи', tone: 'danger' })
+			expect.objectContaining({ message: `Не удалось вернуть: ${reason}`, tone: 'danger' })
 		)
 	);
 	expect(screen.getByText(/Дисплей/)).toBeInTheDocument();

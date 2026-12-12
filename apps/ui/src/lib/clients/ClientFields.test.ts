@@ -89,3 +89,34 @@ describe('ClientFields', () => {
 		autosave.dispose();
 	});
 });
+
+it('сохраняет персональную скидку клиента с сотыми долями процента', async () => {
+	const { autosave, saved } = recordingAutosave();
+	render(ClientFields, { client: client(5), autosave, sources: [] });
+	await userEvent.click(screen.getByRole('button', { name: 'Персональная скидка в процентах' }));
+	const input = screen.getByRole('textbox', { name: 'Персональная скидка' });
+	await userEvent.clear(input);
+	await userEvent.type(input, '7,25');
+	await autosave.flush();
+	expect(saved.at(-1)).toEqual({ discount_rule: { percent_bps: 725 } });
+});
+
+it('не отправляет часть ошибочно введённого процента', async () => {
+	const { autosave, saved } = recordingAutosave();
+	render(ClientFields, {
+		client: client(5, { discount_rule: { percent_bps: 700 } }),
+		autosave,
+		sources: []
+	});
+	const input = screen.getByRole('textbox', { name: 'Персональная скидка' });
+	await userEvent.clear(input);
+	await userEvent.type(input, '105');
+	await userEvent.tab();
+	await autosave.flush();
+	expect(screen.getByText('Укажите от 0 до 100 %')).toBeInTheDocument();
+	expect(saved).toHaveLength(0);
+	await userEvent.clear(input);
+	await userEvent.type(input, '8');
+	await autosave.flush();
+	expect(saved.at(-1)).toEqual({ discount_rule: { percent_bps: 800 } });
+});

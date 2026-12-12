@@ -372,6 +372,7 @@ async fn write_catalogs(
             name: Set(name.clone()),
             sort_order: Set(i as i32),
             archived: Set(false),
+            ..Default::default()
         })
         .collect();
     insert_chunked::<service_point::Entity>(conn, points).await?;
@@ -470,6 +471,9 @@ async fn write_clients(conn: &impl ConnectionTrait, b: &ImportBundle) -> Result<
             note: Set(c.note.clone()),
             source: Set(c.source.clone()),
             blacklisted: Set(c.blacklisted),
+            discount: Set(0),
+            discount_bps: Set(None),
+            merged_into_id: Set(None),
             created_at: Set(c.created_at),
             updated_at: Set(c.created_at),
             deleted_at: Set(None),
@@ -517,6 +521,10 @@ async fn write_orders(
             id: o.id,
             client_id: o.client_id,
             service_point_id: o.service_point.as_ref().map(|p| point_ids[p]),
+            pickup_point_id: None,
+            storage_rack_id: None,
+            storage_shelf: None,
+            storage_cell: None,
             status_id: status_ids[&o.status],
             received_at: o.received_at,
             issued_at: o.issued_at,
@@ -544,6 +552,9 @@ async fn write_orders(
             prepayment: o.prepayment.kopecks(),
             extra_costs: o.extra_costs.kopecks(),
             discount: o.discount.kopecks(),
+            discount_bps: None,
+            urgency_fee: 0,
+            urgency_bps: None,
             warranty_days,
             warranty_text,
             warranty_months,
@@ -572,6 +583,8 @@ async fn write_orders(
                 id: NotSet,
                 order_id: Set(o.id),
                 day: Set(stamp.date()),
+                payment_time: Set(None),
+                payment_method: Set(None),
                 amount: Set(o.prepayment.kopecks()),
                 received_by: Set(String::new()),
                 stage: Set(PaymentStage::BeforeIssue.as_str().to_owned()),

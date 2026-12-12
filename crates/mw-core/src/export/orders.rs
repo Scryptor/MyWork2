@@ -22,7 +22,7 @@ struct OrderExtras {
 
 const ASCII_NAME: &str = "orders.xlsx";
 
-const COLUMNS: [&str; 26] = [
+const COLUMNS: [&str; 27] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -41,6 +41,7 @@ const COLUMNS: [&str; 26] = [
     "Оценка до",
     "Итог",
     "Скидка",
+    "За срочность",
     "Предоплата",
     "Расходы",
     "Запчасти",
@@ -179,26 +180,20 @@ fn order_row(
     parts_cost: Money,
 ) -> Result<Vec<Cell>, CoreError> {
     let text = |s: &str| Cell::Text(s.to_owned());
-    // К оплате: без итоговой цены — пусто.
-    let to_pay = match item.final_price {
-        Some(price) => Cell::Money(checked(
-            price
-                .kopecks()
-                .checked_sub(item.prepayment.kopecks())
-                .and_then(|v| v.checked_sub(item.discount.kopecks())),
-        )?),
-        None => Cell::Empty,
+    let balance = |paid: Money| -> Result<Cell, CoreError> {
+        match item.final_price {
+            Some(price) => Ok(Cell::Money(checked(
+                price
+                    .kopecks()
+                    .checked_add(item.urgency_fee.kopecks())
+                    .and_then(|v| v.checked_sub(item.discount.kopecks()))
+                    .and_then(|v| v.checked_sub(paid.kopecks())),
+            )?)),
+            None => Ok(Cell::Empty),
+        }
     };
-    // Остаток: итог − скидка − оплачено; без итоговой цены — пусто.
-    let remaining = match item.final_price {
-        Some(price) => Cell::Money(checked(
-            price
-                .kopecks()
-                .checked_sub(item.discount.kopecks())
-                .and_then(|v| v.checked_sub(item.paid.kopecks())),
-        )?),
-        None => Cell::Empty,
-    };
+    let to_pay = balance(item.prepayment)?;
+    let remaining = balance(item.paid)?;
     Ok(vec![
         Cell::Int(item.id),
         Cell::Time(item.received_at),
@@ -222,6 +217,7 @@ fn order_row(
         optional(item.estimate_to),
         optional(item.final_price),
         Cell::Money(item.discount),
+        Cell::Money(item.urgency_fee),
         Cell::Money(item.prepayment),
         Cell::Money(Money::from_kopecks(m.extra_costs)),
         Cell::Money(parts_cost),

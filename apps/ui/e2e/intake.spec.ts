@@ -259,6 +259,11 @@ test('repeat intake uses only the device from the chosen past order', async ({ p
 	await retry.click();
 	await expect(history.getByRole('listitem')).toHaveCount(6);
 	await expect(more).toHaveCount(0);
+	await entry.getByRole('button', { name: new RegExp(past.model) }).hover();
+	await expect(page.getByText('Итог: 600 ₽', { exact: true })).toBeVisible();
+	await expect(page.getByText('Предоплата: 100 ₽', { exact: true })).toBeVisible();
+	await page.mouse.move(0, 0);
+	await expect(page.getByText('Итог: 600 ₽', { exact: true })).toBeHidden();
 	const reuse = entry.getByRole('button', { name: 'Принять это устройство', exact: true });
 	await expect(reuse).toBeVisible();
 	await malfunctionOf(page).fill('Не работает камера');
@@ -527,11 +532,17 @@ test('a wrong amount blocks «Принять» until fixed', async ({ page }) =>
 	await expect(prepayment).toHaveAttribute('aria-invalid', 'true');
 
 	await prepayment.fill('1500');
+	await sheetOf(page).getByRole('radio', { name: 'Карта' }).check();
+	await sheetOf(page).getByLabel('Время оплаты').fill('00:00');
 	await expect(summaryOf(page).getByText(/^Неверная сумма/)).toHaveCount(0);
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(sheetOf(page)).toBeHidden();
 	const order = await fetchOrder(page.request, await acceptedNumber(page));
 	expect(order.prepayment).toBe(150_000);
+	const payments = await page.request.get(`/api/v1/orders/${order.id}/payments`);
+	expect((await payments.json()).payments).toEqual([
+		expect.objectContaining({ payment_method: 'card', payment_time: '00:00:00', amount: 150_000 })
+	]);
 });
 
 test('no connection: «Принять» keeps the draft and says why above the button', async ({ page }) => {

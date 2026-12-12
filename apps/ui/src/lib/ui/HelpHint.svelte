@@ -21,7 +21,7 @@
 
 <IconButton label={ru.help.open(title)} icon={CircleHelp} size="sm" onclick={() => (open = true)} />
 
-<Dialog bind:open {title} size="sm">
+<Dialog bind:open {title} size="sm" abovePopup>
 	<div class="text">
 		{#each paragraphs as p, i (i)}<p>{p}</p>{/each}
 	</div>

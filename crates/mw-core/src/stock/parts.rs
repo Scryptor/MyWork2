@@ -336,12 +336,12 @@ impl Core {
                 entity: PART_ENTITY,
                 id: part_id,
             })?;
-        order_part::Entity::delete_by_id(row.id).exec(&tx).await?;
-
         let now = self.now();
+        // У старой строки количество бывает нулевым. Снимаем её без правки позиции.
+        // Верхний предел проверяем в самом UPDATE, до снятия строки с заказа.
         let restocked = match row.stock_item_id {
-            Some(item_id) => {
-                stock_item::Entity::update_many()
+            Some(item_id) if row.quantity > 0 => {
+                let updated = stock_item::Entity::update_many()
                     .col_expr(
                         stock_item::Column::Quantity,
                         Expr::col(stock_item::Column::Quantity).add(row.quantity),
@@ -353,13 +353,27 @@ impl Core {
                     .col_expr(stock_item::Column::UpdatedAt, Expr::value(now))
                     .filter(stock_item::Column::Id.eq(item_id))
                     .filter(stock_item::Column::DeletedAt.is_null())
+                    .filter(stock_item::Column::Quantity.lte(MAX_STOCK_QUANTITY - row.quantity))
                     .exec(&tx)
-                    .await?
-                    .rows_affected
-                    > 0
+                    .await?;
+                if updated.rows_affected == 0
+                    && stock_item::Entity::find_by_id(item_id)
+                        .filter(stock_item::Column::DeletedAt.is_null())
+                        .one(&tx)
+                        .await?
+                        .is_some()
+                {
+                    return Err(CoreError::Validation(vec![FieldError::with_message(
+                        "quantity",
+                        "out_of_range",
+                        "После возврата на складе будет больше 1 000 000 шт. Запчасть осталась в заказе.",
+                    )]));
+                }
+                updated.rows_affected > 0
             }
-            None => false,
+            _ => false,
         };
+        order_part::Entity::delete_by_id(row.id).exec(&tx).await?;
 
         let sum = part_sum(Money::from_kopecks(row.price), row.quantity).ok_or_else(overflow)?;
         let what = format!(
@@ -370,6 +384,8 @@ impl Core {
         );
         let summary = if restocked {
             format!("Возвращено на склад: {what}")
+        } else if row.quantity == 0 {
+            format!("Снято с заказа без изменения остатка: {what}")
         } else {
             format!("Снято с заказа, позиции на складе нет: {what}")
         };

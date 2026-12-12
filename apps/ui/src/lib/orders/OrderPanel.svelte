@@ -376,7 +376,12 @@
 					onopenclient={openClient}
 				/>
 				{#if payments && orderPanel.id === ed.order.id}
-					<OrderPayments {payments} order={ed.current} masters={dictionaries.masters} {canEdit} />
+					<OrderPayments
+						{payments}
+						order={ed.current}
+						masters={dictionaries.masters}
+						canEdit={app.can('cash')}
+					/>
 				{/if}
 				<OrderComments
 					orderId={ed.order.id}

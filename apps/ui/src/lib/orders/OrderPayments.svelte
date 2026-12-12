@@ -5,7 +5,12 @@
 	import type { OrderPayment } from '$api/OrderPayment';
 	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
-	import { formatDate, formatDayMonth, parseLocalDateTime } from '#lib/format/date.js';
+	import {
+		formatDate,
+		formatDayMonth,
+		formatPaymentTime,
+		parseLocalDateTime
+	} from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -16,6 +21,7 @@
 	import type { MasterList } from './masters.js';
 	import PaymentDialog from './PaymentDialog.svelte';
 	import type { OrderPaymentsState } from './payments.svelte.js';
+	import { adjustmentAmount } from '#lib/format/money.js';
 	import { remaining } from './view.js';
 
 	let {
@@ -27,7 +33,16 @@
 		$props();
 	const t = ru.order.payments;
 	const editable = $derived(canEdit && order.deleted_at === null);
-	const balance = $derived(remaining(order, payments.paid));
+	const balance = $derived(
+		remaining(
+			{
+				final_price: order.final_price,
+				discount: adjustmentAmount(order.discount_rule, order.final_price),
+				urgency_fee: adjustmentAmount(order.urgency_rule, order.final_price)
+			},
+			payments.paid
+		)
+	);
 	let accepting = $state(false);
 	let selected = $state<OrderPayment | null>(null);
 	const dateText = (day: string) =>
@@ -71,9 +86,14 @@
 				{#each payments.payments as p (p.id)}
 					<li>
 						<span class="num"
-							><time datetime={p.day}>{dateText(p.day)}</time> · {formatMoney(
-								p.amount
-							)}{p.received_by ? ' · ' + p.received_by : ''}</span
+							><time datetime={p.day}
+								>{dateText(p.day)}{p.payment_time
+									? ' ' + formatPaymentTime(p.payment_time)
+									: ''}</time
+							>
+							· {formatMoney(p.amount)}{p.received_by ? ' · ' + p.received_by : ''} · {t.methods[
+								p.payment_method ?? 'unknown'
+							]}</span
 						>
 						{#if editable}
 							<IconButton

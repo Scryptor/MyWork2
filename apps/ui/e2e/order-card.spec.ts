@@ -443,3 +443,49 @@ test.describe('narrower than 1024px', () => {
 		}
 	});
 });
+
+test('правка дат в карточке сохраняет день приёма и выдачи', async ({ page, request }) => {
+	const o = await createOrder(request, { model: uniq('Даты') });
+	await patchOrder(request, o.id, {
+		issued_at: '2026-03-05T16:07:08',
+		received_at: '2026-03-01T10:11:12'
+	});
+	await openCard(page, o.id);
+	await page.getByRole('button', { name: 'Изменить даты' }).click();
+	const d = page.getByRole('dialog', { name: 'Даты заказа' });
+	await d.getByRole('textbox', { name: 'Дата приёма' }).fill('02.03.2026');
+	await d.getByRole('textbox', { name: 'Дата выдачи' }).fill('06.03.2026');
+	await d.getByRole('button', { name: 'Сохранить' }).click();
+	await expect(d).toBeHidden();
+	const fresh = await fetchOrder(request, o.id);
+	expect(fresh.received_at).toBe('2026-03-02T10:11:12');
+	expect(fresh.issued_at).toBe('2026-03-06T16:07:08');
+});
+
+test('выбор точки выдачи и ячейки в карточке', async ({ page, request }) => {
+	const shop = uniq('Пункт');
+	const response = await request.post('/api/v1/service-points', { data: { name: shop } });
+	expect(response.ok()).toBe(true);
+	const point = await response.json();
+	const code = 'R' + uniq().slice(-6).toUpperCase();
+	const rack = await request.post('/api/v1/stock/racks', {
+		data: { code, label: shop, shelves: 2, cells_per_shelf: 2, service_point_id: point.id }
+	});
+	expect(rack.ok(), await rack.text()).toBe(true);
+	const { id } = await rack.json();
+	const o = await createOrder(request, {
+		model: uniq('Хранение'),
+		status_id: await statusId(request, 'Диагностика')
+	});
+	await openCard(page, o.id);
+	await page.getByRole('combobox', { name: 'Место устройства' }).click();
+	await page.getByRole('option', { name: new RegExp(code + '-1-2') }).click();
+	await expect
+		.poll(async () => (await fetchOrder(request, o.id)).storage_cell)
+		.toEqual({ rack_id: id, shelf: 1, cell: 2 });
+	await page.getByRole('radio', { name: 'Готов', exact: true }).check();
+	await page.getByRole('combobox', { name: 'Точка выдачи' }).click();
+	await page.getByRole('option', { name: shop, exact: true }).click();
+	await expect.poll(async () => (await fetchOrder(request, o.id)).pickup_point_id).toBe(point.id);
+	expect((await fetchOrder(request, o.id)).service_point_id).toBeNull();
+});

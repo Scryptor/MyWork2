@@ -227,8 +227,7 @@
 			current = false;
 		};
 	});
-	async function bulk(change: BulkChange) {
-		const items = list.rows.filter((r) => selected.has(r.id));
+	async function bulk(change: BulkChange, items = selectedOrders()) {
 		if (bulkBusy || printProgress || items.length === 0) return;
 		bulkBusy = true;
 		try {
@@ -274,8 +273,10 @@
 	/** An issued status asks first whether to stamp the issue date. */
 	let issuedTo = $state.raw<Status | null>(null);
 	let issuedOpen = $state(false);
+	let issuedItems = $state.raw<OrderListItem[]>([]);
 	function bulkStatus(s: Status) {
 		if (s.kind !== 'issued') return void bulk({ kind: 'status', statusId: s.id });
+		issuedItems = selectedOrders();
 		issuedTo = s;
 		issuedOpen = true;
 	}
@@ -597,9 +598,12 @@
 <BulkIssuedDateDialog
 	bind:open={issuedOpen}
 	status={issuedTo?.name ?? ''}
-	count={selected.size}
-	onchoose={(stamp) => {
-		if (issuedTo) void bulk({ kind: 'status', statusId: issuedTo.id, stamp });
+	items={issuedItems}
+	canCash={app.can('cash')}
+	isIssued={(statusId) => app.statusById(statusId)?.kind === 'issued'}
+	onchoose={(stamp, requests) => {
+		if (issuedTo)
+			void bulk({ kind: 'status', statusId: issuedTo.id, stamp, requests }, issuedItems);
 	}}
 />
 

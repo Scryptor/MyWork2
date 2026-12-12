@@ -147,6 +147,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::MovesReportQuery::export_all(&cfg)?;
     mw_core::MovesReport::export_all(&cfg)?;
     mw_core::DebtReport::export_all(&cfg)?;
+    crate::ReceiptsReportQuery::export_all(&cfg)?;
+    mw_core::ReceiptsReport::export_all(&cfg)?;
     mw_core::ReportGroupBy::export_all(&cfg)?;
     crate::DocumentBatch::export_all(&cfg)?;
     DocumentPages::export_all(&cfg)?;

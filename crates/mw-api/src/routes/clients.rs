@@ -75,6 +75,22 @@ pub(super) async fn client_suggestions(
     ))
 }
 
+/// Куда перенесены данные клиента после объединения, включая последующие объединения.
+#[utoipa::path(
+    get, path = "/api/v1/clients/{id}/merged-into", tag = "Клиенты",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер прежней карточки")),
+    responses((status = 200, description = "Действующая карточка", body = Client),
+              (status = 404, description = "Нет объединённой карточки"))
+)]
+pub(super) async fn merged_client(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<Client>, ApiError> {
+    Ok(Json(state.core.merged_client(&actor, id).await?))
+}
+
 /// Карточка клиента (достаточно войти).
 #[utoipa::path(
     get,

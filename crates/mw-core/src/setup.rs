@@ -116,6 +116,7 @@ impl Core {
                     name: Set(point_name.clone()),
                     sort_order: Set(sort_order),
                     archived: Set(false),
+                    ..Default::default()
                 }
                 .insert(&tx)
                 .await?

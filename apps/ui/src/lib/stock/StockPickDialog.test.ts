@@ -62,6 +62,45 @@ beforeEach(() => {
 });
 
 describe('StockPickDialog', () => {
+	it('после нехватки обновляет и выбранную позицию, и соседнюю строку', async () => {
+		const ui = userEvent.setup();
+		const other = item({ id: 6, display_name: 'Стекло' });
+		const empty = item({ quantity: 0 });
+		api.listStock
+			.mockResolvedValueOnce({ items: [item(), other], total: 2 })
+			.mockResolvedValue({ items: [empty, { ...other, quantity: 1 }], total: 2 });
+		api.getStockItem.mockResolvedValue(empty);
+		render(Harness, {
+			parts: partsWith(vi.fn().mockRejectedValue(validation('quantity', 'not_enough_stock')))
+		});
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('осталось 0');
+		expect(await screen.findByRole('button', { name: /Стекло 1 шт/ })).toBeEnabled();
+		expect(screen.getByRole('button', { name: /Дисплей 0 шт/ })).toBeDisabled();
+	});
+
+	it('повторное открытие не принимает позднее сообщение о пропаже позиции', async () => {
+		const ui = userEvent.setup();
+		const late = Promise.withResolvers<StockItem>();
+		api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+		api.getStockItem.mockReturnValueOnce(late.promise);
+		render(Harness, {
+			parts: partsWith(vi.fn().mockRejectedValue(validation('quantity', 'not_enough_stock')))
+		});
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		await waitFor(() => expect(api.getStockItem).toHaveBeenCalled());
+		await ui.click(screen.getByRole('button', { name: 'Отмена' }));
+		const reopen = await screen.findByRole('button', { name: 'Подобрать' });
+		await waitFor(() => expect(getComputedStyle(reopen).pointerEvents).not.toBe('none'));
+		await ui.click(reopen);
+		await waitFor(() => expect(api.listStock).toHaveBeenCalledTimes(2));
+		late.reject(new ApiError(404, 'not_found', 'Нет позиции', null));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.queryByText('Позицию удалили')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Списать' })).toBeDisabled();
+	});
 	it('does not say «Ничего не нашлось» while the search is still on its way', async () => {
 		let answer!: (v: unknown) => void;
 		api.listStock.mockReturnValue(new Promise((r) => (answer = r)));

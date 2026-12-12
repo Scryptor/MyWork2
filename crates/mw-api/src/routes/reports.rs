@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::response::Response;
-use mw_core::{DebtReport, MovesReport, OrderReport, OrderReportDetails};
+use mw_core::{DebtReport, MovesReport, OrderReport, OrderReportDetails, ReceiptsReport};
 use utoipa::IntoParams;
 use utoipa::openapi::{
     Required,
@@ -11,7 +11,7 @@ use utoipa::openapi::{
 
 use super::headers::export_response;
 use crate::auth::CurrentActor;
-use crate::dto::{MovesReportQuery, OrderReportQuery};
+use crate::dto::{MovesReportQuery, OrderReportQuery, ReceiptsReportQuery};
 use crate::error::ApiError;
 use crate::extract::{Json, Query};
 use crate::state::AppState;
@@ -124,4 +124,26 @@ pub(super) async fn debt_report(
     CurrentActor(actor): CurrentActor,
 ) -> Result<Json<DebtReport>, ApiError> {
     Ok(Json(state.core.debt_report(&actor).await?))
+}
+
+/// Поступления по неудалённым заказам по дням оплаты и способам (право `reports_view`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/receipts",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    params(ReceiptsReportQuery),
+    responses((status = 200, description = "Поступления за период", body = ReceiptsReport))
+)]
+pub(super) async fn receipts_report(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<ReceiptsReportQuery>,
+) -> Result<Json<ReceiptsReport>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .receipts_report(&actor, q.from, q.to, q.service_point_id)
+            .await?,
+    ))
 }

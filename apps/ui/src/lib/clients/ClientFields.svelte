@@ -2,6 +2,9 @@
      choices, switches and changes of the phone list at once. The phones are one list: the first number is
      the main one, each has a note. A conflict marks the disputed fields like in an order. -->
 <script lang="ts">
+	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
+	import { adjustmentText } from '#lib/format/money.js';
+	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, type Snippet } from 'svelte';
 	import type { Client } from '$api/Client';
@@ -58,6 +61,7 @@
 		address: t.address,
 		note: t.note,
 		source: t.source,
+		discount_rule: o.personal,
 		blacklisted: t.blacklisted
 	};
 
@@ -128,6 +132,7 @@
 	const flash = (f: ClientField) => flashed.has(f);
 
 	function asText(f: ClientField, v: unknown): string {
+		if (f === 'discount_rule') return adjustmentText(v as PriceAdjustment);
 		if (typeof v === 'boolean') return v ? o.yes : o.no;
 		if (Array.isArray(v)) {
 			const list = (v as ClientPhone[])
@@ -254,6 +259,17 @@
 		/>
 	{/snippet}
 	{@render flashable('note', note)}
+
+	{#snippet discount()}
+		<AdjustmentInput
+			label={o.personal}
+			disabled={readonly}
+			error={errors.discount_rule}
+			oninvalid={() => autosave.discard('discount_rule')}
+			bind:value={() => shown('discount_rule'), (v) => autosave.edit('discount_rule', v)}
+		/>
+	{/snippet}
+	{@render flashable('discount_rule', discount)}
 
 	{#snippet blacklisted()}
 		<Switch

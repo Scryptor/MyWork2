@@ -15,6 +15,8 @@ export interface StockView {
 	asText: boolean;
 	/** `view=map`: the map of the racks instead of the list. */
 	map: boolean;
+	/** Отдельный список удалённых позиций. */
+	deleted: boolean;
 	/** `point=`: the service point whose racks the map shows; `'none'` — the racks without one. */
 	point: number | typeof NO_POINT | null;
 }
@@ -29,6 +31,7 @@ export function defaultStockView(): StockView {
 		restock: false,
 		asText: false,
 		map: false,
+		deleted: false,
 		point: null
 	};
 }
@@ -47,6 +50,8 @@ export function stockViewFromSearch(p: Pick<URLSearchParams, 'get'>): StockView 
 	v.restock = p.get('restock') === '1';
 	v.asText = p.get('text') === '1';
 	v.map = p.get('view') === 'map';
+	v.deleted = p.get('view') === 'deleted';
+	if (v.deleted) v.restock = false;
 	const point = p.get('point');
 	v.point = point === NO_POINT ? NO_POINT : positive(point);
 	return v;
@@ -66,6 +71,7 @@ export function stockViewToSearch(v: StockView): string {
 	if (v.restock) out.push(['restock', '1']);
 	if (v.asText) out.push(['text', '1']);
 	if (v.map) out.push(['view', 'map']);
+	else if (v.deleted) out.push(['view', 'deleted']);
 	if (v.point !== null) out.push(['point', String(v.point)]);
 	return out.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
 }
@@ -107,7 +113,8 @@ export function stockViewToQuery(v: StockView): StockListQuery {
 	return {
 		query: v.query.trim() || undefined,
 		restock: v.restock ? true : undefined,
-		as_text: v.asText ? true : undefined,
+		as_text: v.asText || v.deleted ? true : undefined,
+		deleted: v.deleted ? true : undefined,
 		sort: sortable(v.sort.columnId) ? STOCK_SORT_FIELD[v.sort.columnId] : 'name',
 		descending: v.sort.descending
 	};

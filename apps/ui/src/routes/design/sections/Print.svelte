@@ -25,6 +25,8 @@
 		const pages = Array.from({ length: sheets }, () => demoPage(width, height));
 		return {
 			layout: isLabel(kind) ? 'one_per_page' : 'sheet_per_copy',
+			barcode_text_only: false,
+			standard_fallback: false,
 			dpi: 110,
 			width_mm: width,
 			height_mm: height,

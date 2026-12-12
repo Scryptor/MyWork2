@@ -34,7 +34,7 @@ async fn board_permission_preserves_custom_roles_and_recognizes_full_administrat
         custom.permissions = Set("[]".into());
         custom.version = Set(8);
         custom.update(&db).await.unwrap();
-        mw_db::migrate(&db).await.unwrap();
+        mw_db::migrate_up_to(&db, 2).await.unwrap();
         for row in role::Entity::find().all(&db).await.unwrap() {
             let permissions: Vec<String> = serde_json::from_str(&row.permissions).unwrap();
             assert_eq!(

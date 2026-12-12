@@ -27,6 +27,7 @@ use mw_domain::validation::FieldError;
 use sea_orm::EntityTrait;
 
 use crate::core::CodeRenderer;
+use crate::document_templates::PrintSource;
 use crate::money_text::currency_symbol;
 use crate::orders::{PaymentSums, device_line, payment_sums_by_order};
 use crate::{Actor, AppSettings, Client, Core, CoreError, Order};
@@ -362,6 +363,10 @@ pub struct DocumentFile {
     pub page_size_mm: (f64, f64),
     pub page_count: usize,
     pub bytes: DocumentBytes,
+    /// Штрихкод не поместился, на его месте напечатан текст.
+    pub barcode_text_only: bool,
+    /// Сохранённый шаблон оказался непригоден, документ построен по стандартному.
+    pub standard_fallback: bool,
 }
 
 impl DocumentFile {
@@ -370,6 +375,8 @@ impl DocumentFile {
             layout,
             page_size_mm: result.page_size_mm,
             page_count: result.page_count,
+            barcode_text_only: result.barcode_text_only,
+            standard_fallback: false,
             bytes: match result.bytes {
                 JobBytes::Pdf(pdf) => DocumentBytes::Pdf(pdf),
                 JobBytes::Png(pages) => DocumentBytes::Png(pages),
@@ -405,7 +412,7 @@ impl Core {
                 "out_of_range",
             )]));
         }
-        let (template, mut data) = self.prepared(actor, &req).await?;
+        let ((template, source), mut data) = self.prepared(actor, &req).await?;
         let job = Job {
             template,
             options: req.options,
@@ -415,11 +422,7 @@ impl Core {
             limits: job_limits(MAX_PAGES),
             pages: req.pages.clone(),
         };
-        if req.draft.is_some() {
-            self.render_job(job, req.kind).await
-        } else {
-            self.print_job(job, req.kind).await
-        }
+        self.print_job(job, source).await
     }
 
     /// Документы нескольких заказов одним PDF, по заказу подряд. Вид должен печататься из заказа
@@ -462,7 +465,7 @@ impl Core {
             )]));
         }
         check_options(&options)?;
-        let template = self.template_for_print(kind).await?;
+        let (template, source) = self.template_for_print(kind).await?;
         let mut docs = Vec::with_capacity(ids.len());
         for id in ids {
             let one = DocumentRequest {
@@ -484,7 +487,7 @@ impl Core {
             limits: job_limits(MAX_BATCH_PAGES),
             pages: None,
         };
-        self.print_job(job, kind).await
+        self.print_job(job, source).await
     }
 
     /// Наклейки шкафа или одной ячейки в PDF или PNG (право `stock_view`): задание и пределы как у
@@ -506,7 +509,7 @@ impl Core {
                 "out_of_range",
             )]));
         }
-        let (template, docs, logo, options, pages) =
+        let ((template, source), docs, logo, options, pages) =
             self.cell_stickers_prepared(actor, req).await?;
         let job = Job {
             template,
@@ -517,7 +520,7 @@ impl Core {
             limits: job_limits(MAX_BATCH_PAGES),
             pages,
         };
-        self.print_job(job, DocumentKind::CellSticker).await
+        self.print_job(job, source).await
     }
 
     /// Код для имени файла наклеек: ячейки или, без неё, шкафа (право `stock_view`).
@@ -544,7 +547,7 @@ impl Core {
         actor: &Actor,
         req: CellStickerRequest,
     ) -> Result<mw_docs::Rendered, CoreError> {
-        let (template, docs, _, options, _) = self.cell_stickers_prepared(actor, req).await?;
+        let ((template, _), docs, _, options, _) = self.cell_stickers_prepared(actor, req).await?;
         self.render_gate
             .run(move || {
                 let mut pages = Vec::with_capacity(docs.len());
@@ -571,7 +574,7 @@ impl Core {
         req: CellStickerRequest,
     ) -> Result<
         (
-            Template,
+            (Template, PrintSource),
             Vec<DocumentData>,
             Option<std::sync::Arc<[u8]>>,
             RenderOptions,
@@ -584,9 +587,9 @@ impl Core {
         let rack = crate::stock::racks::load(&self.db, req.rack_id).await?;
         let grid = crate::stock::racks::grid(&rack);
         let settings = self.settings();
-        let point = self.point_name(rack.service_point_id).await?;
+        let point = self.document_point(rack.service_point_id).await?;
         let today = self.now().date();
-        let mut base = own_values(&settings, &point, today);
+        let mut base = own_values(&settings, point.as_ref(), today);
         base.insert("cell.rack".to_owned(), rack.label.clone());
         let sticker = |code: String, shelf: String, number: String| {
             let mut values = base.clone();
@@ -653,7 +656,7 @@ impl Core {
         actor: &Actor,
         req: DocumentRequest,
     ) -> Result<mw_docs::Rendered, CoreError> {
-        let (template, data) = self.prepared(actor, &req).await?;
+        let ((template, _), data) = self.prepared(actor, &req).await?;
         let (options, kind) = (req.options, req.kind);
         self.render_gate
             .run(move || {
@@ -672,7 +675,7 @@ impl Core {
         &self,
         actor: &Actor,
         req: &DocumentRequest,
-    ) -> Result<(Template, DocumentData), CoreError> {
+    ) -> Result<((Template, PrintSource), DocumentData), CoreError> {
         check_options(&req.options)?;
         let template = self.template_to_render(actor, req).await?;
         let data = self.document_data(actor, req).await?;
@@ -692,7 +695,13 @@ impl Core {
     /// строятся стандартным шаблоном вида в процессе ядра — с теми же данными, настройками,
     /// логотипом и пределами. В журнал — вид документа и [`refusal_summary`], без текстов ошибок
     /// Typst. Остальные ошибки — как у [`Core::render_job`].
-    async fn print_job(&self, job: Job, kind: DocumentKind) -> Result<DocumentFile, CoreError> {
+    async fn print_job(&self, job: Job, source: PrintSource) -> Result<DocumentFile, CoreError> {
+        let kind = job.template.kind;
+        let PrintSource::Custom(version) = source else {
+            let mut file = self.render_job(job, kind).await?;
+            file.standard_fallback = matches!(source, PrintSource::Unusable);
+            return Ok(file);
+        };
         if !job.template.has_code() {
             return self.render_job(job, kind).await;
         }
@@ -714,7 +723,10 @@ impl Core {
                         "документ «{kind_name}» напечатан стандартным шаблоном: свой Typst-код не построен: {summary}"
                     );
                 }
-                self.render_job(standard, kind).await
+                let mut file = self.render_job(standard, kind).await?;
+                file.standard_fallback = true;
+                self.print_warnings.record(kind, version, summary);
+                Ok(file)
             }
             Err(e) => Err(e.into_core(kind)),
         }
@@ -747,7 +759,7 @@ impl Core {
         &self,
         actor: &Actor,
         req: &DocumentRequest,
-    ) -> Result<Template, CoreError> {
+    ) -> Result<(Template, PrintSource), CoreError> {
         let Some(draft) = &req.draft else {
             return self.template_for_print(req.kind).await;
         };
@@ -764,7 +776,7 @@ impl Core {
             )]));
         }
         draft.validate().map_err(CoreError::Validation)?;
-        Ok(draft.clone())
+        Ok((draft.clone(), PrintSource::Draft))
     }
 
     /// Значения полей документа; знаки валют, которых нет в шрифте, в них — словами ([`doc_text`]).
@@ -808,9 +820,11 @@ impl Core {
             DocumentKind::CellSticker => self.sample_values(req.kind, &settings).await,
             // Бланк заполняют от руки: поля заказа и клиента остаются линиями, свои — из настроек.
             DocumentKind::BlankIntakeAct => {
-                let point = self.point_name(settings.default_service_point_id).await?;
+                let point = self
+                    .document_point(settings.default_service_point_id)
+                    .await?;
                 Ok(DocumentData {
-                    values: own_values(&settings, &point, today),
+                    values: own_values(&settings, point.as_ref(), today),
                     barcode: None,
                     logo: None,
                     blank: true,
@@ -824,12 +838,25 @@ impl Core {
                 (Some(id), _) => {
                     let order = self.get_order(actor, id).await?;
                     let client = self.get_client(actor, order.client_id).await?;
-                    let point = self.point_name(order.service_point_id).await?;
+                    let point_id = match req.kind {
+                        DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
+                            order.pickup_point_id.or(order.service_point_id)
+                        }
+                        _ => order.service_point_id,
+                    };
+                    let point = self.document_point(point_id).await?;
                     let sums = payment_sums_by_order(&self.db, &[id])
                         .await?
                         .remove(&id)
                         .unwrap_or_default();
-                    Ok(order_data(&order, sums, &client, &point, &settings, today))
+                    Ok(order_data(
+                        &order,
+                        sums,
+                        &client,
+                        point.as_ref(),
+                        &settings,
+                        today,
+                    ))
                 }
                 // Образец — на своих реквизитах: фирма и точка из настроек, где они заданы.
                 (None, true) => self.sample_values(req.kind, &settings).await,
@@ -846,30 +873,40 @@ impl Core {
         kind: DocumentKind,
         settings: &AppSettings,
     ) -> Result<DocumentData, CoreError> {
-        let point = self.point_name(settings.default_service_point_id).await?;
+        let point = self
+            .document_point(settings.default_service_point_id)
+            .await?;
         let mut data = sample_data(kind);
         // Ссылки образца — из настроек: выключенных нет, у включённых без адреса пример.
         data.values.retain(|key, _| {
             !key.starts_with(LINK_KEY_PREFIX) && !LEGACY_LINKS.iter().any(|l| l.key == key)
         });
+        // Если адрес или график заданы, на второй строке не должно остаться примера.
+        if point
+            .as_ref()
+            .is_some_and(|p| !p.address.is_empty() || !p.hours.is_empty())
+            || !settings.firm_details.trim().is_empty()
+        {
+            data.values.insert("point.address".into(), String::new());
+            data.values.insert("point.hours".into(), String::new());
+        }
         let own = link_values(settings, true)
             .into_iter()
-            .chain(firm_values(settings, &point))
+            .chain(firm_values(settings, point.as_ref()))
             .filter(|(_, value)| !value.trim().is_empty());
         data.values.extend(own);
         Ok(data)
     }
 
-    /// Название точки; архивная печатается как есть, нет точки — пусто.
-    async fn point_name(&self, id: Option<i64>) -> Result<String, CoreError> {
+    /// В старом заказе точка может уже быть в архиве.
+    async fn document_point(
+        &self,
+        id: Option<i64>,
+    ) -> Result<Option<service_point::Model>, CoreError> {
         let Some(id) = id else {
-            return Ok(String::new());
+            return Ok(None);
         };
-        Ok(service_point::Entity::find_by_id(id)
-            .one(&self.db)
-            .await?
-            .map(|p| p.name)
-            .unwrap_or_default())
+        Ok(service_point::Entity::find_by_id(id).one(&self.db).await?)
     }
 }
 
@@ -901,15 +938,37 @@ fn link_values(settings: &AppSettings, examples: bool) -> BTreeMap<String, Strin
 
 /// Поля фирмы и точки: реквизиты и договоры — простым текстом ([`plain_text`]); сохранённые
 /// настройки не меняются.
-fn firm_values(settings: &AppSettings, point: &str) -> BTreeMap<String, String> {
+fn firm_values(
+    settings: &AppSettings,
+    point: Option<&service_point::Model>,
+) -> BTreeMap<String, String> {
+    // Общие сведения об адресе и часах хранятся одним текстом. Подставляем его только
+    // при отсутствии обоих полей точки, чтобы не смешать адреса разных филиалов.
+    let firm_details = plain_text(&settings.firm_details);
+    let firm_phone = plain_text(&settings.firm_phone);
+    let (address, hours) = match point {
+        Some(p) if !p.address.is_empty() || !p.hours.is_empty() => {
+            (p.address.clone(), p.hours.clone())
+        }
+        _ => (firm_details.clone(), String::new()),
+    };
+    let phone = point
+        .filter(|p| !p.phone.is_empty())
+        .map_or_else(|| firm_phone.clone(), |p| p.phone.clone());
     [
         ("firm.name", plain_text(&settings.firm_name)),
-        ("firm.phone", plain_text(&settings.firm_phone)),
-        ("firm.details", plain_text(&settings.firm_details)),
+        ("firm.phone", firm_phone),
+        ("firm.details", firm_details),
         ("firm.legal", plain_text(&settings.firm_legal_details)),
         ("firm.intake_terms", plain_text(&settings.intake_terms)),
         ("firm.issue_terms", plain_text(&settings.issue_terms)),
-        ("point.name", point.to_owned()),
+        (
+            "point.name",
+            point.map(|p| p.name.clone()).unwrap_or_default(),
+        ),
+        ("point.address", address),
+        ("point.hours", hours),
+        ("point.phone", phone),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
@@ -918,7 +977,11 @@ fn firm_values(settings: &AppSettings, point: &str) -> BTreeMap<String, String> 
 }
 
 /// Свои поля документа: фирма, точка и дата документа.
-fn own_values(settings: &AppSettings, point: &str, today: NaiveDate) -> BTreeMap<String, String> {
+fn own_values(
+    settings: &AppSettings,
+    point: Option<&service_point::Model>,
+    today: NaiveDate,
+) -> BTreeMap<String, String> {
     let mut values = firm_values(settings, point);
     values.insert("doc.date".to_owned(), date_ru(today));
     values
@@ -930,13 +993,16 @@ fn order_data(
     order: &Order,
     sums: PaymentSums,
     client: &Client,
-    point: &str,
+    point: Option<&service_point::Model>,
     settings: &AppSettings,
     today: NaiveDate,
 ) -> DocumentData {
     // Как в интерфейсе (`setCurrencySymbol`): знак без пробелов по краям, пустой — «₽».
     let symbol = currency_symbol(settings);
     let money = |m: Money| format_money_doc(m, symbol);
+    let gross = order
+        .final_price
+        .map(|p| Money::from_kopecks(p.kopecks().saturating_add(order.urgency_fee.kopecks())));
     let positive = |m: Money| {
         if m > Money::ZERO {
             money(m)
@@ -984,20 +1050,21 @@ fn order_data(
             ),
             ("order.prepayment", positive(sums.prepayment)),
             ("order.discount", positive(order.discount)),
+            ("order.urgency_fee", positive(order.urgency_fee)),
             (
                 "order.price",
                 order.final_price.map(money).unwrap_or_default(),
             ),
             (
                 "order.due",
-                amount_due(order.final_price, sums.prepayment, order.discount)
+                amount_due(gross, sums.prepayment, order.discount)
                     .map(money)
                     .unwrap_or_default(),
             ),
             ("order.paid", positive(sums.paid)),
             (
                 "order.remaining",
-                amount_remaining(order.final_price, order.discount, sums.paid)
+                amount_remaining(gross, order.discount, sums.paid)
                     .map(money)
                     .unwrap_or_default(),
             ),
@@ -1055,8 +1122,7 @@ fn estimate_text(from: Option<Money>, to: Option<Money>, symbol: &str) -> String
     }
 }
 
-/// «К оплате» = итог − предоплата − скидка; без итога — нет суммы. Та же формула, что в
-/// `apps/ui/src/lib/orders/OrderFields.svelte` (`toPay` из `apps/ui/src/lib/orders/view.ts`).
+/// «К оплате» — цена со срочностью за вычетом предоплаты и скидки.
 fn amount_due(final_price: Option<Money>, prepayment: Money, discount: Money) -> Option<Money> {
     final_price.map(|price| {
         Money::from_kopecks(
@@ -1068,7 +1134,7 @@ fn amount_due(final_price: Option<Money>, prepayment: Money, discount: Money) ->
     })
 }
 
-/// «Остаток» = итог − скидка − всё оплаченное; без итога — нет суммы.
+/// «Остаток» — цена со срочностью за вычетом скидки и всех платежей.
 fn amount_remaining(final_price: Option<Money>, discount: Money, paid: Money) -> Option<Money> {
     final_price.map(|price| {
         Money::from_kopecks(
@@ -1417,7 +1483,7 @@ mod tests {
             firm_links: links_with_urls(),
             ..AppSettings::default()
         };
-        let v = firm_values(&settings, "");
+        let v = firm_values(&settings, None);
         assert_eq!(v["firm.telegram"], "https://t.me/example_service");
         assert_eq!(v["firm.google_maps"], "https://maps.google.com/?q=example");
         assert_eq!(
@@ -1426,7 +1492,7 @@ mod tests {
         );
         settings.firm_links[2].enabled = false;
         settings.firm_links.remove(4);
-        let v = firm_values(&settings, "");
+        let v = firm_values(&settings, None);
         assert_eq!(v["firm.telegram"], "");
         assert_eq!(v["firm.google_maps"], "");
     }
@@ -1508,6 +1574,18 @@ mod tests {
                 .create_service_point(&admin(), "Центральная")
                 .await
                 .unwrap();
+            core.update_service_point(
+                &admin(),
+                point.id,
+                crate::ServicePointPatch {
+                    address: Some("ул. Садовая, 17".into()),
+                    hours: Some("Ежедневно".into()),
+                    phone: Some("11-22-33".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             let firm = SettingsPatch {
                 firm_name: Some("Сервис".into()),
                 firm_phone: Some("+7 900 000-00-01".into()),
@@ -1549,6 +1627,7 @@ mod tests {
             let patch = OrderPatch {
                 final_price: Some(Some(Money::from_rubles(2000))),
                 discount: Some(Money::from_rubles(200)),
+                urgency_rule: Some(mw_domain::money::PriceAdjustment::PercentBps(500)),
                 work_done: Some("Замена разъёма".into()),
                 ..Default::default()
             };
@@ -1596,10 +1675,11 @@ mod tests {
                 ),
                 ("order.prepayment", "500\u{a0}руб.".into()),
                 ("order.discount", "200\u{a0}руб.".into()),
+                ("order.urgency_fee", "100\u{a0}руб.".into()),
                 ("order.price", "2\u{202f}000\u{a0}руб.".into()),
-                ("order.due", "1\u{202f}300\u{a0}руб.".into()),
+                ("order.due", "1\u{202f}400\u{a0}руб.".into()),
                 ("order.paid", "500\u{a0}руб.".into()),
-                ("order.remaining", "1\u{202f}300\u{a0}руб.".into()),
+                ("order.remaining", "1\u{202f}400\u{a0}руб.".into()),
                 ("client.phone", "+7 900 000-00-00".into()),
                 ("client.phones", "+7 900 000-00-00, 20-00-00".into()),
                 ("firm.legal", "ИНН 000000000000".into()),
@@ -1613,6 +1693,9 @@ mod tests {
                     "https://yandex.ru/maps/?text=example".into(),
                 ),
                 ("point.name", "Центральная".into()),
+                ("point.address", "ул. Садовая, 17".into()),
+                ("point.phone", "11-22-33".into()),
+                ("point.hours", "Ежедневно".into()),
                 ("doc.date", "22 ноября 2026".into()),
             ] {
                 assert_eq!(value(key), expected, "{label}: {key}");

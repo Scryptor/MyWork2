@@ -430,12 +430,12 @@ async fn a_missing_master_role_is_added_and_an_existing_one_is_kept() {
             )
         })
         .collect();
-        // Роль добавлена с правами до склада, затем миграции дали ей просмотр склада и поручения.
+        // Роль добавлена с правами до склада, затем миграции дали ей просмотр склада, поручения и кассу.
         assert_eq!(
             roles,
             [(
                 "Мастер".into(),
-                r#"["orders_edit","stock_view","clients_view","assignments_use"]"#.into()
+                r#"["orders_edit","stock_view","clients_view","assignments_use","cash"]"#.into()
             )],
             "{label}"
         );

@@ -16,6 +16,9 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import CatalogRows from '#lib/settings/CatalogRows.svelte';
 	import { createNamedCatalog } from '#lib/settings/named-catalog.svelte.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -65,6 +68,40 @@
 		if (error) fail(error);
 	}
 
+	let point = $state.raw<ServicePoint | null>(null);
+	let address = $state('');
+	let hours = $state('');
+	let phone = $state('');
+	let saving = $state(false);
+	let detailsError = $state<string | null>(null);
+
+	function openDetails(row: ServicePoint) {
+		point = row;
+		address = row.address;
+		hours = row.hours;
+		phone = row.phone;
+		detailsError = null;
+	}
+
+	async function saveDetails() {
+		if (!point || readonly || saving) return;
+		const patch: ServicePointPatch = {};
+		if (point.address !== address.trim()) patch.address = address.trim();
+		if (point.hours !== hours.trim()) patch.hours = hours.trim();
+		if (point.phone !== phone.trim()) patch.phone = phone.trim();
+		saving = true;
+		try {
+			detailsError = Object.keys(patch).length ? await catalog.update(point.id, patch) : null;
+			if (!detailsError) point = null;
+		} finally {
+			saving = false;
+		}
+	}
+
+	$effect(() => {
+		if (point && !readonly) return submitShortcut(() => void saveDetails());
+	});
+
 	const nothing = $derived(!catalog.loading && !catalog.loadError && catalog.rows.length === 0);
 </script>
 
@@ -108,6 +145,7 @@
 		{:else}
 			<CatalogRows
 				rows={catalog.rows}
+				columns={[{ id: 'details', title: t.details, width: 'max-content' }]}
 				{countLabel}
 				{readonly}
 				onrename={(id, label) => void patch(id, { name: label })}
@@ -116,12 +154,66 @@
 					const error = await catalog.reorder(ids);
 					if (error) fail(error);
 				}}
-			/>
+			>
+				{#snippet extra(id)}
+					{@const row = catalog.items.find((item) => item.id === id)}
+					{#if row}
+						<span style:grid-area="details">
+							<Button
+								size="sm"
+								aria-label={t.detailsTitle(row.name)}
+								onclick={() => openDetails(row)}>{t.details}</Button
+							>
+						</span>
+					{/if}
+				{/snippet}
+			</CatalogRows>
 		{/if}
 	</div>
 </Card>
 
+<Dialog
+	bind:open={
+		() => point !== null,
+		(open) => {
+			if (!open) point = null;
+		}
+	}
+	title={point ? t.detailsTitle(point.name) : t.details}
+	description={t.detailsHint}
+	dismissible={!saving}
+>
+	<form
+		class="details"
+		onsubmit={(e) => {
+			e.preventDefault();
+			void saveDetails();
+		}}
+	>
+		<TextInput label={t.address} disabled={readonly || saving} bind:value={address} />
+		<TextInput label={t.hours} disabled={readonly || saving} bind:value={hours} />
+		<TextInput label={t.phone} disabled={readonly || saving} bind:value={phone} />
+		{#if detailsError}<Callout tone="danger">{detailsError}</Callout>{/if}
+		<div class="actions">
+			<Button onclick={() => (point = null)} disabled={saving}
+				>{readonly ? ru.common.close : ru.common.cancel}</Button
+			>
+			{#if !readonly}<Button type="submit" variant="primary" busy={saving}>{t.save}</Button>{/if}
+		</div>
+	</form>
+</Dialog>
+
 <style>
+	.details {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+	}
 	.heading {
 		display: flex;
 		align-items: center;

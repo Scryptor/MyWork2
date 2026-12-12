@@ -612,6 +612,28 @@ test.describe('own Typst code', () => {
 		await expect(pageImage(page)).toBeVisible();
 	});
 
+	test('saved code failure warns about the standard template in the editor', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		await openEditor(page, info);
+		await addBlock(page, 'Typst-код');
+		await code(page).fill('#nope');
+		await expect
+			.poll(async () => allBlocks((await fetchTemplate(request, kind)).template))
+			.toContainEqual(expect.objectContaining({ body: { type: 'typst_code', code: '#nope' } }));
+		const file = await request.get(`/api/v1/documents/${kind}?format=png`);
+		expect(file.ok()).toBe(true);
+		expect((await file.json()).standard_fallback).toBe(true);
+		await page.reload();
+		await expect(page.getByText(/При печати использован стандартный шаблон/)).toBeVisible();
+		await page.getByRole('button', { name: 'Открыть блок с ошибкой' }).click();
+		await expect(code(page)).toHaveValue('#nope');
+		await code(page).fill('Исправлено');
+		await expect(page.getByText(/При печати использован стандартный шаблон/)).toHaveCount(0);
+	});
+
 	test('the code block is saved', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const mark = uniq('Код');

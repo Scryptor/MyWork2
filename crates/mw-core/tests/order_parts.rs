@@ -737,3 +737,92 @@ async fn subscriptions_follow_commits_not_failed_writes_or_replays() -> Result<(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn returning_above_limit_keeps_the_part_and_exact_limit_is_allowed() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let it = item(&t, "Стекло", MAX_STOCK_QUANTITY, 500).await;
+        let o = order(&t).await;
+        let parts = t
+            .core
+            .add_order_part(&admin(), o.id, part(it.id, 2, "glass"))
+            .await?;
+        let row = parts.parts[0].id;
+        let full = t
+            .core
+            .update_stock_item(
+                &admin(),
+                it.id,
+                it.version + 1,
+                StockItemPatch {
+                    quantity: Some(MAX_STOCK_QUANTITY - 1),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_validation(
+            t.core.return_order_part(&admin(), o.id, row).await,
+            &[("quantity", "out_of_range")],
+        );
+        assert_eq!(
+            t.core.get_stock_item(&admin(), it.id).await?,
+            full,
+            "{}",
+            t.label
+        );
+        assert_eq!(t.core.list_order_parts(&admin(), o.id).await?, parts);
+        assert!(
+            item_journal(&t, it.id, "order.part_returned")
+                .await
+                .is_empty()
+        );
+
+        t.core
+            .update_stock_item(
+                &admin(),
+                it.id,
+                full.version,
+                StockItemPatch {
+                    quantity: Some(MAX_STOCK_QUANTITY - 2),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let left = t.core.return_order_part(&admin(), o.id, row).await?;
+        assert!(left.parts.is_empty());
+        assert_eq!(
+            t.core.get_stock_item(&admin(), it.id).await?.quantity,
+            MAX_STOCK_QUANTITY
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn returning_zero_from_legacy_order_does_not_change_stock() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut bundle = common::sample_bundle();
+        bundle.stock.parts[0].quantity = 0;
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let before = t.core.get_stock_item(&admin(), 1).await?;
+        let parts = t.core.list_order_parts(&admin(), 5).await?;
+        let left = t
+            .core
+            .return_order_part(&admin(), 5, parts.parts[0].id)
+            .await?;
+        assert!(left.parts.is_empty());
+        assert_eq!(
+            t.core.get_stock_item(&admin(), 1).await?,
+            before,
+            "{}",
+            t.label
+        );
+        let journal = item_journal(&t, 1, "order.part_returned").await;
+        assert_eq!(journal.len(), 1);
+        assert!(!journal[0].summary.contains("позиции на складе нет"));
+    }
+    Ok(())
+}

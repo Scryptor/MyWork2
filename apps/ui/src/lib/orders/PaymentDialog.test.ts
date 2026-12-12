@@ -81,8 +81,23 @@ it('Ctrl+Enter takes the payment', async () => {
 	await waitFor(() =>
 		expect(onaccept).toHaveBeenCalledWith({
 			day: '2026-11-26',
+			payment_method: 'cash',
+			payment_time: '23:15:00',
 			amount: 150_000,
 			received_by: 'Тестовый'
 		})
+	);
+});
+
+it('передаёт часы и минуты поступления и выбранный способ оплаты', async () => {
+	const onaccept = show();
+	const input = screen.getByLabelText('Время оплаты');
+	expect(input).toHaveValue('23:15');
+	await userEvent.clear(input);
+	await userEvent.type(input, '12:37');
+	await userEvent.click(screen.getByRole('radio', { name: 'Перевод' }));
+	await userEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	expect(onaccept).toHaveBeenCalledWith(
+		expect.objectContaining({ payment_time: '12:37:00', payment_method: 'transfer' })
 	);
 });

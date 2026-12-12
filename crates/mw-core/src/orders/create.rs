@@ -65,6 +65,9 @@ impl Core {
         new: NewOrder,
     ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersCreate)?;
+        if new.prepayment > Money::ZERO {
+            actor.require(Permission::Cash)?;
+        }
         for (field, key) in [
             ("request_key", &new.request_key),
             ("attachment_draft", &new.attachment_draft),
@@ -156,9 +159,14 @@ impl Core {
                 message,
             ));
         }
+        let mut discount = Money::ZERO;
+        let mut discount_bps = None;
         match &new.client {
             ClientRef::Existing(id) => {
-                if find_live(&tx, *id).await?.is_none() {
+                if let Some(client) = find_live(&tx, *id).await? {
+                    discount = Money::from_kopecks(client.discount);
+                    discount_bps = client.discount_bps;
+                } else {
                     errors.push(FieldError::new("client_id", "invalid"));
                 }
             }
@@ -218,6 +226,10 @@ impl Core {
             id: NotSet,
             client_id: Set(client_id),
             service_point_id: Set(new.service_point_id),
+            pickup_point_id: Set(None),
+            storage_rack_id: Set(None),
+            storage_shelf: Set(None),
+            storage_cell: Set(None),
             status_id: Set(status_id),
             received_at: Set(now),
             issued_at: Set(None),
@@ -242,7 +254,10 @@ impl Core {
             final_price: Set(None),
             prepayment: Set(prepayment),
             extra_costs: Set(0),
-            discount: Set(0),
+            discount: Set(discount.kopecks()),
+            discount_bps: Set(discount_bps),
+            urgency_fee: Set(0),
+            urgency_bps: Set(None),
             warranty_days: Set(warranty_days),
             warranty_text: Set(warranty_text),
             warranty_months: Set(warranty_months),
@@ -294,6 +309,8 @@ impl Core {
                 model.id,
                 PaymentRow {
                     day: now.date(),
+                    payment_method: new.payment_method,
+                    payment_time: new.payment_time,
                     amount: new.prepayment,
                     received_by: received_by_of(actor),
                     stage: PaymentStage::BeforeIssue,

@@ -137,3 +137,21 @@ describe('layers', () => {
 		expect(layers.topKind).toBeNull();
 	});
 });
+
+it('закрытие диалога посреди обработки Esc не закрывает панель тем же нажатием', () => {
+	const close = vi.fn();
+	const panel = layers.open('panel', close);
+	const modal = layers.open('modal', () => {});
+	try {
+		document.addEventListener('keydown', modal, { once: true });
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		expect(close).not.toHaveBeenCalled();
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true }));
+		expect(close).not.toHaveBeenCalled();
+		escape();
+		expect(close).toHaveBeenCalledTimes(1);
+	} finally {
+		modal();
+		panel();
+	}
+});

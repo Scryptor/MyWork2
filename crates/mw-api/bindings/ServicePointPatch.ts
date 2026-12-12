@@ -9,6 +9,18 @@ export type ServicePointPatch = {
  */
 name?: string, 
 /**
+ * Адрес точки для актов.
+ */
+address?: string, 
+/**
+ * Часы работы.
+ */
+hours?: string, 
+/**
+ * Телефон точки.
+ */
+phone?: string, 
+/**
  * Скрыт из выбора (в архиве).
  */
 archived?: boolean, };

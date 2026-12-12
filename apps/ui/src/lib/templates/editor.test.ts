@@ -58,6 +58,7 @@ function fakeServer(template: Template = STANDARD) {
 		custom: JSON.stringify(template) !== JSON.stringify(STANDARD),
 		version: 0,
 		updated_at: null,
+		print_warning: null,
 		presets: []
 	};
 	let gate: Promise<void> = Promise.resolve();

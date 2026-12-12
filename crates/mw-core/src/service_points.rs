@@ -19,6 +19,12 @@ pub struct ServicePoint {
     pub id: i64,
     /// Название.
     pub name: String,
+    /// Адрес точки для актов.
+    pub address: String,
+    /// Часы работы.
+    pub hours: String,
+    /// Телефон точки.
+    pub phone: String,
     /// Порядковый номер в списке.
     pub sort_order: i32,
     /// Скрыт из выбора (в архиве).
@@ -30,6 +36,9 @@ impl From<service_point::Model> for ServicePoint {
         Self {
             id: m.id,
             name: m.name,
+            address: m.address,
+            hours: m.hours,
+            phone: m.phone,
             sort_order: m.sort_order,
             archived: m.archived,
         }
@@ -45,6 +54,18 @@ pub struct ServicePointPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub name: Option<String>,
+    /// Адрес точки для актов.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub address: Option<String>,
+    /// Часы работы.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub hours: Option<String>,
+    /// Телефон точки.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub phone: Option<String>,
     /// Скрыт из выбора (в архиве).
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -115,6 +136,7 @@ impl Core {
             name: Set(name.clone()),
             sort_order: Set(sort_order),
             archived: Set(false),
+            ..Default::default()
         }
         .insert(&tx)
         .await?;
@@ -164,6 +186,24 @@ impl Core {
         {
             changed.insert("archived".into(), json!(a));
         }
+        let mut active: service_point::ActiveModel = current.clone().into();
+        for (key, input, old, target) in [
+            (
+                "address",
+                patch.address,
+                &current.address,
+                &mut active.address,
+            ),
+            ("hours", patch.hours, &current.hours, &mut active.hours),
+            ("phone", patch.phone, &current.phone, &mut active.phone),
+        ] {
+            if let Some(value) = input.as_deref().map(str::trim)
+                && value != old
+            {
+                *target = Set(value.to_owned());
+                changed.insert(key.to_owned(), json!(value));
+            }
+        }
         if changed.is_empty() {
             return Ok(current.into());
         }
@@ -172,7 +212,6 @@ impl Core {
             Some(_) => current.name.clone(),
             None => current.name.clone(),
         };
-        let mut active: service_point::ActiveModel = current.into();
         active.name = Set(new_name.clone());
         if let Some(a) = patch.archived {
             active.archived = Set(a);

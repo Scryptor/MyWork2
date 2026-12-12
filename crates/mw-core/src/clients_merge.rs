@@ -64,6 +64,29 @@ pub struct MergeClients {
 }
 
 impl Core {
+    /// Старая ссылка: только при объединении и только тому, кому доступен справочник.
+    pub async fn merged_client(&self, actor: &Actor, id: i64) -> Result<Client, CoreError> {
+        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        let missing = || CoreError::NotFound { entity: ENTITY, id };
+        let mut seen = HashSet::new();
+        let mut current = id;
+        while seen.insert(current) {
+            let model = client::Entity::find_by_id(current)
+                .one(&self.db)
+                .await?
+                .ok_or_else(missing)?;
+            if model.deleted_at.is_none() {
+                return if current == id {
+                    Err(missing())
+                } else {
+                    self.get_client(actor, current).await
+                };
+            }
+            current = model.merged_into_id.ok_or_else(missing)?;
+        }
+        Err(missing())
+    }
+
     /// Клиенты, похожие на этого: то же непустое имя (без учёта регистра и ё) или общий телефон;
     /// не больше [`MAX_SIMILAR_CLIENTS`], по имени.
     pub async fn similar_clients(
@@ -190,6 +213,8 @@ impl Core {
             m.target_version,
             now,
             ClientFields {
+                discount: mw_domain::money::Money::from_kopecks(target.discount),
+                discount_bps: target.discount_bps,
                 full_name: &full_name,
                 phones: &phones,
                 address: m.address.trim(),
@@ -215,6 +240,7 @@ impl Core {
             .await?;
         client::Entity::update_many()
             .col_expr(client::Column::DeletedAt, Expr::value(now))
+            .col_expr(client::Column::MergedIntoId, Expr::value(target.id))
             .col_expr(client::Column::NameKey, Expr::value(""))
             .col_expr(client::Column::Phone, Expr::value(""))
             .col_expr(client::Column::PhoneKey, Expr::value(""))

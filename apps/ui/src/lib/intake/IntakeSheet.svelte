@@ -4,6 +4,9 @@
      accepted or the intake is cancelled. -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { formatTime, paymentTime } from '#lib/format/date.js';
+	import PaymentFields from '#lib/ui/PaymentFields.svelte';
 	import type { Client } from '$api/Client';
 	import type { DictionaryKind } from '$api/DictionaryKind';
 	import type { Order } from '$api/Order';
@@ -40,6 +43,7 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ClientStep, { PHONE_ID } from './ClientStep.svelte';
+	import CompatibleParts from './CompatibleParts.svelte';
 	import {
 		acceptedAnswer,
 		attemptOf,
@@ -101,7 +105,8 @@
 		status: 'intake-status',
 		estimateFrom: MONEY_FIELDS.estimateFrom.id,
 		estimateTo: MONEY_FIELDS.estimateTo.id,
-		prepayment: MONEY_FIELDS.prepayment.id
+		prepayment: MONEY_FIELDS.prepayment.id,
+		paymentTime: 'intake-payment-time'
 	} as const;
 	type FieldKey = keyof typeof FIELDS;
 	/** The fields of the server's validation errors. */
@@ -116,7 +121,8 @@
 		status_id: 'status',
 		estimate_from: 'estimateFrom',
 		estimate_to: 'estimateTo',
-		prepayment: 'prepayment'
+		prepayment: 'prepayment',
+		payment_time: 'paymentTime'
 	};
 
 	const KINDS = [
@@ -190,6 +196,9 @@
 		else writeStorage(INTAKE_DRAFT_KEY, claimed);
 		const stored = parseDraft(claimed, app.settings, app.statuses);
 		stored.owner = app.me.user_id;
+		if (!app.can('cash')) stored.prepayment = null;
+		if (stored.prepayment && !stored.paymentTime)
+			stored.paymentTime = formatTime(serverClock.now());
 		const next = withPrefill(stored, intake.prefill, app.settings, app.statuses);
 		written = JSON.stringify(next);
 		// A draft already accepted is replaced at once, not at the first key: it is not offered again.
@@ -531,6 +540,10 @@
 	 */
 	async function accept() {
 		if (intake.submitting) return;
+		if (draft.prepayment && !paymentTime(draft.paymentTime)) {
+			void focusField('paymentTime');
+			return;
+		}
 		if (missing.length > 0 || wrong.length > 0 || unadded.length > 0) {
 			attempted = true;
 			// The first field to fix, in the order of the form.
@@ -702,6 +715,9 @@
 						error={errors.model}
 					/>
 				</div>
+				{#if intake.isOpen && draft.model.trim() && app.can('stock_view')}
+					<CompatibleParts brand={draft.brand} model={draft.model} />
+				{/if}
 				<!-- Two by two: «Графический ключ» beside «Пароль», no field alone on a row. -->
 				<div class="grid two">
 					<Combobox label={t.color} items={colorItems} bind:value={draft.color} />
@@ -815,16 +831,34 @@
 						bind:value={draft.warranty}
 					/>
 					{#each MONEY_KEYS as key (key)}
-						<MoneyInput
-							id={MONEY_FIELDS[key].id}
-							label={MONEY_FIELDS[key].label}
-							help={MONEY_FIELDS[key].help}
-							bind:value={draft[key]}
-							bind:invalid={wrongMoney[key]}
-							error={errors[key]}
-						/>
+						{#if key !== 'prepayment' || app.can('cash')}
+							<MoneyInput
+								id={MONEY_FIELDS[key].id}
+								label={MONEY_FIELDS[key].label}
+								help={MONEY_FIELDS[key].help}
+								bind:value={
+									() => draft[key],
+									(value) => {
+										if (key === 'prepayment' && !draft.prepayment && value && !draft.paymentTime)
+											draft.paymentTime = formatTime(serverClock.now());
+										draft[key] = value;
+									}
+								}
+								bind:invalid={wrongMoney[key]}
+								error={errors[key]}
+							/>
+						{/if}
 					{/each}
 				</div>
+				{#if app.can('cash') && draft.prepayment}
+					<PaymentFields
+						id={FIELDS.paymentTime}
+						bind:method={draft.paymentMethod}
+						bind:time={draft.paymentTime}
+						disabled={intake.submitting}
+						error={errors.paymentTime}
+					/>
+				{/if}
 				<Textarea label={t.comment} bind:value={draft.comment} />
 			</Section>
 		</div>

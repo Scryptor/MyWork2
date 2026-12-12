@@ -913,13 +913,19 @@ fn landscape_a4() -> PageSetup {
     }
 }
 
-/// The page and the x (mm) of the first glyph of every text item that contains `needle`.
+/// Страница и отступ первого видимого знака фрагмента, содержащего `needle`, в миллиметрах.
 fn text_x(doc: &Rendered, needle: &str) -> Vec<(usize, f64)> {
     fn find(frame: &Frame, offset: Point, needle: &str, out: &mut Vec<f64>) {
         for (pos, item) in frame.items() {
             match item {
                 FrameItem::Text(text) if text.text.contains(needle) => {
-                    out.push((offset + *pos).x.to_mm());
+                    let leading = text
+                        .glyphs
+                        .iter()
+                        .take_while(|glyph| text.text[glyph.range()].trim().is_empty())
+                        .map(|glyph| glyph.x_advance.at(text.size).to_mm())
+                        .sum::<f64>();
+                    out.push((offset + *pos).x.to_mm() + leading);
                 }
                 FrameItem::Group(group) => find(&group.frame, offset + *pos, needle, out),
                 _ => {}
@@ -1131,4 +1137,40 @@ fn grid_fields_draw_every_border() {
     };
     assert!(shapes(true, false) > shapes(false, false));
     assert!(shapes(true, true) > shapes(false, true));
+}
+
+/// Координаты первого знака трёх условий в обоих экземплярах каждого акта.
+#[test]
+fn service_terms_start_at_the_same_indent_in_both_copies() {
+    for (kind, key) in [
+        (DocumentKind::IntakeAct, "firm.intake_terms"),
+        (DocumentKind::IssueAct, "firm.issue_terms"),
+        (DocumentKind::WarrantyIntakeAct, "firm.intake_terms"),
+        (DocumentKind::WarrantyIssueAct, "firm.issue_terms"),
+    ] {
+        let mut data = sample_data(kind);
+        data.values.insert(
+            key.to_owned(),
+            "1. Первая\n  2. Вторая\n\u{a0}3. Третья".into(),
+        );
+        for template in [
+            standard_template(kind),
+            crate::presets(kind).remove(0).template,
+        ] {
+            let doc = render(&template, &data, &RenderOptions::default()).expect("акт");
+            let first = text_x(&doc, "Первая");
+            assert_eq!(first.len(), 2, "{kind:?}");
+            for word in ["Вторая", "Третья"] {
+                let xs = text_x(&doc, word);
+                assert_eq!(xs.len(), 2, "{kind:?}");
+                for (a, b) in first.iter().zip(xs) {
+                    assert!(
+                        a.0 == b.0 && (a.1 - b.1).abs() < EPS_MM,
+                        "{kind:?} {:?}, {word}: {a:?}, {b:?}",
+                        template.layout
+                    );
+                }
+            }
+        }
+    }
 }

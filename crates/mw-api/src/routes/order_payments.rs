@@ -25,7 +25,7 @@ pub(super) async fn order_payments(
     Ok(Json(state.core.list_order_payments(&actor, id).await?))
 }
 
-/// Приём платежа (право `orders_edit`). День вне отрезка «приём заказа — сегодня» — 422, поле
+/// Приём платежа (право `cash`). День вне отрезка «приём заказа — сегодня» — 422, поле
 /// `day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет
 /// платёж; с другим — 422, поле `request_key`, код `duplicate`. Версия заказа не меняется.
 #[utoipa::path(
@@ -46,7 +46,7 @@ pub(super) async fn add_order_payment(
     Ok(Json(state.core.add_order_payment(&actor, id, new).await?))
 }
 
-/// Удаление платежа (право `orders_edit`). Платёж другого заказа или уже удалённый — 404.
+/// Удаление платежа (право `cash`). Платёж другого заказа или уже удалённый — 404.
 #[utoipa::path(
     delete,
     path = "/api/v1/orders/{id}/payments/{payment_id}",

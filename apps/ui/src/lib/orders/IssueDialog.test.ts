@@ -6,7 +6,10 @@ import { order } from '#lib/app/fixtures.test-helper.js';
 import { printSettings } from '#lib/print/settings.svelte.js';
 import IssueDialog from './IssueDialogHarness.test-helper.svelte';
 
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { settings: { issue_required: [] } } }));
+const canCash = vi.hoisted(() => vi.fn(() => true));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: { can: canCash, settings: { issue_required: [] } }
+}));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
 
@@ -260,3 +263,67 @@ it.each([200_000, 350_000])(
 		);
 	}
 );
+
+it('пропуск печати при одной выдаче не меняет настройку компьютера', async () => {
+	const { ui, onissue } = show();
+	await ui.click(screen.getByRole('switch', { name: 'Без печати только сейчас' }));
+	expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
+	expect(screen.getByRole('switch', { name: 'Печатать акт выдачи' })).not.toBeChecked();
+	expect(screen.getByRole('button', { name: /^Выдать без печати/ })).toBeEnabled();
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ skipPrint: true }));
+	expect(printSettings.onIssue.act).toBe(true);
+});
+
+it('скидку и срочность считает от одной цены и пересчитывает при её правке', async () => {
+	const { ui, onissue } = show();
+	for (const [name, value] of [
+		['Скидка', '12,5'],
+		['За срочность', '20']
+	] as const) {
+		await ui.click(screen.getByRole('button', { name: name + ' в процентах' }));
+		const field = screen.getByRole('textbox', { name });
+		await ui.clear(field);
+		await ui.type(field, value);
+	}
+	expect(amount()).toHaveDisplayValue(/3\s262,50/);
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	await ui.clear(price);
+	await ui.type(price, '1000,04');
+	expect(amount()).toHaveDisplayValue('575,04');
+	expect(
+		screen.getByText('Итог 1 000,04 ₽ + за срочность 200,01 ₽ − оплачено 500 ₽ − скидка 125,01 ₽')
+	).toBeInTheDocument();
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({
+			payment: 57504,
+			discount_rule: { percent_bps: 1250 },
+			urgency_rule: { percent_bps: 2000 }
+		})
+	);
+});
+
+it('при выдаче передаёт способ и время платежа', async () => {
+	const { ui, onissue } = show();
+	await ui.click(screen.getByRole('radio', { name: 'Карта' }));
+	const time = screen.getByLabelText('Время оплаты');
+	await ui.clear(time);
+	await ui.type(time, '09:35');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({ payment: 300000, payment_method: 'card', payment_time: '09:35:00' })
+	);
+});
+
+it('без права на кассу выдаёт заказ без оплаты', async () => {
+	canCash.mockReturnValue(false);
+	try {
+		const { ui, onissue } = show();
+		expect(take()).toBeNull();
+		await ui.click(submit());
+		expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
+	} finally {
+		canCash.mockReturnValue(true);
+	}
+});

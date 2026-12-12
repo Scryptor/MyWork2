@@ -50,6 +50,7 @@
 	/** The mistakes of the newest model (a 422), or why it was not drawn; null: drawn. */
 	let failure = $state.raw<{ title?: string; lines: string[] } | null>(null);
 	let loaded = $state(false);
+	let barcodeTextOnly = $state(false);
 
 	function show(doc: DocumentPages) {
 		const made: string[] = [];
@@ -62,6 +63,7 @@
 		}
 		for (const url of urls) URL.revokeObjectURL(url);
 		urls = made;
+		barcodeTextOnly = doc.barcode_text_only;
 		failure = null;
 		loaded = true;
 	}
@@ -122,6 +124,8 @@
 				</ul>
 			{/if}
 		</Callout>
+	{:else if barcodeTextOnly}
+		<Callout tone="warning">{ru.print.barcodeTextOnly}</Callout>
 	{/if}
 	{#if urls.length > 0}
 		<div class="pages" class:stale={failure !== null}>

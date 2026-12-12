@@ -14,7 +14,7 @@ orders: number,
  */
 without_repair: number, 
 /**
- * Выручка: итог минус скидка.
+ * Выручка с учётом наценки за срочность и скидки.
  */
 revenue: Money, 
 /**

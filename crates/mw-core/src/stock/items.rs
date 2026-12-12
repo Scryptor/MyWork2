@@ -2,7 +2,7 @@
 
 use mw_db::entity::{stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
-use mw_domain::search::{like_contains, search_tokens};
+use mw_domain::search::{like_contains, normalize_search, search_tokens};
 use mw_domain::stock_place::{Grid, PlaceTarget, place_candidates, place_in_rack, rack_part};
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, LikeExpr, Order};
@@ -38,6 +38,55 @@ async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model,
 /// Неудалённые позиции.
 fn live() -> Select<stock_item::Entity> {
     stock_item::Entity::find().filter(stock_item::Column::DeletedAt.is_null())
+}
+
+/// Для подбора при приёме ищем по нормализованному индексу, затем сверяем
+/// сами поля. Упоминание модели в примечании и похожая модель не подходят.
+/// До разбивки на страницы читаем у кандидатов только номер, бренд и модель.
+async fn device_page(
+    conn: &impl ConnectionTrait,
+    mut select: Select<stock_item::Entity>,
+    filter: &StockFilter,
+    limit: u64,
+    offset: u64,
+) -> Result<(Select<stock_item::Entity>, u64), CoreError> {
+    let brand = filter.brand.as_deref().map(normalize_search);
+    let model = filter.model.as_deref().map(normalize_search);
+    for text in [&brand, &model]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+    {
+        select = select.filter(
+            Expr::col(stock_item::Column::SearchText)
+                .like(LikeExpr::new(like_contains(text)).escape('\\')),
+        );
+    }
+    let candidates = select
+        .clone()
+        .select_only()
+        .columns([
+            stock_item::Column::Id,
+            stock_item::Column::Brand,
+            stock_item::Column::Model,
+        ])
+        .into_tuple::<(i64, String, String)>()
+        .all(conn)
+        .await?;
+    let mut ids = Vec::new();
+    let mut total = 0;
+    for (id, b, m) in candidates {
+        if brand.as_ref().is_some_and(|s| *s != normalize_search(&b))
+            || model.as_ref().is_some_and(|s| *s != normalize_search(&m))
+        {
+            continue;
+        }
+        if total >= offset && total - offset < limit {
+            ids.push(id);
+        }
+        total += 1;
+    }
+    Ok((select.filter(stock_item::Column::Id.is_in(ids)), total))
 }
 
 /// «Докупить»: порог задан, а остаток ниже него (как `mw_domain::stock::needs_restock`).
@@ -246,11 +295,16 @@ impl Core {
         offset: u64,
     ) -> Result<StockListing, CoreError> {
         actor.require(Permission::StockView)?;
+        let select = if filter.deleted {
+            actor.require(Permission::StockDelete)?;
+            stock_item::Entity::find().filter(stock_item::Column::DeletedAt.is_not_null())
+        } else {
+            live()
+        };
         validate_page(limit, offset)?;
         let backend = self.db.get_database_backend();
         let scope = place_scope(&self.db, filter).await?;
-        let select = live().filter(filter_condition(filter, scope.as_ref()));
-        let total = select.clone().count(&self.db).await?;
+        let select = select.filter(filter_condition(filter, scope.as_ref()));
         let dir = if filter.sort.descending {
             Order::Desc
         } else {
@@ -263,13 +317,16 @@ impl Core {
             StockSortField::Quantity => select.order_by(stock_item::Column::Quantity, dir),
             StockSortField::Price => select.order_by(stock_item::Column::Price, dir),
         };
-        let rows = select
+        let select = select
             .order_by_asc(name_key())
-            .order_by_asc(stock_item::Column::Id)
-            .limit(limit)
-            .offset(offset)
-            .all(&self.db)
-            .await?;
+            .order_by_asc(stock_item::Column::Id);
+        let (select, total) = if filter.brand.is_some() || filter.model.is_some() {
+            device_page(&self.db, select, filter, limit, offset).await?
+        } else {
+            let total = select.clone().count(&self.db).await?;
+            (select.limit(limit).offset(offset), total)
+        };
+        let rows = select.all(&self.db).await?;
         let ids: Vec<i64> = rows.iter().map(|m| m.id).collect();
         let mut places = load_places(&self.db, &ids).await?;
         let items = rows
@@ -602,6 +659,62 @@ impl Core {
         tx.commit().await?;
         self.stock_changes.send_replace(());
         Ok(())
+    }
+
+    /// Восстанавливаем ту же позицию с прежним остатком. Ячейки со времени
+    /// удаления могли занять или убрать, поэтому остаток остаётся не разложен.
+    pub async fn restore_stock_item(
+        &self,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+    ) -> Result<StockItem, CoreError> {
+        actor.require(Permission::StockView)?;
+        actor.require(Permission::StockDelete)?;
+        let tx = self.begin_write().await?;
+        let current = load(&tx, id).await?;
+        if current.version != expected_version {
+            return Err(CoreError::Conflict {
+                entity: ENTITY,
+                id,
+                current_version: current.version,
+            });
+        }
+        if current.deleted_at.is_none() {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "id",
+                "invalid",
+                "Позиция уже есть на складе",
+            )]));
+        }
+        let now = self.now();
+        stock_item::ActiveModel {
+            id: Set(id),
+            deleted_at: Set(None),
+            updated_at: Set(now),
+            version: Set(current.version + 1),
+            ..Default::default()
+        }
+        .update(&tx)
+        .await?;
+        let item = item_with_places(&tx, id).await?;
+        write_audit(
+            &tx,
+            now,
+            actor,
+            NewAuditEntry {
+                action: "stock.restored",
+                order_id: None,
+                client_id: None,
+                stock_item_id: Some(id),
+                summary: format!("Восстановлена позиция склада «{}»", item.display_name),
+                details: Some(json!({ "quantity": item.quantity })),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        self.stock_changes.send_replace(());
+        Ok(item)
     }
 
     /// Записи журнала позиции, новые сверху (право `stock_view`, без `audit_view`). Удалённая

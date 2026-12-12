@@ -194,7 +194,16 @@ test('without stock_view there is no «Склад»', async ({ page, browser }) 
 		await palette.getByRole('combobox').fill(uniq('Деталь'));
 		await expect(palette.getByText('Ничего не найдено')).toBeVisible();
 		await user.page.keyboard.press('Escape');
-
+		await expect(palette).toBeHidden();
+		await user.page.keyboard.press('n');
+		const intake = panelOf(user.page, 'Новый заказ');
+		await intake.getByRole('combobox', { name: /^Бренд/ }).fill(uniq('Brand'));
+		const values = user.page.waitForResponse(
+			(r) => r.url().includes('/orders/values') && r.url().includes('model')
+		);
+		await intake.getByRole('combobox', { name: /^Модель/ }).fill(uniq('Model'));
+		await values;
+		await expect(intake.getByRole('button', { name: /Совместимые запчасти/ })).toHaveCount(0);
 		await user.page.goto('/stock');
 		await expect(user.page.getByText('Нет доступа к складу')).toBeVisible();
 		await expect(user.page.getByText('Нужно право «Просмотр склада»')).toBeVisible();
@@ -350,32 +359,99 @@ test('stock_edit without stock_delete: fields are editable, there is no «Уда
 	}
 });
 
-test('an item edited elsewhere meanwhile is still deleted (409 is retried on the newest version)', async ({
-	page
-}) => {
+test('после изменения остатка на другом компьютере можно отменить удаление', async ({ page }) => {
 	const id = uniq('x');
 	await signInAdmin(page);
 	const item = await makeItem(page, id);
 	await page.goto(`/stock?q=${encodeURIComponent(`M-${id}`)}&item=${item.id}`);
 	const panel = panelOf(page, `Дисплей-${id} M-${id}`);
-	await expect(panel).toBeVisible();
-	// Another computer writes a part off: the panel's version is stale now.
+	await panel.getByRole('button', { name: 'Ещё действия' }).click();
+	await page.getByRole('menuitem', { name: 'Удалить позицию' }).click();
+	const confirm = page.getByRole('alertdialog');
+	await expect(confirm).toBeVisible();
+
 	const auth = await headers(page);
-	const fresh = (await (
-		await page.request.get(`/api/v1/stock/${item.id}`, { headers: auth })
-	).json()) as {
+	const path = `/api/v1/stock/${item.id}`;
+	const fresh = (await (await page.request.get(path, { headers: auth })).json()) as {
 		version: number;
 	};
-	const patched = await page.request.patch(`/api/v1/stock/${item.id}?version=${fresh.version}`, {
+	const patched = await page.request.patch(`${path}?version=${fresh.version}`, {
 		headers: auth,
 		data: { quantity: 4 }
 	});
 	expect(patched.ok(), await patched.text()).toBe(true);
 
+	await confirm.getByRole('button', { name: 'Удалить позицию' }).click();
+	await expect(confirm).toContainText('Позиция изменилась');
+	await expect(confirm).toContainText('4 шт.');
+	await confirm.getByRole('button', { name: 'Отмена' }).click();
+	await expect(confirm).toBeHidden();
+	await expect(panel.getByRole('textbox', { name: 'Количество' })).toHaveValue('4');
+	const saved = await page.request.get(path, { headers: auth });
+	expect(saved.status()).toBe(200);
+	expect(await saved.json()).toMatchObject({ quantity: 4, version: fresh.version + 1 });
+});
+
+test('приём показывает остатки подходящей модели и позволяет свернуть список', async ({ page }) => {
+	await signInAdmin(page);
+	const model = uniq('Model');
+	const brand = uniq('Brand');
+	const item = await makeItem(page, model, { brand, model, quantity: 3 });
+	const other = await makeItem(page, uniq('other'), { brand, model: model + 's' });
+	await page.keyboard.press('n');
+	const sheet = panelOf(page, 'Новый заказ');
+	await sheet.getByRole('combobox', { name: /^Бренд/ }).fill(brand);
+	await sheet.getByRole('combobox', { name: /^Модель/ }).fill(model);
+	await page.keyboard.press('Tab');
+	const list = sheet.getByRole('list', { name: 'Совместимые запчасти' });
+	await expect(list).toContainText(item.display_name);
+	await expect(list).toContainText('3 шт.');
+	await expect(list).not.toContainText(other.display_name);
+	await sheet.getByRole('button', { name: /Совместимые запчасти/ }).click();
+	await expect(list).toBeHidden();
+	await sheet.getByRole('combobox', { name: /^Модель/ }).fill(model + 's');
+	await expect(list).toContainText(other.display_name);
+	await expect(list).not.toContainText(item.display_name);
+});
+
+test('изменённую позицию удаляют только после повторного подтверждения, затем восстанавливают', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	const marker = uniq('changed');
+	const item = await makeItem(page, marker);
+	await page.goto(`/stock?q=${marker}&item=${item.id}`);
+	const panel = panelOf(page, item.display_name);
 	await panel.getByRole('button', { name: 'Ещё действия' }).click();
 	await page.getByRole('menuitem', { name: 'Удалить позицию' }).click();
-	await page.getByRole('alertdialog').getByRole('button', { name: 'Удалить позицию' }).click();
-	await expect(panel).toBeHidden();
-	const gone = await page.request.get(`/api/v1/stock/${item.id}`, { headers: auth });
-	expect(gone.status()).toBe(404);
+	const confirm = page.getByRole('alertdialog');
+	await expect(confirm).toBeVisible();
+	const path = `/api/v1/stock/${item.id}`;
+	const auth = await headers(page);
+	const name = uniq('Обновлено') + ' ' + marker;
+	const patch = await page.request.patch(path + '?version=1', {
+		headers: auth,
+		data: { name, quantity: 8 }
+	});
+	expect(patch.ok(), await patch.text()).toBe(true);
+	await confirm.getByRole('button', { name: 'Удалить позицию' }).click();
+	await expect(confirm).toContainText('Позиция изменилась');
+	await expect(confirm).toContainText(name);
+	await expect(confirm).toContainText('8 шт.');
+	expect((await page.request.get(path, { headers: auth })).status()).toBe(200);
+	await confirm.getByRole('button', { name: 'Удалить позицию' }).click();
+	await expect(confirm).toBeHidden();
+	await expect(page.getByRole('dialog')).toBeHidden();
+	await page.getByRole('tab', { name: 'Удалённые' }).click();
+	await expect(page).toHaveURL(/view=deleted/);
+	const row = page.getByRole('gridcell', { name, exact: true });
+	await row.click();
+	await expect(confirm).toContainText(name);
+	await confirm.getByRole('button', { name: 'Восстановить позицию' }).click();
+	await expect(confirm).toBeHidden();
+	await expect(row).toHaveCount(0);
+	const restored = await page.request.get(path, { headers: auth });
+	expect(await restored.json()).toMatchObject({ name, quantity: 8, unplaced: 8 });
+	await page.getByRole('tab', { name: 'Список' }).click();
+	await expect(row).toBeVisible();
 });

@@ -306,3 +306,32 @@ async fn an_unknown_key_in_drop_phones_is_ignored() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn previous_links_point_to_the_surviving_client_after_two_merges() -> Result<(), CoreError> {
+    for t in cores().await {
+        let a = make_client(&t, "Клиент А", &["101010"]).await;
+        let b = make_client(&t, "Клиент Б", &["202020"]).await;
+        let c = make_client(&t, "Клиент В", &["303030"]).await;
+        let b = t
+            .core
+            .merge_clients(&admin(), merge(&b, &[(a.id, a.version)]))
+            .await?;
+        t.core
+            .merge_clients(&admin(), merge(&c, &[(b.id, b.version)]))
+            .await?;
+        assert_eq!(t.core.merged_client(&admin(), a.id).await?.id, c.id);
+        assert_eq!(t.core.merged_client(&admin(), b.id).await?.id, c.id);
+        assert!(matches!(
+            t.core.merged_client(&actor_with(&[]), a.id).await,
+            Err(CoreError::Forbidden(_))
+        ));
+        for id in [c.id, i64::MAX] {
+            assert!(matches!(
+                t.core.merged_client(&admin(), id).await,
+                Err(CoreError::NotFound { .. })
+            ));
+        }
+    }
+    Ok(())
+}

@@ -4,11 +4,12 @@ import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
 import type { ClientPhone } from '$api/ClientPhone';
+import type { PaymentMethod } from '$api/PaymentMethod';
 import type { NewOrder } from '$api/NewOrder';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { Status } from '$api/Status';
 import type { WarrantyTerm } from '$api/WarrantyTerm';
-import { parseLocalDateTime, type LocalDateTime } from '#lib/format/date.js';
+import { parseLocalDateTime, paymentTime, type LocalDateTime } from '#lib/format/date.js';
 import { removeStorage } from '#lib/design/storage.js';
 import { phoneDigits, phoneKey } from '#lib/format/phone.js';
 import { normalizeSearch } from '#lib/format/search.js';
@@ -70,6 +71,8 @@ export interface IntakeDraft {
 	estimateFrom: number | null;
 	estimateTo: number | null;
 	prepayment: number | null;
+	paymentMethod: PaymentMethod;
+	paymentTime: string;
 	warranty: string;
 	comment: string;
 	/**
@@ -147,6 +150,8 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		estimateFrom: null,
 		estimateTo: null,
 		prepayment: null,
+		paymentMethod: 'cash',
+		paymentTime: '',
 		warranty: settings.default_warranty,
 		comment: '',
 		attempt: null,
@@ -278,6 +283,9 @@ export function parseDraft(
 		estimateFrom: readMoney(o, 'estimateFrom'),
 		estimateTo: readMoney(o, 'estimateTo'),
 		prepayment: readMoney(o, 'prepayment'),
+		paymentMethod:
+			o.paymentMethod === 'card' || o.paymentMethod === 'transfer' ? o.paymentMethod : 'cash',
+		paymentTime: readText(o, 'paymentTime'),
 		warranty: readText(o, 'warranty', base.warranty),
 		comment: readText(o, 'comment'),
 		attempt: typeof o.attempt === 'string' ? o.attempt : null,
@@ -509,6 +517,9 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null, photos = fals
 		estimate_from: d.estimateFrom,
 		estimate_to: d.estimateTo,
 		prepayment: d.prepayment ?? 0,
+		...(d.prepayment
+			? { payment_method: d.paymentMethod, payment_time: paymentTime(d.paymentTime) }
+			: {}),
 		warranty: d.warranty.trim(),
 		need_call: false,
 		need_parts: false,

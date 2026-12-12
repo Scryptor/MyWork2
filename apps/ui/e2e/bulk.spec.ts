@@ -221,3 +221,39 @@ test('bulk undo puts back the value of the moment of the action, not of the list
 	await toastsOf(page).getByRole('button', { name: 'Отменить' }).click();
 	await expect.poll(async () => (await fetchOrder(request, a.id)).master).toBe('Виктор');
 });
+
+test('массовая выдача принимает разные платежи по выбранным заказам', async ({ page, request }) => {
+	const marker = uniq('Касса');
+	const orders = [
+		await readyOrder(request, marker),
+		await readyOrder(request, marker),
+		await readyOrder(request, marker)
+	];
+	const ids = orders.map((o) => o.id);
+	await selectAll(page, marker, ids);
+	await barOf(page).getByRole('button', { name: 'Статус' }).click();
+	await page.getByRole('menuitem', { name: 'Выдан' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Дата выдачи' });
+	await dialog
+		.getByRole('textbox', { name: `Оплата по заказу № ${ids[0]}`, exact: true })
+		.fill('1000');
+	await dialog
+		.getByRole('textbox', { name: `Оплата по заказу № ${ids[1]}`, exact: true })
+		.fill('350,50');
+	const partial = dialog.getByRole('group', { name: `Заказ № ${ids[1]}`, exact: true });
+	await partial.getByRole('radio', { name: 'Перевод' }).check();
+	await partial.getByLabel('Время оплаты').fill('00:00');
+	await expect(dialog).toContainText(/Принимаем\s+1\s350,50\s₽/);
+	await expect(dialog).toContainText(/Останется к оплате\s+1\s649,50\s₽/);
+	await dialog.getByRole('button', { name: 'Сейчас' }).click();
+	await expect(toastsOf(page)).toContainText('Статус «Выдан» у 3 заказов');
+	const results = await Promise.all(
+		ids.map(async (id) => (await request.get(`/api/v1/orders/${id}/payments`)).json())
+	);
+	expect(results.map((r) => r.paid)).toEqual([100000, 35050, 0]);
+	expect(results[1].payments[0]).toMatchObject({
+		payment_method: 'transfer',
+		payment_time: '00:00:00',
+		stage: 'at_issue'
+	});
+});

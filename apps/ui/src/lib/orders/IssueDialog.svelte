@@ -2,13 +2,18 @@
      issues. The fields the dialog changed are saved first, then the order is issued; then the issue act
      is printed when «Печатать акт выдачи» is on (kept on this computer). -->
 <script lang="ts" module>
+	import type { PaymentMethod } from '$api/PaymentMethod';
+	import type { IssueRequest } from '$api/IssueRequest';
+	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	/** What the dialog fills in before the order is issued. */
-	export interface IssueValues {
+	export interface IssueValues extends Pick<IssueRequest, 'payment_method' | 'payment_time'> {
 		work_done: string;
 		/** The master — a user marked «Мастер»; null — not chosen. */
 		master_user_id: number | null;
 		final_price: number | null;
-		discount: number;
+		discount_rule: PriceAdjustment;
+		urgency_rule: PriceAdjustment;
+		skipPrint?: boolean;
 		warranty: string;
 		payment: number | null;
 		copies?: number;
@@ -19,9 +24,12 @@
 	import { tick, untrack } from 'svelte';
 	import type { Order } from '$api/Order';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import PaymentFields from '#lib/ui/PaymentFields.svelte';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { formatTime, paymentTime } from '#lib/format/date.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
-	import { formatMoney } from '#lib/format/money.js';
+	import { formatMoney, adjustmentAmount, adjustmentText } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
 	import { canPrintDirectly } from '#lib/print/platform.js';
@@ -30,12 +38,13 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
-	import { mergeRemote } from './merge.js';
+	import { mergeRemote, sameValue } from './merge.js';
 	import { isNoWarranty, issueWarranty, remaining } from './view.js';
 
 	let {
@@ -65,12 +74,13 @@
 	} = $props();
 
 	const t = ru.order;
-	type Key = 'work' | 'master' | 'price' | 'discount' | 'payment' | 'warranty';
+	type Key = 'work' | 'master' | 'price' | 'discount' | 'urgency' | 'payment' | 'warranty';
 	const IDS: Record<Key, string> = {
 		work: 'issue-work',
 		master: 'issue-master',
 		price: 'issue-price',
 		discount: 'issue-discount',
+		urgency: 'issue-urgency',
 		payment: 'issue-payment',
 		warranty: 'issue-warranty'
 	};
@@ -81,6 +91,8 @@
 		master_user_id: 'master',
 		final_price: 'price',
 		discount: 'discount',
+		discount_rule: 'discount',
+		urgency_rule: 'urgency',
 		payment: 'payment',
 		warranty: 'warranty'
 	};
@@ -90,6 +102,7 @@
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	let copies = $state(1);
+	let skipPrint = $state(false);
 	let work = $state('');
 	const typicalWorks = $derived(
 		(dictionaries.work_done ?? []).map((value) => ({ value, label: value }))
@@ -102,9 +115,15 @@
 	}
 	let master = $state<number | null>(null);
 	let price = $state<number | null>(null);
-	let discount = $state<number | null>(0);
+	let discount = $state<PriceAdjustment>({ amount: 0 });
+	let urgency = $state<PriceAdjustment>({ amount: 0 });
+	let urgencyInvalid = $state(false);
+	const discountSum = $derived(adjustmentAmount(discount, price));
+	const urgencySum = $derived(adjustmentAmount(urgency, price));
 	let warranty = $state('');
 	let takePayment = $state(true);
+	let method = $state<PaymentMethod>('cash');
+	let time = $state('');
 	let enteredPayment = $state<number | null | undefined>();
 	let paymentInvalid = $state(false);
 	/** The money fields hold text that is not an amount: nothing is issued until it is fixed. */
@@ -118,7 +137,8 @@
 		work: string;
 		master: number | null;
 		price: number | null;
-		discount: number;
+		discount: PriceAdjustment;
+		urgency: PriceAdjustment;
 		warranty: string;
 	};
 	let baseline = $state.raw<Draft | null>(null);
@@ -129,12 +149,13 @@
 		master: t.master,
 		price: t.issuePrice,
 		discount: t.discount,
+		urgency: t.urgency,
 		warranty: t.warranty
 	};
 	function unsavedFields() {
-		const mine = { work, master, price, discount: discount ?? 0, warranty };
+		const mine = { work, master, price, discount, urgency, warranty };
 		return (Object.keys(mine) as (keyof Draft)[]).flatMap((key) => {
-			const value = mine[key] !== baseline?.[key] ? draftText(key, mine) : unsaved[key];
+			const value = !sameValue(mine[key], baseline?.[key]) ? draftText(key, mine) : unsaved[key];
 			return value === undefined ? [] : [{ key, value }];
 		});
 	}
@@ -143,6 +164,7 @@
 		const value = draft[key];
 		if (value === null || value === '') return t.empty;
 		if (typeof value === 'string') return value;
+		if (typeof value === 'object') return adjustmentText(value);
 		return key === 'master'
 			? masterName(dictionaries.masters, value, ru.fields.masterNumber(value))
 			: formatMoney(value);
@@ -154,15 +176,16 @@
 			work: order.work_done,
 			master: order.master_user_id,
 			price: order.final_price,
-			discount: order.discount,
+			discount: order.discount_rule,
+			urgency: order.urgency_rule,
 			warranty: issueWarranty(order, defaultWarranty)
 		};
 		let next = fresh;
 		if (afterConflict && baseline) {
-			const mine = { work, master, price, discount: discount ?? 0, warranty };
+			const mine = { work, master, price, discount, urgency, warranty };
 			const local: Partial<Draft> = { ...mine };
 			for (const key of Object.keys(mine) as (keyof Draft)[]) {
-				if (mine[key] === baseline[key]) delete local[key];
+				if (sameValue(mine[key], baseline[key])) delete local[key];
 			}
 			// Если одно поле меняли оба, оставим свой вариант для копирования рядом с новым.
 			for (const key of mergeRemote(baseline, local, fresh).conflicts) {
@@ -176,12 +199,14 @@
 		baseline = fresh;
 		priceInvalid = false;
 		discountInvalid = false;
+		urgencyInvalid = false;
 		enteredPayment = undefined;
 		paymentInvalid = false;
 		work = next.work;
 		master = next.master;
 		price = next.price;
 		discount = next.discount;
+		urgency = next.urgency;
 		warranty = next.warranty;
 	}
 
@@ -190,7 +215,10 @@
 		if (!open) return;
 		untrack(() => {
 			copies = printSettings.actCopies;
+			skipPrint = false;
 			takePayment = true;
+			method = 'cash';
+			time = formatTime(serverClock.now());
 			serverErrors = {};
 			failure = null;
 			busy = false;
@@ -213,15 +241,17 @@
 	});
 	const wrong = $derived([
 		...(priceInvalid ? [t.issuePrice] : []),
-		...(discountInvalid ? [t.discount] : [])
+		...(discountInvalid ? [t.discount] : []),
+		...(urgencyInvalid ? [t.urgency] : [])
 	]);
 	// A wrong amount leaves the sum unknown.
 	const pay = $derived(
 		paid !== null && wrong.length === 0
-			? remaining({ final_price: price, discount: discount ?? 0 }, paid)
+			? remaining({ final_price: price, discount: discountSum, urgency_fee: urgencySum }, paid)
 			: null
 	);
-	const collecting = $derived(pay !== null && pay > 0 && takePayment);
+	const canCollect = $derived(app.can('cash') && pay !== null && pay > 0);
+	const collecting = $derived(canCollect && takePayment);
 	const amount = $derived(enteredPayment === undefined ? pay : enteredPayment);
 	/** What stops the issue, in the order of the fields: an empty required field or a wrong amount. */
 	const blocking = $derived<Record<Key, boolean>>({
@@ -229,6 +259,7 @@
 		master: missing.master,
 		price: missing.price || priceInvalid,
 		discount: discountInvalid,
+		urgency: urgencyInvalid,
 		payment: collecting && (paymentInvalid || (amount ?? 0) <= 0),
 		warranty: missing.warranty
 	});
@@ -246,6 +277,10 @@
 			document.getElementById(IDS[first])?.focus();
 			return;
 		}
+		if (collecting && !paymentTime(time)) {
+			document.getElementById('issue-payment-time')?.focus();
+			return;
+		}
 		const shownPaid = paid;
 		busy = true;
 		serverErrors = {};
@@ -255,10 +290,13 @@
 				work_done: work.trim(),
 				master_user_id: master,
 				final_price: price,
-				discount: discount ?? 0,
+				discount_rule: discount,
+				urgency_rule: urgency,
+				...(skipPrint ? { skipPrint } : {}),
 				warranty: warranty.trim(),
 				payment: collecting ? amount : null,
-				...(printSettings.onIssue.act && canPrintDirectly() ? { copies } : {})
+				...(collecting ? { payment_method: method, payment_time: paymentTime(time) } : {}),
+				...(printSettings.onIssue.act && !skipPrint && canPrintDirectly() ? { copies } : {})
 			});
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'conflict') {
@@ -282,7 +320,7 @@
 			}
 			const shown: Partial<Record<Key, string>> = {};
 			for (const f of fields) {
-				const k = SERVER_FIELDS[f.field];
+				const k = f.field === 'payment_time' ? 'payment' : SERVER_FIELDS[f.field];
 				if (k) shown[k] ??= f.code === 'required_for_issue' ? t.required : f.message;
 			}
 			serverErrors = shown;
@@ -307,7 +345,7 @@
 	{/if}
 {/snippet}
 
-<Dialog bind:open dismissible={!busy} title={t.issueTitle(order?.id ?? 0)}>
+<Dialog bind:open size="lg" dismissible={!busy} title={t.issueTitle(order?.id ?? 0)}>
 	{#if issuedNotice}
 		<div class="issue">
 			<Callout tone="warning">{issuedNotice}</Callout>
@@ -360,29 +398,27 @@
 				error={missing.master ? t.required : serverErrors.master}
 			/>
 			{@render previous('master')}
+			<MoneyInput
+				id={IDS.price}
+				label={t.issuePrice}
+				required={needs.price}
+				bind:value={
+					() => price,
+					(v) => {
+						price = v;
+						drop('price');
+					}
+				}
+				bind:invalid={priceInvalid}
+				error={missing.price && !priceInvalid ? t.required : serverErrors.price}
+			/>
+			{@render previous('price')}
 			<div class="pair">
 				<div class="amount">
-					<MoneyInput
-						id={IDS.price}
-						label={t.issuePrice}
-						required={needs.price}
-						bind:value={
-							() => price,
-							(v) => {
-								price = v;
-								drop('price');
-							}
-						}
-						bind:invalid={priceInvalid}
-						error={missing.price && !priceInvalid ? t.required : serverErrors.price}
-					/>
-					{@render previous('price')}
-				</div>
-				<div class="amount">
-					<MoneyInput
+					<AdjustmentInput
 						id={IDS.discount}
 						label={t.discount}
-						nullable={false}
+						{price}
 						bind:value={
 							() => discount,
 							(v) => {
@@ -394,6 +430,24 @@
 						error={serverErrors.discount}
 					/>
 					{@render previous('discount')}
+				</div>
+				<div class="amount">
+					<AdjustmentInput
+						id={IDS.urgency}
+						label={t.urgency}
+						{price}
+						urgency
+						bind:value={
+							() => urgency,
+							(v) => {
+								urgency = v;
+								drop('urgency');
+							}
+						}
+						bind:invalid={urgencyInvalid}
+						error={serverErrors.urgency}
+					/>
+					{@render previous('urgency')}
 				</div>
 			</div>
 			<div class="sum num">
@@ -413,14 +467,16 @@
 					{/if}
 				{:else}
 					<p class="muted">
-						{t.finalPrice}
-						{price === null ? '—' : formatMoney(price)} − {t.payments.paid.toLowerCase()}
-						{formatMoney(paid)} − {t.discount.toLowerCase()}
-						{formatMoney(discount ?? 0)}
+						{t.issueBreakdown(
+							price === null ? '—' : formatMoney(price),
+							urgencySum ? formatMoney(urgencySum) : '',
+							formatMoney(paid),
+							formatMoney(discountSum)
+						)}
 					</p>
 				{/if}
 			</div>
-			{#if pay !== null && pay > 0}
+			{#if canCollect}
 				<div class="pair">
 					<Switch label={t.payments.takeAtIssue} bind:checked={takePayment} disabled={busy} />
 					<MoneyInput
@@ -442,6 +498,9 @@
 							: undefined}
 					/>
 				</div>
+				{#if collecting}
+					<PaymentFields id="issue-payment-time" bind:method bind:time disabled={busy} />
+				{/if}
 			{/if}
 			<Combobox
 				id={IDS.warranty}
@@ -459,7 +518,7 @@
 				error={missing.warranty ? t.required : serverErrors.warranty}
 			/>
 			{@render previous('warranty')}
-			{#if printSettings.onIssue.act && canPrintDirectly()}
+			{#if printSettings.onIssue.act && !skipPrint && canPrintDirectly()}
 				<QuantityInput
 					label={ru.print.actCopies}
 					help={ru.print.oneJob}
@@ -479,10 +538,16 @@
 			<div class="print">
 				<Switch
 					label={ru.print.onIssue}
+					disabled={busy || skipPrint}
+					help={ru.print.onIssueHelp}
 					bind:checked={
-						() => printSettings.onIssue.act, (v) => printSettings.set({ onIssue: { act: v } })
+						() => printSettings.onIssue.act && !skipPrint,
+						(v) => printSettings.set({ onIssue: { act: v } })
 					}
 				/>
+				{#if printSettings.onIssue.act}
+					<Switch label={ru.print.skipOnce} bind:checked={skipPrint} disabled={busy} />
+				{/if}
 			</div>
 			<div class="buttons">
 				<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
@@ -491,7 +556,7 @@
 					shortcut="Mod+Enter"
 					{busy}
 					disabled={paid === null}
-					onclick={() => void issue()}>{t.issue}</Button
+					onclick={() => void issue()}>{skipPrint ? ru.print.issueWithoutAct : t.issue}</Button
 				>
 			</div>
 		{/if}
@@ -502,9 +567,12 @@
 	/* The switch on the left, the buttons on the right; a narrow footer puts the buttons, together, on a
 	   line of their own. */
 	.print {
+		display: flex;
+		flex-direction: column;
 		margin-inline-end: auto;
 	}
 	.buttons {
+		align-self: flex-start;
 		display: flex;
 		gap: var(--space-2);
 		margin-inline-start: auto;

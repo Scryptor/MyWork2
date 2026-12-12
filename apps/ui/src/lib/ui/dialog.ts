@@ -1,4 +1,5 @@
 import { tick } from 'svelte';
+import { layers } from '#lib/design/layers.svelte.js';
 
 /**
  * `onInteractOutside` of a modal: toasts are pressed with the dialog open («Отменить» of what the dialog
@@ -33,13 +34,15 @@ function track(): void {
  * A click focuses the button in Chromium but not in WebKit, which leaves focus on an element around it
  * (`<main>`, a panel) or on `<body>`: then the pressed button is the opener.
  */
-export function dialogFocus() {
+export function dialogFocus(content?: () => HTMLElement | null) {
 	track();
 	let opener: Element | null = null;
+	let parent: HTMLElement | null = null;
 	const main = () => document.querySelector<HTMLElement>('main');
 	return {
 		/** When the dialog opens, before it takes focus. */
 		opened(): void {
+			parent = layers.focusSurface(content?.());
 			const active = document.activeElement;
 			const press = pressed?.isConnected ? pressed : null;
 			opener =
@@ -49,13 +52,26 @@ export function dialogFocus() {
 		closed(e: Event): void {
 			const target = opener instanceof HTMLElement && opener !== document.body ? opener : null;
 			opener = null;
-			const back = target?.isConnected ? target : main();
-			if (!back) return; // no <main> here: bits-ui's default
+			const closing = content?.();
+			const surface = layers.focusSurface(closing);
+			const stayed = surface === parent;
+			const back =
+				target?.isConnected && (stayed || !surface || surface.contains(target))
+					? target
+					: (surface ?? main());
+			if (!back) return;
 			e.preventDefault();
+			// При быстрой смене диалогов не сбиваем фокус в новом окне.
+			if (!stayed && surface?.contains(document.activeElement)) return;
 			back.focus({ preventScroll: true });
-			// The opener may still go in this very update, or not take focus: look again once it is done.
 			void tick().then(() => {
-				if (document.activeElement === document.body) main()?.focus({ preventScroll: true });
+				if (document.activeElement !== document.body) return;
+				const current = layers.focusSurface(closing);
+				const fallback =
+					back.isConnected && current === surface && !back.matches(':disabled')
+						? back
+						: (current ?? main());
+				fallback?.focus({ preventScroll: true });
 			});
 		}
 	};

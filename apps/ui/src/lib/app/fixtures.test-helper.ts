@@ -31,6 +31,7 @@ export function item(id: number, over: Partial<OrderListItem> = {}): OrderListIt
 		paid: 0,
 		final_price: null,
 		discount: 0,
+		urgency_fee: 0,
 		need_call: false,
 		need_parts: false,
 		barcode: '',
@@ -45,6 +46,8 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		id,
 		client_id: id + 1000,
 		service_point_id: null,
+		pickup_point_id: null,
+		storage_cell: null,
 		status_id: 1,
 		received_at: '2026-11-15T10:24:00',
 		issued_at: null,
@@ -69,7 +72,10 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		final_price: null,
 		prepayment: 0,
 		extra_costs: 0,
+		discount_rule: { amount: over.discount ?? 0 },
+		urgency_rule: { amount: over.urgency_fee ?? 0 },
 		discount: 0,
+		urgency_fee: 0,
 		warranty: '',
 		warranty_term: null,
 		need_call: false,
@@ -91,6 +97,7 @@ export function client(id: number, over: Partial<Client> = {}): Client {
 		note: '',
 		source: '',
 		blacklisted: false,
+		discount_rule: { amount: 0 },
 		created_at: '2026-11-15T10:24:00',
 		updated_at: '2026-11-15T10:24:00',
 		version: 1,
@@ -138,8 +145,8 @@ export const STATUSES: Status[] = [
 ];
 
 export const POINTS: ServicePoint[] = [
-	{ id: 1, name: 'Центр', sort_order: 1, archived: false },
-	{ id: 2, name: 'Склад', sort_order: 2, archived: true }
+	{ id: 1, name: 'Центр', address: '', hours: '', phone: '', sort_order: 1, archived: false },
+	{ id: 2, name: 'Склад', address: '', hours: '', phone: '', sort_order: 2, archived: true }
 ];
 
 export function user(over: Partial<CurrentUser> = {}): CurrentUser {

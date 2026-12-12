@@ -147,6 +147,25 @@ test('places_finds_maps_and_prints_a_cell', async ({ page, request }) => {
 	await page.keyboard.press('Escape');
 	await expect(cellPanel).toBeHidden();
 
+	// Рамка и лупа найденной ячейки оставляют код и количество на месте.
+	const occupied = page.getByRole('button', { name: `${cell}, 1 позиция`, exact: true });
+	const offsets = () =>
+		occupied.evaluate((button) => {
+			const box = button.getBoundingClientRect();
+			return Array.from(button.querySelectorAll('span')).map((span) => {
+				const { x, y } = span.getBoundingClientRect();
+				return [x - box.x, y - box.y];
+			});
+		});
+	const beforeSearch = await offsets();
+	await filter(page).fill(cell);
+	await expect(occupied).toHaveAttribute('data-found', '');
+	expect(await offsets()).toEqual(beforeSearch);
+	await page.getByRole('button', { name: 'Докупить', exact: true }).click();
+	await expect(occupied).not.toHaveAttribute('data-found', '');
+	await page.getByRole('button', { name: 'Все', exact: true }).click();
+	await filter(page).fill('');
+
 	// 6. A rack with parts is neither made smaller nor deleted.
 	const refusal = `В ячейке ${cell} лежат запчасти — переложите их`;
 	await page.getByRole('switch', { name: 'Изменить расстановку' }).click();

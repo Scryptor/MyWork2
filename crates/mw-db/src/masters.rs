@@ -35,7 +35,7 @@ pub const MASTER_ROLE: &str = "Мастер";
 /// MyWork 2 (`crate::roles::ensure_builtin_roles`). На новой базе роль с теми же правами — из
 /// миграций готовых ролей и склада; смена набора — новая миграция данных и правка литерала.
 pub const MASTER_ROLE_PERMISSIONS: &str =
-    r#"["orders_edit","stock_view","clients_view","assignments_use"]"#;
+    r#"["orders_edit","stock_view","clients_view","assignments_use","cash"]"#;
 /// Права роли «Мастер» до склада — литерал `m20261120_000002_builtin_roles`. Заморожен: с ним
 /// добавляет недостающую роль `ensure_master_role`, а её вызывает выпущенная миграция
 /// `m20261120_000004_masters_to_users`. Право «Просмотр склада» такая роль получает миграцией

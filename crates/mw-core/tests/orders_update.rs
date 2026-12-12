@@ -259,6 +259,8 @@ async fn an_edit_after_a_payment_keeps_the_recounted_prepayment() -> Result<(), 
                 &admin(),
                 o.id,
                 mw_core::NewOrderPayment {
+                    payment_method: None,
+                    payment_time: None,
                     day: o.received_at.date(),
                     amount,
                     received_by: String::new(),
@@ -925,6 +927,109 @@ async fn setting_the_same_point_changes_nothing() -> Result<(), CoreError> {
             .await?;
         assert_eq!(same.version, o.version, "{}", t.label);
         assert_eq!(audit_entries(&t.core, o.id).await, before, "{}", t.label);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pickup_is_independent_and_storage_keeps_the_rack_until_issue() -> Result<(), CoreError> {
+    use mw_core::{NewStockRack, StockCellRef, StockRackPatch};
+    for t in cores().await {
+        let c = &t.core;
+        let shop = c.create_service_point(&admin(), "Приём").await?;
+        let pickup = c.create_service_point(&admin(), "Выдача").await?;
+        let rack = c
+            .create_stock_rack(
+                &admin(),
+                NewStockRack {
+                    code: "A".into(),
+                    shelves: 1,
+                    cells_per_shelf: 2,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let at = StockCellRef {
+            rack_id: rack.id,
+            shelf: 1,
+            cell: 2,
+        };
+        let o = c
+            .create_order(
+                &admin(),
+                NewOrder {
+                    service_point_id: Some(shop.id),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let patch = OrderPatch {
+            storage_cell: Some(Some(at)),
+            pickup_point_id: Some(Some(pickup.id)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            c.update_order(
+                &actor_with(&[Permission::OrdersEdit]),
+                o.id,
+                o.version,
+                patch.clone()
+            )
+            .await,
+            Err(CoreError::Forbidden(Permission::StockView))
+        ));
+        for bad in [
+            OrderPatch {
+                storage_cell: Some(Some(StockCellRef { cell: 3, ..at })),
+                ..Default::default()
+            },
+            OrderPatch {
+                pickup_point_id: Some(Some(i64::MAX)),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                c.update_order(&admin(), o.id, o.version, bad).await,
+                Err(CoreError::Validation(_))
+            ));
+        }
+        let stored = c
+            .update_order(&admin(), o.id, o.version, patch.clone())
+            .await?;
+        assert_eq!(stored.service_point_id, Some(shop.id));
+        assert_eq!(stored.pickup_point_id, Some(pickup.id));
+        assert_eq!(c.get_order(&admin(), o.id).await?.storage_cell, Some(at));
+        assert_eq!(
+            c.update_order(&admin(), o.id, o.version, patch.clone())
+                .await?
+                .version,
+            stored.version
+        );
+        assert!(matches!(
+            c.delete_stock_rack(&admin(), rack.id).await,
+            Err(CoreError::InUse(_))
+        ));
+        assert!(matches!(
+            c.update_stock_rack(
+                &admin(),
+                rack.id,
+                StockRackPatch {
+                    cells_per_shelf: Some(1),
+                    ..Default::default()
+                }
+            )
+            .await,
+            Err(CoreError::InUse(_))
+        ));
+        c.update_settings(&admin(), set_required(&[])).await?;
+        let issued = c.issue_order(&admin(), o.id, stored.version).await?;
+        assert_eq!(issued.storage_cell, None);
+        assert_eq!(issued.pickup_point_id, Some(pickup.id));
+        assert!(matches!(
+            c.update_order(&admin(), o.id, issued.version, patch).await,
+            Err(CoreError::Validation(_))
+        ));
+        c.delete_stock_rack(&admin(), rack.id).await?;
     }
     Ok(())
 }

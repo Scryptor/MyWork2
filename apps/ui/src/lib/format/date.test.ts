@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	dayNumber,
+	replaceDay,
 	formatDate,
 	formatDateRange,
 	formatDay,
@@ -118,4 +119,9 @@ describe('formatDateRange', () => {
 	])('formats %s through %s', (from, to, expected) => {
 		expect(formatDateRange(from, to)).toBe(expected);
 	});
+});
+
+it('правка дня сохраняет местное время до секунды, новая дата начинается в полночь', () => {
+	expect(replaceDay('2026-03-01T23:59:48', '2026-02-28')).toBe('2026-02-28T23:59:48');
+	expect(replaceDay(null, '2026-02-28')).toBe('2026-02-28T00:00:00');
 });

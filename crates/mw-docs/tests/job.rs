@@ -213,3 +213,26 @@ fn a_job_exports_only_the_chosen_pages() {
     let r = run(&job);
     assert!(matches!(r, Err(DocsError::NoPages)), "{r:?}");
 }
+
+#[test]
+fn debug_never_contains_customer_data_or_logo_bytes() {
+    let mut job = job(sticker(), 1, JobOutput::Pdf);
+    let logo: Arc<[u8]> = Arc::from([203, 121, 119, 89]);
+    job.logo = Some(logo.clone());
+    let data = &mut job.docs[0];
+    data.logo = Some(logo);
+    data.values
+        .insert("client.name".into(), "Тестов Секрет".into());
+    data.values.insert("other".into(), "zz-private".into());
+    data.barcode = Some("private-code".into());
+    for text in [
+        format!("{data:?}"),
+        format!("{data:#?}"),
+        format!("{job:?}"),
+        format!("{job:#?}"),
+    ] {
+        for secret in ["Секрет", "203", "zz-private", "private-code"] {
+            assert!(!text.contains(secret), "утечка в Debug");
+        }
+    }
+}

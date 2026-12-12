@@ -257,9 +257,7 @@ async fn sticker_response(
             let code = state.core.cell_sticker_code(actor, rack_id, cell).await?;
             pdf_response(pdf, &format!("{base}-{code}.pdf"))
         }
-        DocumentBytes::Png(pages) => {
-            png_response(&pages, file.page_size_mm, file.layout, raster_dpi)
-        }
+        DocumentBytes::Png(_) => png_response(file, raster_dpi)?,
     };
     Ok(no_store(response))
 }

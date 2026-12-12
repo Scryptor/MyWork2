@@ -50,7 +50,7 @@ it('shows rows, paid and remaining', () => {
 
 it('a day in another year includes the year; an empty receiver has no separator', () => {
 	show({}, true, sums({ ...payment, day: '2025-11-18', received_by: '' }));
-	expect(screen.getByRole('listitem')).toHaveTextContent(/^18.11.2025 · 1 500 ₽$/);
+	expect(screen.getByRole('listitem')).toHaveTextContent(/^18.11.2025 · 1 500 ₽ · Не указан$/);
 });
 
 it('overpayment shows «Переплата»', () => {
@@ -81,4 +81,11 @@ it('delete asks first', async () => {
 	expect(p.remove).not.toHaveBeenCalled();
 	await userEvent.click(within(prompt).getByRole('button', { name: 'Удалить' }));
 	expect(p.remove).toHaveBeenCalledWith(payment.id);
+});
+
+it('показывает фактическое время платежа и способ оплаты', () => {
+	show({}, true, sums({ ...payment, payment_method: 'card', payment_time: '10:47:00' }));
+	const row = screen.getByRole('listitem');
+	expect(row).toHaveTextContent('18.11 10:47');
+	expect(row).toHaveTextContent('Карта');
 });

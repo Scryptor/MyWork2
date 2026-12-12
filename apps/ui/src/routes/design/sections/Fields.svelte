@@ -1,4 +1,11 @@
 <script lang="ts">
+	import type { PaymentMethod } from '$api/PaymentMethod';
+	import PaymentFields from '#lib/ui/PaymentFields.svelte';
+	let method = $state<PaymentMethod>('cash');
+	let time = $state('12:45');
+	import type { PriceAdjustment } from '$api/PriceAdjustment';
+	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
+	let rate = $state<PriceAdjustment>({ percent_bps: 1250 });
 	import { matchesQuery } from '#lib/format/search.js';
 	import Search from '@lucide/svelte/icons/search';
 	import {
@@ -156,6 +163,12 @@
 	rows={6}
 	errors={codeErrors}
 />
+
+<h3>Скидки и наценки</h3>
+<div class="grid"><AdjustmentInput label="Скидка" price={100000} bind:value={rate} /></div>
+
+<h3>Способ и время оплаты</h3>
+<PaymentFields bind:method bind:time />
 
 <h3>Деньги и телефон</h3>
 <div class="grid">

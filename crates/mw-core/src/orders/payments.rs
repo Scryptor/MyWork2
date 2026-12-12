@@ -6,10 +6,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use mw_db::entity::{order, order_payment, status};
 use mw_domain::money::Money;
-use mw_domain::payment::{MAX_RECEIVED_BY_CHARS, PaymentStage, amount_in_range};
+use mw_domain::payment::{MAX_RECEIVED_BY_CHARS, PaymentMethod, PaymentStage, amount_in_range};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
@@ -38,6 +38,12 @@ pub struct OrderPayment {
     pub id: i64,
     /// День оплаты.
     pub day: NaiveDate,
+    /// Способ оплаты, если известен.
+    #[schema(required = true)]
+    pub payment_method: Option<PaymentMethod>,
+    /// Фактическое время оплаты, если известно. Не зависит от времени внесения записи.
+    #[schema(required = true)]
+    pub payment_time: Option<NaiveTime>,
     /// Сумма, в копейках.
     pub amount: Money,
     /// Кто принял (текст; может быть пустым).
@@ -69,6 +75,24 @@ pub struct OrderPayments {
 pub struct NewOrderPayment {
     /// День оплаты: не раньше дня приёма заказа и не позже сегодняшнего.
     pub day: NaiveDate,
+    /// Способ оплаты.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_method: Option<PaymentMethod>,
+    /// Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_time: Option<NaiveTime>,
     /// Сумма, в копейках: от 1 копейки до 999 999 999,99.
     pub amount: Money,
     /// Кто принял; до 100 знаков, может быть пустым.
@@ -81,6 +105,8 @@ pub struct NewOrderPayment {
 /// Строка платежа для вставки.
 pub(crate) struct PaymentRow {
     pub day: NaiveDate,
+    pub payment_method: Option<PaymentMethod>,
+    pub payment_time: Option<NaiveTime>,
     pub amount: Money,
     pub received_by: String,
     pub stage: PaymentStage,
@@ -154,10 +180,17 @@ pub(crate) async fn insert_payment(
     order_id: i64,
     row: PaymentRow,
 ) -> Result<order_payment::Model, CoreError> {
+    if row.payment_time.is_some_and(|time| {
+        time.second() != 0 || time.nanosecond() != 0 || row.day.and_time(time) > now
+    }) {
+        return Err(validation("payment_time", "payment_time"));
+    }
     Ok(order_payment::ActiveModel {
         id: NotSet,
         order_id: Set(order_id),
         day: Set(row.day),
+        payment_time: Set(row.payment_time),
+        payment_method: Set(row.payment_method.map(|method| method.as_str().to_owned())),
         amount: Set(row.amount.kopecks()),
         received_by: Set(row.received_by),
         stage: Set(row.stage.as_str().to_owned()),
@@ -241,6 +274,8 @@ pub(crate) fn payment_details(m: &order_payment::Model) -> serde_json::Value {
     json!({
         "payment_id": m.id,
         "day": m.day.to_string(),
+        "payment_method": m.payment_method,
+        "payment_time": m.payment_time,
         "amount": m.amount,
         "received_by": m.received_by,
         "stage": m.stage,
@@ -274,6 +309,13 @@ pub(crate) async fn order_payments(
             Ok(OrderPayment {
                 id: r.id,
                 day: r.day,
+                payment_method: r
+                    .payment_method
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()
+                    .map_err(|_| CoreError::Internal("неизвестный способ оплаты".into()))?,
+                payment_time: r.payment_time,
                 amount: Money::from_kopecks(r.amount),
                 received_by: r.received_by,
                 stage,
@@ -309,7 +351,7 @@ impl Core {
         order_payments(&self.db, order_id).await
     }
 
-    /// Приём платежа (право `orders_edit`). День — от дня приёма заказа до сегодняшнего; этап —
+    /// Приём платежа (право `cash`). День — от дня приёма заказа до сегодняшнего; этап —
     /// «после выдачи» у выданного заказа, иначе «до выдачи». Версия заказа не меняется.
     pub async fn add_order_payment(
         &self,
@@ -317,7 +359,7 @@ impl Core {
         order_id: i64,
         new: NewOrderPayment,
     ) -> Result<OrderPayments, CoreError> {
-        actor.require(Permission::OrdersEdit)?;
+        actor.require(Permission::Cash)?;
         let received_by = new.received_by.trim().to_owned();
         let mut errors = Vec::new();
         if !amount_in_range(new.amount) {
@@ -342,6 +384,8 @@ impl Core {
             .await?
         {
             if row.day != new.day
+                || row.payment_method.as_deref() != new.payment_method.map(PaymentMethod::as_str)
+                || row.payment_time != new.payment_time
                 || row.amount != new.amount.kopecks()
                 || row.received_by != received_by
                 || row.added_by_id != actor.user_id()
@@ -373,6 +417,8 @@ impl Core {
             order_id,
             PaymentRow {
                 day: new.day,
+                payment_method: new.payment_method,
+                payment_time: new.payment_time,
                 amount: new.amount,
                 received_by,
                 stage,
@@ -402,7 +448,7 @@ impl Core {
         Ok(payments)
     }
 
-    /// Удаление платежа (право `orders_edit`). Платёж другого заказа или уже удалённый — «не
+    /// Удаление платежа (право `cash`). Платёж другого заказа или уже удалённый — «не
     /// найден». Версия заказа не меняется.
     pub async fn remove_order_payment(
         &self,
@@ -410,7 +456,7 @@ impl Core {
         order_id: i64,
         payment_id: i64,
     ) -> Result<OrderPayments, CoreError> {
-        actor.require(Permission::OrdersEdit)?;
+        actor.require(Permission::Cash)?;
         let tx = self.begin_write().await?;
         let order = live_order(&tx, order_id).await?;
         let row = order_payment::Entity::find_by_id(payment_id)

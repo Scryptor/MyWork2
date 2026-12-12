@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { currencySymbol } from '#lib/format/currency.svelte.js';
 	import { formatMoney, parseMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -10,6 +10,9 @@
 		invalid = $bindable(false),
 		nullable = true,
 		currency,
+		suffix,
+		max,
+		rangeError,
 		placeholder,
 		label,
 		hint,
@@ -25,6 +28,9 @@
 		nullable?: boolean;
 		/** The symbol after the amount; the currency of the settings unless given. */
 		currency?: string;
+		suffix?: Snippet;
+		max?: number;
+		rangeError?: string;
 		placeholder?: string;
 		label?: string;
 		hint?: string;
@@ -55,7 +61,8 @@
 	/** Empty is null (0 when not nullable); undefined when the text is not an amount. */
 	function amountOf(t: string): number | null | undefined {
 		if (t.trim() === '') return nullable ? null : 0;
-		return parseMoney(t) ?? undefined;
+		const n = parseMoney(t);
+		return n === null || (max !== undefined && n > max) ? undefined : n;
 	}
 
 	// A value from outside replaces the text, unless the field has focus: the user's own text stays until
@@ -80,12 +87,16 @@
 		text = next;
 		dirty = true;
 		const amount = amountOf(next);
-		const bad = amount === undefined;
-		if (bad !== invalid) invalid = bad;
-		if (amount === undefined) return;
+		if (amount === undefined) {
+			if (!invalid) invalid = true;
+			return;
+		}
 		showError = false;
 		synced = amount;
-		if (amount !== value) value = amount;
+		// При ошибке форма могла снять ожидающую запись. Сначала восстанавливаем
+		// корректную сумму в прежних единицах, затем снимаем признак ошибки.
+		if (invalid || amount !== value) value = amount;
+		if (invalid) invalid = false;
 	}
 
 	function leave() {
@@ -108,7 +119,7 @@
 	{label}
 	{hint}
 	{help}
-	error={error ?? (showError ? ru.fields.moneyError : undefined)}
+	error={error ?? (showError ? (rangeError ?? ru.fields.moneyError) : undefined)}
 	{required}
 	id={fid}
 >
@@ -142,7 +153,9 @@
 					if (e.key === 'Enter') showError = invalid;
 				}}
 			/>
-			<span class="mw-affix">{currency ?? currencySymbol()}</span>
+			{#if suffix}{@render suffix()}{:else}<span class="mw-affix"
+					>{currency ?? currencySymbol()}</span
+				>{/if}
 		</div>
 	{/snippet}
 </Field>

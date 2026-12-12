@@ -473,7 +473,10 @@ async fn import_replaces_kind() -> Result<(), CoreError> {
 async fn fields_are_listed() {
     for t in cores().await {
         let fields = t.core.document_fields(None);
-        assert_eq!(fields.len(), 37 + 4, "{}", t.label);
+        assert_eq!(fields.len(), 41 + 4, "{}", t.label);
+        for key in ["point.address", "point.hours", "point.phone"] {
+            assert!(fields.iter().any(|f| f.key == key), "{}: {key}", t.label);
+        }
         assert_eq!(fields[0].placeholder, "заказ.номер");
         assert_eq!(fields[0].key, "order.number");
         assert_eq!(fields[0].label, "Номер заказа");
@@ -629,7 +632,10 @@ async fn document_fields_list_the_links() {
     for t in cores().await {
         let tail = |t: &TestCore| {
             let fields = t.core.document_fields(None);
-            fields[37..].to_vec()
+            fields
+                .into_iter()
+                .filter(|f| f.key.starts_with("link."))
+                .collect::<Vec<_>>()
         };
         let got = tail(&t);
         assert_eq!(got.len(), 4, "{}", t.label);

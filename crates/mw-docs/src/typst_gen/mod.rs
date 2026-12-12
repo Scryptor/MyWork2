@@ -31,9 +31,8 @@ use text::typst_str;
 pub(crate) use code::CodeSources;
 pub use code::block_code;
 
-/// The values of one document. In JSON without the logo: a [`crate::Job`] carries it once for all
-/// its documents. `Debug` masks the device's password and pattern ([`SECRET_FIELDS`]), as the order
-/// of `mw-core` does.
+/// Данные документа. В JSON логотип передаётся отдельно, один на всё задание.
+/// Для отладки достаточно количества заполненных полей и размеров вложений.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentData {
     /// By field key (`order.number`, see [`crate::fields`]); a missing key is an empty value.
@@ -48,27 +47,12 @@ pub struct DocumentData {
     pub blank: bool,
 }
 
-/// The fields that hold the secrets of the client's device: [`DocumentData`]'s `Debug` shows `***`.
-const SECRET_FIELDS: [&str; 2] = ["order.password", "order.pattern"];
-
 impl std::fmt::Debug for DocumentData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let values: BTreeMap<&str, &str> = self
-            .values
-            .iter()
-            .map(|(k, v)| {
-                let shown = if SECRET_FIELDS.contains(&k.as_str()) {
-                    "***"
-                } else {
-                    v.as_str()
-                };
-                (k.as_str(), shown)
-            })
-            .collect();
         f.debug_struct("DocumentData")
-            .field("values", &values)
-            .field("barcode", &self.barcode)
-            .field("logo", &self.logo)
+            .field("field_count", &self.values.len())
+            .field("has_barcode", &self.barcode.is_some())
+            .field("logo_bytes", &self.logo.as_deref().map(<[u8]>::len))
             .field("blank", &self.blank)
             .finish()
     }
@@ -100,7 +84,7 @@ pub fn render_with_fonts(
     opts: &RenderOptions,
     fonts: &FontSet,
 ) -> Result<Rendered, DocsError> {
-    render_with_logo(template, data, data.logo.as_deref(), opts, fonts)
+    render_with_logo(template, data, data.logo.as_deref(), opts, fonts).map(|(doc, _)| doc)
 }
 
 /// Like [`render_with_fonts`] with `logo` in place of `data.logo`.
@@ -110,7 +94,7 @@ pub(crate) fn render_with_logo(
     logo: Option<&[u8]>,
     opts: &RenderOptions,
     fonts: &FontSet,
-) -> Result<Rendered, DocsError> {
+) -> Result<(Rendered, bool), DocsError> {
     // `barcode` in `data.json` is set exactly when `barcode.svg` exists. Its width in modules depends on
     // the value, so it goes to the generator as a number; the value itself never enters the markup.
     let coded = data
@@ -118,8 +102,9 @@ pub(crate) fn render_with_logo(
         .as_deref()
         .and_then(|code| Shape::of(code).map(|shape| (code, shape)));
     let shape = coded.map_or(Shape::UPC_A, |(_, shape)| shape);
+    let generator = Generator::new(template, opts, shape);
     let barcode = coded
-        .zip(Generator::new(template, opts, shape).svg)
+        .zip(generator.svg)
         .and_then(|((code, _), (module, bars))| {
             barcode_svg(code, module, bars).map(|svg| (code, svg))
         });
@@ -147,8 +132,9 @@ pub(crate) fn render_with_logo(
     for (name, svg) in qr {
         files.push((format!("qr-{name}.svg"), svg.into_bytes()));
     }
-    let (main, code) = typst_source(template, opts, shape);
-    compile(main, code, files, fonts)
+    let (main, code) = typst_source(template, &generator);
+    let doc = compile(main, code, files, fonts)?;
+    Ok((doc, generator.barcode_text_only.get()))
 }
 
 fn data_json(data: &DocumentData, barcode: Option<&str>, logo: bool, qr: &[&str]) -> Vec<u8> {
@@ -210,7 +196,13 @@ const PRELUDE: &str = r#"#set par(leading: 0.5em, spacing: 0.8em)
 #let write-in(key) = data.blank and (key.starts-with("order.") or key.starts-with("client."))
 #let v(key, line: fill-line) = {
   let s = raw-value(key)
-  if s.trim() != "" { s.split("\n").join(linebreak()) } else if write-in(key) { line } else if not data.blank { empties.at(key, default: "") }
+  if s.trim() != "" {
+    let lines = s.split("\n")
+    if key in ("firm.intake_terms", "firm.issue_terms") {
+      lines = lines.map(l => if l.contains(regex("^\\s+\\d{1,3}[.)](\\D|$)")) { l.trim(at: start) } else { l })
+    }
+    lines.join(linebreak())
+  } else if write-in(key) { line } else if not data.blank { empties.at(key, default: "") }
 }
 #let v1(key) = {
   let s = raw-value(key)
@@ -240,16 +232,11 @@ const PRELUDE: &str = r#"#set par(leading: 0.5em, spacing: 0.8em)
 /// one barcode width; this one takes a UPC-A barcode. The author's code blocks are included from
 /// sources of their own, which this does not return.
 pub fn to_typst(template: &Template, opts: &RenderOptions) -> String {
-    typst_source(template, opts, Shape::UPC_A).0
+    typst_source(template, &Generator::new(template, opts, Shape::UPC_A)).0
 }
 
 /// The main source of `template` and, when it has code blocks, the sources they need.
-fn typst_source(
-    template: &Template,
-    opts: &RenderOptions,
-    shape: Shape,
-) -> (String, Option<CodeSources>) {
-    let generator = Generator::new(template, opts, shape);
+fn typst_source(template: &Template, generator: &Generator) -> (String, Option<CodeSources>) {
     let page = &generator.page;
     let mut out = String::new();
     let _ = writeln!(
@@ -270,7 +257,7 @@ fn typst_source(
     let helpers = helpers();
     out.push_str(&helpers);
     let mut code = CodeBlocks::Files(Vec::new());
-    body(&generator, template, &mut out, &mut code);
+    body(generator, template, &mut out, &mut code);
     let code = template
         .has_code()
         .then(|| CodeSources::new(helpers, code.into_files()));
@@ -311,9 +298,8 @@ mod tests {
         for text in [format!("{data:?}"), format!("{data:#?}")] {
             assert!(!text.contains("Zx-0000-pw"), "{text}");
             assert!(!text.contains("1 · 2 · 3 · 6"), "{text}");
-            assert!(text.contains("order.password"), "{text}");
-            assert!(text.contains("\"41\""), "{text}");
-            assert!(text.contains("000000000417"), "{text}");
+            assert!(!text.contains("\"41\""), "{text}");
+            assert!(!text.contains("000000000417"), "{text}");
         }
     }
 }

@@ -26,6 +26,12 @@
 	outline: none;
 	animation: mw-pop-in var(--duration-normal) var(--ease-out);
 }
+.mw-scrim.above-popup {
+	z-index: var(--z-help-scrim);
+}
+.mw-dialog.above-popup {
+	z-index: var(--z-help);
+}
 .mw-dialog.sm {
 	width: min(24rem, 100% - 2 * var(--space-4));
 }

@@ -57,6 +57,7 @@ impl Core {
         ])
         .column((client::Entity, client::Column::FullName))
         .column((order_payment::Entity, order_payment::Column::Amount))
+        .column(o(order::Column::UrgencyFee))
         .from(order::Entity);
         order_status_join(&mut q)
             .inner_join(
@@ -89,7 +90,10 @@ impl Core {
                         DebtOrder {
                             id,
                             issued_at: row.try_get_by_index(2)?,
-                            remaining: sub(price, discount)?,
+                            remaining: sub(
+                                add(price, Money::from_kopecks(row.try_get_by_index(7)?))?,
+                                discount,
+                            )?,
                         },
                     ))
                 }

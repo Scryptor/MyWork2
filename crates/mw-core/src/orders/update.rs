@@ -1,7 +1,7 @@
 use chrono::{NaiveDateTime, SubsecRound};
 use mw_db::entity::{order, service_point, status};
 use mw_domain::issue::IssueRequirement;
-use mw_domain::money::Money;
+use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::pattern::validate_pattern;
 use mw_domain::payment::{PaymentStage, amount_in_range};
 use mw_domain::permission::Permission;
@@ -73,6 +73,64 @@ macro_rules! apply {
             }
         }
     };
+}
+
+fn apply_price_rules(
+    m: &mut order::Model,
+    d: &mut Diff,
+    legacy: Option<Money>,
+    discount: Option<PriceAdjustment>,
+    urgency: Option<PriceAdjustment>,
+) -> Result<(), CoreError> {
+    if legacy.is_some() && discount.is_some() {
+        return Err(CoreError::Validation(vec![FieldError::new(
+            "discount_rule",
+            "invalid",
+        )]));
+    }
+    let price = m.final_price.map(Money::from_kopecks);
+    let resolve = |rule: PriceAdjustment, kind, field| {
+        rule.resolve(price, kind)
+            .ok_or_else(|| CoreError::Validation(vec![FieldError::new(field, "out_of_range")]))
+    };
+    let repriced = d.changes.contains_key("final_price");
+    let discount = discount.or(legacy.map(PriceAdjustment::Amount));
+    if let Some(rule) = discount.or_else(|| {
+        m.discount_bps
+            .filter(|_| repriced)
+            .map(PriceAdjustment::PercentBps)
+    }) {
+        let (amount, bps) = resolve(
+            rule,
+            AdjustmentKind::Discount,
+            if legacy.is_some() {
+                "discount"
+            } else {
+                "discount_rule"
+            },
+        )?;
+        apply!(d, m, discount_bps, "скидка", Some(bps));
+        apply!(d, m, discount, "скидка", Some(amount.kopecks()));
+    }
+    if let Some(rule) = urgency.or_else(|| {
+        m.urgency_bps
+            .filter(|_| repriced)
+            .map(PriceAdjustment::PercentBps)
+    }) {
+        let (amount, bps) = resolve(rule, AdjustmentKind::Urgency, "urgency_rule")?;
+        apply!(d, m, urgency_bps, "за срочность", Some(bps));
+        apply!(d, m, urgency_fee, "за срочность", Some(amount.kopecks()));
+    }
+    if (repriced || urgency.is_some())
+        && m.final_price
+            .is_some_and(|p| p.checked_add(m.urgency_fee).is_none())
+    {
+        return Err(CoreError::Validation(vec![FieldError::new(
+            "urgency_rule",
+            "out_of_range",
+        )]));
+    }
+    Ok(())
 }
 
 fn trimmed(v: Option<String>) -> Option<String> {
@@ -152,6 +210,22 @@ impl Core {
             }
             _ => None,
         };
+        apply!(d, m, pickup_point_id, "точка выдачи", patch.pickup_point_id);
+        if let Some(at) = patch.storage_cell {
+            actor.require(Permission::StockView)?;
+            let previous = super::types::storage_cell(&m);
+            if previous != at {
+                d.note(
+                    "storage_cell",
+                    "место устройства",
+                    json!(previous),
+                    json!(at),
+                );
+                m.storage_rack_id = at.map(|x| x.rack_id);
+                m.storage_shelf = at.map(|x| x.shelf);
+                m.storage_cell = at.map(|x| x.cell);
+            }
+        }
         apply!(d, m, received_at, "дата приёма", patch.received_at);
         apply!(d, m, issued_at, "дата выдачи", patch.issued_at);
         apply!(
@@ -288,13 +362,13 @@ impl Core {
             "затраты",
             patch.extra_costs.map(|v| v.kopecks())
         );
-        apply!(
-            d,
-            m,
-            discount,
-            "скидка",
-            patch.discount.map(|v| v.kopecks())
-        );
+        apply_price_rules(
+            &mut m,
+            &mut d,
+            patch.discount,
+            patch.discount_rule,
+            patch.urgency_rule,
+        )?;
         // Текст гарантии и срок, выведенный из него, меняются вместе; в журнале одно поле.
         if let Some(new) = trimmed(patch.warranty)
             && new != m.warranty_text
@@ -323,13 +397,47 @@ impl Core {
         if m.client_id != current.client_id && find_live(tx, m.client_id).await?.is_none() {
             errors.push(FieldError::new("client_id", "invalid"));
         }
-        if let Some((_, Some(sp))) = moved {
-            let ok = service_point::Entity::find_by_id(sp)
+        for (field, old, new) in [
+            (
+                "service_point_id",
+                current.service_point_id,
+                m.service_point_id,
+            ),
+            (
+                "pickup_point_id",
+                current.pickup_point_id,
+                m.pickup_point_id,
+            ),
+        ] {
+            if old != new
+                && let Some(sp) = new
+                && service_point::Entity::find_by_id(sp)
+                    .one(tx)
+                    .await?
+                    .is_none_or(|p| p.archived)
+            {
+                errors.push(FieldError::new(field, "invalid"));
+            }
+        }
+        if d.changes.contains_key("storage_cell")
+            && let Some(at) = super::types::storage_cell(&m)
+        {
+            if status::Entity::find_by_id(m.status_id)
                 .one(tx)
                 .await?
-                .is_some_and(|p| !p.archived);
-            if !ok {
-                errors.push(FieldError::new("service_point_id", "invalid"));
+                .is_some_and(|s| s.kind == StatusKind::Issued.as_str())
+            {
+                errors.push(FieldError::with_message(
+                    "storage_cell",
+                    "issued",
+                    "Устройство уже выдано",
+                ));
+            } else if crate::stock::resolve_cell(tx, at).await?.is_none() {
+                errors.push(FieldError::with_message(
+                    "storage_cell",
+                    "no_such_place",
+                    "Ячейка больше не существует",
+                ));
             }
         }
         // Значения вне диапазона проверяем только у полей, которые правка действительно меняет:
@@ -373,6 +481,10 @@ impl Core {
                 order::Column::ServicePointId,
                 Expr::value(m.service_point_id),
             )
+            .col_expr(order::Column::PickupPointId, Expr::value(m.pickup_point_id))
+            .col_expr(order::Column::StorageRackId, Expr::value(m.storage_rack_id))
+            .col_expr(order::Column::StorageShelf, Expr::value(m.storage_shelf))
+            .col_expr(order::Column::StorageCell, Expr::value(m.storage_cell))
             .col_expr(order::Column::ReceivedAt, Expr::value(m.received_at))
             .col_expr(order::Column::IssuedAt, Expr::value(m.issued_at))
             .col_expr(
@@ -419,6 +531,9 @@ impl Core {
             .col_expr(order::Column::FinalPrice, Expr::value(m.final_price))
             .col_expr(order::Column::ExtraCosts, Expr::value(m.extra_costs))
             .col_expr(order::Column::Discount, Expr::value(m.discount))
+            .col_expr(order::Column::DiscountBps, Expr::value(m.discount_bps))
+            .col_expr(order::Column::UrgencyFee, Expr::value(m.urgency_fee))
+            .col_expr(order::Column::UrgencyBps, Expr::value(m.urgency_bps))
             .col_expr(
                 order::Column::WarrantyText,
                 Expr::value(m.warranty_text.clone()),
@@ -529,10 +644,11 @@ impl Core {
                 actor,
                 id,
                 expected_version,
-                Some(status_id),
-                stamp_issued_at,
-                None,
-                None,
+                IssueRequest {
+                    status_id: Some(status_id),
+                    stamp_issued_at: Some(stamp_issued_at),
+                    ..Default::default()
+                },
             )
             .await?;
         tx.commit().await?;
@@ -612,10 +728,10 @@ impl Core {
                 actor,
                 id,
                 expected_version,
-                Some(warranty.id),
-                true,
-                None,
-                None,
+                IssueRequest {
+                    status_id: Some(warranty.id),
+                    ..Default::default()
+                },
             )
             .await?;
         write_audit(
@@ -674,6 +790,9 @@ impl Core {
         req: IssueRequest,
     ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersEdit)?;
+        if req.payment.is_some() {
+            actor.require(Permission::Cash)?;
+        }
         if req.payment.is_some_and(|p| !amount_in_range(p)) {
             return Err(CoreError::Validation(vec![FieldError::new(
                 "payment",
@@ -694,16 +813,7 @@ impl Core {
             }
         }
         let (updated, changed) = self
-            .change_status_in(
-                &tx,
-                actor,
-                id,
-                expected_version,
-                req.status_id,
-                true,
-                req.payment,
-                req.expected_paid,
-            )
+            .change_status_in(&tx, actor, id, expected_version, req)
             .await?;
         tx.commit().await?;
         if changed {
@@ -765,27 +875,23 @@ impl Core {
         Ok(())
     }
 
-    /// `target = None` — первый неархивный статус вида «выдан». `payment` принимается при переходе
+    /// `status_id = None` — первый неархивный статус вида «выдан». `payment` принимается при переходе
     /// в вид «выдан» как платёж «при выдаче»; переход между видом «выдан» и другим переводит
     /// этапы платежей заказа.
-    #[allow(clippy::too_many_arguments)]
     async fn change_status_in(
         &self,
         tx: &DatabaseTransaction,
         actor: &Actor,
         id: i64,
         expected_version: i64,
-        target: Option<i64>,
-        stamp_issued_at: bool,
-        payment: Option<Money>,
-        expected_paid: Option<Money>,
+        request: IssueRequest,
     ) -> Result<(Order, bool), CoreError> {
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
             return Err(deleted_error());
         }
         let invalid = || CoreError::Validation(vec![FieldError::new("status_id", "invalid")]);
-        let new_status = match target {
+        let new_status = match request.status_id {
             Some(sid) => status::Entity::find_by_id(sid).one(tx).await?,
             None => {
                 status::Entity::find()
@@ -808,7 +914,7 @@ impl Core {
                 current_version: current.version,
             });
         }
-        if let Some(expected) = expected_paid {
+        if let Some(expected) = request.expected_paid {
             let paid = payment_sums_by_order(tx, &[id])
                 .await?
                 .remove(&id)
@@ -861,12 +967,20 @@ impl Core {
         let old_name = old_status.map_or_else(|| current.status_id.to_string(), |s| s.name);
 
         let now = self.now();
-        let issued_at: Option<NaiveDateTime> = if to_issued && stamp_issued_at {
-            current.issued_at.or(Some(now))
-        } else {
-            current.issued_at
-        };
-        let res = order::Entity::update_many()
+        let issued_at: Option<NaiveDateTime> =
+            if to_issued && request.stamp_issued_at.unwrap_or(true) {
+                current.issued_at.or(Some(now))
+            } else {
+                current.issued_at
+            };
+        let mut transition = order::Entity::update_many();
+        if to_issued && current.storage_rack_id.is_some() {
+            transition = transition
+                .col_expr(order::Column::StorageRackId, Expr::value(None::<i64>))
+                .col_expr(order::Column::StorageShelf, Expr::value(None::<i32>))
+                .col_expr(order::Column::StorageCell, Expr::value(None::<i32>));
+        }
+        let res = transition
             .col_expr(order::Column::StatusId, Expr::value(new_status.id))
             .col_expr(order::Column::IssuedAt, Expr::value(issued_at))
             .col_expr(order::Column::StatusChangedAt, Expr::value(Some(now)))
@@ -886,7 +1000,10 @@ impl Core {
         }
         let mut summary = format!("Статус: «{old_name}» → «{}»", new_status.name);
         let mut details = json!({ "from": current.status_id, "to": new_status.id });
-        if let Some(amount) = payment.filter(|_| to_issued) {
+        if to_issued && let Some(previous) = super::types::storage_cell(&current) {
+            details["released_cell"] = json!(previous);
+        }
+        if let Some(amount) = request.payment.filter(|_| to_issued) {
             let row = insert_payment(
                 tx,
                 now,
@@ -894,6 +1011,8 @@ impl Core {
                 id,
                 PaymentRow {
                     day: now.date(),
+                    payment_method: request.payment_method,
+                    payment_time: request.payment_time,
                     amount,
                     received_by: received_by_of(actor),
                     stage: PaymentStage::AtIssue,

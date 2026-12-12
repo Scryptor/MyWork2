@@ -49,6 +49,7 @@ export interface TemplateEditor {
 	readonly template: Template;
 	readonly standard: Template;
 	readonly isStandard: boolean;
+	readonly printWarning: string | null;
 	/** The chosen item; a block that is gone (an undo took it) leaves «Страница». */
 	readonly selected: Selection;
 	select(s: Selection): void;
@@ -193,6 +194,9 @@ export function createTemplateEditor(
 		},
 		get isStandard() {
 			return sameValue(history.current, ed.record.standard);
+		},
+		get printWarning() {
+			return ed.record.print_warning;
 		},
 		get selected() {
 			return chosen !== 'page' && blockAt(history.current, chosen) === undefined ? 'page' : chosen;

@@ -6,6 +6,14 @@ import type { Layout } from "./Layout";
  */
 export type DocumentPages = { 
 /**
+ * Хотя бы один штрихкод не поместился, на его месте напечатан текст.
+ */
+barcode_text_only: boolean, 
+/**
+ * Документ построен по стандартному шаблону из-за ошибки сохранённого.
+ */
+standard_fallback: boolean, 
+/**
  * Раскладка экземпляров в построенном документе.
  */
 layout: Layout, 

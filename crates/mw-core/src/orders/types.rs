@@ -1,10 +1,11 @@
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, NaiveTime};
 use mw_db::entity::order;
-use mw_domain::money::Money;
+use mw_domain::money::{Money, PriceAdjustment};
+use mw_domain::payment::PaymentMethod;
 use mw_domain::warranty::{WarrantyTerm, WarrantyUnit, parse_warranty_term};
 use serde::{Deserialize, Serialize};
 
-use crate::NewClient;
+use crate::{NewClient, StockCellRef};
 
 /// Клиент заказа: существующий или новый (создаётся в той же транзакции).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -46,6 +47,20 @@ pub struct IssueRequest {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub payment: Option<Money>,
+    /// При массовой выдаче можно оставить дату выдачи пустой. По умолчанию ставится текущая.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub stamp_issued_at: Option<bool>,
+    /// Способ оплаты.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_method: Option<PaymentMethod>,
+    /// Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_time: Option<NaiveTime>,
     /// Сколько уже внесено к моменту подтверждения выдачи, в копейках. Сервер сверяет эту
     /// сумму с платежами заказа и при выдаче без нового платежа.
     #[serde(default, deserialize_with = "crate::patch::present")]
@@ -109,6 +124,24 @@ pub struct NewOrder {
     pub estimate_to: Option<Money>,
     /// Предоплата, в копейках.
     pub prepayment: Money,
+    /// Способ оплаты.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_method: Option<PaymentMethod>,
+    /// Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_time: Option<NaiveTime>,
     /// Гарантия: текст, как он печатается в акте (например, «30 дней»).
     pub warranty: String,
     /// Нужно позвонить клиенту.
@@ -137,6 +170,12 @@ pub struct OrderPatch {
     /// Номер точки обслуживания; пусто — не указана.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub service_point_id: Option<Option<i64>>,
+    /// Точка выдачи. Пусто — по месту приёма.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub pickup_point_id: Option<Option<i64>>,
+    /// Место устройства в шкафу. Пусто — снять с хранения.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub storage_cell: Option<Option<StockCellRef>>,
     /// Когда принят (местное время предприятия).
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -216,6 +255,14 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub discount: Option<Money>,
+    /// Скидка суммой или процентом. Не передавать одновременно с discount.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub discount_rule: Option<PriceAdjustment>,
+    /// Наценка за срочность суммой или процентом.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub urgency_rule: Option<PriceAdjustment>,
     /// Гарантия: текст, как он печатается в акте.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -240,6 +287,12 @@ pub struct Order {
     /// Номер точки обслуживания; пусто — не указана.
     #[schema(required = true)]
     pub service_point_id: Option<i64>,
+    /// Точка выдачи. Пусто — по месту приёма.
+    #[schema(required = true)]
+    pub pickup_point_id: Option<i64>,
+    /// Где хранится устройство до выдачи.
+    #[schema(required = true)]
+    pub storage_cell: Option<StockCellRef>,
     /// Номер статуса.
     pub status_id: i64,
     /// Когда принят (местное время предприятия).
@@ -298,6 +351,12 @@ pub struct Order {
     pub extra_costs: Money,
     /// Скидка, в копейках.
     pub discount: Money,
+    /// Способ расчёта скидки от исходного итога.
+    pub discount_rule: PriceAdjustment,
+    /// Начисленная сумма за срочность, в копейках.
+    pub urgency_fee: Money,
+    /// Способ расчёта наценки от исходного итога.
+    pub urgency_rule: PriceAdjustment,
     /// Гарантия: текст, как он печатается в акте.
     pub warranty: String,
     /// Срок гарантии, выведенный из текста; пусто, если по тексту срок не определить.
@@ -318,6 +377,14 @@ pub struct Order {
     pub version: i64,
 }
 
+pub(super) fn storage_cell(m: &order::Model) -> Option<StockCellRef> {
+    Some(StockCellRef {
+        rack_id: m.storage_rack_id?,
+        shelf: m.storage_shelf?,
+        cell: m.storage_cell?,
+    })
+}
+
 impl From<order::Model> for Order {
     fn from(m: order::Model) -> Self {
         let money = |v: i64| Money::from_kopecks(v);
@@ -326,6 +393,8 @@ impl From<order::Model> for Order {
             id: m.id,
             client_id: m.client_id,
             service_point_id: m.service_point_id,
+            pickup_point_id: m.pickup_point_id,
+            storage_cell: storage_cell(&m),
             status_id: m.status_id,
             received_at: m.received_at,
             issued_at: m.issued_at,
@@ -351,6 +420,9 @@ impl From<order::Model> for Order {
             prepayment: money(m.prepayment),
             extra_costs: money(m.extra_costs),
             discount: money(m.discount),
+            discount_rule: PriceAdjustment::from_parts(money(m.discount), m.discount_bps),
+            urgency_fee: money(m.urgency_fee),
+            urgency_rule: PriceAdjustment::from_parts(money(m.urgency_fee), m.urgency_bps),
             warranty_term: term,
             warranty: m.warranty_text,
             need_call: m.need_call,
@@ -426,6 +498,8 @@ impl std::fmt::Debug for OrderPatch {
             .field("final_price", &self.final_price)
             .field("extra_costs", &self.extra_costs)
             .field("discount", &self.discount)
+            .field("discount_rule", &self.discount_rule)
+            .field("urgency_rule", &self.urgency_rule)
             .field("warranty", &self.warranty)
             .field("need_call", &self.need_call)
             .field("need_parts", &self.need_parts)
@@ -465,6 +539,8 @@ impl std::fmt::Debug for Order {
             .field("prepayment", &self.prepayment)
             .field("extra_costs", &self.extra_costs)
             .field("discount", &self.discount)
+            .field("discount_rule", &self.discount_rule)
+            .field("urgency_rule", &self.urgency_rule)
             .field("warranty", &self.warranty)
             .field("warranty_term", &self.warranty_term)
             .field("need_call", &self.need_call)
@@ -515,6 +591,10 @@ mod tests {
             id: 1,
             client_id: 1,
             service_point_id: None,
+            pickup_point_id: None,
+            storage_rack_id: None,
+            storage_shelf: None,
+            storage_cell: None,
             status_id: 1,
             received_at: NaiveDateTime::default(),
             issued_at: None,
@@ -540,6 +620,9 @@ mod tests {
             prepayment: 0,
             extra_costs: 0,
             discount: 0,
+            discount_bps: None,
+            urgency_fee: 0,
+            urgency_bps: None,
             warranty_days: None,
             warranty_text: String::new(),
             warranty_months: None,

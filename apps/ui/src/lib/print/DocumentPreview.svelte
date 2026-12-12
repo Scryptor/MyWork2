@@ -80,6 +80,8 @@
 		layout: DocumentPages['layout'];
 		urls: string[];
 		widthMm: number;
+		barcodeTextOnly: boolean;
+		standardFallback: boolean;
 	}
 	let shown = $state.raw<Shown | null>(null);
 	/** The check boxes of the pages shown, a page each; every page is checked when it comes. */
@@ -119,7 +121,13 @@
 					return;
 				}
 				checked = urls.map(() => true);
-				shown = { urls, widthMm: doc.width_mm, layout: doc.layout };
+				shown = {
+					urls,
+					widthMm: doc.width_mm,
+					layout: doc.layout,
+					barcodeTextOnly: doc.barcode_text_only,
+					standardFallback: doc.standard_fallback
+				};
 			},
 			(e: unknown) => {
 				if (!controller.signal.aborted) error = errorMessage(e);
@@ -205,6 +213,8 @@
 			{/snippet}
 		</Callout>
 	{:else if shown}
+		{#if shown.standardFallback}<Callout tone="warning">{t.standardFallback}</Callout>{/if}
+		{#if shown.barcodeTextOnly}<Callout tone="warning">{t.barcodeTextOnly}</Callout>{/if}
 		{#if act}
 			{@const count = print ? copies : 1}
 			{@const sheets = checked.filter(Boolean).length * count}

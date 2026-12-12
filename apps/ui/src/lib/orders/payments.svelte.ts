@@ -85,6 +85,8 @@ export function createOrderPayments(orderId: number): OrderPaymentsState {
 		const same =
 			lost &&
 			input.day === lost.day &&
+			input.payment_method === lost.payment_method &&
+			input.payment_time === lost.payment_time &&
 			input.amount === lost.amount &&
 			input.received_by === lost.received_by;
 		const payment: NewOrderPayment = {

@@ -179,7 +179,7 @@ fn parameters_match_their_paths() {
     }
 }
 
-/// Каждая строка «Карты API» (144, включая `openapi.json`) описана в документе OpenAPI.
+/// Каждая строка «Карты API» (147, включая `openapi.json`) описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
     let api = serde_json::to_value(mw_api::openapi()).unwrap();
@@ -191,7 +191,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 144, "{ops:#?}");
+    assert_eq!(ops.len(), 147, "{ops:#?}");
     for expected in [
         "GET /api/v1/assignments",
         "POST /api/v1/assignments",
@@ -206,6 +206,9 @@ fn documented_operations_match_the_api_map() {
         "POST /api/v1/auth/password",
         "PUT /api/v1/statuses/order",
         "DELETE /api/v1/dictionary-items/{id}",
+        "GET /api/v1/clients/{id}/merged-into",
+        "GET /api/v1/reports/receipts",
+        "POST /api/v1/stock/{id}/restore",
         "GET /api/v1/clients/by-phone",
         "GET /api/v1/clients/suggestions",
         "GET /api/v1/reports/moves",

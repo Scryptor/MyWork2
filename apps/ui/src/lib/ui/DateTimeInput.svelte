@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { readTime } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import DateInput from './DateInput.svelte';
 	import TextInput from './TextInput.svelte';
@@ -24,13 +25,6 @@
 	let timeVisited = $state(false);
 	let synced: string | null | undefined;
 	let revision = $state(0);
-
-	function readTime(text: string): string | null {
-		const withColon = text.replace(/^(\d{2})(\d{2})$/, '$1:$2');
-		const match = /^(\d{1,2}):(\d{2})$/.exec(withColon);
-		if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return null;
-		return match[1]!.padStart(2, '0') + ':' + match[2];
-	}
 
 	const timeError = $derived(
 		timeVisited && (day || time) && !readTime(time) ? ru.fields.timeError : undefined

@@ -18,6 +18,7 @@
 
 	let {
 		target,
+		restock = false,
 		racks,
 		canEdit,
 		onclose,
@@ -26,6 +27,7 @@
 	}: {
 		/** The cell open (from the address); none — the panel is closed. */
 		target: { ref: StockCellRef; code: string } | null;
+		restock?: boolean;
 		racks: StockRack[];
 		canEdit: boolean;
 		onclose: () => void;
@@ -47,7 +49,12 @@
 
 	async function load(code: string, signal: { current: boolean }) {
 		try {
-			const page = await listStock({ place: code, sort: 'name', limit: 200 });
+			const page = await listStock({
+				place: code,
+				restock: restock || undefined,
+				sort: 'name',
+				limit: 200
+			});
 			if (signal.current) items = page.items;
 		} catch {
 			if (signal.current) failed = true;
@@ -55,6 +62,7 @@
 	}
 	$effect(() => {
 		const code = target?.code;
+		void restock;
 		items = null;
 		failed = false;
 		if (code === undefined) return;
@@ -87,13 +95,13 @@
 			{/if}
 			<Button icon={Printer} onclick={print}>{t.printSticker}</Button>
 		</div>
-		<Section title={t.cellItems}>
+		<Section title={restock ? ru.stock.restock : t.cellItems}>
 			{#if failed}
 				<Callout tone="danger">{t.cellLoadFailed}</Callout>
 			{:else if items === null}
 				<Skeleton />
 			{:else if items.length === 0}
-				<p class="hint">{t.cellEmpty}</p>
+				<p class="hint">{restock ? t.cellNoRestock : t.cellEmpty}</p>
 			{:else}
 				<ul>
 					{#each items as i (i.id)}

@@ -38,6 +38,7 @@
 	import OrderComments from '#lib/orders/OrderComments.svelte';
 	import OrderDialogs from '#lib/orders/OrderDialogs.svelte';
 	import OrderFields from '#lib/orders/OrderFields.svelte';
+	import OrderDates from '#lib/orders/OrderDates.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
 	import OrderPayments from '#lib/orders/OrderPayments.svelte';
 	import { createOrderPayments, type OrderPaymentsState } from '#lib/orders/payments.svelte.js';
@@ -336,7 +337,12 @@
 			onflashend={(f) => ed.endFlash(f)}
 		/>
 		{#if payments && id === ed.order.id}
-			<OrderPayments {payments} order={ed.current} masters={dictionaries.masters} {canEdit} />
+			<OrderPayments
+				{payments}
+				order={ed.current}
+				masters={dictionaries.masters}
+				canEdit={app.can('cash')}
+			/>
 		{/if}
 		<OrderComments
 			orderId={ed.order.id}
@@ -481,6 +487,12 @@
 					>
 				{/if}
 				<span>{t.received(formatRelative(order.received_at, serverClock.now()))}</span>
+				{#if order.issued_at}
+					<span>{t.dates.issuedOn(formatDate(order.issued_at))}</span>
+				{/if}
+				{#if canEdit && app.can('order_dates_edit') && !order.deleted_at}
+					{#key editor}<OrderDates {editor} {issued} />{/key}
+				{/if}
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
 				<SaveIndicator {editor} />
 			</p>

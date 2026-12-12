@@ -159,6 +159,7 @@ fn client_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(clients::client_suggestions))
         .routes(routes!(clients::merge_clients))
         .routes(routes!(clients::similar_clients))
+        .routes(routes!(clients::merged_client))
         .routes(routes!(clients::get_client, clients::update_client))
 }
 
@@ -173,6 +174,7 @@ fn stock_routes() -> OpenApiRouter<AppState> {
             stock::update_stock_item,
             stock::delete_stock_item
         ))
+        .routes(routes!(stock::restore_stock_item))
         .routes(routes!(stock::stock_item_history))
         .routes(routes!(stock::list_stock_photos))
 }
@@ -248,6 +250,7 @@ fn report_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::order_report_details))
         .routes(routes!(reports::order_report_xlsx))
         .routes(routes!(reports::moves_report))
+        .routes(routes!(reports::receipts_report))
         .routes(routes!(reports::debt_report))
 }
 

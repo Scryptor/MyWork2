@@ -585,10 +585,11 @@ impl Core {
         let source = Self::backup_source(&data_dir);
         let at = self.now();
         let prepared = {
+            let source = source.clone();
             let dir = dir.clone();
             tokio::task::spawn_blocking(move || {
                 std::fs::create_dir_all(&dir)?;
-                copy::remove_partials(&dir);
+                copy::remove_partials(&dir, &source);
                 Ok::<_, std::io::Error>(unique_name(&dir, at))
             })
             .await
@@ -651,6 +652,14 @@ impl Core {
         std::fs::create_dir_all(&plan.dir)
             .and_then(|()| std::fs::create_dir(&partial))
             .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копии: {e}")))?;
+        if let Err(e) =
+            copy::write_synced(&partial.join(copy::PARTIAL_SOURCE), plan.source.as_bytes())
+        {
+            copy::remove_dir(&partial);
+            return Err(CoreError::Internal(format!(
+                "не удалось пометить папку копии: {e}"
+            )));
+        }
         if let Err(e) = mw_db::backup::vacuum_into(&self.db, &db_path).await {
             copy::remove_dir(&partial);
             return Err(CoreError::Internal(format!(

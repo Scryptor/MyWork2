@@ -316,6 +316,20 @@ impl OrderReportQuery {
     }
 }
 
+/// Период поступления денег и точка приёма заказов.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ReceiptsReportQuery {
+    /// Первый день периода, включительно; без параметра — без нижней границы.
+    pub from: Option<NaiveDate>,
+    /// Последний день периода, включительно; без параметра — без верхней границы.
+    pub to: Option<NaiveDate>,
+    /// Только платежи по заказам, принятым в этой точке.
+    pub service_point_id: Option<i64>,
+}
+
 /// Параметры отчёта о перемещениях заказов между точками.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -375,6 +389,12 @@ pub struct StockListQuery {
     /// Слова поиска по наименованию и полям позиции (все должны найтись); без учёта регистра и
     /// «ё». Одно целое число находит ещё позицию с этим номером. Пусто — все позиции.
     pub query: Option<String>,
+    /// Только удалённые позиции. Требуются права `stock_view` и `stock_delete`.
+    pub deleted: Option<bool>,
+    /// Точный бренд без учёта регистра, лишних пробелов и различия «ё» и «е».
+    pub brand: Option<String>,
+    /// Точная модель по тем же правилам, что и бренд.
+    pub model: Option<String>,
     /// Только «Докупить»: остаток ниже порога «Докупить при»; по умолчанию `false`.
     pub restock: Option<bool>,
     /// Код шкафа или ячейки (`B`, `B-2-4`): только позиции оттуда, слова `query` действуют вместе
@@ -398,6 +418,9 @@ impl StockListQuery {
     pub fn filter(&self) -> mw_core::StockFilter {
         mw_core::StockFilter {
             query: self.query.clone().unwrap_or_default(),
+            deleted: self.deleted.unwrap_or(false),
+            brand: self.brand.clone(),
+            model: self.model.clone(),
             restock: self.restock.unwrap_or(false),
             place: self.place.clone(),
             as_text: self.as_text.unwrap_or(false),
@@ -1016,6 +1039,10 @@ pub struct TemplatePreview {
 /// Документ как страницы PNG.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, ToSchema)]
 pub struct DocumentPages {
+    /// Хотя бы один штрихкод не поместился, на его месте напечатан текст.
+    pub barcode_text_only: bool,
+    /// Документ построен по стандартному шаблону из-за ошибки сохранённого.
+    pub standard_fallback: bool,
     /// Раскладка экземпляров в построенном документе.
     pub layout: mw_domain::document_template::Layout,
     /// Разрешение растра, точек на дюйм.

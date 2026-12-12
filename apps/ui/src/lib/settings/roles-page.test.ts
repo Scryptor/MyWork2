@@ -76,7 +76,7 @@ describe('«Роли»', () => {
 		]) {
 			expect(within(dialog).getByRole('group', { name: g })).toBeInTheDocument();
 		}
-		expect(within(dialog).getAllByRole('checkbox')).toHaveLength(19);
+		expect(within(dialog).getAllByRole('checkbox')).toHaveLength(20);
 		expect(within(dialog).getByRole('checkbox', { name: 'Изменение заказов' })).toBeChecked();
 		expect(within(dialog).getByRole('checkbox', { name: 'Отчёты' })).not.toBeChecked();
 		await ui.click(within(dialog).getByRole('checkbox', { name: 'Добавление заказов' }));

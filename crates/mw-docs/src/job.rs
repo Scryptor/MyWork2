@@ -14,7 +14,7 @@ use crate::render::{DocsError, merge};
 use crate::typst_gen::{DocumentData, RenderOptions, render_with_logo};
 
 /// Что построить: документы `docs` по шаблону `template`, подряд в одном файле.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
     pub template: Template,
     pub options: RenderOptions,
@@ -29,6 +29,21 @@ pub struct Job {
     /// без него читается как «все страницы».
     #[serde(default)]
     pub pages: Option<PageSelection>,
+}
+
+/// В шаблоне и самих документах могут быть личные сведения.
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job")
+            .field("kind", &self.template.kind)
+            .field("options", &self.options)
+            .field("logo_bytes", &self.logo.as_deref().map(<[u8]>::len))
+            .field("document_count", &self.docs.len())
+            .field("output", &self.output)
+            .field("limits", &self.limits)
+            .field("pages", &self.pages)
+            .finish()
+    }
 }
 
 /// В каком виде отдать результат.
@@ -61,6 +76,8 @@ pub struct JobResult {
     pub page_count: usize,
     /// Размер первой страницы файла, мм (ширина, высота).
     pub page_size_mm: (f64, f64),
+    /// Среди выбранных документов есть штрихкод, который не поместился и напечатан текстом.
+    pub barcode_text_only: bool,
     pub bytes: JobBytes,
 }
 
@@ -104,8 +121,9 @@ pub fn run_job_with_fonts(
     let limits = &job.limits;
     let mut docs = Vec::with_capacity(job.docs.len());
     let mut total = 0;
+    let mut barcode_text_only = false;
     for (i, data) in job.docs.iter().enumerate() {
-        let doc = render_with_logo(
+        let (doc, text_only) = render_with_logo(
             &job.template,
             data,
             job.logo.as_deref(),
@@ -113,6 +131,16 @@ pub fn run_job_with_fonts(
             fonts,
         )?;
         let pages = doc.page_count();
+        if text_only
+            && job.pages.as_ref().is_none_or(|selection| {
+                selection
+                    .as_slice()
+                    .iter()
+                    .any(|&page| (total + 1..=total + pages).contains(&usize::from(page)))
+            })
+        {
+            barcode_text_only = true;
+        }
         total += pages;
         if pages > limits.max_pages {
             return Err(DocsError::TooManyPages(pages));
@@ -150,6 +178,7 @@ pub fn run_job_with_fonts(
     Ok(JobResult {
         page_count: pages.map_or(doc.page_count(), |p| p.as_slice().len()),
         page_size_mm,
+        barcode_text_only,
         bytes,
     })
 }

@@ -9,6 +9,7 @@
 </script>
 
 <Tooltip.Provider>
+	<button type="button" onclick={() => (open = true)}>Подобрать</button>
 	<StockPickDialog bind:open {parts} />
 	<output data-testid="open">{open}</output>
 </Tooltip.Provider>

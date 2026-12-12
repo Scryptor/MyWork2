@@ -121,7 +121,10 @@ pub(crate) fn list_copies(dir: &Path) -> std::io::Result<Vec<ListedCopy>> {
 /// Имя папки копии по времени; занято — `-2`, `-3`.
 pub(crate) fn unique_name(dir: &Path, at: NaiveDateTime) -> String {
     let base = at.format("%Y%m%d-%H%M%S").to_string();
-    let taken = |n: &str| std::fs::symlink_metadata(dir.join(n)).is_ok();
+    let taken = |n: &str| {
+        std::fs::symlink_metadata(dir.join(n)).is_ok()
+            || std::fs::symlink_metadata(dir.join(format!("{PARTIAL_PREFIX}{n}"))).is_ok()
+    };
     if !taken(&base) {
         return base;
     }
@@ -131,16 +134,26 @@ pub(crate) fn unique_name(dir: &Path, at: NaiveDateTime) -> String {
         .unwrap_or(base)
 }
 
-/// Убирает недоделанные копии (`.partial-*`).
-pub(crate) fn remove_partials(dir: &Path) {
+pub(super) const PARTIAL_SOURCE: &str = ".mywork-source";
+
+/// Каталог копий может быть общим. Непомеченные папки (включая старые) и ссылки оставляем.
+pub(crate) fn remove_partials(dir: &Path, source: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry
+        if !entry
             .file_name()
             .to_string_lossy()
             .starts_with(PARTIAL_PREFIX)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let marker = entry.path().join(PARTIAL_SOURCE);
+        if std::fs::symlink_metadata(&marker)
+            .is_ok_and(|m| m.is_file() && m.len() == source.len() as u64)
+            && std::fs::read(marker).is_ok_and(|s| s == source.as_bytes())
         {
             remove_dir(&entry.path());
         }
@@ -225,6 +238,7 @@ pub(crate) fn finish_copy(
             files_bytes: stats.bytes,
         };
         write_manifest(&partial, &manifest)?;
+        std::fs::remove_file(partial.join(PARTIAL_SOURCE))?;
         std::fs::rename(&partial, plan.dir.join(&plan.name))?;
         Ok::<_, std::io::Error>(manifest.to_copy(&plan.name))
     })();

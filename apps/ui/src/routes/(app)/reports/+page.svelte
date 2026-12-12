@@ -5,12 +5,20 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import type { ReceiptsReport } from '$api/ReceiptsReport';
+	import ReceiptsReportView from '#lib/reports/ReceiptsReport.svelte';
 	import type { DebtReport } from '$api/DebtReport';
 	import type { MovesReport } from '$api/MovesReport';
 	import type { ReportTotals } from '$api/ReportTotals';
 	import type { OrderReport } from '$api/OrderReport';
 	import { errorReason } from '#lib/api/client.js';
-	import { debtReport, downloadOrderReport, movesReport, orderReport } from '#lib/api/reports.js';
+	import {
+		debtReport,
+		downloadOrderReport,
+		movesReport,
+		orderReport,
+		receiptsReport
+	} from '#lib/api/reports.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatDateRange, isoDay } from '#lib/format/date.js';
@@ -47,12 +55,16 @@
 	const query = $derived(reportQuery(view, today));
 	const moves = $derived(view.tab === 'moves');
 	const debts = $derived(view.tab === 'debts');
+	const receipts = $derived(view.tab === 'receipts');
 	/** What is asked for the tab shown: the tabs never ask for each other's report. */
 	const queryKey = $derived(
-		debts ? 'debts' : JSON.stringify(moves ? [view.tab, movesQuery(view, today)] : query)
+		debts
+			? 'debts'
+			: JSON.stringify(moves || receipts ? [view.tab, movesQuery(view, today)] : query)
 	);
 	const tabItems = [
 		{ value: 'orders', label: t.orders },
+		{ value: 'receipts', label: t.receipts },
 		{ value: 'moves', label: t.moves },
 		{ value: 'debts', label: t.debts }
 	];
@@ -84,6 +96,7 @@
 
 	let report = $state.raw<OrderReport | null>(null);
 	let outstanding = $state.raw<DebtReport | null>(null);
+	let received = $state.raw<ReceiptsReport | null>(null);
 	let transfers = $state.raw<MovesReport | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
@@ -129,6 +142,10 @@
 				const next = await debtReport(mine.signal);
 				if (controller !== mine) return;
 				outstanding = next;
+			} else if (tab === 'receipts') {
+				const next = await receiptsReport(ask2, mine.signal);
+				if (controller !== mine) return;
+				received = next;
 			} else if (tab === 'moves') {
 				const next = await movesReport(ask2, mine.signal);
 				if (controller !== mine) return;
@@ -144,6 +161,7 @@
 			if (controller !== mine || mine.signal.aborted) return;
 			if (tab === 'debts') outstanding = null;
 			else if (tab === 'moves') transfers = null;
+			else if (tab === 'receipts') received = null;
 			else report = null;
 			error = errorReason(e);
 		} finally {
@@ -177,6 +195,7 @@
 				controller = null;
 				report = null;
 				transfers = null;
+				received = null;
 				error = null;
 				loading = false;
 			});
@@ -222,14 +241,17 @@
 			bind:value={
 				() => view.tab,
 				(tab) =>
-					navigate((v) => ({ ...v, tab: tab === 'moves' || tab === 'debts' ? tab : 'orders' }))
+					navigate((v) => ({
+						...v,
+						tab: tab === 'moves' || tab === 'debts' || tab === 'receipts' ? tab : 'orders'
+					}))
 			}
 		/>
 		{#if !debts}<ReportFilters {view} {today} onchange={navigate} />{/if}
 		{#if error}
 			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
 		{/if}
-		{#if debts ? outstanding : moves ? transfers : report}
+		{#if debts ? outstanding : moves ? transfers : receipts ? received : report}
 			<div class="body" class:stale={loading} aria-busy={loading}>
 				{#if debts && outstanding}
 					<DebtsReport
@@ -242,6 +264,8 @@
 								back: { label: t.backToDebts, href: resolve(`reports?${reportViewToSearch(view)}`) }
 							})}
 					/>
+				{:else if receipts && received}
+					<ReceiptsReportView report={received} />
 				{:else if moves && transfers}
 					<MovesReportView
 						report={transfers}

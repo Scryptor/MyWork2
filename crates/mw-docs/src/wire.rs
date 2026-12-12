@@ -72,6 +72,8 @@ pub(crate) enum Reply {
         page_count: usize,
         /// Размер первой страницы, мм (ширина, высота).
         page_size_mm: (f64, f64),
+        #[serde(default)]
+        barcode_text_only: bool,
         format: Format,
         frames: usize,
     },

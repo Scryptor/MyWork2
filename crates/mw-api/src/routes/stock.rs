@@ -139,6 +139,27 @@ pub(super) async fn delete_stock_item(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Восстановление удалённой позиции по версии записи (права `stock_view` и `stock_delete`).
+/// Остаток сохраняется, раскладка по ячейкам не восстанавливается.
+#[utoipa::path(
+    post,
+    path = "/api/v1/stock/{id}/restore",
+    tag = "Склад",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер позиции"), VersionParam),
+    responses((status = 200, description = "Восстановленная позиция", body = StockItem))
+)]
+pub(super) async fn restore_stock_item(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+    Query(v): Query<VersionParam>,
+) -> Result<Json<StockItem>, ApiError> {
+    Ok(Json(
+        state.core.restore_stock_item(&actor, id, v.version).await?,
+    ))
+}
+
 /// История позиции, новые записи сверху (право `stock_view`, без права на весь журнал).
 #[utoipa::path(
     get,

@@ -108,6 +108,7 @@ fn answer(job: &Job, fonts: &FontSet, output: &mut impl Write) -> io::Result<()>
             let done = Reply::Done {
                 page_count: result.page_count,
                 page_size_mm: result.page_size_mm,
+                barcode_text_only: result.barcode_text_only,
                 format,
                 frames: frames.len(),
             };

@@ -199,7 +199,8 @@ describe('printing an order', () => {
 			work_done: '',
 			master_user_id: null,
 			final_price: null,
-			discount: 0,
+			discount_rule: { amount: 0 },
+			urgency_rule: { amount: 0 },
 			payment: null,
 			warranty: ''
 		});
@@ -214,7 +215,8 @@ describe('printing an order', () => {
 			work_done: '',
 			master_user_id: null,
 			final_price: null,
-			discount: 0,
+			discount_rule: { amount: 0 },
+			urgency_rule: { amount: 0 },
 			payment: null,
 			warranty: ''
 		});
@@ -226,10 +228,22 @@ describe('printing an order', () => {
 		work_done: '',
 		master_user_id: null,
 		final_price: null,
-		discount: 0,
+		discount_rule: { amount: 0 },
+		urgency_rule: { amount: 0 },
 		payment: null,
 		warranty: ''
 	};
+	it('при разовом пропуске не отправляет акт на печать', async () => {
+		const o = order(7, { status_id: 3 });
+		printSettings.set({ onIssue: { act: true } });
+		await shown(o, { ...o, status_id: ISSUED, version: 2 }).actions.issue({
+			...issueValues,
+			skipPrint: true
+		});
+		await settle();
+		expect(print.printDocument).not.toHaveBeenCalled();
+		expect(printSettings.onIssue.act).toBe(true);
+	});
 	/** The statuses of the program with «Принят по гарантии» (id 6), written as `name`. */
 	const withWarranty = (name: string) =>
 		app.set({
@@ -302,7 +316,8 @@ describe('payments at issue', () => {
 		work_done: '',
 		master_user_id: null,
 		final_price: 350_000,
-		discount: 0,
+		discount_rule: { amount: 0 },
+		urgency_rule: { amount: 0 },
 		warranty: '',
 		payment: 300_000
 	};

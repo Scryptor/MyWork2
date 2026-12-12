@@ -157,9 +157,7 @@ async fn respond(
             let name = file_name(kind, order_id.filter(|_| kind.for_order()));
             pdf_response(pdf, &name)
         }
-        DocumentBytes::Png(pages) => {
-            png_response(&pages, file.page_size_mm, file.layout, raster_dpi)
-        }
+        DocumentBytes::Png(_) => png_response(file, raster_dpi)?,
     };
     Ok(no_store(response))
 }
@@ -238,20 +236,23 @@ pub(super) fn render_options(
 
 /// Страницы PNG как `DocumentPages` (base64).
 pub(super) fn png_response(
-    pages: &[Vec<u8>],
-    page_size_mm: (f64, f64),
-    layout: mw_domain::document_template::Layout,
+    file: mw_core::documents::DocumentFile,
     dpi: u32,
-) -> Response {
+) -> Result<Response, ApiError> {
+    let DocumentBytes::Png(pages) = file.bytes else {
+        return Err(CoreError::Internal("Превью вернуло не PNG".into()).into());
+    };
     let engine = base64::engine::general_purpose::STANDARD;
-    Json(DocumentPages {
-        layout,
+    Ok(Json(DocumentPages {
+        layout: file.layout,
+        barcode_text_only: file.barcode_text_only,
+        standard_fallback: file.standard_fallback,
         dpi,
-        width_mm: page_size_mm.0 as f32,
-        height_mm: page_size_mm.1 as f32,
+        width_mm: file.page_size_mm.0 as f32,
+        height_mm: file.page_size_mm.1 as f32,
         pages: pages.iter().map(|png| engine.encode(png)).collect(),
     })
-    .into_response()
+    .into_response())
 }
 
 /// Основа имени файла: латиница и цифры, чтобы заголовок остался ASCII.
