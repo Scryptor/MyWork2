@@ -13,14 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # `main` перематывается на ветку, уже прошедшую CI: тот же коммит второй раз не проверяется.
-  # Коммиты, сделанные прямо в `main`, проверяются как обычно. Ошибка запроса — проверять (skip=false).
+  # При переносе в main и выпуске тега используем успешный CI того же коммита.
+  # При ошибке запроса или неполном сравнении запускаем проверки.
   tested:
     name: already tested
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
     outputs:
       skip: ${{ steps.check.outputs.skip }}
     steps:
@@ -34,10 +35,24 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           skip=false
-          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
-            n=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length" || echo 0)
-            if [ "${n:-0}" -gt 0 ]; then skip=true; fi
+          runs="repos/$REPO/actions/workflows/ci.yml/runs"
+          if [[ "$EVENT" == push && ( "$REF" == refs/heads/main || "$REF" == refs/tags/* ) ]] &&
+             n=$(gh api "$runs?head_sha=$SHA&status=success" \
+               --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length"); then
+            if [[ "$n" -gt 0 ]]; then
+              skip=true
+            elif [[ "$REF" == refs/tags/* && "$n" == 0 ]]; then
+              # Тег мог попасть на последующую правку документации без собственного CI.
+              # Compare возвращает до 300 файлов. На границе список может быть обрезан.
+              if base=$(gh api "$runs?branch=main&event=push&status=success&per_page=1" \
+                   --jq '.workflow_runs[0].head_sha // empty') && [[ -n "$base" ]] &&
+                 docs=$(gh api "repos/$REPO/compare/$base...$SHA" --jq '
+                   .status == "ahead" and (.files | length > 0 and length < 300) and
+                   all(.files[] | .filename, (.previous_filename // empty);
+                     startswith("docs/") or endswith(".md"))') && [[ "$docs" == true ]]; then
+                skip=true
+              fi
+            fi
           fi
           echo "skip=$skip" | tee -a "$GITHUB_OUTPUT"
 
