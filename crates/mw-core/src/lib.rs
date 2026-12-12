@@ -12,6 +12,7 @@ mod clock;
 mod core;
 mod dictionaries;
 mod dictionaries_rewrite;
+mod dictionaries_stock;
 mod document_templates;
 pub mod documents;
 mod error;
@@ -63,6 +64,7 @@ pub use core::Core;
 pub use dictionaries::{
     DictionaryItem, DictionaryItemPatch, DictionaryMerge, DictionaryRename, RewriteResult,
 };
+pub use dictionaries_stock::{DictionaryStockMatch, DictionaryStockPreview};
 pub use document_templates::{
     DocumentField, DocumentTemplate, DocumentTemplateInfo, TemplatePreset, TemplateSave,
 };
@@ -78,11 +80,12 @@ pub use import::{
 };
 pub use legacy_templates::LegacyTemplate;
 pub use mobile::{MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket, MobileUpload};
+pub use mw_domain::issue::NoRepairOutcome;
 pub use orders::{
     ClientRef, IssueRequest, IssuedFilter, NewOrder, NewOrderComment, NewOrderPayment,
     NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch, OrderPayment,
     OrderPayments, OrderSort, OrderSortField, OrderSummary, OrderValueField, OrderWarrantyCase,
-    StatusCount,
+    StatusCount, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{
@@ -97,8 +100,8 @@ pub use setup::SetupRequest;
 pub use statuses::{NewStatus, Status, StatusPatch};
 pub use stock::{
     NewOrderPart, NewStockItem, NewStockRack, OrderPart, OrderParts, StockCell, StockCellRef,
-    StockFilter, StockItem, StockItemPatch, StockListing, StockMove, StockPlace, StockPut,
-    StockRack, StockRackPatch, StockSort, StockSortField, StockSummary,
+    StockFilter, StockItem, StockItemPatch, StockListing, StockMove, StockOriginalText, StockPlace,
+    StockPut, StockRack, StockRackPatch, StockSort, StockSortField, StockSummary,
 };
 pub use usage::CatalogUsage;
 

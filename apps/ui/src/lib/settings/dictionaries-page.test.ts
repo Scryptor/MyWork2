@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
 	deleteDictionaryItem: vi.fn(),
 	reorderDictionary: vi.fn(),
 	renameDictionaryItem: vi.fn(),
+	dictionaryStockPreview: vi.fn(),
 	mergeDictionary: vi.fn()
 }));
 vi.mock('#lib/api/catalogs.js', () => api);
@@ -29,12 +30,21 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => `/${p}` }));
 const rights = vi.hoisted(() => ({
 	manage: false,
+	stockEdit: true,
+	stockView: true,
 	users: true,
 	refreshCatalogs: vi.fn(async () => {})
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
-		can: (p: string) => (p === 'users_manage' ? rights.users : rights.manage),
+		can: (p: string) =>
+			p === 'users_manage'
+				? rights.users
+				: p === 'stock_edit'
+					? rights.stockEdit
+					: p === 'stock_view'
+						? rights.stockView
+						: rights.manage,
 		refreshCatalogs: rights.refreshCatalogs
 	}
 }));
@@ -65,6 +75,9 @@ const forbidden = () =>
 beforeEach(() => {
 	for (const f of Object.values(api)) f.mockReset();
 	rights.manage = false;
+	rights.stockEdit = true;
+	rights.stockView = true;
+	api.dictionaryStockPreview.mockResolvedValue({ from: 'Alpha', token: 'empty', items: [] });
 	rights.users = true;
 	rights.refreshCatalogs.mockClear();
 	nav.kind = 'brand';
@@ -262,6 +275,155 @@ describe('«Справочники» for an administrator', () => {
 				target_id: 1,
 				source_ids: [2],
 				in_orders: true
+			})
+		);
+	});
+});
+
+describe('shared dictionaries and stock', () => {
+	beforeEach(() => {
+		rights.manage = true;
+		api.dictionaryUsage.mockResolvedValue([]);
+		api.dictionaryStockPreview.mockResolvedValue({
+			from: 'Alpha',
+			token: 'preview',
+			items: [{ id: 42, display_name: 'Фильтр' }]
+		});
+		api.renameDictionaryItem.mockResolvedValue({
+			item: item(1, 'AlphaX'),
+			records_changed: 0,
+			stock_changed: 1
+		});
+	});
+
+	async function openRename() {
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'Alpha' }));
+		await userEvent.type(screen.getByRole('textbox', { name: 'Значение „Alpha“' }), 'X{Enter}');
+		return within(await screen.findByRole('dialog', { name: /Переименовать/ }));
+	}
+	it('shows affected stock without orders and requires a separate selection', async () => {
+		const dialog = await openRename();
+		expect(dialog.getByText(/Фильтр/)).toBeVisible();
+		const stock = dialog.getByRole('checkbox', { name: 'И в 1 позиции склада' });
+		expect(stock).not.toBeChecked();
+		await userEvent.click(stock);
+		await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+		await waitFor(() =>
+			expect(api.renameDictionaryItem).toHaveBeenCalledWith(1, {
+				value: 'AlphaX',
+				in_orders: false,
+				stock_preview: 'preview'
+			})
+		);
+	});
+	it('without stock_edit shows the preview but cannot rewrite those positions', async () => {
+		rights.stockEdit = false;
+		const dialog = await openRename();
+		expect(dialog.getByText(/Фильтр/)).toBeVisible();
+		expect(dialog.getByRole('checkbox', { name: 'И в 1 позиции склада' })).toBeDisabled();
+		await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+		await waitFor(() =>
+			expect(api.renameDictionaryItem).toHaveBeenCalledWith(1, {
+				value: 'AlphaX',
+				in_orders: false
+			})
+		);
+	});
+	it('does not request stock without stock_view and still allows order changes', async () => {
+		rights.stockView = false;
+		api.dictionaryUsage.mockResolvedValue([{ id: 1, count: 1 }]);
+		const dialog = await openRename();
+		expect(api.dictionaryStockPreview).not.toHaveBeenCalled();
+		expect(dialog.getByRole('checkbox', { name: 'И в 1 заказе' })).toBeChecked();
+		expect(dialog.queryByText(/Фильтр/)).not.toBeInTheDocument();
+	});
+	const stalePreview = () =>
+		new ApiError(422, 'validation', 'Ошибка', {
+			code: 'validation',
+			message: 'Ошибка',
+			fields: [{ field: 'stock_preview', code: 'stale', message: 'Список изменился' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		});
+
+	it.each([404, 405])(
+		'на старом сервере без просмотра склада (%i) остаётся переименование в заказах',
+		async (status) => {
+			api.dictionaryUsage.mockResolvedValue([{ id: 1, count: 1 }]);
+			api.dictionaryStockPreview.mockRejectedValueOnce(
+				new ApiError(status, 'not_found', 'Нет такого адреса API', null)
+			);
+			api.renameDictionaryItem.mockResolvedValueOnce({
+				item: item(1, 'AlphaX'),
+				records_changed: 1
+			});
+			const dialog = await openRename();
+			expect(dialog.getByRole('checkbox', { name: 'И в 1 заказе' })).toBeChecked();
+			expect(dialog.queryByText(/склада/)).not.toBeInTheDocument();
+			await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+			await waitFor(() =>
+				expect(api.renameDictionaryItem).toHaveBeenCalledWith(1, {
+					value: 'AlphaX',
+					in_orders: true
+				})
+			);
+		}
+	);
+
+	it('не продолжает переименование при отказе в доступе к просмотру склада', async () => {
+		api.dictionaryStockPreview.mockRejectedValueOnce(forbidden());
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'Alpha' }));
+		await userEvent.type(screen.getByRole('textbox', { name: 'Значение „Alpha“' }), 'X{Enter}');
+		await waitFor(() => expect(toast.items.map((t) => t.message)).toContain(t403));
+		expect(api.updateDictionaryItem).not.toHaveBeenCalled();
+		expect(api.renameDictionaryItem).not.toHaveBeenCalled();
+	});
+
+	it('после выбора склада ошибка повторного просмотра не снимает флажок и не запускает замену без склада', async () => {
+		const dialog = await openRename();
+		const stock = dialog.getByRole('checkbox', { name: 'И в 1 позиции склада' });
+		await userEvent.click(stock);
+		api.renameDictionaryItem.mockRejectedValueOnce(stalePreview());
+		api.dictionaryStockPreview.mockRejectedValueOnce(
+			new ApiError(404, 'not_found', 'Нет такого адреса API', null)
+		);
+		await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+		expect(await dialog.findByText('Нет такого адреса API')).toBeVisible();
+		expect(stock).toBeChecked();
+		expect(api.renameDictionaryItem).toHaveBeenCalledTimes(1);
+		expect(api.renameDictionaryItem).toHaveBeenCalledWith(1, {
+			value: 'AlphaX',
+			in_orders: false,
+			stock_preview: 'preview'
+		});
+		expect(api.updateDictionaryItem).not.toHaveBeenCalled();
+	});
+
+	it('requires a new selection after a concurrent stock edit', async () => {
+		const dialog = await openRename();
+		const stock = dialog.getByRole('checkbox', { name: 'И в 1 позиции склада' });
+		await userEvent.click(stock);
+		api.renameDictionaryItem.mockRejectedValueOnce(stalePreview());
+		api.dictionaryStockPreview.mockResolvedValueOnce({
+			from: 'Alpha',
+			token: 'updated',
+			items: [{ id: 42, display_name: 'Фильтр новый', version: 2 }]
+		});
+		await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+		expect(await dialog.findByText(/Фильтр новый/)).toBeVisible();
+		expect(stock).not.toBeChecked();
+		expect(dialog.getByText(/Список позиций изменился/)).toBeVisible();
+		await userEvent.click(stock);
+		await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+		await waitFor(() =>
+			expect(api.renameDictionaryItem).toHaveBeenLastCalledWith(1, {
+				value: 'AlphaX',
+				in_orders: false,
+				stock_preview: 'updated'
 			})
 		);
 	});

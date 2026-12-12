@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use chrono::NaiveDateTime;
-use mw_db::entity::{order, order_part, stock_item};
+use mw_db::entity::{order, order_part, returned_part_request, stock_item};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::stock::{MAX_STOCK_QUANTITY, part_sum};
@@ -213,18 +213,23 @@ impl Core {
 
         let tx = self.begin_write().await?;
         let order = live_order(&tx, order_id).await?;
-        // Повтор запроса: тот же человек, та же позиция и количество — прежний ответ без
-        // нового списания; иначе ключ занят другим списанием.
-        if let Some(row) = order_part::Entity::find()
+        // Пока деталь в заказе, ключ хранится в её строке. После возврата проверяем
+        // сохранённые параметры и возвращаем текущий список без нового списания.
+        let previous = if let Some(row) = order_part::Entity::find()
             .filter(order_part::Column::OrderId.eq(order_id))
             .filter(order_part::Column::RequestKey.eq(&new.request_key))
             .one(&tx)
             .await?
         {
-            if row.stock_item_id != Some(new.stock_item_id)
-                || row.quantity != new.quantity
-                || row.added_by_id != actor.user_id()
-            {
+            Some((row.stock_item_id, row.quantity, row.added_by_id))
+        } else {
+            returned_part_request::Entity::find_by_id((order_id, new.request_key.clone()))
+                .one(&tx)
+                .await?
+                .map(|r| (Some(r.stock_item_id), r.quantity, r.added_by_id))
+        };
+        if let Some(saved) = previous {
+            if saved != (Some(new.stock_item_id), new.quantity, actor.user_id()) {
                 return Err(validation("request_key", "duplicate"));
             }
             let parts = order_parts(&tx, order_id, true).await?;
@@ -373,6 +378,19 @@ impl Core {
             }
             _ => false,
         };
+        // У перенесённых из MyWork 2 строк ключа запроса нет. Автор ключа — сотрудник,
+        // который списал запчасть, даже если на склад её вернул другой сотрудник.
+        if let (Some(key), Some(stock_item_id)) = (row.request_key, row.stock_item_id) {
+            returned_part_request::Entity::insert(returned_part_request::ActiveModel {
+                order_id: Set(order_id),
+                request_key: Set(key),
+                stock_item_id: Set(stock_item_id),
+                quantity: Set(row.quantity),
+                added_by_id: Set(row.added_by_id),
+            })
+            .exec_without_returning(&tx)
+            .await?;
+        }
         order_part::Entity::delete_by_id(row.id).exec(&tx).await?;
 
         let sum = part_sum(Money::from_kopecks(row.price), row.quantity).ok_or_else(overflow)?;

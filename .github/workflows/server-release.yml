@@ -1,0 +1,208 @@
+name: Сборка выделенного сервера
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Существующий тег версии на текущем коммите main (например, v0.1.0)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Сверить тег и версии сервера и интерфейса
+    if: github.repository == 'Scryptor/MyWork2' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - id: version
+        shell: python
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          import json, os, re, subprocess, tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+          ui = json.loads(Path("apps/ui/package.json").read_text())["version"]
+          tag = os.environ["RELEASE_TAG"]
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?", version) or tag != "v" + version or ui != version:
+              raise SystemExit("Тег, версия сервера и версия интерфейса должны совпадать")
+          commit = subprocess.check_output(["git", "rev-parse", "--verify", "refs/tags/" + tag + "^{commit}"], text=True)
+          if commit.strip() != os.environ["GITHUB_SHA"]:
+              raise SystemExit("Тег не указывает на коммит main, выбранный для сборки")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("version=" + version, file=out)
+
+  binary:
+    name: Сервер · ${{ matrix.platform }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_x64
+            os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+          - platform: windows_x64
+            os: windows-latest
+            host: x86_64-pc-windows-msvc
+          - platform: macos_arm64
+            os: macos-latest
+            host: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - name: Собрать интерфейс
+        working-directory: apps/ui
+        run: npm ci && npm run build
+      - name: Проверить архитектуру и собрать сервер
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustc -vV | tr -d '\r' | grep -Fx 'host: ${{ matrix.host }}'
+          cargo build --locked --release -p mw-server --bin mw-server
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Проверить версию, приложить инструкции и собрать архив
+        shell: python
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PYTHONUTF8: '1'
+        run: |
+          import os, re, shutil, subprocess
+          from pathlib import Path
+
+          platform, version = os.environ["PLATFORM"], os.environ["VERSION"]
+          windows = platform == "windows_x64"
+          binary = Path("target/release") / ("mw-server.exe" if windows else "mw-server")
+          if subprocess.check_output([binary, "--version"], text=True).strip() != "mw-server " + version:
+              raise SystemExit("Версия исполняемого файла не соответствует тегу")
+          ui = Path("apps/ui/build")
+          for name in ("index.html", "licenses/README.txt"):
+              if not (ui / name).stat().st_size:
+                  raise SystemExit("Пустой файл " + name)
+          if any(f.is_symlink() or f.name.startswith(".env") or f.suffix in {".db", ".sqlite", ".key", ".pem"} for f in ui.rglob("*")):
+              raise SystemExit("В интерфейсе обнаружена ссылка или посторонние данные")
+
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          stage = tmp / "server"
+          stage.mkdir()
+          shutil.copy2(binary, stage)
+          shutil.copy2("LICENSE", stage)
+          shutil.copytree(ui, stage / "ui")
+          guide = Path("docs/server-deploy.md").read_text(encoding="utf-8")
+          def section(heading):
+              return guide.split("## " + heading + "\n", 1)[1].split("\n## ", 1)[0].strip()
+
+          if windows:
+              for file in ("MyWork.xml", "backup.ps1"):
+                  shutil.copy2(Path("deploy/windows") / file, stage)
+              install = section("Windows").replace("../deploy/windows/", "")
+              install = install.replace(", как для Linux", " с именем `mywork`")
+          elif platform == "linux_x64":
+              (stage / "deploy").mkdir()
+              for file in ("mywork.service", "mywork-backup.service", "mywork-backup.timer", "backup.sh"):
+                  shutil.copy2(Path("deploy") / file, stage / "deploy")
+              install = "```sh\nsudo useradd " + section("Linux с systemd").split("sudo useradd ", 1)[1]
+              install = install.replace("target/release/mw-server", "./mw-server").replace("apps/ui/build/", "ui/")
+              install = install.replace("../deploy/", "deploy/")
+          else:
+              install = """Запускайте сервер из распакованной папки под отдельной учётной записью.
+          Создайте роль `mywork` и базу `mywork` с этой ролью в качестве владельца.
+          Сохраните пароль в `~/.pgpass` с правами `0600`. Для новой пустой базы создайте администратора один раз.
+
+          ```sh
+          export MW_UI_DIR="$PWD/ui"
+          export MW_DATA_DIR="$HOME/Library/Application Support/MyWorkServer"
+          export MW_DATABASE_URL="postgres://mywork@127.0.0.1:5432/mywork"
+          ./mw-server create-admin --login admin
+          ./mw-server --listen 127.0.0.1:8080 --trusted-proxy 127.0.0.1 serve
+          ```"""
+
+          docs = f"https://github.com/Scryptor/MyWork2/blob/v{version}/docs"
+          connection = re.sub(r" В Docker [^\n]+", "", section("Подключение рабочих мест"))
+          connection = connection.replace("(server-status.md)", f"({docs}/server-status.md)")
+          readme = f"""# Сервер MyWork {version}
+
+          Распакуйте архив целиком. Команды выполняйте из его корня. Установите PostgreSQL 17 с клиентскими
+          утилитами. В примерах используются база и роль `mywork` без прав администратора PostgreSQL.
+          Формат строки файла паролей — `127.0.0.1:5432:mywork:mywork:ПАРОЛЬ`.
+
+          Для существующей мастерской сначала сделайте резервную копию базы и вложений.
+          При переходе на выделенный сервер до первого запуска выполните [перенос SQLite]({docs}/server-transfer.md)
+          или [импорт MyWork 2]({docs}/server-import.md). Администратора создавайте только при отсутствии пользователей.
+
+          ## Установка
+
+          {install}
+
+          ## Подключение рабочих мест
+
+          {connection}
+
+          [Настройка сервера, копирование и восстановление]({docs}/server-deploy.md)
+          · [Лицензия](LICENSE) · [Сторонние компоненты](ui/licenses/README.txt)
+          """
+          (stage / "README.md").write_text(readme, encoding="utf-8")
+          archive = tmp / f"MyWork-Server_{version}_{platform}"
+          shutil.make_archive(str(archive), "zip" if windows else "gztar", stage)
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mywork-server-${{ matrix.platform }}
+          path: ${{ runner.temp }}/MyWork-Server_${{ needs.verify.outputs.version }}_${{ matrix.platform }}.*
+          compression-level: 0
+          if-no-files-found: error
+
+  docker:
+    name: Образ сервера · Linux amd64
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Собрать, проверить и сохранить образ для docker load
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DOCKER_BUILDKIT: '1'
+        run: |
+          image="mywork-server:$VERSION"
+          docker build --platform linux/amd64 --file deploy/Dockerfile --tag "$image" .
+          # Обычный start.sh требует подключение к базе. Здесь проверяем готовый образ без базы.
+          actual=$(docker run --rm --entrypoint /usr/local/bin/mw-server "$image" --version)
+          test "$actual" = "mw-server $VERSION"
+          docker run --rm --entrypoint /bin/sh "$image" -ec 'test -s /opt/mywork/ui/index.html && test -s /opt/mywork/ui/licenses/README.txt'
+          archive="$RUNNER_TEMP/MyWork-Server_${VERSION}_docker_amd64.tar.gz"
+          docker image save "$image" | gzip > "$archive"
+          gzip -t "$archive"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mywork-server-docker-amd64
+          path: ${{ runner.temp }}/MyWork-Server_${{ needs.verify.outputs.version }}_docker_amd64.tar.gz
+          compression-level: 0
+          if-no-files-found: error

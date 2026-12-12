@@ -1,9 +1,11 @@
 <!-- The frame of every screen of the program (spec 5.1): shell, global search, the scanner, undo, and the
      layers that open from anywhere: the order panel, the intake sheet and the preview of a document. -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Monitor from '@lucide/svelte/icons/monitor';
@@ -62,7 +64,9 @@
 	import { prefs, type ThemePref } from '#lib/design/prefs.svelte.js';
 	import { installScanner, type ScanResult } from '#lib/design/scanner.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { interruptedImportNotice, reportRoute } from '#lib/import/report.js';
 	import { autoSize, stepSize } from '#lib/settings/size.js';
+	import UpdateNotices from '#lib/settings/UpdateNotices.svelte';
 	import { intake } from '#lib/intake/intake.svelte.js';
 	import IntakeSheet from '#lib/intake/IntakeSheet.svelte';
 	import { onOrderChanged } from '#lib/orders/events.js';
@@ -79,7 +83,7 @@
 	import type { NavItem } from '#lib/ui/shell/nav.js';
 	import Button from '#lib/ui/Button.svelte';
 	import CommandPalette from '#lib/ui/CommandPalette.svelte';
-	import { SEARCH_SHORTCUT, type CommandItem } from '#lib/ui/commands.js';
+	import type { CommandItem } from '#lib/ui/commands.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import ShortcutsHelp from '#lib/ui/ShortcutsHelp.svelte';
@@ -193,6 +197,16 @@
 	// фоновая подписка не должна раньше него получить 401 и увести пользователя со страницы.
 	const importing = $derived(page.url.pathname.startsWith(resolve('settings/import')));
 	$effect(() => {
+		const notice = interruptedImportNotice(app.me.interrupted_import, (id) => {
+			void goto(resolve(reportRoute(id)));
+		});
+		if (!notice) return;
+		// В самом отчёте повторять уведомление не нужно.
+		if (untrack(() => importing)) return;
+		const key = toast.show(notice);
+		return () => toast.dismiss(key);
+	});
+	$effect(() => {
 		if (!importing) return watchListChanges('orders', () => summary.refresh(app.point));
 	});
 	$effect(() => {
@@ -241,7 +255,14 @@
 	const THEME_ICONS = { light: Sun, dark: Moon, system: Monitor } as const;
 	const commands = $derived<CommandItem[]>([
 		...(canIntake
-			? [{ id: 'cmd:intake', label: ru.app.intakeDevice, icon: Plus, shortcut: 'N' }]
+			? [
+					{
+						id: 'cmd:intake',
+						label: ru.app.intakeDevice,
+						icon: Plus,
+						shortcut: workspaceKeys.value.intake
+					}
+				]
 			: []),
 		{ id: 'cmd:scan', label: ru.scan.open, icon: ScanBarcode },
 		...(['light', 'dark', 'system'] as const).map((t) => ({
@@ -257,6 +278,7 @@
 		},
 		{ id: 'cmd:settings', label: ru.app.settings, icon: Settings },
 		{ id: 'cmd:appearance', label: ru.settings.appearance, icon: Palette },
+		{ id: 'cmd:shortcuts', label: ru.shortcuts.settings, icon: Keyboard },
 		{ id: 'cmd:sizeUp', label: ru.shortcuts.sizeUp, icon: ZoomIn, shortcut: 'Mod+Plus' },
 		{ id: 'cmd:sizeDown', label: ru.shortcuts.sizeDown, icon: ZoomOut, shortcut: 'Mod+Minus' },
 		{ id: 'cmd:sizeAuto', label: ru.shortcuts.sizeAuto, icon: Type, shortcut: 'Mod+0' },
@@ -297,6 +319,7 @@
 		else if (command === 'theme') prefs.set({ theme: arg as ThemePref });
 		else if (command === 'settings') void goto(resolve('settings'));
 		else if (command === 'appearance') void goto(resolve('settings/appearance'));
+		else if (command === 'shortcuts') void goto(resolve('settings/shortcuts'));
 		else if (command === 'sizeUp') stepSize(1);
 		else if (command === 'sizeDown') stepSize(-1);
 		else if (command === 'sizeAuto') autoSize();
@@ -336,23 +359,23 @@
 
 	// Keys of the frame; Ctrl/⌘+F and ? come with the palette and the help.
 	$effect(() => {
-		if (canIntake) return registerHotkey('N', () => intake.open());
+		if (canIntake) return registerHotkey(workspaceKeys.value.intake, () => intake.open());
 	});
-	$effect(() => registerHotkey('Mod+Z', () => void undo.run()));
+	$effect(() => registerHotkey(workspaceKeys.value.undo, () => void undo.run()));
 	// The size of the program replaces the browser zoom (spec decision 49): the keys work in fields and
 	// over dialogs, like the zoom they replace.
 	const SIZE_KEYS = { allowInFields: true, allowWithOverlay: true };
 	$effect(() => registerHotkey('Mod+Plus', () => stepSize(1), SIZE_KEYS));
 	$effect(() => registerHotkey('Mod+Minus', () => stepSize(-1), SIZE_KEYS));
 	$effect(() => registerHotkey('Mod+0', () => autoSize(), SIZE_KEYS));
-	const SHORTCUTS = [
+	const SHORTCUTS = $derived([
 		{
 			title: ru.shortcuts.general,
 			items: [
-				{ label: ru.shortcuts.find, shortcut: SEARCH_SHORTCUT },
-				{ label: ru.shortcuts.intake, shortcut: 'N' },
-				{ label: ru.shortcuts.undo, shortcut: 'Mod+Z' },
-				{ label: ru.shortcuts.help, shortcut: '?' },
+				{ label: ru.shortcuts.find, shortcut: workspaceKeys.value.find },
+				{ label: ru.shortcuts.intake, shortcut: workspaceKeys.value.intake },
+				{ label: ru.shortcuts.undo, shortcut: workspaceKeys.value.undo },
+				{ label: ru.shortcuts.help, shortcut: workspaceKeys.value.help },
 				{ label: ru.shortcuts.close, shortcut: 'Escape' }
 			]
 		},
@@ -367,7 +390,7 @@
 		{
 			title: ru.shortcuts.list,
 			items: [
-				{ label: ru.shortcuts.filter, shortcut: '/' },
+				{ label: ru.shortcuts.filter, shortcut: workspaceKeys.value.filter },
 				{ label: ru.shortcuts.nextRow, shortcut: 'ArrowDown' },
 				{ label: ru.shortcuts.openOrder, shortcut: 'Enter' }
 			]
@@ -376,11 +399,13 @@
 			title: ru.shortcuts.panel,
 			items: [
 				{ label: ru.shortcuts.neighbour, shortcut: 'Alt+ArrowDown' },
+				{ label: ru.shortcuts.malfunction, shortcut: workspaceKeys.value.malfunction },
+				{ label: ru.shortcuts.workDone, shortcut: workspaceKeys.value.workDone },
 				{ label: ru.shortcuts.issue, shortcut: 'Mod+Enter' },
-				{ label: ru.shortcuts.printAct, shortcut: 'Mod+P' }
+				{ label: ru.shortcuts.printAct, shortcut: workspaceKeys.value.printAct }
 			]
 		}
-	];
+	]);
 	let helpOpen = $state(false);
 
 	// Phone (spec 5.6): «Заказы», «Клиенты», «＋», «Ещё» with the stock, the settings and the user's actions.
@@ -442,6 +467,7 @@
 
 <OrderPanel />
 <DisputeDialog />
+<UpdateNotices />
 
 <IntakeSheet />
 <DocumentPreview request={preview.current} onclose={() => preview.close()} />

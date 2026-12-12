@@ -1,8 +1,10 @@
 //! Настройки копий: файл `backup-settings.json` в папке данных и проверка папки копий.
 
+use std::io::Write;
 use std::path::Path;
 
 use mw_domain::validation::FieldError;
+use tempfile::NamedTempFile;
 
 use super::{BackupSettings, KEEP_MAX, SETTINGS_FILE};
 
@@ -18,12 +20,11 @@ pub(crate) fn read(data_dir: &Path) -> BackupSettings {
 
 /// Пишет настройки во временный файл рядом и переименовывает его.
 pub(crate) fn write(data_dir: &Path, settings: &BackupSettings) -> std::io::Result<()> {
-    let tmp = data_dir.join(format!("{SETTINGS_FILE}.tmp"));
+    let mut tmp = NamedTempFile::new_in(data_dir)?;
     let bytes = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, data_dir.join(SETTINGS_FILE)).inspect_err(|_| {
-        std::fs::remove_file(&tmp).ok();
-    })
+    tmp.write_all(&bytes)?;
+    tmp.persist(data_dir.join(SETTINGS_FILE))?;
+    Ok(())
 }
 
 /// Папка копий: полный путь к существующей папке вне папки данных, в которую можно писать.
@@ -42,12 +43,7 @@ pub(crate) fn check_folder(data_dir: &Path, folder: &str) -> Result<(), FieldErr
     if inside {
         return Err(FieldError::new("folder", "folder_inside_data"));
     }
-    let probe = path.join(".mywork-write-test");
-    match std::fs::File::create(&probe) {
-        Ok(_) => {
-            std::fs::remove_file(&probe).ok();
-            Ok(())
-        }
-        Err(_) => Err(FieldError::new("folder", "folder_read_only")),
-    }
+    NamedTempFile::new_in(path)
+        .and_then(NamedTempFile::close)
+        .map_err(|_| FieldError::new("folder", "folder_read_only"))
 }

@@ -12,4 +12,8 @@ item: DictionaryItem,
 /**
  * Сколько заказов изменено (для «Откуда узнали» — клиентов).
  */
-records_changed: number, };
+records_changed: number, 
+/**
+ * Сколько позиций изменено при отдельном выборе склада для общего справочника.
+ */
+stock_changed: number, };

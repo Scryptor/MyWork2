@@ -17,10 +17,8 @@
 	import { getClient } from '#lib/api/clients.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { getOrder } from '#lib/api/orders.js';
-	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
-	import { formatRelative } from '#lib/format/date.js';
 	import { dialNumber } from '#lib/format/phone.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
@@ -37,6 +35,7 @@
 	import { dispute } from './dispute.svelte.js';
 	import type { MasterList } from './masters.js';
 	import OrderComments from './OrderComments.svelte';
+	import OrderDates from './OrderDates.svelte';
 	import OrderDialogs from './OrderDialogs.svelte';
 	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
@@ -342,7 +341,7 @@
 		{/if}
 		{#if order}
 			<p class="meta num">
-				<span>{t.received(formatRelative(order.received_at, serverClock.now()))}</span>
+				{#if editor}<OrderDates {editor} {issued} />{/if}
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
 				{#if editor}<SaveIndicator {editor} />{/if}
 			</p>

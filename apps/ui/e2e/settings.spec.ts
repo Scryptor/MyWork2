@@ -61,6 +61,7 @@ test('«Настройки» in the menu opens «Общие»; the subsections a
 	await expect(sections.getByRole('link')).toHaveText([
 		'Общие',
 		'Внешний вид',
+		'Горячие клавиши',
 		'Заказы',
 		'Документы и реквизиты',
 		'Печать',
@@ -478,6 +479,8 @@ test.describe('server settings', () => {
 		const about = (await (await request.get('/api/v1/about')).json()) as AboutInfo;
 		await page.goto('/settings/about');
 		await expect(page.getByRole('heading', { name: 'О программе' })).toBeVisible();
+		await expect(page.getByText(/В браузере.*обновляется вместе с сервером/)).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Проверить обновления' })).toHaveCount(0);
 		expect(info.version).toBe(shownVersion);
 		expect(about.version).toBe(shownVersion);
 		expect(info.api_version).toBe(1);
@@ -554,4 +557,42 @@ test('on a phone the section menu scrolls with the page', async ({ page }) => {
 	const nav = page.getByRole('navigation', { name: 'Разделы настроек' });
 	await expect(nav).toBeVisible();
 	await expect(nav).not.toHaveCSS('position', 'sticky');
+});
+
+test('сочетания рабочего места меняются сразу, сохраняются и сбрасываются', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Клавиши') });
+	await page.goto('/settings/shortcuts');
+	const changeSearch = page.getByRole('button', {
+		name: 'Изменить сочетание «Найти или выполнить»'
+	});
+	await changeSearch.click();
+	await page.keyboard.press('Alt+Digit1');
+	await expect(page.getByRole('alert')).toContainText('Неисправность');
+	await page.keyboard.press('Alt+KeyK');
+	const find = page.getByRole('button', { name: /^Найти или выполнить/ });
+	await expect(find).toContainText('K');
+	await page.reload();
+	await expect(find).toContainText('K');
+	await expect(find).toHaveAttribute('aria-keyshortcuts', 'Alt+K');
+	await page.keyboard.press('Alt+KeyK');
+	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+	await expect(palette).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(palette).toBeHidden();
+	await page.keyboard.press('Shift+Slash');
+	const help = page.getByRole('dialog', { name: 'Клавиши' });
+	await expect(help).toContainText('K');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Вернуть стандартные сочетания' }).click();
+	await expect(find).toContainText('F');
+	await page.goto(`/orders/${order.id}`);
+	const fault = page.getByRole('textbox', { name: 'Неисправность' });
+	await expect(fault).toBeVisible();
+	await page.keyboard.press('Alt+Digit1');
+	await expect(fault).toBeFocused();
+	await page.keyboard.press('Alt+Digit2');
+	await expect(page.getByRole('textbox', { name: 'Выполненные работы' })).toBeFocused();
 });

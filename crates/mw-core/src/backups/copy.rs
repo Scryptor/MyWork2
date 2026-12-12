@@ -25,7 +25,7 @@ pub(crate) struct Manifest {
     pub database_bytes: u64,
     pub files: u64,
     pub files_bytes: u64,
-    /// У копий перед импортом обязательны контрольные суммы и базы, и дерева вложений.
+    /// Перед импортом или установкой обновления сверяем и базу, и дерево вложений.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<Checksums>,
 }
@@ -176,11 +176,11 @@ pub(crate) fn remove_dir(path: &Path) {
 }
 
 /// Что нужно, чтобы собрать копию.
-pub(crate) struct BuildPlan {
+pub(super) struct BuildPlan {
     pub dir: PathBuf,
     pub name: String,
     pub at: NaiveDateTime,
-    pub kind: BackupKind,
+    pub run: super::BackupRun,
     pub attachments_dir: PathBuf,
     pub source: String,
 }
@@ -194,11 +194,9 @@ pub(super) fn stage_copy(
 ) -> Result<BackupCopy, CoreError> {
     let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
     let result = (|| {
-        // Импорт заменяет содержимое прежних путей, даже если длина файла та же.
-        // Копию перед заменой делаем независимо. В дальнейшем и она не служит
+        // Копию перед заменой базы или программы делаем независимо. В дальнейшем и она не служит
         // источником жёстких ссылок для других копий.
-        let before_import = plan.kind == BackupKind::BeforeImport;
-        let link_from = if before_import {
+        let link_from = if plan.run.verified() {
             None
         } else {
             list_copies(&plan.dir)?
@@ -206,6 +204,7 @@ pub(super) fn stage_copy(
                 .find(|(path, _, m)| {
                     m.source == plan.source
                         && m.kind != BackupKind::BeforeImport
+                        && m.sha256.is_none()
                         && path.join("attachments").is_dir()
                 })
                 .map(|(path, _, _)| path.join("attachments"))
@@ -216,7 +215,7 @@ pub(super) fn stage_copy(
             link_from.as_deref(),
             cancel,
         )?;
-        let sha256 = if before_import {
+        let sha256 = if plan.run.verified() {
             if tree_digest(&plan.attachments_dir)? != tree_digest(&partial.join("attachments"))? {
                 return Err(std::io::Error::other(
                     "копия вложений не совпадает с исходными файлами",
@@ -237,7 +236,7 @@ pub(super) fn stage_copy(
         let manifest = Manifest {
             sha256,
             format: MANIFEST_FORMAT,
-            kind: plan.kind,
+            kind: plan.run.kind(),
             created_at: plan.at,
             app_version: mw_domain::product_version().to_owned(),
             source: plan.source.clone(),

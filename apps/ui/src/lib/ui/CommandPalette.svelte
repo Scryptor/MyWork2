@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { Command } from 'bits-ui';
 	import { untrack } from 'svelte';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { SEARCH_SHORTCUT, type CommandGroup, type CommandItem } from './commands.js';
+	import type { CommandGroup, CommandItem } from './commands.js';
 	import Dialog from './Dialog.svelte';
 	import Kbd from './Kbd.svelte';
 	import Spinner from './Spinner.svelte';
@@ -32,7 +33,9 @@
 	const key = (g: CommandGroup, i: CommandItem) => `${g.id}:${i.id}`;
 	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0));
 
-	$effect(() => registerHotkey(SEARCH_SHORTCUT, () => (open = true), { allowInFields: true }));
+	$effect(() =>
+		registerHotkey(workspaceKeys.value.find, () => (open = true), { allowInFields: true })
+	);
 
 	// A closed palette forgets the query and the highlighted item: it opens empty, on «Недавние»
 	// (spec 6.10). A query set while it is closed is kept for the next opening.

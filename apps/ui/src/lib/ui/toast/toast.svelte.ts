@@ -6,6 +6,8 @@ export interface ToastOptions {
 	message: string;
 	tone?: 'neutral' | 'success' | 'danger';
 	action?: { label: string; run: () => void | Promise<void> };
+	/** Подпись текстовой кнопки вместо крестика. */
+	dismissLabel?: string;
 	/** Milliseconds on screen, 6000 by default. */
 	duration?: number;
 	/** Called once when the toast is gone, however it went (timer, button, pushed out, cleared). */

@@ -116,6 +116,34 @@ async fn preview_returns_pages() {
     }
 }
 
+#[tokio::test]
+async fn sticker_qr_advice_uses_printer_resolution_not_preview_resolution() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let r = t.get(&format!("{BASE}/sticker"), Some(&token)).await;
+        let mut template = r.body["template"].clone();
+        // 60 байт в режиме M — 33 модуля. По три точки на модуль при 203 dpi требуют 12,39 мм.
+        let link = format!("https://example.org/{}", "a".repeat(40));
+        template["blocks"] = json!([{
+            "copies": "both",
+            "body": {"type": "qr", "link": link, "size_mm": 10, "caption": "", "align": "center"}
+        }]);
+        for (dpi, expected) in [(203, json!(13)), (300, Value::Null)] {
+            let r = t
+                .send(
+                    Method::POST,
+                    &format!("{BASE}/sticker/preview"),
+                    Some(&token),
+                    Some(json!({"template": template, "dpi": 110, "printer_dpi": dpi})),
+                )
+                .await;
+            assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+            assert_eq!(r.body.get("qr_min_size_mm"), Some(&expected), "{dpi} dpi");
+            assert_eq!(r.body["pages"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
 /// Ошибка своего Typst-кода в превью: 422 с полем блока и строкой ошибки.
 #[tokio::test]
 async fn preview_names_the_code_block_and_line_of_an_error() {
@@ -171,7 +199,7 @@ async fn file_export_and_import() {
         );
         let file: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(file["format"], "mwtemplate");
-        assert_eq!(file["format_version"], 5);
+        assert_eq!(file["format_version"], 6);
 
         let r = t
             .send(

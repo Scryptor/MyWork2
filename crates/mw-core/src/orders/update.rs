@@ -1,9 +1,9 @@
 use chrono::{NaiveDateTime, SubsecRound};
-use mw_db::entity::{order, service_point, status};
-use mw_domain::issue::IssueRequirement;
+use mw_db::entity::{audit_log, order, service_point, status};
+use mw_domain::issue::{IssueRequirement, NoRepairOutcome};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::pattern::validate_pattern;
-use mw_domain::payment::{PaymentStage, amount_in_range};
+use mw_domain::payment::{MAX_PAYMENT, PaymentStage, amount_in_range};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
@@ -11,6 +11,7 @@ use sea_orm::ExprTrait;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde_json::{Map, Value, json};
 
@@ -135,6 +136,88 @@ fn apply_price_rules(
 
 fn trimmed(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_owned())
+}
+
+fn no_repair_patch(
+    result: &super::WithoutRepair,
+    previous_master: Option<i64>,
+    paid: Money,
+    payment: Option<Money>,
+) -> Result<OrderPatch, CoreError> {
+    let price = result.diagnostic_price;
+    let mut errors = Vec::new();
+    let reason = result.reason.trim();
+    if reason.is_empty() {
+        errors.push(FieldError::with_message(
+            "reason",
+            "required_for_issue",
+            "Укажите причину или заключение для акта",
+        ));
+    }
+    if result.outcome.needs_master(price) && result.master_user_id.is_none() {
+        errors.push(FieldError::with_message(
+            "master",
+            "required_for_issue",
+            "Выберите мастера",
+        ));
+    }
+    if !(Money::ZERO..=MAX_PAYMENT).contains(&price) {
+        errors.push(FieldError::new("diagnostic_price", "out_of_range"));
+    } else if payment.is_some_and(|p| p.kopecks() > price.kopecks().saturating_sub(paid.kopecks()))
+    {
+        errors.push(FieldError::with_message(
+            "payment",
+            "out_of_range",
+            "Сумма превышает остаток за диагностику",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(CoreError::Validation(errors));
+    }
+    // Отдельная первая строка сохраняет единый признак для отчёта, включая старые заказы.
+    Ok(OrderPatch {
+        work_done: Some(format!("Без ремонта\n{}. {reason}", result.outcome.label())),
+        // У старого заказа может быть имя без ссылки на пользователя. Не снимем его
+        // неявно, если при бесплатном отказе мастер так и остался не выбран.
+        master_user_id: (result.master_user_id != previous_master).then_some(result.master_user_id),
+        final_price: Some(Some(price)),
+        discount_rule: Some(PriceAdjustment::Amount(Money::ZERO)),
+        urgency_rule: Some(PriceAdjustment::Amount(Money::ZERO)),
+        warranty: Some("Без гарантии".into()),
+        ..Default::default()
+    })
+}
+
+/// При отмене «Вернуть в работу» восстанавливаем исключение для бесплатного отказа.
+/// Доверяем только предыдущей выдаче из журнала, если единственная последующая
+/// правка заказа — возврат в работу. Произвольный текст работ такого права не даёт.
+async fn restores_decline(
+    tx: &DatabaseTransaction,
+    current: &order::Model,
+    target: i64,
+) -> Result<bool, CoreError> {
+    let rows = audit_log::Entity::find()
+        .filter(audit_log::Column::OrderId.eq(current.id))
+        .filter(audit_log::Column::Action.eq("order.status_changed"))
+        .order_by_desc(audit_log::Column::Id)
+        .limit(2)
+        .all(tx)
+        .await?;
+    let mut moves = rows
+        .into_iter()
+        .map(crate::AuditEntry::from)
+        .map(|entry| entry.details);
+    let (Some(Some(back)), Some(Some(issue))) = (moves.next(), moves.next()) else {
+        return Ok(false);
+    };
+    Ok(back["from"] == target
+        && back["to"] == current.status_id
+        && issue["to"] == target
+        && issue["without_repair"] == NoRepairOutcome::Declined.as_str()
+        && issue["issued_version"]
+            .as_i64()
+            .and_then(|v| v.checked_add(1))
+            == Some(current.version))
 }
 
 /// Точка в записи о перемещении: имя в кавычках (архивная — тоже), без точки — «без точки».
@@ -914,30 +997,62 @@ impl Core {
                 current_version: current.version,
             });
         }
-        if let Some(expected) = request.expected_paid {
+        let to_issued = new_status.kind == StatusKind::Issued.as_str();
+        let old_status = status::Entity::find_by_id(current.status_id)
+            .one(tx)
+            .await?;
+        let from_issued = old_status
+            .as_ref()
+            .is_some_and(|s| s.kind == StatusKind::Issued.as_str());
+        if from_issued && request.without_repair.is_some() {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "status_id",
+                "issued",
+                "Чтобы изменить результат выдачи, сначала верните заказ в работу",
+            )]));
+        }
+        let mut transition_version = expected_version;
+        if request.expected_paid.is_some() || request.without_repair.is_some() {
             let paid = payment_sums_by_order(tx, &[id])
                 .await?
                 .remove(&id)
                 .unwrap_or_default()
                 .paid;
-            if paid != expected {
+            if request
+                .expected_paid
+                .is_some_and(|expected| paid != expected)
+            {
                 return Err(CoreError::Validation(vec![FieldError::new(
                     "payment",
                     "paid_changed",
                 )]));
             }
+            if let Some(result) = &request.without_repair {
+                if !to_issued {
+                    return Err(invalid());
+                }
+                let patch = no_repair_patch(result, current.master_user_id, paid, request.payment)?;
+                let (saved, _) = self
+                    .update_order_in(tx, actor, id, expected_version, patch, None)
+                    .await?;
+                transition_version = saved.version;
+            }
         }
-        let to_issued = new_status.kind == StatusKind::Issued.as_str();
-        let old_status = status::Entity::find_by_id(current.status_id)
-            .one(tx)
-            .await?;
-        if to_issued {
+        let restore_decline = to_issued
+            && !from_issued
+            && request.without_repair.is_none()
+            && request.stamp_issued_at == Some(false)
+            && request.payment.is_none()
+            && current.master_user_id.is_none()
+            && current.final_price == Some(0)
+            && restores_decline(tx, &current, new_status.id).await?;
+        if to_issued && request.without_repair.is_none() {
             // «Обязательно при выдаче» задаёт весь набор: проверяется при каждом переходе в вид «Выдан».
             let required = crate::settings::load(tx).await?.issue_required;
             let empty = |req: IssueRequirement| match req {
                 IssueRequirement::FinalPrice => current.final_price.is_none(),
                 // Мастер — пользователь: текст без него («-» и имена из старой базы) не мастер.
-                IssueRequirement::Master => current.master_user_id.is_none(),
+                IssueRequirement::Master => current.master_user_id.is_none() && !restore_decline,
                 IssueRequirement::WorkDone => current.work_done.trim().is_empty(),
                 IssueRequirement::Warranty => current.warranty_text.trim().is_empty(),
             };
@@ -961,9 +1076,6 @@ impl Core {
                 return Err(CoreError::Validation(errors));
             }
         }
-        let from_issued = old_status
-            .as_ref()
-            .is_some_and(|s| s.kind == StatusKind::Issued.as_str());
         let old_name = old_status.map_or_else(|| current.status_id.to_string(), |s| s.name);
 
         let now = self.now();
@@ -990,7 +1102,7 @@ impl Core {
                 Expr::col(order::Column::Version).add(1),
             )
             .filter(order::Column::Id.eq(id))
-            .filter(order::Column::Version.eq(expected_version))
+            .filter(order::Column::Version.eq(transition_version))
             .filter(order::Column::DeletedAt.is_null())
             .exec(tx)
             .await?;
@@ -1004,6 +1116,15 @@ impl Core {
         let mut details = json!({
             "from": current.status_id, "to": new_status.id, "to_issued": to_issued
         });
+        if let Some(outcome) = request
+            .without_repair
+            .map(|r| r.outcome)
+            .or_else(|| restore_decline.then_some(NoRepairOutcome::Declined))
+        {
+            summary.push_str(&format!("; без ремонта · {}", outcome.label()));
+            details["without_repair"] = json!(outcome);
+            details["issued_version"] = json!(transition_version + 1);
+        }
         if to_issued && let Some(previous) = super::types::storage_cell(&current) {
             details["released_cell"] = json!(previous);
         }

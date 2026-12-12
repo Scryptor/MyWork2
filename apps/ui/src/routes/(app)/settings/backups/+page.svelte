@@ -12,6 +12,7 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { canControlProgram, openFolder, restartProgram } from '#lib/platform/app.js';
+	import { isMac } from '#lib/design/hotkeys.svelte.js';
 	import { pickFolder } from '#lib/platform/folder.js';
 	import { createBackupsScreen } from '#lib/settings/backups.svelte.js';
 	import Badge from '#lib/ui/Badge.svelte';
@@ -183,7 +184,9 @@
 				<div class="buttons">
 					{#if inProgram}
 						<Button onclick={pick}>{t.pick}</Button>
-						<Button onclick={() => inProgramDo(() => openFolder(o.folder))}>{t.open}</Button>
+						<Button onclick={() => inProgramDo(() => openFolder(o.folder))}
+							>{isMac() ? t.reveal : t.open}</Button
+						>
 					{:else}
 						<Button onclick={copyPath}>{t.copyPath}</Button>
 					{/if}

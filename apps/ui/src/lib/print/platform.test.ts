@@ -5,6 +5,7 @@ import {
 	canPrintDirectly,
 	listPrinters,
 	printFormat,
+	printerDpi,
 	printPages,
 	printPdf,
 	type PrinterInfo
@@ -23,6 +24,7 @@ function desktop(printers: PrinterInfo[], fail?: { command: string; error: strin
 		if (fail && cmd === fail.command) throw fail.error;
 		if (cmd === 'list_printers') return printers;
 		if (cmd === 'print_format') return 'pdf';
+		if (cmd === 'printer_dpi') return 600;
 		return null;
 	});
 	return calls;
@@ -62,6 +64,12 @@ describe('in the desktop program', () => {
 		]);
 	});
 
+	it('запрашивает разрешение только выбранного принтера', async () => {
+		const calls = desktop(PRINTERS);
+		expect(await printerDpi('Акты HP')).toBe(600);
+		expect(calls).toEqual([['printer_dpi', { printer: 'Акты HP' }]]);
+	});
+
 	it('prints pages with their resolution and sheet size', async () => {
 		const calls = desktop(PRINTERS);
 		await printPages({
@@ -70,6 +78,7 @@ describe('in the desktop program', () => {
 			dpi: 203,
 			widthMm: 58,
 			heightMm: 40,
+			label: true,
 			copies: 1
 		});
 		expect(calls).toEqual([
@@ -81,6 +90,7 @@ describe('in the desktop program', () => {
 					dpi: 203,
 					widthMm: 58,
 					heightMm: 40,
+					label: true,
 					copies: 1
 				}
 			]
@@ -108,6 +118,7 @@ describe('in the desktop program', () => {
 				dpi: 203,
 				widthMm: 58,
 				heightMm: 40,
+				label: true,
 				copies: 1
 			})
 		).rejects.toThrow('Принтер по умолчанию не задан');

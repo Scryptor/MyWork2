@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { parseDate } from '@internationalized/date';
 import {
 	createOrder,
 	deleteOrder,
@@ -248,7 +249,19 @@ test('the card sets the pattern key with «Готово»; closing without it ch
 
 	await field.click();
 	await popover.getByRole('button', { name: 'Сбросить' }).click();
-	for (const n of [7, 5, 3, 6, 9]) await point(n).click();
+	// A single drag, including a fast diagonal over the middle point.
+	await point(7).scrollIntoViewIfNeeded();
+	const move = async (n: number) => {
+		const box = await point(n).boundingBox();
+		if (!box) throw new Error('Точка скрыта');
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
+	};
+	await move(7);
+	await page.mouse.down();
+	await move(3);
+	await move(9);
+	await page.mouse.up();
+	await expect(popover).toContainText('7 · 5 · 3 · 6 · 9');
 	await popover.getByRole('button', { name: 'Готово' }).click();
 	await expect(popover).toBeHidden();
 	await expect(field).toHaveText('Задан, 5 точек');
@@ -441,6 +454,63 @@ test.describe('narrower than 1024px', () => {
 				expect(await page.locator(`[id="${controls}"]`).count()).toBe(1);
 			}
 		}
+	});
+});
+
+test('срок с выдачи виден в панели и карточке и меняется вместе с датой', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Срок');
+	const order = await createOrder(request, {
+		model,
+		master: uniq('Мастер'),
+		status_id: await statusId(request, 'Готов')
+	});
+	const today = parseDate(order.received_at.slice(0, 10));
+	await patchOrder(request, order.id, { work_done: 'Чистка', final_price: 100000 });
+	await setStatus(request, order.id, await statusId(request, 'Выдан'));
+	await patchOrder(request, order.id, {
+		received_at: today.subtract({ days: 8 }).toString() + 'T09:00:00',
+		issued_at: today.subtract({ days: 6 }).toString() + 'T18:00:00'
+	});
+
+	await page.goto(`/orders?q=${encodeURIComponent(model)}&chips=issued`);
+	await rowOf(page, order.id).getByRole('gridcell').nth(3).click();
+	const panel = panelOf(page, order.id);
+	await expect(panel.getByText('6 дней назад', { exact: true })).toBeVisible();
+	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
+	const card = cardOf(page);
+	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Изменить даты' }).click();
+	const dates = page.getByRole('dialog', { name: 'Даты заказа' });
+	const edited = today.subtract({ days: 2 }).toString().split('-').reverse().join('.');
+	await dates.getByRole('textbox', { name: 'Дата выдачи' }).fill(edited);
+	await dates.getByRole('button', { name: 'Сохранить' }).click();
+	await expect(dates).toBeHidden();
+	await expect(card.getByText(`выдан ${edited}`, { exact: true })).toBeVisible();
+	await expect(card.getByText('2 дня назад', { exact: true })).toBeVisible();
+});
+
+test('на телефоне при 150 % видны прошлая выдача и действия заказа', async ({ page, request }) => {
+	await page.setViewportSize({ width: 320, height: 820 });
+	await page.addInitScript(() =>
+		localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+	);
+	const order = await createOrder(request, { model: uniq('Возврат') });
+	const today = parseDate(order.received_at.slice(0, 10));
+	await patchOrder(request, order.id, {
+		received_at: today.subtract({ days: 1005 }).toString() + 'T09:00:00',
+		issued_at: today.subtract({ days: 1001 }).toString() + 'T18:00:00'
+	});
+
+	await openCard(page, order.id);
+	const card = cardOf(page);
+	await expect(card.getByText(/^выдавался /)).toBeInViewport({ ratio: 0.99 });
+	await expect(card.getByText(/1\s?001 день назад/)).toBeInViewport({ ratio: 0.99 });
+	await expect(card.getByRole('button', { name: /^Выдать/ })).toBeInViewport({ ratio: 0.99 });
+	await expect(card.getByRole('button', { name: 'Печать', exact: true })).toBeInViewport({
+		ratio: 0.99
 	});
 });
 

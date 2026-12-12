@@ -57,6 +57,7 @@ fn rename(value: &str, in_orders: bool) -> DictionaryRename {
     DictionaryRename {
         value: value.to_owned(),
         in_orders,
+        stock_preview: None,
     }
 }
 
@@ -1274,6 +1275,155 @@ async fn part_type_rename_everywhere_rewrites_stock_items() -> Result<(), CoreEr
             .dictionary_usage(&admin(), DictionaryKind::PartType)
             .await?;
         assert!(usage.iter().any(|u| u.id == display && u.count == 2));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_dictionary_stock_preview_is_exact_optional_and_checked_at_write()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let kind = DictionaryKind::Brand;
+        let id = item_id(&t.core, kind, "Samsung").await;
+        let order = order_with(&t, |o| o.brand = "Samsung".into()).await;
+        let make = async |brand: &str| {
+            t.core
+                .create_stock_item(
+                    &admin(),
+                    NewStockItem {
+                        brand: brand.into(),
+                        model: "A52".into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+        };
+        let first = make("samsung").await?;
+        let other = make("Samsung S").await?;
+        let gone = make("Samsung").await?;
+        t.core
+            .delete_stock_item(&admin(), gone.id, gone.version)
+            .await?;
+        let settings = actor_with(&[Permission::SettingsManage]);
+        let reader = actor_with(&[Permission::SettingsManage, Permission::StockView]);
+        let target = "Samsung Electronics";
+        assert!(matches!(
+            t.core.dictionary_stock_preview(&settings, id, target).await,
+            Err(CoreError::Forbidden(Permission::StockView))
+        ));
+        let preview = t.core.dictionary_stock_preview(&reader, id, target).await?;
+        assert_eq!(preview.from, "Samsung");
+        assert_eq!(preview.items.len(), 1);
+        assert_eq!(preview.items[0].id, first.id);
+        assert_eq!(preview.items[0].display_name, "samsung A52");
+        let req = |token| DictionaryRename {
+            stock_preview: Some(token),
+            ..rename(target, true)
+        };
+        assert!(matches!(
+            t.core
+                .rename_dictionary_item_everywhere(&reader, id, req(preview.token.clone()))
+                .await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        let extra = make("Samsung").await?;
+        assert_validation(
+            t.core
+                .rename_dictionary_item_everywhere(&admin(), id, req(preview.token))
+                .await,
+            &[("stock_preview", "stale")],
+        );
+        assert_eq!(reload(&t, &order).await.version, order.version);
+        assert_eq!(
+            t.core.get_stock_item(&admin(), first.id).await?.brand,
+            "samsung"
+        );
+        let refreshed = t
+            .core
+            .dictionary_stock_preview(&admin(), id, target)
+            .await?;
+        assert_eq!(refreshed.items.len(), 2);
+        let result = t
+            .core
+            .rename_dictionary_item_everywhere(&admin(), id, req(refreshed.token))
+            .await?;
+        assert_eq!((result.records_changed, result.stock_changed), (1, 2));
+        assert_eq!(reload(&t, &order).await.brand, target);
+        for before in [first, extra] {
+            let item = t.core.get_stock_item(&admin(), before.id).await?;
+            assert_eq!(item.brand, target);
+            assert_eq!(item.display_name, "Samsung Electronics A52");
+            assert_eq!(item.version, before.version + 1);
+            let history = t
+                .core
+                .stock_item_history(&admin(), item.id, PageRequest::default())
+                .await?;
+            assert_eq!(history.items[0].summary, "Изменено: бренд (из справочника)");
+        }
+        assert_eq!(
+            t.core.get_stock_item(&admin(), other.id).await?.brand,
+            "Samsung S"
+        );
+        assert_eq!(
+            audit_details(&t.core, "dictionary.renamed").await[0]["stock_changed"],
+            2
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stock_and_orders_can_be_renamed_independently_for_shared_fields() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let item = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    device_type: "Устройство X".into(),
+                    color: "Цвет X".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let order = order_with(&t, |o| {
+            o.device_type = "Устройство X".into();
+            o.color = "Цвет X".into();
+        })
+        .await;
+        for (kind, old, target) in [
+            (DictionaryKind::DeviceType, "Устройство X", "Устройство Y"),
+            (DictionaryKind::Color, "Цвет X", "Цвет Y"),
+        ] {
+            let id = t.core.add_dictionary_item(&admin(), kind, old).await?.id;
+            let preview = t
+                .core
+                .dictionary_stock_preview(&admin(), id, target)
+                .await?;
+            let result = t
+                .core
+                .rename_dictionary_item_everywhere(
+                    &admin(),
+                    id,
+                    DictionaryRename {
+                        stock_preview: Some(preview.token),
+                        ..rename(target, false)
+                    },
+                )
+                .await?;
+            assert_eq!((result.records_changed, result.stock_changed), (0, 1));
+            let plain = t
+                .core
+                .rename_dictionary_item_everywhere(&admin(), id, rename(old, true))
+                .await?;
+            assert_eq!(plain.stock_changed, 0);
+        }
+        assert_eq!(reload(&t, &order).await.version, order.version);
+        assert_eq!(
+            t.core.get_stock_item(&admin(), item.id).await?.display_name,
+            "Устройство Y Цвет Y"
+        );
     }
     Ok(())
 }

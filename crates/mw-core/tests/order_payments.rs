@@ -1039,3 +1039,253 @@ async fn receipts_follow_payment_day_and_preserve_missing_methods() -> Result<()
     }
     Ok(())
 }
+
+fn without_repair(
+    outcome: mw_core::NoRepairOutcome,
+    fee: i64,
+    master: Option<i64>,
+) -> IssueRequest {
+    IssueRequest {
+        expected_paid: Some(Money::from_rubles(500)),
+        without_repair: Some(mw_core::WithoutRepair {
+            outcome,
+            reason: "  Нет запчастей  ".into(),
+            diagnostic_price: Money::from_rubles(fee),
+            master_user_id: master,
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn without_repair_free_refusal_preserves_prepayment_and_replays() -> Result<(), CoreError> {
+    use mw_domain::money::PriceAdjustment;
+    for t in cores().await {
+        let o = priced(&t).await;
+        let o = t
+            .core
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                OrderPatch {
+                    warranty: Some("90 дней".into()),
+                    work_done: Some("Разборка".into()),
+                    discount_rule: Some(PriceAdjustment::PercentBps(1000)),
+                    urgency_rule: Some(PriceAdjustment::Amount(Money::from_rubles(100))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let req = without_repair(mw_core::NoRepairOutcome::Declined, 0, None);
+        let (issued, replayed) = t
+            .core
+            .issue_order_marked(&admin(), o.id, o.version, req.clone())
+            .await?;
+        assert!(!replayed);
+        assert!(issued.issued_at.is_some());
+        assert_eq!(issued.master_user_id, None);
+        assert_eq!(issued.final_price, Some(Money::ZERO));
+        assert_eq!(issued.discount_rule, PriceAdjustment::Amount(Money::ZERO));
+        assert_eq!(issued.urgency_rule, PriceAdjustment::Amount(Money::ZERO));
+        assert_eq!(
+            issued.work_done,
+            "Без ремонта\nОтказ клиента. Нет запчастей"
+        );
+        assert!(mw_domain::report::is_without_repair(&issued.work_done));
+        assert_eq!(issued.warranty, "Без гарантии");
+        assert_eq!(issued.warranty_term.unwrap().value, 0);
+        let event = last_audit(&t.core, o.id).await;
+        assert_eq!(event.details.unwrap()["without_repair"], "declined");
+        let sums = t.core.list_order_payments(&admin(), o.id).await?;
+        assert_eq!(sums.payments.len(), 1);
+        assert_eq!(sums.paid, Money::from_rubles(500));
+        assert_eq!(issued.prepayment, sums.paid);
+        assert_eq!(
+            t.core
+                .issue_order_marked(&admin(), o.id, o.version, req)
+                .await?,
+            (issued, true)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_repair_checks_reason_master_fee_and_actual_payments_atomically()
+-> Result<(), CoreError> {
+    use mw_core::NoRepairOutcome::*;
+    for t in cores().await {
+        let o = priced(&t).await;
+        let master = common::make_master(&t.core, "Мастер").await;
+        let issue = async |req| {
+            t.core
+                .issue_order_with(&admin(), o.id, o.version, req)
+                .await
+        };
+        for outcome in [Declined, Diagnostics, Impossible] {
+            let mut req = without_repair(outcome, 0, Some(master));
+            req.without_repair.as_mut().unwrap().reason = "  ".into();
+            assert_validation(issue(req).await, &[("reason", "required_for_issue")]);
+        }
+        for (outcome, fee) in [(Declined, 1), (Diagnostics, 0), (Impossible, 0)] {
+            assert_validation(
+                issue(without_repair(outcome, fee, None)).await,
+                &[("master", "required_for_issue")],
+            );
+        }
+        assert_validation(
+            issue(without_repair(Declined, -1, None)).await,
+            &[("diagnostic_price", "out_of_range")],
+        );
+        let mut req = without_repair(Diagnostics, 800, Some(master));
+        req.expected_paid = Some(Money::ZERO);
+        assert_validation(issue(req.clone()).await, &[("payment", "paid_changed")]);
+        req.expected_paid = None;
+        req.payment = Some(Money::from_rubles(301));
+        assert_validation(issue(req.clone()).await, &[("payment", "out_of_range")]);
+        req.payment = Some(Money::from_rubles(300));
+        req.payment_time = Some(chrono::NaiveTime::from_hms_opt(9, 1, 0).unwrap());
+        assert_validation(
+            issue(req.clone()).await,
+            &[("payment_time", "payment_time")],
+        );
+        assert_eq!(t.core.get_order(&admin(), o.id).await?, o);
+        req.payment_time = None;
+        let issued = issue(req.clone()).await?;
+        assert_eq!(issued.final_price, Some(Money::from_rubles(800)));
+        assert_eq!(issued.master_user_id, Some(master));
+        assert_eq!(
+            issued.work_done,
+            "Без ремонта\nТолько диагностика. Нет запчастей"
+        );
+        assert_eq!(issue(req).await?, issued);
+        let sums = t.core.list_order_payments(&admin(), o.id).await?;
+        assert_eq!(sums.payments.len(), 2);
+        assert_eq!(sums.paid, Money::from_rubles(800));
+        let next = priced(&t).await;
+        let result = t
+            .core
+            .issue_order_with(
+                &admin(),
+                next.id,
+                next.version,
+                without_repair(Impossible, 0, Some(master)),
+            )
+            .await?;
+        assert_eq!(
+            result.work_done,
+            "Без ремонта\nРемонт невозможен. Нет запчастей"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_repair_decline_keeps_an_unlinked_legacy_master() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut bundle = common::sample_bundle();
+        bundle
+            .orders
+            .iter_mut()
+            .find(|o| o.id == 10)
+            .unwrap()
+            .master = "-".into();
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let o = t.core.get_order(&admin(), 10).await?;
+        assert_eq!(o.master_user_id, None);
+        assert_eq!(o.master, "-");
+        let mut req = without_repair(mw_core::NoRepairOutcome::Declined, 0, None);
+        req.expected_paid = Some(Money::ZERO);
+        let issued = t
+            .core
+            .issue_order_with(&admin(), o.id, o.version, req)
+            .await?;
+        assert_eq!(issued.master, o.master);
+        assert_eq!(issued.master_user_id, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_repair_undo_return_allows_only_the_unchanged_free_decline() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let o = priced(&t).await;
+        let req = without_repair(mw_core::NoRepairOutcome::Declined, 0, None);
+        let issued = t
+            .core
+            .issue_order_with(&admin(), o.id, o.version, req)
+            .await?;
+        let back = t
+            .core
+            .change_status(&admin(), o.id, issued.version, o.status_id)
+            .await?;
+        let restore = async |version| {
+            t.core
+                .change_status_with(&admin(), o.id, version, issued.status_id, false)
+                .await
+        };
+        assert_validation(
+            t.core.issue_order(&admin(), o.id, back.version).await,
+            &[("master", "required_for_issue")],
+        );
+        let restored = restore(back.version).await?;
+        assert_eq!(restored.issued_at, issued.issued_at);
+        assert_eq!(restored.work_done, issued.work_done);
+        assert_eq!(restored.prepayment, issued.prepayment);
+        let back = t
+            .core
+            .change_status(&admin(), o.id, restored.version, o.status_id)
+            .await?;
+        let restored = restore(back.version).await?;
+        let back = t
+            .core
+            .change_status(&admin(), o.id, restored.version, o.status_id)
+            .await?;
+        let changed = t
+            .core
+            .update_order(
+                &admin(),
+                o.id,
+                back.version,
+                OrderPatch {
+                    final_price: Some(Some(Money::from_rubles(500))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_validation(
+            restore(changed.version).await,
+            &[("master", "required_for_issue")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_repair_cannot_replace_the_result_of_an_already_issued_order()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        issuable(&t).await;
+        let other = bought(&t).await;
+        let o = priced(&t).await;
+        let issued = t
+            .core
+            .issue_order_with(&admin(), o.id, o.version, with_payment(3000))
+            .await?;
+        let mut req = without_repair(mw_core::NoRepairOutcome::Declined, 0, None);
+        req.status_id = Some(other);
+        req.expected_paid = Some(Money::from_rubles(3500));
+        assert_validation(
+            t.core
+                .issue_order_with(&admin(), o.id, issued.version, req)
+                .await,
+            &[("status_id", "issued")],
+        );
+        assert_eq!(t.core.get_order(&admin(), o.id).await?, issued);
+    }
+    Ok(())
+}

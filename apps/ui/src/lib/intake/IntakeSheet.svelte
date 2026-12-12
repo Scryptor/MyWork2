@@ -3,6 +3,7 @@
      waits on this device, and the photos on the server under the key of the draft, until the order is
      accepted or the intake is cancelled. -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, paymentTime } from '#lib/format/date.js';
@@ -779,6 +780,7 @@
 				<Textarea
 					id={FIELDS.malfunction}
 					label={t.malfunction}
+					focusShortcut={workspaceKeys.value.malfunction}
 					required
 					bind:value={() => draft.malfunction, editMalfunction}
 					error={errors.malfunction}

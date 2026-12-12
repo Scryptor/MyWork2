@@ -323,6 +323,10 @@ impl Generator {
                     align = align_name(*align),
                 );
             }
+            BlockBody::Pattern { size_mm, align } => {
+                let side = mm(f64::from(*size_mm).min(width_mm).max(0.0));
+                let _ = write!(out, "unlock-pattern({side}, {})", align_name(*align));
+            }
             BlockBody::Qr {
                 link,
                 size_mm,

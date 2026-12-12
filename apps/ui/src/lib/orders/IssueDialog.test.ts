@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { printSettings } from '#lib/print/settings.svelte.js';
@@ -352,4 +352,105 @@ it('без права на кассу выдаёт заказ без оплат�
 	} finally {
 		canCash.mockReturnValue(true);
 	}
+});
+
+beforeAll(() => {
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.releasePointerCapture ??= () => {};
+	Element.prototype.scrollIntoView ??= () => {};
+});
+
+async function outcome(ui: ReturnType<typeof userEvent.setup>, name: string, field = 'Результат') {
+	screen.getByRole('combobox', { name: new RegExp(field) }).focus();
+	await ui.keyboard('{Enter}');
+	const options = await screen.findAllByRole('option', { hidden: true });
+	await ui.click(options.find((o) => o.textContent?.trim() === name)!);
+}
+
+it('бесплатный отказ учитывает переплату, требует пояснение и не предлагает принять деньги', async () => {
+	const { ui, onissue } = show();
+	await outcome(ui, 'Отказ клиента');
+	expect(screen.getByText('К возврату 500 ₽')).toBeInTheDocument();
+	expect(screen.getByText(/без гарантии/i)).toBeInTheDocument();
+	expect(take()).toBeNull();
+	expect(screen.queryByRole('textbox', { name: 'Скидка' })).toBeNull();
+	await ui.click(withoutPrint());
+	const reason = screen.getByRole('textbox', { name: /Причина отказа/ });
+	expect(reason).toHaveFocus();
+	expect(onissue).not.toHaveBeenCalled();
+	await ui.type(reason, '  Не устроила цена  ');
+	await ui.click(withoutPrint());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({
+			without_repair: {
+				outcome: 'declined',
+				reason: 'Не устроила цена',
+				diagnostic_price: 0,
+				master_user_id: null
+			},
+			payment: null,
+			printAct: false
+		})
+	);
+});
+
+it('диагностика хранит отдельный черновик, требует мастера и ограничивает доплату', async () => {
+	const { ui, onissue, props, rerender } = show();
+	await rerender({
+		...props,
+		dictionaries: { masters: [{ id: 5, display_name: 'Иван', active: true }], warranty: [] }
+	});
+	const works = () => screen.getByRole('textbox', { name: 'Выполненные работы' });
+	await ui.type(works(), 'Замена дисплея');
+	await outcome(ui, 'Только диагностика');
+	await ui.type(screen.getByRole('textbox', { name: /Заключение/ }), 'Требуется новый шлейф');
+	const price = screen.getByRole('textbox', { name: /Стоимость диагностики/ });
+	await ui.clear(price);
+	await ui.type(price, '800');
+	expect(amount()).toHaveDisplayValue('300');
+	await ui.click(submit());
+	const master = screen.getByRole('combobox', { name: /Мастер/ });
+	expect(master).toHaveFocus();
+	await outcome(ui, 'Иван', 'Мастер');
+	await ui.clear(amount());
+	await ui.type(amount(), '301');
+	await ui.click(submit());
+	expect(onissue).not.toHaveBeenCalled();
+	await outcome(ui, 'Ремонт выполнен');
+	expect(works()).toHaveValue('Замена дисплея');
+	expect(amount()).toHaveDisplayValue(/3\s000/);
+	await outcome(ui, 'Только диагностика');
+	expect(screen.getByRole('textbox', { name: /Заключение/ })).toHaveValue('Требуется новый шлейф');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({
+			without_repair: {
+				outcome: 'diagnostics',
+				reason: 'Требуется новый шлейф',
+				diagnostic_price: 80000,
+				master_user_id: 5
+			},
+			payment: 30000,
+			printAct: true
+		})
+	);
+});
+
+it('при повторной выдаче предупреждает о старой отметке до изменения работ или выбора результата', async () => {
+	const { ui, onissue, props, rerender } = show();
+	const work_done = 'Без ремонта\nТолько диагностика. Требуется шлейф';
+	await rerender({ ...props, open: false });
+	await rerender({
+		...props,
+		order: { ...props.order, work_done, issued_at: '2026-11-25T10:00:00' }
+	});
+	const field = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	expect(field).toHaveValue(work_done);
+	await ui.click(submit());
+	expect(onissue).not.toHaveBeenCalled();
+	expect(screen.getByText(/Осталась отметка «Без ремонта»/)).toBeInTheDocument();
+	await ui.clear(field);
+	await ui.type(field, 'Установлен шлейф');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ work_done: 'Установлен шлейф' }));
 });

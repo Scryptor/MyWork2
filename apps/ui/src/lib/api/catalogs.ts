@@ -6,6 +6,8 @@ import type { CatalogUsage } from '$api/CatalogUsage';
 import type { DictionaryKind } from '$api/DictionaryKind';
 import type { DictionaryMerge } from '$api/DictionaryMerge';
 import type { DictionaryRename } from '$api/DictionaryRename';
+import type { DictionaryStockPreview } from '$api/DictionaryStockPreview';
+import type { DictionaryValue } from '$api/DictionaryValue';
 import type { NewStatus } from '$api/NewStatus';
 import type { NextOrderNumber } from '$api/NextOrderNumber';
 import type { RewriteResult } from '$api/RewriteResult';
@@ -75,6 +77,9 @@ export const reorderDictionary = (kind: DictionaryKind, orderedIds: number[], se
 	request<void>('PUT', `/dictionaries/${kind}/order`, {
 		body: { ordered_ids: orderedIds, seen_ids: seenIds }
 	});
+
+export const dictionaryStockPreview = (id: number, body: DictionaryValue) =>
+	request<DictionaryStockPreview>('POST', `/dictionary-items/${id}/stock-preview`, { body });
 
 export const renameDictionaryItem = (id: number, body: DictionaryRename) =>
 	request<RewriteResult>('POST', `/dictionary-items/${id}/rename`, { body });

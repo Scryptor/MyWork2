@@ -3,24 +3,23 @@
 	import type { PaymentMethod } from '$api/PaymentMethod';
 	import type { IssueRequest } from '$api/IssueRequest';
 	import type { PriceAdjustment } from '$api/PriceAdjustment';
-	/** What the dialog fills in before the order is issued. */
-	export interface IssueValues extends Pick<IssueRequest, 'payment_method' | 'payment_time'> {
-		work_done: string;
-		/** The master — a user marked «Мастер»; null — not chosen. */
-		master_user_id: number | null;
-		final_price: number | null;
-		discount_rule: PriceAdjustment;
-		urgency_rule: PriceAdjustment;
+	import type { NoRepairOutcome } from '$api/NoRepairOutcome';
+	import type { WithoutRepair } from '$api/WithoutRepair';
+	import type { Order } from '$api/Order';
+	export type RepairValues = Pick<
+		Order,
+		'work_done' | 'master_user_id' | 'final_price' | 'discount_rule' | 'urgency_rule' | 'warranty'
+	>;
+	export type IssueValues = Pick<IssueRequest, 'payment_method' | 'payment_time'> & {
 		printAct: boolean;
-		warranty: string;
 		payment: number | null;
 		copies?: number;
-	}
+	} & ((RepairValues & { without_repair?: never }) | { without_repair: WithoutRepair });
 </script>
 
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
-	import type { Order } from '$api/Order';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
@@ -86,6 +85,8 @@
 	};
 	/** Fields of the server's errors and where they are shown. */
 	const SERVER_FIELDS: Record<string, Key> = {
+		reason: 'work',
+		diagnostic_price: 'price',
 		work_done: 'work',
 		master: 'master',
 		master_user_id: 'master',
@@ -102,6 +103,24 @@
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	let copies = $state(1);
+	type Outcome = 'repaired' | NoRepairOutcome;
+	const outcomes = (Object.keys(t.issueOutcomes) as Outcome[]).map((value) => ({
+		value,
+		label: t.issueOutcomes[value]
+	}));
+	let outcome = $state<Outcome>('repaired');
+	const repaired = $derived(outcome === 'repaired');
+	let reason = $state('');
+	let diagnostic = $state<number | null>(0);
+	let diagnosticInvalid = $state(false);
+	function chooseOutcome(next: Outcome | null) {
+		if (!next || next === outcome) return;
+		outcome = next;
+		enteredPayment = undefined;
+		paymentInvalid = false;
+		serverErrors = {};
+		failure = null;
+	}
 	let work = $state('');
 	const typicalWorks = $derived(
 		(dictionaries.work_done ?? []).map((value) => ({ value, label: value }))
@@ -117,8 +136,9 @@
 	let discount = $state<PriceAdjustment>({ amount: 0 });
 	let urgency = $state<PriceAdjustment>({ amount: 0 });
 	let urgencyInvalid = $state(false);
-	const discountSum = $derived(adjustmentAmount(discount, price));
-	const urgencySum = $derived(adjustmentAmount(urgency, price));
+	const total = $derived(repaired ? price : diagnostic);
+	const discountSum = $derived(repaired ? adjustmentAmount(discount, price) : 0);
+	const urgencySum = $derived(repaired ? adjustmentAmount(urgency, price) : 0);
 	let warranty = $state('');
 	let takePayment = $state(true);
 	let method = $state<PaymentMethod>('cash');
@@ -214,6 +234,10 @@
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
+			outcome = 'repaired';
+			reason = '';
+			diagnostic = 0;
+			diagnosticInvalid = false;
 			copies = printSettings.actCopies;
 			takePayment = true;
 			method = 'cash';
@@ -226,43 +250,71 @@
 	});
 
 	/** «Обязательно при выдаче» (spec 6.8): the settings give the whole set of what is required. */
-	const needs = $derived({
-		work: app.settings.issue_required.includes('work_done'),
-		master: app.settings.issue_required.includes('master'),
-		price: app.settings.issue_required.includes('final_price'),
-		warranty: app.settings.issue_required.includes('warranty')
-	});
+	const needs = $derived(
+		repaired
+			? {
+					work: app.settings.issue_required.includes('work_done'),
+					master: app.settings.issue_required.includes('master'),
+					price: app.settings.issue_required.includes('final_price'),
+					warranty: app.settings.issue_required.includes('warranty')
+				}
+			: {
+					work: true,
+					master: outcome !== 'declined' || (diagnostic ?? 0) > 0,
+					price: true,
+					warranty: false
+				}
+	);
 	const missing = $derived({
-		work: needs.work && work.trim() === '',
+		work: needs.work && (repaired ? work : reason).trim() === '',
 		master: needs.master && master === null,
-		price: needs.price && price === null,
+		price: needs.price && total === null,
 		warranty: needs.warranty && warranty.trim() === ''
 	});
-	const wrong = $derived([
-		...(priceInvalid ? [t.issuePrice] : []),
-		...(discountInvalid ? [t.discount] : []),
-		...(urgencyInvalid ? [t.urgency] : [])
-	]);
+	// После возврата в работу прежнее заключение можно скопировать. Оставленный
+	// отдельной строкой признак отнесёт новый ремонт к отказам также и в отчёте.
+	const previousNoRepair = $derived(
+		repaired &&
+			order?.work_done.startsWith(t.noRepairMarker + '\n') &&
+			work.split(/[,;\r\n]/).some((part) => part.trim() === t.noRepairMarker)
+	);
+	const wrong = $derived(
+		repaired
+			? [
+					...(priceInvalid ? [t.issuePrice] : []),
+					...(discountInvalid ? [t.discount] : []),
+					...(urgencyInvalid ? [t.urgency] : [])
+				]
+			: diagnosticInvalid
+				? [t.diagnosticPrice]
+				: []
+	);
 	// A wrong amount leaves the sum unknown.
 	const pay = $derived(
 		paid !== null && wrong.length === 0
-			? remaining({ final_price: price, discount: discountSum, urgency_fee: urgencySum }, paid)
+			? remaining({ final_price: total, discount: discountSum, urgency_fee: urgencySum }, paid)
 			: null
 	);
 	const canCollect = $derived(app.can('cash') && pay !== null && pay > 0);
 	const collecting = $derived(canCollect && takePayment);
 	const amount = $derived(enteredPayment === undefined ? pay : enteredPayment);
+	const excess = $derived(!repaired && pay !== null && amount !== null && amount > pay);
 	/** What stops the issue, in the order of the fields: an empty required field or a wrong amount. */
 	const blocking = $derived<Record<Key, boolean>>({
-		work: missing.work,
+		work: missing.work || previousNoRepair === true,
 		master: missing.master,
-		price: missing.price || priceInvalid,
-		discount: discountInvalid,
-		urgency: urgencyInvalid,
-		payment: collecting && (paymentInvalid || (amount ?? 0) <= 0),
+		price: missing.price || (repaired ? priceInvalid : diagnosticInvalid),
+		discount: repaired && discountInvalid,
+		urgency: repaired && urgencyInvalid,
+		payment: collecting && (paymentInvalid || (amount ?? 0) <= 0 || excess),
 		warranty: missing.warranty
 	});
-	const payLine = $derived(`${t.toPay} ${pay === null ? '—' : formatMoney(pay)}`);
+	const refund = $derived(!repaired && pay !== null && pay < 0);
+	const payLine = $derived(
+		refund && pay !== null
+			? t.toRefund(formatMoney(-pay))
+			: `${t.toPay} ${pay === null ? '—' : formatMoney(pay)}`
+	);
 	const noWarranty = $derived(order !== null && isNoWarranty(order) && warranty === order.warranty);
 
 	function drop(k: Key) {
@@ -285,14 +337,27 @@
 		serverErrors = {};
 		failure = null;
 		try {
+			const result =
+				outcome === 'repaired'
+					? {
+							work_done: work.trim(),
+							master_user_id: master,
+							final_price: price,
+							discount_rule: discount,
+							urgency_rule: urgency,
+							warranty: warranty.trim()
+						}
+					: {
+							without_repair: {
+								outcome,
+								reason: reason.trim(),
+								diagnostic_price: diagnostic ?? 0,
+								master_user_id: master
+							}
+						};
 			await onissue({
-				work_done: work.trim(),
-				master_user_id: master,
-				final_price: price,
-				discount_rule: discount,
-				urgency_rule: urgency,
+				...result,
 				printAct,
-				warranty: warranty.trim(),
 				payment: collecting ? amount : null,
 				...(collecting ? { payment_method: method, payment_time: paymentTime(time) } : {}),
 				...(printAct && canPrintDirectly() ? { copies } : {})
@@ -349,6 +414,11 @@
 		<div class="issue">
 			<Callout tone="warning">{issuedNotice}</Callout>
 			<strong>{t.issueDraft}</strong>
+			{#if !repaired}
+				<div class="previous">
+					{t.issueOutcomes[outcome]} · {formatMoney(diagnostic ?? 0)}<br />{reason}
+				</div>
+			{/if}
 			{#each unsavedFields() as field (field.key)}
 				<div>
 					<div class="muted">{draftLabels[field.key]}</div>
@@ -359,28 +429,63 @@
 	{:else if order}
 		<div class="issue">
 			{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
-			<Textarea
-				id={IDS.work}
-				label={t.workDone}
-				required={needs.work}
-				bind:value={
-					() => work,
-					(v) => {
-						work = v;
-						drop('work');
-					}
-				}
-				error={missing.work ? t.required : serverErrors.work}
+			<Select
+				label={t.issueResult}
+				items={outcomes}
+				bind:value={() => outcome, chooseOutcome}
+				disabled={busy}
 			/>
-			{@render previous('work')}
-			{#if typicalWorks.length > 0}
-				<Select
-					label={t.typicalWork}
-					placeholder={t.addWork}
-					items={typicalWorks}
-					bind:value={() => null, addWork}
-					disabled={busy}
+			{#if outcome !== 'repaired'}
+				<Textarea
+					id={IDS.work}
+					label={t.issueReasons[outcome]}
+					focusShortcut={workspaceKeys.value.workDone}
+					required
+					bind:value={
+						() => reason,
+						(v) => {
+							reason = v;
+							drop('work');
+						}
+					}
+					error={missing.work ? t.required : serverErrors.work}
+					hint={t.withoutRepairHint}
 				/>
+				{#if order.work_done.trim()}
+					<details class="muted">
+						<summary>{t.replacedWork}</summary>
+						<div class="previous">{order.work_done}</div>
+					</details>
+				{/if}
+			{:else}
+				<Textarea
+					id={IDS.work}
+					label={t.workDone}
+					focusShortcut={workspaceKeys.value.workDone}
+					required={needs.work}
+					bind:value={
+						() => work,
+						(v) => {
+							work = v;
+							drop('work');
+						}
+					}
+					error={previousNoRepair
+						? t.checkPreviousResult
+						: missing.work
+							? t.required
+							: serverErrors.work}
+				/>
+				{@render previous('work')}
+				{#if typicalWorks.length > 0}
+					<Select
+						label={t.typicalWork}
+						placeholder={t.addWork}
+						items={typicalWorks}
+						bind:value={() => null, addWork}
+						disabled={busy}
+					/>
+				{/if}
 			{/if}
 			<Select
 				id={IDS.master}
@@ -397,58 +502,76 @@
 				error={missing.master ? t.required : serverErrors.master}
 			/>
 			{@render previous('master')}
-			<MoneyInput
-				id={IDS.price}
-				label={t.issuePrice}
-				required={needs.price}
-				bind:value={
-					() => price,
-					(v) => {
-						price = v;
-						drop('price');
+			{#if repaired}
+				<MoneyInput
+					id={IDS.price}
+					label={t.issuePrice}
+					required={needs.price}
+					bind:value={
+						() => price,
+						(v) => {
+							price = v;
+							drop('price');
+						}
 					}
-				}
-				bind:invalid={priceInvalid}
-				error={missing.price && !priceInvalid ? t.required : serverErrors.price}
-			/>
-			{@render previous('price')}
-			<div class="pair">
-				<div class="amount">
-					<AdjustmentInput
-						id={IDS.discount}
-						label={t.discount}
-						{price}
-						bind:value={
-							() => discount,
-							(v) => {
-								discount = v;
-								drop('discount');
+					bind:invalid={priceInvalid}
+					error={missing.price && !priceInvalid ? t.required : serverErrors.price}
+				/>
+				{@render previous('price')}
+				<div class="pair">
+					<div class="amount">
+						<AdjustmentInput
+							id={IDS.discount}
+							label={t.discount}
+							{price}
+							bind:value={
+								() => discount,
+								(v) => {
+									discount = v;
+									drop('discount');
+								}
 							}
-						}
-						bind:invalid={discountInvalid}
-						error={serverErrors.discount}
-					/>
-					{@render previous('discount')}
-				</div>
-				<div class="amount">
-					<AdjustmentInput
-						id={IDS.urgency}
-						label={t.urgency}
-						{price}
-						urgency
-						bind:value={
-							() => urgency,
-							(v) => {
-								urgency = v;
-								drop('urgency');
+							bind:invalid={discountInvalid}
+							error={serverErrors.discount}
+						/>
+						{@render previous('discount')}
+					</div>
+					<div class="amount">
+						<AdjustmentInput
+							id={IDS.urgency}
+							label={t.urgency}
+							{price}
+							urgency
+							bind:value={
+								() => urgency,
+								(v) => {
+									urgency = v;
+									drop('urgency');
+								}
 							}
-						}
-						bind:invalid={urgencyInvalid}
-						error={serverErrors.urgency}
-					/>
-					{@render previous('urgency')}
+							bind:invalid={urgencyInvalid}
+							error={serverErrors.urgency}
+						/>
+						{@render previous('urgency')}
+					</div>
 				</div>
-			</div>
+			{:else}
+				<MoneyInput
+					id={IDS.price}
+					label={t.diagnosticPrice}
+					required
+					bind:value={
+						() => diagnostic,
+						(v) => {
+							diagnostic = v;
+							drop('price');
+						}
+					}
+					bind:invalid={diagnosticInvalid}
+					hint={t.diagnosticHint}
+					error={missing.price && !diagnosticInvalid ? t.required : serverErrors.price}
+				/>
+			{/if}
 			<div class="sum num">
 				<p class="to-pay" class:negative={pay !== null && pay < 0}>{payLine}</p>
 				{#if wrong.length > 0}
@@ -464,6 +587,14 @@
 					{:else}
 						<p class="muted" role="status">{t.payments.loading}</p>
 					{/if}
+				{:else if !repaired}
+					<p class="muted">
+						{t.diagnosticBreakdown(
+							diagnostic === null ? '—' : formatMoney(diagnostic),
+							formatMoney(paid)
+						)}
+					</p>
+					{#if refund}<p class="wrong">{t.refundHint}</p>{/if}
 				{:else}
 					<p class="muted">
 						{t.issueBreakdown(
@@ -491,9 +622,11 @@
 						}
 						bind:invalid={paymentInvalid}
 						error={takePayment
-							? blocking.payment
-								? t.payments.issuePositive
-								: serverErrors.payment
+							? excess
+								? t.diagnosticExcess
+								: blocking.payment
+									? t.payments.issuePositive
+									: serverErrors.payment
 							: undefined}
 					/>
 				</div>
@@ -501,22 +634,24 @@
 					<PaymentFields id="issue-payment-time" bind:method bind:time disabled={busy} />
 				{/if}
 			{/if}
-			<Combobox
-				id={IDS.warranty}
-				label={t.warranty}
-				required={needs.warranty}
-				items={warrantyItems}
-				hint={noWarranty ? t.noWarranty : undefined}
-				bind:value={
-					() => warranty,
-					(v) => {
-						warranty = v;
-						drop('warranty');
+			{#if repaired}
+				<Combobox
+					id={IDS.warranty}
+					label={t.warranty}
+					required={needs.warranty}
+					items={warrantyItems}
+					hint={noWarranty ? t.noWarranty : undefined}
+					bind:value={
+						() => warranty,
+						(v) => {
+							warranty = v;
+							drop('warranty');
+						}
 					}
-				}
-				error={missing.warranty ? t.required : serverErrors.warranty}
-			/>
-			{@render previous('warranty')}
+					error={missing.warranty ? t.required : serverErrors.warranty}
+				/>
+				{@render previous('warranty')}
+			{/if}
 			{#if canPrintDirectly()}
 				<QuantityInput
 					label={ru.print.actCopies}

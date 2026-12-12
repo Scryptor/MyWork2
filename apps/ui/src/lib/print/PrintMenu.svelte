@@ -2,6 +2,7 @@
      was issued, and «Предпросмотр…» of the act Ctrl/⌘P prints, where the others can be chosen too. On a
      phone the button is an icon. -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Printer from '@lucide/svelte/icons/printer';
 	import type { DocumentKind } from '$api/DocumentKind';
@@ -41,7 +42,7 @@
 			label: canPrintDirectly()
 				? t.menuCopies(documentName(kind), printTarget(kind).copies)
 				: documentName(kind),
-			shortcut: kind === main ? 'Mod+P' : undefined,
+			shortcut: kind === main ? workspaceKeys.value.printAct : undefined,
 			onselect: () => onprint(kind)
 		});
 		const warranty = kinds.filter((k) => k.startsWith('warranty_'));

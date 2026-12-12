@@ -46,6 +46,11 @@ export function formatShortcut(spec: string, opts?: { mac?: boolean }): string {
 	return out.join(mac ? '' : ' ');
 }
 
+/** На ПК AltGr при вводе символа может приходить как Ctrl+Alt. На Mac Option — обычный Alt. */
+export function isTextComposition(e: KeyboardEvent, mac = isMac()): boolean {
+	return e.isComposing || e.keyCode === 229 || (!mac && e.getModifierState?.('AltGraph') === true);
+}
+
 export function matchShortcut(e: KeyboardEvent, spec: string, opts?: { mac?: boolean }): boolean {
 	const mac = opts?.mac ?? isMac();
 	const s = parse(spec);
@@ -53,6 +58,7 @@ export function matchShortcut(e: KeyboardEvent, spec: string, opts?: { mac?: boo
 	const wantCtrl = s.ctrl || (s.mod && !mac);
 	if (!!e.metaKey !== wantMeta || !!e.ctrlKey !== wantCtrl || !!e.altKey !== s.alt) return false;
 
+	if (isTextComposition(e, mac)) return false;
 	if (s.key === '?') return e.key === '?'; // Shift is part of the character
 	// Size keys: «+» sits on Shift+Equal on many layouts, so Shift does not matter; «−» is the same.
 	if (s.key === 'Plus') return e.code === 'Equal' || e.code === 'NumpadAdd';

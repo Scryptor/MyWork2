@@ -53,7 +53,41 @@ pub(crate) async fn guard_database_access(
     Ok(next.run(req).await)
 }
 
-/// Ограничивает время обработки: дольше `limit` — 503 `unavailable`. Две локальные проверки могут идти дольше.
+/// Срок ответа для сервера и сетевого рабочего места. Путь передаётся без строки запроса.
+pub fn request_timeout(method: &Method, path: &str) -> Duration {
+    time_limit(method, path, crate::REQUEST_TIMEOUT)
+}
+
+fn time_limit(method: &Method, path: &str, ordinary: Duration) -> Duration {
+    use mw_core::documents::{RENDER_BUDGET, WORKER_STARTUP_LIMIT};
+
+    let Some(path) = path.strip_prefix("/api/v1/") else {
+        return ordinary;
+    };
+    let parts: Vec<_> = path.splitn(8, '/').collect();
+    let render = matches!(
+        (method, parts.as_slice()),
+        (
+            &Method::GET,
+            ["orders", _, "documents", _]
+                | ["documents", _]
+                | ["stock", "racks", _, "stickers"]
+                | ["stock", "racks", _, "cells", _, _, "sticker"]
+        ) | (
+            &Method::POST,
+            ["documents", _, "batch"] | ["document-templates", _, "preview"]
+        )
+    );
+    if render && !parts.contains(&"") {
+        // Запуск, вся пачка, повтор стандартным шаблоном при отказе своего кода,
+        // запас на остановку процесса и передачу результата.
+        WORKER_STARTUP_LIMIT + RENDER_BUDGET * 2 + Duration::from_secs(5)
+    } else {
+        ordinary
+    }
+}
+
+/// При превышении срока — 503 `timeout`. Две локальные проверки могут идти дольше.
 pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     limit: Duration,
@@ -67,7 +101,8 @@ pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
         {
             return next.run(req).await;
         }
-        match tokio::time::timeout(limit, next.run(req)).await {
+        let deadline = time_limit(req.method(), req.uri().path(), limit);
+        match tokio::time::timeout(deadline, next.run(req)).await {
             Ok(response) => response,
             Err(_) => ApiError::timed_out().into_response(),
         }
@@ -119,33 +154,21 @@ pub(crate) async fn require_local_host(req: Request, next: Next) -> Response {
     }
 }
 
-/// Маршруты загрузки вложений (`POST /orders/{id}/attachments`,
-/// `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`): только они принимают
-/// `application/octet-stream`.
+/// Только маршруты загрузки вложений и логотипа принимают `application/octet-stream`.
 fn is_upload_route(req: &Request) -> bool {
-    let logo = req.method() == Method::PUT && req.uri().path() == "/api/v1/settings/logo";
-    if req.method() != Method::POST && !logo {
+    if req.method() == Method::PUT {
+        return req.uri().path() == "/api/v1/settings/logo";
+    }
+    if req.method() != Method::POST {
         return false;
     }
-    let octet = req
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|essence| {
-            essence
-                .trim()
-                .eq_ignore_ascii_case("application/octet-stream")
-        });
-    if !octet {
-        return false;
-    }
-    if logo || req.uri().path() == "/api/v1/mobile/photos" {
+    if req.uri().path() == "/api/v1/mobile/photos" {
         return true;
     }
     let path = req.uri().path();
     [
         ("/api/v1/orders/", "/attachments"),
+        ("/api/v1/clients/", "/attachments"),
         ("/api/v1/intake-drafts/", "/attachments"),
         ("/api/v1/stock/", "/photos"),
     ]
@@ -154,7 +177,7 @@ fn is_upload_route(req: &Request) -> bool {
     .any(|id| !id.is_empty() && !id.contains('/'))
 }
 
-/// Изменяющие методы принимаются только с `Content-Type: application/json`:
+/// Изменяющие методы принимают только JSON или байты на маршрутах загрузки,
 /// чужая страница в браузере без разрешения CORS такой запрос не отправит.
 pub(crate) async fn require_json_content_type(req: Request, next: Next) -> Response {
     let changing = matches!(
@@ -162,19 +185,18 @@ pub(crate) async fn require_json_content_type(req: Request, next: Next) -> Respo
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
     if changing {
-        let is_json = req
+        let content_type = req
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.split(';').next())
-            .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"));
-        if req.method() == Method::POST
-            && req.uri().path() == "/api/v1/mobile/photos"
-            && !is_upload_route(&req)
-        {
-            return ApiError::octet_required().into_response();
-        }
-        if !is_json && !is_upload_route(&req) {
+            .unwrap_or_default()
+            .trim();
+        if is_upload_route(&req) {
+            if !content_type.eq_ignore_ascii_case("application/octet-stream") {
+                return ApiError::octet_required().into_response();
+            }
+        } else if !content_type.eq_ignore_ascii_case("application/json") {
             return ApiError::json_required().into_response();
         }
     }
@@ -224,8 +246,63 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    #[test]
+    fn batch_deadline_covers_one_startup_and_two_whole_jobs() {
+        assert_eq!(
+            crate::request_timeout(&Method::POST, "/api/v1/documents/intake_act/batch"),
+            Duration::from_secs(115)
+        );
+        assert_eq!(
+            crate::request_timeout(&Method::GET, "/api/v1/orders/3"),
+            Duration::from_secs(30)
+        );
+    }
+
     #[tokio::test]
-    async fn slow_requests_answer_503_unavailable() {
+    async fn only_render_requests_can_outlast_the_ordinary_deadline() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            "готово"
+        };
+        let app = with_timeout(
+            Router::new().route("/{*path}", axum::routing::post(slow).get(slow)),
+            Duration::from_millis(20),
+        );
+        for (method, path, status) in [
+            (
+                Method::GET,
+                "/api/v1/orders/3/documents/intake_act?format=png",
+                200,
+            ),
+            (Method::GET, "/api/v1/documents/intake_act", 200),
+            (Method::POST, "/api/v1/documents/intake_act/batch", 200),
+            (
+                Method::POST,
+                "/api/v1/document-templates/intake_act/preview",
+                200,
+            ),
+            (Method::GET, "/api/v1/stock/racks/1/stickers", 200),
+            (Method::GET, "/api/v1/stock/racks/1/cells/3/2/sticker", 200),
+            (Method::GET, "/api/v1/documents/intake_act/batch", 503),
+            (
+                Method::POST,
+                "/api/v1/document-templates/intake_act/block-code",
+                503,
+            ),
+            (Method::GET, "/api/v1/orders/3", 503),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status().as_u16(), status, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_requests_answer_503_timeout() {
         let app = with_timeout(
             Router::new().route(
                 "/",
@@ -245,7 +322,7 @@ mod tests {
         assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "unavailable");
+        assert_eq!(body["code"], "timeout");
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 <!-- The main screen «Заказы» (spec 6.1, 6.12): quick filters, the list filter, «Фильтры ▾», the table
      (cards on a phone). The view lives in the address: view.ts reads and writes it. -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -462,10 +463,11 @@
 			autocomplete="off"
 			bind:value={filter.text}
 			bind:ref={filter.ref}
+			focusShortcut={workspaceKeys.value.filter}
 			oninput={filter.typed}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut="/" />{/snippet}
+			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
 		</TextInput>
 	</div>
 {/snippet}

@@ -9,9 +9,9 @@ use mw_domain::pages::PageSelection;
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{FontSet, shared};
-use crate::model::Template;
-use crate::render::{DocsError, merge};
-use crate::typst_gen::{DocumentData, RenderOptions, render_with_logo};
+use crate::model::{Layout, Template};
+use crate::render::{DocsError, check_raster, merge};
+use crate::typst_gen::{DocumentData, RenderOptions, page_size, render_with_logo};
 
 /// Что построить: документы `docs` по шаблону `template`, подряд в одном файле.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,33 @@ pub struct Job {
     /// без него читается как «все страницы».
     #[serde(default)]
     pub pages: Option<PageSelection>,
+}
+
+impl Job {
+    /// Заведомо невыполнимое задание отклоняется ещё до запуска процесса и компиляции.
+    /// Реальное число и размеры листов дополнительно проверяются после вёрстки.
+    pub(crate) fn check_limits(&self) -> Result<(), DocsError> {
+        let sheets: usize = if self.template.layout == Layout::SheetPerCopy {
+            2
+        } else {
+            1
+        };
+        if !self.docs.is_empty() && sheets > self.limits.max_pages {
+            return Err(DocsError::TooManyPages(sheets));
+        }
+        let total = self.docs.len().saturating_mul(sheets);
+        if total > self.limits.max_total_pages {
+            return Err(DocsError::TooManyPages(total));
+        }
+        if let JobOutput::Png { dpi } = self.output {
+            check_raster(
+                page_size(&self.template, &self.options),
+                dpi,
+                self.limits.max_raster_pixels,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// В шаблоне и самих документах могут быть личные сведения.
@@ -65,7 +92,7 @@ pub struct JobLimits {
     pub max_total_pages: usize,
     /// Пикселей на страницу растра не больше (у [`JobOutput::Png`]).
     pub max_raster_pixels: f64,
-    /// Сколько может идти компиляция документов от начала задания; проверяется после каждого.
+    /// Сколько могут занять компиляция всех документов и формирование файла вместе.
     pub budget: Duration,
 }
 
@@ -78,6 +105,8 @@ pub struct JobResult {
     pub page_size_mm: (f64, f64),
     /// Среди выбранных документов есть штрихкод, который не поместился и напечатан текстом.
     pub barcode_text_only: bool,
+    /// Рекомендуемая сторона слишком мелкого QR-кода на выбранных наклейках, мм.
+    pub qr_min_size_mm: Option<u16>,
     pub bytes: JobBytes,
 }
 
@@ -110,8 +139,8 @@ pub fn run_job(job: &Job, on_compiled: &mut dyn FnMut(usize)) -> Result<JobResul
 /// страницами, всего больше `max_total_pages` — то же со всеми; с начала задания прошло больше
 /// `budget` — [`DocsError::TooSlow`]. Иначе зовётся `on_compiled` с номером документа. Один
 /// документ берётся как есть, несколько склеиваются ([`merge`]). С выбором `pages` в файл идут
-/// только эти страницы; выбранной страницы нет в документе — [`DocsError::NoPages`]. Растр сначала
-/// проверяется по первой странице файла против `max_raster_pixels` ([`DocsError::TooManyPixels`]).
+/// только эти страницы; выбранной страницы нет в документе — [`DocsError::NoPages`]. Проверяем
+/// размер растра по параметрам до компиляции, затем по каждому выбранному листу.
 pub fn run_job_with_fonts(
     job: &Job,
     fonts: &FontSet,
@@ -119,10 +148,19 @@ pub fn run_job_with_fonts(
 ) -> Result<JobResult, DocsError> {
     let started = Instant::now();
     let limits = &job.limits;
+    job.check_limits()?;
+    let check_time = || {
+        if started.elapsed() > limits.budget {
+            Err(DocsError::TooSlow)
+        } else {
+            Ok(())
+        }
+    };
     let mut docs = Vec::with_capacity(job.docs.len());
     let mut total = 0;
     let mut barcode_text_only = false;
     for (i, data) in job.docs.iter().enumerate() {
+        check_time()?;
         let (doc, text_only) = render_with_logo(
             &job.template,
             data,
@@ -148,9 +186,7 @@ pub fn run_job_with_fonts(
         if total > limits.max_total_pages {
             return Err(DocsError::TooManyPages(total));
         }
-        if started.elapsed() > limits.budget {
-            return Err(DocsError::TooSlow);
-        }
+        check_time()?;
         on_compiled(i);
         docs.push(doc);
     }
@@ -164,21 +200,25 @@ pub fn run_job_with_fonts(
         .and_then(|p| p.as_slice().first())
         .map_or(1, |&page| usize::from(page));
     let page_size_mm = doc.page_size_mm_of(first);
+    // У растра предпросмотра своё разрешение, по нему оценивать наклейку нельзя.
+    let qr_min_size_mm = job
+        .options
+        .dpi
+        .filter(|&dpi| dpi > 0 && job.template.kind.is_label())
+        .and_then(|dpi| doc.qr_min_size_mm(pages, dpi));
+    check_time()?;
     let bytes = match job.output {
         JobOutput::Pdf => JobBytes::Pdf(doc.pdf_selected(pages)?),
         JobOutput::Png { dpi } => {
-            let (w, h) = page_size_mm;
-            let px = |mm: f64| mm / 25.4 * f64::from(dpi);
-            if px(w) * px(h) > limits.max_raster_pixels {
-                return Err(DocsError::TooManyPixels);
-            }
-            JobBytes::Png(doc.png_selected(dpi, pages)?)
+            JobBytes::Png(doc.png_checked(dpi, pages, limits.max_raster_pixels, check_time)?)
         }
     };
+    check_time()?;
     Ok(JobResult {
         page_count: pages.map_or(doc.page_count(), |p| p.as_slice().len()),
         page_size_mm,
         barcode_text_only,
+        qr_min_size_mm,
         bytes,
     })
 }

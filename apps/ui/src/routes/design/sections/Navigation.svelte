@@ -8,7 +8,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Users from '@lucide/svelte/icons/users';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import { SEARCH_SHORTCUT } from '#lib/ui/commands.js';
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import {
 		AppShell,
@@ -91,29 +91,29 @@
 		{ value: 'history', label: 'История', count: 7 },
 		{ value: 'parts', label: 'Запчасти' }
 	];
-	const SHORTCUTS = [
+	const SHORTCUTS = $derived([
 		{
 			title: 'Общие',
 			items: [
-				{ label: 'Найти или выполнить', shortcut: SEARCH_SHORTCUT },
-				{ label: 'Справка по клавишам', shortcut: '?' },
+				{ label: 'Найти или выполнить', shortcut: workspaceKeys.value.find },
+				{ label: 'Справка по клавишам', shortcut: workspaceKeys.value.help },
 				{ label: 'Закрыть', shortcut: 'Escape' }
 			]
 		},
 		{
 			title: 'Заказы',
 			items: [
-				{ label: 'Принять устройство', shortcut: 'N' },
-				{ label: 'Фильтр списка', shortcut: '/' }
+				{ label: 'Принять устройство', shortcut: workspaceKeys.value.intake },
+				{ label: 'Фильтр списка', shortcut: workspaceKeys.value.filter }
 			]
 		}
-	];
-	const COMMANDS: CommandItem[] = [
-		{ id: 'intake', label: 'Принять устройство', icon: Plus, shortcut: 'N' },
+	]);
+	const COMMANDS = $derived<CommandItem[]>([
+		{ id: 'intake', label: 'Принять устройство', icon: Plus, shortcut: workspaceKeys.value.intake },
 		{ id: 'clients', label: 'Клиенты', icon: Users },
 		{ id: 'theme', label: 'Сменить тему', keywords: ['тема'] },
 		{ id: 'settings', label: 'Настройки', icon: Settings }
-	];
+	]);
 	const ORDERS: CommandItem[] = [
 		{
 			id: '10481',
@@ -146,7 +146,7 @@
 					<button type="button" class="find" onclick={() => (paletteOpen = true)}>
 						<Search size={14} aria-hidden="true" />
 						<span>{ru.palette.title}…</span>
-						<Kbd shortcut={SEARCH_SHORTCUT} />
+						<Kbd shortcut={workspaceKeys.value.find} />
 					</button>
 				{/snippet}
 				{#snippet actions()}

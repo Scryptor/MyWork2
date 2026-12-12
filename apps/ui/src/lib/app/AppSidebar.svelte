@@ -30,6 +30,7 @@
 	import { page } from '$app/state';
 	import { ru } from '#lib/i18n/ru.js';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
+	import { updates } from '#lib/settings/updates.svelte.js';
 	import { viewFromSearch, viewToSearch } from '#lib/orders/view.js';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import type { NavItem, NavSection } from '#lib/ui/shell/nav.js';
@@ -138,7 +139,15 @@
 			: []),
 		{
 			bottom: true,
-			items: [{ id: 'settings', label: ru.app.settings, icon: Settings, href: SETTINGS }]
+			items: [
+				{
+					id: 'settings',
+					label: ru.app.settings,
+					icon: Settings,
+					href: SETTINGS,
+					count: updates.release ? 1 : undefined
+				}
+			]
 		}
 	]);
 

@@ -5,13 +5,17 @@
 //! печатью, выбором папок, сетевым режимом и перезапуском. Одна копия на папку данных
 //! (`mw_server::lock`), закрытие окна останавливает сервер штатно.
 
+mod admin;
 mod geometry;
 pub mod launch;
 pub mod navigation;
 mod network;
 pub mod print;
+mod recovery;
 pub mod system;
+mod updates;
 
+pub use admin::create_import_admin;
 use mw_server::LogGuard;
 use mw_server::lock::{self, DataDirLock, LockError};
 use navigation::Navigation;
@@ -69,15 +73,22 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Окно и команда восстановления доступа всегда используют одну папку установки.
+fn installation_data_dir() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .map_err(|e| format!("не удалось узнать, где лежит программа: {e}"))
+        .and_then(|exe| {
+            let exe_dir = exe
+                .parent()
+                .ok_or("Не удалось определить папку программы")?;
+            launch::data_dir(exe_dir).map_err(|e| e.to_string())
+        })
+}
+
 /// Запускает программу; возвращается только если окно не удалось создать.
 pub fn run() {
     let _ = MAIN_THREAD.set(std::thread::current().id());
-    let data_dir = std::env::current_exe()
-        .map_err(|e| format!("не удалось узнать, где лежит программа: {e}"))
-        .and_then(|exe| {
-            let exe_dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-            launch::data_dir(&exe_dir).map_err(|e| e.to_string())
-        });
+    let data_dir = installation_data_dir();
     // Замок — до журнала в файл и до сервера: вторая копия не пишет в общий журнал и не открывает базу.
     let (start, lock) = match data_dir {
         Ok(data_dir) => match lock::acquire(&data_dir) {
@@ -113,15 +124,31 @@ pub fn run() {
         lock: Mutex::new(lock),
         log: Mutex::new(log),
     };
+    // Учитываем и старые установки без встроенного механизма обновления.
+    // launch::start создаёт local.json даже при первом открытии.
+    let previous = matches!(&start, Start::Ready {data_dir, ..} if data_dir.join(launch::LOCAL_FILE).is_file());
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(updates::KEY.trim())
+                .build(),
+        )
+        .manage(updates::Updates::new(previous))
         .invoke_handler(tauri::generate_handler![
             print::list_printers,
             print::print_format,
+            print::printer_dpi,
             print::print_pdf,
             print::print_pages,
             system::restart_app,
             system::open_folder,
+            updates::update_status,
+            updates::check_update,
+            updates::download_update,
+            updates::update_progress,
+            updates::install_update,
+            updates::prepare_manual_update,
             network::network_status,
             network::prepare_transfer,
             network::set_host,
@@ -138,7 +165,18 @@ pub fn run() {
                 Start::Ready { data_dir, log_dir } => {
                     tracing::info!("папка данных {}", data_dir.display());
                     if let Err(e) = open(app, &data_dir) {
-                        startup_failed(app.handle(), &e.to_string(), Some(&log_dir));
+                        if let Some(error) = e.downcast_ref::<mw_server::ServerError>()
+                            && recovery::can_offer(&data_dir, error)
+                        {
+                            recovery::offer(
+                                app.handle().clone(),
+                                data_dir,
+                                error.to_string(),
+                                log_dir,
+                            );
+                        } else {
+                            startup_failed(app.handle(), &e.to_string(), Some(&log_dir));
+                        }
                     }
                 }
                 Start::Busy(dir) => {
@@ -162,6 +200,20 @@ pub fn run() {
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|app, event| {
+            if app.state::<updates::Updates>().block_exit() {
+                match &event {
+                    RunEvent::WindowEvent {
+                        event: tauri::WindowEvent::CloseRequested { api, .. },
+                        ..
+                    } => api.prevent_close(),
+                    RunEvent::ExitRequested { code, api, .. }
+                        if *code != Some(tauri::RESTART_EXIT_CODE) =>
+                    {
+                        api.prevent_exit()
+                    }
+                    _ => {}
+                }
+            }
             if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
                 geometry::flush(app);
             }
@@ -430,6 +482,35 @@ mod tests {
     use tauri::utils::acl::RemoteUrlPattern;
 
     #[test]
+    fn recovery_is_only_offered_for_a_local_database_startup_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let database_error = mw_server::ServerError::Database("Повреждена база".into());
+        let config_error = mw_server::ServerError::Config("Нет интерфейса".into());
+        assert!(recovery::can_offer(data, &database_error));
+        assert!(!recovery::can_offer(data, &config_error));
+        let settings = data.join("network.json");
+        let pin = "f".repeat(64);
+        for invalid in [
+            "{".to_owned(),
+            serde_json::json!({"host": 8443}).to_string(),
+            serde_json::json!({
+                "peer": {"address":"127.0.0.1:8443", "pin":pin},
+                "pins":{"127.0.0.1:8443":pin}
+            })
+            .to_string(),
+        ] {
+            std::fs::write(&settings, invalid).unwrap();
+            assert!(!recovery::can_offer(data, &database_error));
+        }
+        std::fs::write(&settings, "{}").unwrap();
+        assert!(recovery::can_offer(data, &database_error));
+        // Потерянная или повреждённая отметка не даёт начать новое восстановление.
+        std::fs::write(data.join(mw_core::backups::RESTORE_MARKER), b"{").unwrap();
+        assert!(!recovery::can_offer(data, &database_error));
+    }
+
+    #[test]
     fn the_main_webview_receives_file_drops_from_the_file_manager() {
         let url = Url::parse("http://127.0.0.1:8080").unwrap();
         let config = main_window_config(url, WINDOW_SIZE);
@@ -483,10 +564,17 @@ mod tests {
                 "dialog:allow-open",
                 "allow-list-printers",
                 "allow-print-format",
+                "allow-printer-dpi",
                 "allow-print-pdf",
                 "allow-print-pages",
                 "allow-restart-app",
                 "allow-open-folder",
+                "allow-update-status",
+                "allow-check-update",
+                "allow-download-update",
+                "allow-update-progress",
+                "allow-install-update",
+                "allow-prepare-manual-update",
                 "allow-network-status",
                 "allow-prepare-transfer",
                 "allow-set-host",

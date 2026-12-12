@@ -1,7 +1,8 @@
-<!-- Files of an order: name, size, date, a «Файл не найден» mark; download and delete. -->
+<!-- Файлы заказа или клиента. Подпись и удаление доступны только тому, кто может менять файлы. -->
 <script lang="ts">
 	import Download from '@lucide/svelte/icons/download';
 	import File from '@lucide/svelte/icons/file';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import type { Attachment } from '$api/Attachment';
 	import { formatBytes } from '#lib/format/bytes.js';
@@ -12,11 +13,13 @@
 	let {
 		files,
 		ondownload,
+		oncaption,
 		ondelete,
 		readonly = false
 	}: {
 		files: Attachment[];
 		ondownload?: (file: Attachment) => void;
+		oncaption?: (file: Attachment) => void;
 		ondelete?: (file: Attachment) => void;
 		readonly?: boolean;
 	} = $props();
@@ -27,7 +30,8 @@
 		<li class="file">
 			<File size={18} aria-hidden="true" />
 			<div class="info">
-				<span class="name">{file.name}</span>
+				<span class="name" title={file.name}>{file.name}</span>
+				{#if file.caption}<span class="caption">{file.caption}</span>{/if}
 				<span class="meta">
 					<span class="num">{formatBytes(file.size)}</span>
 					<span class="num">{formatDate(file.created_at)}</span>
@@ -39,6 +43,13 @@
 					label="{ru.media.download}: {file.name}"
 					icon={Download}
 					onclick={() => ondownload(file)}
+				/>
+			{/if}
+			{#if oncaption && !readonly}
+				<IconButton
+					label="{ru.media.caption}: {file.name}"
+					icon={Pencil}
+					onclick={() => oncaption(file)}
 				/>
 			{/if}
 			{#if ondelete && !readonly}
@@ -76,9 +87,11 @@
 	}
 	.name {
 		color: var(--text);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+	}
+	.caption {
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
 	}
 	.meta {
 		display: flex;
@@ -86,6 +99,9 @@
 		gap: var(--space-3);
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+	:global([data-width='xs']) .file {
+		gap: var(--space-1);
 	}
 	.missing {
 		color: var(--danger-text);

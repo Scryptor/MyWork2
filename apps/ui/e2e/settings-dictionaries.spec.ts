@@ -248,3 +248,35 @@ test('dragging by the handle changes the order and it survives a reload', async 
 	await expect(rows.first()).toContainText(`Вторая-${id}`);
 	await expect(rows.last()).toContainText(`Первая-${id}`);
 });
+
+test('brand rename previews stock even without orders and rechecks before writing', async ({
+	page,
+	request
+}) => {
+	const brand = uniq('Марка');
+	await addDictionaryItem(request, 'brand', brand);
+	const make = async (name: string) => {
+		const res = await request.post('/api/v1/stock', { data: { name, brand } });
+		expect(res.ok(), await res.text()).toBe(true);
+		return ((await res.json()) as { id: number }).id;
+	};
+	const first = await make(`Рамка-${brand}`);
+	await openBrands(page);
+	await rowOf(page, brand).getByRole('button', { name: brand, exact: true }).click();
+	const edit = page.getByRole('textbox', { name: `Значение „${brand}“` });
+	await edit.fill(`${brand}-2`);
+	await edit.press('Enter');
+	const dialog = page.getByRole('dialog', { name: /Переименовать/ });
+	await expect(dialog).toContainText(`Рамка-${brand}`);
+	await dialog.getByRole('checkbox', { name: 'И в 1 позиции склада' }).check();
+	const second = await make(`Крышка-${brand}`);
+	await dialog.getByRole('button', { name: 'Переименовать' }).click();
+	await expect(dialog).toContainText(`Крышка-${brand}`);
+	const value = async (id: number) =>
+		((await (await request.get(`/api/v1/stock/${id}`)).json()) as { brand: string }).brand;
+	expect(await value(first)).toBe(brand);
+	await dialog.getByRole('checkbox', { name: 'И в 2 позициях склада' }).check();
+	await dialog.getByRole('button', { name: 'Переименовать' }).click();
+	await expect(dialog).toBeHidden();
+	for (const id of [first, second]) expect(await value(id)).toBe(`${brand}-2`);
+});

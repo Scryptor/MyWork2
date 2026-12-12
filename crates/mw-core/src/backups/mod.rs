@@ -18,7 +18,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use copy::{ListedCopy, list_copies, sort_copies, unique_name};
 pub use restore::{
-    RESTORE_MARKER, RESTORE_RESULT, RESTORE_STAGING, apply_pending_restore,
+    RESTORE_MARKER, RESTORE_RESULT, RESTORE_STAGING, RestoreSource, apply_pending_restore,
     check_restore_before_open, pending_restore, schedule_restore,
 };
 #[cfg(any(test, feature = "testing"))]
@@ -64,6 +64,29 @@ pub enum BackupKind {
     Manual,
     BeforeRestore,
     BeforeImport,
+}
+
+/// Копия перед обновлением видна в общем списке ручных и не подлежит автоочистке.
+#[derive(Clone, Copy)]
+enum BackupRun {
+    Regular(BackupKind),
+    BeforeUpdate,
+}
+
+impl BackupRun {
+    fn kind(self) -> BackupKind {
+        match self {
+            Self::Regular(kind) => kind,
+            Self::BeforeUpdate => BackupKind::Manual,
+        }
+    }
+
+    fn verified(self) -> bool {
+        matches!(
+            self,
+            Self::BeforeUpdate | Self::Regular(BackupKind::BeforeImport)
+        )
+    }
 }
 
 /// Копия в папке копий.
@@ -372,6 +395,12 @@ impl Core {
             .into_owned()
     }
 
+    /// Текущая папка копий для файлового менеджера на компьютере мастерской.
+    pub fn backup_folder(&self, actor: &Actor) -> Result<PathBuf, CoreError> {
+        actor.require(Permission::SettingsManage)?;
+        self.backups_root().map(|(folder, _)| folder)
+    }
+
     /// Всё для экрана копий.
     pub async fn backup_overview(&self, actor: &Actor) -> Result<BackupOverview, CoreError> {
         actor.require(Permission::SettingsManage)?;
@@ -449,6 +478,7 @@ impl Core {
     ) -> Result<BackupSettings, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
+        let _guard = self.backup_settings_gate.lock().await;
         let old = settings::read(&data_dir);
         let mut new = old.clone();
         let mut errors = Vec::new();
@@ -593,7 +623,7 @@ impl Core {
     }
 
     /// Собирает копию в `dir`; ход и блокировка — на вызывающем.
-    async fn build_backup(&self, kind: BackupKind, dir: PathBuf) -> Result<BackupCopy, CoreError> {
+    async fn build_backup(&self, run: BackupRun, dir: PathBuf) -> Result<BackupCopy, CoreError> {
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let cancel = self.shutdown_token();
         let source = Self::backup_source(&data_dir);
@@ -616,7 +646,7 @@ impl Core {
                 dir,
                 name,
                 at,
-                kind,
+                run,
                 attachments_dir: data_dir.join("attachments"),
                 source,
             },
@@ -648,7 +678,7 @@ impl Core {
             dir,
             name,
             at: self.now(),
-            kind: BackupKind::BeforeImport,
+            run: BackupRun::Regular(BackupKind::BeforeImport),
             attachments_dir: attachments_dir.to_owned(),
             source: Self::backup_source(attachments_dir.parent().ok_or_else(invalid)?),
         };
@@ -664,8 +694,10 @@ impl Core {
         cancel: tokio_util::sync::CancellationToken,
         import_tx: Option<&DatabaseTransaction>,
     ) -> Result<BackupCopy, CoreError> {
+        let update = matches!(plan.run, BackupRun::BeforeUpdate);
         let saved = match import_tx {
             Some(tx) => crate::attachments::transfer::retained_files(tx).await?,
+            None if update => crate::attachments::transfer::retained_files(&self.db).await?,
             None => Vec::new(),
         };
         let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
@@ -698,7 +730,9 @@ impl Core {
                 "не удалось сделать копию базы: {e}"
             )));
         }
-        if plan.kind == BackupKind::BeforeImport && restore::check_base(&db_path).await.is_err() {
+        if plan.run.kind() == BackupKind::BeforeImport
+            && restore::check_base(&db_path).await.is_err()
+        {
             copy::remove_dir(&partial);
             return Err(CoreError::Internal(
                 "Копия базы перед импортом не прошла проверку".into(),
@@ -713,6 +747,22 @@ impl Core {
         {
             copy::remove_dir(&partial);
             return Err(error);
+        }
+        // Пока папка скрыта, проверяем тот же пакет, который прочитает восстановление.
+        // Контрольные суммы сами по себе не обнаружат, что уже в оригинале не хватало файла.
+        if update {
+            if restore::check_copy(&partial).await.is_err() {
+                copy::remove_dir(&partial);
+                return Err(CoreError::Unavailable(
+                    "Копия перед обновлением не прошла проверку",
+                ));
+            }
+            if let Err(error) =
+                crate::attachments::transfer::verify_references(&self.db, &partial).await
+            {
+                copy::remove_dir(&partial);
+                return Err(error);
+            }
         }
         if let Err(error) = std::fs::remove_file(partial.join(copy::PARTIAL_SOURCE))
             .and_then(|()| std::fs::rename(&partial, dest))
@@ -729,12 +779,13 @@ impl Core {
     async fn run_backup(
         &self,
         _guard: &OwnedMutexGuard<()>,
-        kind: BackupKind,
+        run: BackupRun,
         dir: PathBuf,
         actor: Option<&Actor>,
     ) -> Result<BackupCopy, CoreError> {
+        let kind = run.kind();
         let result = async {
-            let copy = self.build_backup(kind, dir).await?;
+            let copy = self.build_backup(run, dir).await?;
             if let (Some(actor), BackupKind::Manual) = (actor, kind) {
                 let tx = self.begin_write().await?;
                 write_audit(
@@ -774,6 +825,39 @@ impl Core {
         Ok(Box::new(self.backup_guard()?))
     }
 
+    /// Установка в настольной программе. Вызывающий уже исключил запросы к API через
+    /// `reserve_replacement`. До остановки сервера также запрещаем запись фонового импорта
+    /// в пустую базу, восстановление и удаление подготовленной копии.
+    pub async fn backup_before_update(
+        &self,
+        actor: &Actor,
+    ) -> Result<(PathBuf, OwnedMutexGuard<()>), CoreError> {
+        actor.require(Permission::SettingsManage)?;
+        let data = self.backups_data_dir()?;
+        let guard = self.backup_guard()?;
+        if !self.background.is_empty() || self.shutdown.is_cancelled() {
+            return Err(CoreError::Unavailable(
+                "Дождитесь завершения фоновых задач и повторите обновление",
+            ));
+        }
+        for name in [RESTORE_MARKER, RESTORE_STAGING] {
+            match std::fs::symlink_metadata(data.join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(CoreError::Unavailable(
+                        "Перед обновлением завершите восстановление базы",
+                    ));
+                }
+            }
+        }
+        let dir = self.manual_target(data)?;
+        self.job_begin(BackupKind::Manual, None);
+        let copy = self
+            .run_backup(&guard, BackupRun::BeforeUpdate, dir.clone(), Some(actor))
+            .await?;
+        Ok((dir.join(copy.name), guard))
+    }
+
     /// Делает копию и ждёт её конца.
     pub async fn create_backup(
         &self,
@@ -788,7 +872,8 @@ impl Core {
         };
         let guard = self.backup_guard()?;
         self.job_begin(kind, None);
-        self.run_backup(&guard, kind, dir, Some(actor)).await
+        self.run_backup(&guard, BackupRun::Regular(kind), dir, Some(actor))
+            .await
     }
 
     /// Ручная копия фоном: сразу возвращает ход.
@@ -801,9 +886,14 @@ impl Core {
         let core = self.clone();
         let actor = actor.clone();
         self.spawn_background(async move {
-            core.run_backup(&guard, BackupKind::Manual, dir, Some(&actor))
-                .await
-                .ok();
+            core.run_backup(
+                &guard,
+                BackupRun::Regular(BackupKind::Manual),
+                dir,
+                Some(&actor),
+            )
+            .await
+            .ok();
         });
         Ok(job)
     }
@@ -849,7 +939,12 @@ impl Core {
             return failure.map(Some);
         }
         let copy = self
-            .run_backup(&guard, BackupKind::Auto, dir.clone(), None)
+            .run_backup(
+                &guard,
+                BackupRun::Regular(BackupKind::Auto),
+                dir.clone(),
+                None,
+            )
             .await?;
         let keep = usize::from(settings.keep);
         let prune_dir = dir;

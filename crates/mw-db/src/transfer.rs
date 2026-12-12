@@ -50,6 +50,7 @@ fn tables() -> Vec<Table> {
         table(order_comment::Entity),
         table(order_payment::Entity),
         table(order_part::Entity),
+        table(returned_part_request::Entity),
         table(order_tracking::Entity),
         table(attachment::Entity),
         table(document_template::Entity),
@@ -171,7 +172,7 @@ pub async fn copy_records(
 }
 
 impl Table {
-    /// Текстовые ключи у настроек и шаблонов. Для них порядок сравнения не зависит от локали PostgreSQL.
+    /// Текстовые ключи настроек, шаблонов и повторов должны сортироваться как в SQLite.
     async fn batch(
         &self,
         db: &impl ConnectionTrait,
@@ -195,7 +196,7 @@ impl Table {
         }
         for key in &self.keys {
             let expr = if db.get_database_backend() == DbBackend::Postgres
-                && matches!(*key, "key" | "kind")
+                && matches!(*key, "key" | "kind" | "request_key")
             {
                 Expr::cust(format!("\"{key}\" COLLATE \"C\""))
             } else {

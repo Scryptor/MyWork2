@@ -4,7 +4,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import Inbox from '@lucide/svelte/icons/inbox';
-	import { SEARCH_SHORTCUT } from '#lib/ui/commands.js';
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
 	import {
 		Avatar,
@@ -65,7 +65,7 @@
 		{#each SIZES as size (size)}
 			<Button {variant} {size}>{variant} {size}</Button>
 		{/each}
-		<Button {variant} icon={Plus} shortcut="N">С иконкой</Button>
+		<Button {variant} icon={Plus} shortcut={workspaceKeys.value.intake}>С иконкой</Button>
 		<Button {variant} busy>Занято</Button>
 		<Button {variant} disabled>Недоступно</Button>
 	</div>
@@ -73,7 +73,7 @@
 <div class="row">
 	<IconButton label="Найти" icon={Search} />
 	<IconButton label="Добавить" icon={Plus} variant="secondary" />
-	<Kbd shortcut={SEARCH_SHORTCUT} />
+	<Kbd shortcut={workspaceKeys.value.find} />
 	<Spinner />
 	<Skeleton width="8rem" />
 	<Divider vertical />

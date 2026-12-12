@@ -32,10 +32,53 @@
 	const line = $derived([...value].map((c) => centre(Number(c))).join(' '));
 	const ready = $derived(patternReady(value));
 	const left = $derived(PATTERN_MIN_POINTS - value.length);
+	let grid: HTMLDivElement;
+	let pointer: number | null = null;
+	let beforeGesture = '';
+
+	function start(event: PointerEvent, point: number) {
+		if (disabled || pointer !== null || event.button !== 0) return;
+		pointer = event.pointerId;
+		beforeGesture = value;
+		grid.setPointerCapture?.(pointer);
+		value = addPoint(value, point);
+	}
+
+	function draw(event: PointerEvent) {
+		if (disabled || pointer !== event.pointerId) return;
+		const { left, top, width, height } = grid.getBoundingClientRect();
+		if (!width || !height) return;
+		const x = (3 * (event.clientX - left)) / width;
+		const y = (3 * (event.clientY - top)) / height;
+		if (x < 0 || y < 0 || x >= 3 || y >= 3) return;
+		// Leave a gap between adjacent points so a diagonal never picks up a neighbour.
+		const col = Math.floor(x);
+		const row = Math.floor(y);
+		if (Math.hypot(x - col - 0.5, y - row - 0.5) <= 0.34) {
+			value = addPoint(value, 3 * row + col + 1);
+		}
+	}
+
+	function finish(event: PointerEvent) {
+		if (pointer !== event.pointerId) return;
+		if (event.type === 'pointerup') draw(event);
+		else value = beforeGesture;
+		beforeGesture = '';
+		pointer = null;
+	}
 </script>
 
 <div class="pattern" {id}>
-	<div class="grid" role="group" aria-label={t.points}>
+	<div
+		class="grid"
+		role="group"
+		aria-label={t.points}
+		bind:this={grid}
+		onpointermove={draw}
+		onpointerup={finish}
+		onpointercancel={finish}
+		onlostpointercapture={finish}
+	>
 		<svg class="line" viewBox="0 0 3 3" aria-hidden="true">
 			{#if value.length > 1}<polyline points={line} />{/if}
 		</svg>
@@ -48,7 +91,10 @@
 				aria-label={t.point(p)}
 				aria-pressed={place > 0}
 				{disabled}
-				onclick={() => (value = addPoint(value, p))}
+				onpointerdown={(event) => start(event, p)}
+				onclick={(event) => {
+					if (event.detail === 0 && !disabled) value = addPoint(value, p);
+				}}
 			>
 				<span class="dot">{place > 0 ? place : ''}</span>
 			</button>
@@ -95,6 +141,8 @@
 		display: grid;
 		grid-template-columns: repeat(3, var(--cell));
 		grid-auto-rows: var(--cell);
+		touch-action: none;
+		user-select: none;
 	}
 	.line {
 		position: absolute;

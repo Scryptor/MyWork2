@@ -63,6 +63,20 @@ fn pool(program: PathBuf, startup: Duration, per_document: Duration) -> RenderPo
 }
 
 #[test]
+fn oversized_raster_does_not_even_start_a_worker() {
+    let pool = pool(
+        PathBuf::from("missing-render-worker"),
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    let mut task = job();
+    task.output = JobOutput::Png { dpi: 600 };
+    task.limits.max_raster_pixels = 1.0;
+    assert_eq!(pool.run(&task).map(|_| ()), Err(DocsError::TooManyPixels));
+    assert_eq!(pool.started_for_tests(), 0);
+}
+
+#[test]
 fn fake_workers() {
     let dir = tempfile::tempdir().unwrap();
     let ready = frame(r#""Ready""#);
@@ -83,6 +97,19 @@ fn fake_workers() {
                 r#"{"Done":{"page_count":1,"page_size_mm":[58.0,40.0],"format":"Pdf","frames":1}}"#
             ),
             frame("%PDF-fake"),
+        ),
+    );
+    // Успех после бюджета, но пока ещё не истёк запас на остановку процесса.
+    let late_file = script(
+        dir.path(),
+        "late-file.sh",
+        &format!(
+            "{ready}; {}; sleep 0.6; {}; {}; exec sleep 30",
+            frame(r#"{"Compiled":{"index":0}}"#),
+            frame(
+                r#"{"Done":{"page_count":1,"page_size_mm":[58.0,40.0],"format":"Pdf","frames":1}}"#
+            ),
+            frame("%PDF-late"),
         ),
     );
     // Первый запуск закрывается через 0,3 с, остальные живут (счётчик — файл рядом).
@@ -133,6 +160,11 @@ fn fake_workers() {
         }
         Err(error) => panic!("ждали PDF: {error}"),
     }
+
+    let mut quick_job = job();
+    quick_job.limits.budget = Duration::from_millis(300);
+    let late = pool(late_file, long, second);
+    assert_eq!(late.run(&quick_job).map(|_| ()), Err(DocsError::TooSlow));
 
     // Убитый по сроку процесс заменяется заранее, и следующее задание берёт замену, а не
     // запускает свой процесс.

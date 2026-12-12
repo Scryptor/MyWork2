@@ -25,6 +25,7 @@ pub enum ErrorCode {
     Validation,
     TooManyAttempts,
     Unavailable,
+    Timeout,
     Internal,
 }
 
@@ -206,7 +207,7 @@ impl ApiError {
     pub(crate) fn timed_out() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            ErrorCode::Unavailable,
+            ErrorCode::Timeout,
             "Сервер не успел обработать запрос, повторите",
         )
     }

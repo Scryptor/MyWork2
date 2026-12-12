@@ -15,6 +15,21 @@ const press = (el: Element) => {
 };
 
 describe('Toaster', () => {
+	it('«Позже» убирает предложение без перехода к подробностям', async () => {
+		render(Toaster);
+		const run = vi.fn();
+		toast.show({
+			message: 'Доступно обновление',
+			action: { label: 'Подробнее', run },
+			dismissLabel: 'Позже'
+		});
+		await tick();
+		screen.getByRole('button', { name: 'Позже' }).click();
+		await tick();
+		expect(run).not.toHaveBeenCalled();
+		expect(toast.items).toHaveLength(0);
+	});
+
 	it('пока вкладка скрыта, сохраняет остаток времени на отмену удаления', async () => {
 		vi.useFakeTimers();
 		const hidden = vi.spyOn(document, 'hidden', 'get');

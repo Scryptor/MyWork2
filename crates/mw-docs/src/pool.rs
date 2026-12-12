@@ -6,9 +6,9 @@
 //! возвращается к простаивающим. Процесс, у которого вышел срок, упавший или с ошибкой ввода-вывода,
 //! убивается и в пул не возвращается; замена ему запускается заранее, в фоне.
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::io::{self, BufReader, BufWriter, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 #[cfg(feature = "testing")]
 use std::sync::atomic::AtomicUsize;
@@ -33,6 +33,20 @@ const BUDGET_GRACE: Duration = Duration::from_secs(1);
 /// `CREATE_NO_WINDOW`: у процесса-рендерера на Windows нет консольного окна.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn worker_command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
 
 /// Пределы времени процесса-рендерера.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,28 +109,32 @@ impl RenderPool {
     ///
     /// Вместо убитого процесса в фоне сразу запускается новый ([`RenderPool::rewarm`]).
     pub fn run(&self, job: &Job) -> Result<JobResult, DocsError> {
-        let mut worker = match self.idle_worker() {
+        self.prepare(job)?()
+    }
+
+    /// Проверяет задание и дожидается готового процесса без отправки данных документа.
+    /// Оба шага блокирующие. Если второй отменён, процесс снова доступен пулу.
+    pub fn prepare<J: Borrow<Job>>(
+        &self,
+        job: J,
+    ) -> Result<impl FnOnce() -> Result<JobResult, DocsError> + use<J>, DocsError> {
+        job.borrow().check_limits()?;
+        let worker = match self.idle_worker() {
             Some(worker) => worker,
             None => self.start()?,
         };
-        match worker.run(job, self.inner.limits.per_document) {
-            Outcome::Answered(answer) => {
-                self.give_back(worker);
-                answer
-            }
-            // Процесс уже остановлен (stdin, kill, wait) и в пул не возвращается.
-            Outcome::Broken(error) => {
-                self.rewarm();
-                Err(error)
-            }
-        }
+        let ready = ReadyWorker {
+            pool: self.clone(),
+            worker: Some(worker),
+        };
+        Ok(move || ready.run(job.borrow()))
     }
 
     /// Запускает один процесс и держит его готовым. Блокирующий вызов: ждёт готовности процесса до
     /// `startup`. Неудача — `tracing::warn!`: задание попробует запустить процесс ещё раз.
     pub fn warm(&self) {
         match self.start() {
-            Ok(worker) => self.give_back(worker),
+            Ok(worker) => drop(self.give_back(worker)),
             Err(error) => tracing::warn!("процесс-рендерер заранее не запущен: {error}"),
         }
     }
@@ -206,36 +224,23 @@ impl RenderPool {
         }
     }
 
-    /// Возвращает процесс к простаивающим; лишний закрывается (вне замка).
-    fn give_back(&self, worker: Worker) {
-        let extra = {
-            let mut idle = self.idle();
-            if idle.len() < MAX_IDLE_WORKERS {
-                idle.push(worker);
-                None
-            } else {
-                Some(worker)
-            }
-        };
-        drop(extra);
+    /// Лишний процесс закрывает вызывающий вне замка.
+    fn give_back(&self, worker: Worker) -> Option<Worker> {
+        let mut idle = self.idle();
+        if idle.len() < MAX_IDLE_WORKERS {
+            idle.push(worker);
+            None
+        } else {
+            Some(worker)
+        }
     }
 
     /// Запускает процесс и ждёт `Ready` на `Hello` не дольше `startup`.
     fn start(&self) -> Result<Worker, DocsError> {
         let inner = &self.inner;
         let unavailable = DocsError::WorkerUnavailable;
-        let mut command = Command::new(&inner.program);
-        command
+        let mut child = worker_command(&inner.program)
             .arg(WORKER_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
             .spawn()
             .map_err(|e| unavailable(format!("{} не запустился: {e}", inner.program.display())))?;
         #[cfg(feature = "testing")]
@@ -274,6 +279,40 @@ impl RenderPool {
             Err(RecvTimeoutError::Disconnected) => {
                 Err(unavailable("закрылся до готовности".to_owned()))
             }
+        }
+    }
+}
+
+/// Процесс между запуском и получением разрешения на рендер.
+struct ReadyWorker {
+    pool: RenderPool,
+    worker: Option<Worker>,
+}
+
+impl ReadyWorker {
+    fn run(mut self, job: &Job) -> Result<JobResult, DocsError> {
+        let mut worker = self.worker.take().ok_or(DocsError::WorkerCrashed)?;
+        match worker.run(job, self.pool.inner.limits.per_document) {
+            Outcome::Answered(answer) => {
+                drop(self.pool.give_back(worker));
+                answer
+            }
+            Outcome::Broken(error) => {
+                self.pool.rewarm();
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Drop for ReadyWorker {
+    fn drop(&mut self) {
+        // Запрос отменён в очереди. Если фоновый прогрев уже заполнил пул,
+        // не блокируем поток async-рантайма на kill/wait лишнего процесса.
+        if let Some(worker) = self.worker.take().and_then(|w| self.pool.give_back(w)) {
+            let _ = std::thread::Builder::new()
+                .name("mw-render-close".to_owned())
+                .spawn(move || drop(worker));
         }
     }
 }
@@ -369,6 +408,11 @@ impl Worker {
                         None
                     };
                 }
+                // Запас нужен для получения ответа и остановки зависшего процесса.
+                // Он не продлевает срок успешного задания.
+                Ok(Event::Done(_)) if sent.elapsed() > job.limits.budget => {
+                    return Outcome::Answered(Err(DocsError::TooSlow));
+                }
                 Ok(Event::Done(result)) => return Outcome::Answered(Ok(result)),
                 Ok(Event::Failed(error)) => return Outcome::Answered(Err(error)),
                 Ok(Event::Ready) => return Outcome::Broken(self.crashed("Ready посреди задания")),
@@ -458,6 +502,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
             page_count,
             page_size_mm,
             barcode_text_only,
+            qr_min_size_mm,
             format,
             frames,
         } => {
@@ -483,6 +528,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
                 page_count,
                 page_size_mm,
                 barcode_text_only,
+                qr_min_size_mm,
                 bytes,
             })
         }
@@ -502,6 +548,25 @@ impl Drop for RewarmGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Используем те же флаги, что при запуске рендерера, и проверяем окно изнутри процесса.
+    #[cfg(windows)]
+    #[test]
+    fn worker_command_hides_its_console() -> io::Result<()> {
+        let probe = r#"
+            $ErrorActionPreference = 'Stop'
+            Add-Type -Namespace Probe -Name Console -MemberDefinition '
+                [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+                [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+            '
+            if ([Probe.Console]::IsWindowVisible([Probe.Console]::GetConsoleWindow())) { exit 1 }
+        "#;
+        let output = worker_command(std::path::Path::new("powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", probe])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        Ok(())
+    }
 
     #[test]
     fn rewarm_flag_is_released_even_on_panic() {
@@ -528,6 +593,7 @@ mod tests {
             page_count,
             page_size_mm: (58.0, 40.0),
             barcode_text_only: false,
+            qr_min_size_mm: Some(13),
             format,
             frames,
         }
@@ -541,7 +607,7 @@ mod tests {
         );
         let png = event(&done(Format::Png, 2, 2), &[b"a", b"b"]);
         assert!(
-            matches!(png, Ok(Some(Event::Done(JobResult { bytes: JobBytes::Png(ref p), .. }))) if p == &[b"a".to_vec(), b"b".to_vec()])
+            matches!(png, Ok(Some(Event::Done(JobResult { bytes: JobBytes::Png(ref p), qr_min_size_mm: Some(13), .. }))) if p == &[b"a".to_vec(), b"b".to_vec()])
         );
     }
 

@@ -593,6 +593,8 @@ pub(crate) fn check_previous_import(dir: &Path) -> Result<(), LegacyError> {
 /// Итог уборки промежуточных папок при запуске.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StagingCleanup {
+    /// Номер переноса, у которого совпали запись базы и отметка на диске.
+    pub interrupted_id: Option<i64>,
     /// Удалены: импорт оборвался до записи базы или его уже заменил более новый.
     pub removed: Vec<PathBuf>,
     /// Файлы последнего импорта поставлены на место, папка удалена.
@@ -649,6 +651,7 @@ pub(crate) fn finish_staging(
             }
             continue;
         };
+        cleanup.interrupted_id = latest.map(|record| record.id);
         let mut notes = Warnings::default();
         match place(&dir, attachments_dir, &mut mark, &mut notes) {
             Ok(()) => cleanup.placed.push(dir),

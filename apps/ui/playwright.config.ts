@@ -19,6 +19,7 @@ const server = (port: number, extra = '') => ({
 const portsOf = (kinds: Record<string, Record<string, number>>) =>
 	Object.values(kinds).flatMap((ports) => Object.values(ports));
 const freshPorts = portsOf(FRESH_PORTS);
+const freshWithAdmin: number[] = Object.values(FRESH_PORTS.importWithAdmin);
 // Set up, in open mode, one per spec and engine (e2e/support/fresh.ts): the firm's own state, such as the logo.
 const ownPorts = portsOf(OWN_PORTS);
 // With an administrator, one per spec and engine: the sign-in limiter is theirs alone.
@@ -48,7 +49,10 @@ export default defineConfig({
 		server(4173),
 		server(4174, ' --admin'),
 		// Never one left from an earlier run: its base would be set up already.
-		...freshPorts.map((port) => ({ ...server(port, ' --fresh'), reuseExistingServer: false })),
+		...freshPorts.map((port) => ({
+			...server(port, freshWithAdmin.includes(port) ? ' --fresh --admin' : ' --fresh'),
+			reuseExistingServer: false
+		})),
 		...ownPorts.map((port) => server(port)),
 		...adminPorts.map((port) => server(port, ' --admin'))
 	],

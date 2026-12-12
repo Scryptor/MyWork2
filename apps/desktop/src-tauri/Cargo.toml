@@ -2,7 +2,7 @@
 # Отдельный workspace: основной (`crates/*`) собирается и проверяется без WebKitGTK на Linux.
 [package]
 name = "mw-desktop"
-version = "0.0.8+6"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.95"
@@ -21,7 +21,7 @@ name = "mw-desktop"
 path = "src/main.rs"
 
 [lints.rust]
-# `unsafe` — только в вызовах winspool и GDI (`print/windows.rs`, модуль `gdi` разрешает его себе).
+# `unsafe` разрешают точечно только вызовы Win32 для печати и подключения консоли родителя.
 unsafe_code = "deny"
 
 [lints.clippy]
@@ -35,11 +35,13 @@ tauri-build = { version = "2.7", features = [] }
 mw-server = { path = "../../../crates/mw-server" }
 mw-api = { path = "../../../crates/mw-api" }
 mw-core = { path = "../../../crates/mw-core" }
+mw-db = { path = "../../../crates/mw-db" }
 mw-domain = { path = "../../../crates/mw-domain" }
 axum = "0.8"
 hex = "0.4"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
+iana-time-zone = "0.1"
 if-addrs = "0.14"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 sha2 = "0.11"
@@ -51,7 +53,11 @@ open = "5"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+semver = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros", "process"] }
 tracing = "0.1"
 serde_json = "1"
 url = "2"
@@ -63,15 +69,16 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Printing",
     "Win32_Storage_Xps",
+    "Win32_System_Console",
 ] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
+tauri = { version = "2.12", features = ["test"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.29"
-mw-db = { path = "../../../crates/mw-db" }
+mw-legacy = { path = "../../../crates/mw-legacy", features = ["fixtures"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
-tempfile = "3"
 
 # `option-ext` (через `tauri → dirs → dirs-sys`) — под MPL-2.0; вместо него своя реализация под MIT (AGENTS.md).
 [patch.crates-io]

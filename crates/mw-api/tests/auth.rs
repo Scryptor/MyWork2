@@ -35,7 +35,7 @@ async fn login_me_logout() {
         let me = t.get("/api/v1/auth/me", Some(&token)).await;
         assert_eq!(
             me.body,
-            json!({ "user_id": irina.id, "name": "Ирина", "permissions": r.body["permissions"], "open_mode": false })
+            json!({ "user_id": irina.id, "name": "Ирина", "permissions": r.body["permissions"], "open_mode": false, "interrupted_import": null })
         );
         assert_eq!(
             t.send(Method::POST, "/api/v1/auth/logout", Some(&token), None)

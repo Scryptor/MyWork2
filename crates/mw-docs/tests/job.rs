@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mw_docs::model::{Align, Block, BlockBody, CopyFilter, Template};
+use mw_docs::model::{Align, Block, BlockBody, CopyFilter, Layout, PageSize, Template};
 use mw_docs::{
     DocsError, Job, JobBytes, JobLimits, JobOutput, JobResult, RenderOptions, render, run_job,
     sample_data, standard_template,
@@ -99,7 +99,27 @@ fn page_limits_hold() {
     let mut compiled = Vec::new();
     let r = run_job(&two, &mut |i| compiled.push(i));
     assert!(matches!(r, Err(DocsError::TooManyPages(2))), "{r:?}");
-    assert_eq!(compiled, vec![0], "второй документ не прошёл предел");
+    assert!(
+        compiled.is_empty(),
+        "у двух документов не меньше двух страниц"
+    );
+
+    let mut copies = job(
+        standard_template(DocumentKind::IntakeAct),
+        2,
+        JobOutput::Pdf,
+    );
+    copies.template.layout = Layout::SheetPerCopy;
+    copies.limits.max_total_pages = 3;
+    let result = run_job(&copies, &mut |i| compiled.push(i));
+    assert!(
+        matches!(result, Err(DocsError::TooManyPages(4))),
+        "{result:?}"
+    );
+    assert!(
+        compiled.is_empty(),
+        "по два отдельных листа на каждый заказ"
+    );
 }
 
 /// Растр проверяется до построения: PDF того же задания предел пикселей не трогает.
@@ -107,10 +127,60 @@ fn page_limits_hold() {
 fn raster_limit_holds() {
     let mut raster = job(sticker(), 1, JobOutput::Png { dpi: 72 });
     raster.limits.max_raster_pixels = 1.0;
-    let r = run(&raster);
+    let mut compiled = Vec::new();
+    let r = run_job(&raster, &mut |i| compiled.push(i));
     assert!(matches!(r, Err(DocsError::TooManyPixels)), "{r:?}");
+    assert!(
+        compiled.is_empty(),
+        "размер наклейки известен до компиляции"
+    );
     raster.output = JobOutput::Pdf;
     run(&raster).unwrap();
+}
+
+#[test]
+fn raster_preflight_uses_the_effective_page_size_and_rounds_like_png() {
+    let mut raster = job(sticker(), 1, JobOutput::Png { dpi: 600 });
+    raster.template.page.size = PageSize::Custom {
+        width_mm: 420.0,
+        height_mm: 420.0,
+    };
+    let mut compiled = Vec::new();
+    let result = run_job(&raster, &mut |i| compiled.push(i));
+    assert!(
+        matches!(result, Err(DocsError::TooManyPixels)),
+        "{result:?}"
+    );
+    assert!(compiled.is_empty());
+
+    // Введённый размер заменяет размер шаблона. 58×40 мм при 203 dpi — 464×320 точек.
+    raster.output = JobOutput::Png { dpi: 203 };
+    raster.options.label_mm = Some((58.0, 40.0));
+    raster.limits.max_raster_pixels = 148_480.0;
+    let result = run(&raster).unwrap();
+    let image = image::load_from_memory(&pages(&result)[0]).unwrap();
+    assert_eq!((image.width(), image.height()), (464, 320));
+    raster.limits.max_raster_pixels = 148_479.0;
+    let result = run_job(&raster, &mut |i| compiled.push(i));
+    assert!(
+        matches!(result, Err(DocsError::TooManyPixels)),
+        "{result:?}"
+    );
+    assert!(compiled.is_empty());
+}
+
+#[test]
+fn budget_includes_the_last_compile_notification_and_building_the_file() {
+    let mut task = job(sticker(), 1, JobOutput::Png { dpi: 72 });
+    run(&task).unwrap();
+    task.limits.budget = Duration::from_millis(500);
+    let mut notified = false;
+    let result = run_job(&task, &mut |_| {
+        notified = true;
+        std::thread::sleep(Duration::from_millis(510));
+    });
+    assert!(notified);
+    assert!(matches!(result, Err(DocsError::TooSlow)), "{result:?}");
 }
 
 #[test]
@@ -156,6 +226,94 @@ fn job_logo_reaches_every_document() {
     for (i, (a, b)) in with_logo.iter().zip(without).enumerate() {
         assert_ne!(a, b, "лист {i}: логотипа нет");
     }
+}
+
+#[test]
+fn qr_advice_uses_the_printed_column_and_only_selected_labels() {
+    let mut job = job(sticker(), 4, JobOutput::Png { dpi: 110 });
+    job.options.dpi = Some(203);
+    job.options.label_mm = Some((26.0, 40.0));
+    job.template.page.margins_mm = mw_docs::model::Margins {
+        left: 2.0,
+        right: 2.0,
+        top: 2.0,
+        bottom: 2.0,
+    };
+    // У блока 20 мм, но в колонке остаётся 10 мм.
+    let code = Block {
+        copies: CopyFilter::Both,
+        body: BlockBody::Qr {
+            link: "{фирма.телеграм}".into(),
+            size_mm: 20.0,
+            caption: String::new(),
+            align: Align::Center,
+        },
+    };
+    job.template.blocks = vec![Block {
+        copies: CopyFilter::Both,
+        body: BlockBody::Columns {
+            columns: vec![vec![code], vec![]],
+            gap_mm: 2.0,
+        },
+    }];
+    // 14, 80 и 60 байт занимают 21, 37 и 33 модуля. Пустая ссылка не рисуется.
+    for (doc, text) in job.docs.iter_mut().zip([
+        "a".repeat(14),
+        "я".repeat(40),
+        "b".repeat(60),
+        String::new(),
+    ]) {
+        doc.values.insert("link.telegram".into(), text);
+    }
+    assert_eq!(job.template.validate(), Ok(()));
+    let all = run(&job).unwrap();
+    assert_eq!(all.page_count, 4);
+    assert_eq!(all.qr_min_size_mm, Some(14));
+    for (pages, expected) in [("1,4", None), ("2", Some(14)), ("3", Some(13))] {
+        job.pages = Some(PageSelection::parse(pages).unwrap());
+        assert_eq!(run(&job).unwrap().qr_min_size_mm, expected, "{pages}");
+    }
+    job.pages = None;
+    job.options.label_mm = Some((40.0, 40.0));
+    assert_eq!(run(&job).unwrap().qr_min_size_mm, None);
+}
+
+#[test]
+fn qr_advice_clears_at_exactly_three_dots_per_module() {
+    let mut job = job(sticker(), 1, JobOutput::Png { dpi: 110 });
+    job.options.dpi = Some(127);
+    for (size_mm, expected) in [(14.99, Some(15)), (15.0, None)] {
+        job.template.blocks = vec![Block {
+            copies: CopyFilter::Both,
+            body: BlockBody::Qr {
+                link: "https://example.org/".into(),
+                size_mm,
+                caption: String::new(),
+                align: Align::Center,
+            },
+        }];
+        assert_eq!(run(&job).unwrap().qr_min_size_mm, expected, "{size_mm} мм");
+    }
+}
+
+#[test]
+fn qr_advice_requires_a_label_and_a_known_printer() {
+    let mut job = job(sticker(), 1, JobOutput::Png { dpi: 72 });
+    job.template.blocks = vec![Block {
+        copies: CopyFilter::Both,
+        body: BlockBody::Qr {
+            link: "x".repeat(60),
+            size_mm: 10.0,
+            caption: String::new(),
+            align: Align::Center,
+        },
+    }];
+    assert_eq!(run(&job).unwrap().qr_min_size_mm, None);
+    job.options.dpi = Some(203);
+    job.template.kind = DocumentKind::CellSticker;
+    assert_eq!(run(&job).unwrap().qr_min_size_mm, Some(13));
+    job.template.kind = DocumentKind::IssueAct;
+    assert_eq!(run(&job).unwrap().qr_min_size_mm, None);
 }
 
 #[test]

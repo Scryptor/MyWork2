@@ -10,6 +10,7 @@ import type { StockItem } from '$api/StockItem';
 import type { StockItemPatch } from '$api/StockItemPatch';
 import type { StockListQuery } from '$api/StockListQuery';
 import type { StockMove } from '$api/StockMove';
+import type { StockOriginalText } from '$api/StockOriginalText';
 import type { StockPage } from '$api/StockPage';
 import type { StockPut } from '$api/StockPut';
 import type { StockRack } from '$api/StockRack';
@@ -41,6 +42,9 @@ export const unplaceStock = (id: number, at: StockCellRef) =>
 export const stockSummary = () => request<StockSummary>('GET', '/stock/summary');
 
 export const getStockItem = (id: number) => request<StockItem>('GET', `/stock/${id}`);
+
+export const stockOriginalText = (id: number) =>
+	request<StockOriginalText>('GET', `/stock/${id}/original`);
 
 export const createStockItem = (n: NewStockItem) =>
 	request<StockItem>('POST', '/stock', { body: n });

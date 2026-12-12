@@ -91,6 +91,21 @@ fn with_value(kind: DocumentKind, key: &str, value: &str) -> DocumentData {
 }
 
 #[test]
+fn recommended_size_reads_back_on_a_203_dpi_label() {
+    // Как в проверке предпросмотра API — 60 байт, 33 модуля и 13 мм после округления.
+    let link = format!("https://example.org/{}", "a".repeat(40));
+    let kind = DocumentKind::Sticker;
+    let template = small_page(kind, vec![qr(&link, 13.0, "")]);
+    let options = RenderOptions {
+        label_mm: Some((40.0, 30.0)),
+        dpi: Some(203),
+        ..RenderOptions::default()
+    };
+    let printed = pages(&template, &sample_data(kind), &options, 203);
+    assert_eq!(decode_all(&printed[0]), [link]);
+}
+
+#[test]
 fn qr_block_prints_its_link() {
     let t = act_with(
         DocumentKind::IntakeAct,

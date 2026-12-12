@@ -25,8 +25,8 @@ export const MAX_STOCK_PHOTOS = 3;
 
 /** Limits of the server (`mw_domain::stock`): shown in the words of the refusals. */
 export const MAX_STOCK_QUANTITY = 1_000_000;
-const MAX_TEXT_CHARS = 200;
-const MAX_NOTE_CHARS = 2000;
+export const MAX_TEXT_CHARS = 200;
+export const MAX_NOTE_CHARS = 2000;
 
 const label = (field: string): string =>
 	Object.hasOwn(STOCK_FIELDS, field) ? STOCK_FIELDS[field as StockField] : field;

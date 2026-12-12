@@ -150,8 +150,20 @@ pub(super) async fn logout(
     security(("bearer" = [])),
     responses((status = 200, description = "Текущий пользователь", body = CurrentUser))
 )]
-pub(super) async fn me(CurrentActor(actor): CurrentActor) -> Json<CurrentUser> {
+pub(super) async fn me(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Json<CurrentUser> {
+    let interrupted_import = state
+        .config
+        .interrupted_import
+        .as_ref()
+        .filter(|_| {
+            state.core.check_import_rights(&actor).is_ok() && state.import.current().is_none()
+        })
+        .cloned();
     Json(CurrentUser {
+        interrupted_import,
         user_id: actor.user_id(),
         name: actor.name().to_owned(),
         permissions: actor.permissions().clone(),

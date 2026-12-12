@@ -162,7 +162,9 @@ async fn first_usable_folder_is_taken_and_the_change_is_audited() {
         save_config_rows(
             &core,
             &[
-                ("CHECKBOX", "EveryDayBackup", "Unchecked"),
+                ("OTHER", "EveryDayBackup", "Checked"),
+                ("CheckBox", "eVeryDayBackup", "Unchecked"),
+                ("CHECKBOX", "EveryDayBackup", "Checked"),
                 ("WD-A", "backupPath", &missing),
                 ("WD-B", "backupPath", &good),
                 ("WD-C", "backupPath", &good_b),

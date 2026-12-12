@@ -131,6 +131,28 @@
 			<Button variant="ghost" href={resolve('connection')} disabled={busy}
 				>{ru.network.connection}</Button
 			>
+			<details>
+				<summary>{ru.auth.recovery}</summary>
+				<p>{ru.auth.recoveryHint}</p>
+				<p>{ru.auth.recoveryLocal}</p>
+				<code>create-admin --login admin2</code>
+				<p>{ru.auth.recoveryPassword}</p>
+			</details>
 		{/if}
 	</form>
 </main>
+
+<style>
+	details {
+		font-size: var(--text-sm);
+	}
+	summary {
+		cursor: pointer;
+		color: var(--accent);
+	}
+	details[open] > :is(p, code) {
+		display: block;
+		margin-block-start: var(--space-2);
+		overflow-wrap: anywhere;
+	}
+</style>

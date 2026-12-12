@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::dictionaries_rewrite::{records_word, replacement};
+use crate::dictionaries_stock::{self, DictionaryStockPreview};
 use crate::settings::follow_dictionary_value;
 use crate::statuses::{check_permutation, check_seen_order};
 use crate::usage::{multiline, usage_target};
@@ -51,6 +52,7 @@ pub struct DictionaryItemPatch {
 /// Переименование значения справочника, при желании — и в записях, где оно стоит.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
 pub struct DictionaryRename {
     /// Новый текст значения.
     pub value: String,
@@ -58,6 +60,11 @@ pub struct DictionaryRename {
     /// сравнение без учёта регистра. Гарантия: только если срок, выведенный из текста, у заказов не
     /// меняется, иначе ошибка `value: changes_term`.
     pub in_orders: bool,
+    /// Для бренда, цвета или типа устройства дополнительно заменить значение в позициях
+    /// из подтверждённого просмотра. Без этого поля склад не меняется.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub stock_preview: Option<String>,
 }
 
 /// Объединение значений одного справочника: источники удаляются, цель остаётся.
@@ -82,6 +89,9 @@ pub struct RewriteResult {
     /// Сколько заказов изменено (для «Откуда узнали» — клиентов).
     #[ts(type = "number")]
     pub records_changed: u64,
+    /// Сколько позиций изменено при отдельном выборе склада для общего справочника.
+    #[ts(type = "number")]
+    pub stock_changed: u64,
 }
 
 fn to_item(m: dictionary_item::Model) -> Result<DictionaryItem, CoreError> {
@@ -367,6 +377,19 @@ impl Core {
         to_item(model)
     }
 
+    /// Какие позиции затронет переименование общего справочника.
+    pub async fn dictionary_stock_preview(
+        &self,
+        actor: &Actor,
+        id: i64,
+        value: &str,
+    ) -> Result<DictionaryStockPreview, CoreError> {
+        actor.require(Permission::SettingsManage)?;
+        actor.require(Permission::StockView)?;
+        let (current, kind) = load_item(&self.db, id).await?;
+        dictionaries_stock::preview(&self.db, id, kind, &current.value, value.trim()).await
+    }
+
     /// Переименование значения; при `in_orders` прежнее значение (элемент списка) заменяется новым
     /// и в неудалённых записях — каждая как обычная правка (срок гарантии заказов не меняется).
     /// Мастер и гарантия по умолчанию следуют за значением. Всё в одной транзакции; ничего не
@@ -384,6 +407,16 @@ impl Core {
         let rows = kind_rows(&tx, kind).await?;
         let value = check_value(kind, &req.value, &rows, Some(id))?;
         let old = current.value.clone();
+        let stock_changed = if let Some(token) = &req.stock_preview {
+            actor.require(Permission::StockView)?;
+            actor.require(Permission::StockEdit)?;
+            dictionaries_stock::preview(&tx, id, kind, &old, &value)
+                .await?
+                .apply(self, &tx, actor, kind, &value, token)
+                .await?
+        } else {
+            0
+        };
         let from = value_keys([old.as_str()]);
         let records_changed = if req.in_orders {
             let replace = replacement(kind, &rows, &from, &value);
@@ -393,10 +426,11 @@ impl Core {
             0
         };
         let renamed = value != old;
-        if !renamed && records_changed == 0 {
+        if !renamed && records_changed == 0 && stock_changed == 0 {
             return Ok(RewriteResult {
                 item: to_item(current)?,
                 records_changed,
+                stock_changed,
             });
         }
         let model = if renamed {
@@ -421,6 +455,9 @@ impl Core {
                 records_word(kind)
             ));
         }
+        if req.stock_preview.is_some() {
+            summary.push_str(&format!(", изменено позиций склада: {stock_changed}"));
+        }
         write_audit(
             &tx,
             self.now(),
@@ -438,6 +475,7 @@ impl Core {
                     "new": value,
                     "in_orders": req.in_orders,
                     "records_changed": records_changed,
+                    "stock_changed": stock_changed,
                 })),
             },
         )
@@ -450,9 +488,13 @@ impl Core {
                 self.order_updates.send_replace(());
             }
         }
+        if stock_changed > 0 {
+            self.stock_changes.send_replace(());
+        }
         Ok(RewriteResult {
             item: to_item(model)?,
             records_changed,
+            stock_changed,
         })
     }
 
@@ -557,6 +599,7 @@ impl Core {
         Ok(RewriteResult {
             item: to_item(target)?,
             records_changed,
+            stock_changed: 0,
         })
     }
 

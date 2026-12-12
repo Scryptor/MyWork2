@@ -74,6 +74,8 @@ pub(crate) enum Reply {
         page_size_mm: (f64, f64),
         #[serde(default)]
         barcode_text_only: bool,
+        #[serde(default)]
+        qr_min_size_mm: Option<u16>,
         format: Format,
         frames: usize,
     },

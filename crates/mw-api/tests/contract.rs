@@ -191,8 +191,12 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 153, "{ops:#?}");
+    assert_eq!(ops.len(), 157, "{ops:#?}");
     for expected in [
+        "GET /api/v1/clients/{id}/attachments",
+        "POST /api/v1/clients/{id}/attachments",
+        "POST /api/v1/dictionary-items/{id}/stock-preview",
+        "GET /api/v1/stock/{id}/original",
         "GET /api/v1/assignments",
         "POST /api/v1/assignments",
         "GET /api/v1/assignments/{id}",

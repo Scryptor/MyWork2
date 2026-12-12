@@ -314,22 +314,25 @@ where
                 .contains("\"null\"")
         );
     }
-    if matches!(name.as_ref(), "NewOrder" | "NewOrderPayment") {
-        // Старые клиенты не передают способ и время. Явный null запрещён.
-        for (field, ty) in [
+    // Старые клиенты не передают эти поля. Явный null запрещён.
+    let optional: &[(&str, &str)] = match name.as_ref() {
+        "NewOrder" | "NewOrderPayment" => &[
             ("payment_method", "PaymentMethod"),
             ("payment_time", "string"),
-        ] {
-            assert!(expected.remove(field));
-            assert_eq!(ts_field_type(&decl, field), ty);
-            assert!(!schema["properties"][field].to_string().contains("\"null\""));
-            let mut invalid = complete.clone();
-            invalid[field] = json!(null);
-            assert!(
-                serde_json::from_value::<T>(invalid).is_err(),
-                "{name}.{field}"
-            );
-        }
+        ],
+        "DictionaryRename" => &[("stock_preview", "string")],
+        _ => &[],
+    };
+    for &(field, ty) in optional {
+        assert!(expected.remove(field));
+        assert_eq!(ts_field_type(&decl, field), ty);
+        assert!(!schema["properties"][field].to_string().contains("\"null\""));
+        let mut invalid = complete.clone();
+        invalid[field] = json!(null);
+        assert!(
+            serde_json::from_value::<T>(invalid).is_err(),
+            "{name}.{field}"
+        );
     }
     assert_eq!(required, expected, "{name}: required в OpenAPI");
     assert_eq!(
@@ -382,7 +385,12 @@ fn request_bodies_agree_on_required_fields() {
             "can_sign_in": true, "is_master": false }),
     );
     check_new::<NewRole>(json!({ "name": "А", "permissions": ["orders_create"] }));
-    check_new::<DictionaryRename>(json!({ "value": "А", "in_orders": true }));
+    check_new::<DictionaryRename>(
+        json!({ "value": "А", "in_orders": true, "stock_preview": "test" }),
+    );
+    check_new::<mw_core::WithoutRepair>(
+        json!({ "outcome": "declined", "reason": "Срок", "diagnostic_price": 0, "master_user_id": null }),
+    );
     check_new::<DictionaryMerge>(json!({ "target_id": 1, "source_ids": [2], "in_orders": false }));
     check_new::<NewStockRack>(
         json!({ "code": "B", "label": "", "shelves": 3, "cells_per_shelf": 5, "service_point_id": null }),
@@ -439,6 +447,11 @@ where
 
 #[test]
 fn code_enums_use_wire_codes_everywhere() {
+    use mw_core::NoRepairOutcome as Outcome;
+    check_code_enum(
+        &[Outcome::Declined, Outcome::Diagnostics, Outcome::Impossible],
+        &["declined", "diagnostics", "impossible"],
+    );
     use mw_domain::dictionary::DictionaryKind as K;
     let permissions: Vec<&str> = Permission::ALL.iter().map(|p| p.as_str()).collect();
     check_code_enum(&Permission::ALL, &permissions);

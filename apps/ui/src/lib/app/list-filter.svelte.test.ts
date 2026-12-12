@@ -93,6 +93,21 @@ describe('createListFilter', () => {
 		expect(filter.text).toBe('другое');
 	});
 
+	it('не перехватывает / без поля поиска и после потери доступа к списку', () => {
+		const { filter } = make();
+		const slash = () =>
+			window.dispatchEvent(
+				new KeyboardEvent('keydown', { key: '/', code: 'Slash', cancelable: true })
+			);
+		expect(slash()).toBe(true);
+		filter.ref = document.createElement('input');
+		flushSync();
+		expect(slash()).toBe(false);
+		filter.ref = null;
+		flushSync();
+		expect(slash()).toBe(true);
+	});
+
 	it('/ focuses the element given as ref', () => {
 		const { filter } = make();
 		const input = document.createElement('input');

@@ -3,4 +3,4 @@
 /**
  * Машинный код ошибки.
  */
-export type ErrorCode = "bad_request" | "unauthenticated" | "invalid_credentials" | "forbidden" | "not_found" | "conflict" | "validation" | "too_many_attempts" | "unavailable" | "internal";
+export type ErrorCode = "bad_request" | "unauthenticated" | "invalid_credentials" | "forbidden" | "not_found" | "conflict" | "validation" | "too_many_attempts" | "unavailable" | "timeout" | "internal";

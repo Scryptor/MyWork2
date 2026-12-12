@@ -64,12 +64,9 @@
 	let chosenReplace = $state(false);
 	const replacing = $derived(replace || chosenReplace);
 
-	/** The words of the server's time limit (`ApiError::timed_out`): other 503 have their own. */
-	const SERVER_TIMEOUT = 'Сервер не успел обработать запрос, повторите';
 	/** No answer to the request (cut by the webview, the connection) or the server's time limit. */
 	const cutShort = (err: unknown) =>
-		err instanceof ApiError &&
-		(err.code === 'network' || (err.code === 'unavailable' && err.message === SERVER_TIMEOUT));
+		err instanceof ApiError && (err.code === 'network' || err.code === 'timeout');
 
 	function follow(from: ImportJob) {
 		stop?.();
@@ -82,8 +79,8 @@
 		followed = state;
 		if (state.kind === 'running') job = state.job;
 		else if (state.kind === 'done') void goto(resolve(reportRoute(state.importId)));
-		// The server was restarted: how it ended is in the past imports.
-		else if (state.kind === 'gone') void goto(resolve(reportRoute('latest')));
+		else if (state.kind === 'gone')
+			followed = { kind: 'failed', message: t.interrupted, importId: null };
 	}
 
 	onMount(() => {

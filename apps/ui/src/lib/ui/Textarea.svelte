@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { shortcutHint } from '#lib/design/workspace-keys.svelte.js';
+	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
 	import Field from './Field.svelte';
 
 	let {
@@ -9,6 +12,7 @@
 		maxlength,
 		placeholder,
 		label,
+		focusShortcut,
 		hint,
 		help,
 		error,
@@ -25,6 +29,7 @@
 		maxlength?: number;
 		placeholder?: string;
 		label?: string;
+		focusShortcut?: string;
 		hint?: string;
 		/** «Что это?»: an icon right of the label with an explanation. */
 		help?: string | readonly string[];
@@ -40,6 +45,16 @@
 	let el = $state<HTMLTextAreaElement | null>(null);
 	$effect(() => {
 		ref = el;
+	});
+
+	$effect(() => {
+		const field = el;
+		if (!focusShortcut || disabled || !field) return;
+		return registerHotkey(focusShortcut, () => field.focus(), {
+			allowInFields: true,
+			allowWithOverlay: true,
+			when: () => field.isConnected && layers.topKind !== 'popup' && layers.takesInput(field)
+		});
 	});
 
 	function resize() {
@@ -59,7 +74,15 @@
 	});
 </script>
 
-<Field {label} {hint} {help} {error} {required} id={fid}>
+<Field
+	{label}
+	shortcut={disabled ? undefined : focusShortcut}
+	{hint}
+	{help}
+	{error}
+	{required}
+	id={fid}
+>
 	{#snippet children(f)}
 		<div class="mw-box multiline" class:invalid={f.invalid} class:disabled>
 			<textarea
@@ -71,6 +94,7 @@
 				{placeholder}
 				{maxlength}
 				{disabled}
+				{...focusShortcut && !disabled ? shortcutHint(focusShortcut) : {}}
 				aria-describedby={f.describedBy}
 				aria-invalid={f.invalid ? 'true' : undefined}
 				aria-required={required ? 'true' : undefined}

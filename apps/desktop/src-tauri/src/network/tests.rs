@@ -2,6 +2,236 @@ use super::*;
 use axum::http::{HeaderMap, StatusCode};
 use tokio::net::TcpListener;
 
+#[tokio::test]
+async fn update_on_client_needs_no_server_and_cannot_switch_mode_while_installing() {
+    let data = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        peer: Some(Peer {
+            address: "127.0.0.1:1".into(),
+            pin: "a".repeat(64),
+        }),
+        ..Default::default()
+    };
+    let net = Network::start(data.path(), data.path(), None, settings).await;
+    assert_eq!(net.update_mode().await, "client");
+    net.check_update("").await.unwrap();
+    let guard = net.prepare_update("").await.unwrap();
+    assert!(guard.backup.is_none());
+    assert!(net.prepare_update("").await.is_err());
+    assert!(net.change_mode().is_err());
+    assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
+    tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
+        .await
+        .unwrap();
+    drop(guard);
+    assert!(net.change_mode().is_ok());
+}
+
+#[tokio::test]
+async fn update_rechecks_host_configuration_even_after_failed_start() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let net = Network::start(data.path(), data.path(), Some(core), Settings::default()).await;
+        assert_eq!(net.update_mode().await, "local");
+        net.check_update("").await.unwrap();
+        assert!(net.check_update("недействительный").await.is_err());
+        let mut state = net.state.lock().await;
+        state.settings.host = Some(8443);
+        state.problem = Some("Порт занят".into());
+        drop(state);
+        assert_eq!(net.update_mode().await, "host");
+        assert!(
+            net.check_update("")
+                .await
+                .unwrap_err()
+                .contains("Настройки → Сеть")
+        );
+        assert!(
+            matches!(net.prepare_update("").await, Err(message) if message.contains("Настройки → Сеть"))
+        );
+        assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
+    }
+}
+
+async fn login_for_update(core: &Core, login: &str, rights: &[Permission]) -> String {
+    let admin = mw_core::Actor::unrestricted("Тест");
+    let mut permissions = mw_domain::permission::PermissionSet::empty();
+    for permission in rights {
+        permissions.insert(*permission);
+    }
+    let role = core
+        .create_role(
+            &admin,
+            mw_core::NewRole {
+                name: format!("Роль {login}"),
+                permissions,
+            },
+        )
+        .await
+        .unwrap();
+    core.create_user(
+        &admin,
+        mw_core::NewUser {
+            login: login.into(),
+            display_name: login.into(),
+            role_id: role.id,
+            password: "тестовый-пароль".into(),
+            can_sign_in: true,
+            is_master: false,
+        },
+    )
+    .await
+    .unwrap();
+    core.login(login, "тестовый-пароль", "проверка")
+        .await
+        .unwrap()
+        .token
+}
+
+#[tokio::test]
+async fn update_checks_permissions_again_and_holds_the_local_database_until_shutdown() {
+    for (label, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let db = if label == "sqlite" {
+            let db = mw_db::connect(&mw_db::sqlite_url(&data.path().join("mywork.db")))
+                .await
+                .unwrap();
+            mw_db::migrate(&db).await.unwrap();
+            db
+        } else {
+            db
+        };
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into())
+            .with_backups();
+        let net = Network::start(
+            data.path(),
+            data.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let denied = login_for_update(&core, "operator", &[Permission::UsersManage]).await;
+        for token in ["", "неверный", &denied] {
+            assert!(net.check_update(token).await.is_err(), "{label}");
+            assert!(net.prepare_update(token).await.is_err(), "{label}");
+        }
+        let revoked = core
+            .login("admin", "тестовый-пароль", "подготовка")
+            .await
+            .unwrap()
+            .token;
+        net.check_update(&revoked).await.unwrap();
+        core.logout(&revoked).await.unwrap();
+        assert!(net.prepare_update(&revoked).await.is_err());
+        let token = login_for_update(&core, "settings", &[Permission::SettingsManage]).await;
+        net.check_update(&token).await.unwrap();
+        let active = core.hold_api_access().await;
+        assert!(net.prepare_update(&token).await.is_err());
+        drop(active);
+        assert!(!data.path().join("backups").exists());
+        if label == "postgres" {
+            assert!(net.prepare_update(&token).await.is_err());
+            assert!(core.try_hold_api_access().is_ok());
+            assert!(net.change_mode().is_ok());
+            continue;
+        }
+        let guard = net.prepare_update(&token).await.unwrap();
+        let dir = guard.backup.as_deref().unwrap();
+        mw_core::backups::RestoreSource::inspect(data.path(), dir)
+            .await
+            .unwrap();
+        assert!(core.try_hold_api_access().is_err());
+        assert!(net.change_mode().is_err());
+        assert!(net.prepare_update(&token).await.is_err());
+        tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
+            .await
+            .unwrap();
+        drop(guard);
+        assert!(core.try_hold_api_access().is_ok());
+        assert!(net.change_mode().is_ok());
+    }
+}
+
+/// Встроенный сервер использует файловую SQLite. Проверяем настоящую остановку,
+/// а затем предзагрузочное восстановление базы и оригинала вложения.
+#[tokio::test(flavor = "multi_thread")]
+async fn update_open_mode_can_stop_the_server_and_restore_the_verified_copy() {
+    for (label, _) in mw_db::testing::all_backends().await {
+        if label != "sqlite" {
+            continue;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("мастерская");
+        let ui = root.path().join("ui");
+        std::fs::create_dir(&ui).unwrap();
+        std::fs::write(
+            ui.join("index.html"),
+            "<!doctype html><title>MyWork</title>",
+        )
+        .unwrap();
+        let running = crate::launch::start(&data, &ui).await.unwrap();
+        let core = running.network.core.as_ref().unwrap();
+        let admin = mw_core::Actor::unrestricted(mw_api::OPEN_MODE_ACTOR);
+        let client = core
+            .create_client(
+                &admin,
+                mw_core::NewClient {
+                    full_name: "Тест".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let file = core
+            .add_client_attachment(&admin, client.id, "example.bin", vec![3, 5, 7])
+            .await
+            .unwrap();
+        let original = core
+            .attachment_file(&admin, file.id, mw_core::AttachmentVariant::Full)
+            .await
+            .unwrap();
+        running.network.check_update("").await.unwrap();
+        let prepared = running.network.prepare_update("").await.unwrap();
+        let at = core.now();
+        tokio::time::timeout(std::time::Duration::from_secs(10), running.shutdown())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!data.join("mywork.db-wal").exists());
+        std::fs::remove_file(original.path).unwrap();
+        mw_core::backups::schedule_restore(&data, prepared.backup.as_deref().unwrap(), at, "Тест")
+            .await
+            .unwrap();
+        drop(prepared);
+        let restored = crate::launch::start(&data, &ui).await.unwrap();
+        let core = restored.network.core.as_ref().unwrap();
+        assert!(
+            core.backup_overview(&admin)
+                .await
+                .unwrap()
+                .last_restore
+                .unwrap()
+                .ok
+        );
+        let path = core
+            .attachment_file(&admin, file.id, mw_core::AttachmentVariant::Full)
+            .await
+            .unwrap()
+            .path;
+        assert_eq!(std::fs::read(path).unwrap(), [3, 5, 7]);
+        restored.shutdown().await.unwrap();
+    }
+}
+
 #[test]
 fn accepts_workshop_addresses_not_urls_with_credentials_or_arbitrary_paths() {
     assert_eq!(
@@ -87,7 +317,8 @@ async fn host_needs_an_account_and_the_same_database_always_requires_sign_in_ove
         let dir = tempfile::tempdir().unwrap();
         let core = mw_core::Core::open(db, std::sync::Arc::new(mw_core::SystemClock), "UTC")
             .await
-            .unwrap();
+            .unwrap()
+            .with_attachments_dir(dir.path().into());
         let host = Host::start(&core, dir.path(), dir.path(), 0, true).await;
         assert!(host.is_err());
         mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
@@ -125,6 +356,49 @@ async fn host_needs_an_account_and_the_same_database_always_requires_sign_in_ove
         assert_eq!(
             relay::send(&peer, req).await.unwrap().status(),
             StatusCode::OK
+        );
+        // Прошивка через рабочее место уходит на хост и возвращается без преобразования.
+        let client = core
+            .create_client(
+                &mw_core::Actor::unrestricted("Тест"),
+                mw_core::NewClient {
+                    full_name: "Клиент".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let bytes = vec![0, 0xFE, 1, 0xFF];
+        let req = Request::post(format!(
+            "/api/v1/clients/{}/attachments?name=flash.bin",
+            client.id
+        ))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(bytes.clone()))
+        .unwrap();
+        let response = relay::send(&peer, req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap();
+        let file: mw_core::Attachment = serde_json::from_slice(&body).unwrap();
+        assert_eq!(file.client_id, Some(client.id));
+        let req = Request::get(format!("/api/v1/attachments/{}/file", file.id))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = relay::send(&peer, req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/octet-stream"
+        );
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap(),
+            bytes
         );
         // Реальное рабочее место открывает WebSocket на локальном порту. Upgrade и сообщения
         // должны пройти через оба сервера и TLS, а остановка хоста должна закрыть подписку.

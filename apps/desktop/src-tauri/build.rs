@@ -3,10 +3,17 @@
 const COMMANDS: &[&str] = &[
     "list_printers",
     "print_format",
+    "printer_dpi",
     "print_pdf",
     "print_pages",
     "restart_app",
     "open_folder",
+    "update_status",
+    "check_update",
+    "download_update",
+    "update_progress",
+    "install_update",
+    "prepare_manual_update",
     "network_status",
     "prepare_transfer",
     "set_host",
@@ -18,6 +25,18 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=MW_UPDATER_PUBLIC_KEY");
+    // Заметки вшиты в подписываемое приложение. Не передаём разметку через
+    // инструкции cargo или переменные окружения.
+    println!("cargo:rerun-if-env-changed=MW_RELEASE_NOTES_FILE");
+    let notes = std::env::var_os("MW_RELEASE_NOTES_FILE").map_or_else(String::new, |file| {
+        println!("cargo:rerun-if-changed={}", file.to_string_lossy());
+        std::fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("Не удалось прочитать описание выпуска: {e}"))
+    });
+    let out = std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("Cargo не передал OUT_DIR"));
+    std::fs::write(std::path::Path::new(&out).join("release-notes.md"), notes)
+        .unwrap_or_else(|e| panic!("Не удалось сохранить описание выпуска: {e}"));
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
     if let Err(error) =
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

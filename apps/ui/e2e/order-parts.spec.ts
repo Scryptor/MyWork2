@@ -10,6 +10,7 @@ import {
 	E2E_ADMIN_LOGIN,
 	E2E_ADMIN_PASSWORD,
 	createOrder,
+	fetchOrder,
 	patchOrder,
 	sessionToken,
 	uniq
@@ -190,22 +191,46 @@ test('an unsaved edit of the card is saved without a dispute after a write-off, 
 	const id = uniq('f');
 	await signInAdmin(page);
 	const request = await api(page);
-	await makeItem(request, `F-${id}`, 3);
+	const item = await makeItem(request, `F-${id}`, 3);
 	const order = await createOrder(request);
 
 	await page.goto(`/orders/${order.id}`);
 	const main = page.getByRole('main');
 	const note = `Заметка ${id}`;
+	// Держим сам запрос правки до завершения списания. Задержка автосохранения здесь не важна.
+	let resume!: () => void;
+	const held = new Promise<void>((resolve) => (resume = resolve));
+	let pending = false;
+	await page.route(
+		(url) => url.pathname === `/api/v1/orders/${order.id}`,
+		async (route) => {
+			if (route.request().method() === 'PATCH') {
+				pending = true;
+				await held;
+			}
+			await route.continue();
+		}
+	);
 	await main.getByRole('textbox', { name: 'Неисправность' }).fill(note);
-	const block = main.getByRole('region', { name: 'Запчасти', exact: true });
-	await block.getByRole('button', { name: 'Добавить со склада' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Запчасть со склада' });
-	await dialog.getByRole('searchbox', { name: 'Поиск по складу' }).fill(`f-${id}`);
-	await dialog.getByRole('button', { name: new RegExp(`F-${id} 3 шт\\.`) }).click();
-	await dialog.getByRole('button', { name: 'Списать', exact: true }).click();
-	await expect(dialog).toBeHidden();
+	try {
+		await expect.poll(() => pending).toBe(true);
+		const block = main.getByRole('region', { name: 'Запчасти', exact: true });
+		await block.getByRole('button', { name: 'Добавить со склада' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Запчасть со склада' });
+		await dialog.getByRole('searchbox', { name: 'Поиск по складу' }).fill(`f-${id}`);
+		await dialog.getByRole('button', { name: new RegExp(`F-${id} 3 шт\\.`) }).click();
+		await dialog.getByRole('button', { name: 'Списать', exact: true }).click();
+		await expect(dialog).toBeHidden();
 
+		await expect(block.getByRole('listitem')).toHaveCount(1);
+		expect(await itemQuantity(request, item.id)).toBe(2);
+		expect((await fetchOrder(request, order.id)).malfunction).not.toBe(note);
+		await expect(main.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(note);
+	} finally {
+		resume();
+	}
 	await expect(main.getByText('✓ Сохранено')).toBeVisible();
+	expect((await fetchOrder(request, order.id)).malfunction).toBe(note);
 	await expect(main.getByText('изменили на другом компьютере')).toHaveCount(0);
 	await expect(main.getByRole('region', { name: 'История изменений' })).toContainText(
 		`Списано со склада: F-${id} × 1`

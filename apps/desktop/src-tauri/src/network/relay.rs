@@ -144,7 +144,7 @@ pub(super) async fn send(peer: &Peer, mut req: Request) -> Result<Response, Stri
         .map_err(|_| INVALID)?;
     *outgoing.headers_mut() = headers;
     let mut response = timeout(
-        mw_api::REQUEST_TIMEOUT + Duration::from_secs(5),
+        mw_api::request_timeout(outgoing.method(), outgoing.uri().path()) + Duration::from_secs(5),
         client.send_request(outgoing),
     )
     .await

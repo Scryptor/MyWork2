@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import type { Component } from 'svelte';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { mergeTriggerProps } from './merge-props.js';
@@ -6,6 +7,7 @@
 
 	let {
 		label,
+		shortcut,
 		icon,
 		size = 'md',
 		variant = 'ghost',
@@ -15,6 +17,7 @@
 		...rest
 	}: Omit<HTMLButtonAttributes, 'children' | 'class' | 'type' | 'onclick' | 'disabled'> & {
 		label: string;
+		shortcut?: string;
 		icon: Component;
 		size?: 'sm' | 'md';
 		variant?: 'ghost' | 'secondary';
@@ -24,15 +27,17 @@
 	} = $props();
 
 	const Icon = $derived(icon);
+	const hint = $derived(shortcut ? shortcutHint(shortcut) : null);
 </script>
 
-<Tooltip text={label}>
+<Tooltip text={hint ? `${label} · ${hint.title}` : label}>
 	{#snippet children(triggerProps)}
 		<button
 			{...mergeTriggerProps(triggerProps, { ...rest, onclick })}
 			type="button"
 			class="ib {variant} {size}"
 			aria-label={label}
+			aria-keyshortcuts={hint?.['aria-keyshortcuts']}
 			aria-pressed={pressed}
 			{disabled}
 		>

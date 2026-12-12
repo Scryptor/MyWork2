@@ -1,0 +1,52 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, expect, it } from 'vitest';
+import { tick } from 'svelte';
+import { layers } from '#lib/design/layers.svelte.js';
+import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+import Textarea from './Textarea.svelte';
+
+afterEach(() => workspaceKeys.reset());
+
+it('shows and follows the current shortcut only for a field in the active layer', async () => {
+	render(Textarea, {
+		value: '',
+		label: 'Неисправность',
+		focusShortcut: workspaceKeys.value.malfunction
+	});
+	const field = screen.getByRole('textbox', { name: 'Неисправность' });
+	expect(screen.getByText('Alt 1')).toBeVisible();
+	const modal = document.createElement('div');
+	document.body.append(modal);
+	const close = layers.open(
+		'modal',
+		() => {},
+		() => modal
+	);
+	const inner = render(Textarea, {
+		props: { value: '', label: 'Выполненные работы', focusShortcut: 'Alt+2' },
+		target: modal
+	});
+	const work = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	try {
+		await fireEvent.keyDown(window, { key: '1', code: 'Digit1', altKey: true });
+		expect(field).not.toHaveFocus();
+		expect(field).toHaveAttribute('aria-keyshortcuts', 'Alt+1');
+		await fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true });
+		expect(work).toHaveFocus();
+		await inner.rerender({ focusShortcut: 'Alt+4' });
+		await tick();
+		expect(screen.getByText('Alt 4')).toBeVisible();
+		expect(work).toHaveAttribute('title', 'Alt+4');
+		work.blur();
+		await fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true });
+		expect(work).not.toHaveFocus();
+		await fireEvent.keyDown(window, { key: '4', code: 'Digit4', altKey: true });
+		expect(work).toHaveFocus();
+	} finally {
+		close();
+		inner.unmount();
+		modal.remove();
+	}
+	await fireEvent.keyDown(window, { key: '1', code: 'Digit1', altKey: true });
+	expect(field).toHaveFocus();
+});

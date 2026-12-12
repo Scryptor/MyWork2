@@ -43,6 +43,7 @@ const live = () => made.filter((u) => !revoked.includes(u));
 
 const pages = (n: number, width_mm = 210, height_mm = 297): DocumentPages => ({
 	barcode_text_only: false,
+	qr_min_size_mm: null,
 	standard_fallback: false,
 	dpi: 110,
 	layout: 'two_per_a4',
@@ -70,6 +71,35 @@ const request = (over: Partial<PreviewRequest> = {}): PreviewRequest => ({
 });
 
 describe('the preview', () => {
+	it('показывает размер QR-кода рядом с другими предупреждениями и разрешает печать', async () => {
+		const print = vi.fn();
+		const sticker = request({ kind: 'sticker', kinds: ['sticker'] });
+		const view = render(DocumentPreview, {
+			request: sticker,
+			load: async () => ({ ...pages(1, 58, 40), barcode_text_only: true, qr_min_size_mm: 19 }),
+			save: vi.fn(),
+			print,
+			onclose: vi.fn()
+		});
+		await screen.findByText(/Штрихкод не помещается/);
+		expect(
+			screen.getByText(/QR-код может не считываться.*19 мм.*сократите ссылку/)
+		).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Сохранить PDF' })).toBeEnabled();
+		await userEvent.click(screen.getByRole('button', { name: 'Печать' }));
+		expect(print).toHaveBeenCalledWith('sticker', sticker.target, { noPreview: true });
+
+		// В ответах старого сервера размер QR-кода отсутствует.
+		const older = pages(2, 58, 40);
+		Reflect.deleteProperty(older, 'qr_min_size_mm');
+		await view.rerender({
+			request: { ...sticker, target: { orderId: 43 } },
+			load: async () => older
+		});
+		await screen.findByRole('img', { name: 'Страница 1 из 2' });
+		expect(screen.queryByText(/QR-код может не считываться/)).toBeNull();
+	});
+
 	it('warns when a barcode only prints as text or a saved template fails', async () => {
 		render(DocumentPreview, {
 			request: request({ kind: 'cell_sticker', kinds: ['cell_sticker'], target: { rackId: 7 } }),

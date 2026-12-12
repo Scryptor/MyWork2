@@ -5,7 +5,9 @@ export const FRESH_PORTS = {
 	/** `setup.spec.ts`: «Начать с пустой базы». */
 	setup: { chromium: 4175, webkit: 4177 },
 	/** `import.spec.ts`: the transfer from MyWork 2. */
-	import: { chromium: 4176, webkit: 4178 }
+	import: { chromium: 4176, webkit: 4178 },
+	/** Первый запуск с созданным администратором. Перенос потребует замены. */
+	importWithAdmin: { chromium: 4196, webkit: 4197 }
 } as const;
 
 export type FreshKind = keyof typeof FRESH_PORTS;

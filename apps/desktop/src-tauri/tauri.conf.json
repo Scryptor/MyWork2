@@ -1,8 +1,15 @@
 {
 	"$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
 	"productName": "MyWork",
-	"version": "0.0.8+6",
+	"version": "0.1.0",
 	"identifier": "io.github.scryptor.mywork3",
+	"plugins": {
+		"updater": {
+			"pubkey": "",
+			"requireSignedVersion": true,
+			"windows": { "installMode": "passive" }
+		}
+	},
 	"build": {
 		"beforeDevCommand": { "script": "npm run build", "cwd": "../../ui", "wait": true },
 		"beforeBuildCommand": { "script": "npm run build", "cwd": "../../ui" }

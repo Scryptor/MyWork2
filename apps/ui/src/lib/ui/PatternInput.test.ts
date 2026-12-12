@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import Harness from './PatternInputHarness.test-helper.svelte';
 
 const out = () => screen.getByTestId('out').textContent;
@@ -18,6 +18,39 @@ describe('PatternInput', () => {
 		expect(out()).toBe('12369');
 		expect(screen.getByText('1 · 2 · 3 · 6 · 9')).toBeInTheDocument();
 		expect(screen.getByText('Ключ готов')).toBeInTheDocument();
+	});
+
+	it.each(['mouse', 'touch'])(
+		'draws with a single %s pointer until release',
+		async (pointerType) => {
+			render(Harness);
+			const first = point(1);
+			const grid = screen.getByRole('group', { name: 'Точки ключа' });
+			vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 150, 150));
+			const start = { pointerType, pointerId: 7, button: 0, clientX: 35, clientY: 45 };
+			await fireEvent.pointerDown(first, start);
+			await fireEvent.pointerMove(grid, { ...start, pointerId: 8, clientX: 85, clientY: 95 });
+			await fireEvent.pointerMove(grid, { ...start, clientX: 135 });
+			await fireEvent.pointerMove(grid, { ...start, clientX: 135, clientY: 145 });
+			await fireEvent.pointerUp(grid, { ...start, clientX: 85, clientY: 145 });
+			await fireEvent.pointerMove(grid, { ...start, clientX: 35, clientY: 145 });
+			expect(out()).toBe('123698');
+		}
+	);
+
+	it('отмена жеста убирает только его точки и позволяет продолжить ввод', async () => {
+		render(Harness);
+		await press(1, 2);
+		const grid = screen.getByRole('group', { name: 'Точки ключа' });
+		vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 150, 150));
+		const start = { pointerType: 'touch', pointerId: 7, button: 0, clientX: 135, clientY: 45 };
+		await fireEvent.pointerDown(point(3), start);
+		await fireEvent.pointerMove(grid, { ...start, clientY: 145 });
+		expect(out()).toBe('12369');
+		await fireEvent.pointerCancel(grid, start);
+		expect(out()).toBe('12');
+		await press(5, 6);
+		expect(out()).toBe('1256');
 	});
 
 	it('the chosen points are pressed and show their place in the pattern', async () => {

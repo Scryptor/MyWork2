@@ -178,6 +178,25 @@ fn png_job_sends_a_frame_per_page() {
 }
 
 #[test]
+fn worker_reports_small_qr_after_typst_scaling() {
+    let mut job = sticker_job(1, JobOutput::Png { dpi: 110 });
+    job.options.dpi = Some(203);
+    job.template.blocks = vec![Block {
+        copies: CopyFilter::Both,
+        body: BlockBody::TypstCode {
+            code: r#"#scale(50%, qr-image("link.telegram", 20mm))"#.to_owned(),
+        },
+    }];
+    job.docs[0]
+        .values
+        .insert("link.telegram".into(), "x".repeat(60));
+    let replies = serve_all(&[hello(), run(&job)].concat());
+    let done = replies.last().unwrap();
+    assert_eq!(done.frames.len(), 1, "{}", done.message);
+    assert_eq!(done.message["Done"]["qr_min_size_mm"], 13);
+}
+
+#[test]
 fn code_errors_cross_the_pipe() {
     let mut job = sticker_job(1, JobOutput::Pdf);
     job.template.blocks = vec![Block {

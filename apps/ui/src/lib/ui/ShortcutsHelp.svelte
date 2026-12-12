@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Dialog from './Dialog.svelte';
@@ -12,7 +13,7 @@
 		groups: { title: string; items: { label: string; shortcut: string }[] }[];
 	} = $props();
 
-	$effect(() => registerHotkey('?', () => (open = true)));
+	$effect(() => registerHotkey(workspaceKeys.value.help, () => (open = true)));
 </script>
 
 <Dialog bind:open title={ru.shortcuts.title}>

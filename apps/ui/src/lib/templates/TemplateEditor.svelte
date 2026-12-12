@@ -5,6 +5,7 @@
      show one part at a time. Ctrl/⌘Z outside the fields undoes a step of the template (newer than the
      toasts' own Ctrl/⌘Z, so it wins while the editor is open). -->
 <script lang="ts">
+	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -16,7 +17,7 @@
 	import type { DocumentKind } from '$api/DocumentKind';
 	import { listTemplates } from '#lib/api/document-templates.js';
 	import { listOrders } from '#lib/api/orders.js';
-	import { isMac, registerHotkey } from '#lib/design/hotkeys.svelte.js';
+	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
@@ -50,7 +51,9 @@
 			label: p.name,
 			onselect: () => {
 				editor.applyPreset(p.template);
-				toast.show({ message: t.presetApplied(p.name, isMac() ? '⌘Z' : 'Ctrl+Z') });
+				toast.show({
+					message: t.presetApplied(p.name, shortcutHint(workspaceKeys.value.undo).title)
+				});
 			}
 		}))
 	);
@@ -96,7 +99,7 @@
 	// The template's undo and redo, outside the fields: in a field the browser undoes what is typed.
 	$effect(() => {
 		const offs = [
-			registerHotkey('Mod+Z', () => editor.undo()),
+			registerHotkey(workspaceKeys.value.undo, () => editor.undo()),
 			registerHotkey('Mod+Shift+Z', () => editor.redo()),
 			registerHotkey('Mod+Y', () => editor.redo())
 		];
@@ -167,6 +170,7 @@
 				<IconButton
 					label={t.undo}
 					icon={Undo2}
+					shortcut={workspaceKeys.value.undo}
 					variant="secondary"
 					disabled={!editor.canUndo}
 					onclick={() => editor.undo()}

@@ -4,6 +4,7 @@ import DatabaseBackup from '@lucide/svelte/icons/database-backup';
 import FileText from '@lucide/svelte/icons/file-text';
 import FolderInput from '@lucide/svelte/icons/folder-input';
 import Info from '@lucide/svelte/icons/info';
+import Keyboard from '@lucide/svelte/icons/keyboard';
 import ListOrdered from '@lucide/svelte/icons/list-ordered';
 import MapPin from '@lucide/svelte/icons/map-pin';
 import Network from '@lucide/svelte/icons/network';
@@ -28,6 +29,7 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{ id: 'general', label: ru.settings.general, icon: Settings2, href: 'settings/general' },
 	{ id: 'appearance', label: ru.settings.appearance, icon: Palette, href: 'settings/appearance' },
+	{ id: 'shortcuts', label: ru.shortcuts.settings, icon: Keyboard, href: 'settings/shortcuts' },
 	{ id: 'orders', label: ru.settings.ordersTitle, icon: ListOrdered, href: 'settings/orders' },
 	{ id: 'documents', label: ru.settings.documents, icon: FileText, href: 'settings/documents' },
 	{ id: 'print', label: ru.settings.print, icon: Printer, href: 'settings/print' },

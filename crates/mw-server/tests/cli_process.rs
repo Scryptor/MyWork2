@@ -263,6 +263,45 @@ fn restore_refuses_a_folder_without_a_copy() {
     assert!(stderr.contains("Такой копии нет"), "{stderr}");
 }
 
+/// Даже если прежняя копия уже подготовлена, неверный новый путь не должен запускать замену данных.
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_checks_the_new_copy_before_finishing_a_pending_one() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        create_admin_on(&data, "first");
+        let copy = backup_on(&data);
+        create_admin_on(&data, "second");
+        mw_core::backups::schedule_restore(&data, &copy, requested_at(), "Тест")
+            .await
+            .unwrap();
+        let marker = data.join(mw_core::backups::RESTORE_MARKER);
+        let request = std::fs::read(&marker).unwrap();
+        let before = std::fs::read(data.join("mywork.db")).unwrap();
+        let broken = dir.path().join("broken");
+        std::fs::create_dir(&broken).unwrap();
+        std::fs::copy(
+            copy.join("mywork-backup.json"),
+            broken.join("mywork-backup.json"),
+        )
+        .unwrap();
+        std::fs::write(broken.join("mywork.db"), b"broken").unwrap();
+        for path in [dir.path().join("missing"), broken] {
+            let output = run_on(&data, &["restore".as_ref(), path.as_os_str()], "");
+            assert_ne!(output.status.code(), Some(0));
+            assert!(safety_copies(&data).is_empty());
+            assert_eq!(std::fs::read(&marker).unwrap(), request);
+            assert_eq!(std::fs::read(data.join("mywork.db")).unwrap(), before);
+        }
+        let output = run_on(&copy, &["restore".as_ref(), copy.as_os_str()], "");
+        assert_ne!(output.status.code(), Some(0));
+        assert!(!copy.join(mw_server::lock::LOCK_FILE).exists());
+    }
+}
+
 const UNFINISHED: &str =
     "Восстановление данных не закончено — запустите программу, она его продолжит";
 

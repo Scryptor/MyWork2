@@ -3,6 +3,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { StockItem } from '$api/StockItem';
+	import type { StockOriginalText } from '$api/StockOriginalText';
+	import { stockOriginalText } from '#lib/api/stock.js';
 	import { formatMoney } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import type { Autosave } from '#lib/orders/autosave.js';
@@ -14,7 +16,7 @@
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
-	import { MAX_STOCK_QUANTITY, STOCK_FIELDS } from './fields.js';
+	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, MAX_TEXT_CHARS, MAX_NOTE_CHARS } from './fields.js';
 
 	let {
 		item,
@@ -50,8 +52,45 @@
 	const shown = <K extends StockEditField>(f: K): StockValues[K] => autosave.value(f, item[f]);
 	const choices = (f: keyof typeof dictionaries) => dictionaries[f].map((value) => ({ value }));
 
+	const itemId = $derived(item.id);
+	let original = $state.raw<StockOriginalText | null>(null);
+	let originalFailed = $state(false);
+	$effect(() => {
+		let active = true;
+		original = null;
+		originalFailed = false;
+		stockOriginalText(itemId).then(
+			(data) => {
+				if (active) original = data;
+			},
+			() => {
+				if (active) originalFailed = true;
+			}
+		);
+		return () => {
+			active = false;
+		};
+	});
+
+	// HTML maxlength counts UTF-16 code units. For an imported excess the server
+	// compares Unicode characters with the last saved value, including intermediate edits.
+	const lengthOf = (text: string) => Array.from(text.trim()).length;
+	const limits = { name: MAX_TEXT_CHARS, note: MAX_NOTE_CHARS };
+	const extended = (field: 'name' | 'note') => lengthOf(item[field]) > limits[field];
+	const hint = (field: 'name' | 'note') => {
+		const limit = limits[field];
+		const length = lengthOf(shown(field));
+		return length > limit ? t.longText(length, limit) : undefined;
+	};
+	const textError = (field: 'name' | 'note') => {
+		const max = Math.max(limits[field], lengthOf(item[field]));
+		return lengthOf(shown(field)) > max
+			? t.errors.tooLong(STOCK_FIELDS[field], max)
+			: errors[field];
+	};
+
 	/** The name the server makes when the field stays empty: the hint of the field. */
-	const derived = $derived(
+	const generatedName = $derived(
 		(['part_type', 'device_type', 'brand', 'model', 'color'] as const)
 			.map((f) => shown(f).trim())
 			.filter((v) => v !== '')
@@ -73,6 +112,15 @@
 		return f === 'price' ? formatMoney(v as number) : String(v);
 	}
 </script>
+
+{#snippet source(field: 'name' | 'note')}
+	{#if original?.[field]}
+		<details>
+			<summary>{field === 'name' ? t.originalName : t.originalNote}</summary>
+			<p>{original[field]}</p>
+		</details>
+	{/if}
+{/snippet}
 
 {#snippet dispute(f: StockEditField)}
 	{@const c = conflicts.get(f)}
@@ -100,13 +148,15 @@
 			id="stock-{f}"
 			label={STOCK_FIELDS[f]}
 			help={f === 'name' ? ru.help.stock.name : undefined}
-			placeholder={f === 'name' ? derived : undefined}
+			placeholder={f === 'name' ? generatedName : undefined}
 			autocomplete="off"
-			maxlength={200}
+			maxlength={f === 'name' && extended('name') ? undefined : MAX_TEXT_CHARS}
+			hint={f === 'name' ? hint('name') : undefined}
 			disabled={readonly || conflicts.has(f)}
-			error={errors[f]}
+			error={f === 'name' ? textError('name') : errors[f]}
 			bind:value={() => shown(f), (v) => autosave.edit(f, v)}
 		/>
+		{#if f === 'name'}{@render source('name')}{/if}
 	{/snippet}
 	{@render flashable(f, body)}
 {/snippet}
@@ -147,6 +197,9 @@
 		<Callout tone="warning" title={t.conflictTitle}>{o.conflictText}</Callout>
 	{/if}
 
+	{#if originalFailed && (extended('name') || extended('note'))}
+		<Callout tone="warning">{t.originalFailed}</Callout>
+	{/if}
 	{@render text('name')}
 	<div class="grid">
 		{@render choice('part_type')}
@@ -182,16 +235,36 @@
 			id="stock-note"
 			label={STOCK_FIELDS.note}
 			minRows={2}
-			maxlength={2000}
+			maxlength={extended('note') ? undefined : MAX_NOTE_CHARS}
+			hint={hint('note')}
 			disabled={readonly || conflicts.has('note')}
-			error={errors.note}
+			error={textError('note')}
 			bind:value={() => shown('note'), (v) => autosave.edit('note', v)}
 		/>
+		{@render source('note')}
 	{/snippet}
 	{@render flashable('note', note)}
 </div>
 
 <style>
+	details {
+		font-size: var(--text-sm);
+	}
+	summary {
+		color: var(--accent-text);
+		cursor: pointer;
+	}
+	details p {
+		overflow: auto;
+		max-height: 30dvh;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+		margin: var(--space-2) 0 0;
+		padding: var(--space-2);
+		background: var(--surface-2);
+		border-radius: var(--radius-md);
+	}
+
 	.fields {
 		display: flex;
 		flex-direction: column;

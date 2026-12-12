@@ -745,3 +745,133 @@ async fn heif_with_compatible_heic_brand_is_refused_like_heic() -> Result<(), Co
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn client_files_are_separate_and_keep_original_bytes_and_audit() -> Result<(), CoreError> {
+    use mw_core::{AttachmentVariant, AuditFilter};
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = with_dir(&t, dir.path()).await;
+        let client = make_client(&t, "Клиент", &[]).await;
+        let other = make_client(&t, "Другой", &[]).await;
+        let order = make_order_for(&t, client.id).await;
+        let edit = actor_with(&[Permission::ClientsEdit, Permission::ClientsView]);
+        let view = actor_with(&[Permission::ClientsView]);
+        let bytes = jpeg_bytes(12, 12);
+        let file = core
+            .add_client_attachment(&edit, client.id, "../папка\\Файл.bin", bytes.clone())
+            .await?;
+        assert_eq!(file.name, "Файл.bin");
+        assert_eq!(file.kind, AttachmentKind::File);
+        assert_eq!(file.client_id, Some(client.id));
+        assert_eq!(file.order_id, None);
+        let full = core
+            .attachment_file(&view, file.id, AttachmentVariant::Full)
+            .await?;
+        assert_eq!(std::fs::read(&full.path).unwrap(), bytes);
+        assert!(matches!(
+            core.attachment_file(&view, file.id, AttachmentVariant::Thumb)
+                .await,
+            Err(CoreError::NotFound { .. })
+        ));
+        assert!(
+            core.list_order_attachments(&admin(), order.id)
+                .await?
+                .is_empty()
+        );
+        assert!(
+            core.list_client_attachments(&view, other.id)
+                .await?
+                .is_empty()
+        );
+        for actor in [&view, &creator()] {
+            assert!(matches!(
+                core.add_client_attachment(actor, client.id, "x", vec![1])
+                    .await,
+                Err(CoreError::Forbidden(_))
+            ));
+            assert!(matches!(
+                core.update_attachment_caption(actor, file.id, "тест".into())
+                    .await,
+                Err(CoreError::Forbidden(_))
+            ));
+            assert!(matches!(
+                core.delete_attachment(actor, file.id).await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        assert_validation(
+            core.add_client_attachment(
+                &edit,
+                client.id,
+                "a.bin",
+                vec![1; mw_core::attachments::MAX_ATTACHMENT_BYTES + 1],
+            )
+            .await,
+            &[("file", "too_large")],
+        );
+        for caption in ["  Версия 2  ", "Версия 2"] {
+            core.update_attachment_caption(&edit, file.id, caption.into())
+                .await?;
+        }
+        let files = core.list_client_attachments(&view, client.id).await?;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].caption, "Версия 2");
+        core.delete_attachment(&edit, file.id).await?;
+        assert!(!full.path.exists());
+        assert!(
+            core.list_client_attachments(&view, client.id)
+                .await?
+                .is_empty()
+        );
+        let mut filter = AuditFilter {
+            client_id: Some(client.id),
+            action_prefix: Some("attachment.".into()),
+            ..Default::default()
+        };
+        let entries = core.list_audit(&view, &filter, 50, 0).await?;
+        assert_eq!(entries.total, 3);
+        assert!(entries.items.iter().all(|e| e.client_id == Some(client.id)));
+        assert_eq!(
+            entries
+                .items
+                .iter()
+                .map(|e| e.action.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "attachment.deleted",
+                "attachment.caption",
+                "attachment.added"
+            ]
+        );
+        assert_eq!(core.list_audit(&creator(), &filter, 50, 0).await?.total, 0);
+        let auditor = actor_with(&[Permission::AuditView]);
+        assert_eq!(core.list_audit(&auditor, &filter, 50, 0).await?.total, 3);
+        filter.client_id = None;
+        assert_eq!(core.list_audit(&auditor, &filter, 50, 0).await?.total, 3);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_files_keep_the_entire_valid_name_and_reject_invalid_names() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = with_dir(&t, dir.path()).await;
+        let client = make_client(&t, "Клиент", &[]).await;
+        let name = format!("{}.brd", "a".repeat(251));
+        let file = core
+            .add_client_attachment(&admin(), client.id, &name, vec![1])
+            .await?;
+        assert_eq!(file.name, name);
+        for invalid in ["", "../", "..", r"a\.", "x\r\n.bin", &format!("x{name}")] {
+            assert_validation(
+                core.add_client_attachment(&admin(), client.id, invalid, vec![1])
+                    .await,
+                &[("file", "invalid")],
+            );
+        }
+    }
+    Ok(())
+}

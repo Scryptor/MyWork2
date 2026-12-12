@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -10,6 +11,7 @@
 		value = $bindable(''),
 		ref = $bindable(null),
 		ariaLabel,
+		focusShortcut,
 		type = 'text',
 		placeholder,
 		revealable = false,
@@ -37,6 +39,7 @@
 		ref?: HTMLInputElement | null;
 		/** The name of the field when there is no visible `label` (a filter, a search box). */
 		ariaLabel?: string;
+		focusShortcut?: string;
 		type?: 'text' | 'search' | 'password' | 'tel' | 'email';
 		placeholder?: string;
 		revealable?: boolean;
@@ -82,6 +85,7 @@
 				bind:value
 				bind:this={ref}
 				aria-label={ariaLabel}
+				{...focusShortcut && !disabled ? shortcutHint(focusShortcut) : {}}
 				{placeholder}
 				{readonly}
 				{disabled}

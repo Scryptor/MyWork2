@@ -1,12 +1,11 @@
-import {
-	BarcodeFormat,
-	BinaryBitmap,
-	DecodeHintType,
-	HybridBinarizer,
-	MultiFormatOneDReader,
-	NotFoundException,
-	RGBLuminanceSource
-} from '@zxing/library';
+// Общий вход ZXing загружает также модули PDF417 с отдельной лицензией.
+import BarcodeFormat from '@zxing/library/esm/core/BarcodeFormat.js';
+import BinaryBitmap from '@zxing/library/esm/core/BinaryBitmap.js';
+import DecodeHintType from '@zxing/library/esm/core/DecodeHintType.js';
+import HybridBinarizer from '@zxing/library/esm/core/common/HybridBinarizer.js';
+import MultiFormatOneDReader from '@zxing/library/esm/core/oned/MultiFormatOneDReader.js';
+import NotFoundException from '@zxing/library/esm/core/NotFoundException.js';
+import RGBLuminanceSource from '@zxing/library/esm/core/RGBLuminanceSource.js';
 
 // Читаем только линейные коды с наклеек. QR со ссылкой на статус рядом с ними пропускаем.
 const hints = new Map([

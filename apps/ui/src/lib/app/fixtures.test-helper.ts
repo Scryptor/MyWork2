@@ -155,6 +155,7 @@ export function user(over: Partial<CurrentUser> = {}): CurrentUser {
 		name: 'Тестовый',
 		permissions: ['orders_create', 'orders_edit'],
 		open_mode: false,
+		interrupted_import: null,
 		...over
 	};
 }

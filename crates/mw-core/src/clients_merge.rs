@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use mw_db::entity::{client, client_phone, order};
+use mw_db::entity::{attachment, client, client_phone, order};
 use mw_domain::permission::Permission;
 use mw_domain::phone::phone_key;
 use mw_domain::validation::FieldError;
@@ -233,6 +233,14 @@ impl Core {
             .await?
             .rows_affected;
 
+        // Путь к оригиналу неизменен, даже если у клиентов есть одноимённые файлы.
+        let moved_files = attachment::Entity::update_many()
+            .col_expr(attachment::Column::ClientId, Expr::value(target.id))
+            .filter(attachment::Column::ClientId.is_in(source_ids.iter().copied()))
+            .exec(&tx)
+            .await?
+            .rows_affected;
+
         // Источники скрываются (мягкое удаление), номера освобождаются; снимок остаётся в журнале.
         client_phone::Entity::delete_many()
             .filter(client_phone::Column::ClientId.is_in(source_ids.clone()))
@@ -266,7 +274,7 @@ impl Core {
                 client_id: Some(target.id),
                 stock_item_id: None,
                 summary: format!("Объединены клиенты: {}", names.join(", ")),
-                details: Some(json!({ "sources": snapshots, "moved_orders": moved })),
+                details: Some(json!({ "sources": snapshots, "moved_orders": moved, "moved_files": moved_files })),
             },
         )
         .await?;

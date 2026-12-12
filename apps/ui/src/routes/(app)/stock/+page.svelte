@@ -4,6 +4,7 @@
      While the stock of MyWork 2 kept by a past import waits to be transferred, a notice above the list and the
      add dialog say that the first position closes the transfer (decision 17). -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
@@ -299,10 +300,11 @@
 			autocomplete="off"
 			bind:value={filter.text}
 			bind:ref={filter.ref}
+			focusShortcut={workspaceKeys.value.filter}
 			oninput={filter.typed}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut="/" />{/snippet}
+			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
 		</TextInput>
 	</div>
 {/snippet}

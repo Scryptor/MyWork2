@@ -21,6 +21,7 @@ pub struct ApiConfig {
     pub(crate) disconnect: tokio_util::sync::CancellationToken,
     /// Папка собранного интерфейса; пусто — интерфейс не раздаётся.
     ui_dir: Option<PathBuf>,
+    pub(crate) interrupted_import: Option<ImportJob>,
 }
 
 impl ApiConfig {
@@ -31,7 +32,19 @@ impl ApiConfig {
             trusted_proxies: vec![],
             disconnect: Default::default(),
             ui_dir: None,
+            interrupted_import: None,
         }
+    }
+
+    /// При запуске обнаружена запись переноса и соответствующая ей промежуточная папка.
+    pub fn with_interrupted_import(mut self, id: i64, placed: bool) -> ApiConfig {
+        self.interrupted_import = Some(ImportJob {
+            stage: if placed { ImportStage::Done } else { ImportStage::Placing },
+            percent: if placed { 100 } else { 0 },
+            error: (!placed).then(|| "База перенесена, но не все вложения удалось поставить на место. Проверьте папку вложений и журнал сервера.".to_owned()),
+            import_id: Some(id),
+        });
+        self
     }
 
     /// Раздавать интерфейс из этой папки (в ней должен быть `index.html`).

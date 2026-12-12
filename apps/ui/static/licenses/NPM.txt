@@ -1,0 +1,99 @@
+MyWork 0.1.0 — пакеты интерфейса
+
+К прямым отнесены пакеты из раздела dependencies в package.json.
+Остальные пакеты перечислены как косвенные. Номера T ведут в NOTICES.txt.
+У svelte-toolbelt лицензия указана по тексту файла LICENSE.
+
+Пакет@версия | Лицензия | Зависимость | Тексты
+
+@floating-ui/core@1.8.0 | MIT | косвенная | T001
+@floating-ui/dom@1.8.0 | MIT | косвенная | T001
+@floating-ui/utils@0.2.12 | MIT | косвенная | T001
+@fontsource-variable/inter@5.3.0 | OFL-1.1 | прямая | OFL-Inter.txt
+@internationalized/date@3.12.4 | Apache-2.0 | прямая | T002, T003
+@jridgewell/gen-mapping@0.3.13 | MIT | косвенная | T004
+@jridgewell/remapping@2.3.5 | MIT | косвенная | T004
+@jridgewell/resolve-uri@3.1.3 | MIT | косвенная | T005
+@jridgewell/sourcemap-codec@1.6.0 | MIT | косвенная | T004
+@jridgewell/trace-mapping@0.3.31 | MIT | косвенная | T004
+@lucide/svelte@1.73.0 | ISC | прямая | T006
+@oxc-project/types@0.156.0 | MIT | косвенная | T007
+@polka/url@1.0.0-next.29 | MIT | косвенная | T008
+  Авторы по данным пакета — Luke Edwards
+  Проект — https://github.com/lukeed/polka
+@rolldown/binding-darwin-arm64@1.2.19 | MIT | косвенная | T009
+  Проект — https://github.com/rolldown/rolldown
+@rolldown/pluginutils@1.1.1 | MIT | косвенная | T010
+@standard-schema/spec@1.1.0 | MIT | косвенная | T011
+@sveltejs/acorn-typescript@1.0.13 | MIT | косвенная | T012
+@sveltejs/kit@3.2.0 | MIT | прямая | T013, T014
+@sveltejs/vite-plugin-svelte@7.3.1 | MIT | косвенная | T015
+@swc/helpers@0.5.24 | Apache-2.0 | косвенная | T016
+@tanstack/svelte-virtual@3.13.52 | MIT | прямая | T017
+@tanstack/virtual-core@3.19.11 | MIT | косвенная | T017
+@tauri-apps/api@2.12.5 | Apache-2.0 OR MIT | прямая | T018, T019, T020
+@tauri-apps/plugin-dialog@2.8.4 | MIT OR Apache-2.0 | прямая | T021, T018, T019, T022
+  Авторы по данным пакета — Tauri Programme within The Commons Conservancy
+  Проект — https://github.com/tauri-apps/plugins-workspace
+@types/estree@1.0.10 | MIT | косвенная | T023
+@types/node@24.19.2 | MIT | косвенная | T023
+@typescript-eslint/types@8.72.2 | MIT | косвенная | T024
+@zxing/library@0.21.3 | MIT | прямая | T025, T008, T026
+  В package.json указана MIT. Файл LICENSE и заголовки модулей линейного сканера содержат Apache-2.0.
+  Авторы по данным пакета — Adrian Toșcă, David Werth, Luiz Barni
+  Проект — https://github.com/zxing-js/library
+@zxing/text-encoding@0.9.0 | (Unlicense OR Apache-2.0) | косвенная | T027
+acorn@8.19.0 | MIT | косвенная | T028
+aria-query@5.3.1 | Apache-2.0 | косвенная | T044
+axobject-query@4.1.0 | Apache-2.0 | косвенная | T044
+bits-ui@2.21.0 | MIT | прямая | T072
+clsx@2.1.1 | MIT | косвенная | T095
+cookie@2.0.2 | MIT | косвенная | T105
+deepmerge@4.3.1 | MIT | косвенная | T131
+dequal@2.0.3 | MIT | косвенная | T132
+detect-libc@2.1.2 | Apache-2.0 | косвенная | T038, T136
+devalue@5.9.4 | MIT | косвенная | T137
+echarts@6.1.0 | Apache-2.0 | прямая | T146, T147, T148
+esm-env@1.2.2 | MIT | косвенная | T158
+esrap@2.4.0 | MIT | косвенная | T159
+fdir@6.5.0 | MIT | косвенная | T165
+fsevents@2.3.3 | MIT | косвенная | T184, T185
+inline-style-parser@0.2.7 | MIT | косвенная | T234
+is-reference@3.0.3 | MIT | косвенная | T008
+  Авторы по данным пакета — Rich Harris
+  Проект — https://github.com/Rich-Harris/is-reference
+locate-character@3.0.0 | MIT | косвенная | T008
+  Авторы по данным пакета — Rich Harris
+  Проект — https://gitlab.com/Rich-Harris/locate-character
+lz-string@1.5.0 | MIT | косвенная | T263, T264
+magic-string@0.30.21 | MIT | косвенная | T265
+magic-string@1.4.5 | MIT | косвенная | T265
+mrmime@2.0.1 | MIT | косвенная | T284
+nanoid@3.3.20 | MIT | косвенная | T290
+obug@2.2.1 | MIT | косвенная | T295
+picocolors@1.1.1 | ISC | косвенная | T309
+picomatch@4.0.7 | MIT | косвенная | T310
+postcss@8.5.33 | MIT | косвенная | T316
+qrcode-generator@2.0.4 | MIT | прямая | T008, T323
+  Авторы по данным пакета — Kazuhiko Arase
+  Проект — https://github.com/kazuhikoarase/qrcode-generator
+rolldown@1.2.19 | MIT | косвенная | T009, T356
+runed@0.35.1 | MIT | косвенная | T360
+sirv@3.0.2 | MIT | косвенная | T008
+  Авторы по данным пакета — Luke Edwards
+  Проект — https://github.com/lukeed/sirv
+source-map-js@1.2.2 | BSD-3-Clause | косвенная | T400, T401
+style-to-object@1.0.14 | MIT | косвенная | T412
+svelte@5.57.3 | MIT | прямая | T416
+svelte-toolbelt@0.10.7 | MIT | косвенная | T360
+tabbable@6.5.2 | MIT | косвенная | T424
+tinyglobby@0.2.17 | MIT | косвенная | T437
+totalist@3.0.1 | MIT | косвенная | T132
+ts-custom-error@3.3.1 | MIT | косвенная | T448
+tslib@2.3.0 | 0BSD | косвенная | T450, T451
+typescript@6.0.3 | Apache-2.0 | косвенная | T458, T459
+undici-types@7.24.6 | MIT | косвенная | T462
+vite@8.3.8 | MIT | косвенная | T490
+vitefu@1.1.3 | MIT | косвенная | T491
+zimmerframe@1.1.5 | MIT | косвенная | T517
+zrender@6.1.0 | BSD-3-Clause | косвенная | T520, T521

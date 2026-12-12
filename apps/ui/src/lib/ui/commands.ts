@@ -1,8 +1,6 @@
 import type { Component } from 'svelte';
 import { matchesQuery } from '#lib/format/search.js';
 
-export const SEARCH_SHORTCUT = 'Mod+F';
-
 export interface CommandItem {
 	id: string;
 	label: string;

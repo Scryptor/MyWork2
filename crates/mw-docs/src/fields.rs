@@ -513,13 +513,286 @@ mod tests {
         assert_eq!(key("заказ.графический_ключ"), Some("order.pattern"));
     }
 
+    // Независимые примеры для редактора и печати. Ни ключи, ни ожидаемые значения
+    // не берутся из реестра, иначе перестановка двух полей осталась бы незамеченной.
+    const EXAMPLES: &[(&str, &str, &str, &str)] = &[
+        ("order.number", "заказ.номер", "Номер заказа", "1234"),
+        (
+            "order.barcode",
+            "заказ.штрихкод",
+            "Штрихкод заказа",
+            "200000012342",
+        ),
+        (
+            "order.status_url",
+            "заказ.ссылка_статуса",
+            "Ссылка на статус заказа",
+            "https://shop.example/status?key=00000000000000000000000000000000",
+        ),
+        (
+            "order.received",
+            "заказ.дата_приёма",
+            "Дата приёма",
+            "22 ноября 2026",
+        ),
+        (
+            "order.issued",
+            "заказ.дата_выдачи",
+            "Дата выдачи",
+            "25 ноября 2026",
+        ),
+        (
+            "order.device",
+            "заказ.устройство",
+            "Устройство (тип, бренд и модель)",
+            "Смартфон Samsung Galaxy A52",
+        ),
+        (
+            "order.device_type",
+            "заказ.тип_устройства",
+            "Тип устройства",
+            "Смартфон",
+        ),
+        ("order.brand", "заказ.бренд", "Бренд", "Samsung"),
+        ("order.model", "заказ.модель", "Модель", "Galaxy A52"),
+        (
+            "order.serial",
+            "заказ.серийный_номер",
+            "Серийный номер",
+            "R58R00000AB",
+        ),
+        (
+            "order.password",
+            "заказ.пароль",
+            "Пароль устройства",
+            "1234",
+        ),
+        (
+            "order.pattern",
+            "заказ.графический_ключ",
+            "Графический ключ",
+            "1 · 5 · 8 · 9 · 6 · 3",
+        ),
+        ("order.color", "заказ.цвет", "Цвет", "Чёрный"),
+        (
+            "order.completeness",
+            "заказ.комплектность",
+            "Комплектность",
+            "Чехол, зарядное устройство",
+        ),
+        (
+            "order.condition",
+            "заказ.состояние",
+            "Внешний вид",
+            "Царапины на корпусе",
+        ),
+        (
+            "order.malfunction",
+            "заказ.неисправность",
+            "Неисправность",
+            "Не включается",
+        ),
+        (
+            "order.work_done",
+            "заказ.работы",
+            "Выполненные работы",
+            "Замена разъёма питания",
+        ),
+        ("order.master", "заказ.мастер", "Мастер", "Иванов И. И."),
+        (
+            "order.estimate",
+            "заказ.оценка",
+            "Предварительная стоимость",
+            "от 1 000 до 2 500 руб.",
+        ),
+        (
+            "order.prepayment",
+            "заказ.предоплата",
+            "Предоплата",
+            "500 руб.",
+        ),
+        (
+            "order.urgency_fee",
+            "заказ.срочность",
+            "За срочность",
+            "100 руб.",
+        ),
+        ("order.discount", "заказ.скидка", "Скидка", "200 руб."),
+        ("order.price", "заказ.стоимость", "Стоимость", "2 000 руб."),
+        ("order.due", "заказ.к_оплате", "К оплате", "1 400 руб."),
+        ("order.paid", "заказ.оплачено", "Оплачено", "500 руб."),
+        ("order.remaining", "заказ.остаток", "Остаток", "1 400 руб."),
+        ("order.warranty", "заказ.гарантия", "Гарантия", "30 дней"),
+        (
+            "client.name",
+            "клиент.фио",
+            "ФИО клиента",
+            "Петров Пётр Петрович",
+        ),
+        (
+            "client.phone",
+            "клиент.телефон",
+            "Телефон клиента",
+            "+7 900 000-00-00",
+        ),
+        (
+            "client.phones",
+            "клиент.телефоны",
+            "Все телефоны клиента",
+            "+7 900 000-00-00, 20-00-00",
+        ),
+        (
+            "client.address",
+            "клиент.адрес",
+            "Адрес клиента",
+            "г. Энск, ул. Примерная, д. 1",
+        ),
+        (
+            "firm.name",
+            "фирма.название",
+            "Название фирмы",
+            "Сервисный центр «Пример»",
+        ),
+        (
+            "firm.phone",
+            "фирма.телефон",
+            "Телефон фирмы",
+            "+7 900 000-00-01",
+        ),
+        (
+            "firm.details",
+            "фирма.сведения",
+            "Сведения о фирме (адрес, часы работы)",
+            "г. Энск, ул. Мастеров, д. 5\nЕжедневно 10:00–20:00",
+        ),
+        (
+            "firm.legal",
+            "фирма.реквизиты",
+            "Реквизиты фирмы",
+            "ИП Примеров П. П., ИНН 000000000000",
+        ),
+        (
+            "firm.intake_terms",
+            "фирма.договор_приёма",
+            "Условия приёма (договор)",
+            "Устройство принято на диагностику без вскрытия и проверки внутренних повреждений.\n\
+             Срок диагностики — до 3 рабочих дней, срок ремонта — до 45 дней со дня приёма.\n\
+             Сервис не отвечает за данные в памяти устройства: сохраните их заранее.",
+        ),
+        (
+            "firm.issue_terms",
+            "фирма.договор_выдачи",
+            "Условия выдачи (договор)",
+            "Устройство получено, претензий к внешнему виду и работе нет.\n\
+             Гарантия распространяется на выполненные работы и установленные запчасти.",
+        ),
+        (
+            "point.name",
+            "точка.название",
+            "Точка обслуживания",
+            "Центральная",
+        ),
+        (
+            "point.address",
+            "точка.адрес",
+            "Адрес точки",
+            "г. Энск, ул. Мастеров, д. 5",
+        ),
+        (
+            "point.hours",
+            "точка.часы",
+            "Часы работы точки",
+            "Ежедневно 10:00–20:00",
+        ),
+        (
+            "point.phone",
+            "точка.телефон",
+            "Телефон точки",
+            "+7 900 000-00-01",
+        ),
+        (
+            "doc.date",
+            "документ.дата",
+            "Дата документа",
+            "22 ноября 2026",
+        ),
+        ("cell.code", "ячейка.код", "Код ячейки", "B-2-4"),
+        ("cell.rack", "ячейка.шкаф", "Шкаф (подпись)", "Дисплеи"),
+        ("cell.shelf", "ячейка.полка", "Полка", "2"),
+        ("cell.number", "ячейка.номер", "Номер ячейки", "4"),
+    ];
+
     #[test]
-    fn empty_texts_match_mywork2() {
-        let empty = |key| FIELDS.iter().find(|f| f.key == key).map(|f| f.empty);
-        assert_eq!(empty("order.serial"), Some("Не указан"));
-        assert_eq!(empty("client.address"), Some("Не указан"));
-        assert_eq!(empty("order.estimate"), Some("Не оговорена"));
-        assert_eq!(empty("order.master"), Some(""));
+    fn document_fields_exact_registry_and_empty_texts() {
+        assert_eq!(fields().len(), EXAMPLES.len());
+        for &(key, placeholder, label, sample) in EXAMPLES {
+            let empty = match key {
+                "order.serial" | "client.address" => "Не указан",
+                "order.estimate" => "Не оговорена",
+                _ => "",
+            };
+            let expected = FieldDef {
+                key,
+                placeholder,
+                label,
+                sample,
+                empty,
+            };
+            assert_eq!(field_by_placeholder(placeholder), Some(&expected), "{key}");
+        }
+    }
+
+    #[test]
+    fn document_fields_exact_sample_values_for_every_kind() {
+        let links = [
+            ("link.telegram", "https://t.me/example_service"),
+            ("link.max", "https://max.ru/example_service"),
+            ("link.2gis", "https://2gis.ru/example"),
+            ("link.yandex_maps", "https://yandex.ru/maps/?text=example"),
+            ("link.google_maps", "https://maps.google.com/?q=example"),
+            ("firm.telegram", "https://t.me/example_service"),
+            ("firm.yandex_maps", "https://yandex.ru/maps/?text=example"),
+            ("firm.google_maps", "https://maps.google.com/?q=example"),
+        ];
+        for kind in DocumentKind::ALL {
+            let data = crate::sample_data(kind);
+            if kind == DocumentKind::Calibration {
+                assert_eq!(data, crate::DocumentData::default());
+                continue;
+            }
+            let (blank, barcode) = match kind {
+                DocumentKind::CellSticker => (false, Some("B-2-4")),
+                DocumentKind::BlankIntakeAct => (true, None),
+                _ => (false, Some("200000012342")),
+            };
+            assert_eq!(
+                (data.blank, data.barcode.as_deref()),
+                (blank, barcode),
+                "{kind:?}"
+            );
+            let values = EXAMPLES.iter().filter_map(|&(key, _, _, sample)| {
+                let included = match kind {
+                    DocumentKind::CellSticker => {
+                        key.starts_with("cell.") || key.starts_with("firm.") || key == "doc.date"
+                    }
+                    DocumentKind::BlankIntakeAct => {
+                        key.starts_with("point.") || key.starts_with("firm.") || key == "doc.date"
+                    }
+                    _ => !key.starts_with("cell."),
+                };
+                included.then_some((key, sample))
+            });
+            let mut count = 0;
+            for (key, value) in values.chain(links) {
+                assert_eq!(
+                    data.values.get(key).map(String::as_str),
+                    Some(value),
+                    "{kind:?}: {key}"
+                );
+                count += 1;
+            }
+            assert_eq!(data.values.len(), count, "{kind:?}");
+        }
     }
 
     #[test]

@@ -1,8 +1,11 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Block } from '$api/Block';
 import { printSettings } from '#lib/print/settings.svelte.js';
+import { newBlock } from '../defaults.js';
 import { editorOf, templateOf } from '../editor-fixtures.test-helper.js';
+import { flatten } from '../ops.js';
 import PageProps from './PageProps.svelte';
 
 // The server does not know the label of this computer (it is kept locally), so the page of a sticker
@@ -71,6 +74,49 @@ describe('PageProps: the layout «Два рядом на альбомном A4»
 		expect(screen.getAllByRole('option', hidden).map((o) => o.textContent?.trim())).toContain(
 			'Два рядом на альбомном A4'
 		);
+	});
+
+	it.each(['2 на лист A4', 'Два рядом на альбомном A4', '1 на лист'])(
+		'при переходе с одного экземпляра на «%s» ключ остаётся у сервиса, в том числе в колонках',
+		async (label) => {
+			const columns: Block = {
+				copies: 'both',
+				body: {
+					type: 'columns',
+					columns: [[newBlock('text')], [newBlock('pattern', 'one_per_page')]],
+					gap_mm: 6
+				}
+			};
+			const original = templateOf('intake_act', [newBlock('pattern', 'one_per_page'), columns]);
+			const editor = editorOf({ ...original, layout: 'one_per_page' });
+			render(PageProps, { editor });
+			await openLayouts();
+			const option = screen
+				.getAllByRole('option', hidden)
+				.find((o) => o.textContent?.trim() === label)!;
+			await userEvent.click(option);
+			expect(flatten(editor.template).map(({ block }) => block.copies)).toEqual([
+				'service',
+				'both',
+				'both',
+				'service'
+			]);
+			editor.undo();
+			expect(editor.template.layout).toBe('one_per_page');
+			expect(flatten(editor.template).every(({ block }) => block.copies === 'both')).toBe(true);
+		}
+	);
+
+	it('при смене двойной раскладки сохраняет явно выбранную печать в обоих экземплярах', async () => {
+		const editor = editorOf(templateOf('intake_act', [newBlock('pattern')]));
+		render(PageProps, { editor });
+		await openLayouts();
+		const option = screen
+			.getAllByRole('option', hidden)
+			.find((o) => o.textContent?.trim() === '1 на лист')!;
+		await userEvent.click(option);
+		expect(editor.template.layout).toBe('sheet_per_copy');
+		expect(editor.template.blocks[0]?.copies).toBe('both');
 	});
 
 	it('picks A4 and landscape in one step', async () => {

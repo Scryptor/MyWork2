@@ -145,6 +145,7 @@ impl Core {
             .filter(|p| p.exists())
             .map(|path| AttachmentFile {
                 path,
+                cacheable: false,
                 content_type: m.content_type,
                 name: m.name,
             }))
@@ -221,6 +222,7 @@ impl Core {
                 legacy: Set(false),
                 created_at: Set(now),
                 stock_item_id: Set(None),
+                client_id: Set(None),
             }
             .insert(&tx)
             .await?;

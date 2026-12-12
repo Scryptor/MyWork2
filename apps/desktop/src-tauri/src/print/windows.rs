@@ -1,6 +1,6 @@
 //! Печать в Windows через GDI: страницы PNG от сервера (растр в разрешении принтера) — в физический размер листа.
 //!
-//! Контекст принтера открывается с его настройками по умолчанию — обычно книжный лист. Альбомная страница (акты «два
+//! Для наклейки запрашивается её формат. При отказе драйвера и для актов берётся лист принтера. Альбомная страница (акты «два
 //! рядом» на A4) на книжном листе, как и книжная на альбомном, поворачивается на 90° против часовой стрелки: иначе
 //! правая половина ушла бы за край. Поворот — только когда страница не ложится на лист как есть: наклейка на рулоне
 //! печатается без него.
@@ -13,7 +13,7 @@ use super::{MAX_DOCUMENT_BYTES, decode_base64};
 use std::ops::RangeInclusive;
 
 #[cfg(windows)]
-pub(super) use gdi::{print_pages, printers};
+pub(super) use gdi::{print_pages, printer_dpi, printers};
 
 /// Разрешение страниц — те же границы, что у растра документа на сервере (`mw-core`).
 const DPI: RangeInclusive<u32> = 72..=600;
@@ -24,6 +24,34 @@ const SLACK_PX: u32 = 2;
 /// Запас на округление физического размера листа у драйвера, мм: страница ложится на лист как есть.
 const FIT_SLACK_MM: f64 = 1.0;
 const MM_PER_INCH: f64 = 25.4;
+
+/// Растр квадратный: для разных разрешений по осям берём меньшее, чтобы не терять
+/// узкие штрихи при сжатии. Если разрешение неизвестно, остаётся прежняя сетка акта.
+fn raster_dpi(x: i32, y: i32) -> u32 {
+    match u32::try_from(x.min(y)) {
+        Ok(dpi) if dpi >= *DPI.start() => dpi.min(*DPI.end()),
+        _ => 300,
+    }
+}
+
+/// В DEVMODE размеры идут в десятых долях миллиметра. Повторять можно лишь
+/// открытие контекста до начала печати: одно задание не должно уйти в очередь дважды.
+fn open_for_sheet<T>(
+    label: bool,
+    width: f32,
+    height: f32,
+    mut open: impl FnMut(Option<(i16, i16)>) -> Result<T, String>,
+) -> Result<T, String> {
+    if label {
+        super::check_media(Some((width, height)))?;
+        let tenths = |mm: f32| (mm * 10.0).round() as i16;
+        if let Ok(dc) = open(Some((tenths(width), tenths(height)))) {
+            return Ok(dc);
+        }
+        tracing::warn!("Драйвер отклонил размер наклейки, используются настройки принтера");
+    }
+    open(None)
+}
 
 /// Лист в контексте принтера по `GetDeviceCaps`, в точках: разрешение (`LOGPIXELSX/Y`), поля области печати
 /// (`PHYSICALOFFSETX/Y`) и физический размер (`PHYSICALWIDTH/HEIGHT`).
@@ -198,18 +226,20 @@ fn bgr_on_white(pixel: &[u8]) -> [u8; 3] {
 mod gdi {
     use super::super::{PrinterInfo, check_copies, known_printer};
     use super::{
-        Sheet, decode_pages, dib_rows, dib_rows_turned, page_limits, placement, with_windows_text,
+        Sheet, decode_pages, dib_rows, dib_rows_turned, open_for_sheet, page_limits, placement,
+        raster_dpi, with_windows_text,
     };
     use ::windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, SetLastError, WIN32_ERROR};
     use ::windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateDCW, DIB_RGB_COLORS, DeleteDC,
-        GDI_ERROR, GET_DEVICE_CAPS_INDEX, GetDeviceCaps, HDC, LOGPIXELSX, LOGPIXELSY,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateDCW, DEVMODEW, DIB_RGB_COLORS,
+        DM_FORMNAME, DM_IN_BUFFER, DM_OUT_BUFFER, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH,
+        DeleteDC, GDI_ERROR, GET_DEVICE_CAPS_INDEX, GetDeviceCaps, HDC, LOGPIXELSX, LOGPIXELSY,
         PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY,
         SetStretchBltMode, StretchDIBits,
     };
     use ::windows::Win32::Graphics::Printing::{
-        EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
-        PRINTER_INFO_4W,
+        ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, OpenPrinterW,
+        PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W,
     };
     use ::windows::Win32::Storage::Xps::{
         AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage,
@@ -236,6 +266,13 @@ mod gdi {
             .collect())
     }
 
+    /// Открываем только выбранный принтер, без запуска задания и опроса остальных драйверов.
+    pub(crate) fn printer_dpi(printer: &str) -> Result<u32, String> {
+        known_printer(printer, &printers()?)?;
+        let dc = PrinterDc::open(printer, None)?;
+        Ok(raster_dpi(dc.caps(LOGPIXELSX), dc.caps(LOGPIXELSY)))
+    }
+
     /// Печатает страницы PNG: сначала проверки (копии, лист, страницы, принтер), затем задание GDI. Копии идут
     /// подряд за каждой страницей (как `lp -n` без `collate`): в памяти — одна раскрытая страница.
     pub(crate) fn print_pages(
@@ -245,6 +282,7 @@ mod gdi {
         width_mm: f32,
         height_mm: f32,
         copies: u32,
+        label: bool,
     ) -> Result<(), String> {
         check_copies(copies)?;
         let max = page_limits(width_mm, height_mm, dpi)?;
@@ -257,7 +295,9 @@ mod gdi {
         }
         known_printer(printer, &printers()?)?;
 
-        let dc = PrinterDc::open(printer)?;
+        let dc = open_for_sheet(label, width_mm, height_mm, |size| {
+            PrinterDc::open(printer, size)
+        })?;
         let (dpi_x, dpi_y) = (dc.caps(LOGPIXELSX), dc.caps(LOGPIXELSY));
         if dpi_x <= 0 || dpi_y <= 0 {
             return Err("Ошибка печати: принтер не сообщил своё разрешение".to_string());
@@ -399,17 +439,98 @@ mod gdi {
         reader
     }
 
+    /// Дескриптор спулера нужен лишь на время согласования формата с драйвером.
+    struct Printer(PRINTER_HANDLE);
+
+    impl Drop for Printer {
+        fn drop(&mut self) {
+            // SAFETY: дескриптор получен успешным OpenPrinterW, закрывается здесь ровно один раз.
+            let _ = unsafe { ClosePrinter(self.0) };
+        }
+    }
+
+    /// Настройки текущего задания, включая закрытые данные драйвера за открытой частью DEVMODEW.
+    /// DM_IN_BUFFER | DM_OUT_BUFFER только согласует изменения, настройки принтера не сохраняются.
+    fn label_mode(name: PCWSTR, (width, height): (i16, i16)) -> Result<Vec<DEVMODEW>, String> {
+        const ID_OK: i32 = 1;
+        let refused = || "Драйвер не принял размер наклейки".to_owned();
+        let mut handle = PRINTER_HANDLE::default();
+        // SAFETY: имя принтера с нулём живо до возврата в PrinterDc::open, handle доступен для записи.
+        unsafe { OpenPrinterW(name, &mut handle, None) }.map_err(|_| refused())?;
+        let printer = Printer(handle);
+        // SAFETY: открытый принтер, имя живо, запрос размера без указателей на буферы.
+        let required = unsafe { DocumentPropertiesW(None, printer.0, name, None, None, 0) };
+        let bytes = usize::try_from(required).map_err(|_| refused())?;
+        // Оба размера (открытая и закрытая части) описаны u16 в заголовке.
+        if !(size_of::<DEVMODEW>()..=2 * usize::from(u16::MAX)).contains(&bytes) {
+            return Err(refused());
+        }
+        let mut buffer = vec![DEVMODEW::default(); bytes.div_ceil(size_of::<DEVMODEW>())];
+        let fits = |mode: &DEVMODEW| {
+            let public = usize::from(mode.dmSize);
+            public >= size_of::<DEVMODEW>() && public + usize::from(mode.dmDriverExtra) <= bytes
+        };
+        // SAFETY: выровненный буфер не короче required, входных параметров нет, принтер открыт.
+        let read = unsafe {
+            DocumentPropertiesW(
+                None,
+                printer.0,
+                name,
+                Some(buffer.as_mut_ptr()),
+                None,
+                DM_OUT_BUFFER.0,
+            )
+        };
+        let mode = &mut buffer[0];
+        if read != ID_OK || !fits(mode) {
+            return Err(refused());
+        }
+        mode.dmFields &= !(DM_PAPERSIZE | DM_FORMNAME);
+        mode.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
+        mode.dmFormName.fill(0);
+        // SAFETY: DEVMODEW получен для принтера, поэтому активны поля принтера в объединении.
+        let paper = unsafe { &mut mode.Anonymous1.Anonymous1 };
+        paper.dmPaperSize = 0;
+        paper.dmPaperWidth = width;
+        paper.dmPaperLength = height;
+        let ptr = buffer.as_mut_ptr();
+        // SAFETY: тот же живой буфер с полными настройками драйвера и проверенной длиной
+        // передаётся на вход и выход DocumentPropertiesW без Rust-ссылок на его содержимое.
+        let merged = unsafe {
+            DocumentPropertiesW(
+                None,
+                printer.0,
+                name,
+                Some(ptr),
+                Some(ptr),
+                (DM_IN_BUFFER | DM_OUT_BUFFER).0,
+            )
+        };
+        if merged != ID_OK || !fits(&buffer[0]) {
+            return Err(refused());
+        }
+        Ok(buffer)
+    }
+
     /// Контекст принтера; `DeleteDC` — при `drop`, на любом пути.
     struct PrinterDc(HDC);
 
     impl PrinterDc {
-        fn open(printer: &str) -> Result<Self, String> {
-            let name = wide(printer);
+        fn open(printer: &str, size: Option<(i16, i16)>) -> Result<Self, String> {
+            let wide_name = wide(printer);
+            let name = PCWSTR(wide_name.as_ptr());
+            let mode = size.map(|size| label_mode(name, size)).transpose()?;
             clear_last_error();
-            // SAFETY: имя драйвера — литерал с нулём, имя принтера — живой буфер с нулём (`wide`); порт и DEVMODE
-            // не передаются — настройки принтера по умолчанию.
-            let dc =
-                unsafe { CreateDCW(w!("WINSPOOL"), PCWSTR(name.as_ptr()), PCWSTR::null(), None) };
+            // SAFETY: строки завершаются нулём, согласованный с драйвером буфер либо отсутствует,
+            // либо жив вместе с именем принтера до конца вызова. Порт не передаётся.
+            let dc = unsafe {
+                CreateDCW(
+                    w!("WINSPOOL"),
+                    name,
+                    PCWSTR::null(),
+                    mode.as_ref().map(|m| m.as_ptr()),
+                )
+            };
             if dc.is_invalid() {
                 Err(print_error("принтер не открылся"))
             } else {
@@ -582,6 +703,50 @@ mod tests {
     use super::*;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
+
+    #[test]
+    fn acts_use_the_printer_resolution_within_the_raster_limits() {
+        assert_eq!(raster_dpi(203, 203), 203);
+        assert_eq!(raster_dpi(600, 600), 600);
+        assert_eq!(raster_dpi(600, 300), 300);
+        assert_eq!(raster_dpi(1200, 1200), 600);
+        assert_eq!(raster_dpi(0, 600), 300);
+        assert_eq!(raster_dpi(600, -1), 300);
+    }
+
+    #[test]
+    fn only_a_label_requests_custom_media_and_a_refusal_falls_back_once() {
+        let mut attempts = Vec::new();
+        let dc = open_for_sheet(false, 148.0, 210.0, |size| {
+            attempts.push(size);
+            Ok(1)
+        });
+        assert_eq!(dc, Ok(1));
+        assert_eq!(attempts, [None]);
+
+        attempts.clear();
+        let dc = open_for_sheet(true, 57.5, 30.25, |size| {
+            attempts.push(size);
+            Ok(2)
+        });
+        assert_eq!(dc, Ok(2));
+        assert_eq!(attempts, [Some((575, 303))]);
+
+        attempts.clear();
+        let dc = open_for_sheet(true, 58., 40., |size| {
+            attempts.push(size);
+            match size {
+                Some(_) => Err("Драйвер отклонил размер".to_owned()),
+                None => Ok(3),
+            }
+        });
+        assert_eq!(dc, Ok(3));
+        assert_eq!(attempts, [Some((580, 400)), None]);
+        let invalid = open_for_sheet(true, 201., 40., |_| -> Result<(), String> {
+            panic!("размер вне границ не должен дойти до драйвера")
+        });
+        assert!(invalid.is_err());
+    }
 
     /// Наклейка 58×40 на термопринтере 203 dpi и A4 на лазерном 600 dpi: размер — физический (мм → дюймы →
     /// точки принтера, с округлением), начало — на краю листа, то есть на поля области печати назад.

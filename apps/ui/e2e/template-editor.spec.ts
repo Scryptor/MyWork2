@@ -95,8 +95,7 @@ async function addText(page: Page, text: string) {
  * Retried: the page's autosave may commit between the read and the write (409); a late
  * autosave after the restore gets a 409 itself and changes nothing.
  */
-async function restoreStandard(request: APIRequestContext, info: TestInfo) {
-	const { kind } = documentOf(info);
+async function restoreStandard(request: APIRequestContext, kind: DocumentKind) {
 	await expect(async () => {
 		const current = await fetchTemplate(request, kind);
 		const response = await request.put(`/api/v1/document-templates/${kind}`, {
@@ -106,8 +105,44 @@ async function restoreStandard(request: APIRequestContext, info: TestInfo) {
 	}).toPass({ timeout: 15_000 });
 }
 
+test('предупреждение на наклейке исчезает при увеличении QR-кода до рекомендованного размера', async ({
+	page,
+	request
+}) => {
+	const kind = 'sticker';
+	const current = await fetchTemplate(request, kind);
+	const link = `https://example.test/status/${uniq('qr')}/${'a'.repeat(48)}`;
+	const qr: Block = {
+		copies: 'both',
+		body: { type: 'qr', link, size_mm: 10, caption: '', align: 'center' }
+	};
+	const saved = await request.put(`/api/v1/document-templates/${kind}`, {
+		data: { template: { ...current.standard, blocks: [qr] }, version: current.version }
+	});
+	expect(saved.status(), await saved.text()).toBe(200);
+	try {
+		await page.goto(`/templates/${kind}`);
+		await blocks(page)
+			.getByRole('button', { name: /^QR-код/ })
+			.click();
+		const preview = page.getByRole('region', { name: 'Превью' });
+		const warning = preview.getByText(/QR-код может не считываться/);
+		await expect(warning).toBeVisible();
+		const minimum = (await warning.innerText()).match(/(\d+) мм/)?.[1];
+		expect(Number(minimum)).toBeGreaterThan(10);
+		const image = preview.getByRole('img', { name: 'Страница 1 из 1' });
+		const before = await image.getAttribute('src');
+		await props(page).getByRole('textbox', { name: 'Размер, мм' }).fill(minimum!);
+		await expect(warning).toHaveCount(0);
+		await expect(image).not.toHaveAttribute('src', before!);
+		await expect(image).toBeVisible();
+	} finally {
+		await restoreStandard(request, kind);
+	}
+});
+
 test.describe('the editor', () => {
-	test.afterEach(({ request }, info) => restoreStandard(request, info));
+	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
 
 	test('qr block picks a link from the list', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
@@ -145,6 +180,36 @@ test.describe('the editor', () => {
 			const restore = { firm_links: before.firm_links };
 			expect((await request.patch('/api/v1/settings', { data: restore })).ok()).toBe(true);
 		}
+	});
+
+	test('графический ключ добавляется только в выбранный шаблон и по умолчанию виден сервису', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		await openEditor(page, info);
+		await expect(item(page, 'Графический ключ')).toHaveCount(0);
+		await addBlock(page, 'Графический ключ');
+		await expect(props(page)).toContainText('По рисунку можно разблокировать устройство');
+		await expect(props(page).getByRole('combobox', { name: 'Экземпляры' })).toContainText(
+			'Только в экземпляре сервиса'
+		);
+		await props(page).getByRole('textbox', { name: 'Сторона сетки, мм' }).fill('26');
+		await expect
+			.poll(async () =>
+				allBlocks((await fetchTemplate(request, kind)).template).find(
+					(b) => b.body.type === 'pattern'
+				)
+			)
+			.toEqual({
+				copies: 'service',
+				body: { type: 'pattern', align: 'center', size_mm: 26 }
+			});
+		await page.reload();
+		await expect(item(page, 'Графический ключ')).toBeVisible();
+		await expect(
+			page.getByRole('region', { name: 'Превью' }).getByRole('img', { name: /^Страница 1 из \d+$/ })
+		).toBeVisible();
 	});
 
 	test('opens_from_documents_settings', async ({ page }, info) => {
@@ -520,7 +585,7 @@ test.describe('the editor', () => {
 // errors are shown at their lines over the preview and under the code, and code that runs too long is
 // stopped in five seconds.
 test.describe('own Typst code', () => {
-	test.afterEach(({ request }, info) => restoreStandard(request, info));
+	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
 
 	/** The code of a new «Typst-код» block. */
 	const DEFAULT_CODE =

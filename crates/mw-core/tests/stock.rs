@@ -806,3 +806,107 @@ async fn history_lists_item_entries_with_stock_view_only() -> Result<(), CoreErr
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn long_imported_stock_text_can_shrink_in_steps_and_keeps_the_original()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let name = "🧩".repeat(205);
+        let note = "я".repeat(2004);
+        let mut bundle = common::sample_bundle();
+        bundle.stock.items[0].name.clone_from(&name);
+        bundle.stock.items[0].note.clone_from(&note);
+        bundle
+            .legacy_rows
+            .iter_mut()
+            .find(|row| row.source == "Stock")
+            .unwrap()
+            .raw = json!({"Naimenovanie": name, "Primechanie": note, "Other": "не передавать"});
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let original = t.core.stock_original_text(&admin(), 1).await?;
+        assert_eq!(original.name.as_deref(), Some(name.as_str()));
+        assert_eq!(original.note.as_deref(), Some(note.as_str()));
+        assert!(matches!(
+            t.core.stock_original_text(&actor_with(&[]), 1).await,
+            Err(CoreError::Forbidden(Permission::StockView))
+        ));
+        let first = t.core.get_stock_item(&admin(), 1).await?;
+        let edit = async |v, n, k| {
+            t.core
+                .update_stock_item(
+                    &admin(),
+                    1,
+                    v,
+                    StockItemPatch {
+                        name: Some("а".repeat(n)),
+                        note: Some("б".repeat(k)),
+                        ..Default::default()
+                    },
+                )
+                .await
+        };
+        let shorter = edit(first.version, 204, 2004).await?;
+        assert_eq!(shorter.name.chars().count(), 204);
+        assert!(shorter.note.starts_with('б'));
+        assert_validation(
+            edit(shorter.version, 205, 2005).await,
+            &[("name", "too_long"), ("note", "too_long")],
+        );
+        assert_eq!(
+            edit(first.version, 204, 2004).await?.version,
+            shorter.version
+        );
+        let corrected = edit(shorter.version, 200, 2000).await?;
+        assert_validation(
+            edit(corrected.version, 201, 2001).await,
+            &[("name", "too_long"), ("note", "too_long")],
+        );
+        assert_eq!(t.core.stock_original_text(&admin(), 1).await?, original);
+        let normal = create(&t, named("Новая")).await;
+        let empty = t.core.stock_original_text(&admin(), normal.id).await?;
+        assert_eq!((empty.name, empty.note), (None, None));
+        t.core
+            .delete_stock_item(&admin(), 1, corrected.version)
+            .await?;
+        assert!(matches!(
+            t.core.stock_original_text(&admin(), 1).await,
+            Err(CoreError::NotFound { .. })
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn original_uses_matching_table_even_when_case_differs_and_skips_photo_traces()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let mut bundle = common::sample_bundle();
+        let note = "Ф".repeat(2001);
+        bundle.stock.items[0].note.clone_from(&note);
+        let row = bundle
+            .legacy_rows
+            .iter_mut()
+            .find(|row| row.source == "Stock")
+            .unwrap();
+        row.source = "STOCK".into();
+        row.raw = json!({"NAIMENOVANIE":"Короткое", "primechanie":{"hex":hex::encode(format!("\0{note}"))}});
+        let mut photo = row.clone();
+        photo.source = "Stock.Photo".into();
+        photo.source_key = "1/Photo".into();
+        photo.raw = json!({"Primechanie":"П".repeat(2020)});
+        bundle.legacy_rows.insert(0, photo);
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let original = t.core.stock_original_text(&admin(), 1).await?;
+        assert_eq!(original.name, None);
+        assert!(
+            original.note.as_deref() == Some(note.as_str()),
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}

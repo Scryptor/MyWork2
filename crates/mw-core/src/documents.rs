@@ -50,8 +50,7 @@ const MAX_BATCH_PAGES: usize = 200;
 const MAX_BATCH_ORDERS: usize = 100;
 /// Пикселей на одну страницу растра: A4 при 600 dpi (около 35 млн) проходит, 420 × 420 мм — нет.
 const MAX_RASTER_PIXELS: f64 = 36_000_000.0;
-/// Сколько может строиться одно задание рендера (документ или пачка): меньше 30 с
-/// `REQUEST_TIMEOUT` сервера, чтобы ответом был понятный отказ, а не обрыв по времени.
+/// Сколько может строиться одно задание рендера (документ или пачка) после запуска.
 pub const RENDER_BUDGET: Duration = Duration::from_secs(25);
 /// Сколько может компилироваться один документ шаблона со своим Typst-кодом: от отправки задания
 /// процессу-рендереру или от готовности предыдущего документа пачки. Дольше — процесс убивается.
@@ -365,6 +364,8 @@ pub struct DocumentFile {
     pub bytes: DocumentBytes,
     /// Штрихкод не поместился, на его месте напечатан текст.
     pub barcode_text_only: bool,
+    /// Рекомендуемая сторона слишком мелкого QR-кода на выбранных наклейках, мм.
+    pub qr_min_size_mm: Option<u16>,
     /// Сохранённый шаблон оказался непригоден, документ построен по стандартному.
     pub standard_fallback: bool,
 }
@@ -376,6 +377,7 @@ impl DocumentFile {
             page_size_mm: result.page_size_mm,
             page_count: result.page_count,
             barcode_text_only: result.barcode_text_only,
+            qr_min_size_mm: result.qr_min_size_mm,
             standard_fallback: false,
             bytes: match result.bytes {
                 JobBytes::Pdf(pdf) => DocumentBytes::Pdf(pdf),
@@ -742,9 +744,11 @@ impl Core {
         } else {
             match &self.code_renderer {
                 CodeRenderer::Missing => return Err(JobFailure::NoCodeRenderer),
-                CodeRenderer::Pool(pool) => {
+                CodeRenderer::Pool { pool, workers } => {
                     let pool = pool.clone();
-                    self.render_gate.run(move || pool.run(&job)).await?
+                    self.render_gate
+                        .run_prepared(workers, move || pool.prepare(job))
+                        .await?
                 }
                 #[cfg(any(test, feature = "testing"))]
                 CodeRenderer::InProcess => self.render_gate.run(in_process(job)).await?,
@@ -1063,7 +1067,16 @@ fn order_data(
             (
                 "order.due",
                 amount_due(gross, sums.prepayment, order.discount)
-                    .map(money)
+                    .map(|due| {
+                        if due < Money::ZERO
+                            && mw_domain::report::is_without_repair(&order.work_done)
+                        {
+                            let excess = Money::from_kopecks(due.kopecks().saturating_neg());
+                            format!("{} (переплата {})", money(Money::ZERO), money(excess))
+                        } else {
+                            money(due)
+                        }
+                    })
                     .unwrap_or_default(),
             ),
             ("order.paid", positive(sums.paid)),
@@ -1570,11 +1583,104 @@ mod tests {
         Ok(())
     }
 
-    /// Каждое поле реестра заполняется из заказа: у полностью заполненного выданного заказа пустых нет.
     #[tokio::test]
-    async fn every_field_is_filled_from_a_full_order() {
+    async fn no_repair_act_names_result_warranty_and_overpayment() -> Result<(), CoreError> {
         for (label, db) in mw_db::testing::all_backends().await {
             let core = core_on_22_november(db).await;
+            let order = core
+                .create_order(
+                    &admin(),
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тест".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Тест".into(),
+                        model: "Тест".into(),
+                        malfunction: "Не включается".into(),
+                        prepayment: Money::from_rubles(500),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            core.issue_order_with(
+                &admin(),
+                order.id,
+                order.version,
+                crate::IssueRequest {
+                    without_repair: Some(crate::WithoutRepair {
+                        outcome: crate::NoRepairOutcome::Declined,
+                        reason: "Не подошёл срок".into(),
+                        diagnostic_price: Money::ZERO,
+                        master_user_id: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            let fields = core
+                .document_data(&admin(), &request(DocumentKind::IssueAct, Some(order.id)))
+                .await?
+                .values;
+            assert_eq!(
+                fields["order.work_done"], "Без ремонта\nОтказ клиента. Не подошёл срок",
+                "{label}"
+            );
+            assert_eq!(fields["order.warranty"], "Без гарантии");
+            assert_eq!(fields["order.price"], "0\u{a0}руб.");
+            assert_eq!(fields["order.due"], "0\u{a0}руб. (переплата 500\u{a0}руб.)");
+            assert_eq!(fields["order.remaining"], "−500\u{a0}руб.");
+        }
+        Ok(())
+    }
+
+    /// Не выводим ссылку с ключом доступа даже при ошибке сравнения.
+    fn check_document_fields(label: &str, data: &DocumentData, expected: &BTreeMap<&str, &str>) {
+        for (&key, &value) in expected {
+            let actual = data.values.get(key).map(String::as_str);
+            if key == "order.status_url" {
+                assert!(actual == Some(value), "{label}: {key}");
+            } else {
+                assert_eq!(actual, Some(value), "{label}: {key}");
+            }
+        }
+        assert_eq!(data.values.len(), expected.len(), "{label}");
+    }
+
+    /// Пропущенный ключ отличается от пустой строки. Состав задан независимо от реестра.
+    fn empty_own_fields() -> BTreeMap<&'static str, &'static str> {
+        BTreeMap::from([
+            ("firm.name", ""),
+            ("firm.phone", ""),
+            ("firm.details", ""),
+            ("firm.legal", ""),
+            ("firm.intake_terms", ""),
+            ("firm.issue_terms", ""),
+            ("point.name", ""),
+            ("point.address", ""),
+            ("point.hours", ""),
+            ("point.phone", ""),
+            ("doc.date", "22 ноября 2026"),
+            ("link.yandex_maps", ""),
+            ("link.2gis", ""),
+            ("link.telegram", ""),
+            ("link.max", ""),
+            ("firm.telegram", ""),
+            ("firm.google_maps", ""),
+            ("firm.yandex_maps", ""),
+        ])
+    }
+
+    /// Приём, выдача и печать в разные дни. Частичная оплата при выдаче отличает
+    /// предоплату от всех платежей и сумму к оплате от остатка.
+    #[tokio::test]
+    async fn document_fields_exact_full_order() {
+        for (label, db) in mw_db::testing::all_backends().await {
+            let clock = Arc::new(FixedClock::new(
+                Utc.with_ymd_and_hms(2026, 11, 22, 9, 0, 0).unwrap(),
+            ));
+            let core = Core::open(db, clock.clone(), "UTC").await.unwrap();
             let point = core
                 .create_service_point(&admin(), "Центральная")
                 .await
@@ -1591,42 +1697,45 @@ mod tests {
             )
             .await
             .unwrap();
+            let mut links = links_with_urls();
+            links[1].url = "https://2gis.ru/workshop".into();
+            links[3].url = "https://max.ru/workshop".into();
             let firm = SettingsPatch {
                 status_url: Some("https://shop.example".into()),
                 firm_name: Some("Сервис".into()),
                 firm_phone: Some("+7 900 000-00-01".into()),
                 firm_details: Some("ул. Мастеров, 5".into()),
                 firm_legal_details: Some("ИНН 000000000000".into()),
-                firm_links: Some(links_with_urls()),
-                intake_terms: Some("Принято на диагностику.".into()),
+                firm_links: Some(links),
+                intake_terms: Some("Принято.<br>Диагностика.".into()),
                 issue_terms: Some("Претензий нет.".into()),
                 ..Default::default()
             };
             core.update_settings(&admin(), firm).await.unwrap();
-            let master_id = master(&core, "Иванов И. И.").await;
+            let master_id = master(&core, "Мастер Тестов").await;
             let new = NewOrder {
                 client: ClientRef::New(NewClient {
-                    full_name: "Петров Пётр".into(),
+                    full_name: "Ирина Тестова".into(),
                     phones: vec![phone("89000000000"), phone("200000")],
-                    address: "ул. Примерная, 1".into(),
+                    address: "ул. Парковая, 72".into(),
                     ..Default::default()
                 }),
                 service_point_id: Some(point.id),
-                device_type: "Смартфон".into(),
-                brand: "Samsung".into(),
-                model: "Galaxy A52".into(),
-                serial: "R58R00000AB".into(),
-                color: "Чёрный".into(),
+                device_type: "Планшет".into(),
+                brand: "Гамма".into(),
+                model: "X71".into(),
+                serial: "S-9273".into(),
+                color: "Синий".into(),
                 device_password: "0000".into(),
                 device_pattern: "1236".into(),
-                completeness: "Чехол".into(),
-                device_condition: "Царапины".into(),
-                malfunction: "Не включается".into(),
+                completeness: "Кабель".into(),
+                device_condition: "Потёртости".into(),
+                malfunction: "Не заряжается".into(),
                 master_user_id: Some(master_id),
                 estimate_from: Some(Money::from_rubles(1000)),
                 estimate_to: Some(Money::from_rubles(2500)),
                 prepayment: Money::from_rubles(500),
-                warranty: "30 дней".into(),
+                warranty: "93 дня".into(),
                 ..Default::default()
             };
             let order = core.create_order(&admin(), new).await.unwrap();
@@ -1634,91 +1743,231 @@ mod tests {
                 final_price: Some(Some(Money::from_rubles(2000))),
                 discount: Some(Money::from_rubles(200)),
                 urgency_rule: Some(mw_domain::money::PriceAdjustment::PercentBps(500)),
-                work_done: Some("Замена разъёма".into()),
+                work_done: Some("Замена гнезда".into()),
                 ..Default::default()
             };
             let order = core
                 .update_order(&admin(), order.id, order.version, patch)
                 .await
                 .unwrap();
+            clock.advance(chrono::Duration::days(1));
             let order = core
-                .issue_order(&admin(), order.id, order.version)
+                .issue_order_with(
+                    &admin(),
+                    order.id,
+                    order.version,
+                    crate::IssueRequest {
+                        payment: Some(Money::from_rubles(350)),
+                        ..Default::default()
+                    },
+                )
                 .await
                 .unwrap();
+            clock.advance(chrono::Duration::days(2));
 
-            let data = core
-                .document_data(&admin(), &request(DocumentKind::IssueAct, Some(order.id)))
+            let key = core
+                .get_order_model(&admin(), order.id)
                 .await
-                .unwrap();
-            let keys: BTreeSet<String> = data.values.keys().cloned().collect();
-            let all = keys_with_links(
-                &["yandex_maps", "2gis", "telegram", "max", "google_maps"],
-                &["telegram", "google_maps", "yandex_maps"],
-            );
-            assert_eq!(keys, all, "{label}");
-            let empty: Vec<&String> = data
-                .values
-                .iter()
-                // Встроенные ссылки без адреса пусты.
-                .filter(|(k, v)| {
-                    v.trim().is_empty() && !matches!(k.as_str(), "link.2gis" | "link.max")
-                })
-                .map(|(k, _)| k)
-                .collect();
-            assert!(empty.is_empty(), "{label}: пустые {empty:?}");
-            let value = |key: &str| data.values.get(key).cloned().unwrap_or_default();
-            let url = value("order.status_url");
-            let key = url
-                .strip_prefix("https://shop.example/status?key=")
+                .unwrap()
+                .status_token
                 .unwrap();
             assert_eq!(key.len(), 32);
             assert_eq!(
-                core.public_order_status(key).await.unwrap().as_deref(),
+                core.public_order_status(&key).await.unwrap().as_deref(),
                 Some("Выдан")
             );
-            assert!(!format!("{data:?}").contains(key));
-            assert!(!serde_json::to_string(&order).unwrap().contains(key));
-            for (key, expected) in [
-                ("order.number", order.id.to_string()),
-                ("order.barcode", order.barcode.clone()),
-                ("order.received", "22 ноября 2026".into()),
-                ("order.issued", "22 ноября 2026".into()),
-                ("order.device", "Смартфон Samsung Galaxy A52".into()),
-                ("order.condition", "Царапины".into()),
-                ("order.master", "Иванов И. И.".into()),
+            assert!(!serde_json::to_string(&order).unwrap().contains(&key));
+            let url = format!("https://shop.example/status?key={key}");
+            let expected = BTreeMap::from([
+                ("order.number", "1"),
+                ("order.barcode", "200000000011"),
+                ("order.status_url", url.as_str()),
+                ("order.received", "22 ноября 2026"),
+                ("order.issued", "23 ноября 2026"),
+                ("order.device", "Планшет Гамма X71"),
+                ("order.device_type", "Планшет"),
+                ("order.brand", "Гамма"),
+                ("order.model", "X71"),
+                ("order.serial", "S-9273"),
+                ("order.password", "0000"),
+                ("order.pattern", "1 · 2 · 3 · 6"),
+                ("order.color", "Синий"),
+                ("order.completeness", "Кабель"),
+                ("order.condition", "Потёртости"),
+                ("order.malfunction", "Не заряжается"),
+                ("order.work_done", "Замена гнезда"),
+                ("order.master", "Мастер Тестов"),
                 (
                     "order.estimate",
-                    "от 1\u{202f}000 до 2\u{202f}500\u{a0}руб.".into(),
+                    "от 1\u{202f}000 до 2\u{202f}500\u{a0}руб.",
                 ),
-                ("order.prepayment", "500\u{a0}руб.".into()),
-                ("order.discount", "200\u{a0}руб.".into()),
-                ("order.urgency_fee", "100\u{a0}руб.".into()),
-                ("order.price", "2\u{202f}000\u{a0}руб.".into()),
-                ("order.due", "1\u{202f}400\u{a0}руб.".into()),
-                ("order.paid", "500\u{a0}руб.".into()),
-                ("order.remaining", "1\u{202f}400\u{a0}руб.".into()),
-                ("client.phone", "+7 900 000-00-00".into()),
-                ("client.phones", "+7 900 000-00-00, 20-00-00".into()),
-                ("firm.legal", "ИНН 000000000000".into()),
-                ("firm.telegram", "https://t.me/example_service".into()),
-                (
-                    "firm.google_maps",
-                    "https://maps.google.com/?q=example".into(),
-                ),
-                (
-                    "firm.yandex_maps",
-                    "https://yandex.ru/maps/?text=example".into(),
-                ),
-                ("point.name", "Центральная".into()),
-                ("point.address", "ул. Садовая, 17".into()),
-                ("point.phone", "11-22-33".into()),
-                ("point.hours", "Ежедневно".into()),
-                ("doc.date", "22 ноября 2026".into()),
+                ("order.prepayment", "500\u{a0}руб."),
+                ("order.discount", "200\u{a0}руб."),
+                ("order.urgency_fee", "100\u{a0}руб."),
+                ("order.price", "2\u{202f}000\u{a0}руб."),
+                ("order.due", "1\u{202f}400\u{a0}руб."),
+                ("order.paid", "850\u{a0}руб."),
+                ("order.remaining", "1\u{202f}050\u{a0}руб."),
+                ("order.warranty", "93 дня"),
+                ("client.name", "Ирина Тестова"),
+                ("client.phone", "+7 900 000-00-00"),
+                ("client.phones", "+7 900 000-00-00, 20-00-00"),
+                ("client.address", "ул. Парковая, 72"),
+                ("firm.name", "Сервис"),
+                ("firm.phone", "+7 900 000-00-01"),
+                ("firm.details", "ул. Мастеров, 5"),
+                ("firm.legal", "ИНН 000000000000"),
+                ("firm.intake_terms", "Принято.\nДиагностика."),
+                ("firm.issue_terms", "Претензий нет."),
+                ("firm.telegram", "https://t.me/example_service"),
+                ("firm.google_maps", "https://maps.google.com/?q=example"),
+                ("firm.yandex_maps", "https://yandex.ru/maps/?text=example"),
+                ("link.2gis", "https://2gis.ru/workshop"),
+                ("link.max", "https://max.ru/workshop"),
+                ("link.telegram", "https://t.me/example_service"),
+                ("link.google_maps", "https://maps.google.com/?q=example"),
+                ("link.yandex_maps", "https://yandex.ru/maps/?text=example"),
+                ("point.name", "Центральная"),
+                ("point.address", "ул. Садовая, 17"),
+                ("point.phone", "11-22-33"),
+                ("point.hours", "Ежедневно"),
+                ("doc.date", "25 ноября 2026"),
+            ]);
+            for kind in [
+                DocumentKind::IntakeAct,
+                DocumentKind::IssueAct,
+                DocumentKind::WarrantyIntakeAct,
+                DocumentKind::WarrantyIssueAct,
+                DocumentKind::Sticker,
             ] {
-                assert_eq!(value(key), expected, "{label}: {key}");
+                let data = core
+                    .document_data(&admin(), &request(kind, Some(order.id)))
+                    .await
+                    .unwrap();
+                check_document_fields(&format!("{label}: {kind:?}"), &data, &expected);
+                assert!(!format!("{data:?}").contains(&key));
+                assert_eq!(data.barcode.as_deref(), Some("200000000011"));
+                assert!(!data.blank, "{label}");
             }
-            assert_eq!(data.barcode.as_deref(), Some(order.barcode.as_str()));
+        }
+    }
+
+    #[tokio::test]
+    async fn document_fields_exact_minimal_order() {
+        for (label, db) in mw_db::testing::all_backends().await {
+            let core = core_on_22_november(db).await;
+            let order = core
+                .create_order(
+                    &admin(),
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тест".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Тест".into(),
+                        model: "А7".into(),
+                        malfunction: "Нет связи".into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let mut expected = empty_own_fields();
+            expected.extend([
+                ("order.number", "1"),
+                ("order.barcode", "200000000011"),
+                ("order.status_url", ""),
+                ("order.received", "22 ноября 2026"),
+                ("order.issued", ""),
+                ("order.device", "Телефон Тест А7"),
+                ("order.device_type", "Телефон"),
+                ("order.brand", "Тест"),
+                ("order.model", "А7"),
+                ("order.serial", ""),
+                ("order.password", ""),
+                ("order.pattern", ""),
+                ("order.color", ""),
+                ("order.completeness", ""),
+                ("order.condition", ""),
+                ("order.malfunction", "Нет связи"),
+                ("order.work_done", ""),
+                ("order.master", ""),
+                ("order.estimate", ""),
+                ("order.prepayment", ""),
+                ("order.discount", ""),
+                ("order.urgency_fee", ""),
+                ("order.price", ""),
+                ("order.due", ""),
+                ("order.paid", ""),
+                ("order.remaining", ""),
+                ("order.warranty", ""),
+                ("client.name", "Тест"),
+                ("client.phone", ""),
+                ("client.phones", ""),
+                ("client.address", ""),
+            ]);
+            let data = core
+                .document_data(&admin(), &request(DocumentKind::IntakeAct, Some(order.id)))
+                .await
+                .unwrap();
+            check_document_fields(label, &data, &expected);
+            assert_eq!(data.barcode.as_deref(), Some("200000000011"));
             assert!(!data.blank, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn document_fields_exact_rack_and_cells() {
+        for (label, db) in mw_db::testing::all_backends().await {
+            let core = core_on_22_november(db).await;
+            let rack = core
+                .create_stock_rack(
+                    &admin(),
+                    crate::NewStockRack {
+                        code: "Q7".into(),
+                        label: "Шлейфы".into(),
+                        shelves: 2,
+                        cells_per_shelf: 3,
+                        service_point_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let (_, docs, _, _, _) = core
+                .cell_stickers_prepared(
+                    &admin(),
+                    CellStickerRequest {
+                        rack_id: rack.id,
+                        cell: None,
+                        options: RenderOptions::default(),
+                        pages: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let cases = [
+                ("Q7", "", ""),
+                ("Q7-1-1", "1", "1"),
+                ("Q7-1-2", "1", "2"),
+                ("Q7-1-3", "1", "3"),
+                ("Q7-2-1", "2", "1"),
+                ("Q7-2-2", "2", "2"),
+                ("Q7-2-3", "2", "3"),
+            ];
+            assert_eq!(docs.len(), cases.len(), "{label}");
+            for (data, (code, shelf, number)) in docs.iter().zip(cases) {
+                let mut expected = empty_own_fields();
+                expected.extend([
+                    ("cell.rack", "Шлейфы"),
+                    ("cell.code", code),
+                    ("cell.shelf", shelf),
+                    ("cell.number", number),
+                ]);
+                check_document_fields(&format!("{label}: {code}"), data, &expected);
+                assert_eq!(data.barcode.as_deref(), Some(code));
+                assert!(!data.blank, "{label}");
+            }
         }
     }
 
@@ -1772,7 +2021,7 @@ mod tests {
 
     /// Пустой акт: только свои поля фирмы, точка по умолчанию и дата; поля заказа и клиента — линии.
     #[tokio::test]
-    async fn blank_act_has_only_the_firm_point_and_date() {
+    async fn document_fields_exact_blank_and_calibration() {
         for (label, db) in mw_db::testing::all_backends().await {
             let core = core_on_22_november(db).await;
             let point = core
@@ -1789,18 +2038,9 @@ mod tests {
                 .document_data(&admin(), &request(DocumentKind::BlankIntakeAct, None))
                 .await
                 .unwrap();
-            let own: BTreeSet<String> = keys_with_links(
-                &["yandex_maps", "2gis", "telegram", "max"],
-                &["telegram", "google_maps", "yandex_maps"],
-            )
-            .into_iter()
-            .filter(|k| !k.starts_with("order.") && !k.starts_with("client."))
-            .collect();
-            let keys: BTreeSet<String> = data.values.keys().cloned().collect();
-            assert_eq!(keys, own, "{label}");
-            assert_eq!(data.values["firm.name"], "Сервис", "{label}");
-            assert_eq!(data.values["point.name"], "Центральная", "{label}");
-            assert_eq!(data.values["doc.date"], "22 ноября 2026", "{label}");
+            let mut expected = empty_own_fields();
+            expected.extend([("firm.name", "Сервис"), ("point.name", "Центральная")]);
+            check_document_fields(label, &data, &expected);
             assert!(data.blank && data.barcode.is_none(), "{label}");
 
             let calibration = core

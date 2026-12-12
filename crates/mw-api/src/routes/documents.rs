@@ -246,6 +246,7 @@ pub(super) fn png_response(
     Ok(Json(DocumentPages {
         layout: file.layout,
         barcode_text_only: file.barcode_text_only,
+        qr_min_size_mm: file.qr_min_size_mm,
         standard_fallback: file.standard_fallback,
         dpi,
         width_mm: file.page_size_mm.0 as f32,

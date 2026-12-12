@@ -40,8 +40,16 @@ beforeEach(() => {
 		})),
 		remove: vi.fn(async () => {}),
 		reorder: vi.fn(async () => {}),
-		rename: vi.fn(async (id, b) => ({ item: item(id, b.value), records_changed: 2 })),
-		merge: vi.fn(async (_k, b) => ({ item: item(b.target_id, 'Beta'), records_changed: 5 }))
+		rename: vi.fn(async (id, b) => ({
+			item: item(id, b.value),
+			records_changed: 2,
+			stock_changed: 0
+		})),
+		merge: vi.fn(async (_k, b) => ({
+			item: item(b.target_id, 'Beta'),
+			records_changed: 5,
+			stock_changed: 0
+		}))
 	};
 });
 
@@ -179,7 +187,7 @@ describe('createCatalog', () => {
 		const c = await loaded();
 		const r = await c.renameEverywhere(1, 'Omega', true);
 		expect(api.rename).toHaveBeenCalledWith(1, { value: 'Omega', in_orders: true });
-		expect(r).toEqual({ error: null, changed: 2 });
+		expect(r).toEqual({ error: null, changed: 2, stockChanged: 0 });
 	});
 
 	it('merges with the target and sources', async () => {
@@ -190,7 +198,7 @@ describe('createCatalog', () => {
 			source_ids: [1, 3],
 			in_orders: true
 		});
-		expect(r).toEqual({ error: null, changed: 5 });
+		expect(r).toEqual({ error: null, changed: 5, stockChanged: 0 });
 	});
 
 	it('keeps the answer of the last kind only', async () => {

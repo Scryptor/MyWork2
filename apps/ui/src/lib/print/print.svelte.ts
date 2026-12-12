@@ -3,6 +3,7 @@
 // PDF». A failure is a notice with «Предпросмотр»: printing never throws at whoever asked for it (an
 // intake, an issue: their order is saved already).
 
+import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import type { DocumentKind } from '$api/DocumentKind';
@@ -25,6 +26,7 @@ import {
 	canPrintDirectly,
 	listPrinters,
 	printFormat,
+	printerDpi as deviceDpi,
 	printPages,
 	printPdf,
 	type PrintFormat
@@ -34,18 +36,10 @@ import { printSettings } from './settings.svelte.js';
 /** The pages of the preview: enough for a screen. */
 export const PREVIEW_DPI = 110;
 
-/**
- * Acts on A4 are made at this resolution: the barcode fitted to its dots, the pages of Windows rendered at
- * it (it divides 600 and 1200). The resolution of «Печать» is the label printer's, as its offset is.
- */
+/** Сетка штрихкода акта в PDF и предпросмотре. Запасное разрешение для больших листов и старой программы. */
 export const ACT_DPI = 300;
 
-/**
- * The sentence about acts under the label printer's resolution (`ru.help.print.dpi`): Windows prints their
- * pages at `ACT_DPI`; CUPS gets the vector PDF, and `ACT_DPI` is only the grid of the barcode. A browser
- * prints through a PDF too. In the program, until it has said what the system prints (and if it never
- * does), a neutral sentence: neither «PDF» nor 300 dpi is promised for what is not known.
- */
+/** Пока формат неизвестен, подсказка не обещает конкретного разрешения или PDF. */
 export const actDpiHelp = (format: PrintFormat | null, inProgram = false): string => {
 	if (format === 'png') return ru.help.print.dpiActsPng;
 	if (format === null && inProgram) return ru.help.print.dpiActsNeutral;
@@ -89,7 +83,7 @@ export function printTarget(kind: DocumentKind): {
 		: { printer: printSettings.actPrinter, copies: printSettings.actCopies, mediaMm: null };
 }
 
-/** The resolution a document is printed at: of the label printer for a label, `ACT_DPI` for an act. */
+/** Разрешение до опроса принтера актов. У наклеек его всегда задаёт пользователь. */
 export const printerDpi = (kind: DocumentKind): number =>
 	isLabel(kind) ? printSettings.dpi : ACT_DPI;
 
@@ -282,13 +276,30 @@ async function send(
 	const { mediaMm } = printTarget(kind);
 	const opts = withPages(documentOptions(kind), selection);
 	if ((await printFormat()) === 'png') {
-		const pages = await documentPages(kind, target, { ...opts, dpi: printerDpi(kind) });
+		const label = isLabel(kind);
+		const dpi = label ? printerDpi(kind) : await deviceDpi(printer).catch(() => ACT_DPI);
+		const render = (resolution: number) =>
+			documentPages(kind, target, { ...opts, dpi: resolution, printerDpi: resolution });
+		// Большой акт (например, A3 при 600 dpi) может превысить предел растра.
+		// Повторяем только построение страниц, пока принтер не получал задание.
+		const pages = await render(dpi).catch((error: unknown) => {
+			if (
+				!label &&
+				dpi > ACT_DPI &&
+				error instanceof ApiError &&
+				error.code === 'validation' &&
+				error.body?.fields.some((f) => f.field === 'dpi' && f.code === 'too_many_pixels')
+			)
+				return render(ACT_DPI);
+			throw error;
+		});
 		await printPages({
 			printer,
 			pagesBase64: pages.pages,
 			dpi: pages.dpi,
 			widthMm: pages.width_mm,
 			heightMm: pages.height_mm,
+			label,
 			copies
 		});
 		return;
@@ -412,7 +423,7 @@ export async function printDocuments(
  */
 export function printShortcut(run: () => void, when: () => boolean = () => true): () => void {
 	return registerHotkey(
-		'Mod+P',
+		workspaceKeys.value.printAct,
 		(e) => {
 			if (!e.repeat && !layers.blocking) run();
 		},

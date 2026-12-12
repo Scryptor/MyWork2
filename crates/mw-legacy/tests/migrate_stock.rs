@@ -483,29 +483,39 @@ async fn migration_matches_fresh_import() -> Res {
                 && w.value == "позиций 4, запчастей 6"),
             "{label}"
         );
-        // Испорченные ячейки и неизвестные колонки склада — в отчёте, по одному разу; списание с
-        // пустым `ZIPId` — запчасть без позиции.
-        for (code, source, key, field) in [
-            ("text_invalid_utf8", "Stock", "2", "Primechanie"),
-            ("text_invalid_utf8", "StockMap", "3", "clientId"),
-            ("text_invalid_utf8", "StockMap", "1", "Mesto"),
-            ("unknown_column", "Stock", "Garantiya", "Garantiya"),
-            ("unknown_column", "StockMap", "Mesto", "Mesto"),
-            ("stock_part_orphan", "StockMap", "7", "ZIPId"),
-        ] {
-            let found = warnings
-                .iter()
-                .filter(|w| {
-                    (
-                        w.code.as_str(),
-                        w.source.as_str(),
-                        w.key.as_str(),
-                        w.field.as_str(),
-                    ) == (code, source, key, field)
-                })
-                .count();
-            assert_eq!(found, 1, "{label}: {code} {source} {key}");
-        }
+        // Сверяем все строки склада, включая сведения. Лишняя строка могла бы появиться
+        // одновременно при новом импорте и при переносе из следов и пройти сравнение ниже.
+        let mut stock_lines: Vec<_> = warnings
+            .iter()
+            .filter(|w| matches!(w.source.as_str(), "Stock" | "StockMap"))
+            .map(|w| {
+                (
+                    w.source.as_str(),
+                    w.key.as_str(),
+                    w.field.as_str(),
+                    w.code.as_str(),
+                )
+            })
+            .collect();
+        stock_lines.sort_unstable();
+        assert_eq!(
+            stock_lines,
+            [
+                ("Stock", "", "", "stock_imported"),
+                ("Stock", "2", "CountOf", "quantity_unparsed"),
+                ("Stock", "2", "Primechanie", "text_invalid_utf8"),
+                ("Stock", "4", "Price", "money_unparsed"),
+                ("Stock", "Garantiya", "Garantiya", "unknown_column"),
+                ("StockMap", "1", "Mesto", "text_invalid_utf8"),
+                ("StockMap", "3", "ZIPId", "stock_part_orphan"),
+                ("StockMap", "3", "clientId", "text_invalid_utf8"),
+                ("StockMap", "4", "clientId", "stock_part_without_order"),
+                ("StockMap", "5", "countOfZIP", "quantity_unparsed"),
+                ("StockMap", "7", "ZIPId", "stock_part_orphan"),
+                ("StockMap", "Mesto", "Mesto", "unknown_column"),
+            ],
+            "{label}"
+        );
         // Строка о списании называет заказ: ключ строки `StockMap` человеку ничего не говорит.
         let orphan: Vec<_> = warnings
             .iter()

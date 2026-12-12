@@ -212,13 +212,13 @@ describe('in the program', () => {
 		return screen.getByRole('dialog').textContent ?? '';
 	}
 
-	it('Windows (pages of PNG): the hint says acts are printed at 300 dpi, with no word about a PDF', async () => {
+	it('в Windows подсказка о печати актов указывает разрешение принтера', async () => {
 		platform.printFormat.mockResolvedValue('png');
 		render(Page);
 		await waitFor(() => expect(platform.printFormat).toHaveBeenCalledOnce());
 		await waitFor(async () => {
 			const text = await dpiHint();
-			expect(text).toContain('Акты печатаются в 300 точек на дюйм');
+			expect(text).toContain('Акты печатаются с разрешением принтера до 600 точек на дюйм');
 			expect(text).not.toContain('PDF');
 			await userEvent.keyboard('{Escape}');
 		});

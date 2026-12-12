@@ -36,6 +36,8 @@ mod m20261212_000004_cash;
 mod m20261212_000005_point_details;
 mod m20261212_000006_order_locations;
 mod m20261212_000007_order_status_tokens;
+mod m20261212_000008_returned_part_requests;
+mod m20261212_000009_client_files;
 
 pub struct Migrator;
 
@@ -75,6 +77,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261212_000005_point_details::Migration),
             Box::new(m20261212_000006_order_locations::Migration),
             Box::new(m20261212_000007_order_status_tokens::Migration),
+            Box::new(m20261212_000008_returned_part_requests::Migration),
+            Box::new(m20261212_000009_client_files::Migration),
         ]
     }
 }

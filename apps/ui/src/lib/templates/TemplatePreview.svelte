@@ -51,6 +51,7 @@
 	let failure = $state.raw<{ title?: string; lines: string[] } | null>(null);
 	let loaded = $state(false);
 	let barcodeTextOnly = $state(false);
+	let qrMinSizeMm = $state<DocumentPages['qr_min_size_mm']>(null);
 
 	function show(doc: DocumentPages) {
 		const made: string[] = [];
@@ -64,6 +65,7 @@
 		for (const url of urls) URL.revokeObjectURL(url);
 		urls = made;
 		barcodeTextOnly = doc.barcode_text_only;
+		qrMinSizeMm = doc.qr_min_size_mm ?? null;
 		failure = null;
 		loaded = true;
 	}
@@ -124,8 +126,11 @@
 				</ul>
 			{/if}
 		</Callout>
-	{:else if barcodeTextOnly}
-		<Callout tone="warning">{ru.print.barcodeTextOnly}</Callout>
+	{:else}
+		{#if barcodeTextOnly}<Callout tone="warning">{ru.print.barcodeTextOnly}</Callout>{/if}
+		{#if qrMinSizeMm !== null}
+			<Callout tone="warning">{ru.print.qrTooSmall(qrMinSizeMm)}</Callout>
+		{/if}
 	{/if}
 	{#if urls.length > 0}
 		<div class="pages" class:stale={failure !== null}>

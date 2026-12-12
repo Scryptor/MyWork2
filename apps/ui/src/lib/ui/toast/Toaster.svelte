@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
@@ -15,8 +16,8 @@
 	let hidden = $state(document.hidden);
 	const paused = $derived(hovered || focused || hidden);
 
-	// Ctrl/⌘+Z outside fields undoes the newest undoable toast.
-	$effect(() => registerHotkey('Mod+Z', () => toast.undoLast()));
+	// Undo outside fields undoes the newest undoable toast.
+	$effect(() => registerHotkey(workspaceKeys.value.undo, () => toast.undoLast()));
 
 	// Время на отмену тратится только в видимой вкладке, пока нет фокуса и указателя.
 	$effect(() => {
@@ -76,7 +77,7 @@
 	}}
 >
 	{#each toast.items as t (t.id)}
-		<div class="toast {t.tone ?? 'neutral'}">
+		<div class="toast {t.tone ?? 'neutral'}" class:choices={!!t.dismissLabel}>
 			{#if t.tone === 'success'}
 				<span class="icon"><CircleCheck size={16} aria-hidden="true" /></span>
 			{:else if t.tone === 'danger'}
@@ -86,7 +87,12 @@
 			{#if t.action}
 				<button type="button" class="action" onclick={() => act(t)}>{t.action.label}</button>
 			{/if}
-			<IconButton label={ru.common.close} icon={X} size="sm" onclick={() => close(t)} />
+			{#if t.dismissLabel}
+				<button type="button" class="action later" onclick={() => close(t)}>{t.dismissLabel}</button
+				>
+			{:else}
+				<IconButton label={ru.common.close} icon={X} size="sm" onclick={() => close(t)} />
+			{/if}
 		</div>
 	{/each}
 </div>
@@ -130,6 +136,18 @@
 		font-size: var(--text-md);
 		pointer-events: auto;
 		animation: toast-in var(--duration-normal) var(--ease-out);
+	}
+	.choices {
+		flex-wrap: wrap;
+		max-width: min(28rem, 100%);
+	}
+	.choices .msg {
+		flex-basis: 12rem;
+		overflow-wrap: anywhere;
+	}
+	.choices .later {
+		color: var(--text-2);
+		font-weight: 500;
 	}
 	.success {
 		border-color: transparent;

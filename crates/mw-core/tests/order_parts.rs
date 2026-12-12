@@ -12,7 +12,11 @@ use mw_db::entity::{order_part, stock_item};
 use mw_domain::money::Money;
 use mw_domain::permission::{Permission, PermissionSet};
 use mw_domain::stock::MAX_STOCK_QUANTITY;
-use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, PaginatorTrait,
+    QuerySelect, Set, Statement, TransactionTrait,
+};
+use std::time::Duration;
 
 /// Позиция склада с наименованием, остатком и ценой в рублях.
 async fn item(t: &TestCore, name: &str, quantity: i64, rubles: i64) -> StockItem {
@@ -306,10 +310,25 @@ async fn last_unit_two_writers() -> Result<(), CoreError> {
         let it = item(&t, "Разъём зарядки", 1, 150).await;
         let (a, b) = (order(&t).await, order(&t).await);
         let actor = admin();
-        let (ra, rb) = tokio::join!(
+        // На PostgreSQL не отпускаем последнюю штуку, пока оба списания действительно
+        // не заняли разные соединения. В SQLite в памяти единственное соединение.
+        let db = t.core.db();
+        let hold = if db.get_database_backend() == DbBackend::Postgres {
+            let tx = db.begin().await?;
+            stock_item::Entity::find_by_id(it.id)
+                .lock_exclusive()
+                .one(&tx)
+                .await?;
+            Some(tx)
+        } else {
+            None
+        };
+        let (ra, rb, released) = tokio::join!(
             t.core.add_order_part(&actor, a.id, part(it.id, 1, "tab-a")),
             t.core.add_order_part(&actor, b.id, part(it.id, 1, "tab-b")),
+            release_for_both_writers(&t, hold),
         );
+        released?;
         let (ok, refused) = match (ra, rb) {
             (Ok(ok), Err(e)) | (Err(e), Ok(ok)) => (ok, Err::<(), _>(e)),
             other => panic!("{}: ровно одно списание должно пройти: {other:?}", t.label),
@@ -319,6 +338,95 @@ async fn last_unit_two_writers() -> Result<(), CoreError> {
         let after = t.core.get_stock_item(&admin(), it.id).await?;
         assert_eq!((after.quantity, after.version), (0, it.version + 1));
         assert_eq!(part_rows(&t).await, 1, "{}", t.label);
+        assert_eq!(item_journal(&t, it.id, "order.part_added").await.len(), 1);
+    }
+    Ok(())
+}
+
+async fn release_for_both_writers(
+    t: &TestCore,
+    hold: Option<DatabaseTransaction>,
+) -> Result<(), CoreError> {
+    let Some(tx) = hold else { return Ok(()) };
+    // У каждого изолированного теста своё application_name, совпадающее с именем схемы.
+    // Первый писатель ждёт строку позиции, второй — блокировку писателя в begin_write().
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let row = t
+                .core
+                .db()
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT COUNT(DISTINCT l.pid) FROM pg_locks l \
+                 JOIN pg_stat_activity a ON a.pid = l.pid \
+                 WHERE NOT l.granted AND a.application_name = current_schema()",
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            if row.try_get_by_index::<i64>(0).unwrap() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("две транзакции списания должны одновременно ждать блокировок PostgreSQL");
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_retry_after_return_never_writes_off_again() -> Result<(), CoreError> {
+    for t in cores().await {
+        let it = item(&t, "Аккумулятор", 5, 400).await;
+        let other = item(&t, "Разъём", 2, 300).await;
+        let o = order(&t).await;
+        let master = common::make_master(&t.core, "Мастер").await;
+        let actor = Actor::for_tests(Some(master), "Мастер", PermissionSet::all());
+        let original = part(it.id, 2, "original");
+        let added = t
+            .core
+            .add_order_part(&actor, o.id, original.clone())
+            .await?;
+        // Возвращает другой сотрудник. Повтор всё равно сверяется с автором списания.
+        let empty = t
+            .core
+            .return_order_part(&admin(), o.id, added.parts[0].id)
+            .await?;
+        assert!(empty.parts.is_empty());
+        let before = stored(&t, it.id).await;
+        let journal = common::audit_entries(&t.core, o.id).await;
+        let retry = t
+            .core
+            .add_order_part(&actor, o.id, original.clone())
+            .await?;
+        assert_eq!(retry, empty, "{}", t.label);
+        for (who, changed) in [
+            (&actor, part(it.id, 1, "original")),
+            (&actor, part(other.id, 2, "original")),
+            (&admin(), original.clone()),
+        ] {
+            assert_validation(
+                t.core.add_order_part(who, o.id, changed).await,
+                &[("request_key", "duplicate")],
+            );
+        }
+        assert_eq!(stored(&t, it.id).await, before);
+        assert_eq!(stored(&t, other.id).await.version, other.version);
+        assert_eq!(common::audit_entries(&t.core, o.id).await, journal);
+        // Новое намеренное списание с другим ключом разрешено. Ответ старого повтора
+        // содержит актуальный список, в том числе новую строку.
+        let new = t
+            .core
+            .add_order_part(&actor, o.id, part(it.id, 2, "new"))
+            .await?;
+        assert_eq!(new.parts.len(), 1);
+        assert_eq!(t.core.add_order_part(&actor, o.id, original).await?, new);
+        let after = stored(&t, it.id).await;
+        assert_eq!((after.quantity, after.version), (3, before.version + 1));
+        assert_eq!(item_journal(&t, it.id, "order.part_added").await.len(), 2);
+        assert_eq!(t.core.get_order(&admin(), o.id).await?.version, o.version);
     }
     Ok(())
 }
@@ -795,6 +903,39 @@ async fn returning_above_limit_keeps_the_part_and_exact_limit_is_allowed() -> Re
             t.core.get_stock_item(&admin(), it.id).await?.quantity,
             MAX_STOCK_QUANTITY
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn returning_imported_part_puts_it_back_into_existing_stock() -> Result<(), CoreError> {
+    for t in cores().await {
+        t.core
+            .import_bundle(
+                &admin(),
+                common::sample_bundle(),
+                mw_core::ImportMode::IntoEmpty,
+            )
+            .await?;
+        let before = stored(&t, 1).await;
+        let parts = t.core.list_order_parts(&admin(), 5).await?;
+        let p = &parts.parts[0];
+        assert!(p.legacy && p.item_exists);
+        assert_eq!((p.stock_item_id, p.quantity), (Some(1), 1));
+        let left = t.core.return_order_part(&admin(), 5, p.id).await?;
+        assert!(left.parts.is_empty());
+        let after = stored(&t, 1).await;
+        assert_eq!(
+            (after.quantity, after.version),
+            (before.quantity + 1, before.version + 1)
+        );
+        not_found(
+            t.core.return_order_part(&admin(), 5, p.id).await,
+            "запчасть заказа",
+            p.id,
+        );
+        assert_eq!(stored(&t, 1).await, after);
+        assert_eq!(item_journal(&t, 1, "order.part_returned").await.len(), 1);
     }
     Ok(())
 }

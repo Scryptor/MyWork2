@@ -34,6 +34,7 @@ const PHASE_MOVED_ASIDE: &str = "moved_aside";
 const DB_FILE: &str = "mywork.db";
 const DB_WAL: &str = "mywork.db-wal";
 const DB_SHM: &str = "mywork.db-shm";
+const DB_JOURNAL: &str = "mywork.db-journal";
 const ATTACHMENTS: &str = "attachments";
 
 /// Отметка в `restore.json`.
@@ -57,6 +58,9 @@ struct Phase {
     /// Чья это подготовка: копия и время запроса отметки.
     copy_path: PathBuf,
     requested_at: NaiveDateTime,
+    /// WAL мог уже переехать перед базой. У старых отметок проверяем исходную копию.
+    #[serde(default)]
+    has_wal: Option<bool>,
 }
 
 impl Phase {
@@ -182,7 +186,7 @@ pub(super) async fn check_base(db: &Path) -> Result<(), &'static str> {
     }
 }
 
-/// Для копии перед импортом сверяем с описанием и файл базы, и все вложения.
+/// Для копии перед импортом или обновлением сверяем с описанием и базу, и все вложения.
 /// Обычные копии прежнего формата не содержат контрольных сумм.
 async fn check_snapshot(
     dir: &Path,
@@ -192,8 +196,16 @@ async fn check_snapshot(
 ) -> Result<(), &'static str> {
     let path = dir.join(DB_FILE);
     check_base(&path).await?;
-    if copy.kind != BackupKind::BeforeImport {
-        return Ok(());
+    if copy.kind != BackupKind::BeforeImport && sha256.is_none() {
+        // У обычной копии есть число и общий размер вложений, даже если нет сумм SHA-256.
+        // Потерянные файлы нельзя молча заменить пустой папкой.
+        let attachments = attachments.to_owned();
+        let actual = tokio::task::spawn_blocking(move || tree_stats(&attachments))
+            .await
+            .map_err(|_| "backup_damaged")?;
+        return (actual == (copy.files, copy.files_bytes))
+            .then_some(())
+            .ok_or("backup_damaged");
     }
     let expected = sha256.ok_or("backup_damaged")?.clone();
     let dir = dir.to_owned();
@@ -232,22 +244,87 @@ pub(crate) async fn check_copy(
     Ok((copy, manifest.sha256))
 }
 
-/// Проверяет копию и пишет отметку `restore.json`; без `Core`, для запроса и командной строки.
+/// Проверенная копия для восстановления без открытия действующей базы. Отметка
+/// появится только после подтверждения. Перед заменой `prepare` снова сверит копию.
+pub struct RestoreSource {
+    data: PathBuf,
+    path: PathBuf,
+    copy: BackupCopy,
+    sha256: Option<Checksums>,
+}
+
+impl RestoreSource {
+    /// Проверяет выбранную папку, не изменяя состояние незавершённого восстановления.
+    pub async fn inspect(data_dir: &Path, copy_dir: &Path) -> Result<Self, CoreError> {
+        let path = copy_dir.canonicalize().map_err(|_| bad("backup_missing"))?;
+        let data = data_dir
+            .canonicalize()
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => std::path::absolute(data_dir),
+                _ => Err(e),
+            })
+            .map_err(|e| io_err("не удалось открыть папку данных", data_dir, e))?;
+        if data.starts_with(&path)
+            || path.starts_with(data.join(RESTORE_STAGING))
+            || path.starts_with(data.join(ATTACHMENTS))
+        {
+            return Err(CoreError::InUse(
+                "Выберите папку копии вне рабочих файлов базы и вложений".into(),
+            ));
+        }
+        let (copy, sha256) = check_copy(&path).await.map_err(bad)?;
+        Ok(Self {
+            data,
+            path,
+            copy,
+            sha256,
+        })
+    }
+
+    pub fn copy(&self) -> &BackupCopy {
+        &self.copy
+    }
+
+    /// Только под замком папки данных. Чужую подготовку или отметку не заменяем.
+    pub fn schedule(
+        self,
+        requested_at: NaiveDateTime,
+        requested_by: &str,
+    ) -> Result<BackupRestorePending, CoreError> {
+        for name in [RESTORE_MARKER, RESTORE_STAGING] {
+            let path = self.data.join(name);
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_err("не удалось проверить восстановление", &path, e)),
+                Ok(_) => {
+                    return Err(CoreError::InUse(format!(
+                        "Новое восстановление не начато. Проверьте прежнее восстановление в {}. Файлы оставлены на месте.",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        write_marker(
+            &self.data,
+            &self.path,
+            &self.copy,
+            self.sha256,
+            requested_at,
+            requested_by,
+        )
+    }
+}
+
+/// Проверяет копию и пишет отметку `restore.json` без открытия действующей базы.
 pub async fn schedule_restore(
     data_dir: &Path,
     copy_dir: &Path,
     requested_at: NaiveDateTime,
     requested_by: &str,
 ) -> Result<BackupRestorePending, CoreError> {
-    let (copy, sha256) = check_copy(copy_dir).await.map_err(bad)?;
-    write_marker(
-        data_dir,
-        copy_dir,
-        &copy,
-        sha256,
-        requested_at,
-        requested_by,
-    )
+    RestoreSource::inspect(data_dir, copy_dir)
+        .await?
+        .schedule(requested_at, requested_by)
 }
 
 fn write_marker(
@@ -501,6 +578,7 @@ async fn apply(
                     safety,
                     copy_path: marker.copy_path.clone(),
                     requested_at: marker.requested_at,
+                    has_wal: Some(exists(&staging.join(DB_WAL))),
                 };
                 write_phase(&staging, &p)?;
                 phase = Some(p);
@@ -537,7 +615,10 @@ async fn apply(
     }
 
     let (d, s) = (data_dir.to_path_buf(), staging.clone());
-    run_blocking(move || move_into_place(&d, &s)).await?;
+    let has_wal = phase
+        .has_wal
+        .unwrap_or_else(|| exists(&marker.copy_path.join(DB_WAL)));
+    run_blocking(move || move_into_place(&d, &s, has_wal)).await?;
     // Без базы на месте подключение создало бы пустую: это не успех.
     if !data_dir.join(DB_FILE).is_file() {
         return Err(CoreError::Internal(format!(
@@ -622,7 +703,7 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
         Err(code) => return Err(code_text(code)),
     }
     let (src, dst) = (copy_dir.clone(), staging.to_path_buf());
-    let verified = marker.copy.kind == BackupKind::BeforeImport && marker.sha256.is_some();
+    let verified = marker.sha256.is_some();
     tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst, verified))
         .await
         .map_err(|e| e.to_string())?
@@ -665,6 +746,20 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+fn conflict_hint(data_dir: &Path, name: &str) -> String {
+    let files = if name == ATTACHMENTS {
+        "постороннюю папку attachments"
+    } else {
+        "посторонние файлы базы (mywork.db, mywork.db-wal, mywork.db-shm и mywork.db-journal, если они есть)"
+    };
+    format!(
+        "Закройте MyWork. Сохраните копию папки данных {}. Если вы уверены в происхождении файлов, \
+         перенесите {files} из папки данных в отдельную папку и снова запустите MyWork. \
+         Не удаляйте файлы восстановления. Если сомневаетесь, обратитесь к администратору.",
+        data_dir.display()
+    )
+}
+
 /// Шаг 2: прежние база и вложения уходят в страховочную копию; переносится только то, что ещё на месте.
 /// Поверх того, что уже лежит в страховочной копии, не переносится ничего: там прежние данные, а в папке
 /// данных после оборванного шага может оказаться новая пустая база.
@@ -682,12 +777,13 @@ fn move_aside(data_dir: &Path, staging: &Path, safety: &str) -> Result<(), CoreE
         CoreError::Internal(format!(
             "Восстановление не закончено: {name} есть и в папке данных, и в страховочной копии {}. \
              Чтобы не затереть страховочную копию, ничего не перенесено: данные на месте, \
-             страховочная копия цела.",
-            safety_dir.display()
+             страховочная копия цела. {}",
+            safety_dir.display(),
+            conflict_hint(data_dir, name)
         ))
     };
     std::fs::create_dir_all(&safety_dir).map_err(fail)?;
-    let present: Vec<&str> = [DB_FILE, DB_WAL, DB_SHM, ATTACHMENTS]
+    let present: Vec<&str> = [DB_FILE, DB_WAL, DB_SHM, DB_JOURNAL, ATTACHMENTS]
         .into_iter()
         .filter(|name| exists(&data_dir.join(name)))
         .collect();
@@ -734,13 +830,25 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
 }
 
 /// Шаг 3: копия из `.restore/` встаёт на место; вложения раньше базы, база — последней.
-fn move_into_place(data_dir: &Path, staging: &Path) -> Result<(), CoreError> {
+fn move_into_place(data_dir: &Path, staging: &Path, has_wal: bool) -> Result<(), CoreError> {
+    // Файлы чужой базы могут остаться и без самой базы. Не открываем снимок с чужим журналом.
+    if exists(&staging.join(DB_FILE)) {
+        for name in [DB_SHM, DB_JOURNAL, DB_WAL] {
+            if (name != DB_WAL || !has_wal) && exists(&data_dir.join(name)) {
+                return Err(CoreError::Internal(format!(
+                    "Восстановление не закончено. В папке данных обнаружен посторонний файл {name}. {}",
+                    conflict_hint(data_dir, name)
+                )));
+            }
+        }
+    }
     let names = [ATTACHMENTS, DB_WAL, DB_FILE];
     for name in names {
         if exists(&staging.join(name)) && exists(&data_dir.join(name)) {
             return Err(CoreError::Internal(format!(
-                "Восстановление не закончено. {name} есть и в папке данных, и в подготовленной копии {}.",
-                staging.display()
+                "Восстановление не закончено. {name} есть и в папке данных, и в подготовленной копии {}. {}",
+                staging.display(),
+                conflict_hint(data_dir, name)
             )));
         }
     }
@@ -748,6 +856,12 @@ fn move_into_place(data_dir: &Path, staging: &Path) -> Result<(), CoreError> {
         let from = staging.join(name);
         if exists(&from) {
             let to = data_dir.join(name);
+            if exists(&to) {
+                return Err(CoreError::Internal(format!(
+                    "Восстановление не закончено. Файл или папка {name} уже существует. {}",
+                    conflict_hint(data_dir, name)
+                )));
+            }
             std::fs::rename(&from, &to).map_err(|e| {
                 CoreError::Internal(format!(
                     "Восстановление не закончено: не удалось перенести {} на место ({e}). \

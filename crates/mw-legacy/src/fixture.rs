@@ -809,7 +809,7 @@ async fn fill_database(
                 "abc",
                 "3,00",
                 "",
-                "",
+                &"А".repeat(2010),
                 "",
                 "",
             ]),

@@ -11,6 +11,7 @@
 	import FieldsProps from './props/FieldsProps.svelte';
 	import LogoProps from './props/LogoProps.svelte';
 	import PageProps from './props/PageProps.svelte';
+	import PatternProps from './props/PatternProps.svelte';
 	import QrProps from './props/QrProps.svelte';
 	import SignaturesProps from './props/SignaturesProps.svelte';
 	import SpacerProps from './props/SpacerProps.svelte';
@@ -40,6 +41,8 @@
 				<BarcodeProps {editor} path={selected} />
 			{:else if block.body.type === 'logo'}
 				<LogoProps {editor} path={selected} />
+			{:else if block.body.type === 'pattern'}
+				<PatternProps {editor} path={selected} />
 			{:else if block.body.type === 'qr'}
 				<QrProps {editor} path={selected} />
 			{:else if block.body.type === 'signatures'}

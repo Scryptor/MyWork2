@@ -241,9 +241,15 @@ test('an order of the client opens its panel with «← к клиенту», and
 	const panel = await openPanel(page, o.client_id, name);
 	const orders = panel.getByRole('list', { name: 'Заказы клиента' });
 	await orders.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) }).click();
-	await expect(orderPanelOf(page, o.id)).toBeVisible();
-	await orderPanelOf(page, o.id).getByRole('link', { name: '← к клиенту' }).click();
-	await expect(orderPanelOf(page, o.id)).toBeHidden();
+	const order = orderPanelOf(page, o.id);
+	// Ссылка появляется ещё при загрузке, когда панель выезжает поверх клиента.
+	await expect(order.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
+	await order.evaluate(async (el) => {
+		await Promise.all(el.getAnimations().map((a) => a.finished));
+	});
+	await expectOnTop(order);
+	await order.getByRole('link', { name: '← к клиенту' }).click();
+	await expect(order).toBeHidden();
 	await expect(panelOf(page, name)).toBeVisible();
 	await expect(page).toHaveURL(new RegExp(`/clients\\?client=${o.client_id}$`));
 });
@@ -664,4 +670,46 @@ test('новый клиент появляется после приёма в о
 	await expect(sheet).toBeHidden();
 	await expect(rowsOf(page, name)).toHaveCount(1);
 	expect(limits).toEqual(['1']);
+});
+
+test('файлы клиента сохраняются отдельно от заказов, скачиваются и удаляются', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const order = await createOrder(request, { clientName: name });
+	const panel = await openPanel(page, order.client_id, name);
+	const files = panel.getByRole('region', { name: 'Файлы клиента' });
+	const picker = page.waitForEvent('filechooser');
+	await files.getByRole('button', { name: 'Добавить файл' }).click();
+	const flash = {
+		name: 'прошивка.bin',
+		mimeType: 'application/octet-stream',
+		buffer: Buffer.from([1, 2, 255, 0])
+	};
+	await (await picker).setFiles([flash, { ...flash, name: 'схема.brd' }]);
+	await expect(files.getByRole('listitem')).toHaveCount(2);
+	const row = files.getByRole('listitem').filter({ hasText: flash.name });
+	await row.getByRole('button', { name: /^Подпись/ }).click();
+	const dialog = page.getByRole('dialog', { name: 'Подпись к файлу' });
+	await dialog.getByRole('textbox', { name: 'Подпись' }).fill('Сборка 2');
+	await dialog.getByRole('button', { name: 'Сохранить' }).click();
+	await expect(dialog).toBeHidden();
+	await page.reload();
+	await expect(row).toContainText('Сборка 2');
+	const download = page.waitForEvent('download');
+	await row.getByRole('button', { name: /^Скачать/ }).click();
+	const saved = await download;
+	expect(saved.suggestedFilename()).toBe(flash.name);
+	const { readFile } = await import('node:fs/promises');
+	expect(await readFile(await saved.path())).toEqual(flash.buffer);
+	expect(await (await request.get(`/api/v1/orders/${order.id}/attachments`)).json()).toEqual([]);
+	await row.getByRole('button', { name: /^Удалить файл/ }).click();
+	await expect(row).toHaveCount(0);
+	await expect(files.getByRole('listitem')).toHaveCount(1);
+	await page
+		.getByRole('status', { name: 'Уведомления' })
+		.getByRole('button', { name: 'Отменить' })
+		.click();
+	await expect(row).toContainText('Сборка 2');
 });

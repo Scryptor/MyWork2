@@ -246,6 +246,23 @@ describe('printing an order', () => {
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
 		});
 
+	it('после отказа при гарантийном обращении печатает обычный акт выдачи', async () => {
+		withWarranty('Принят по гарантии');
+		const o = order(8, { status_id: 6 });
+		await shown(o, { ...o, status_id: ISSUED, version: 3 }).actions.issue({
+			printAct: true,
+			payment: null,
+			without_repair: {
+				outcome: 'declined',
+				reason: 'Отказ',
+				diagnostic_price: 0,
+				master_user_id: null
+			}
+		});
+		await settle();
+		expect(print.printDocument).toHaveBeenCalledExactlyOnceWith('issue_act', { orderId: 8 });
+	});
+
 	it('issued from «Принят по гарантии»: the issue act after warranty', async () => {
 		withWarranty('Принят по гарантии');
 		// The warranty intake kept the first issue date.
@@ -358,6 +375,25 @@ describe('payments at issue', () => {
 		actions.openIssue();
 		expect(actions.issueOpen).toBe(true);
 		expect(load).toHaveBeenCalledOnce();
+	});
+
+	it('отправляет заключение и доплату одним запросом, не меняет заказ до выдачи', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		const result = {
+			outcome: 'diagnostics',
+			reason: 'Разъём повреждён',
+			diagnostic_price: 80_000,
+			master_user_id: 2
+		} as const;
+		orders.issueOrder.mockResolvedValueOnce({ order: issued, replayed: false });
+		await actions.issue({ without_repair: result, printAct: false, payment: 30_000 });
+		expect(orders.updateOrder).not.toHaveBeenCalled();
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, initial.version, {
+			without_repair: result,
+			expected_paid: 50_000,
+			payment: 30_000
+		});
 	});
 
 	const changed = { ...initial, version: 2, final_price: 400_000, work_done: 'Замена экрана' };

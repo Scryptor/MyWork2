@@ -1,6 +1,7 @@
 <!-- «Клиенты» (spec 6.6, 6.12): the list filter, «Все» / «Похожие», the table (cards on a phone) and the
      client panel. The view and the client open live in the address: view.ts reads and writes them. -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Search from '@lucide/svelte/icons/search';
 	import { onDestroy, untrack } from 'svelte';
@@ -221,10 +222,11 @@
 			autocomplete="off"
 			bind:value={filter.text}
 			bind:ref={filter.ref}
+			focusShortcut={workspaceKeys.value.filter}
 			oninput={filter.typed}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut="/" />{/snippet}
+			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
 		</TextInput>
 	</div>
 {/snippet}

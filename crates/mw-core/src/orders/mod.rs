@@ -21,7 +21,9 @@ pub(crate) use payments::{PaymentSums, payment_sums_by_order};
 pub(crate) use public_status::new_status_token;
 pub use summary::{OrderSummary, OrderValueField, StatusCount};
 pub(crate) use types::warranty_columns;
-pub use types::{ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch};
+pub use types::{
+    ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, WithoutRepair,
+};
 
 /// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».
 pub(crate) fn device_line(device_type: &str, brand: &str, model: &str) -> String {

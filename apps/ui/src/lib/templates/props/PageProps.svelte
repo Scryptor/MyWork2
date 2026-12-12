@@ -14,6 +14,7 @@
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import type { TemplateEditor } from '../editor.svelte.js';
+	import { flatten } from '../ops.js';
 	import NumberField from './NumberField.svelte';
 
 	let { editor }: { editor: TemplateEditor } = $props();
@@ -75,7 +76,16 @@
 				: layout === 'two_across'
 					? { ...page, size: 'a4' as const, landscape: true }
 					: page;
-		edit({ ...template, layout, page: next });
+		const updated = { ...template, layout, page: next };
+		if (template.layout === 'one_per_page') {
+			// В одиночной раскладке «оба» означает единственный экземпляр. Появление
+			// второго экземпляра не даёт разрешения печатать на нём ключ устройства.
+			updated.blocks = structuredClone(template.blocks);
+			for (const { block } of flatten(updated)) {
+				if (block.body.type === 'pattern' && block.copies === 'both') block.copies = 'service';
+			}
+		}
+		edit(updated);
 	}
 
 	/**

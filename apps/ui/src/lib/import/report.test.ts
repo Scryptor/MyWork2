@@ -5,6 +5,7 @@ import {
 	LATEST_REPORT,
 	ORDERS_SHOWN,
 	entryWhere,
+	interruptedImportNotice,
 	reportFileName,
 	reportRoute,
 	reportSections,
@@ -115,8 +116,31 @@ describe('reportFileName and reportRoute', () => {
 	});
 });
 
+describe('уведомление о прерванном переносе', () => {
+	const placed = { stage: 'done' as const, percent: 100, error: null, import_id: 17 };
+	it('остаётся до закрытия и открывает конкретный отчёт', () => {
+		const opened: number[] = [];
+		const notice = interruptedImportNotice(placed, (id) => {
+			opened.push(id);
+		});
+		expect(notice?.duration).toBe(0);
+		expect(notice?.action?.label).toBe('Открыть отчёт');
+		notice?.action?.run();
+		expect(opened).toEqual([17]);
+	});
+	it('показывает ошибку установки вложений и не подменяет отсутствующий отчёт последним', () => {
+		const failed = { ...placed, stage: 'placing' as const, error: 'Папка занята' };
+		expect(interruptedImportNotice(failed, () => {})?.message).toContain('Папка занята');
+		expect(interruptedImportNotice({ ...failed, import_id: null }, () => {})).toBeNull();
+		expect(interruptedImportNotice(null, () => {})).toBeNull();
+	});
+});
+
 describe('entryWhere', () => {
 	const e = { source: 'Catalog', key: '5', field: 'ClientId', value: '77', message: '' };
+	it('отличает историю статусов от справочника', () => {
+		expect(entryWhere({ ...e, source: 'StatesMap', field: '' })).toBe('История статусов · 5');
+	});
 	it('an order: «Заказ № 5», the field in the words of the program', () => {
 		expect(entryWhere(e)).toBe('Заказ № 5 · Клиент');
 		expect(entryWhere({ ...e, field: 'Data_priema' })).toBe('Заказ № 5 · Дата приёма');

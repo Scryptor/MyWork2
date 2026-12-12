@@ -84,6 +84,9 @@ pub struct CurrentUser {
     pub permissions: PermissionSet,
     /// Работа без входа (сервер на локальном адресе, пользователей нет).
     pub open_mode: bool,
+    /// Отчёт переноса, прерванного до установки файлов. Только для тех, кому доступен отчёт.
+    #[schema(required = true)]
+    pub interrupted_import: Option<mw_legacy::ImportJob>,
 }
 
 /// Смена собственного пароля.
@@ -1041,6 +1044,10 @@ pub struct TemplatePreview {
 pub struct DocumentPages {
     /// Хотя бы один штрихкод не поместился, на его месте напечатан текст.
     pub barcode_text_only: bool,
+    /// Рекомендуемая сторона QR-кода в мм, если на наклейке меньше трёх точек принтера на модуль.
+    /// При неизвестном разрешении принтера или отсутствии предупреждения — null.
+    #[schema(required = true)]
+    pub qr_min_size_mm: Option<u16>,
     /// Документ построен по стандартному шаблону из-за ошибки сохранённого.
     pub standard_fallback: bool,
     /// Раскладка экземпляров в построенном документе.

@@ -4,8 +4,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use mw_core::{
     AppSettings, CatalogUsage, DictionaryItem, DictionaryItemPatch, DictionaryMerge,
-    DictionaryRename, NewStatus, RewriteResult, ServicePoint, ServicePointPatch, SettingsPatch,
-    Status, StatusPatch,
+    DictionaryRename, DictionaryStockPreview, NewStatus, RewriteResult, ServicePoint,
+    ServicePointPatch, SettingsPatch, Status, StatusPatch,
 };
 use mw_domain::dictionary::DictionaryKind;
 
@@ -228,8 +228,33 @@ pub(super) async fn update_dictionary_item(
     ))
 }
 
+/// Позиции для замены бренда, цвета или типа устройства (права settings_manage и stock_view).
+#[utoipa::path(
+    post,
+    path = "/api/v1/dictionary-items/{id}/stock-preview",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер значения")),
+    request_body = DictionaryValue,
+    responses((status = 200, description = "Затронутые позиции", body = DictionaryStockPreview))
+)]
+pub(super) async fn dictionary_stock_preview(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+    Json(req): Json<DictionaryValue>,
+) -> Result<Json<DictionaryStockPreview>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .dictionary_stock_preview(&actor, id, &req.value)
+            .await?,
+    ))
+}
+
 /// Переименование значения справочника; при `in_orders` прежнее значение заменяется и в неудалённых
 /// заказах (для «Откуда узнали» — в клиентах), каждый как обычная правка (право `settings_manage`).
+/// Для замены на складе по `stock_preview` дополнительно нужны `stock_view` и `stock_edit`.
 #[utoipa::path(
     post,
     path = "/api/v1/dictionary-items/{id}/rename",

@@ -12,6 +12,7 @@ const platform = vi.hoisted(() => ({
 	canPrintDirectly: vi.fn<() => boolean>(),
 	listPrinters: vi.fn(),
 	printFormat: vi.fn(),
+	printerDpi: vi.fn(),
 	printPdf: vi.fn(),
 	printPages: vi.fn()
 }));
@@ -58,6 +59,17 @@ const PRINTERS = [
 ];
 const PAGES = { dpi: 300, width_mm: 58, height_mm: 40, pages: ['iVBORw0KGgo='] };
 
+const rasterError = (field = 'dpi', code = 'too_many_pixels') =>
+	new ApiError(422, 'validation', 'Проверьте введённые данные', {
+		code: 'validation',
+		message: 'Проверьте введённые данные',
+		fields: [{ field, code, message: 'Страница слишком велика' }],
+		current_version: null,
+		permission: null,
+		retry_after_secs: null,
+		diagnostics: []
+	});
+
 const settle = async () => {
 	for (let i = 0; i < 20; i++) await Promise.resolve();
 };
@@ -66,6 +78,7 @@ beforeEach(() => {
 	platform.canPrintDirectly.mockReturnValue(true);
 	platform.listPrinters.mockResolvedValue(PRINTERS);
 	platform.printFormat.mockResolvedValue('pdf');
+	platform.printerDpi.mockResolvedValue(300);
 	platform.printPdf.mockResolvedValue(undefined);
 	platform.printPages.mockResolvedValue(undefined);
 	documents.documentPdf.mockResolvedValue({
@@ -108,7 +121,7 @@ describe('the printer of a document', () => {
 		})
 	);
 
-	it('acts go to the act printer on A4 at 300 dpi, whatever the label printer’s resolution', () => {
+	it('для PDF и предпросмотра актов настройка наклеек не меняет сетку штрихкода', () => {
 		expect(ACT_DPI).toBe(300);
 		for (const dpi of [203, 600] as const) {
 			printSettings.set({ dpi });
@@ -180,37 +193,117 @@ describe('the printer of a document', () => {
 		expect(Uint8Array.from(atob(sent), (c) => c.charCodeAt(0))).toEqual(bytes);
 	});
 
-	it('Windows: an act in pages of PNG at 300 dpi, its barcode fitted to the same dots', async () => {
+	it('в Windows акт и его штрихкод строятся в разрешении выбранного принтера актов', async () => {
+		printSettings.set({ dpi: 203 });
 		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockResolvedValue(600);
+		documents.documentPages.mockResolvedValue({
+			...PAGES,
+			dpi: 600,
+			width_mm: 210,
+			height_mm: 297
+		});
 		await printDocument('intake_act', { orderId: 42 });
+		expect(platform.printerDpi).toHaveBeenCalledWith('Акты HP');
 		expect(documents.documentPdf).not.toHaveBeenCalled();
 		expect(documents.documentPages).toHaveBeenCalledWith(
 			'intake_act',
 			{ orderId: 42 },
-			{ printerDpi: 300, dpi: 300 }
+			{ printerDpi: 600, dpi: 600 }
 		);
 		expect(platform.printPages).toHaveBeenCalledWith({
 			printer: 'Акты HP',
 			pagesBase64: PAGES.pages,
-			dpi: 300,
-			widthMm: 58,
-			heightMm: 40,
+			dpi: 600,
+			widthMm: 210,
+			heightMm: 297,
+			label: false,
 			copies: 2
 		});
 		expect(toasts()).toEqual([['Отправлено на Акты HP', 'success', undefined]]);
+	});
+
+	it('акт A3 сверх лимита в 600 dpi перестраивается в 300 dpi и уходит на принтер один раз', async () => {
+		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockResolvedValue(600);
+		documents.documentPages
+			.mockRejectedValueOnce(rasterError())
+			.mockResolvedValue({ ...PAGES, width_mm: 297, height_mm: 420 });
+		await printDocument('issue_act', { orderId: 42 }, { pages: '2', copies: 4 });
+		expect(documents.documentPages.mock.calls).toEqual([
+			['issue_act', { orderId: 42 }, { printerDpi: 600, dpi: 600, pages: '2' }],
+			['issue_act', { orderId: 42 }, { printerDpi: 300, dpi: 300, pages: '2' }]
+		]);
+		expect(platform.printPages).toHaveBeenCalledOnce();
+		expect(platform.printPages).toHaveBeenCalledWith(
+			expect.objectContaining({ dpi: 300, widthMm: 297, heightMm: 420, copies: 4 })
+		);
+		expect(toasts()).toEqual([['Отправлено на Акты HP', 'success', undefined]]);
+	});
+
+	it.each([
+		['sticker', 600, rasterError()],
+		['issue_act', 300, rasterError()],
+		['issue_act', 203, rasterError()],
+		['issue_act', 600, rasterError('logo')],
+		['issue_act', 600, rasterError('dpi', 'out_of_range')]
+	] as const)(
+		'нет повторного запроса для %s с разрешением %i и отказом %j',
+		async (kind, dpi, error) => {
+			platform.printFormat.mockResolvedValue('png');
+			platform.printerDpi.mockResolvedValue(dpi);
+			documents.documentPages.mockRejectedValue(error);
+			await printDocument(kind, { orderId: 42 });
+			expect(documents.documentPages).toHaveBeenCalledOnce();
+			expect(platform.printPages).not.toHaveBeenCalled();
+			expect(toast.items[0]?.tone).toBe('danger');
+		}
+	);
+
+	it('повторный отказ при построении акта останавливает печать', async () => {
+		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockResolvedValue(600);
+		documents.documentPages.mockRejectedValue(rasterError());
+		await printDocument('issue_act', { orderId: 42 });
+		expect(documents.documentPages).toHaveBeenCalledTimes(2);
+		expect(platform.printPages).not.toHaveBeenCalled();
+		expect(toast.items[0]?.tone).toBe('danger');
+	});
+
+	it('после отправки принтеру ни растр, ни задание не повторяются', async () => {
+		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockResolvedValue(600);
+		platform.printPages.mockRejectedValue(rasterError());
+		await printDocument('issue_act', { orderId: 42 });
+		expect(documents.documentPages).toHaveBeenCalledOnce();
+		expect(platform.printPages).toHaveBeenCalledOnce();
+		expect(toast.items[0]?.tone).toBe('danger');
+	});
+
+	it('старый мост без запроса DPI сохраняет печать актов в 300 dpi', async () => {
+		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockRejectedValue(new Error('Команда недоступна'));
+		await printDocument('issue_act', { orderId: 42 });
+		expect(documents.documentPages).toHaveBeenCalledWith(
+			'issue_act',
+			{ orderId: 42 },
+			{ printerDpi: 300, dpi: 300 }
+		);
+		expect(platform.printPages).toHaveBeenCalledOnce();
 	});
 
 	it('Windows: a label in pages of PNG at the label printer’s resolution', async () => {
 		platform.printFormat.mockResolvedValue('png');
 		documents.documentPages.mockResolvedValue({ ...PAGES, dpi: 600 });
 		await printDocument('sticker', { orderId: 42 });
+		expect(platform.printerDpi).not.toHaveBeenCalled();
 		expect(documents.documentPages).toHaveBeenCalledWith(
 			'sticker',
 			{ orderId: 42 },
 			{ printerDpi: 600, labelMm: [40, 30], offsetMm: [1.5, -1], dpi: 600 }
 		);
 		expect(platform.printPages).toHaveBeenCalledWith(
-			expect.objectContaining({ printer: 'Xprinter XP-365B', dpi: 600, copies: 3 })
+			expect.objectContaining({ printer: 'Xprinter XP-365B', dpi: 600, copies: 3, label: true })
 		);
 	});
 
@@ -577,9 +670,9 @@ describe('Вид акта при выдаче', () => {
 });
 
 describe('the sentence about acts under the printer resolution', () => {
-	it('Windows prints their pages at 300 dpi; CUPS and a browser send a PDF with the barcode on that grid', () => {
+	it('в Windows указан предел разрешения принтера, у PDF сетка штрихкода', () => {
 		expect(actDpiHelp('png')).toBe(
-			'Акты печатаются в 300 точек на дюйм. Эта настройка на них не влияет.'
+			'Акты печатаются с разрешением принтера до 600 точек на дюйм. Эта настройка на них не влияет.'
 		);
 		for (const format of ['pdf', null] as const)
 			expect(actDpiHelp(format)).toBe(

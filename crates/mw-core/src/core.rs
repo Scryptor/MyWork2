@@ -25,7 +25,10 @@ pub(crate) enum CodeRenderer {
     #[default]
     Missing,
     /// В процессах-рендерерах пула: бесконечный цикл автора обрывается убийством процесса.
-    Pool(RenderPool),
+    Pool {
+        pool: RenderPool,
+        workers: BlockingGate,
+    },
     /// В процессе ядра — только в тестах.
     #[cfg(any(test, feature = "testing"))]
     InProcess,
@@ -64,6 +67,8 @@ pub struct Core {
     pub(crate) settings_gate: Arc<tokio::sync::Mutex<()>>,
     /// Резервные копии включены (`with_backups`).
     pub(crate) backups_on: bool,
+    /// Общая очередь правок файла настроек, включая выбор настроек MyWork 2.
+    pub(crate) backup_settings_gate: Arc<tokio::sync::Mutex<()>>,
     /// Одна копия за раз.
     pub(crate) backup_lock: Arc<tokio::sync::Mutex<()>>,
     /// Итог автокопирования, в том числе когда нет места записать его на диск.
@@ -103,6 +108,7 @@ impl Core {
             replacement: Arc::default(),
             settings_gate: Arc::new(tokio::sync::Mutex::new(())),
             backups_on: false,
+            backup_settings_gate: Arc::default(),
             backup_lock: Arc::new(tokio::sync::Mutex::new(())),
             backup_job: Arc::new(std::sync::Mutex::new(None)),
             auto_status: Arc::new(std::sync::Mutex::new(None)),
@@ -137,7 +143,10 @@ impl Core {
     /// Шаблоны со своим Typst-кодом строятся процессами-рендерерами `pool`
     /// ([`crate::documents::code_render_pool`]); без пула такие документы не строятся.
     pub fn with_render_pool(mut self, pool: RenderPool) -> Core {
-        self.code_renderer = CodeRenderer::Pool(pool);
+        self.code_renderer = CodeRenderer::Pool {
+            pool,
+            workers: BlockingGate::new(MAX_CONCURRENT_RENDERS, "сбой запуска рендерера"),
+        };
         self
     }
 

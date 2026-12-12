@@ -9,6 +9,7 @@ describe('newBlock', () => {
 			'barcode',
 			'logo',
 			'qr',
+			'pattern',
 			'signatures',
 			'separator',
 			'spacer',
@@ -52,6 +53,7 @@ describe('newBlock', () => {
 				caption: 'Мы в Telegram',
 				align: 'center'
 			},
+			pattern: { type: 'pattern', size_mm: 25, align: 'center' },
 			signatures: { type: 'signatures', left: 'Подпись сервиса', right: 'Подпись клиента' },
 			separator: { type: 'separator' },
 			spacer: { type: 'spacer', mm: 4 },
@@ -65,6 +67,12 @@ describe('newBlock', () => {
 		for (const type of BLOCK_TYPES) {
 			expect(newBlock(type)).toEqual({ copies: 'both', body: bodies[type] });
 		}
+	});
+
+	it('defaults the pattern to the service copy on two-copy layouts', () => {
+		expect(newBlock('pattern', 'sheet_per_copy').copies).toBe('service');
+		expect(newBlock('pattern', 'one_per_page').copies).toBe('both');
+		expect(newBlock('text', 'sheet_per_copy').copies).toBe('both');
 	});
 
 	it('a code block starts with a comment on what the code sees and one field', () => {

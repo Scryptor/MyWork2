@@ -132,7 +132,12 @@ pub(super) async fn current_legacy_import(
     CurrentActor(actor): CurrentActor,
 ) -> Result<Json<Option<ImportJob>>, ApiError> {
     local_import_allowed(&state, &actor)?;
-    Ok(Json(state.import.current()))
+    Ok(Json(
+        state
+            .import
+            .current()
+            .or_else(|| state.config.interrupted_import.clone()),
+    ))
 }
 
 /// Прошлые импорты, новые первыми (права `settings_manage` и `users_manage`).

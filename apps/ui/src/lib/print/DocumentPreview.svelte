@@ -6,6 +6,7 @@
      a request still on its way then is called off; what was shown goes with them, the check boxes too.
      Without `request` it is closed. -->
 <script lang="ts">
+	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import Download from '@lucide/svelte/icons/download';
 	import Printer from '@lucide/svelte/icons/printer';
 	import { untrack } from 'svelte';
@@ -81,6 +82,7 @@
 		urls: string[];
 		widthMm: number;
 		barcodeTextOnly: boolean;
+		qrMinSizeMm: DocumentPages['qr_min_size_mm'];
 		standardFallback: boolean;
 	}
 	let shown = $state.raw<Shown | null>(null);
@@ -126,6 +128,7 @@
 					widthMm: doc.width_mm,
 					layout: doc.layout,
 					barcodeTextOnly: doc.barcode_text_only,
+					qrMinSizeMm: doc.qr_min_size_mm ?? null,
 					standardFallback: doc.standard_fallback
 				};
 			},
@@ -147,7 +150,7 @@
 	$effect(() => {
 		if (!request) return;
 		return registerHotkey(
-			'Mod+P',
+			workspaceKeys.value.printAct,
 			(e) => {
 				if (!e.repeat) printShown();
 			},
@@ -215,6 +218,9 @@
 	{:else if shown}
 		{#if shown.standardFallback}<Callout tone="warning">{t.standardFallback}</Callout>{/if}
 		{#if shown.barcodeTextOnly}<Callout tone="warning">{t.barcodeTextOnly}</Callout>{/if}
+		{#if shown.qrMinSizeMm !== null}
+			<Callout tone="warning">{t.qrTooSmall(shown.qrMinSizeMm)}</Callout>
+		{/if}
 		{#if act}
 			{@const count = print ? copies : 1}
 			{@const sheets = checked.filter(Boolean).length * count}
@@ -267,8 +273,12 @@
 			>{t.savePdf}</Button
 		>
 		{#if print}
-			<Button variant="primary" icon={Printer} disabled={nothingChecked} onclick={printShown}
-				>{t.printButton}</Button
+			<Button
+				variant="primary"
+				icon={Printer}
+				{...shortcutHint(workspaceKeys.value.printAct)}
+				disabled={nothingChecked}
+				onclick={printShown}>{t.printButton}</Button
 			>
 		{/if}
 	{/snippet}

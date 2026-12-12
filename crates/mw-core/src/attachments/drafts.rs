@@ -429,6 +429,7 @@ mod tests {
             legacy: false,
             created_at: chrono::NaiveDateTime::default(),
             stock_item_id: None,
+            client_id: None,
         }
     }
 

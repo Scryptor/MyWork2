@@ -2,6 +2,7 @@
      the last key or on leaving the field, choices and switches at once. A conflict with another computer
      marks the disputed fields with «Оставить моё» / «Взять новое». -->
 <script lang="ts">
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import { untrack } from 'svelte';
@@ -461,6 +462,7 @@
 			<Textarea
 				id={idOf('malfunction')}
 				label={t.malfunction}
+				focusShortcut={workspaceKeys.value.malfunction}
 				disabled={readonly}
 				bind:value={() => shown('malfunction'), (v) => autosave.edit('malfunction', v)}
 			/>
@@ -475,6 +477,7 @@
 				<Textarea
 					id={idOf('work_done')}
 					label={t.workDone}
+					focusShortcut={workspaceKeys.value.workDone}
 					disabled={readonly}
 					bind:value={() => shown('work_done'), (v) => autosave.edit('work_done', v)}
 				/>

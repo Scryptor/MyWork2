@@ -72,6 +72,36 @@ async fn wait_finished(t: &TestApi, token: &mut Option<String>) -> Value {
 }
 
 #[tokio::test]
+async fn only_import_managers_see_the_exact_interrupted_report() {
+    for mut t in apis(Listen::Loopback).await {
+        let config = mw_api::ApiConfig::for_listen_addr(([127, 0, 0, 1], 8080).into());
+        let me = "/api/v1/auth/me";
+        assert!(t.get(me, None).await.body["interrupted_import"].is_null());
+        t.router = mw_api::router(t.core.clone(), config.with_interrupted_import(42, true));
+        assert_eq!(
+            t.get(me, None).await.body["interrupted_import"]["import_id"],
+            42
+        );
+        let job = t.get(CURRENT, None).await.body;
+        assert_eq!(job["import_id"], 42);
+        assert_eq!(job["stage"], "done");
+        let admin = t.admin_token().await;
+        let limited = t.token_with("limited", &[Permission::SettingsManage]).await;
+        assert!(t.get(me, Some(&limited)).await.body["interrupted_import"].is_null());
+        assert_eq!(t.get(CURRENT, Some(&limited)).await.status, 403);
+        let config = mw_api::ApiConfig::for_listen_addr(([127, 0, 0, 1], 8080).into());
+        t.router = mw_api::router(t.core.clone(), config.with_interrupted_import(43, false));
+        assert_eq!(
+            t.get(me, Some(&admin)).await.body["interrupted_import"]["import_id"],
+            43
+        );
+        let job = t.get(CURRENT, Some(&admin)).await.body;
+        assert!(job["error"].is_string());
+        assert_eq!(job["stage"], "placing");
+    }
+}
+
+#[tokio::test]
 async fn import_runs_in_the_background_and_its_report_is_listed() {
     for t in apis(Listen::Loopback).await {
         let src = fixture(0).await;

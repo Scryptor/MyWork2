@@ -16,6 +16,7 @@ pub mod order_comment;
 pub mod order_part;
 pub mod order_payment;
 pub mod order_tracking;
+pub mod returned_part_request;
 pub mod role;
 pub mod service_point;
 pub mod session;

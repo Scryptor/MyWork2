@@ -25,6 +25,7 @@
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ClientFields from './ClientFields.svelte';
+	import ClientFiles from './ClientFiles.svelte';
 	import ClientOrders from './ClientOrders.svelte';
 	import { phonesText } from './columns.js';
 	import {
@@ -278,6 +279,9 @@
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
 				/>
+				{#if app.can('clients_view')}
+					<ClientFiles clientId={client.id} readonly={!app.can('clients_edit')} />
+				{/if}
 				<ClientOrders clientId={client.id} onopen={openOrder} />
 			{/key}
 		{:else if successor}

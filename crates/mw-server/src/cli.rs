@@ -354,6 +354,18 @@ async fn run_backup(config: &Config) -> Result<(), ServerError> {
 /// прежние данные разошлись бы по двум страховочным копиям. Не доводится — ошибка, новое не начинается.
 async fn run_restore(config: &Config, copy: PathBuf) -> Result<(), ServerError> {
     require_data_dir_base(config)?;
+    if !config.data_dir.exists() && copy.is_dir() {
+        crate::paths::require_separate_destination(&copy, &config.data_dir)?;
+    }
+    // Потерянная отметка важнее ошибки в новом пути: не открываем пустую базу.
+    if mw_core::backups::pending_restore(&config.data_dir).is_none() {
+        mw_core::backups::check_restore_before_open(&config.data_dir)
+            .map_err(|e| ServerError::Config(core_message(&e)))?;
+    }
+    // Путь с опечаткой или повреждённая копия не должны продолжать прежнюю замену.
+    let source = mw_core::backups::RestoreSource::inspect(&config.data_dir, &copy)
+        .await
+        .map_err(|e| ServerError::Config(core_message(&e)))?;
     let _lock = lock_data_dir(config)?;
     let previous = mw_core::backups::apply_pending_restore(&config.data_dir)
         .await
@@ -378,9 +390,8 @@ async fn run_restore(config: &Config, copy: PathBuf) -> Result<(), ServerError> 
         }
     }
     let requested_at = request_time(config).await;
-    let copy = std::fs::canonicalize(&copy).unwrap_or(copy);
-    mw_core::backups::schedule_restore(&config.data_dir, &copy, requested_at, CLI_WHO)
-        .await
+    source
+        .schedule(requested_at, CLI_WHO)
         .map_err(|e| ServerError::Config(core_message(&e)))?;
     let result = mw_core::backups::apply_pending_restore(&config.data_dir)
         .await
@@ -456,7 +467,9 @@ fn restart_hint(config: &Config) -> Option<&'static str> {
     )
 }
 
-fn ask_password() -> Result<String, ServerError> {
+/// В терминале дважды спрашивает пароль без эха, из канала читает одну строку.
+/// Общий ввод для команд `create-admin` сервера и настольной программы.
+pub fn ask_password() -> Result<String, ServerError> {
     let io_error = |source| ServerError::Io {
         context: "не удалось прочитать пароль".into(),
         source,

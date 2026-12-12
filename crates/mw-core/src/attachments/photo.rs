@@ -180,8 +180,12 @@ fn upload_error(code: &'static str, text: &'static str) -> crate::CoreError {
     )])
 }
 
+fn base_name(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or("").trim()
+}
+
 fn clean_name(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let base = base_name(name);
     if base.is_empty() {
         "файл".to_owned()
     } else {
@@ -207,12 +211,40 @@ fn jpeg_name(name: &str) -> String {
     format!("{stem}.jpg")
 }
 
-/// Разбирает загруженные байты: картинка одного из пяти форматов становится фото, остальное —
-/// файлом как есть. Отказ — HEIC, а под именем картинки — нечитаемые или слишком большие байты.
-pub(crate) fn prepare_upload(name: &str, bytes: Vec<u8>) -> Result<Prepared, crate::CoreError> {
+/// Файл клиента может быть прошивкой или схемой, даже когда его сигнатура похожа на фото.
+/// Сохраняем исходные байты, скачивание — всегда как файл.
+pub(super) fn prepare_original(name: &str, bytes: Vec<u8>) -> Result<Prepared, crate::CoreError> {
+    check_size(&bytes)?;
+    let name = base_name(name);
+    if matches!(name, "" | "." | "..")
+        || name.chars().count() > 255
+        || name.chars().any(char::is_control)
+    {
+        return Err(upload_error("invalid", "Недопустимое имя файла"));
+    }
+    Ok(Prepared {
+        photo: false,
+        ext: extension_of(name),
+        name: name.to_owned(),
+        content_type: "application/octet-stream".into(),
+        width: None,
+        height: None,
+        main: bytes,
+        thumb: None,
+    })
+}
+
+fn check_size(bytes: &[u8]) -> Result<(), crate::CoreError> {
     if bytes.len() > MAX_ATTACHMENT_BYTES {
         return Err(upload_error("too_large", "Файл больше 25 МБ"));
     }
+    Ok(())
+}
+
+/// Разбирает загруженные байты: картинка одного из пяти форматов становится фото, остальное —
+/// файлом как есть. Отказ — HEIC, а под именем картинки — нечитаемые или слишком большие байты.
+pub(crate) fn prepare_upload(name: &str, bytes: Vec<u8>) -> Result<Prepared, crate::CoreError> {
+    check_size(&bytes)?;
     let name = clean_name(name);
     let ext = extension_of(&name);
     match process_photo(&bytes) {

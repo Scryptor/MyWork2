@@ -5,6 +5,7 @@ import { resetSession } from '#lib/app/session-reset.js';
 import { settleQueues } from '#lib/app/session-reset.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
+	createClientMedia,
 	createDraftMedia,
 	createOrderMedia,
 	createStockMedia,
@@ -18,6 +19,7 @@ function attachment(id: number, over: Partial<Attachment> = {}): Attachment {
 	return {
 		id,
 		order_id: 7,
+		client_id: null,
 		stock_item_id: null,
 		kind: 'photo',
 		name: `p${id}.png`,
@@ -685,5 +687,104 @@ describe('createStockMedia', () => {
 		await m.add([file('a.png')]);
 		expect(api.upload).not.toHaveBeenCalled();
 		expect(messages()).toContain('У позиции не больше 3 фото');
+	});
+});
+
+it('в очереди клиента даже изображения остаются файлами, без фотоплитки', async () => {
+	const api = fakeApi({
+		list: vi.fn(async () => []),
+		upload: vi.fn(async (_id: number, f: File) =>
+			attachment(3, { order_id: null, client_id: 7, name: f.name, kind: 'file' })
+		)
+	});
+	const media = createClientMedia(7, api);
+	const original = file('схема.png');
+	const done = media.add([original]);
+	expect(media.pending[0]?.photo).toBe(false);
+	await done;
+	expect(api.upload).toHaveBeenCalledWith(7, original);
+	expect(media.files.map((f) => f.name)).toEqual(['схема.png']);
+	expect(media.photos).toEqual([]);
+});
+
+describe('повторное открытие файлов клиента', () => {
+	const original = attachment(21, {
+		kind: 'file',
+		order_id: null,
+		client_id: 42,
+		name: 'модуль.bin'
+	});
+
+	afterEach(() => resetSession());
+
+	it('не показывает удаляемый файл после возврата и возвращает его при отмене', async () => {
+		vi.useFakeTimers();
+		const api = fakeApi({ list: vi.fn(async () => [original]) });
+		const first = createClientMedia(42, api);
+		await first.idle();
+		await first.remove(original.id);
+		first.detach();
+		const reopened = createClientMedia(42, api);
+		await reopened.idle();
+		expect(reopened.files).toEqual([]);
+		await toast.items[0]?.action?.run();
+		expect(reopened.files).toEqual([original]);
+		await vi.advanceTimersByTimeAsync(6100);
+		expect(api.remove).not.toHaveBeenCalled();
+	});
+
+	it('пока DELETE идёт, файл скрыт и при отказе возвращается в открытый список', async () => {
+		vi.useFakeTimers();
+		const remove = deferred<void>();
+		const api = fakeApi({ list: async () => [original], remove: () => remove.promise });
+		const first = createClientMedia(42, api);
+		await first.idle();
+		await first.remove(original.id);
+		first.detach();
+		await vi.advanceTimersByTimeAsync(6100);
+		const reopened = createClientMedia(42, api);
+		await reopened.idle();
+		expect(reopened.files).toEqual([]);
+		remove.reject(new Error('Ошибка удаления'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reopened.files).toEqual([original]);
+	});
+
+	it('сохраняет очередь при переключении карточек и очищает её по завершении', async () => {
+		const upload = deferred<Attachment>();
+		const api = fakeApi({ list: async () => [], upload: () => upload.promise });
+		const first = createClientMedia(42, api);
+		const adding = first.add([file(original.name)]);
+		first.detach();
+		const other = createClientMedia(43, api);
+		const reopened = createClientMedia(42, api);
+		expect(reopened.pending).toHaveLength(1);
+		upload.resolve(original);
+		await adding;
+		expect(reopened.files).toEqual([original]);
+		expect(other.files).toEqual([]);
+		expect(messages()).toEqual([]);
+		reopened.detach();
+		const fresh = createClientMedia(42, api);
+		await fresh.idle();
+		expect(fresh.files).toEqual([]);
+	});
+
+	it('не продолжает загрузку очереди после смены сеанса и не сообщает о старых файлах', async () => {
+		const upload = deferred<Attachment>();
+		const api = fakeApi({ list: async () => [], upload: vi.fn(() => upload.promise) });
+		const first = createClientMedia(42, api);
+		const adding = first.add([file(original.name), file('второй.bin')]);
+		await Promise.resolve();
+		expect(api.upload).toHaveBeenCalledTimes(1);
+		first.detach();
+		resetSession();
+		const fresh = createClientMedia(42, api);
+		upload.resolve(original);
+		await adding;
+		await fresh.idle();
+		expect(api.upload).toHaveBeenCalledTimes(1);
+		expect(fresh.files).toEqual([]);
+		expect(messages()).toEqual([]);
 	});
 });

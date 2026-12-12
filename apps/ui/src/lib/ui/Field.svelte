@@ -1,10 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import './field.css';
+	import Kbd from './Kbd.svelte';
 	import HelpHint from './HelpHint.svelte';
 
 	let {
 		label,
+		shortcut,
 		hint,
 		help,
 		error,
@@ -13,6 +15,7 @@
 		children
 	}: {
 		label?: string;
+		shortcut?: string;
 		hint?: string;
 		/** «Что это?»: an icon right of the label that opens the explanation; needs a `label`. */
 		help?: string | readonly string[];
@@ -35,6 +38,7 @@
 			<label for={id}
 				>{label}{#if required}&nbsp;<span class="req">*</span>{/if}</label
 			>
+			{#if shortcut}<Kbd {shortcut} />{/if}
 			{#if help}<span class="help"><HelpHint title={label} text={help} /></span>{/if}
 		</div>
 	{/if}

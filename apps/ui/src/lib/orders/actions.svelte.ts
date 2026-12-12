@@ -26,17 +26,14 @@ import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
 import type { OrderPaymentsState } from './payments.svelte.js';
-import type { IssueValues } from './IssueDialog.svelte';
+import type { IssueValues, RepairValues } from './IssueDialog.svelte';
 import { sameValue } from './merge.js';
 import { issueWarranty } from './view.js';
 
 const t = ru.order;
 
 /** Только поля, которые меняет диалог выдачи. */
-function issuePatch(
-	order: Order,
-	values: Omit<IssueValues, 'payment' | 'copies' | 'printAct'>
-): OrderPatch {
+function issuePatch(order: Order, values: RepairValues): OrderPatch {
 	const patch: OrderPatch = {};
 	if (values.work_done.trim() !== order.work_done.trim()) patch.work_done = values.work_done.trim();
 	if (values.master_user_id !== order.master_user_id) patch.master_user_id = values.master_user_id;
@@ -256,8 +253,9 @@ export class OrderActions {
 				throw new ApiError(409, 'conflict', t.issueChanged, null);
 			}
 			expectedVersion = ed.order.version;
-			const patch = issuePatch(ed.order, values);
-			if (Object.keys(patch).length > 0) {
+			// Без ремонта ядро меняет работы и стоимость в одной транзакции с выдачей.
+			const patch = values.without_repair ? {} : issuePatch(ed.order, values);
+			if (!values.without_repair && Object.keys(patch).length > 0) {
 				const saved = await ed.run((v) => updateOrder(id, v, patch), { expectedVersion });
 				// Если коллега уже внёс ту же правку, сервер без 409 возвращает весь новый заказ.
 				if (
@@ -275,6 +273,7 @@ export class OrderActions {
 						throw new ApiError(422, 'validation', t.payments.changed, null);
 					}
 					const result = await issueOrder(id, v, {
+						...(values.without_repair && { without_repair: values.without_repair }),
 						...(target === null ? {} : { status_id: target }),
 						expected_paid: paid,
 						...(values.payment === null
@@ -298,13 +297,16 @@ export class OrderActions {
 			this.#issueOrder = ed.order;
 			if (this.issued) {
 				const initial = { ...shown, warranty: issueWarranty(shown, app.settings.default_warranty) };
-				const missing = issuePatch(ed.order, values);
-				const keepDraft = Object.keys(issuePatch(initial, values)).some((key) => key in missing);
+				let keepDraft = !!values.without_repair;
+				if (!values.without_repair) {
+					const missing = issuePatch(ed.order, values);
+					keepDraft = Object.keys(issuePatch(initial, values)).some((key) => key in missing);
+				}
 				await this.#alreadyIssued(id, values.payment !== null, keepDraft);
 			}
 			throw e;
 		}
-		if (replayed) return this.#alreadyIssued(id, values.payment !== null);
+		if (replayed) return this.#alreadyIssued(id, values.payment !== null, !!values.without_repair);
 		void this.#reloadPayments(id);
 		this.issueOpen = false;
 		this.finishReview();
@@ -316,7 +318,9 @@ export class OrderActions {
 		);
 		// Печатаем один раз после подтверждения выдачи. Гарантийный акт выбирается по прежнему статусу.
 		if (values.printAct) {
-			const kind = issueKind(app.statusById(before.status)?.warranty_intake);
+			const kind = issueKind(
+				!values.without_repair && app.statusById(before.status)?.warranty_intake
+			);
 			if (values.copies === undefined) void printDocument(kind, { orderId: id });
 			else void printDocument(kind, { orderId: id }, { copies: values.copies });
 		}

@@ -147,7 +147,7 @@
 
 	function add(type: (typeof BLOCK_TYPES)[number]) {
 		const at = placeForNew(template, selected, type);
-		editor.edit(insertBlock(template, at, newBlock(type)));
+		editor.edit(insertBlock(template, at, newBlock(type, template.layout)));
 		editor.select(at);
 	}
 

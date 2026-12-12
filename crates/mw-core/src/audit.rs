@@ -105,6 +105,14 @@ impl Core {
         }
         if let Some(id) = filter.client_id {
             select = select.filter(audit_log::Column::ClientId.eq(id));
+            // История заказов открыта всем вошедшим. Имена и подписи общих файлов
+            // доступны только тем, кто видит клиентов или полный журнал.
+            if !actor.permissions().contains(Permission::ClientsView)
+                && !actor.permissions().contains(Permission::AuditView)
+            {
+                select =
+                    select.filter(Expr::col(audit_log::Column::Action).not_like("attachment.%"));
+            }
         }
         if let Some(id) = filter.stock_item_id {
             select = select.filter(audit_log::Column::StockItemId.eq(id));

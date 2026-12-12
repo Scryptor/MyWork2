@@ -1,6 +1,8 @@
 // The report of a transfer from MyWork 2 (spec 6.9): totals as tiles, the groups of warnings by what they
 // need, the numbers of their orders.
 import type { ImportReportView } from '$api/ImportReportView';
+import type { ImportJob } from '$api/ImportJob';
+import type { ToastOptions } from '#lib/ui/toast/toast.svelte.js';
 import type { ReportEntry } from '$api/ReportEntry';
 import type { ReportGroup } from '$api/ReportGroup';
 import type { WarningCode } from '$api/WarningCode';
@@ -18,6 +20,21 @@ export function reportRoute(id: number | 'latest'): `settings/import/${string}` 
 
 /** Where the sign-in leads after a transfer that brought users of its own. */
 export const LATEST_REPORT = '/settings/import/latest';
+
+/** После запуска сервер сообщает номер только при совпадении отметки на диске с записью в базе. */
+export function interruptedImportNotice(
+	job: ImportJob | null,
+	open: (id: number) => void
+): ToastOptions | null {
+	const id = job?.import_id;
+	if (!job || id == null) return null;
+	return {
+		message: job.error ?? t.resumed,
+		tone: job.error ? 'danger' : 'neutral',
+		duration: 0,
+		action: { label: t.openReport, run: () => open(id) }
+	};
+}
 
 export interface ReportSection {
 	id: 'attention' | 'info';

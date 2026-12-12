@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use mw_domain::pages::PageSelection;
 use serde::{Deserialize, Serialize};
 use typst::diag::SourceDiagnostic;
-use typst::layout::PageRanges;
+use typst::layout::{Abs, PageRanges, Size};
 use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
@@ -38,7 +38,7 @@ pub enum DocsError {
     /// The caller refused a raster larger than it allows.
     #[error("raster page is too large")]
     TooManyPixels,
-    /// The documents of a job took longer to compile than its time budget.
+    /// Истёк срок компиляции и формирования файла.
     #[error("rendering took longer than its budget")]
     TooSlow,
     /// A document of a template with the author's code compiled longer than the limit for one
@@ -125,6 +125,20 @@ fn code_messages(diagnostics: &[CodeDiagnostic]) -> String {
 /// A compiled document.
 pub struct Rendered {
     doc: PagedDocument,
+}
+
+/// Размер без вылетов. Как в `typst_render::render`, до умножения переходим к
+/// f32 и округляем каждую сторону в точках. Иначе на границе мог пройти больший растр.
+pub(crate) fn check_raster(size: Size, dpi: u32, max_pixels: f64) -> Result<(), DocsError> {
+    if dpi == 0 || dpi > 1200 {
+        return Err(DocsError::Dpi(dpi));
+    }
+    let per_pt = (f64::from(dpi) / 72.0) as f32;
+    let dots = |v: Abs| f64::from((per_pt * v.to_pt() as f32).round().max(1.0));
+    if dots(size.x) * dots(size.y) > max_pixels {
+        return Err(DocsError::TooManyPixels);
+    }
+    Ok(())
 }
 
 /// Typst memoizes layout results globally; without eviction a long-running server grows without bound.
@@ -215,6 +229,17 @@ impl Rendered {
         self.doc.pages().len()
     }
 
+    /// Предупреждение только по тем страницам, которые попадут в задание.
+    pub(crate) fn qr_min_size_mm(&self, pages: Option<&PageSelection>, dpi: u32) -> Option<u16> {
+        self.doc
+            .pages()
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| pages.is_none_or(|p| p.contains(i + 1)))
+            .filter_map(|(_, page)| crate::qr::recommended_size_mm(&page.frame, dpi))
+            .max()
+    }
+
     /// Size of the first page in millimetres (width, height); `(0, 0)` for a document without pages.
     pub fn page_size_mm(&self) -> (f64, f64) {
         self.page_size_mm_of(1)
@@ -263,6 +288,18 @@ impl Rendered {
         dpi: u32,
         pages: Option<&PageSelection>,
     ) -> Result<Vec<Vec<u8>>, DocsError> {
+        self.png_checked(dpi, pages, f64::INFINITY, || Ok(()))
+    }
+
+    /// До выделения растров проверяем все выбранные листы по реальной геометрии.
+    /// Проверка срока между листами позволяет остановиться посреди большой пачки.
+    pub(crate) fn png_checked(
+        &self,
+        dpi: u32,
+        pages: Option<&PageSelection>,
+        max_pixels: f64,
+        check_time: impl Fn() -> Result<(), DocsError>,
+    ) -> Result<Vec<Vec<u8>>, DocsError> {
         if dpi == 0 || dpi > 1200 {
             return Err(DocsError::Dpi(dpi));
         }
@@ -271,13 +308,18 @@ impl Rendered {
             pixel_per_pt: Scalar::new(f64::from(dpi) / 72.0),
             render_bleed: false,
         };
-        let pngs = self
+        let selected = self
             .doc
             .pages()
             .iter()
             .enumerate()
-            .filter(|(i, _)| pages.is_none_or(|p| p.contains(i + 1)))
+            .filter(|(i, _)| pages.is_none_or(|p| p.contains(i + 1)));
+        for (_, page) in selected.clone() {
+            check_raster(page.frame.size(), dpi, max_pixels)?;
+        }
+        let pngs = selected
             .map(|(_, page)| {
+                check_time()?;
                 typst_render::render(page, &options)
                     .encode_png()
                     .map_err(|e| DocsError::Png(e.to_string()))

@@ -701,6 +701,18 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         core.create_order(&admin(), sample_new_order())
             .await
             .unwrap();
+        let write_off = mw_core::NewOrderPart {
+            stock_item_id: 1,
+            quantity: 1,
+            request_key: "before-replace".into(),
+        };
+        let added = core
+            .add_order_part(&admin(), 10, write_off.clone())
+            .await
+            .unwrap();
+        core.return_order_part(&admin(), 10, added.parts[0].id)
+            .await
+            .unwrap();
         make_board_content(&core).await;
         let backup = dir.path().join("backups").join("before");
         core.import_bundle(
@@ -717,6 +729,10 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         assert!(backup.join("mywork-backup.json").is_file());
         let restored = core.import_target_state().await.unwrap();
         assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));
+        // Те же номера заказа и позиции после замены относятся уже к другой базе.
+        let fresh = core.add_order_part(&admin(), 10, write_off).await.unwrap();
+        assert_eq!(fresh.parts.len(), 1);
+        assert_eq!(core.get_stock_item(&admin(), 1).await.unwrap().quantity, 2);
         make_board_content(&core).await;
         assert_eq!(core.import_target_state().await.unwrap().orders, 3);
         assert!(

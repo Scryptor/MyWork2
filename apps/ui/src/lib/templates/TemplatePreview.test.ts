@@ -22,6 +22,7 @@ const code = (s: string): Block => ({ copies: 'both', body: { type: 'typst_code'
 const PAGES: DocumentPages = {
 	layout: 'one_per_page',
 	barcode_text_only: false,
+	qr_min_size_mm: null,
 	standard_fallback: false,
 	dpi: 96,
 	width_mm: 210,
@@ -79,6 +80,41 @@ describe('TemplatePreview: the errors of own code', () => {
 		await vi.advanceTimersByTimeAsync(400);
 		expect(editor.diagnostics).toEqual([]);
 	});
+});
+
+it('показывает размер QR-кода и убирает совет после исправления, сохраняя предупреждение о штрихкоде', async () => {
+	vi.useFakeTimers();
+	const barcode = { ...PAGES, barcode_text_only: true };
+	previewTemplate.mockResolvedValueOnce({ ...barcode, qr_min_size_mm: 22 });
+	const sticker = (size_mm: number) =>
+		templateOf('sticker', [
+			{
+				copies: 'both',
+				body: {
+					type: 'qr',
+					link: 'https://example.test/status',
+					size_mm,
+					caption: '',
+					align: 'center'
+				}
+			}
+		]);
+	const { rerender } = render(TemplatePreview, {
+		kind: 'sticker',
+		template: sticker(10),
+		orderId: null
+	});
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.getByText(/Штрихкод не помещается/)).toBeInTheDocument();
+	expect(
+		screen.getByText(/QR-код может не считываться.*22 мм.*сократите ссылку/)
+	).toBeInTheDocument();
+
+	previewTemplate.mockResolvedValueOnce(barcode);
+	await rerender({ template: sticker(22) });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.queryByText(/QR-код может не считываться/)).toBeNull();
+	expect(screen.getByText(/Штрихкод не помещается/)).toBeInTheDocument();
 });
 
 it('warns about a text-only barcode and clears the warning on a new preview', async () => {

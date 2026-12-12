@@ -1,6 +1,6 @@
 //! Позиции склада: список, сводка, позиция, добавление, правка, удаление, история.
 
-use mw_db::entity::{stock_item, stock_place, stock_rack};
+use mw_db::entity::{legacy_row, stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
 use mw_domain::stock_place::{Grid, PlaceTarget, place_candidates, place_in_rack, rack_part};
@@ -8,7 +8,7 @@ use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, LikeExpr, Order};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, NotSet,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, SelectExt, Set,
 };
 use serde_json::{Map, Value, json};
 
@@ -17,8 +17,9 @@ use super::places::{
     resolve_cell,
 };
 use super::{
-    ENTITY, NewStockItem, StockFilter, StockItem, StockItemPatch, StockListing, StockSortField,
-    StockSummary, deleted_error, display_name, stock_item as to_item, validate,
+    ENTITY, MAX_NOTE_CHARS, MAX_TEXT_CHARS, NewStockItem, StockFilter, StockItem, StockItemPatch,
+    StockListing, StockOriginalText, StockSortField, StockSummary, deleted_error, display_name,
+    stock_item as to_item, validate,
 };
 use crate::page::validate_page;
 use crate::search_index::set_stock_keys;
@@ -27,6 +28,22 @@ use crate::{
     Actor, AuditEntry, AuditFilter, Core, CoreError, EditVia, NewAuditEntry, Page, PageRequest,
     write_audit,
 };
+
+/// В следах импорта испорченный UTF-8 и NUL записаны как hex. Отображаем так же,
+/// как при переносе, не изменяя исходную запись.
+fn original_field(raw: &Value, column: &str, max: usize) -> Option<String> {
+    let (_, value) = raw
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(column))?;
+    let text = if let Some(text) = value.as_str() {
+        text.to_owned()
+    } else {
+        let bytes = hex::decode(value.get("hex")?.as_str()?).ok()?;
+        String::from_utf8_lossy(&bytes).replace('\0', "")
+    };
+    (text.trim().chars().count() > max).then_some(text)
+}
 
 async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model, CoreError> {
     stock_item::Entity::find_by_id(id)
@@ -350,6 +367,47 @@ impl Core {
         Ok(StockSummary { restock })
     }
 
+    /// Исходные длинные тексты из MyWork 2. Выборка по связи с позицией, без
+    /// остальных полей исходной строки и без вложений.
+    pub async fn stock_original_text(
+        &self,
+        actor: &Actor,
+        id: i64,
+    ) -> Result<StockOriginalText, CoreError> {
+        actor.require(Permission::StockView)?;
+        if !live()
+            .filter(stock_item::Column::Id.eq(id))
+            .exists(&self.db)
+            .await?
+        {
+            return Err(CoreError::NotFound { entity: ENTITY, id });
+        }
+        // SQLite сохраняет исходный регистр имени таблицы. У этой же позиции
+        // могут быть и следы фотографий Stock.Photo.
+        let traces = legacy_row::Entity::find()
+            .select_only()
+            .columns([legacy_row::Column::Source, legacy_row::Column::Raw])
+            .filter(legacy_row::Column::TargetTable.eq("stock_items"))
+            .filter(legacy_row::Column::TargetId.eq(id))
+            .order_by_asc(legacy_row::Column::Id)
+            .into_tuple::<(String, String)>()
+            .all(&self.db)
+            .await?;
+        let Some((_, raw)) = traces
+            .into_iter()
+            .find(|(source, _)| normalize_search(source) == "stock")
+        else {
+            return Ok(StockOriginalText::default());
+        };
+        let row: Value = serde_json::from_str(&raw).map_err(|_| {
+            CoreError::Internal(format!("Не удалось прочитать исходный текст позиции №{id}"))
+        })?;
+        Ok(StockOriginalText {
+            name: original_field(&row, "Naimenovanie", MAX_TEXT_CHARS),
+            note: original_field(&row, "Primechanie", MAX_NOTE_CHARS),
+        })
+    }
+
     /// Позиция склада (право `stock_view`); удалённой — «не найдена».
     pub async fn get_stock_item(&self, actor: &Actor, id: i64) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockView)?;
@@ -392,7 +450,7 @@ impl Core {
             deleted_at: None,
             version: 1,
         };
-        validate(&m, |_| true)?;
+        validate(&m, None, |_| true)?;
         let place = new.place.filter(|_| m.quantity > 0);
         // Наименование проверено непустым: выводимое не зависит от номера, которого ещё нет.
         set_stock_keys(&mut m);
@@ -531,7 +589,7 @@ impl Core {
             });
         }
         // Пределы проверяются только у полей, которые правка меняет.
-        validate(&m, |field| d.changes.contains_key(field))?;
+        validate(&m, Some(&current), |field| d.changes.contains_key(field))?;
 
         let now = self.now();
         set_stock_keys(&mut m);

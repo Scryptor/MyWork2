@@ -1,0 +1,56 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { expect, it, vi } from 'vitest';
+import type { StockItem } from '$api/StockItem';
+import { createAutosave } from '#lib/orders/autosave.js';
+import type { StockValues } from './editor.svelte.js';
+import StockFields from './StockFieldsHarness.test-helper.svelte';
+
+const api = vi.hoisted(() => ({ stockOriginalText: vi.fn() }));
+vi.mock('#lib/api/stock.js', () => api);
+
+it('lets the operator shorten a long name in several saves and read the original after correction', async () => {
+	const source = '🧩'.repeat(210);
+	api.stockOriginalText.mockResolvedValue({ name: source, note: null });
+	const save = vi.fn(async () => {});
+	const autosave = createAutosave<StockValues>({ save, delayMs: 600 });
+	const item: StockItem = {
+		id: 1,
+		name: source,
+		display_name: source,
+		part_type: '',
+		device_type: '',
+		brand: '',
+		model: '',
+		color: '',
+		note: '',
+		quantity: 1,
+		price: 0,
+		restock_threshold: 0,
+		needs_restock: false,
+		created_at: '2026-12-12T10:00:00',
+		updated_at: '2026-12-12T10:00:00',
+		version: 1,
+		places: [],
+		unplaced: 1
+	};
+	const props = {
+		item,
+		autosave,
+		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
+	};
+	const { rerender } = render(StockFields, props);
+	const input = screen.getByRole('textbox', { name: 'Наименование' });
+	expect(screen.getByText(/Знаков сейчас 210/)).toBeVisible();
+	await fireEvent.input(input, { target: { value: 'А'.repeat(211) } });
+	expect(screen.getByText('Наименование — не длиннее 210 знаков')).toBeVisible();
+	const shorter = 'В'.repeat(204);
+	await fireEvent.input(input, { target: { value: shorter } });
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({ name: shorter });
+	await rerender({ ...props, item: { ...item, name: 'Готово' } });
+	await fireEvent.click(await screen.findByText('Исходное наименование из MyWork 2'));
+	expect(screen.getByText(source)).toBeVisible();
+	expect(api.stockOriginalText).toHaveBeenCalledTimes(1);
+	expect(screen.queryByText('Исходное примечание из MyWork 2')).not.toBeInTheDocument();
+	autosave.dispose();
+});

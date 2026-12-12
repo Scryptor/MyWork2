@@ -10,6 +10,8 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { SETTINGS_SECTIONS } from '#lib/settings/sections.js';
+	import { updates } from '#lib/settings/updates.svelte.js';
+	import Badge from '#lib/ui/Badge.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -49,6 +51,9 @@
 				>
 					<Icon size={16} aria-hidden="true" />
 					<span>{s.label}</span>
+					{#if s.id === 'about' && updates.release}
+						<Badge tone="accent">{ru.updates.newVersion}</Badge>
+					{/if}
 				</a>
 			{/each}
 		</nav>
@@ -108,6 +113,7 @@
 	.item,
 	.back {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 		box-sizing: border-box;

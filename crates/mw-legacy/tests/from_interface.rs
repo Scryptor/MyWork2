@@ -262,6 +262,7 @@ async fn abandoned_staging_is_removed_at_start() -> Res {
         std::fs::write(att.path().join("orders/2/b.jpg"), b"y")?;
         std::fs::write(att.path().join(".import-file"), b"z")?;
         let cleanup = finish_interrupted_imports(&t.core, att.path()).await?;
+        assert_eq!(cleanup.interrupted_id, None);
         assert_eq!(
             cleanup.removed,
             std::slice::from_ref(&abandoned),
@@ -298,6 +299,14 @@ async fn import_interrupted_after_the_commit_is_placed_at_start() -> Res {
         assert!(!att.join("orders").exists());
         let cleanup = finish_interrupted_imports(&core, &att).await?;
         assert_eq!(cleanup.placed, staging, "{}", t.label);
+        let report = core.list_legacy_imports(&admin()).await?.remove(0);
+        assert_eq!(cleanup.interrupted_id, Some(report.id));
+        assert_eq!(
+            finish_interrupted_imports(&core, &att)
+                .await?
+                .interrupted_id,
+            None
+        );
         assert!(staging_dirs(&att).is_empty());
         assert!(att.join("orders/1/photo.jpg").exists() && att.join("stock/1/abc123.jpg").exists());
         let files = core.list_order_attachments(&admin(), 1).await?;
@@ -332,6 +341,10 @@ async fn interrupted_import_waits_while_its_place_is_taken() -> Res {
         let staging = staging_dirs(&att);
         let cleanup = finish_interrupted_imports(&t.core, &att).await?;
         assert_eq!(cleanup.kept, staging, "{}", t.label);
+        assert_eq!(
+            cleanup.interrupted_id,
+            Some(t.core.list_legacy_imports(&admin()).await?[0].id)
+        );
         assert!(cleanup.placed.is_empty() && cleanup.removed.is_empty());
         assert!(staging[0].join("orders/1/photo.jpg").exists());
         assert!(staging[0].join("stock/1/abc123.jpg").exists() && !att.join("stock").exists());

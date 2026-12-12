@@ -20,7 +20,7 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { pushRecent } from '#lib/app/recent.js';
-	import { formatDate, formatRelative } from '#lib/format/date.js';
+	import { formatDate } from '#lib/format/date.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
@@ -483,33 +483,36 @@
 <div class="card">
 	<header class="head">
 		<div class="title">
-			<IconButton label={ru.common.back} icon={ArrowLeft} onclick={back} />
-			<h1 class="num">{t.title(order?.id ?? id ?? 0)}</h1>
-			{#if order}<span class="device">{deviceOf(order)}</span>{/if}
-			<span class="grow"></span>
-			{#if order && !issued}
-				<Button
-					variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
-					shortcut="Mod+Enter"
-					disabled={!canEdit}
-					onclick={() => orderActions.openIssue()}>{t.issue}</Button
-				>
-			{/if}
+			<div class="identity">
+				<IconButton label={ru.common.back} icon={ArrowLeft} onclick={back} />
+				<h1 class="num">{t.title(order?.id ?? id ?? 0)}</h1>
+				{#if order}<span class="device">{deviceOf(order)}</span>{/if}
+			</div>
 			{#if order}
-				<PrintMenu
-					{issued}
-					wasIssued={order.issued_at !== null}
-					compact={display.phone}
-					onprint={(kind) => void orderActions.print(kind)}
-					onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
-				/>
-			{/if}
-			{#if orderActions.menuItems.length > 0}
-				<DropdownMenu items={orderActions.menuItems} label={t.moreActions}>
-					{#snippet trigger(props)}
-						<IconButton {...props} label={t.moreActions} icon={Ellipsis} variant="secondary" />
-					{/snippet}
-				</DropdownMenu>
+				<div class="actions">
+					{#if !issued}
+						<Button
+							variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
+							shortcut="Mod+Enter"
+							disabled={!canEdit}
+							onclick={() => orderActions.openIssue()}>{t.issue}</Button
+						>
+					{/if}
+					<PrintMenu
+						{issued}
+						wasIssued={order.issued_at !== null}
+						compact={display.phone}
+						onprint={(kind) => void orderActions.print(kind)}
+						onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
+					/>
+					{#if orderActions.menuItems.length > 0}
+						<DropdownMenu items={orderActions.menuItems} label={t.moreActions}>
+							{#snippet trigger(props)}
+								<IconButton {...props} label={t.moreActions} icon={Ellipsis} variant="secondary" />
+							{/snippet}
+						</DropdownMenu>
+					{/if}
+				</div>
 			{/if}
 		</div>
 		{#if order && editor}
@@ -519,13 +522,13 @@
 						>{t.warrantyCase}</Button
 					>
 				{/if}
-				<span>{t.received(formatRelative(order.received_at, serverClock.now()))}</span>
-				{#if order.issued_at}
-					<span>{t.dates.issuedOn(formatDate(order.issued_at))}</span>
-				{/if}
-				{#if canEdit && app.can('order_dates_edit') && !order.deleted_at}
-					{#key editor}<OrderDates {editor} {issued} />{/key}
-				{/if}
+				{#key editor}
+					<OrderDates
+						{editor}
+						{issued}
+						editable={canEdit && app.can('order_dates_edit') && !order.deleted_at}
+					/>
+				{/key}
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
 				<SaveIndicator {editor} />
 			</p>
@@ -595,11 +598,17 @@
 		flex-direction: column;
 		gap: var(--space-2);
 	}
-	.title {
+	.title,
+	.identity,
+	.actions {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		min-width: 0;
+	}
+	.actions {
+		margin-inline-start: auto;
+		flex: none;
 	}
 	h1 {
 		flex: none;
@@ -623,9 +632,6 @@
 		margin: 0;
 		color: var(--text-3);
 		font-size: var(--text-sm);
-	}
-	.grow {
-		flex: 1;
 	}
 	.layout.columns {
 		display: grid;
@@ -692,5 +698,8 @@
 	}
 	:global([data-width='xs']) .card {
 		padding: var(--space-3) var(--space-3) var(--space-8);
+	}
+	:global([data-width='xs']) .title {
+		flex-wrap: wrap;
 	}
 </style>

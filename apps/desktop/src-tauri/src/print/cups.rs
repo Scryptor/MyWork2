@@ -3,28 +3,32 @@
 //! Имя принтера и путь к файлу — отдельные аргументы (`Command::args`, без оболочки). Вывод `lpstat` разбирается
 //! в локали C; ошибку `lp` человек читает как есть, на языке своей системы.
 
-use super::{MAX_DOCUMENT_BYTES, PrinterInfo, check_copies, decode_base64, known_printer};
+use super::{
+    MAX_DOCUMENT_BYTES, PrinterInfo, check_copies, check_media, decode_base64, known_printer,
+};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
 
 /// Программа печати CUPS.
 const LP: &str = "lp";
 /// Программа состояния CUPS.
 const LPSTAT: &str = "lpstat";
-/// Сторона наклейки, мм.
-const MEDIA_MM: RangeInclusive<f32> = 15.0..=200.0;
+/// Ожидание каждого запроса к службе CUPS и передачи файла в очередь.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Сколько имён временного файла пробуется, если имя занято.
 const TEMP_TRIES: usize = 16;
 
 /// Принтеры CUPS; без CUPS (нет `lpstat`) — пустой список.
 pub(super) fn printers() -> Result<Vec<PrinterInfo>, String> {
-    printers_from(OsStr::new(LPSTAT))
+    printers_from(OsStr::new(LPSTAT), QUERY_TIMEOUT)
 }
 
 /// Печатает PDF на `printer`: сначала проверки (копии, наклейка, документ, принтер), затем `lp`.
@@ -41,13 +45,53 @@ pub(super) fn print_pdf(
         return Err("Документ для печати — не PDF".to_string());
     }
     known_printer(printer, &printers()?)?;
-    send(OsStr::new(LP), printer, &pdf, copies, media)
+    send(OsStr::new(LP), printer, &pdf, copies, media, PRINT_TIMEOUT)
+}
+
+/// Обе трубы читаются параллельно с ожиданием процесса. При тайм-ауте не ждём
+/// закрытия унаследованной трубы и не оставляем живым саму программу CUPS.
+/// Вызывается из отдельного потока печати (`spawn_blocking`).
+fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
+    async fn read(pipe: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
+        const MAX_OUTPUT: u64 = 1024 * 1024;
+        let mut bytes = Vec::new();
+        if pipe.take(MAX_OUTPUT + 1).read_to_end(&mut bytes).await? as u64 > MAX_OUTPUT {
+            return Err(io::Error::other("слишком длинный ответ CUPS"));
+        }
+        Ok(bytes)
+    }
+
+    tauri::async_runtime::block_on(async {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let stderr = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let result = tokio::time::timeout(limit, async {
+            let (status, stdout, stderr) =
+                tokio::try_join!(child.wait(), read(stdout), read(stderr))?;
+            Ok(Output {
+                status,
+                stdout,
+                stderr,
+            })
+        })
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+        if result.is_err() {
+            let _ = child.kill().await;
+        }
+        result
+    })
 }
 
 /// Принтеры по выводу программы `lpstat`: имена — `-e`, принтер по умолчанию — `-d` (его ошибка не мешает
 /// списку).
-fn printers_from(lpstat: &OsStr) -> Result<Vec<PrinterInfo>, String> {
-    let names = match lpstat_output(lpstat, "-e") {
+fn printers_from(lpstat: &OsStr, limit: Duration) -> Result<Vec<PrinterInfo>, String> {
+    let names = match lpstat_output(lpstat, "-e", limit) {
         Ok(out) if out.status.success() => parse_lpstat_e(&String::from_utf8_lossy(&out.stdout)),
         Ok(out) => {
             return Err(format!(
@@ -59,9 +103,12 @@ fn printers_from(lpstat: &OsStr) -> Result<Vec<PrinterInfo>, String> {
             tracing::info!("lpstat не найден: CUPS не установлен, принтеров нет");
             return Ok(Vec::new());
         }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            return Err("Истекло время ожидания lpstat. Проверьте службу печати.".to_owned());
+        }
         Err(e) => return Err(format!("Не удалось получить список принтеров: {e}")),
     };
-    let default = match lpstat_output(lpstat, "-d") {
+    let default = match lpstat_output(lpstat, "-d", limit) {
         Ok(out) if out.status.success() => parse_lpstat_d(&String::from_utf8_lossy(&out.stdout)),
         _ => None,
     };
@@ -76,14 +123,15 @@ fn printers_from(lpstat: &OsStr) -> Result<Vec<PrinterInfo>, String> {
 
 /// Запуск `lpstat <arg>` в локали C. CUPS в macOS берёт язык из настроек системы и слушает `LANG`, только если
 /// задана `SOFTWARE` (`cupsLangGet` в `cups/language.c`): без неё `lpstat -d` отвечает на языке системы.
-fn lpstat_output(lpstat: &OsStr, arg: &str) -> io::Result<Output> {
-    Command::new(lpstat)
-        .arg(arg)
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
-        .env("SOFTWARE", "MyWork")
-        .stdin(Stdio::null())
-        .output()
+fn lpstat_output(lpstat: &OsStr, arg: &str, limit: Duration) -> io::Result<Output> {
+    output(
+        Command::new(lpstat)
+            .arg(arg)
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("SOFTWARE", "MyWork"),
+        limit,
+    )
 }
 
 /// Имена принтеров из вывода `lpstat -e`: по одному в строке (в имени CUPS нет пробелов).
@@ -126,20 +174,6 @@ pub(super) fn lp_args(
     args
 }
 
-/// Размер наклейки: обе стороны в [`MEDIA_MM`] (NaN и бесконечность — вне границ).
-fn check_media(media_mm: Option<(f32, f32)>) -> Result<Option<(f32, f32)>, String> {
-    match media_mm {
-        Some((width, height)) if !(MEDIA_MM.contains(&width) && MEDIA_MM.contains(&height)) => {
-            Err(format!(
-                "Размер наклейки должен быть от {} до {} мм",
-                MEDIA_MM.start(),
-                MEDIA_MM.end()
-            ))
-        }
-        media => Ok(media),
-    }
-}
-
 /// Кладёт PDF во временный файл и отдаёт его программе `lp`; файл удаляется, когда `lp` завершилась (она
 /// передаёт его CUPS целиком), — и при ошибке тоже.
 fn send(
@@ -148,14 +182,20 @@ fn send(
     pdf: &[u8],
     copies: u32,
     media: Option<(f32, f32)>,
+    limit: Duration,
 ) -> Result<(), String> {
     let file = TempPdf::create_in(&std::env::temp_dir(), pdf)
         .map_err(|e| format!("Ошибка печати: временный файл не записан: {e}"))?;
-    let out = Command::new(lp)
-        .args(lp_args(printer, copies, media, file.path()))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Ошибка печати: lp не запущена: {e}"))?;
+    let out = output(
+        Command::new(lp).args(lp_args(printer, copies, media, file.path())),
+        limit,
+    )
+    .map_err(|e| match e.kind() {
+        io::ErrorKind::TimedOut => {
+            "Истекло время ожидания lp. Перед повтором проверьте очередь печати.".to_owned()
+        }
+        _ => format!("Ошибка печати: lp не запущена: {e}"),
+    })?;
     drop(file);
     if out.status.success() {
         Ok(())
@@ -421,7 +461,8 @@ mod tests {
                 "Наклейки Zebra",
                 pdf,
                 2,
-                Some((58.0, 40.0))
+                Some((58.0, 40.0)),
+                PRINT_TIMEOUT,
             ),
             Err("Ошибка печати: lp: The printer or class does not exist.".to_string())
         );
@@ -445,22 +486,59 @@ mod tests {
         assert!(!printed.exists(), "временный файл остался после ошибки");
 
         let succeeding = script(dir.path(), "lp-ok", &format!("{record}exit 0\n"));
-        assert_eq!(send(succeeding.as_os_str(), "Акты", pdf, 1, None), Ok(()));
+        assert_eq!(
+            send(succeeding.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT),
+            Ok(())
+        );
         let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
         let printed = PathBuf::from(args.lines().last().unwrap());
         assert!(!printed.exists(), "временный файл остался после печати");
 
         // Без вывода — код выхода; программы нет — так и сказано.
         let silent = script(dir.path(), "lp-silent", "exit 3\n");
-        let error = send(silent.as_os_str(), "Акты", pdf, 1, None).unwrap_err();
+        let error = send(silent.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT).unwrap_err();
         assert!(error.starts_with("Ошибка печати: "), "{error}");
         assert!(error.contains('3'), "{error}");
         let missing = dir.path().join("no-such-lp");
-        let error = send(missing.as_os_str(), "Акты", pdf, 1, None).unwrap_err();
+        let error = send(missing.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT).unwrap_err();
         assert!(
             error.starts_with("Ошибка печати: lp не запущена"),
             "{error}"
         );
+    }
+
+    /// Остановка по сроку очищает PDF, ошибка опроса принтера по умолчанию сохраняет список.
+    #[test]
+    fn stalled_cups_processes_stop_and_the_pdf_is_removed() {
+        let _serial = one_at_a_time();
+        let dir = tempfile::tempdir().unwrap();
+        let lp = script(
+            dir.path(),
+            "lp-hangs",
+            r#"for last in "$@"; do :; done
+               echo "$last" > "$0.path"
+               exec sleep 3"#,
+        );
+        let started = std::time::Instant::now();
+        let limit = Duration::from_millis(350);
+        let error = send(lp.as_os_str(), "Акты", b"%PDF-1", 1, None, limit).unwrap_err();
+        assert!(error.contains("время ожидания lp"), "{error}");
+        let file = std::fs::read_to_string(dir.path().join("lp-hangs.path")).unwrap();
+        assert!(!Path::new(file.trim()).exists(), "временный PDF остался");
+
+        let list = script(dir.path(), "lpstat-hangs", "exec sleep 3");
+        let error = printers_from(list.as_os_str(), limit).unwrap_err();
+        assert!(error.contains("время ожидания lpstat"), "{error}");
+        let default = script(
+            dir.path(),
+            "default-hangs",
+            r#"if [ "$1" = "-e" ]; then echo Laser; else exec sleep 3; fi"#,
+        );
+        assert_eq!(
+            printers_from(default.as_os_str(), limit),
+            Ok(vec![printer("Laser", false)])
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
     }
 
     /// Подменённая `lpstat` отвечает, только если её запустили в локали C (и с `SOFTWARE`, иначе CUPS в macOS
@@ -480,7 +558,7 @@ mod tests {
              esac\n",
         );
         assert_eq!(
-            printers_from(lpstat.as_os_str()),
+            printers_from(lpstat.as_os_str(), QUERY_TIMEOUT),
             Ok(vec![
                 printer("Акты_HP", false),
                 printer("Zebra_ZD220", true)
@@ -494,15 +572,18 @@ mod tests {
             "case \"$1\" in -e) echo 'Акты_HP' ;; -d) exit 1 ;; esac\n",
         );
         assert_eq!(
-            printers_from(no_default.as_os_str()),
+            printers_from(no_default.as_os_str(), QUERY_TIMEOUT),
             Ok(vec![printer("Акты_HP", false)])
         );
 
         // Принтеров нет; CUPS не установлен — тоже пустой список.
         let empty = script(dir.path(), "lpstat-empty", "exit 0\n");
-        assert_eq!(printers_from(empty.as_os_str()), Ok(vec![]));
+        assert_eq!(printers_from(empty.as_os_str(), QUERY_TIMEOUT), Ok(vec![]));
         let missing = dir.path().join("no-such-lpstat");
-        assert_eq!(printers_from(missing.as_os_str()), Ok(vec![]));
+        assert_eq!(
+            printers_from(missing.as_os_str(), QUERY_TIMEOUT),
+            Ok(vec![])
+        );
 
         // `lpstat -e` упал — ошибка с его выводом.
         let failing = script(
@@ -511,7 +592,7 @@ mod tests {
             "echo 'lpstat: Bad file descriptor' >&2\nexit 1\n",
         );
         assert_eq!(
-            printers_from(failing.as_os_str()),
+            printers_from(failing.as_os_str(), QUERY_TIMEOUT),
             Err("Не удалось получить список принтеров: lpstat: Bad file descriptor".to_string())
         );
     }
@@ -527,7 +608,7 @@ mod tests {
         let listed = listed.unwrap_or_default();
         assert!(listed.iter().filter(|p| p.is_default).count() <= 1);
         assert!(listed.iter().all(|p| !p.name.trim().is_empty()));
-        match lpstat_output(OsStr::new(LPSTAT), "-d") {
+        match lpstat_output(OsStr::new(LPSTAT), "-d", QUERY_TIMEOUT) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => panic!("lpstat -d не запущен: {e}"),
             Ok(out) => {

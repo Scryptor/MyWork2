@@ -161,7 +161,7 @@ impl Server {
         if let Some(pool) = &render_pool {
             core = core.with_render_pool(pool.clone());
         }
-        finish_interrupted_imports(&core, config).await;
+        let interrupted = finish_interrupted_imports(&core, config).await;
         log_timezone(&core, config.timezone.as_deref());
         let listener =
             TcpListener::bind(config.listen)
@@ -174,12 +174,13 @@ impl Server {
             context: "не удалось узнать адрес сервера".into(),
             source,
         })?;
-        let router = mw_api::router(
-            core.clone(),
-            ApiConfig::for_listen_addr(local_addr)
-                .with_trusted_proxies(proxies)
-                .with_ui_dir(config.ui_dir.clone()),
-        );
+        let mut api = ApiConfig::for_listen_addr(local_addr)
+            .with_trusted_proxies(proxies)
+            .with_ui_dir(config.ui_dir.clone());
+        if let Some((id, placed)) = interrupted {
+            api = api.with_interrupted_import(id, placed);
+        }
+        let router = mw_api::router(core.clone(), api);
         tracing::info!("сервер слушает {local_addr}");
         if let Some(pool) = render_pool {
             // Один процесс-рендерер запускается заранее, в фоне: запуск сервера его не ждёт (книга
@@ -334,13 +335,13 @@ async fn record_restore(core: &Core, result: &BackupRestoreResult) {
 
 /// Разбирает промежуточные папки оборванного импорта (закрыли программу, упал сервер): файлы импорта,
 /// уже записанного в базу, ставятся на место, остальные папки удаляются.
-async fn finish_interrupted_imports(core: &Core, config: &Config) {
+async fn finish_interrupted_imports(core: &Core, config: &Config) -> Option<(i64, bool)> {
     let attachments = config.data_dir.join("attachments");
     let cleanup = match mw_legacy::finish_interrupted_imports(core, &attachments).await {
         Ok(cleanup) => cleanup,
         Err(e) => {
             tracing::warn!("промежуточные папки импорта не разобраны: {e}");
-            return;
+            return None;
         }
     };
     for dir in &cleanup.placed {
@@ -361,6 +362,9 @@ async fn finish_interrupted_imports(core: &Core, config: &Config) {
             dir.display()
         );
     }
+    cleanup
+        .interrupted_id
+        .map(|id| (id, !cleanup.placed.is_empty()))
 }
 
 /// Сколько ждать перенос файлов черновиков при остановке, прежде чем закрыть базу.

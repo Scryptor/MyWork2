@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import type { FolderCheck } from '$api/FolderCheck';
 import type { ServerInfo } from '$api/ServerInfo';
+import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken, tinyPng, uniq } from './support/api';
 import { freshOrigin } from './support/fresh';
 import {
 	emptyFolder,
@@ -34,9 +35,9 @@ const SIGN_IN =
 
 const pathField = (page: Page) => page.getByRole('textbox', { name: 'Путь к папке MyWork 2' });
 
-async function signIn(page: Page) {
-	await page.getByLabel('Логин').fill(MW2_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(MW2_ADMIN_PASSWORD);
+async function signIn(page: Page, login = MW2_ADMIN_LOGIN, password = MW2_ADMIN_PASSWORD) {
+	await page.getByLabel('Логин').fill(login);
+	await page.getByLabel('Пароль').fill(password);
 	await page.getByRole('button', { name: 'Войти' }).click();
 }
 
@@ -133,7 +134,10 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	expect(number).toBeGreaterThan(0);
 	// Dates of the history are not of an order: their entries are under the numbers.
 	const dateEntries = page.getByRole('list', { name: 'Записи: Не разобрана дата' });
-	await expect(dateEntries.getByRole('listitem')).toHaveText([/^Статус · 7/, /^История · 4/]);
+	await expect(dateEntries.getByRole('listitem')).toHaveText([
+		/^История статусов · 7/,
+		/^История · 4/
+	]);
 	await first.click();
 	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${number}(?!\\d)`) });
 	await expect(panel).toBeVisible();
@@ -168,6 +172,29 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	await expect(page).toHaveURL(/\/orders$/);
 	await expect(page.getByRole('heading', { name: 'Первый запуск' })).toHaveCount(0);
 	expect(id).toBeGreaterThan(0);
+});
+
+test('a long imported stock note can be corrected in steps without losing the source', async ({
+	page
+}) => {
+	await page.goto('/stock?item=4');
+	await expect(page).toHaveURL(/\/login/);
+	await signIn(page);
+	const panel = page.getByRole('dialog', { name: 'ТЕЛЕФОН ДИСПЛЕЙ' });
+	const note = panel.getByRole('textbox', { name: 'Примечание' });
+	const original = 'А'.repeat(2010);
+	await expect(note).toHaveValue(original);
+	const intermediate = 'Б'.repeat(2005);
+	await note.fill(intermediate);
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+	await page.reload();
+	await expect(note).toHaveValue(intermediate);
+	await note.fill(uniq('Исправлено'));
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+	await page.reload();
+	await expect(note).toHaveValue(/^Исправлено/);
+	await panel.getByText('Исходное примечание из MyWork 2').click();
+	await expect(panel.getByText(original, { exact: true })).toBeVisible();
 });
 
 test('«Настройки → Импорт из MyWork 2»: the past import with its report; «Перенести снова» replaces the data', async ({
@@ -206,4 +233,67 @@ test('«Настройки → Импорт из MyWork 2»: the past import wit
 	const now = page.getByRole('list', { name: 'Прошлые импорты' }).getByRole('listitem');
 	await expect(now).toHaveCount(1);
 	await expect(now.first()).toContainText('с заменой');
+});
+
+test.describe('Первый запуск после создания администратора', () => {
+	test.use({
+		baseURL: async ({ browserName }, use) => use(freshOrigin('importWithAdmin', browserName))
+	});
+
+	test('перенос требует замены, после входа из MyWork 2 открываются заказы и фото', async ({
+		page,
+		request
+	}) => {
+		const info = async () =>
+			(await (await request.get('/api/v1/server-info')).json()) as ServerInfo;
+		expect(await info()).toMatchObject({ auth_required: true, setup_required: true });
+
+		// В фикстуре у заказа № 3 только видео. Добавляем настоящее изображение с известными байтами.
+		const name = `${uniq('photo')}.png`;
+		const original = path.join(folder.path, 'ClientFiles', '2', '3', name);
+		const bytes = tinyPng(17);
+		await fs.writeFile(original, bytes);
+		await page.goto('/orders');
+		await expect(page).toHaveURL(/\/login\?next=%2Fsetup$/);
+		await signIn(page, E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD);
+		await expect(page).toHaveURL(/\/setup$/);
+		const oldSession = await sessionToken(page);
+		expect(oldSession).toBeTruthy();
+
+		await page.getByRole('button', { name: /Перенести из MyWork 2/ }).click();
+		await pathField(page).fill(folder.path);
+		await page.getByRole('button', { name: 'Проверить' }).click();
+		await expect(page.getByText('В базе уже есть данные')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Перенести', exact: true })).toHaveCount(0);
+		await page.getByRole('button', { name: 'Перенести с заменой' }).click();
+		await page
+			.getByRole('region', { name: 'Что нашлось' })
+			.getByRole('button', { name: 'Перенести' })
+			.click();
+		const confirm = page.getByRole('alertdialog', { name: 'Заменить данные?' });
+		await expect(confirm).toContainText('Нынешние данные сохранятся копией');
+		await confirm.getByRole('button', { name: 'Заменить' }).click();
+		await signInForReport(page);
+		await expect(page.getByRole('main')).toContainText('с заменой');
+		expect(await info()).toMatchObject({ auth_required: true, setup_required: false });
+		const expired = await request.get('/api/v1/orders/3', {
+			headers: { Authorization: `Bearer ${oldSession}` }
+		});
+		expect(expired.status()).toBe(401);
+
+		// Сервер должен отдавать свою копию после удаления исходного фото.
+		await fs.unlink(original);
+		await page.getByRole('link', { name: 'К заказам' }).click();
+		await expect(page).toHaveURL(/\/orders$/);
+		await page.goto('/orders?chips=all');
+		const grid = page.getByRole('grid', { name: 'Заказы' });
+		await expect(grid.getByRole('gridcell', { name: '3', exact: true })).toBeVisible();
+		await page.goto('/orders/3');
+		await expect(page.getByRole('heading', { name: '№ 3', level: 1 })).toBeVisible();
+		const image = page.waitForResponse(/\/api\/v1\/attachments\/\d+\/file$/);
+		await page.getByRole('button', { name: `Открыть фото: ${name}` }).click();
+		const viewer = page.getByRole('dialog', { name: 'Просмотр фото' });
+		await expect(viewer.getByRole('img', { name })).toHaveJSProperty('naturalWidth', 2);
+		expect(await (await image).body()).toEqual(bytes);
+	});
 });

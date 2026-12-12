@@ -24,6 +24,8 @@ pub struct PrinterInfo {
 
 /// Сколько копий можно заказать за раз.
 const COPIES: RangeInclusive<u32> = 1..=99;
+/// Сторона наклейки, мм.
+const MEDIA_MM: RangeInclusive<f32> = 15.0..=200.0;
 /// Предел документа (всех страниц вместе) после base64: защита от случайно огромного ввода.
 const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 
@@ -41,6 +43,20 @@ pub async fn list_printers() -> Result<Vec<PrinterInfo>, String> {
 #[tauri::command]
 pub fn print_format() -> &'static str {
     if cfg!(windows) { "png" } else { "pdf" }
+}
+
+/// Разрешение для растра акта. Опрос спулера не блокирует окно.
+#[tauri::command]
+pub async fn printer_dpi(printer: String) -> Result<u32, String> {
+    #[cfg(windows)]
+    {
+        blocking(move || windows::printer_dpi(&printer)).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = printer;
+        Err("Для печати PDF разрешение принтера не требуется".to_owned())
+    }
 }
 
 /// Печать PDF через CUPS (macOS, Linux). `media_mm` — размер наклейки (ширина, высота) в мм, у актов — `None`.
@@ -71,18 +87,49 @@ pub async fn print_pages(
     width_mm: f32,
     height_mm: f32,
     copies: u32,
+    label: Option<bool>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
         blocking(move || {
-            windows::print_pages(&printer, &pages_base64, dpi, width_mm, height_mm, copies)
+            windows::print_pages(
+                &printer,
+                &pages_base64,
+                dpi,
+                width_mm,
+                height_mm,
+                copies,
+                label.unwrap_or(false),
+            )
         })
         .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (printer, pages_base64, dpi, width_mm, height_mm, copies);
+        let _ = (
+            printer,
+            pages_base64,
+            dpi,
+            width_mm,
+            height_mm,
+            copies,
+            label,
+        );
         Err("Страницами печатает только Windows, здесь — PDF".to_string())
+    }
+}
+
+/// Размер наклейки: обе стороны в [`MEDIA_MM`] (NaN и бесконечность — вне границ).
+fn check_media(media_mm: Option<(f32, f32)>) -> Result<Option<(f32, f32)>, String> {
+    match media_mm {
+        Some((width, height)) if !(MEDIA_MM.contains(&width) && MEDIA_MM.contains(&height)) => {
+            Err(format!(
+                "Размер наклейки должен быть от {} до {} мм",
+                MEDIA_MM.start(),
+                MEDIA_MM.end()
+            ))
+        }
+        media => Ok(media),
     }
 }
 

@@ -109,6 +109,25 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
         core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
             .await
             .unwrap();
+        let client_file = core
+            .add_client_attachment(&admin(), 9, "прошивка.bin", vec![0, 0xFE])
+            .await
+            .unwrap();
+        // Различающиеся регистром ключи должны переноситься даже при разной локали СУБД.
+        let request = |key: &str| mw_core::NewOrderPart {
+            stock_item_id: 1,
+            quantity: 1,
+            request_key: key.to_owned(),
+        };
+        for key in ["B", "a"] {
+            let added = core
+                .add_order_part(&admin(), 10, request(key))
+                .await
+                .unwrap();
+            core.return_order_part(&admin(), 10, added.parts[0].id)
+                .await
+                .unwrap();
+        }
         fs::create_dir_all(&server).unwrap();
         let package = root.path().join("package");
         core.export_workshop(&admin(), &package).await.unwrap();
@@ -138,7 +157,7 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .unwrap();
         assert_eq!(
             (result.orders, result.clients, result.files),
-            (3, 2, 1),
+            (3, 2, 2),
             "{backend}"
         );
         assert_eq!(next_id(&target, IdTable::Orders).await.unwrap(), 16);
@@ -150,13 +169,41 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
                 .is_err()
         );
         assert!(!other.join("attachments").exists());
-        let again = Core::open(target.clone(), t.clock, "UTC")
+        let again = Core::open(target.clone(), t.clock.clone(), "UTC")
             .await
             .unwrap()
             .with_attachments_dir(server);
+        assert_eq!(
+            again.list_client_attachments(&admin(), 9).await.unwrap(),
+            vec![client_file.clone()]
+        );
+        let original = again
+            .attachment_file(&admin(), client_file.id, mw_core::AttachmentVariant::Full)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(original.path).unwrap(), [0, 0xFE]);
         let dst = root.path().join("обратно");
         let back = again.export_workshop(&admin(), &dst).await.unwrap();
         assert_eq!(back, result);
+        let copy = mw_db::connect(&mw_db::sqlite_url(&dst.join("mywork.db")))
+            .await
+            .unwrap();
+        let restored = Core::open(copy.clone(), t.clock, "UTC").await.unwrap();
+        for key in ["B", "a"] {
+            let replay = restored
+                .add_order_part(&admin(), 10, request(key))
+                .await
+                .unwrap();
+            assert!(
+                replay.parts.is_empty(),
+                "{backend}: повтор списания после переноса"
+            );
+        }
+        assert_eq!(
+            restored.get_stock_item(&admin(), 1).await.unwrap().quantity,
+            3
+        );
+        copy.close().await.unwrap();
         assert_eq!(
             fs::read_to_string(dst.join("attachments/orders/old.txt")).unwrap(),
             "текст"

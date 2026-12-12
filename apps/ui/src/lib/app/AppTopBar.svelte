@@ -2,6 +2,7 @@
      menu (rail) the point and the user's menu are icons with a tooltip; with the full one their names are
      cut at a limit, whole in the tooltip of the browser: the search keeps its room on every screen. -->
 <script lang="ts">
+	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleUser from '@lucide/svelte/icons/circle-user';
 	import KeyRound from '@lucide/svelte/icons/key-round';
@@ -14,7 +15,7 @@
 	import Sun from '@lucide/svelte/icons/sun';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { SEARCH_SHORTCUT } from '#lib/ui/commands.js';
+
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -60,12 +61,13 @@
 		<button
 			type="button"
 			class="find"
+			{...shortcutHint(workspaceKeys.value.find)}
 			onclick={onsearch}
 			aria-label={display.phone ? ru.palette.title : undefined}
 		>
 			<Search size={14} aria-hidden="true" />
 			<span>{display.phone ? ru.scan.find : ru.palette.title}…</span>
-			{#if !display.phone}<Kbd shortcut={SEARCH_SHORTCUT} />{/if}
+			{#if !display.phone}<Kbd shortcut={workspaceKeys.value.find} />{/if}
 		</button>
 	{/snippet}
 	{#snippet actions()}
@@ -86,8 +88,12 @@
 				</DropdownMenu>
 			{/if}
 			{#if onintake}
-				<Button variant="primary" icon={Plus} shortcut="N" onclick={onintake}
-					>{ru.app.intake}</Button
+				<Button
+					variant="primary"
+					icon={Plus}
+					shortcut={workspaceKeys.value.intake}
+					{...shortcutHint(workspaceKeys.value.intake)}
+					onclick={onintake}>{ru.app.intake}</Button
 				>
 			{/if}
 		{/if}

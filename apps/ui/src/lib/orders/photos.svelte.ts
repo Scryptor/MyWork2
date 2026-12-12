@@ -5,15 +5,17 @@ import type { Attachment } from '$api/Attachment';
 import type { MobileTarget } from '$api/MobileTarget';
 import {
 	deleteAttachment,
+	listClientAttachments,
 	listDraftAttachments,
 	listOrderAttachments,
 	updateAttachmentCaption,
+	uploadClientAttachment,
 	uploadDraftAttachment,
 	uploadOrderAttachment
 } from '#lib/api/attachments.js';
 import { ApiError, errorMessage } from '#lib/api/client.js';
 import { listStockPhotos, uploadStockPhoto } from '#lib/api/stock.js';
-import { trackQueue } from '#lib/app/session-reset.js';
+import { onSessionReset, sessionEpoch, trackQueue } from '#lib/app/session-reset.js';
 import { undo } from '#lib/app/undo.svelte.js';
 import { countLabel } from '#lib/format/plural.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -35,6 +37,13 @@ export interface MediaApi<K = number> {
 const orderApi: MediaApi<number> = {
 	list: listOrderAttachments,
 	upload: uploadOrderAttachment,
+	caption: updateAttachmentCaption,
+	remove: deleteAttachment
+};
+
+const clientApi: MediaApi<number> = {
+	list: listClientAttachments,
+	upload: uploadClientAttachment,
 	caption: updateAttachmentCaption,
 	remove: deleteAttachment
 };
@@ -129,6 +138,12 @@ trackQueue({
 
 /** What an instance that was left says about itself: whose uploads these are. */
 interface Detached {
+	/** У клиента даже изображения остаются файлами без обработки. */
+	client?: {
+		active: () => boolean;
+		release: () => void;
+		retry: (file: File) => Promise<void>;
+	};
 	/** A message about the owner the user has left. */
 	about: (text: string) => string;
 	/** What was added, once the queue of a left instance is empty. */
@@ -144,6 +159,8 @@ function createMedia<K>(
 ) {
 	/** This instance among the deletions of the page. */
 	const self = {};
+	const client = left?.client;
+	const expired = () => client !== undefined && !client.active();
 	let attachments = $state.raw<Attachment[]>([]);
 	let pending = $state.raw<PendingUpload[]>([]);
 	let loading = $state(false);
@@ -155,6 +172,10 @@ function createMedia<K>(
 	let seq = 0;
 	/** The owner is no longer shown: uploads go on and tell about themselves by toasts. */
 	let detached = false;
+	let edits = 0;
+	function releaseIfIdle() {
+		if (client && detached && edits === 0 && !pending.length) client.release();
+	}
 	/** The owner is gone for good (another draft, cancelled): nothing goes to it any more. */
 	let retired = false;
 	let added = { photo: 0, file: 0 };
@@ -210,7 +231,8 @@ function createMedia<K>(
 
 	/** «Повторить»: the file goes again if the owner still takes it, as when it was first picked. */
 	function retry(file: File): Promise<void> {
-		if (retired) return Promise.resolve();
+		if (retired || expired()) return Promise.resolve();
+		if (client && detached) return client.retry(file);
 		const why = guard?.locked();
 		if (why) {
 			toast.show({ message: why });
@@ -230,16 +252,18 @@ function createMedia<K>(
 	async function send(file: File, tile: PendingUpload): Promise<void> {
 		try {
 			const saved = await api.upload(owner, file);
+			if (expired()) return;
 			if (loading) arrived.push(saved);
 			attachments = attachments.some((a) => a.id === saved.id)
 				? attachments
 				: [...attachments, saved];
 			added[saved.kind] += 1;
 		} catch (e) {
-			fail(file, e);
+			if (!expired()) fail(file, e);
 		} finally {
 			pending = pending.filter((p) => p.id !== tile.id);
-			if (detached && pending.length === 0) report();
+			if (detached && pending.length === 0 && !expired()) report();
+			releaseIfIdle();
 		}
 	}
 
@@ -257,6 +281,7 @@ function createMedia<K>(
 	function detach(): void {
 		detached = true;
 		if (pending.length === 0) added = { photo: 0, file: 0 };
+		releaseIfIdle();
 	}
 
 	/** The owner is left for good: late retries do nothing. */
@@ -290,7 +315,11 @@ function createMedia<K>(
 		if (list.length === 0) return Promise.resolve();
 		const batch = list.map((file) => ({
 			file,
-			tile: { id: `up-${++seq}`, name: file.name, photo: file.type.startsWith('image/') }
+			tile: {
+				id: `up-${++seq}`,
+				name: file.name,
+				photo: !client && file.type.startsWith('image/')
+			}
 		}));
 		pending = [...pending, ...batch.map((b) => b.tile)];
 		const run = tail.then(async () => {
@@ -298,6 +327,10 @@ function createMedia<K>(
 			// Плитки сразу видны в очереди, но свободные места проверяем перед отправкой.
 			let notified = false;
 			for (const { file, tile } of batch) {
+				if (expired()) {
+					pending = [];
+					return;
+				}
 				if (guard && tile.photo) {
 					while (loading) await listing;
 					if (error || photos.length >= guard.max) {
@@ -315,16 +348,22 @@ function createMedia<K>(
 		return run;
 	}
 
-	async function caption(id: number, text: string): Promise<void> {
+	async function caption(id: number, text: string): Promise<boolean> {
 		const before = attachments.find((a) => a.id === id);
-		if (!before) return;
+		if (!before || expired()) return false;
+		edits++;
 		attachments = attachments.map((a) => (a.id === id ? { ...a, caption: text } : a));
 		try {
 			const saved = await api.caption(id, text);
 			attachments = attachments.map((a) => (a.id === id ? saved : a));
+			return true;
 		} catch (e) {
 			attachments = attachments.map((a) => (a.id === id ? before : a));
-			toast.show({ message: errorMessage(e), tone: 'danger' });
+			if (!expired()) toast.show({ message: errorMessage(e), tone: 'danger' });
+			return false;
+		} finally {
+			edits--;
+			releaseIfIdle();
 		}
 	}
 
@@ -335,7 +374,12 @@ function createMedia<K>(
 	function remove(id: number): Promise<void> {
 		const index = attachments.findIndex((a) => a.id === id);
 		const before = attachments[index];
-		if (!before) return Promise.resolve();
+		if (!before || expired()) return Promise.resolve();
+		edits++;
+		const complete = () => {
+			edits--;
+			releaseIfIdle();
+		};
 		removed.add(id);
 		attachments = attachments.filter((a) => a.id !== id);
 		let settled = false;
@@ -351,7 +395,7 @@ function createMedia<K>(
 				return true;
 			} catch (e) {
 				// Already gone is what was wanted.
-				if (e instanceof ApiError && e.status === 404) return true;
+				if (expired() || (e instanceof ApiError && e.status === 404)) return true;
 				restore();
 				toast.show({ message: about(errorMessage(e)), tone: 'danger' });
 				return false;
@@ -365,7 +409,10 @@ function createMedia<K>(
 			forgetUndo();
 			const run = send(keepalive);
 			sending.set(run, self);
-			void run.finally(() => sending.delete(run));
+			void run.finally(() => {
+				sending.delete(run);
+				complete();
+			});
 			return run;
 		};
 		const entry: WaitingDelete = {
@@ -376,6 +423,7 @@ function createMedia<K>(
 				settled = true;
 				waiting.delete(entry);
 				removed.delete(id);
+				complete();
 			}
 		};
 		waiting.add(entry);
@@ -386,6 +434,7 @@ function createMedia<K>(
 				settled = true;
 				waiting.delete(entry);
 				restore();
+				complete();
 			},
 			// The button and Ctrl/⌘+Z dismiss the toast first and undo right after: the undo wins.
 			() => queueMicrotask(() => void commit(false))
@@ -412,11 +461,13 @@ function createMedia<K>(
 
 	return {
 		mobileTarget,
+		// Очередь клиента переживает компонент, а его $derived — нет.
+		// У клиента все вложения хранятся как файлы, включая изображения.
 		get photos() {
-			return photos;
+			return client ? [] : photos;
 		},
 		get files() {
-			return files;
+			return client ? attachments : files;
 		},
 		get pending() {
 			return pending;
@@ -432,6 +483,10 @@ function createMedia<K>(
 		flushDeletes,
 		prepareIntake,
 		detach,
+		resume() {
+			detached = false;
+			added = { photo: 0, file: 0 };
+		},
 		retire,
 		caption,
 		remove,
@@ -441,6 +496,38 @@ function createMedia<K>(
 
 export type Media = ReturnType<typeof createMedia>;
 export type OrderMedia = Media;
+
+// Закрытая карточка остаётся в памяти только до завершения очереди и возможной отмены удаления.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- реестр очередей не участвует в отрисовке
+const clientQueues = new Map<number, Media>();
+onSessionReset(() => clientQueues.clear());
+
+export function createClientMedia(clientId: number, api: MediaApi<number> = clientApi): Media {
+	const current = clientQueues.get(clientId);
+	if (current) {
+		current.resume();
+		return current;
+	}
+	const epoch = sessionEpoch();
+	const media: Media = createMedia(clientId, api, null, {
+		client: {
+			active: () => epoch === sessionEpoch(),
+			release: () => {
+				if (clientQueues.get(clientId) === media) clientQueues.delete(clientId);
+			},
+			retry: (file) => {
+				const queue = clientQueues.get(clientId);
+				if (queue) return queue.add([file]);
+				clientQueues.set(clientId, media);
+				return media.add([file]);
+			}
+		},
+		about: (text) => ru.media.ofClient(clientId, text),
+		added: (what) => ru.media.addedToClient(clientId, what)
+	});
+	clientQueues.set(clientId, media);
+	return media;
+}
 
 export function createOrderMedia(orderId: number, api: MediaApi<number> = orderApi): Media {
 	return createMedia(

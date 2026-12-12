@@ -175,3 +175,20 @@ it('на телефоне вместо QR предлагает добавить 
 		mobile.mockRestore();
 	}
 });
+
+it('отключает сохранённый режим хоста, даже если его запуск не удался', async () => {
+	bridge.status.mockResolvedValue({ mode: 'local', problem: 'Порт занят' });
+	bridge.setHost.mockResolvedValue({ mode: 'local', problem: null });
+	render(Network, { settings: true, manage: true });
+	await screen.findByText('Порт занят');
+	await userEvent.click(screen.getByRole('button', { name: 'Отключить режим хоста' }));
+	expect(bridge.setHost).toHaveBeenCalledWith(null);
+	await waitFor(() => expect(screen.queryByText('Порт занят')).toBeNull());
+});
+
+it('не даёт отключить не запустившийся хост без права управления', async () => {
+	bridge.status.mockResolvedValue({ mode: 'local', problem: 'Порт занят' });
+	render(Network, { settings: true, manage: false });
+	await screen.findByRole('textbox', { name: 'Адрес сервера' });
+	expect(screen.queryByRole('button', { name: 'Отключить режим хоста' })).toBeNull();
+});

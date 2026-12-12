@@ -78,6 +78,7 @@ impl Core {
     ) -> Result<BackupSettings, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
+        let _guard = self.backup_settings_gate.lock().await;
         let old = settings::read(&data_dir);
         let mut new = old.clone();
         new.legacy_reviewed = true;

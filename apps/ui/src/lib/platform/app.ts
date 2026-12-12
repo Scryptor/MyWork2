@@ -2,6 +2,7 @@
 // desktop program's own (`apps/desktop/src-tauri/src/system.rs`); a browser has neither.
 
 import type { InvokeArgs } from '@tauri-apps/api/core';
+import { getToken } from '#lib/api/session.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
 
@@ -25,5 +26,6 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 /** Restarts the program: the server stops and the data folder is released before the new copy starts. */
 export const restartProgram = () => desktopCommand('restart_app');
 
-/** Opens a folder of this computer in the file manager. */
-export const openFolder = (path: string) => desktopCommand('open_folder', { path });
+/** Показывает текущую папку копий на компьютере мастерской. */
+export const openFolder = (path: string) =>
+	desktopCommand('open_folder', { path, token: getToken() ?? '' });

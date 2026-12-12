@@ -208,6 +208,12 @@ test('without stock_view there is no «Склад»', async ({ page, browser }) 
 		await expect(user.page.getByText('Нет доступа к складу')).toBeVisible();
 		await expect(user.page.getByText('Нужно право «Просмотр склада»')).toBeVisible();
 		await expect(user.page.getByRole('button', { name: 'Добавить позицию' })).toHaveCount(0);
+		const unhandled = await user.page.evaluate(() =>
+			window.dispatchEvent(
+				new KeyboardEvent('keydown', { key: '/', code: 'Slash', bubbles: true, cancelable: true })
+			)
+		);
+		expect(unhandled).toBe(true);
 		expect(asked).toEqual([]);
 	} finally {
 		await user.context.close();

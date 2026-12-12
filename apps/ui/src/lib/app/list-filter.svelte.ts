@@ -1,6 +1,7 @@
 // The filter field of a list (orders, clients, stock): its text is ahead of the address while the user types,
 // goes to the address once typing pauses, and follows the address when that changes from outside (a saved
 // view, «Назад»). Call it while the page initializes: it owns effects.
+import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import { untrack } from 'svelte';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 
@@ -37,7 +38,10 @@ export function createListFilter(opts: {
 		});
 	});
 	$effect(() => () => clearTimeout(typing));
-	$effect(() => registerHotkey('/', () => ref?.focus()));
+	$effect(() => {
+		const input = ref;
+		if (input) return registerHotkey(workspaceKeys.value.filter, () => input.focus());
+	});
 
 	return {
 		/** The text of the field (`bind:value`). */

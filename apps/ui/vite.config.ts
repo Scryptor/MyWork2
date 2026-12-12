@@ -17,6 +17,26 @@ export default defineConfig({
 			},
 			adapter: adapter({ fallback: 'index.html', pages: 'build', assets: 'build' })
 		}),
+		{
+			// Два модуля PDF417 имеют собственную лицензию GPL с Classpath Exception.
+			// Проверяем состав выходных файлов до публикации независимо от минификации.
+			name: 'check-zxing-licenses',
+			apply: 'build',
+			generateBundle(_, bundle) {
+				for (const chunk of Object.values(bundle)) {
+					if (chunk.type !== 'chunk') continue;
+					for (const id of chunk.moduleIds) {
+						const path = id.replaceAll('\\', '/');
+						if (
+							path.includes('/@zxing/library/') &&
+							/\/core\/util\/(ByteArray)?OutputStream\.js\b/.test(path)
+						) {
+							this.error(`Недопустимая лицензия модуля в ${chunk.fileName} — ${path}`);
+						}
+					}
+				}
+			}
+		},
 		svelteTesting()
 	],
 	server: {

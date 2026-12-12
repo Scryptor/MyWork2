@@ -89,6 +89,7 @@ async fn upload_content_types_and_limits() {
         for ct in [
             "multipart/form-data; boundary=x",
             "text/plain",
+            "application/json",
             "application/x-www-form-urlencoded",
         ] {
             let r = upload(&t, &path, &token, ct, png()).await;
@@ -201,6 +202,23 @@ async fn caption_delete_and_permissions() {
         );
         let r = p(json!({ "caption": "Царапина" })).await;
         assert_eq!((r.status, &r.body["caption"]), (200, &json!("Царапина")));
+
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        for (method, body) in [
+            (
+                axum::http::Method::PATCH,
+                Some(json!({ "caption": "Скол" })),
+            ),
+            (axum::http::Method::DELETE, None),
+        ] {
+            let denied = t.send(method, &patch_path, Some(&clerk), body).await;
+            assert_eq!(denied.status, 403);
+            assert_eq!(denied.body["code"], "forbidden");
+        }
+        let photos = t
+            .get(&format!("/api/v1/orders/{id}/attachments"), Some(&token))
+            .await;
+        assert_eq!(photos.body[0]["caption"], "Царапина");
 
         let viewer = t.token_with("viewer", &[]).await;
         let r = upload(
@@ -386,5 +404,69 @@ async fn only_raster_images_are_inline_and_files_stay_same_origin() {
             );
             assert_eq!(r.1["cross-origin-resource-policy"], "same-origin");
         }
+    }
+}
+
+#[tokio::test]
+async fn client_files_require_client_rights_and_download_as_originals() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let order = create_order(&t, &admin, new_order("Клиент", "", "А", "Б")).await;
+        let client_id = order["client_id"].as_i64().unwrap();
+        let base = format!("/api/v1/clients/{client_id}/attachments");
+        let upload_to = format!("{base}?name=%D0%BF%D0%BB%D0%B0%D1%82%D0%B0.brd");
+        let editor = t
+            .token_with(
+                "editor",
+                &[Permission::ClientsView, Permission::ClientsEdit],
+            )
+            .await;
+        let viewer = t.token_with("viewer", &[Permission::ClientsView]).await;
+        let orders = t
+            .token_with(
+                "orders",
+                &[Permission::OrdersEdit, Permission::OrdersCreate],
+            )
+            .await;
+        for ct in [
+            "multipart/form-data; boundary=x",
+            "text/plain",
+            "application/json",
+        ] {
+            assert_eq!(
+                upload(&t, &upload_to, &editor, ct, vec![1]).await.status,
+                415
+            );
+        }
+        assert_eq!(
+            upload(&t, &format!("{base}?name=%20"), &editor, OCTET, vec![1])
+                .await
+                .status,
+            400
+        );
+        assert_eq!(
+            upload(&t, &upload_to, &viewer, OCTET, vec![1]).await.status,
+            403
+        );
+        let bytes = vec![0xD5; 2 * 1024 * 1024];
+        let saved = upload(&t, &upload_to, &editor, OCTET, bytes.clone()).await;
+        assert_eq!(saved.status, 201, "{}: {}", t.label, saved.body);
+        assert_eq!(saved.body["client_id"], client_id);
+        assert_eq!(saved.body["name"], "плата.brd");
+        assert!(saved.body["order_id"].is_null());
+        let id = saved.body["id"].as_i64().unwrap();
+        let file = format!("/api/v1/attachments/{id}/file");
+        assert_eq!(t.get(&base, Some(&viewer)).await.body, json!([saved.body]));
+        assert_eq!(t.get(&base, Some(&orders)).await.status, 403);
+        assert_eq!(t.get_raw(&file, &orders).await.0, 403);
+        let (status, headers, body) = t.get_raw(&file, &viewer).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            headers["content-disposition"],
+            "attachment; filename*=UTF-8''%D0%BF%D0%BB%D0%B0%D1%82%D0%B0.brd"
+        );
+        assert_eq!(headers["content-type"], OCTET);
+        assert_eq!(headers["cache-control"], "private, no-store");
+        assert_eq!(body, bytes);
     }
 }

@@ -28,6 +28,15 @@ const MAX_TEXT_CHARS: usize = 200;
 /// Наибольшая длина примечания позиции, знаков.
 const MAX_NOTE_CHARS: usize = 2000;
 
+/// Исходные длинные поля позиции из MyWork 2. Поле в пределах обычной длины не передаётся.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct StockOriginalText {
+    #[schema(required = true)]
+    pub name: Option<String>,
+    #[schema(required = true)]
+    pub note: Option<String>,
+}
+
 /// Позиция склада.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct StockItem {
@@ -306,7 +315,11 @@ fn deleted_error() -> CoreError {
 
 /// Проверяет позицию: только поля, для которых `checked(поле)` — правка не мешает старым значениям
 /// вне пределов, если их не трогает. Наименование обязательно, если тронуто хоть одно его поле.
-fn validate(m: &stock_item::Model, checked: impl Fn(&str) -> bool) -> Result<(), CoreError> {
+fn validate(
+    m: &stock_item::Model,
+    current: Option<&stock_item::Model>,
+    checked: impl Fn(&str) -> bool,
+) -> Result<(), CoreError> {
     let mut errors = Vec::new();
     // Поля наименования: если все пусты, позицию не назвать. Один список — и для
     // обязательности, и для длины.
@@ -328,8 +341,21 @@ fn validate(m: &stock_item::Model, checked: impl Fn(&str) -> bool) -> Result<(),
         .map(|(f, v)| (*f, *v, MAX_TEXT_CHARS))
         .chain([("note", &m.note, MAX_NOTE_CHARS)])
     {
-        if checked(field) && value.chars().count() > max {
-            errors.push(FieldError::new(field, "too_long"));
+        if !checked(field) {
+            continue;
+        }
+        let length = value.chars().count();
+        if length > max {
+            // Перенесённый текст можно исправлять по частям. После каждого сохранения
+            // превышение разрешено только в пределах оставшейся длины.
+            let previous = match (field, current) {
+                ("name", Some(old)) => old.name.chars().count(),
+                ("note", Some(old)) => old.note.chars().count(),
+                _ => 0,
+            };
+            if length > previous {
+                errors.push(FieldError::new(field, "too_long"));
+            }
         }
     }
     let quantity = 0..=MAX_STOCK_QUANTITY;

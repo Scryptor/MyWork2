@@ -4,10 +4,19 @@ use std::fmt::Write;
 
 use qrcode::bits::Bits;
 use qrcode::{Color, EcLevel, QrCode, Version};
+use typst::layout::{Frame, FrameItem, Transform};
+use typst::visualize::ImageKind;
 
 /// The most bytes a symbol holds as one byte-mode segment at level M: the capacity of version 40.
 /// A longer text fits no version, and is not tried on all 40.
 const MAX_BYTES: usize = 2331;
+
+/// Отличает наши коды в готовой вёрстке от штрихкодов и произвольных SVG в своём Typst-коде.
+const QR_SVG_PREFIX: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" id="mw-qr" "#;
+
+/// Порог предупреждения. На мелкой сетке дробные границы модулей особенно чувствительны
+/// к округлению принтером. Сам размер кода и данные оставляем как выбрал автор.
+const DOTS_PER_MODULE: f64 = 3.0;
 
 /// SVG of `text` as a QR code of error correction level M: one unit per module (`viewBox="0 0 n n"`,
 /// `n` the side of the symbol in modules), no quiet zone, one `<path>` of the runs of dark modules
@@ -36,9 +45,40 @@ pub(crate) fn qr_svg(text: &str) -> Option<String> {
         }
     }
     Some(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" \
+        "{QR_SVG_PREFIX}viewBox=\"0 0 {n} {n}\" \
          shape-rendering=\"crispEdges\"><path d=\"{path}\"/></svg>"
     ))
+}
+
+/// Самая большая из рекомендаций для слишком мелких кодов. Один файл может стоять в
+/// нескольких колонках с разной шириной или быть уменьшен в своём Typst-коде.
+pub(crate) fn recommended_size_mm(frame: &Frame, dpi: u32) -> Option<u16> {
+    fn visit(frame: &Frame, transform: Transform, dpi: u32) -> Option<u16> {
+        frame
+            .items()
+            .filter_map(|(_, item)| match item {
+                FrameItem::Group(group) => {
+                    visit(&group.frame, transform.pre_concat(group.transform), dpi)
+                }
+                FrameItem::Image(image, size, _) => {
+                    let ImageKind::Svg(svg) = image.kind() else {
+                        return None;
+                    };
+                    if !svg.data().as_slice().starts_with(QR_SVG_PREFIX.as_bytes()) {
+                        return None;
+                    }
+                    // В исходном SVG одна единица на модуль, без полей. Длины обеих осей
+                    // вёрстки учитывают масштаб, в том числе у повёрнутого рисунка.
+                    let width = size.x.to_mm() * transform.sx.get().hypot(transform.ky.get());
+                    let height = size.y.to_mm() * transform.kx.get().hypot(transform.sy.get());
+                    let needed = svg.width() * DOTS_PER_MODULE * 25.4 / f64::from(dpi);
+                    (width.min(height) < needed).then(|| needed.ceil() as u16)
+                }
+                _ => None,
+            })
+            .max()
+    }
+    visit(frame, Transform::identity(), dpi)
 }
 
 /// `data` as one byte-mode segment in a symbol of `version`; `None` when it does not fit.

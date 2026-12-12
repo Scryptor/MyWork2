@@ -1,3 +1,4 @@
+import type { Layout } from '$api/Layout';
 import type { Block } from '$api/Block';
 import type { BlockBody } from '$api/BlockBody';
 import { ru } from '#lib/i18n/ru.js';
@@ -10,6 +11,7 @@ export const BLOCK_TYPES = [
 	'barcode',
 	'logo',
 	'qr',
+	'pattern',
 	'signatures',
 	'separator',
 	'spacer',
@@ -48,6 +50,8 @@ function body(type: (typeof BLOCK_TYPES)[number]): BlockBody {
 			return { type, height_mm: 12, digits: true, align: 'center', fill: false, stretch: false };
 		case 'logo':
 			return { type, width_mm: 40, height_mm: 15, align: 'left' };
+		case 'pattern':
+			return { type, size_mm: 25, align: 'center' };
 		case 'qr':
 			return {
 				type,
@@ -71,11 +75,15 @@ function body(type: (typeof BLOCK_TYPES)[number]): BlockBody {
 	}
 }
 
-/** A new block of the type with its starting values, printed in both copies. */
-export function newBlock(type: (typeof BLOCK_TYPES)[number]): Block {
+/** A new block of the type with its starting values. The pattern is private to the service by default. */
+export function newBlock(
+	type: (typeof BLOCK_TYPES)[number],
+	layout: Layout = 'one_per_page'
+): Block {
 	// Calibration marks are the calibration label's own: the types are checked at run time too.
 	if (!(BLOCK_TYPES as readonly string[]).includes(type)) {
 		throw new Error(`A block of the type ${type} is not made here`);
 	}
-	return { copies: 'both', body: body(type) };
+	const copies = type === 'pattern' && layout !== 'one_per_page' ? 'service' : 'both';
+	return { copies, body: body(type) };
 }

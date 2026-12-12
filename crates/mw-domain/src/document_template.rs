@@ -172,6 +172,8 @@ pub enum BlockBody {
         caption: String,
         align: Align,
     },
+    /// Numbered unlock pattern; empty when the order has no pattern.
+    Pattern { size_mm: f32, align: Align },
     /// Two signature lines side by side, each after its caption.
     Signatures { left: String, right: String },
     /// A horizontal line across the column.
@@ -232,7 +234,7 @@ pub struct FieldRow {
 }
 
 pub const TEMPLATE_FILE_FORMAT: &str = "mwtemplate";
-pub const TEMPLATE_FILE_VERSION: u32 = 5;
+pub const TEMPLATE_FILE_VERSION: u32 = 6;
 pub const TEMPLATE_FILE_MAX_BYTES: usize = 1_048_576;
 
 const MAX_BLOCKS: usize = 200;
@@ -462,6 +464,9 @@ impl Template {
                 } => {
                     check_range(errors, format!("{at}.width_mm"), *width_mm, 5.0, 200.0);
                     check_range(errors, format!("{at}.height_mm"), *height_mm, 5.0, 100.0);
+                }
+                BlockBody::Pattern { size_mm, .. } => {
+                    check_range(errors, format!("{at}.size_mm"), *size_mm, 10.0, 100.0);
                 }
                 BlockBody::Qr {
                     link,
@@ -792,7 +797,7 @@ mod tests {
             pair("format_version", "unsupported")
         );
         assert_eq!(
-            code(&file("mwtemplate", 6, &t)),
+            code(&file("mwtemplate", 7, &t)),
             pair("format_version", "unsupported")
         );
         assert_eq!(code("{"), pair("file", "invalid"));
@@ -960,7 +965,7 @@ mod tests {
         v["format_version"] = "1".into();
         assert_eq!(code(v), pair("format", "invalid"));
         let mut v = ok;
-        v["format_version"] = 6.into();
+        v["format_version"] = 7.into();
         assert_eq!(code(v), pair("format_version", "unsupported"));
     }
 
@@ -1054,24 +1059,24 @@ mod tests {
     }
 
     #[test]
-    fn file_versions_1_to_5_read() {
+    fn file_versions_1_to_6_read() {
         let mut t = base(DocumentKind::IntakeAct);
         t.blocks = vec![
             code_block(5),
             qr(20.0, "{фирма.телеграм}".into(), String::new()),
         ];
-        for v in [1, 2, 3, 4, 5] {
+        for v in [1, 2, 3, 4, 5, 6] {
             assert!(
                 TemplateFile::parse(&file("mwtemplate", v, &t), DocumentKind::IntakeAct).is_ok()
             );
         }
         let e =
-            TemplateFile::parse(&file("mwtemplate", 6, &t), DocumentKind::IntakeAct).unwrap_err();
+            TemplateFile::parse(&file("mwtemplate", 7, &t), DocumentKind::IntakeAct).unwrap_err();
         assert_eq!(
             (e[0].field.as_str(), e[0].code.as_str()),
             ("format_version", "unsupported")
         );
-        assert_eq!(TemplateFile::new(t).format_version, 5);
+        assert_eq!(TemplateFile::new(t).format_version, 6);
     }
 
     #[test]
@@ -1093,8 +1098,24 @@ mod tests {
     }
 
     #[test]
-    fn version_5_is_current() {
-        assert_eq!(TEMPLATE_FILE_VERSION, 5);
+    fn pattern_round_trips_in_version_6_and_checks_size() {
+        assert_eq!(TEMPLATE_FILE_VERSION, 6);
+        let mut t = base(DocumentKind::IntakeAct);
+        let pattern = |size_mm| Block {
+            copies: CopyFilter::Service,
+            body: BlockBody::Pattern {
+                size_mm,
+                align: Align::Center,
+            },
+        };
+        t.blocks = vec![pattern(25.0)];
+        let encoded = file("mwtemplate", 6, &t);
+        assert!(encoded.contains("\"pattern\""));
+        assert_eq!(TemplateFile::parse(&encoded, t.kind).unwrap(), t);
+        for size in [9.9, 100.1, f32::NAN] {
+            t.blocks = vec![pattern(size)];
+            assert_eq!(errs(&t), [pair("blocks.0.size_mm", "out_of_range")]);
+        }
     }
 
     #[test]

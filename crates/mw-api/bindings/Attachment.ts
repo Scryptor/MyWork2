@@ -2,7 +2,7 @@
 import type { AttachmentKind } from "./AttachmentKind";
 
 /**
- * Вложение заказа.
+ * Вложение заказа, клиента, позиции склада или черновика.
  */
 export type Attachment = { 
 /**
@@ -13,6 +13,10 @@ id: number,
  * Номер заказа.
  */
 order_id: number | null, 
+/**
+ * Номер клиента у общего файла, не привязанного к заказу.
+ */
+client_id: number | null, 
 /**
  * Номер позиции склада (у фото позиции).
  */

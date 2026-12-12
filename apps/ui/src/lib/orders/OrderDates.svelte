@@ -5,10 +5,20 @@
 	import { errorMessage } from '#lib/api/client.js';
 	import { updateOrder } from '#lib/api/orders.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
-	import { isoDay, parseLocalDateTime, replaceDay } from '#lib/format/date.js';
+	import {
+		dayNumber,
+		formatDay,
+		formatRelative,
+		isoDay,
+		parseLocalDateTime,
+		replaceDay
+	} from '#lib/format/date.js';
+	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import DateInput from '#lib/ui/DateInput.svelte';
@@ -16,8 +26,19 @@
 	import { unsavedText } from './actions.svelte.js';
 	import type { OrderEditor } from './editor.svelte.js';
 
-	let { editor, issued }: { editor: OrderEditor; issued: boolean } = $props();
+	let {
+		editor,
+		issued,
+		editable = false
+	}: { editor: OrderEditor; issued: boolean; editable?: boolean } = $props();
 	const t = ru.order.dates;
+	let today = $state(isoDay(serverClock.now()));
+	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
+	const now = $derived(parseLocalDateTime(today) ?? serverClock.now());
+	const issuedAt = $derived(
+		editor.order.issued_at ? parseLocalDateTime(editor.order.issued_at) : null
+	);
+	const elapsed = $derived(issuedAt ? dayNumber(now) - dayNumber(issuedAt) : null);
 	let open = $state(false);
 	let busy = $state(false);
 	let error = $state('');
@@ -26,7 +47,6 @@
 	let handed = $state<string | null>(null);
 	let badReceived = $state(false);
 	let badHanded = $state(false);
-	const max = $derived(isoDay(serverClock.now()));
 	const reversed = $derived(received && handed && received > handed);
 	const canSave = $derived(!!received && !badReceived && !badHanded && !reversed);
 	const dayOf = (moment: string | null) => {
@@ -42,10 +62,11 @@
 		open = true;
 	}
 	$effect(() => {
-		if (open) return submitShortcut(() => void save());
+		if (!editable) open = false;
+		else if (open) return submitShortcut(() => void save());
 	});
 	async function save() {
-		if (!canSave || !received || !base || busy) return;
+		if (!editable || !canSave || !received || !base || busy) return;
 		const patch: OrderPatch = {};
 		if (received !== dayOf(base.received_at))
 			patch.received_at = replaceDay(base.received_at, received);
@@ -87,42 +108,64 @@
 	}
 </script>
 
-<Button size="sm" variant="ghost" icon={CalendarDays} onclick={begin}>{t.edit}</Button>
-<Dialog bind:open title={t.title} size="sm" dismissible={!busy}>
-	<div class="dates">
-		<DateInput
-			label={t.received}
-			required
-			bind:value={received}
-			bind:invalid={badReceived}
-			{max}
-			disabled={busy}
-		/>
-		{#if issued || base?.issued_at}
+<span>{ru.order.received(formatRelative(editor.order.received_at, now))}</span>
+{#if issuedAt}
+	<span class="issued">
+		<time datetime={isoDay(issuedAt)}>{t.issuedOn(formatDay(issuedAt), issued)}</time>
+		{#if elapsed !== null && elapsed >= 0}
+			<Badge tone="accent"
+				>{elapsed === 0
+					? ru.period.today
+					: t.daysAgo(countLabel(elapsed, ru.period.dayForms))}</Badge
+			>
+		{/if}
+	</span>
+{/if}
+{#if editable}
+	<Button size="sm" variant="ghost" icon={CalendarDays} onclick={begin}>{t.edit}</Button>
+	<Dialog bind:open title={t.title} size="sm" dismissible={!busy}>
+		<div class="dates">
 			<DateInput
-				label={t.issued}
-				bind:value={handed}
-				bind:invalid={badHanded}
-				{max}
+				label={t.received}
+				required
+				bind:value={received}
+				bind:invalid={badReceived}
+				max={today}
 				disabled={busy}
 			/>
-		{/if}
-		{#if error || reversed}<Callout tone="danger">{error || t.range}</Callout>{/if}
-		<span class="muted">{t.hint}</span>
-	</div>
-	{#snippet footer()}
-		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
-		<Button
-			variant="primary"
-			shortcut="Mod+Enter"
-			{busy}
-			disabled={!canSave}
-			onclick={() => void save()}>{t.save}</Button
-		>
-	{/snippet}
-</Dialog>
+			{#if issued || base?.issued_at}
+				<DateInput
+					label={t.issued}
+					bind:value={handed}
+					bind:invalid={badHanded}
+					max={today}
+					disabled={busy}
+				/>
+			{/if}
+			{#if error || reversed}<Callout tone="danger">{error || t.range}</Callout>{/if}
+			<span class="muted">{t.hint}</span>
+		</div>
+		{#snippet footer()}
+			<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
+			<Button
+				variant="primary"
+				shortcut="Mod+Enter"
+				{busy}
+				disabled={!canSave}
+				onclick={() => void save()}>{t.save}</Button
+			>
+		{/snippet}
+	</Dialog>
+{/if}
 
 <style>
+	.issued {
+		display: inline-flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-1-5);
+		color: var(--text-2);
+	}
 	.dates {
 		display: grid;
 		gap: var(--space-3);

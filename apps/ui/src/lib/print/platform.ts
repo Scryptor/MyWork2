@@ -36,6 +36,9 @@ export const listPrinters = () => call<PrinterInfo[]>('list_printers');
 
 export const printFormat = () => call<PrintFormat>('print_format');
 
+/** Разрешение растра актов для выбранного принтера Windows с учётом предела сервера. */
+export const printerDpi = (printer: string) => call<number>('printer_dpi', { printer });
+
 /** The name to print on: the chosen printer, or for null the system's default one. */
 async function resolvePrinter(printer: string | null): Promise<string> {
 	if (printer !== null) return printer;
@@ -67,6 +70,7 @@ export async function printPages(opts: {
 	dpi: number;
 	widthMm: number;
 	heightMm: number;
+	label: boolean;
 	copies: number;
 }): Promise<void> {
 	const printer = await resolvePrinter(opts.printer);
@@ -76,6 +80,7 @@ export async function printPages(opts: {
 		dpi: opts.dpi,
 		widthMm: opts.widthMm,
 		heightMm: opts.heightMm,
+		label: opts.label,
 		copies: opts.copies
 	});
 }

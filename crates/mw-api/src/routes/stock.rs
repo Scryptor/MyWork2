@@ -4,7 +4,10 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
 use axum::http::StatusCode;
-use mw_core::{Attachment, NewStockItem, PageRequest, StockItem, StockItemPatch, StockSummary};
+use mw_core::{
+    Attachment, NewStockItem, PageRequest, StockItem, StockItemPatch, StockOriginalText,
+    StockSummary,
+};
 
 use crate::DEFAULT_PAGE_LIMIT;
 use crate::auth::CurrentActor;
@@ -71,6 +74,23 @@ pub(super) async fn get_stock_item(
     Path(id): Path<i64>,
 ) -> Result<Json<StockItem>, ApiError> {
     Ok(Json(state.core.get_stock_item(&actor, id).await?))
+}
+
+/// Длинные исходные тексты позиции из MyWork 2 (право stock_view).
+#[utoipa::path(
+    get,
+    path = "/api/v1/stock/{id}/original",
+    tag = "Склад",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер позиции")),
+    responses((status = 200, description = "Исходное наименование и примечание", body = StockOriginalText))
+)]
+pub(super) async fn stock_original_text(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<StockOriginalText>, ApiError> {
+    Ok(Json(state.core.stock_original_text(&actor, id).await?))
 }
 
 /// Новая позиция склада (право `stock_create`). Не переданное поле — пустое (ноль).

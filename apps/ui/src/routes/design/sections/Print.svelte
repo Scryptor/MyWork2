@@ -26,6 +26,7 @@
 		return {
 			layout: isLabel(kind) ? 'one_per_page' : 'sheet_per_copy',
 			barcode_text_only: false,
+			qr_min_size_mm: null,
 			standard_fallback: false,
 			dpi: 110,
 			width_mm: width,

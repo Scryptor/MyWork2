@@ -1,4 +1,4 @@
-//! Вложения заказов и черновиков приёма: загрузка, отдача файлов, подписи, удаление.
+//! Вложения заказов, клиентов и черновиков приёма: загрузка, отдача файлов, подписи, удаление.
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -77,6 +77,53 @@ pub(super) async fn upload_order_attachment(
     ))
 }
 
+/// Общие файлы клиента по порядку добавления (право `clients_view`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/clients/{id}/attachments",
+    tag = "Вложения",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер клиента")),
+    responses((status = 200, description = "Файлы клиента без вложений заказов", body = Vec<Attachment>))
+)]
+pub(super) async fn list_client_attachments(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Attachment>>, ApiError> {
+    Ok(Json(state.core.list_client_attachments(&actor, id).await?))
+}
+
+/// Загрузка файла к клиенту (права `clients_view` и `clients_edit`). Не больше 25 МБ.
+/// Файл сохраняется в исходном виде, в том числе изображение.
+#[utoipa::path(
+    post,
+    path = "/api/v1/clients/{id}/attachments",
+    tag = "Вложения",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер клиента"), AttachmentNameQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 201, description = "Файл добавлен", body = Attachment))
+)]
+pub(super) async fn upload_client_attachment(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+    Query(q): Query<AttachmentNameQuery>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<(StatusCode, Json<Attachment>), ApiError> {
+    let name = checked_name(&q.name)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .core
+                .add_client_attachment(&actor, id, &name, body?.to_vec())
+                .await?,
+        ),
+    ))
+}
+
 /// Вложения черновика приёма (право `orders_create`).
 #[utoipa::path(
     get,
@@ -143,7 +190,7 @@ pub(super) async fn discard_draft(
 }
 
 /// Подпись вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;
-/// у фото позиции склада — `stock_edit`).
+/// у фото позиции склада — `stock_edit`, у файла клиента — `clients_view` и `clients_edit`).
 #[utoipa::path(
     patch,
     path = "/api/v1/attachments/{id}",
@@ -168,7 +215,7 @@ pub(super) async fn update_attachment(
 }
 
 /// Удаление вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;
-/// у фото позиции склада — `stock_edit`).
+/// у фото позиции склада — `stock_edit`, у файла клиента — `clients_view` и `clients_edit`).
 #[utoipa::path(
     delete,
     path = "/api/v1/attachments/{id}",
@@ -186,7 +233,7 @@ pub(super) async fn delete_attachment(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Файл вложения (достаточно войти; у фото позиции склада — право `stock_view`).
+/// Файл вложения (достаточно войти, для склада нужно право `stock_view`, для клиента — `clients_view`).
 #[utoipa::path(
     get,
     path = "/api/v1/attachments/{id}/file",
@@ -247,7 +294,11 @@ async fn serve(
     // Файл под данным `id` не меняется.
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
+        if file.cacheable {
+            HeaderValue::from_static("private, max-age=31536000, immutable")
+        } else {
+            HeaderValue::from_static("private, no-store")
+        },
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,

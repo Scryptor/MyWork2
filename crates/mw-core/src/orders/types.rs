@@ -34,11 +34,40 @@ pub struct NewWarrantyCase {
     pub at: Option<NaiveDateTime>,
 }
 
+/// Результат выдачи без ремонта. Сумма заменяет цену ремонта, скидку и срочность.
+#[derive(Clone, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WithoutRepair {
+    pub outcome: mw_domain::issue::NoRepairOutcome,
+    /// Причина отказа, результат диагностики или причина невозможности ремонта для акта.
+    pub reason: String,
+    /// Стоимость диагностики в копейках, ноль для бесплатной выдачи.
+    pub diagnostic_price: Money,
+    /// Мастер обязателен, кроме бесплатного отказа клиента.
+    #[serde(deserialize_with = "crate::patch::required_nullable")]
+    #[schema(required = true)]
+    pub master_user_id: Option<i64>,
+}
+
+impl std::fmt::Debug for WithoutRepair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WithoutRepair")
+            .field("outcome", &self.outcome)
+            .field("diagnostic_price", &self.diagnostic_price)
+            .field("master_user_id", &self.master_user_id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Выдача заказа: необязательный выдающий статус и оплата в той же транзакции.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct IssueRequest {
+    /// Возврат без ремонта. Если поле отсутствует, действуют обычные правила выдачи.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub without_repair: Option<WithoutRepair>,
     /// Статус вида «выдан»; не передан — первый неархивный такой.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]

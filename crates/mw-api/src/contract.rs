@@ -49,6 +49,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::DictionaryItemPatch::export_all(&cfg)?;
     mw_core::CatalogUsage::export_all(&cfg)?;
     mw_core::DictionaryRename::export_all(&cfg)?;
+    mw_core::DictionaryStockPreview::export_all(&cfg)?;
     mw_core::DictionaryMerge::export_all(&cfg)?;
     mw_core::RewriteResult::export_all(&cfg)?;
     NewServicePoint::export_all(&cfg)?;
@@ -84,6 +85,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     StockListQuery::export_all(&cfg)?;
     StockPage::export_all(&cfg)?;
     mw_core::StockItem::export_all(&cfg)?;
+    mw_core::StockOriginalText::export_all(&cfg)?;
     mw_core::NewStockItem::export_all(&cfg)?;
     mw_core::StockItemPatch::export_all(&cfg)?;
     mw_core::StockSortField::export_all(&cfg)?;

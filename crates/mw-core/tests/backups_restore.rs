@@ -700,11 +700,112 @@ async fn a_new_base_after_a_broken_step_two_never_replaces_the_safety_copy() {
         let e = apply_pending_restore(&data).await.unwrap_err();
         let text = e.to_string();
         assert!(text.contains("страховочная копия цела"), "{text}");
+        assert!(
+            text.contains("mywork.db") && text.contains("отдельную папку"),
+            "{text}"
+        );
         assert_eq!(orders_in(&safety.join("mywork.db")).await, 2);
         assert_eq!(orders_in(&data.join("mywork.db")).await, 0);
         assert_eq!(files(&data.join("attachments")), files_ab);
         assert!(!safety.join("attachments").exists());
         assert!(data.join(RESTORE_MARKER).exists());
+    }
+}
+
+#[tokio::test]
+async fn a_foreign_database_after_step_two_stays_untouched_until_moved_away() {
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let p = prepare(&env).await;
+        p.core.request_restore(&admin(), &p.name).await.unwrap();
+        close(p.core, p.db).await;
+        let data = &env.data;
+        assert!(
+            apply_pending_restore_until(data, RestoreStop::AfterMovedAside)
+                .await
+                .is_err()
+        );
+        let file = data.join("mywork.db");
+        std::fs::write(&file, b"foreign").unwrap();
+        let err = apply_pending_restore(data).await.unwrap_err().to_string();
+        assert!(
+            err.contains("mywork.db") && err.contains("отдельную папку"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"foreign");
+        assert!(data.join(RESTORE_STAGING).join("mywork.db").is_file());
+        assert!(!data.join("attachments").exists());
+        std::fs::rename(file, data.join("foreign.db")).unwrap();
+        // Журнал посторонней базы тоже не должен достаться восстанавливаемому файлу.
+        for sidecar in ["mywork.db-shm", "mywork.db-wal", "mywork.db-journal"] {
+            std::fs::write(data.join(sidecar), b"foreign").unwrap();
+            let err = apply_pending_restore(data).await.unwrap_err().to_string();
+            assert!(err.contains(sidecar), "{err}");
+            assert_eq!(std::fs::read(data.join(sidecar)).unwrap(), b"foreign");
+            assert!(data.join(RESTORE_STAGING).join("mywork.db").is_file());
+            std::fs::remove_file(data.join(sidecar)).unwrap();
+        }
+        let result = apply_pending_restore(data).await.unwrap().unwrap();
+        assert!(result.ok);
+        check_restored(&env, &p.files_a, &p.files_ab, &result.safety.unwrap()).await;
+    }
+}
+
+#[tokio::test]
+async fn choosing_a_copy_does_not_replace_a_pending_request_or_foreign_staging() {
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let p = prepare(&env).await;
+        let at = p.core.now();
+        let path = env.backups().join(&p.name);
+        close(p.core, p.db).await;
+        let data = &env.data;
+        let stage = data.join(RESTORE_STAGING);
+        std::fs::create_dir(&stage).unwrap();
+        let foreign = stage.join("other.db");
+        std::fs::write(&foreign, b"foreign").unwrap();
+        assert!(
+            mw_core::backups::schedule_restore(data, &path, at, "Тест")
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
+        assert!(!data.join(RESTORE_MARKER).exists());
+        std::fs::rename(stage, data.join("other")).unwrap();
+        mw_core::backups::schedule_restore(data, &path, at, "Тест")
+            .await
+            .unwrap();
+        let original = std::fs::read(data.join(RESTORE_MARKER)).unwrap();
+        assert!(
+            mw_core::backups::schedule_restore(data, &path, at, "Другой")
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(data.join(RESTORE_MARKER)).unwrap(), original);
+    }
+}
+
+#[tokio::test]
+async fn restore_rejects_an_incomplete_manual_copy_before_replacing_the_database() {
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let p = prepare(&env).await;
+        let copy = env.backups().join(&p.name);
+        std::fs::remove_file(copy.join("attachments").join(&p.files_a[0])).unwrap();
+        let err = p.core.request_restore(&admin(), &p.name).await.unwrap_err();
+        assert_eq!(validation(err), [("name".into(), "backup_damaged".into())]);
+        assert!(!env.data.join(RESTORE_MARKER).exists());
+        assert_eq!(orders(&p.core).await, 2);
+        close(p.core, p.db).await;
     }
 }
 

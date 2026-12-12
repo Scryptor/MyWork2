@@ -8,6 +8,8 @@
 	import { errorMessage } from '#lib/api/client.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { isTauri } from '#lib/platform/tauri.js';
+	import UpdateSettings from '#lib/settings/UpdateSettings.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -15,6 +17,7 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 	const t = ru.settings;
+	const versionLabel = isTauri() ? ru.updates.serverVersion : t.version;
 	let about = $state<AboutInfo | null>(null);
 	let failure = $state<string | null>(null);
 	const readonly = !app.can('settings_manage');
@@ -40,11 +43,13 @@
 
 <h1 class="title">{t.about}</h1>
 
+<UpdateSettings manage={!readonly} />
+
 {#if readonly}
 	<Callout tone="info">{t.readOnly}</Callout>
 	<Card>
 		<dl class="kv">
-			<dt>{t.version}</dt>
+			<dt>{versionLabel}</dt>
 			<dd>{app.server.version}</dd>
 		</dl>
 	</Card>
@@ -53,7 +58,7 @@
 {:else if about}
 	<Card>
 		<dl class="kv">
-			<dt>{t.version}</dt>
+			<dt>{versionLabel}</dt>
 			<dd>{about.version}</dd>
 			<dt>{t.database}</dt>
 			<dd>{about.database}</dd>

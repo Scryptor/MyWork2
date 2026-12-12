@@ -429,24 +429,18 @@ fn row(label: &str, bold: bool) -> FieldRow {
 #[test]
 fn bold_row_is_bold() {
     let opts = sticker_options(None, None);
-    let bold_markers = |rows| {
-        crate::to_typst(&rows_template(rows), &opts)
-            .matches("weight: \"bold\"")
-            .count()
+    // В преамбуле полужирными печатаются номера точек графического ключа.
+    // Здесь проверяем только ячейки таблицы, отдельно подпись и значение.
+    let cells = |bold| {
+        let rows = vec![row("Первая", false), row("Вторая", bold)];
+        let source = crate::to_typst(&rows_template(rows), &opts);
+        let (_, table) = source.split_once("let cells = ()").expect("начало таблицы");
+        let (cells, _) = table.split_once("if cells.len()").expect("конец таблицы");
+        cells.to_owned()
     };
-    assert_eq!(
-        bold_markers(vec![row("Первая", false), row("Вторая", false)]),
-        0
-    );
-    // The label and the value of the one bold row, and nothing else.
-    assert_eq!(
-        bold_markers(vec![row("Первая", false), row("Вторая", true)]),
-        2
-    );
-    let source = crate::to_typst(
-        &rows_template(vec![row("Первая", false), row("Вторая", true)]),
-        &opts,
-    );
+    assert_eq!(cells(false).matches("weight: \"bold\"").count(), 0);
+    let source = cells(true);
+    assert_eq!(source.matches("weight: \"bold\"").count(), 2);
     let first = source.find("\"Первая\"").expect("first row");
     let second = source.find("\"Вторая\"").expect("second row");
     let bold = source.find("weight: \"bold\"").expect("bold");

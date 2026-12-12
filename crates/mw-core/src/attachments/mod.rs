@@ -1,5 +1,6 @@
-//! Вложения заказов: фото и файлы. Файлы лежат на диске, в базе — только описание.
+//! Вложения заказов и клиентов, фото склада и логотип. Файлы лежат на диске, в базе — только описание.
 
+mod clients;
 mod drafts;
 mod logo;
 mod photo;
@@ -65,7 +66,7 @@ pub enum AttachmentVariant {
     Thumb,
 }
 
-/// Вложение заказа.
+/// Вложение заказа, клиента, позиции склада или черновика.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct Attachment {
     /// Номер вложения.
@@ -73,6 +74,9 @@ pub struct Attachment {
     /// Номер заказа.
     #[schema(required = true)]
     pub order_id: Option<i64>,
+    /// Номер клиента у общего файла, не привязанного к заказу.
+    #[schema(required = true)]
+    pub client_id: Option<i64>,
     /// Номер позиции склада (у фото позиции).
     #[schema(required = true)]
     pub stock_item_id: Option<i64>,
@@ -99,6 +103,8 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttachmentFile {
     pub path: PathBuf,
+    /// Повторное скачивание общих файлов клиента требует свежей проверки прав.
+    pub cacheable: bool,
     pub content_type: String,
     pub name: String,
 }
@@ -115,6 +121,7 @@ pub(crate) fn to_api(m: attachment::Model, missing: bool) -> Attachment {
     Attachment {
         id: m.id,
         order_id: m.order_id,
+        client_id: m.client_id,
         stock_item_id: m.stock_item_id,
         kind: kind_of(&m),
         name: m.name,
@@ -129,11 +136,11 @@ pub(crate) fn to_api(m: attachment::Model, missing: bool) -> Attachment {
     }
 }
 
-/// Право на подпись и удаление вложения: фото позиции склада — у того, кто правит склад; фото
-/// приёма (черновика) — у того, кто принимает или правит заказы; вложение заказа — только у того,
-/// кто правит заказы.
+/// Право на подпись и удаление определяется владельцем вложения.
 fn require_edit(actor: &Actor, m: &attachment::Model) -> Result<(), CoreError> {
-    if m.stock_item_id.is_some() {
+    if m.client_id.is_some() {
+        clients::require_edit(actor)
+    } else if m.stock_item_id.is_some() {
         actor.require(Permission::StockEdit)
     } else if m.order_id.is_none() && m.draft_key.is_some() {
         actor.require_any(&[Permission::OrdersEdit, Permission::OrdersCreate])
@@ -188,7 +195,9 @@ impl Core {
             .await?
             .filter(|m| m.kind != LOGO_KIND)
             .ok_or_else(not_found)?;
-        // Фото позиции склада видит тот, кто видит склад; остальные вложения — любой вошедший.
+        if m.client_id.is_some() {
+            actor.require(Permission::ClientsView)?;
+        }
         if m.stock_item_id.is_some() {
             actor.require(Permission::StockView)?;
         }
@@ -198,6 +207,7 @@ impl Core {
         if variant == AttachmentVariant::Full {
             return Ok(AttachmentFile {
                 path: main,
+                cacheable: m.client_id.is_none(),
                 content_type: m.content_type,
                 name: m.name,
             });
@@ -217,6 +227,7 @@ impl Core {
                 path,
                 content_type: "image/jpeg".into(),
                 name: thumb_name,
+                cacheable: true,
             });
         }
         let rel = store::thumb_rel(&m.path);
@@ -253,6 +264,7 @@ impl Core {
         }
         Ok(AttachmentFile {
             path: target,
+            cacheable: true,
             content_type: "image/jpeg".into(),
             name: thumb_name,
         })
@@ -298,7 +310,7 @@ impl Core {
             NewAuditEntry {
                 action: "attachment.caption",
                 order_id: current.order_id,
-                client_id: None,
+                client_id: current.client_id,
                 stock_item_id: current.stock_item_id,
                 summary: format!("Подпись к файлу «{}»: {caption}", current.name),
                 details: Some(serde_json::json!({
@@ -333,7 +345,7 @@ impl Core {
             NewAuditEntry {
                 action: "attachment.deleted",
                 order_id: current.order_id,
-                client_id: None,
+                client_id: current.client_id,
                 stock_item_id: current.stock_item_id,
                 summary: format!("Удалён файл «{}»", current.name),
                 details: Some(serde_json::json!({
@@ -366,9 +378,19 @@ pub(crate) async fn prepare_and_write(
     name: String,
     bytes: Vec<u8>,
 ) -> Result<Written, CoreError> {
+    write_upload(data_dir, rel_dir, move || {
+        photo::prepare_upload(&name, bytes)
+    })
+    .await
+}
+
+async fn write_upload(
+    data_dir: PathBuf,
+    rel_dir: String,
+    prepare: impl FnOnce() -> Result<photo::Prepared, CoreError> + Send + 'static,
+) -> Result<Written, CoreError> {
     tokio::task::spawn_blocking(move || {
-        let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-        let prepared = photo::prepare_upload(&name, bytes)?;
+        let prepared = prepare()?;
         let file_name = if prepared.ext.is_empty() {
             uuid::Uuid::new_v4().to_string()
         } else {
@@ -396,11 +418,7 @@ pub(crate) async fn prepare_and_write(
             store::remove_files(&files);
             return Err(CoreError::Internal(format!("файл не записан: {e}")));
         }
-        let size = if prepared.photo {
-            i64::try_from(prepared.main.len()).unwrap_or(size)
-        } else {
-            size
-        };
+        let size = i64::try_from(prepared.main.len()).unwrap_or(i64::MAX);
         Ok(Written {
             prepared,
             path,
@@ -442,6 +460,7 @@ impl Written {
             legacy: Set(false),
             created_at: Set(created_at),
             stock_item_id: Set(None),
+            client_id: Set(None),
         }
     }
 
@@ -512,19 +531,25 @@ impl Core {
         order_id: i64,
         written: Written,
     ) -> Result<attachment::Model, CoreError> {
-        let now = self.now();
-        let model = written
-            .into_active(Some(order_id), None, now)
-            .insert(tx)
-            .await?;
+        let active = written.into_active(Some(order_id), None, self.now());
+        self.insert_attachment(tx, actor, active).await
+    }
+
+    async fn insert_attachment(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        actor: &Actor,
+        active: attachment::ActiveModel,
+    ) -> Result<attachment::Model, CoreError> {
+        let model = active.insert(tx).await?;
         write_audit(
             tx,
-            now,
+            model.created_at,
             actor,
             NewAuditEntry {
                 action: "attachment.added",
-                order_id: Some(order_id),
-                client_id: None,
+                order_id: model.order_id,
+                client_id: model.client_id,
                 stock_item_id: None,
                 summary: format!("Добавлен файл «{}»", model.name),
                 details: Some(serde_json::json!({

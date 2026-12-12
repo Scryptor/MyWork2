@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.6"
+    "version": "0.1.0"
   },
   "paths": {
     "/api/v1/about": {
@@ -475,7 +475,7 @@
         "tags": [
           "Вложения"
         ],
-        "summary": "Удаление вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;\nу фото позиции склада — `stock_edit`).",
+        "summary": "Удаление вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;\nу фото позиции склада — `stock_edit`, у файла клиента — `clients_view` и `clients_edit`).",
         "operationId": "delete_attachment",
         "parameters": [
           {
@@ -514,7 +514,7 @@
         "tags": [
           "Вложения"
         ],
-        "summary": "Подпись вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;\nу фото позиции склада — `stock_edit`).",
+        "summary": "Подпись вложения (право `orders_edit`; у фото черновика приёма — `orders_create` или `orders_edit`;\nу фото позиции склада — `stock_edit`, у файла клиента — `clients_view` и `clients_edit`).",
         "operationId": "update_attachment",
         "parameters": [
           {
@@ -572,7 +572,7 @@
         "tags": [
           "Вложения"
         ],
-        "summary": "Файл вложения (достаточно войти; у фото позиции склада — право `stock_view`).",
+        "summary": "Файл вложения (достаточно войти, для склада нужно право `stock_view`, для клиента — `clients_view`).",
         "operationId": "attachment_file",
         "parameters": [
           {
@@ -1667,6 +1667,123 @@
         ]
       }
     },
+    "/api/v1/clients/{id}/attachments": {
+      "get": {
+        "tags": [
+          "Вложения"
+        ],
+        "summary": "Общие файлы клиента по порядку добавления (право `clients_view`).",
+        "operationId": "list_client_attachments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер клиента",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Файлы клиента без вложений заказов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Attachment"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Вложения"
+        ],
+        "summary": "Загрузка файла к клиенту (права `clients_view` и `clients_edit`). Не больше 25 МБ.\nФайл сохраняется в исходном виде, в том числе изображение.",
+        "operationId": "upload_client_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер клиента",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Имя файла, как у пользователя: 1–255 знаков.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Файл добавлен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/clients/{id}/merged-into": {
       "get": {
         "tags": [
@@ -2142,7 +2259,7 @@
         "tags": [
           "Настройки и справочники"
         ],
-        "summary": "Переименование значения справочника; при `in_orders` прежнее значение заменяется и в неудалённых\nзаказах (для «Откуда узнали» — в клиентах), каждый как обычная правка (право `settings_manage`).",
+        "summary": "Переименование значения справочника; при `in_orders` прежнее значение заменяется и в неудалённых\nзаказах (для «Откуда узнали» — в клиентах), каждый как обычная правка (право `settings_manage`).\nДля замены на складе по `stock_preview` дополнительно нужны `stock_view` и `stock_edit`.",
         "operationId": "rename_dictionary_item",
         "parameters": [
           {
@@ -2173,6 +2290,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RewriteResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/dictionary-items/{id}/stock-preview": {
+      "post": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Позиции для замены бренда, цвета или типа устройства (права settings_manage и stock_view).",
+        "operationId": "dictionary_stock_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер значения",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictionaryValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Затронутые позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictionaryStockPreview"
                 }
               }
             }
@@ -8444,6 +8619,54 @@
         ]
       }
     },
+    "/api/v1/stock/{id}/original": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Длинные исходные тексты позиции из MyWork 2 (право stock_view).",
+        "operationId": "stock_original_text",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Исходное наименование и примечание",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockOriginalText"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/{id}/photos": {
       "get": {
         "tags": [
@@ -9389,10 +9612,11 @@
       },
       "Attachment": {
         "type": "object",
-        "description": "Вложение заказа.",
+        "description": "Вложение заказа, клиента, позиции склада или черновика.",
         "required": [
           "id",
           "order_id",
+          "client_id",
           "stock_item_id",
           "kind",
           "name",
@@ -9409,6 +9633,14 @@
           "caption": {
             "type": "string",
             "description": "Подпись."
+          },
+          "client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Номер клиента у общего файла, не привязанного к заказу."
           },
           "content_type": {
             "type": "string"
@@ -10172,6 +10404,30 @@
           },
           {
             "type": "object",
+            "description": "Numbered unlock pattern; empty when the order has no pattern.",
+            "required": [
+              "size_mm",
+              "align",
+              "type"
+            ],
+            "properties": {
+              "align": {
+                "$ref": "#/components/schemas/Align"
+              },
+              "size_mm": {
+                "type": "number",
+                "format": "float"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pattern"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Two signature lines side by side, each after its caption.",
             "required": [
               "left",
@@ -10767,9 +11023,21 @@
           "user_id",
           "name",
           "permissions",
-          "open_mode"
+          "open_mode",
+          "interrupted_import"
         ],
         "properties": {
+          "interrupted_import": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportJob",
+                "description": "Отчёт переноса, прерванного до установки файлов. Только для тех, кому доступен отчёт."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "Имя для показа и журнала действий."
@@ -10945,12 +11213,64 @@
             "type": "boolean",
             "description": "Заменить прежнее значение и в неудалённых заказах (для «Откуда узнали» — в клиентах);\nсравнение без учёта регистра. Гарантия: только если срок, выведенный из текста, у заказов не\nменяется, иначе ошибка `value: changes_term`."
           },
+          "stock_preview": {
+            "type": "string",
+            "description": "Для бренда, цвета или типа устройства дополнительно заменить значение в позициях\nиз подтверждённого просмотра. Без этого поля склад не меняется."
+          },
           "value": {
             "type": "string",
             "description": "Новый текст значения."
           }
         },
         "additionalProperties": false
+      },
+      "DictionaryStockMatch": {
+        "type": "object",
+        "description": "Позиция в предварительном просмотре замены.",
+        "required": [
+          "id",
+          "version",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DictionaryStockPreview": {
+        "type": "object",
+        "description": "Позиции, которые изменит замена значения в справочнике.",
+        "required": [
+          "from",
+          "items",
+          "token"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Значение в справочнике на момент просмотра."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictionaryStockMatch"
+            },
+            "description": "Только неудалённые позиции, где действительно изменится текст."
+          },
+          "token": {
+            "type": "string",
+            "description": "Передать в stock_preview при подтверждении замены на складе."
+          }
+        }
       },
       "DictionaryValue": {
         "type": "object",
@@ -11074,6 +11394,7 @@
         "description": "Документ как страницы PNG.",
         "required": [
           "barcode_text_only",
+          "qr_min_size_mm",
           "standard_fallback",
           "layout",
           "dpi",
@@ -11107,6 +11428,15 @@
               "type": "string"
             },
             "description": "Страницы: PNG в base64."
+          },
+          "qr_min_size_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Рекомендуемая сторона QR-кода в мм, если на наклейке меньше трёх точек принтера на модуль.\nПри неизвестном разрешении принтера или отсутствии предупреждения — null.",
+            "minimum": 0
           },
           "standard_fallback": {
             "type": "boolean",
@@ -11291,6 +11621,7 @@
           "validation",
           "too_many_attempts",
           "unavailable",
+          "timeout",
           "internal"
         ]
       },
@@ -11652,6 +11983,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Статус вида «выдан»; не передан — первый неархивный такой."
+          },
+          "without_repair": {
+            "$ref": "#/components/schemas/WithoutRepair",
+            "description": "Возврат без ремонта. Если поле отсутствует, действуют обычные правила выдачи."
           }
         },
         "additionalProperties": false
@@ -12837,6 +13172,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "NoRepairOutcome": {
+        "type": "string",
+        "enum": [
+          "declined",
+          "diagnostics",
+          "impossible"
+        ]
       },
       "Order": {
         "type": "object",
@@ -14415,7 +14758,8 @@
         "description": "Итог переименования или объединения.",
         "required": [
           "item",
-          "records_changed"
+          "records_changed",
+          "stock_changed"
         ],
         "properties": {
           "item": {
@@ -14426,6 +14770,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Сколько заказов изменено (для «Откуда узнали» — клиентов).",
+            "minimum": 0
+          },
+          "stock_changed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Сколько позиций изменено при отдельном выборе склада для общего справочника.",
             "minimum": 0
           }
         }
@@ -15140,6 +15490,28 @@
         },
         "additionalProperties": false
       },
+      "StockOriginalText": {
+        "type": "object",
+        "description": "Исходные длинные поля позиции из MyWork 2. Поле в пределах обычной длины не передаётся.",
+        "required": [
+          "name",
+          "note"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "StockPage": {
         "type": "object",
         "description": "Страница склада.",
@@ -15711,6 +16083,38 @@
           "days",
           "months"
         ]
+      },
+      "WithoutRepair": {
+        "type": "object",
+        "description": "Результат выдачи без ремонта. Сумма заменяет цену ремонта, скидку и срочность.",
+        "required": [
+          "outcome",
+          "reason",
+          "diagnostic_price",
+          "master_user_id"
+        ],
+        "properties": {
+          "diagnostic_price": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Стоимость диагностики в копейках, ноль для бесплатной выдачи."
+          },
+          "master_user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Мастер обязателен, кроме бесплатного отказа клиента."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NoRepairOutcome"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Причина отказа, результат диагностики или причина невозможности ремонта для акта."
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

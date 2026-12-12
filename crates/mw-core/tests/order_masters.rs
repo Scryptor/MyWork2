@@ -473,6 +473,7 @@ async fn the_masters_dictionary_takes_no_new_values() -> Result<(), CoreError> {
                     DictionaryRename {
                         value: "Новый".into(),
                         in_orders: true,
+                        stock_preview: None,
                     },
                 )
                 .await

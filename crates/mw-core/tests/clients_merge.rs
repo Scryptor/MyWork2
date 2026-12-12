@@ -335,3 +335,38 @@ async fn previous_links_point_to_the_surviving_client_after_two_merges() -> Resu
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn merge_keeps_both_files_with_the_same_name() -> Result<(), CoreError> {
+    for t in cores().await {
+        let dir = tempfile::tempdir().map_err(|e| CoreError::Internal(e.to_string()))?;
+        let core = t.core.clone().with_attachments_dir(dir.path().into());
+        let target = make_client(&t, "Основной", &[]).await;
+        let source = make_client(&t, "Дубликат", &[]).await;
+        for (client, value) in [(&target, 1), (&source, 2)] {
+            core.add_client_attachment(&admin(), client.id, "плата.brd", vec![value])
+                .await?;
+        }
+        core.merge_clients(&admin(), merge(&target, &[(source.id, source.version)]))
+            .await?;
+        let files = core.list_client_attachments(&admin(), target.id).await?;
+        assert_eq!(files.len(), 2);
+        for (file, value) in files.iter().zip([1, 2]) {
+            assert_eq!(file.client_id, Some(target.id));
+            let original = core
+                .attachment_file(&admin(), file.id, mw_core::AttachmentVariant::Full)
+                .await?;
+            assert_eq!(std::fs::read(original.path).ok(), Some(vec![value]));
+        }
+        assert!(matches!(
+            core.list_client_attachments(&admin(), source.id).await,
+            Err(CoreError::NotFound { .. })
+        ));
+        assert!(matches!(
+            core.add_client_attachment(&admin(), source.id, "x", vec![3])
+                .await,
+            Err(CoreError::NotFound { .. })
+        ));
+    }
+    Ok(())
+}

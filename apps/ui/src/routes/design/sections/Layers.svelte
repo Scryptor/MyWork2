@@ -6,6 +6,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { goto, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { displayName } from '#lib/format/name.js';
 	import {
@@ -38,13 +39,18 @@
 	} as const;
 
 	let picked = $state('');
-	const MENU: MenuItem[] = [
-		{ label: 'Печать', icon: Printer, shortcut: 'Mod+P', onselect: () => (picked = 'Печать') },
+	const MENU = $derived<MenuItem[]>([
+		{
+			label: 'Печать',
+			icon: Printer,
+			shortcut: workspaceKeys.value.printAct,
+			onselect: () => (picked = 'Печать')
+		},
 		{ label: 'Дублировать', icon: Copy, onselect: () => (picked = 'Дублировать') },
 		{ label: 'Вернуть в работу', disabled: true, onselect: () => (picked = 'Вернуть в работу') },
 		{ separator: true },
 		{ label: 'Удалить', icon: Trash2, danger: true, onselect: () => (picked = 'Удалить') }
-	];
+	]);
 	/** A heading names the items after it (a group for screen readers); arrows go over it. */
 	const GROUPED: MenuItem[] = [
 		{ label: 'Ждёт запчасть', onselect: () => (picked = 'Ждёт запчасть') },
@@ -99,7 +105,7 @@
 		sheetOpen = true;
 	});
 	$effect(() =>
-		registerHotkey('N', () => {
+		registerHotkey(workspaceKeys.value.intake, () => {
 			sheetOnNavigate = true;
 			void goto(resolve('/design'), { replace: true });
 		})
@@ -221,7 +227,9 @@
 	<Button onclick={() => clicks++}>Счётчик: {clicks}</Button>
 	<Button onclick={() => (sheetOpen = true)}>Открыть широкую панель</Button>
 	<span class="muted">Принято: {accepted}</span>
-	<span class="muted">Открыть с переходом по странице: <Kbd shortcut="N" /></span>
+	<span class="muted"
+		>Открыть с переходом по странице: <Kbd shortcut={workspaceKeys.value.intake} /></span
+	>
 </div>
 <SlideOver
 	bind:open={panelOpen}
@@ -247,7 +255,11 @@
 	<!-- Accepting is Ctrl/⌘+Enter only (submitShortcut): plain Enter in «Телефон» must not submit. -->
 	<form class="stack" onsubmit={(e) => e.preventDefault()}>
 		<TextInput bind:value={intakePhone} label="Телефон" type="tel" />
-		<Textarea bind:value={problem} label="Неисправность" />
+		<Textarea
+			bind:value={problem}
+			label="Неисправность"
+			focusShortcut={workspaceKeys.value.malfunction}
+		/>
 	</form>
 	{#snippet footer()}
 		<Button onclick={() => (sheetOpen = false)}>Отмена</Button>
@@ -281,7 +293,8 @@
 	>
 		Ошибка
 	</Button>
-	<span class="muted">Отменить последнее вне поля: <Kbd shortcut="Mod+Z" /></span>
+	<span class="muted">Отменить последнее вне поля: <Kbd shortcut={workspaceKeys.value.undo} /></span
+	>
 </div>
 
 <style>

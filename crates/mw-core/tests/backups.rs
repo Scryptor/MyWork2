@@ -90,6 +90,97 @@ fn names(dir: &Path) -> Vec<String> {
     v
 }
 
+#[tokio::test]
+async fn update_backup_is_independent_verified_and_blocks_import_until_shutdown() {
+    use mw_core::backups::RestoreSource;
+
+    for t in cores().await {
+        let core = &t.core;
+        let operator = actor_with(&[Permission::SettingsManage]);
+        assert!(matches!(
+            core.backup_before_update(&actor_with(&[])).await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
+        if !t.sqlite() {
+            assert!(matches!(
+                core.backup_before_update(&operator).await,
+                Err(CoreError::Unavailable(PG_REASON))
+            ));
+            continue;
+        }
+        let path = "attachments/clients/1/binary";
+        put(&t.data, path, b"saved");
+        let earlier = core
+            .create_backup(&operator, BackupKind::Manual)
+            .await
+            .unwrap();
+        let (folder, lock) = core.backup_before_update(&operator).await.unwrap();
+        assert!(core.hold_backup_lock_for_tests().is_err());
+        assert!(
+            core.create_backup(&operator, BackupKind::Manual)
+                .await
+                .is_err()
+        );
+        assert!(folder.starts_with(t.backups()));
+        assert_ne!(folder, t.backups().join(&earlier.name));
+        put(&t.backups().join(&earlier.name), path, b"other");
+        assert_eq!(std::fs::read(folder.join(path)).unwrap(), b"saved");
+        let checked = RestoreSource::inspect(&t.data, &folder).await.unwrap();
+        assert_eq!(checked.copy().kind, BackupKind::Manual);
+        assert_eq!(checked.copy().files, 1);
+        assert_eq!(checked.copy().files_bytes, 5);
+        drop(lock);
+        assert!(core.hold_backup_lock_for_tests().is_ok());
+        // Повреждение такой же длины должно обнаруживаться и при восстановлении.
+        put(&folder, path, b"wrong");
+        assert!(RestoreSource::inspect(&t.data, &folder).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn update_backup_refuses_pending_restore_background_work_and_missing_original() {
+    for t in cores().await {
+        if !t.sqlite() {
+            continue;
+        }
+        let core = &t.core;
+        let (resume, waiter) = tokio::sync::oneshot::channel::<()>();
+        let task = core.spawn_background(waiter);
+        assert!(core.backup_before_update(&admin()).await.is_err());
+        resume.send(()).unwrap();
+        task.await.unwrap().unwrap();
+        let marker = mw_core::backups::RESTORE_MARKER;
+        put(&t.data, marker, b"unfinished");
+        assert!(core.backup_before_update(&admin()).await.is_err());
+        assert_eq!(std::fs::read(t.data.join(marker)).unwrap(), b"unfinished");
+        std::fs::remove_file(t.data.join(marker)).unwrap();
+        let client = core
+            .create_client(
+                &admin(),
+                mw_core::NewClient {
+                    full_name: "Тест".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let file = core
+            .add_client_attachment(&admin(), client.id, "example.bin", vec![1, 2, 3])
+            .await
+            .unwrap();
+        let original = core
+            .attachment_file(&admin(), file.id, mw_core::AttachmentVariant::Full)
+            .await
+            .unwrap();
+        std::fs::remove_file(original.path).unwrap();
+        assert!(core.backup_before_update(&admin()).await.is_err());
+        assert!(core.hold_backup_lock_for_tests().is_ok());
+        let overview = core.backup_overview(&admin()).await.unwrap();
+        assert!(overview.copies.is_empty());
+        assert!(overview.job.unwrap().error.is_some());
+    }
+}
+
 fn count_files(dir: &Path) -> u64 {
     let mut n = 0;
     for e in std::fs::read_dir(dir).unwrap() {
@@ -338,6 +429,80 @@ async fn auto_copy_is_made_once_a_day_and_keeps_the_last_n() {
             .unwrap();
         t.at(5, 10);
         assert!(t.core.run_auto_backup_if_due().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn settings_preserve_existing_files_in_both_folders() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let folder = t._tmp.path().join("copies");
+        put(&folder, ".mywork-write-test", b"existing");
+        put(&t.data, "backup-settings.json.tmp", b"untouched");
+        t.core
+            .update_backup_settings(
+                &admin(),
+                BackupSettingsPatch {
+                    folder: Some(Some(folder.to_string_lossy().into_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(names(&folder), [".mywork-write-test"]);
+        assert_eq!(t.core.backup_folder(&admin()).unwrap(), folder);
+        assert!(matches!(
+            t.core.backup_folder(&actor_with(&[])),
+            Err(CoreError::Forbidden(_))
+        ));
+        assert_eq!(
+            std::fs::read(folder.join(".mywork-write-test")).unwrap(),
+            b"existing"
+        );
+        assert_eq!(
+            std::fs::read(t.data.join("backup-settings.json.tmp")).unwrap(),
+            b"untouched"
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_merge_concurrent_patches_and_legacy_choice() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let who = admin();
+        let other = t.core.clone();
+        let (auto, keep, legacy) = tokio::join!(
+            t.core.update_backup_settings(
+                &who,
+                BackupSettingsPatch {
+                    auto: Some(false),
+                    ..Default::default()
+                }
+            ),
+            other.update_backup_settings(
+                &who,
+                BackupSettingsPatch {
+                    keep: Some(19),
+                    ..Default::default()
+                }
+            ),
+            other.choose_legacy_backup(&who, false)
+        );
+        auto.unwrap();
+        keep.unwrap();
+        legacy.unwrap();
+        let settings = t.core.backup_overview(&who).await.unwrap().settings;
+        assert!(!settings.auto);
+        assert_eq!(settings.keep, 19);
+        assert!(settings.legacy_reviewed);
+        assert_eq!(count_audit(&t.core, "backup.settings").await, 2);
     }
 }
 

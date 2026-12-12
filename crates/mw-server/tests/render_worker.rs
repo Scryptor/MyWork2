@@ -82,6 +82,19 @@ fn worker_renders_a_code_template() {
     assert_pdf_of_one_page(pool.run(&good_job()));
 }
 
+#[test]
+fn cancelled_after_startup_returns_a_ready_process_without_sending_the_job() {
+    let pool = pool(LIMITS);
+    let prepared = pool
+        .prepare(code_job(ENDLESS_CODE, Duration::from_secs(20)))
+        .unwrap();
+    assert_eq!(pool.started_for_tests(), 1);
+    drop(prepared);
+    let next = pool.prepare(good_job()).unwrap();
+    assert_pdf_of_one_page(next());
+    assert_eq!(pool.started_for_tests(), 1);
+}
+
 /// Выбор страниц доходит до настоящего процесса-рендерера: из двух страниц в PDF одна.
 #[test]
 fn chosen_pages_reach_the_worker() {

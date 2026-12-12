@@ -66,6 +66,42 @@ async function takePayment(dialog: Locator, amount: string) {
 test.describe('Платежи с входом', () => {
 	test.use({ baseURL: adminOrigin });
 
+	test('бесплатный отказ без мастера сохраняет предоплату и не списывает её автоматически', async ({
+		page,
+		admin
+	}) => {
+		const model = uniq('Отказ');
+		const { id } = await createOrder(admin, {
+			model,
+			prepayment: 50_000,
+			status_id: await statusId(admin, 'Готов')
+		});
+		await patchOrder(admin, id, {
+			final_price: 350_000,
+			warranty: '90 дней',
+			work_done: 'Разборка'
+		});
+		const panel = await openPanel(page, id, model);
+		await panel.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+		await issue.getByRole('combobox', { name: 'Результат' }).click();
+		await page.getByRole('option', { name: 'Отказ клиента' }).click();
+		await issue.getByRole('textbox', { name: /Причина отказа/ }).fill('Не устроила цена');
+		await expect(issue).toContainText(/К возврату\s*500\s₽/);
+		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
+		await issue.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
+		await expect(issue).toBeHidden();
+		expect(await fetchOrder(admin, id)).toMatchObject({
+			work_done: 'Без ремонта\nОтказ клиента. Не устроила цена',
+			final_price: 0,
+			warranty: 'Без гарантии',
+			prepayment: 50_000,
+			master_user_id: null,
+			issued_at: expect.any(String)
+		});
+		expect((await fetchPayments(admin, id)).payments).toHaveLength(1);
+	});
+
 	test('поступления включают предоплаты до выдачи и старые платежи без способа', async ({
 		page,
 		admin

@@ -82,6 +82,10 @@ fn file_routes() -> OpenApiRouter<AppState> {
                     attachments::upload_order_attachment
                 ))
                 .routes(routes!(
+                    attachments::list_client_attachments,
+                    attachments::upload_client_attachment
+                ))
+                .routes(routes!(
                     attachments::list_draft_attachments,
                     attachments::upload_draft_attachment
                 ))
@@ -135,6 +139,7 @@ fn catalog_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(catalogs::reorder_dictionary))
         .routes(routes!(catalogs::merge_dictionary_items))
+        .routes(routes!(catalogs::dictionary_stock_preview))
         .routes(routes!(catalogs::rename_dictionary_item))
         .routes(routes!(
             catalogs::update_dictionary_item,
@@ -190,6 +195,7 @@ fn stock_routes() -> OpenApiRouter<AppState> {
             stock::update_stock_item,
             stock::delete_stock_item
         ))
+        .routes(routes!(stock::stock_original_text))
         .routes(routes!(stock::restore_stock_item))
         .routes(routes!(stock::stock_item_history))
         .routes(routes!(stock::list_stock_photos))

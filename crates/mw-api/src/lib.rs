@@ -41,6 +41,7 @@ pub use dto::{
     StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
+pub use middleware::request_timeout;
 pub use mw_core::documents::CellStickerRequest;
 pub use state::ApiConfig;
 
@@ -54,7 +55,7 @@ use state::{AppState, ImportJobs, Limits};
 pub const API_VERSION: u32 = 1;
 /// Размер страницы списков по умолчанию.
 pub const DEFAULT_PAGE_LIMIT: u64 = 50;
-/// Наибольшее время обработки запроса; столько же остановка сервера ждёт запросы, которые ещё идут.
+/// Срок обычного запроса; столько же остановка сервера ждёт запросы, которые ещё идут.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Наибольший размер тела запроса.
 const BODY_LIMIT: usize = 1 << 20;
@@ -82,7 +83,7 @@ HTTP API учёта сервисного центра MyWork 3.
 
 **Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести \
 `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений \
-(`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, \
+(`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, \
 `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): \
 тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.
 
@@ -90,7 +91,7 @@ HTTP API учёта сервисного центра MyWork 3.
 `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона \
 со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), \
 `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), \
-`conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), \
+`conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), \
 `internal` (500).";
 
 /// Общая часть документа: сведения, схема безопасности, ответ `default` и схемы ошибок.

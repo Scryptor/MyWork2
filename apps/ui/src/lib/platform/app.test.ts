@@ -1,11 +1,13 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
+import { clearToken, setToken } from '#lib/api/session.js';
 import { canControlProgram, openFolder, restartProgram } from './app.js';
 
 // The program restarts and opens a folder through its own commands; in a browser both say why not.
 
 afterEach(leaveDesktop);
+afterEach(clearToken);
 
 function desktop(fail?: { command: string; error: unknown }) {
 	const calls: [string, unknown][] = [];
@@ -37,10 +39,11 @@ describe('in the desktop program', () => {
 		expect(calls.map(([cmd]) => cmd)).toEqual(['restart_app']);
 	});
 
-	it('opens a folder by its path', async () => {
+	it('передаёт сеанс для проверки прав на папку резервных копий', async () => {
 		const calls = desktop();
+		setToken('test-session', false, 1);
 		await openFolder('/x');
-		expect(calls).toEqual([['open_folder', { path: '/x' }]]);
+		expect(calls).toEqual([['open_folder', { path: '/x', token: 'test-session' }]]);
 	});
 
 	it('the error of the program (a string) becomes an Error with that text', async () => {

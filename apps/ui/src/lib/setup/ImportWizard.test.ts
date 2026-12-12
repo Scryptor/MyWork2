@@ -55,6 +55,14 @@ async function check() {
 }
 
 describe('ImportWizard on a base that already has users', () => {
+	it('после обрыва до записи в базу не открывает чужой отчёт', async () => {
+		render(ImportWizard, {
+			resume: { stage: 'copying', percent: 31, import_id: null, error: null }
+		});
+		expect(await screen.findByText(/Сервер перезапустился/, {}, { timeout: 3000 })).toBeVisible();
+		expect(screen.queryByRole('link', { name: 'Открыть отчёт' })).toBeNull();
+	});
+
 	it('offers the replacement, checks again with it and asks for the confirmation of «Настройки»', async () => {
 		api.checkLegacyFolder
 			.mockResolvedValueOnce(notEmpty(true))
@@ -156,7 +164,7 @@ describe('ImportWizard on a base that already has users', () => {
 
 	it('the server time limit counts as a cut check, other 503 keep the words of the server', async () => {
 		api.checkLegacyFolder.mockRejectedValueOnce(
-			new ApiError(503, 'unavailable', 'Сервер не успел обработать запрос, повторите', null)
+			new ApiError(503, 'timeout', 'Срок ожидания истёк', null)
 		);
 		render(ImportWizard, {});
 		await check();

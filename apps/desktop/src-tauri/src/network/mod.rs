@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockWriteGuard};
 
 const CHANGED: &str = "Сертификат мастерской изменился. Подключение заблокировано. Проверьте адрес и свяжитесь с администратором.";
 const INVALID: &str = "Укажите адрес и порт мастерской, например 192.168.1.10:8443";
@@ -79,6 +79,10 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    pub(crate) fn is_local(&self) -> bool {
+        self.host.is_none() && self.peer.is_none()
+    }
+
     pub fn read(data: &Path) -> Result<Self, mw_server::ServerError> {
         let settings: Self = match std::fs::read(data.join(FILE)) {
             Ok(raw) => serde_json::from_slice(&raw).map_err(|_| {
@@ -167,6 +171,8 @@ pub(crate) struct Network {
     ui: PathBuf,
     core: Option<Core>,
     state: Mutex<Session>,
+    /// Установка и смена режима взаимоисключающие. Остановка сервера берёт только `state`.
+    mode_change: Arc<Mutex<()>>,
 }
 
 struct Session {
@@ -176,7 +182,37 @@ struct Session {
     problem: Option<String>,
 }
 
+/// В локальной базе действует тот же способ входа, что и у встроенного HTTP API.
+/// Перед вызовом берём доступ к базе, чтобы сессию не подменил импорт.
+async fn local_actor(core: &Core, token: &str) -> Result<mw_core::Actor, String> {
+    if token.is_empty() && core.is_open_mode().await.unwrap_or(false) {
+        Ok(mw_core::Actor::unrestricted(mw_api::OPEN_MODE_ACTOR))
+    } else {
+        core.authenticate(token)
+            .await
+            .map_err(|_| "Войдите в программу".into())
+    }
+}
+
 impl Network {
+    fn change_mode(&self) -> Result<OwnedMutexGuard<()>, String> {
+        self.mode_change
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| "Уже идёт обновление программы или смена режима сети".into())
+    }
+
+    pub(crate) async fn backup_folder(&self, token: &str) -> Result<PathBuf, String> {
+        let core = self
+            .core
+            .as_ref()
+            .ok_or("Папка копий доступна на компьютере мастерской")?;
+        let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
+        let actor = local_actor(core, token).await?;
+        core.backup_folder(&actor)
+            .map_err(|_| "Нет доступа к папке резервных копий".into())
+    }
+
     pub async fn start(
         data: &Path,
         ui: &Path,
@@ -203,6 +239,7 @@ impl Network {
             ui: ui.into(),
             core,
             state: Mutex::new(state),
+            mode_change: Arc::default(),
         })
     }
 
@@ -210,6 +247,86 @@ impl Network {
         if let Some(host) = self.state.lock().await.host.take() {
             host.stop().await;
         }
+    }
+}
+
+/// Сохраняем до штатной остановки сервера. При отказе установки блокировки снимаются
+/// вместе с этим значением, готовая копия остаётся доступной для восстановления.
+#[must_use]
+pub(crate) struct UpdateGuard {
+    pub(crate) backup: Option<PathBuf>,
+    _database: Option<(OwnedRwLockWriteGuard<()>, OwnedMutexGuard<()>)>,
+    _mode: OwnedMutexGuard<()>,
+}
+
+impl Network {
+    pub(crate) async fn update_mode(&self) -> &'static str {
+        let state = self.state.lock().await;
+        // Если порт не удалось занять, хост всё равно включится при следующем запуске.
+        if state.host.is_some() || state.settings.host.is_some() {
+            "host"
+        } else if state.settings.peer.is_some() {
+            "client"
+        } else {
+            "local"
+        }
+    }
+
+    async fn update_core(&self) -> Result<Option<&Core>, String> {
+        match (self.update_mode().await, self.core.as_ref()) {
+            ("host", _) => {
+                Err("Перед установкой отключите режим хоста в разделе «Настройки → Сеть»".into())
+            }
+            ("client", None) => Ok(None),
+            ("local", Some(core)) => Ok(Some(core)),
+            _ => Err("Дождитесь перезапуска после смены режима сети".into()),
+        }
+    }
+
+    /// Предварительная проверка ничего не копирует. На рабочем месте обновляется
+    /// только сама программа, сессия сервера здесь не используется.
+    pub(crate) async fn check_update(&self, token: &str) -> Result<(), String> {
+        let _mode = self.change_mode()?;
+        if let Some(core) = self.update_core().await? {
+            let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
+            local_actor(core, token)
+                .await?
+                .require(Permission::SettingsManage)
+                .map_err(|_| "Для обновления нужны права «Настройки»")?;
+        }
+        Ok(())
+    }
+
+    /// Проверяем сеанс повторно после загрузки под исключительной блокировкой.
+    pub(crate) async fn prepare_update(&self, token: &str) -> Result<UpdateGuard, String> {
+        let mode = self.change_mode()?;
+        let Some(core) = self.update_core().await? else {
+            return Ok(UpdateGuard {
+                backup: None,
+                _database: None,
+                _mode: mode,
+            });
+        };
+        let access = core.reserve_replacement().map_err(
+            |_| "База занята. Дождитесь окончания запросов или импорта и повторите обновление",
+        )?;
+        let actor = local_actor(core, token).await?;
+        let (dir, backup) = core.backup_before_update(&actor).await.map_err(|error| {
+            match error {
+                mw_core::CoreError::Forbidden(_) => "Для обновления нужны права «Настройки»".into(),
+                mw_core::CoreError::Unavailable(message) => message.to_owned(),
+                mw_core::CoreError::InUse(message) => message,
+                _ => {
+                    tracing::warn!(%error, "не удалось подготовить копию перед обновлением");
+                    "Обновление отменено. Не удалось сделать проверенную копию базы и вложений. Проверьте раздел «Резервные копии» и свободное место.".into()
+                }
+            }
+        })?;
+        Ok(UpdateGuard {
+            backup: Some(dir),
+            _database: Some((access, backup)),
+            _mode: mode,
+        })
     }
 }
 
@@ -268,6 +385,7 @@ pub(crate) async fn set_host(
     token: String,
     port: Option<u16>,
 ) -> Result<Status, String> {
+    let _mode = net.change_mode()?;
     let core = net
         .core
         .as_ref()
@@ -407,6 +525,7 @@ pub(crate) async fn use_workshop(
     address: String,
     code: String,
 ) -> Result<(), String> {
+    let _mode = net.change_mode()?;
     let mut state = net.state.lock().await;
     if state.host.is_some() {
         return Err("Сначала отключите режим хоста".into());
@@ -434,6 +553,7 @@ pub(crate) async fn leave_workshop(
     app: AppHandle,
     forget: bool,
 ) -> Result<(), String> {
+    let _mode = net.change_mode()?;
     let mut state = net.state.lock().await;
     let mut settings = state.settings.clone();
     let peer = settings

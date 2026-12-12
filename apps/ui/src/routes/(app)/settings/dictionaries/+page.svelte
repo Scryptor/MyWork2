@@ -6,6 +6,9 @@
 	import Search from '@lucide/svelte/icons/search';
 	import { untrack } from 'svelte';
 	import type { DictionaryKind } from '$api/DictionaryKind';
+	import type { DictionaryStockPreview } from '$api/DictionaryStockPreview';
+	import { dictionaryStockPreview } from '#lib/api/catalogs.js';
+	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -55,13 +58,22 @@
 	let removing = $state<number | null>(null);
 	let removeOpen = $state(false);
 	/** The rename that waits for the choice «и в заказах»; the window is open while it is set. `where`: «в 3 заказах». */
-	let renaming = $state<{ id: number; from: string; to: string; where: string } | null>(null);
+	let renaming = $state.raw<{
+		id: number;
+		from: string;
+		to: string;
+		where: string;
+		stock: DictionaryStockPreview | null;
+	} | null>(null);
+	let previewRequest = 0;
 	let mergeOpen = $state(false);
 
 	$effect(() => {
 		const k = kind;
 		untrack(() => {
 			selected = [];
+			previewRequest++;
+			renaming = null;
 			newValue = '';
 			newError = undefined;
 			void catalog.load(k);
@@ -111,10 +123,30 @@
 	async function rename(id: number, label: string) {
 		const row = catalog.all.find((r) => r.id === id);
 		if (!row) return;
-		// Not known how many records have it: ask, as for a value in use.
-		if (row.count === null || row.count > 0) {
-			const at = row.count === null ? where : countLabel(row.count);
-			renaming = { id, from: row.label, to: label, where: at };
+		const request = ++previewRequest;
+		let stock: DictionaryStockPreview | null = null;
+		if (app.can('stock_view') && ['brand', 'color', 'device_type'].includes(kind)) {
+			try {
+				stock = await dictionaryStockPreview(id, { value: label });
+			} catch (e) {
+				// На старом сервере нет маршрута предпросмотра склада. Прежнее переименование
+				// доступно только до выбора склада. Ошибки повторного просмотра покажет диалог.
+				if (!(e instanceof ApiError && (e.status === 404 || e.status === 405))) {
+					if (request === previewRequest) fail(errorMessage(e));
+					return;
+				}
+			}
+			if (request !== previewRequest) return;
+			if (stock && stock.from !== row.label) {
+				void catalog.refresh();
+				fail(t.valueStale);
+				return;
+			}
+		}
+		// Unknown usage still deserves a confirmation. Stock is independent of order counts.
+		if (row.count === null || row.count > 0 || stock?.items.length) {
+			const at = row.count === null ? where : row.count > 0 ? countLabel(row.count) : '';
+			renaming = { id, from: row.label, to: label, where: at, stock };
 			return;
 		}
 		const error = await catalog.rename(id, label);
@@ -122,13 +154,32 @@
 		else defaultsMoved();
 	}
 
-	async function renameEverywhere(inOrders: boolean): Promise<string | null> {
-		if (!renaming) return null;
-		const r = await catalog.renameEverywhere(renaming.id, renaming.to, inOrders);
+	async function renameEverywhere(inOrders: boolean, stockToken?: string): Promise<string | null> {
+		const current = renaming;
+		if (!current) return null;
+		const r = await catalog.renameEverywhere(current.id, current.to, inOrders, stockToken);
+		if (r.staleStock) {
+			try {
+				const stock = await dictionaryStockPreview(current.id, { value: current.to });
+				if (renaming !== current) return null;
+				if (stock.from !== current.from) {
+					void catalog.refresh();
+					fail(t.valueStale);
+					return null;
+				}
+				renaming = { ...current, stock };
+				return t.stockStale;
+			} catch (e) {
+				return errorMessage(e);
+			}
+		}
 		if (r.error) return r.error;
 		defaultsMoved();
+		const changed = [];
+		if (inOrders) changed.push(countOf(r.changed, changedForms));
+		if (stockToken) changed.push(countOf(r.stockChanged, t.changedStock));
 		toast.show({
-			message: inOrders ? t.renamed(countOf(r.changed, changedForms)) : t.renamedPlain,
+			message: changed.length ? t.renamed(changed.join(' и ')) : t.renamedPlain,
 			tone: 'success'
 		});
 		return null;
@@ -300,6 +351,8 @@
 		from={renaming.from}
 		to={renaming.to}
 		where={renaming.where}
+		stock={renaming.stock}
+		canEditStock={app.can('stock_edit')}
 		warranty={kind === 'warranty'}
 		onconfirm={renameEverywhere}
 	/>

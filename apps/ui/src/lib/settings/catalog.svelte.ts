@@ -3,6 +3,7 @@
 import type { CatalogUsage } from '$api/CatalogUsage';
 import type { DictionaryItem } from '$api/DictionaryItem';
 import type { DictionaryKind } from '$api/DictionaryKind';
+import type { RewriteResult } from '$api/RewriteResult';
 import {
 	addDictionaryItem,
 	deleteDictionaryItem,
@@ -55,6 +56,8 @@ export function usageCounts(usage: CatalogUsage[] | null): Record<number, number
 export interface Rewritten {
 	error: string | null;
 	changed: number;
+	stockChanged: number;
+	staleStock?: boolean;
 }
 
 /** What is typed in the search box matches without case and without the difference of «е» and «ё». */
@@ -151,13 +154,16 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 		return null;
 	}
 
-	async function rewrite(fn: () => Promise<{ records_changed: number }>): Promise<Rewritten> {
+	async function rewrite(fn: () => Promise<RewriteResult>): Promise<Rewritten> {
 		try {
-			const { records_changed: changed } = await fn();
+			const { records_changed: changed, stock_changed: stockChanged } = await fn();
 			await refresh();
-			return { error: null, changed };
+			return { error: null, changed, stockChanged };
 		} catch (e) {
-			return { error: mistake(e), changed: 0 };
+			const staleStock =
+				e instanceof ApiError &&
+				e.body?.fields.some((f) => f.field === 'stock_preview' && f.code === 'stale');
+			return { error: mistake(e), changed: 0, stockChanged: 0, staleStock };
 		}
 	}
 
@@ -194,8 +200,14 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 		rename: (id: number, value: string) => act(() => api.update(id, { value })),
 		setArchived: (id: number, archived: boolean) => act(() => api.update(id, { archived })),
 		remove: (id: number) => act(() => api.remove(id)),
-		renameEverywhere: (id: number, value: string, inOrders: boolean) =>
-			rewrite(() => api.rename(id, { value, in_orders: inOrders })),
+		renameEverywhere: (id: number, value: string, inOrders: boolean, preview?: string) =>
+			rewrite(() =>
+				api.rename(id, {
+					value,
+					in_orders: inOrders,
+					...(preview ? { stock_preview: preview } : {})
+				})
+			),
 		merge: (targetId: number, sourceIds: number[], inOrders: boolean) =>
 			rewrite(() =>
 				api.merge(kind, { target_id: targetId, source_ids: sourceIds, in_orders: inOrders })

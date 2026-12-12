@@ -9,3 +9,26 @@ code_enum! {
         Warranty => "warranty",
     }
 }
+
+code_enum! {
+    /// Причина выдачи устройства без ремонта.
+    NoRepairOutcome {
+        Declined => "declined",
+        Diagnostics => "diagnostics",
+        Impossible => "impossible",
+    }
+}
+
+impl NoRepairOutcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Declined => "Отказ клиента",
+            Self::Diagnostics => "Только диагностика",
+            Self::Impossible => "Ремонт невозможен",
+        }
+    }
+
+    pub fn needs_master(self, diagnostic_price: crate::money::Money) -> bool {
+        self != Self::Declined || diagnostic_price > crate::money::Money::ZERO
+    }
+}
