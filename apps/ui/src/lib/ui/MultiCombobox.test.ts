@@ -24,6 +24,33 @@ const shown = () => screen.queryAllByRole('option', hidden).map((o) => o.textCon
 const OPTIONS = ['Чехол', 'Коробка', 'Документы к коробке', 'Шнур'];
 
 describe('MultiCombobox', () => {
+	it('по уходу из поля добавляет свободный текст или точный вариант без повторов', async () => {
+		const oncreate = vi.fn();
+		render(Harness, { options: OPTIONS, allowCustom: true, commitOnBlur: true, oncreate });
+		await userEvent.type(field(), '  Скол   угла ');
+		await userEvent.tab();
+		expect(out()).toEqual(['Скол угла']);
+		expect(pending()).toBe('');
+		await userEvent.type(field(), 'чеХол');
+		await userEvent.tab();
+		await userEvent.type(field(), 'чехол');
+		await userEvent.tab();
+		expect(out()).toEqual(['Скол угла', 'Чехол']);
+		expect(pending()).toBe('');
+		expect(oncreate).toHaveBeenCalledExactlyOnceWith('Скол угла');
+	});
+
+	it('при выборе мышью сохраняется только выбранный вариант, без фрагмента поиска', async () => {
+		const oncreate = vi.fn();
+		render(Harness, { options: OPTIONS, allowCustom: true, commitOnBlur: true, oncreate });
+		await userEvent.type(field(), 'кор');
+		await userEvent.click(screen.getByText('Коробка'));
+		await userEvent.tab();
+		expect(out()).toEqual(['Коробка']);
+		expect(pending()).toBe('');
+		expect(oncreate).not.toHaveBeenCalled();
+	});
+
 	it('the chosen values are tags that can be taken away', async () => {
 		render(Harness, { options: OPTIONS, selected: ['Чехол', 'Коробка'] });
 		await userEvent.click(screen.getByRole('button', { name: 'Убрать: Чехол' }));

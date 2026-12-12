@@ -689,3 +689,51 @@ async fn rights() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn subscriptions_follow_commits_not_failed_writes_or_replays() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        assert!(matches!(
+            c.subscribe_stock_changes(&actor_with(&[])),
+            Err(CoreError::Forbidden(Permission::StockView))
+        ));
+        let mut stock = c.subscribe_stock_changes(&a)?;
+        let mut orders = c.subscribe_order_updates(&a);
+        let it = item(&t, "Модуль", 2, 1500).await;
+        assert!(stock.has_changed().unwrap());
+        stock.borrow_and_update();
+        let o = order(&t).await;
+        c.update_order(&a, o.id, o.version, OrderPatch::default())
+            .await?;
+        assert!(!orders.has_changed().unwrap());
+        c.update_order(
+            &a,
+            o.id,
+            o.version,
+            OrderPatch {
+                need_call: Some(!o.need_call),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(orders.has_changed().unwrap());
+        orders.borrow_and_update();
+        assert!(
+            c.add_order_part(&a, o.id, part(it.id, 4, "over"))
+                .await
+                .is_err()
+        );
+        assert!(!stock.has_changed().unwrap());
+        let parts = c.add_order_part(&a, o.id, part(it.id, 1, "one")).await?;
+        assert!(stock.has_changed().unwrap());
+        stock.borrow_and_update();
+        c.add_order_part(&a, o.id, part(it.id, 1, "one")).await?;
+        assert!(!stock.has_changed().unwrap());
+        c.return_order_part(&a, o.id, parts.parts[0].id).await?;
+        assert!(stock.has_changed().unwrap());
+        assert!(!orders.has_changed().unwrap());
+    }
+    Ok(())
+}

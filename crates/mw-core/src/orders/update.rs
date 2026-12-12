@@ -24,7 +24,6 @@ use crate::clients::find_live;
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
 use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, Order, write_audit};
-use mw_domain::search::normalize_search;
 
 const ENTITY: &str = "заказ";
 const MASK: &str = "***";
@@ -92,6 +91,11 @@ async fn point_label(tx: &DatabaseTransaction, id: Option<i64>) -> Result<String
 }
 
 impl Core {
+    /// Сигнал после фиксации правки, смены статуса или оплаты. Данные выдаёт обычный запрос списка.
+    pub fn subscribe_order_updates(&self, _actor: &Actor) -> tokio::sync::watch::Receiver<()> {
+        self.order_updates.subscribe()
+    }
+
     /// Частичная правка заказа с оптимистической блокировкой и точным журналом различий.
     pub async fn update_order(
         &self,
@@ -104,10 +108,13 @@ impl Core {
         // Отказ без права на даты — до блокировки записи.
         require_dates_permission(actor, &patch)?;
         let tx = self.begin_write().await?;
-        let (updated, _) = self
+        let (updated, changed) = self
             .update_order_in(&tx, actor, id, expected_version, patch, None)
             .await?;
         tx.commit().await?;
+        if changed {
+            self.order_updates.send_replace(());
+        }
         Ok(updated)
     }
 
@@ -158,6 +165,13 @@ impl Core {
         apply!(d, m, model, "модель", trimmed(patch.model));
         apply!(d, m, serial, "серийный номер", trimmed(patch.serial));
         apply!(d, m, color, "цвет", trimmed(patch.color));
+        apply!(
+            d,
+            m,
+            client_part,
+            "запчасть клиента",
+            patch.client_part.map(trimmed)
+        );
         // Пароль устройства: сравниваем настоящие значения, в журнал пишем маску.
         if let Some(new) = trimmed(patch.device_password)
             && new != m.device_password
@@ -370,6 +384,10 @@ impl Core {
             .col_expr(order::Column::Serial, Expr::value(m.serial.clone()))
             .col_expr(order::Column::Color, Expr::value(m.color.clone()))
             .col_expr(
+                order::Column::ClientPart,
+                Expr::value(m.client_part.clone()),
+            )
+            .col_expr(
                 order::Column::DevicePassword,
                 Expr::value(m.device_password.clone()),
             )
@@ -505,7 +523,7 @@ impl Core {
     ) -> Result<Order, CoreError> {
         actor.require(Permission::OrdersEdit)?;
         let tx = self.begin_write().await?;
-        let updated = self
+        let (updated, changed) = self
             .change_status_in(
                 &tx,
                 actor,
@@ -518,6 +536,9 @@ impl Core {
             )
             .await?;
         tx.commit().await?;
+        if changed {
+            self.order_updates.send_replace(());
+        }
         Ok(updated)
     }
 
@@ -572,23 +593,20 @@ impl Core {
                 "Дата обращения раньше выдачи заказа: укажите день выдачи или позже",
             )]));
         }
-        let key = normalize_search("Принят по гарантии");
         let warranty = status::Entity::find()
+            .filter(status::Column::WarrantyIntake.eq(true))
             .filter(status::Column::Archived.eq(false))
-            .order_by_asc(status::Column::SortOrder)
-            .order_by_asc(status::Column::Id)
-            .all(&tx)
+            .filter(status::Column::Kind.ne(StatusKind::Issued.as_str()))
+            .one(&tx)
             .await?
-            .into_iter()
-            .find(|s| normalize_search(&s.name) == key)
             .ok_or_else(|| {
                 CoreError::Validation(vec![FieldError::with_message(
                     "status",
                     "invalid",
-                    "Нет статуса «Принят по гарантии». Добавьте его в настройках",
+                    "Проверьте статус приёма по гарантии в настройках. Он должен быть активным и не относиться к выданным заказам",
                 )])
             })?;
-        let updated = self
+        let (updated, changed) = self
             .change_status_in(
                 &tx,
                 actor,
@@ -615,6 +633,9 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        if changed {
+            self.order_updates.send_replace(());
+        }
         Ok(updated)
     }
 
@@ -638,6 +659,20 @@ impl Core {
         expected_version: i64,
         req: IssueRequest,
     ) -> Result<Order, CoreError> {
+        self.issue_order_marked(actor, id, expected_version, req)
+            .await
+            .map(|(order, _)| order)
+    }
+
+    /// Как `issue_order_with`. Второй элемент равен `true`, если заказ уже был в выбранном
+    /// статусе выдачи. Такой запрос не меняет заказ и не проводит оплату.
+    pub async fn issue_order_marked(
+        &self,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+        req: IssueRequest,
+    ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersEdit)?;
         if req.payment.is_some_and(|p| !amount_in_range(p)) {
             return Err(CoreError::Validation(vec![FieldError::new(
@@ -658,7 +693,7 @@ impl Core {
                 )]));
             }
         }
-        let updated = self
+        let (updated, changed) = self
             .change_status_in(
                 &tx,
                 actor,
@@ -671,7 +706,10 @@ impl Core {
             )
             .await?;
         tx.commit().await?;
-        Ok(updated)
+        if changed {
+            self.order_updates.send_replace(());
+        }
+        Ok((updated, !changed))
     }
 
     /// Мягкое удаление заказа.
@@ -723,6 +761,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.order_updates.send_replace(());
         Ok(())
     }
 
@@ -740,7 +779,7 @@ impl Core {
         stamp_issued_at: bool,
         payment: Option<Money>,
         expected_paid: Option<Money>,
-    ) -> Result<Order, CoreError> {
+    ) -> Result<(Order, bool), CoreError> {
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
             return Err(deleted_error());
@@ -760,7 +799,7 @@ impl Core {
         };
         let new_status = new_status.filter(|s| !s.archived).ok_or_else(invalid)?;
         if new_status.id == current.status_id {
-            return Ok(current.into());
+            return Ok((current.into(), false));
         }
         if current.version != expected_version {
             return Err(CoreError::Conflict {
@@ -769,7 +808,7 @@ impl Core {
                 current_version: current.version,
             });
         }
-        if let (Some(_), Some(expected)) = (payment, expected_paid) {
+        if let Some(expected) = expected_paid {
             let paid = payment_sums_by_order(tx, &[id])
                 .await?
                 .remove(&id)
@@ -883,7 +922,7 @@ impl Core {
             },
         )
         .await?;
-        Ok(load(tx, id).await?.into())
+        Ok((load(tx, id).await?.into(), true))
     }
 }
 

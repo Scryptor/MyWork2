@@ -13,7 +13,7 @@ import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
 vi.mock('$app/navigation', () => ({ afterNavigate: () => {} }));
 vi.mock('$app/state', () => ({ navigating: { to: null } }));
 
-import DocumentPreview from './DocumentPreview.svelte';
+import DocumentPreview from './DocumentPreviewHarness.test-helper.svelte';
 import type { PreviewRequest } from './print.svelte.js';
 
 beforeAll(() => {
@@ -43,6 +43,7 @@ const live = () => made.filter((u) => !revoked.includes(u));
 
 const pages = (n: number, width_mm = 210, height_mm = 297): DocumentPages => ({
 	dpi: 110,
+	layout: 'two_per_a4',
 	width_mm,
 	height_mm,
 	pages: Array.from({ length: n }, () => 'iVBORw0KGgo=')
@@ -191,6 +192,39 @@ describe('the preview', () => {
 		expect(onclose).toHaveBeenCalled();
 		// Without a printer the preview is not opened again: printing says so instead.
 		expect(print).toHaveBeenCalledWith('intake_act', { orderId: 42 }, { noPreview: true });
+	});
+
+	it('считает листы и экземпляры по фактической раскладке и передаёт разовый выбор', async () => {
+		const print = vi.fn();
+		render(DocumentPreview, {
+			request: request({ copies: 2 }),
+			load: async () => pages(1),
+			print,
+			onclose: vi.fn()
+		});
+		expect(await screen.findByText('Листов 2 · экземпляров 4')).toBeInTheDocument();
+		const copies = screen.getByRole('textbox', { name: 'Копий акта' });
+		await userEvent.clear(copies);
+		await userEvent.type(copies, '3');
+		expect(screen.getByText('Листов 3 · экземпляров 6')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Печать' }));
+		expect(print).toHaveBeenCalledWith(
+			'intake_act',
+			{ orderId: 42 },
+			{ noPreview: true, copies: 3 }
+		);
+	});
+
+	it('учитывает несколько страниц в одном экземпляре', async () => {
+		render(DocumentPreview, {
+			request: request({ copies: 2 }),
+			load: async () => ({ ...pages(3), layout: 'one_per_page' }),
+			print: vi.fn(),
+			onclose: vi.fn()
+		});
+		expect(await screen.findByText('Листов 6 · экземпляров 2')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('checkbox', { name: 'Страница 2' }));
+		expect(screen.getByText('Листов 4 · выбраны отдельные страницы')).toBeInTheDocument();
 	});
 
 	const ctrlP = (repeat = false) => {

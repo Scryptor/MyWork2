@@ -82,6 +82,14 @@ async fn sticker_png_has_the_label_size_at_the_raster_dpi() {
             )
             .await;
         assert_eq!(r.body["dpi"], 110, "{}", t.label);
+        assert_eq!(r.body["layout"], "one_per_page");
+        let act = t
+            .get(
+                &format!("/api/v1/orders/{id}/documents/issue_act?format=png"),
+                Some(&token),
+            )
+            .await;
+        assert_eq!(act.body["layout"], "two_per_a4", "{}", t.label);
     }
 }
 

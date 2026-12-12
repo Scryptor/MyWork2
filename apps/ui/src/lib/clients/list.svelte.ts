@@ -27,11 +27,16 @@ export function createClientList(
 				blacklisted: c.blacklisted
 			}));
 		},
-		/**
-		 * An order accepted: its client's row counts it and shows it as the last one. Only that row
-		 * changes, no page is asked again; a client not in the list is not added.
-		 */
+		/** Для существующей строки достаточно поправить счётчик. Для новой сверяем начало списка. */
 		orderCreated(o: Order): void {
+			if (list.loading || list.error) {
+				list.refresh();
+				return;
+			}
+			if (!list.rows.some((row) => row.id === o.client_id)) {
+				list.refreshFirst(o.client_id);
+				return;
+			}
 			list.update(o.client_id, (row) => ({
 				...row,
 				orders_count: row.orders_count + 1,

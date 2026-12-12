@@ -4,6 +4,7 @@
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { isTauri } from '#lib/platform/tauri.js';
 	import '#lib/app/page-card.css';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -23,6 +24,9 @@
 			<Button variant="primary" icon={RotateCw} onclick={() => location.reload()}
 				>{ru.common.retry}</Button
 			>
+		{/if}
+		{#if isTauri()}
+			<Button href={resolve('connection')}>{ru.network.connection}</Button>
 		{/if}
 	</div>
 </main>

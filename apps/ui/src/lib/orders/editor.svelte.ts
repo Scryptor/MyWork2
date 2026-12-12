@@ -4,6 +4,7 @@
 import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';
+import { watchListChanges } from '#lib/api/order-events.js';
 import { ApiError } from '#lib/api/client.js';
 import { changeStatus, getOrder, updateOrder } from '#lib/api/orders.js';
 import {
@@ -11,6 +12,10 @@ import {
 	type Conflict as FieldConflict,
 	type EntityEditor
 } from '#lib/app/entity-editor.svelte.js';
+import { untrack } from 'svelte';
+import { layers } from '#lib/design/layers.svelte.js';
+import type { OrderPartsState } from './parts.svelte.js';
+import type { OrderPaymentsState } from './payments.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
 import { emitOrderChanged } from './events.js';
 
@@ -136,4 +141,67 @@ export async function revertIssue(
 		emit(o);
 	}
 	return o;
+}
+
+/**
+ * Пока пользователь редактирует поле или диалог, сохраняем исходную версию для проверки конфликта.
+ * После закрытия догоняем все пропущенные события одним запросом, в том числе при отмене диалога.
+ */
+export function watchOpenOrder(
+	editor: OrderEditor | null,
+	paused: () => boolean,
+	related: {
+		loadClient: (id: number) => Promise<void>;
+		payments: OrderPaymentsState | null;
+		parts: OrderPartsState | null;
+	}
+) {
+	if (!editor) return;
+	const id = untrack(() => editor.order.id);
+	let revision = $state(0);
+	let applied = 0;
+	const stop = watchListChanges('order', () => {
+		revision += 1;
+	});
+	const stopStock = watchListChanges('stock', () => {
+		void related.parts?.load();
+	});
+
+	$effect(() => {
+		const next = revision;
+		if (
+			next === applied ||
+			paused() ||
+			layers.blocking ||
+			editor.unsaved ||
+			editor.saveState === 'saving'
+		)
+			return;
+		const request = new AbortController();
+		void untrack(() => getOrder(id, request.signal)).then(
+			(fresh) => {
+				if (
+					request.signal.aborted ||
+					paused() ||
+					layers.blocking ||
+					editor.unsaved ||
+					editor.saveState === 'saving'
+				)
+					return;
+				applied = next;
+				editor.receive(fresh);
+				// Платежи и данные клиента могут измениться без новой версии самого заказа.
+				void related.payments?.load();
+				void related.loadClient(editor.order.client_id);
+			},
+			() => {
+				// Фоновый запрос оставляет карточку на экране. Запись всё равно проверит версию.
+			}
+		);
+		return () => request.abort();
+	});
+	return () => {
+		stop();
+		stopStock();
+	};
 }

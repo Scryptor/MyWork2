@@ -116,12 +116,20 @@ async function fail(
 	response: Response,
 	method: Method,
 	path: string,
+	headers: Headers,
 	quiet = false
 ): Promise<never> {
 	const data = await readBody(response);
 	const isBody = typeof data === 'object' && data !== null && 'code' in data;
 	const errorBody = isBody ? (data as ErrorBody) : null;
-	if (response.status === 401 && !quiet && !(method === 'POST' && path === '/auth/login')) {
+	// Во время фонового запроса могли выйти или сменить пользователя в другой вкладке.
+	const token = getToken();
+	if (
+		response.status === 401 &&
+		!quiet &&
+		headers.get('Authorization') === (token ? `Bearer ${token}` : null) &&
+		!(method === 'POST' && path === '/auth/login')
+	) {
 		onUnauthenticated();
 	}
 	throw new ApiError(
@@ -165,7 +173,7 @@ export async function requestWithHeaders<T>(
 		signal: opts.signal,
 		keepalive: opts.keepalive
 	});
-	if (!response.ok) return fail(response, method, path, opts.quietUnauthenticated);
+	if (!response.ok) return fail(response, method, path, headers, opts.quietUnauthenticated);
 	return { data: (await readBody(response)) as T, headers: response.headers };
 }
 
@@ -187,7 +195,7 @@ export async function upload<T>(
 	const headers = authHeaders();
 	headers.set('Content-Type', 'application/octet-stream');
 	const response = await send(method, path, query, { headers, body });
-	if (!response.ok) return fail(response, method, path);
+	if (!response.ok) return fail(response, method, path, headers);
 	return (await readBody(response)) as T;
 }
 
@@ -233,7 +241,7 @@ export async function requestFile(
 		body: method === 'POST' ? JSON.stringify(opts.body) : undefined,
 		signal: opts.signal
 	});
-	if (!response.ok) return fail(response, method, path);
+	if (!response.ok) return fail(response, method, path, headers);
 	return {
 		blob: await response.blob(),
 		filename: fileNameOf(response.headers.get('Content-Disposition'))

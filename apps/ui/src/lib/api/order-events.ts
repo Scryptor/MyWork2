@@ -1,0 +1,96 @@
+import { onSessionReset } from '#lib/app/session-reset.js';
+import { apiUrl, request } from './client.js';
+import { getToken } from './session.js';
+
+type Topic = 'orders' | 'order' | 'stock';
+type Listener = { topic: Topic; refresh: () => void };
+let listeners: Listener[] = [];
+let stop: (() => void) | undefined;
+
+function closeSubscription() {
+	stop?.();
+	stop = undefined;
+	listeners = [];
+}
+
+onSessionReset(closeSubscription);
+
+/** Общий сокет вкладки. Каждая часть интерфейса заново читает только свои данные. */
+export function watchListChanges(topic: Topic, refresh: () => void): () => void {
+	if (!getToken()) return () => {};
+	const listener = { topic, refresh };
+	listeners = [...listeners, listener];
+	stop ??= subscribe();
+	return () => {
+		listeners = listeners.filter((item) => item !== listener);
+		if (!listeners.length) closeSubscription();
+	};
+}
+
+function dispatch(event: string) {
+	for (const { topic, refresh } of listeners) {
+		if (
+			event === 'ready' ||
+			(event === 'stock' && topic === 'stock') ||
+			(event === 'updated' && topic !== 'stock') ||
+			(event === 'created' && topic === 'orders')
+		)
+			refresh();
+	}
+}
+
+function subscribe(): () => void {
+	let attempt: AbortController | undefined;
+	let socket: WebSocket | undefined;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	let delay = 500;
+
+	function disconnect() {
+		clearTimeout(retry);
+		attempt?.abort();
+		socket?.close();
+		socket = undefined;
+	}
+
+	async function connect() {
+		disconnect();
+		if (!getToken()) return;
+		const { signal } = (attempt = new AbortController());
+		function reconnect() {
+			if (signal.aborted) return;
+			retry = setTimeout(connect, delay);
+			delay = Math.min(delay * 2, 30_000);
+		}
+		try {
+			const ticket = await request<string>('POST', '/orders/events', { signal });
+			if (signal.aborted) return;
+			const url = new URL(apiUrl('/orders/events'), window.location.href);
+			url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+			socket = new WebSocket(url, ticket);
+			socket.addEventListener('message', (event) => {
+				if (signal.aborted || !getToken()) return;
+				// Билет уже погашен, подписка установлена. Перечитываем и при первом подключении,
+				// и после обрыва: в промежутке между запросом списка и подпиской могли принять заказ.
+				if (event.data === 'ready') delay = 500;
+				dispatch(event.data);
+			});
+			socket.addEventListener('close', reconnect, { once: true });
+		} catch {
+			reconnect();
+		}
+	}
+
+	const resume = (e: PageTransitionEvent) => {
+		if (e.persisted) void connect();
+	};
+	window.addEventListener('online', connect);
+	window.addEventListener('pagehide', disconnect);
+	window.addEventListener('pageshow', resume);
+	void connect();
+	return () => {
+		window.removeEventListener('online', connect);
+		window.removeEventListener('pagehide', disconnect);
+		window.removeEventListener('pageshow', resume);
+		disconnect();
+	};
+}

@@ -251,6 +251,7 @@ impl Core {
                 id: target.id,
             })?;
         tx.commit().await?;
+        self.order_updates.send_replace(());
         Ok(Client::from_parts(updated, phones))
     }
 }

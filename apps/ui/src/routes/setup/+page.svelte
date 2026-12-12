@@ -2,6 +2,8 @@
      the orders; «Перенести из MyWork 2» — the wizard, then the report. An import under way (the page was
      reloaded, another tab started it) shows its progress at once. -->
 <script lang="ts">
+	import Network from '@lucide/svelte/icons/network';
+	import { isTauri } from '#lib/platform/tauri.js';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import { onMount } from 'svelte';
@@ -65,6 +67,14 @@
 					description={t.importHint}
 					onclick={() => (step = 'import')}
 				/>
+				{#if isTauri()}
+					<OptionCard
+						icon={Network}
+						title={ru.network.connect}
+						description={ru.network.connectHint}
+						onclick={() => void goto(resolve('connection'))}
+					/>
+				{/if}
 			</div>
 		{:else if step === 'empty'}
 			<SetupForm

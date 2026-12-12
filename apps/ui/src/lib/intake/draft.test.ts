@@ -56,6 +56,7 @@ const STATUS_LIST: Status[] = [
 		name: 'Старая диагностика',
 		kind: 'diagnostics',
 		color: 'red',
+		warranty_intake: false,
 		sort_order: 0,
 		archived: true
 	},
@@ -64,6 +65,7 @@ const STATUS_LIST: Status[] = [
 		name: 'Ещё диагностика',
 		kind: 'diagnostics',
 		color: 'red',
+		warranty_intake: false,
 		sort_order: 9,
 		archived: false
 	}
@@ -208,6 +210,7 @@ describe('toNewOrder', () => {
 			device_pattern: '1596',
 			completeness: 'Чехол, Зарядка',
 			device_condition: 'Царапины',
+			client_part: null,
 			malfunction: 'Не включается, Залит, после падения',
 			internal_comment: 'позвонить вечером',
 			master_user_id: 3,
@@ -745,3 +748,13 @@ describe('claimDraft', () => {
 		expect(parseDraft(draftOf(5), {} as AppSettings, STATUSES).owner).toBe(5);
 	});
 });
+
+it.each([null, '', 'Дисплей'])(
+	'сохраняет отметку о запчасти клиента %s в черновике и заказе',
+	(clientPart) => {
+		const draft = filled({ clientPart });
+		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+		expect(restored.clientPart).toBe(clientPart);
+		expect(toNewOrder(restored, null).client_part).toBe(clientPart);
+	}
+);

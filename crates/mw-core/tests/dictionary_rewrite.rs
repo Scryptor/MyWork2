@@ -511,6 +511,7 @@ fn order_field(o: &Order, kind: DictionaryKind) -> &str {
         DictionaryKind::DeviceType => &o.device_type,
         DictionaryKind::Brand => &o.brand,
         DictionaryKind::Color => &o.color,
+        DictionaryKind::ClientPart => o.client_part.as_deref().unwrap_or_default(),
         DictionaryKind::Completeness => &o.completeness,
         DictionaryKind::Condition => &o.device_condition,
         DictionaryKind::Malfunction => &o.malfunction,
@@ -523,10 +524,11 @@ fn order_field(o: &Order, kind: DictionaryKind) -> &str {
 }
 
 /// Справочник «Мастера» заказы не меняет: мастер заказа — пользователь.
-const ORDER_KINDS: [DictionaryKind; 8] = [
+const ORDER_KINDS: [DictionaryKind; 9] = [
     DictionaryKind::DeviceType,
     DictionaryKind::Brand,
     DictionaryKind::Color,
+    DictionaryKind::ClientPart,
     DictionaryKind::Completeness,
     DictionaryKind::Condition,
     DictionaryKind::Malfunction,
@@ -550,6 +552,7 @@ async fn every_order_kind_rewrites_its_own_field() -> Result<(), CoreError> {
                     device_type: Some(old(DictionaryKind::DeviceType)),
                     brand: Some(old(DictionaryKind::Brand)),
                     color: Some(old(DictionaryKind::Color)),
+                    client_part: Some(Some(old(DictionaryKind::ClientPart))),
                     completeness: Some(old(DictionaryKind::Completeness)),
                     device_condition: Some(old(DictionaryKind::Condition)),
                     malfunction: Some(old(DictionaryKind::Malfunction)),

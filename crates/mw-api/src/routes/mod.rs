@@ -20,6 +20,7 @@ mod headers;
 mod legacy_import;
 mod logo;
 mod meta;
+pub(crate) mod order_events;
 mod order_payments;
 mod orders;
 mod reports;
@@ -44,6 +45,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(stock_routes())
         .merge(stock_map_routes())
         .merge(order_routes())
+        .merge(order_event_routes())
         .merge(order_payment_routes())
         .merge(document_routes())
         .merge(report_routes())
@@ -221,6 +223,12 @@ fn order_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(orders::accept_warranty_case))
 }
 
+/// Подписка на приём заказов на другом рабочем месте.
+#[inline(never)]
+fn order_event_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(order_events::ticket, order_events::subscribe))
+}
+
 /// Платежи по заказу.
 #[inline(never)]
 fn order_payment_routes() -> OpenApiRouter<AppState> {
@@ -240,6 +248,7 @@ fn report_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::order_report_details))
         .routes(routes!(reports::order_report_xlsx))
         .routes(routes!(reports::moves_report))
+        .routes(routes!(reports::debt_report))
 }
 
 /// Выгрузки списков в Excel.

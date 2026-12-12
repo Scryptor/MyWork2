@@ -458,3 +458,49 @@ async fn users_without_password_keep_open_mode() {
         assert_eq!(r.status, 401, "{}", t.label);
     }
 }
+
+#[tokio::test]
+async fn open_mode_rejects_proxied_requests_even_with_a_local_host() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    for mut t in apis(Listen::Loopback).await {
+        for header in [
+            "forwarded",
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "x-real-ip",
+            "via",
+        ] {
+            let req = Request::get("/api/v1/auth/me")
+                .header("host", "localhost")
+                .header(header, "127.0.0.1")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(t.request(req).await.status, 403, "{header}");
+        }
+        let mut req = Request::get("/api/v1/auth/me")
+            .header("host", "localhost")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([192, 168, 0, 2], 50000))));
+        assert_eq!(t.request(req).await.status, 403);
+
+        let config = mw_api::ApiConfig::for_listen_addr(([127, 0, 0, 1], 8080).into())
+            .with_trusted_proxies(vec![[127, 0, 0, 1].into()]);
+        t.router = mw_api::router(t.core.clone(), config);
+        assert_eq!(
+            t.get("/api/v1/server-info", None).await.body["auth_required"],
+            true
+        );
+        assert_eq!(t.get("/api/v1/auth/me", None).await.status, 401);
+        let req = Request::get("/api/v1/auth/me")
+            .header("host", "workshop.example")
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(t.request(req).await.status, 401);
+    }
+}

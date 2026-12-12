@@ -3,7 +3,7 @@
      the chosen values are not offered again and the list stays open for the next one. With `allowCustom`
      the text typed is offered at the end of the list as «Добавить «…»»: Enter or a click adds it and
      tells `oncreate`. The list draws at most `limit` rows, the rest is found by typing. Text typed and not
-     chosen is never added by itself (it may be a piece of a search): the owner sees it as `pending`. -->
+     chosen stays in `pending` unless the owner opts into `commitOnBlur`. -->
 <script lang="ts">
 	import X from '@lucide/svelte/icons/x';
 	import { Combobox } from 'bits-ui';
@@ -21,6 +21,7 @@
 		label,
 		help,
 		allowCustom = false,
+		commitOnBlur = false,
 		oncreate,
 		placeholder,
 		id,
@@ -37,6 +38,8 @@
 		/** «Что это?»: an icon right of the label with an explanation. */
 		help?: string | readonly string[];
 		allowCustom?: boolean;
+		/** Добавлять введённый текст при уходе из поля со свободным вводом. */
+		commitOnBlur?: boolean;
 		/** A value typed that is not among the options was added. */
 		oncreate?: (value: string) => void;
 		/** Shown while nothing is chosen. */
@@ -100,6 +103,15 @@
 	function onInput(e: Event & { currentTarget: HTMLInputElement }) {
 		pending = e.currentTarget.value;
 		open = true;
+	}
+
+	// При выборе из списка bits-ui удерживает фокус в поле до onValueChange.
+	// Нельзя откладывать запись до следующего кадра — карточка уже может закрыться.
+	export function commitPending() {
+		if (!commitOnBlur || !allowCustom || disabled || !pending) return;
+		const value = custom ?? matches.find((item) => normalizeSearch(item) === query);
+		if (query && value && !chosen.has(query)) onValueChange([...unique, value]);
+		else pending = '';
 	}
 
 	function onKeydown(e: KeyboardEvent) {
@@ -180,6 +192,7 @@
 					aria-describedby={f.describedBy}
 					aria-invalid={f.invalid ? 'true' : undefined}
 					oninput={onInput}
+					onblur={commitPending}
 					onkeydown={onKeydown}
 					onclick={openList}
 				>

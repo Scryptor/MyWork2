@@ -3,11 +3,13 @@
 import { tick } from 'svelte';
 import type { DocumentKind } from '$api/DocumentKind';
 import type { NewWarrantyCase } from '$api/NewWarrantyCase';
+import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { Status } from '$api/Status';
 import { ApiError, errorMessage } from '#lib/api/client.js';
 import { acceptWarrantyCase, changeStatus, issueOrder, updateOrder } from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
+import { isConflict } from '#lib/app/entity-editor.svelte.js';
 import { undo } from '#lib/app/undo.svelte.js';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 import { formatMoney } from '#lib/format/money.js';
@@ -25,8 +27,20 @@ import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
 import type { OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues } from './IssueDialog.svelte';
+import { issueWarranty } from './view.js';
 
 const t = ru.order;
+
+/** Только поля, которые меняет диалог выдачи. */
+function issuePatch(order: Order, values: Omit<IssueValues, 'payment' | 'copies'>): OrderPatch {
+	const patch: OrderPatch = {};
+	if (values.work_done.trim() !== order.work_done.trim()) patch.work_done = values.work_done.trim();
+	if (values.master_user_id !== order.master_user_id) patch.master_user_id = values.master_user_id;
+	if (values.final_price !== order.final_price) patch.final_price = values.final_price;
+	if (values.discount !== order.discount) patch.discount = values.discount;
+	if (values.warranty.trim() !== order.warranty.trim()) patch.warranty = values.warranty.trim();
+	return patch;
+}
 
 /** Why the order's own changes are not saved: the failed save, or a conflict waiting for a choice. */
 function unsavedReason(ed: OrderEditor): string {
@@ -57,10 +71,29 @@ export class OrderActions {
 	/** A status picked a moment ago, shown until the server answers. */
 	#picked = $state.raw<{ ed: OrderEditor; id: number } | null>(null);
 	issueOpen = $state(false);
+	issuedNotice = $state<string | null>(null);
+	#issueOrder: Order | null = null;
 	/** The issued status picked in the status control; null: the first issued one (`issueOrder`). */
 	issueTo = $state<number | null>(null);
 	returnOpen = $state(false);
 	warrantyOpen = $state(false);
+	#review = $state.raw<OrderEditor | null>(null);
+
+	get reviewParts(): boolean {
+		const editor = this.editor;
+		return (
+			editor !== null &&
+			editor === this.#review &&
+			this.status?.kind === 'ready' &&
+			!editor.order.deleted_at &&
+			this.canEdit &&
+			app.can('stock_view')
+		);
+	}
+
+	finishReview() {
+		this.#review = null;
+	}
 
 	/** `editor`: the editor of the order shown now, read at every action and every «Отменить». */
 	constructor(editor: () => OrderEditor | null, payments?: () => OrderPaymentsState | null) {
@@ -141,6 +174,7 @@ export class OrderActions {
 		try {
 			const o = await ed.run((v) => changeStatus(ed.order.id, v, { status_id: id }));
 			if (app.statusById(previous)?.kind === 'issued') void this.#reloadPayments(o.id);
+			if (ed === this.editor) this.#review = s.kind === 'ready' && previous !== id ? ed : null;
 			undo.push(t.statusChanged(o.id, s.name), () => this.#undoStatus(o.id, previous));
 		} catch (e) {
 			toast.show({ message: t.statusFailed(errorMessage(e)), tone: 'danger' });
@@ -158,6 +192,7 @@ export class OrderActions {
 		const ed = this.editor;
 		if (ed && ed.order.id === id) {
 			await ed.run((v) => changeStatus(id, v, { status_id: statusId, stamp_issued_at: false }));
+			this.finishReview();
 		} else {
 			await revertStatus(id, statusId);
 		}
@@ -168,39 +203,99 @@ export class OrderActions {
 		if (!this.editor || this.issued || !this.canEdit) return;
 		const p = this.payments;
 		if (p && !p.loading) void p.load();
+		this.#issueOrder = this.editor.current;
+		this.issuedNotice = null;
 		this.issueTo = statusId;
 		this.issueOpen = true;
+	}
+
+	async #alreadyIssued(id: number, withPayment: boolean, keepDraft = false) {
+		void this.#reloadPayments(id);
+		this.finishReview();
+		const message = t.alreadyIssued(id, withPayment);
+		if (keepDraft) {
+			this.issuedNotice = message;
+			return;
+		}
+		this.issueOpen = false;
+		await tick();
+		toast.show({
+			message,
+			tone: withPayment ? 'danger' : 'neutral'
+		});
 	}
 
 	/** «Выдать» of the dialog: what was typed goes first, then what the dialog changed, then the issue. */
 	async issue(values: IssueValues): Promise<void> {
 		const ed = this.editor;
-		if (!ed) return;
+		if (!ed || this.issuedNotice) return;
 		const id = ed.order.id;
 		const paid = this.paid;
 		const target = this.issueTo;
-		const before = { status: ed.order.status_id, issuedAt: ed.order.issued_at };
-		await ed.autosave.flush().catch(() => {});
-		const patch: OrderPatch = {};
-		if (values.work_done !== ed.order.work_done) patch.work_done = values.work_done;
-		if (values.master_user_id !== ed.order.master_user_id) {
-			patch.master_user_id = values.master_user_id;
+		const shown = this.#issueOrder ?? ed.current;
+		if (!(await ed.flush())) {
+			throw new ApiError(422, 'validation', unsavedText(ed), null);
 		}
-		if (values.final_price !== ed.order.final_price) patch.final_price = values.final_price;
-		if (values.discount !== ed.order.discount) patch.discount = values.discount;
-		if (values.warranty !== ed.order.warranty) patch.warranty = values.warranty;
-		if (Object.keys(patch).length > 0) await ed.run((v) => updateOrder(id, v, patch));
-		const o = await ed.run((v) => {
-			if (paid === null || this.paid !== paid) {
-				throw new ApiError(422, 'validation', t.payments.changed, null);
+		const before = { status: ed.order.status_id, issuedAt: ed.order.issued_at };
+		let expectedVersion = shown.version;
+		let replayed = false;
+		let o: Order;
+		try {
+			// Пока шло автосохранение, могла прийти новая цена или работа от другого сотрудника.
+			if (
+				id !== shown.id ||
+				before.status !== shown.status_id ||
+				Object.keys(issuePatch(ed.order, shown)).length > 0
+			) {
+				throw new ApiError(409, 'conflict', t.issueChanged, null);
 			}
-			return issueOrder(id, v, {
-				...(target === null ? {} : { status_id: target }),
-				...(values.payment === null ? {} : { payment: values.payment, expected_paid: paid })
-			});
-		});
+			expectedVersion = ed.order.version;
+			const patch = issuePatch(ed.order, values);
+			if (Object.keys(patch).length > 0) {
+				const saved = await ed.run((v) => updateOrder(id, v, patch), { expectedVersion });
+				// Если коллега уже внёс ту же правку, сервер без 409 возвращает весь новый заказ.
+				if (
+					saved.status_id !== before.status ||
+					Object.keys(issuePatch(saved, values)).length > 0
+				) {
+					throw new ApiError(409, 'conflict', t.issueChanged, null);
+				}
+				this.#issueOrder = saved;
+				expectedVersion = saved.version;
+			}
+			o = await ed.run(
+				async (v) => {
+					if (paid === null || this.paid !== paid) {
+						throw new ApiError(422, 'validation', t.payments.changed, null);
+					}
+					const result = await issueOrder(id, v, {
+						...(target === null ? {} : { status_id: target }),
+						expected_paid: paid,
+						...(values.payment === null ? {} : { payment: values.payment })
+					});
+					replayed = result.replayed;
+					return result.order;
+				},
+				{ expectedVersion }
+			);
+		} catch (e) {
+			if (!isConflict(e)) throw e;
+			if (ed.order.version === expectedVersion) {
+				throw new ApiError(0, 'network', t.issueReloadFailed, null);
+			}
+			this.#issueOrder = ed.order;
+			if (this.issued) {
+				const initial = { ...shown, warranty: issueWarranty(shown, app.settings.default_warranty) };
+				const missing = issuePatch(ed.order, values);
+				const keepDraft = Object.keys(issuePatch(initial, values)).some((key) => key in missing);
+				await this.#alreadyIssued(id, values.payment !== null, keepDraft);
+			}
+			throw e;
+		}
+		if (replayed) return this.#alreadyIssued(id, values.payment !== null);
 		void this.#reloadPayments(id);
 		this.issueOpen = false;
+		this.finishReview();
 		// Toasts wait for the dialog to go.
 		await tick();
 		const clearIssuedAt = before.issuedAt === null && app.can('order_dates_edit');
@@ -209,8 +304,11 @@ export class OrderActions {
 		);
 		// «Печатать акт выдачи»: the order is issued already, a failure to print is only told. Issued from
 		// «Принят по гарантии»: the act after warranty.
-		if (printSettings.onIssue.act)
-			void printDocument(issueKind(app.statusById(before.status)?.name), { orderId: id });
+		if (printSettings.onIssue.act) {
+			const kind = issueKind(app.statusById(before.status)?.warranty_intake);
+			if (values.copies === undefined) void printDocument(kind, { orderId: id });
+			else void printDocument(kind, { orderId: id }, { copies: values.copies });
+		}
 	}
 
 	async #undoIssue(
@@ -239,6 +337,7 @@ export class OrderActions {
 		const id = ed.order.id;
 		const issuedStatus = ed.order.status_id;
 		await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
+		if (ed === this.editor) this.#review = app.statusById(statusId)?.kind === 'ready' ? ed : null;
 		void this.#reloadPayments(id);
 		this.returnOpen = false;
 		await tick();

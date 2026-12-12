@@ -18,6 +18,8 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
+	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import { COPIES } from './settings.svelte.js';
 	import Select from '#lib/ui/Select.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -26,6 +28,8 @@
 	import {
 		documentName,
 		documentTitle,
+		isLabel,
+		printTarget,
 		previewPages,
 		printDocument,
 		savePdf,
@@ -65,7 +69,15 @@
 	const kinds = $derived(request?.kinds ?? []);
 	const kindItems = $derived(kinds.map((k) => ({ value: k, label: documentName(k) })));
 
+	let copies = $derived(
+		request?.kind === kind && request.copies !== undefined
+			? request.copies
+			: printTarget(kind).copies
+	);
+	const act = $derived(!isLabel(kind));
+
 	interface Shown {
+		layout: DocumentPages['layout'];
 		urls: string[];
 		widthMm: number;
 	}
@@ -107,7 +119,7 @@
 					return;
 				}
 				checked = urls.map(() => true);
-				shown = { urls, widthMm: doc.width_mm };
+				shown = { urls, widthMm: doc.width_mm, layout: doc.layout };
 			},
 			(e: unknown) => {
 				if (!controller.signal.aborted) error = errorMessage(e);
@@ -162,8 +174,11 @@
 		if (!r || !print || nothingChecked) return;
 		const k = kind;
 		const pages = selection;
+		const options: PrintOptions = { noPreview: true };
+		if (pages !== null) options.pages = pages;
+		if (act && copies !== printTarget(k).copies) options.copies = copies;
 		onclose();
-		print(k, r.target, pages === null ? { noPreview: true } : { noPreview: true, pages });
+		print(k, r.target, options);
 	}
 
 	const title = $derived(request ? documentTitle(kind, request.target) : '');
@@ -190,6 +205,32 @@
 			{/snippet}
 		</Callout>
 	{:else if shown}
+		{#if act}
+			{@const count = print ? copies : 1}
+			{@const sheets = checked.filter(Boolean).length * count}
+			<div class="copies">
+				{#if print}
+					<QuantityInput
+						label={t.actCopies}
+						help={t.oneJob}
+						min={COPIES.min}
+						max={COPIES.max}
+						bind:value={copies}
+					/>
+				{/if}
+				<div>
+					{#if !nothingChecked}
+						<p>
+							{t.printCount(
+								sheets,
+								selection === null ? count * (shown.layout === 'one_per_page' ? 1 : 2) : null
+							)}
+						</p>
+					{/if}
+					{#if !print}<small>{t.pdfCount}</small>{/if}
+				</div>
+			</div>
+		{/if}
 		<div class="pages" style:--page-width="{shown.widthMm}mm">
 			{#each shown.urls as url, i (url)}
 				<div class="sheet">
@@ -224,6 +265,20 @@
 </Sheet>
 
 <style>
+	.copies {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3);
+		margin-block-end: var(--space-3);
+	}
+	.copies p {
+		margin: 0;
+		font-weight: 500;
+	}
+	.copies small {
+		color: var(--text-2);
+	}
 	.kind {
 		max-width: 20rem;
 	}

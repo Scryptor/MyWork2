@@ -13,12 +13,13 @@
 		dictionaries
 	}: {
 		actions: OrderActions;
-		dictionaries: { masters: MasterList; warranty: string[] };
+		dictionaries: { masters: MasterList; warranty: string[]; work_done: string[] };
 	} = $props();
 </script>
 
 <IssueDialog
 	bind:open={actions.issueOpen}
+	issuedNotice={actions.issuedNotice}
 	order={actions.editor?.current ?? null}
 	paid={actions.paid}
 	paymentError={actions.payments?.loading ? null : actions.payments?.error}

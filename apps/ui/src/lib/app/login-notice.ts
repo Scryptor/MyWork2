@@ -15,6 +15,11 @@ export function queueLoginNotice(notice: LoginNotice): void {
 	waiting.push(notice);
 }
 
+/** Сохраняем более точное сообщение, если пользователь только что сменил пароль. */
+export function queueExpiryNotice(message: string): void {
+	if (!waiting.length) queueLoginNotice({ message });
+}
+
 /** The queued notices, once. */
 export function takeLoginNotices(): LoginNotice[] {
 	const out = waiting;

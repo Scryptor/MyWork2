@@ -92,8 +92,8 @@ export interface EntityEditor<T extends Versioned, F extends keyof T> extends Sa
 	 * failed save stays too. Resolves to whether the record may be left.
 	 */
 	leave(ask: () => Promise<boolean>): Promise<boolean>;
-	/** A server action on the newest version: what is typed goes first; one retry after a conflict. */
-	run(action: (version: number) => Promise<T>): Promise<T>;
+	/** По умолчанию действие повторяется на новой версии. Для подтверждённой версии только обновляем данные и сообщаем о конфликте. */
+	run(action: (version: number) => Promise<T>, options?: { expectedVersion: number }): Promise<T>;
 	dispose(): void;
 }
 
@@ -287,7 +287,15 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 			flashed = next;
 		},
 		receive(r) {
-			if (r.id === record.id && r.version > record.version) record = r;
+			// При несохранённой правке оставляем исходную версию. Иначе следующая запись
+			// пройдёт поверх правки коллеги без проверки конфликта.
+			if (
+				r.id === record.id &&
+				r.version > record.version &&
+				!this.unsaved &&
+				inner.state !== 'saving'
+			)
+				record = r;
 		},
 		async flush() {
 			try {
@@ -310,7 +318,7 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 			this.drop();
 			return true;
 		},
-		async run(action) {
+		async run(action, options) {
 			// A session that ends while the action waits takes it along: no request in the next one's name.
 			const epoch = sessionEpoch();
 			// What was typed goes first; a failed save shows in the indicator, the action is still tried.
@@ -320,10 +328,11 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 				return await serial(async () => {
 					if (sessionEpoch() !== epoch) throw ended;
 					try {
-						return apply(await action(record.version));
+						return apply(await action(options?.expectedVersion ?? record.version));
 					} catch (e) {
 						if (!isConflict(e)) throw e;
 						await resolveConflict();
+						if (options) throw e;
 						return apply(await action(record.version));
 					}
 				});

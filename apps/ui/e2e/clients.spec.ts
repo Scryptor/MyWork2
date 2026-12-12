@@ -639,3 +639,26 @@ test('an order accepted counts in its client row without reading the list again'
 	await expect(cell).toHaveText('1');
 	expect(lists).toEqual([]);
 });
+
+test('новый клиент появляется после приёма в открытом списке по фильтру', async ({ page }) => {
+	const name = clientName();
+	await page.goto(`/clients?q=${encodeURIComponent(name)}`);
+	await expect(filterOf(page)).toHaveValue(name);
+	await page.keyboard.press('n');
+	const sheet = sheetOf(page);
+	await sheet.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
+	await sheet.getByRole('combobox', { name: 'ФИО', exact: true }).fill(name);
+	await sheet.getByRole('combobox', { name: /^Тип устройства/ }).fill('Телефон');
+	await sheet.getByRole('combobox', { name: /^Бренд/ }).fill('Тест');
+	await sheet.getByRole('combobox', { name: /^Модель/ }).fill(uniq('Модель'));
+	await sheet.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
+	const limits: string[] = [];
+	page.on('request', (r) => {
+		const url = new URL(r.url());
+		if (url.pathname === '/api/v1/clients') limits.push(url.searchParams.get('limit') ?? '');
+	});
+	await sheet.getByRole('button', { name: /^Принять/ }).click();
+	await expect(sheet).toBeHidden();
+	await expect(rowsOf(page, name)).toHaveCount(1);
+	expect(limits).toEqual(['1']);
+});

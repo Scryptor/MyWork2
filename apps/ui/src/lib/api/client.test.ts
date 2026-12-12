@@ -166,6 +166,18 @@ describe('request', () => {
 		const init = (fn.mock.calls[0] as unknown as [string, RequestInit])[1];
 		expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok');
 	});
+	it('запоздавший 401 фонового запроса после выхода не прерывает новый сеанс', async () => {
+		const handler = vi.fn();
+		setUnauthenticatedHandler(handler);
+		setToken('first', true, 1);
+		stubFetch(401, { code: 'unauthenticated', message: 'Войдите' });
+		const old = request('GET', '/orders/7/payments');
+		clearToken();
+		setToken('second', true, 2);
+		await expect(old).rejects.toMatchObject({ status: 401 });
+		expect(handler).not.toHaveBeenCalled();
+		expect(getToken()).toBe('second');
+	});
 	it('a quiet request leaves a 401 to its caller: the session handler is not called', async () => {
 		const handler = vi.fn();
 		setUnauthenticatedHandler(handler);

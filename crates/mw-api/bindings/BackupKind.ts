@@ -3,4 +3,4 @@
 /**
  * Вид копии.
  */
-export type BackupKind = "auto" | "manual" | "before_restore";
+export type BackupKind = "auto" | "manual" | "before_restore" | "before_import";

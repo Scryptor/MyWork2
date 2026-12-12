@@ -4,6 +4,7 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Clock from '@lucide/svelte/icons/clock';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
@@ -15,6 +16,7 @@
 	import type { Status } from '$api/Status';
 	import { errorMessage } from '#lib/api/client.js';
 	import { getClient } from '#lib/api/clients.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -139,6 +141,13 @@
 			summary.refresh(app.point);
 		})
 	);
+	$effect(() => {
+		const stop = watchListChanges('orders', () => list.refresh());
+		return () => {
+			stop();
+			list.dispose();
+		};
+	});
 	$effect(() => onOrderPaid((id, sums) => list.update(id, (row) => withPaid(row, sums))));
 	const quick = $derived(quickFilterItems(app.statuses, summary.current));
 	const anyOrders = $derived(
@@ -307,11 +316,13 @@
 		const id = orderPanel.id;
 		if (id !== null) untrack(() => (activeId = id));
 	});
-	function openOrder(id: number) {
+	function openOrder(id: number, warranty = false) {
 		// The panel stays on its order when the edits there cannot be saved: so does the cursor.
-		void orderPanel.open(id, { neighbors: () => list.rows.map((r) => r.id) }).then((ok) => {
-			if (!ok && orderPanel.id !== null) activeId = orderPanel.id;
-		});
+		void orderPanel
+			.open(id, { warranty, neighbors: () => list.rows.map((r) => r.id) })
+			.then((ok) => {
+				if (!ok && orderPanel.id !== null) activeId = orderPanel.id;
+			});
 	}
 
 	const pointName = (id: number | null) =>
@@ -355,6 +366,15 @@
 {#snippet malfunctionCell(o: OrderListItem)}{o.malfunction}{/snippet}
 {#snippet statusCell(o: OrderListItem)}
 	{@const s = app.statusById(o.status_id)}
+	{#if s?.kind === 'issued' && app.can('orders_edit')}
+		<IconButton
+			icon={ShieldCheck}
+			size="sm"
+			variant="secondary"
+			label={ru.order.warrantyCase}
+			onclick={() => openOrder(o.id, true)}
+		/>
+	{/if}
 	{#if s}<StatusBadge name={s.name} color={s.color} size="sm" />{/if}
 	{#if isOverdueDiagnostics(o, s?.kind, serverClock.now(), app.settings.diagnostics_overdue_days)}
 		<span class="clock"
@@ -520,6 +540,11 @@
 					active={orderPanel.id === o.id}
 					onclick={() => openOrder(o.id)}
 				/>
+				{#if s?.kind === 'issued' && app.can('orders_edit')}
+					<Button size="sm" icon={ShieldCheck} onclick={() => openOrder(o.id, true)}
+						>{ru.order.warrantyCase}</Button
+					>
+				{/if}
 			{/snippet}
 		</InfiniteList>
 	{:else}

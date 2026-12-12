@@ -69,7 +69,7 @@ async fn call(
         .body(Body::empty())
         .unwrap();
     req.extensions_mut()
-        .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 50000))));
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
     let resp = site.router.clone().oneshot(req).await.unwrap();
     let status = resp.status().as_u16();
     let headers = resp.headers().clone();

@@ -127,11 +127,51 @@ describe('createClientList', () => {
 		expect(calls).toHaveLength(1);
 		expect(list.rows[1]).toEqual({ ...row, orders_count: 4, last_order_at: '2026-11-19T09:00:00' });
 		expect(list.rows[0]).toBe(before[0]);
-		// A client that is not in the list is not added; the total stays.
+		// Для нового клиента достаточно одной верхней строки с сервера.
 		const now = list.rows;
 		list.orderCreated(order(901, { client_id: 42 }));
 		expect(list.rows).toBe(now);
 		expect(list.total).toBe(2);
-		expect(calls).toHaveLength(1);
+		expect(calls[1]!.q).toEqual({ limit: 1, offset: 0 });
+		const fresh = clientListItem(42, { orders_count: 1 });
+		calls[1]!.answer({ items: [fresh], total: 3 });
+		await flush();
+		expect(list.rows).toEqual([fresh, ...now]);
+		expect(list.total).toBe(3);
+	});
+
+	it('не добавляет клиента мимо текущего поиска и отменяет запрос при смене фильтра', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createClientList(fetchPage);
+		list.load({ query: 'А' });
+		calls[0]!.answer({ items: [], total: 0 });
+		await flush();
+		list.orderCreated(order(902, { client_id: 3 }));
+		expect(calls[1]!.q).toMatchObject({ query: 'А', limit: 1 });
+		calls[1]!.answer({ items: [], total: 0 });
+		await flush();
+		expect(list.rows).toEqual([]);
+		list.orderCreated(order(903, { client_id: 4 }));
+		list.load({ query: 'Б' });
+		expect(calls[2]!.signal?.aborted).toBe(true);
+		calls[3]!.answer({ items: rows(8, 1), total: 1 });
+		await flush();
+		expect(list.rows.map((r) => r.id)).toEqual([8]);
+	});
+
+	it('при двух одновременных приёмах сверяет список целиком без пропуска клиента', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createClientList(fetchPage);
+		list.load({});
+		calls[0]!.answer({ items: [], total: 0 });
+		await flush();
+		list.orderCreated(order(904, { client_id: 5 }));
+		calls[1]!.answer({ items: [clientListItem(6)], total: 2 });
+		await flush();
+		expect(calls[2]!.q.limit).toBe(PAGE_SIZE);
+		calls[2]!.answer({ items: rows(5, 2), total: 2 });
+		await flush();
+		expect(list.total).toBe(2);
+		expect(list.rows).toHaveLength(2);
 	});
 });

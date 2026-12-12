@@ -212,6 +212,15 @@ fn trimmed(v: Option<String>) -> Option<String> {
 }
 
 impl Core {
+    /// Сигналы об изменениях остатков и мест хранения доступны только читателям склада.
+    pub fn subscribe_stock_changes(
+        &self,
+        actor: &Actor,
+    ) -> Result<tokio::sync::watch::Receiver<()>, CoreError> {
+        actor.require(Permission::StockView)?;
+        Ok(self.stock_changes.subscribe())
+    }
+
     /// Список склада (право `stock_view`): поиск, «Докупить», сортировка, страница.
     pub async fn list_stock(
         &self,
@@ -385,6 +394,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(item)
     }
 
@@ -398,10 +408,13 @@ impl Core {
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
-        let (updated, _) = self
+        let (updated, changed) = self
             .update_stock_item_in(&tx, actor, id, expected_version, patch, None)
             .await?;
         tx.commit().await?;
+        if changed {
+            self.stock_changes.send_replace(());
+        }
         Ok(updated)
     }
 
@@ -587,6 +600,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(())
     }
 

@@ -369,6 +369,7 @@ impl Core {
         .await?;
         let rack = one(&tx, model.id).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(rack)
     }
 
@@ -482,6 +483,7 @@ impl Core {
         .await?;
         let rack = one(&tx, id).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(rack)
     }
 
@@ -510,6 +512,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(())
     }
 
@@ -555,6 +558,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(())
     }
 }

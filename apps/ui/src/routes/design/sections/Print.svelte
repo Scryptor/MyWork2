@@ -23,7 +23,13 @@
 		const [width, height] = isLabel(kind) ? [58, 40] : [210, 297];
 		const sheets = isLabel(kind) ? 1 : 2;
 		const pages = Array.from({ length: sheets }, () => demoPage(width, height));
-		return { dpi: 110, width_mm: width, height_mm: height, pages };
+		return {
+			layout: isLabel(kind) ? 'one_per_page' : 'sheet_per_copy',
+			dpi: 110,
+			width_mm: width,
+			height_mm: height,
+			pages
+		};
 	}
 
 	const withPages = (what: string, pages: string | undefined) =>

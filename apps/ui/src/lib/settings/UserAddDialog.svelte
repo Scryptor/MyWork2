@@ -18,16 +18,25 @@
 	let {
 		open = $bindable(false),
 		roles,
+		administrator = false,
 		oncreated
-	}: { open: boolean; roles: readonly Role[]; oncreated: (u: User) => void } = $props();
+	}: {
+		open: boolean;
+		roles: readonly Role[];
+		administrator?: boolean;
+		oncreated: (u: User) => void;
+	} = $props();
 
 	const t = ru.users;
 	let name = $state('');
-	let canSignIn = $state(false);
+	// svelte-ignore state_referenced_locally
+	let canSignIn = $state(administrator);
 	let login = $state('');
 	let password = $state('');
 	// svelte-ignore state_referenced_locally
-	let roleId = $state<number | null>(roles.find((r) => r.name === 'Мастер')?.id ?? null);
+	let roleId = $state<number | null>(
+		(administrator ? roles[0] : roles.find((r) => r.name === 'Мастер'))?.id ?? null
+	);
 	let isMaster = $state(false);
 	let errors = $state<Record<string, string>>({});
 	let busy = $state(false);
@@ -77,7 +86,12 @@
 		}}
 	>
 		<TextInput label={t.name} autocomplete="off" error={errors.display_name} bind:value={name} />
-		<Switch label={t.canSignIn} help={ru.help.users.canSignIn} bind:checked={canSignIn} />
+		<Switch
+			disabled={administrator}
+			label={t.canSignIn}
+			help={ru.help.users.canSignIn}
+			bind:checked={canSignIn}
+		/>
 		{#if canSignIn}
 			<TextInput
 				label={t.login}

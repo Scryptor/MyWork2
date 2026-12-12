@@ -616,6 +616,7 @@ async fn seed_many_clients(t: &common::TestCore, n: usize) -> u64 {
                 deleted_at: Set(None),
                 version: Set(1),
                 search_text: Set(normalize_search(&name)),
+                directory_text: Set(String::new()),
                 name_key: Set(normalize_search(&name)),
             }
         });
@@ -667,6 +668,76 @@ async fn duplicates_filter_is_fast_on_many_clients() -> Result<(), CoreError> {
             "{}: {elapsed:?}",
             t.label
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn directory_search_includes_private_fields_and_phone_notes() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Тестова".into(),
+                    address: "Зелёный проезд".into(),
+                    note: "По вечерам".into(),
+                    source: "Рекомендация".into(),
+                    phones: vec![ClientPhone {
+                        phone: "79001112233".into(),
+                        note: "Рабочий".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for query in [
+            "тестова зеленый",
+            "вечерам",
+            "рекомендация",
+            "рабочий 1112233",
+        ] {
+            assert_eq!(
+                ids(t.core.find_clients(&admin(), query, 50, 0).await?.items),
+                [c.id],
+                "{query}"
+            );
+        }
+        let mut order = common::sample_new_order();
+        order.client = ClientRef::Existing(c.id);
+        t.core.create_order(&admin(), order).await?;
+        let filter = OrderFilter {
+            query: "вечерам".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            t.core
+                .list_orders(&admin(), &filter, OrderSort::default(), 50, 0)
+                .await?
+                .total,
+            0
+        );
+        t.core
+            .update_client(
+                &admin(),
+                c.id,
+                c.version,
+                ClientPatch {
+                    note: Some("Утром".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            t.core.find_clients(&admin(), "вечерам", 50, 0).await?.total,
+            0
+        );
+        assert_eq!(
+            t.core.find_clients(&admin(), "утром", 50, 0).await?.total,
+            1
+        );
+        assert_eq!(t.core.reindex_search(&admin()).await?.clients, 0);
     }
     Ok(())
 }

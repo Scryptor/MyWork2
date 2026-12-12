@@ -1,0 +1,135 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { LoginResponse } from '$api/LoginResponse';
+import type { OrderPage } from '$api/OrderPage';
+import type { StockItem } from '$api/StockItem';
+import type { Role } from '$api/Role';
+import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, uniq, uniqPhone } from './support/api';
+
+const origin = 'http://127.0.0.1:4174';
+test.use({ baseURL: origin });
+
+async function signIn(page: Page, login: string) {
+	await page.goto('/login');
+	await page.getByLabel('Логин').fill(login);
+	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
+	await page.getByRole('button', { name: 'Войти' }).click();
+	await expect(page).toHaveURL(/\/orders/);
+}
+
+test('мастер видит принятый на другом рабочем месте заказ в открытом списке', async ({
+	page,
+	browser,
+	request
+}) => {
+	const admin = await request.post('/api/v1/auth/login', {
+		data: { login: E2E_ADMIN_LOGIN, password: E2E_ADMIN_PASSWORD, device_label: 'Тест' }
+	});
+	await expect(admin).toBeOK();
+	const { token }: LoginResponse = await admin.json();
+	const headers = { Authorization: `Bearer ${token}` };
+	const roles: Role[] = await (await request.get('/api/v1/roles', { headers })).json();
+	const receiver = uniq('receiver');
+	const technician = uniq('master');
+	for (const [login, role] of [
+		[receiver, 'Приёмщик'],
+		[technician, 'Мастер']
+	] as const) {
+		const response = await request.post('/api/v1/users', {
+			headers,
+			data: {
+				login,
+				display_name: login,
+				password: E2E_ADMIN_PASSWORD,
+				role_id: roles.find((r) => r.name === role)!.id,
+				can_sign_in: true,
+				is_master: role === 'Мастер'
+			}
+		});
+		await expect(response).toBeOK();
+	}
+
+	await signIn(page, receiver);
+	const workplace = await browser.newContext({ baseURL: origin });
+	try {
+		const master = await workplace.newPage();
+		await signIn(master, technician);
+		const model = uniq('Модель');
+		const filter = master.getByRole('searchbox', { name: 'Фильтр списка' });
+		await filter.fill(model);
+		await expect(master.getByText('Ничего не нашлось')).toBeVisible();
+		// Новая загрузка документа уничтожила бы этот объект вместе со страницей.
+		const documentBefore = await master.evaluateHandle(() => document);
+		await page.keyboard.press('n');
+		const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+		await intake.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
+		await intake.getByRole('combobox', { name: 'ФИО', exact: true }).fill(uniq('Тестов'));
+		await intake.getByRole('combobox', { name: /^Тип устройства/ }).fill('Телефон');
+		await intake.getByRole('combobox', { name: /^Бренд/ }).fill('Тест');
+		await intake.getByRole('combobox', { name: /^Модель/ }).fill(model);
+		await intake.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
+		await intake.getByRole('button', { name: /^Принять/ }).click();
+		await expect(intake).toBeHidden();
+		const row = master.getByRole('row').filter({ hasText: model });
+		await expect(row).toBeVisible();
+		const result = await request.get('/api/v1/orders', { headers, params: { query: model } });
+		await expect(result).toBeOK();
+		const orders: OrderPage = await result.json();
+		const order = orders.items.find((o) => o.model === model)!;
+		const updatedModel = model + '-2';
+		await expect(
+			await request.patch(`/api/v1/orders/${order.id}?version=${order.version}`, {
+				headers,
+				data: { model: updatedModel }
+			})
+		).toBeOK();
+		await expect(row).toContainText(updatedModel);
+		await expect(filter).toHaveValue(model);
+		expect(await master.evaluate((before) => before === document, documentBefore)).toBe(true);
+	} finally {
+		await workplace.close();
+	}
+});
+
+test('список склада показывает изменение остатка с другого рабочего места', async ({
+	page,
+	request
+}) => {
+	await signIn(page, E2E_ADMIN_LOGIN);
+	await page.goto('/stock');
+	const name = uniq('Плата');
+	const auth = await request.post('/api/v1/auth/login', {
+		data: { login: E2E_ADMIN_LOGIN, password: E2E_ADMIN_PASSWORD, device_label: 'Второе место' }
+	});
+	await expect(auth).toBeOK();
+	const { token }: LoginResponse = await auth.json();
+	const headers = { Authorization: `Bearer ${token}` };
+	const filter = page.getByRole('searchbox', { name: 'Фильтр списка' });
+	await filter.fill(name);
+	await expect(page).toHaveURL(/q=/);
+	const created = await request.post('/api/v1/stock', {
+		headers,
+		data: {
+			name,
+			device_type: '',
+			part_type: '',
+			brand: '',
+			model: '',
+			color: '',
+			note: '',
+			quantity: 12,
+			price: 10000,
+			restock_threshold: 0
+		}
+	});
+	await expect(created).toBeOK();
+	const item: StockItem = await created.json();
+	const row = page.getByRole('row').filter({ hasText: name });
+	await expect(row.getByRole('gridcell', { name: '12', exact: true })).toBeVisible();
+	const result = await request.patch(`/api/v1/stock/${item.id}?version=${item.version}`, {
+		headers,
+		data: { quantity: 11 }
+	});
+	await expect(result).toBeOK();
+	await expect(row.getByRole('gridcell', { name: '11', exact: true })).toBeVisible();
+	await expect(filter).toHaveValue(name);
+});

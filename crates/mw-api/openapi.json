@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. Если сервер слушает только локальный адрес и в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах помечены `date-time`, но смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах помечены `date-time`, но смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), `internal` (500).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.3"
+    "version": "0.0.8.4"
   },
   "paths": {
     "/api/v1/about": {
@@ -1275,7 +1275,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Часть имени или телефона; без учёта регистра. Пусто — все клиенты.",
+            "description": "Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2806,7 +2806,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Часть имени или телефона; без учёта регистра. Пусто — все клиенты.",
+            "description": "Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2894,7 +2894,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Часть имени или телефона; без учёта регистра. Пусто — все клиенты.",
+            "description": "Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.",
             "required": false,
             "schema": {
               "type": "string"
@@ -4088,6 +4088,64 @@
         ]
       }
     },
+    "/api/v1/orders/events": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Подписка WebSocket. В Sec-WebSocket-Protocol передаётся билет от POST на тот же путь.\nПосле `ready` клиент перечитывает свой список обычным GET с токеном. События `created` и\n`updated` относятся к заказам, `stock` — к складу и требуют права на просмотр склада.",
+        "operationId": "subscribe",
+        "responses": {
+          "101": {
+            "description": "Подписка на изменения заказов и склада открыта"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Одноразовый билет на подписку. Нужен токен вошедшего сотрудника, в том числе на loopback.",
+        "operationId": "ticket",
+        "responses": {
+          "200": {
+            "description": "Билет для Sec-WebSocket-Protocol на ближайшие 30 секунд",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/orders/next-number": {
       "get": {
         "tags": [
@@ -4939,7 +4997,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Выдача заказа клиенту по версии записи. Тело обязательно: `{}` — выдача без оплаты; `payment`\n— принятая при выдаче сумма, `status_id` — выдающий статус. Если передан `expected_paid`\nи общая сумма платежей изменилась, выдача с оплатой вернёт 422 (`payment` / `paid_changed`).",
+        "summary": "Выдача заказа клиенту по версии записи. Тело обязательно: `{}` — выдача без оплаты; `payment`\n— принятая при выдаче сумма, `status_id` — выдающий статус. Если передан `expected_paid`\nи общая сумма платежей изменилась, новая выдача вернёт 422 (`payment` / `paid_changed`)\nдаже без нового платежа.\nЕсли заказ уже в выбранном статусе выдачи, запрос вернёт 200 и `X-MW-Replayed: 1`\nбез проверки версии и суммы предыдущих платежей. Новый платёж при этом не добавляется.",
         "operationId": "issue_order",
         "parameters": [
           {
@@ -4975,7 +5033,15 @@
         },
         "responses": {
           "200": {
-            "description": "Заказ после выдачи",
+            "description": "Заказ после выдачи или уже выданный заказ при повторе",
+            "headers": {
+              "X-MW-Replayed": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`1` — заказ уже выдан, новый платёж не добавлен"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5440,6 +5506,42 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/debts": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Задолженность клиентов по выданным заказам на всех точках (право `reports_view`).",
+        "operationId": "debt_report",
+        "responses": {
+          "200": {
+            "description": "Суммы долгов и заказы клиентов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtReport"
                 }
               }
             }
@@ -9002,7 +9104,8 @@
         "enum": [
           "auto",
           "manual",
-          "before_restore"
+          "before_restore",
+          "before_import"
         ]
       },
       "BackupLegacyChoice": {
@@ -9047,6 +9150,9 @@
           "settings",
           "folder",
           "folder_problem",
+          "list_error",
+          "last_auto_at",
+          "auto_error",
           "copies",
           "job",
           "pending",
@@ -9054,6 +9160,13 @@
           "legacy"
         ],
         "properties": {
+          "auto_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Причина последнего сбоя до следующего успешного автокопирования."
+          },
           "copies": {
             "type": "array",
             "items": {
@@ -9082,6 +9195,14 @@
               }
             ]
           },
+          "last_auto_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Последняя удачная автоматическая копия этой мастерской."
+          },
           "last_restore": {
             "oneOf": [
               {
@@ -9101,6 +9222,13 @@
                 "type": "null"
               }
             ]
+          },
+          "list_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ошибка чтения списка, при которой можно повторить запрос."
           },
           "pending": {
             "oneOf": [
@@ -9751,6 +9879,34 @@
           }
         }
       },
+      "ClientDebt": {
+        "type": "object",
+        "description": "Сумма задолженности клиента и её состав по заказам.",
+        "required": [
+          "client_id",
+          "client_name",
+          "total",
+          "orders"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebtOrder"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "ClientListItem": {
         "type": "object",
         "description": "Строка списка клиентов.",
@@ -10035,6 +10191,50 @@
           }
         }
       },
+      "DebtOrder": {
+        "type": "object",
+        "description": "Выданный заказ с положительным остатком после скидки и всех платежей.",
+        "required": [
+          "id",
+          "issued_at",
+          "remaining"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "DebtReport": {
+        "type": "object",
+        "description": "Текущие долги по всем точкам, сначала наибольшие.",
+        "required": [
+          "total",
+          "clients"
+        ],
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientDebt"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "DictionaryItem": {
         "type": "object",
         "description": "Значение справочника.",
@@ -10092,6 +10292,7 @@
           "brand",
           "color",
           "part_type",
+          "client_part",
           "completeness",
           "condition",
           "malfunction",
@@ -10270,6 +10471,7 @@
         "type": "object",
         "description": "Документ как страницы PNG.",
         "required": [
+          "layout",
           "dpi",
           "width_mm",
           "height_mm",
@@ -10286,6 +10488,10 @@
             "type": "number",
             "format": "float",
             "description": "Высота первой страницы, мм."
+          },
+          "layout": {
+            "$ref": "#/components/schemas/Layout",
+            "description": "Раскладка экземпляров в построенном документе."
           },
           "pages": {
             "type": "array",
@@ -10801,7 +11007,7 @@
         "properties": {
           "expected_paid": {
             "$ref": "#/components/schemas/Money",
-            "description": "Сколько уже внесено на момент выбора оплаты, в копейках. При выдаче с оплатой\nсервер сверяет эту сумму с платежами заказа."
+            "description": "Сколько уже внесено к моменту подтверждения выдачи, в копейках. Сервер сверяет эту\nсумму с платежами заказа и при выдаче без нового платежа."
           },
           "payment": {
             "$ref": "#/components/schemas/Money",
@@ -11408,6 +11614,13 @@
             "$ref": "#/components/schemas/ClientRef",
             "description": "Клиент заказа: существующий или новый."
           },
+          "client_part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил."
+          },
           "color": {
             "type": "string",
             "description": "Цвет."
@@ -11858,6 +12071,7 @@
           "device_pattern",
           "completeness",
           "device_condition",
+          "client_part",
           "malfunction",
           "work_done",
           "internal_comment",
@@ -11892,6 +12106,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер клиента."
+          },
+          "client_part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил."
           },
           "color": {
             "type": "string",
@@ -12434,6 +12655,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер клиента."
+          },
+          "client_part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Запчасть клиента. Пустая строка — деталь без уточнения, null — снять отметку."
           },
           "color": {
             "type": "string",
@@ -13464,7 +13692,8 @@
           "kind",
           "color",
           "sort_order",
-          "archived"
+          "archived",
+          "warranty_intake"
         ],
         "properties": {
           "archived": {
@@ -13492,6 +13721,10 @@
             "type": "integer",
             "format": "int32",
             "description": "Порядковый номер в списке."
+          },
+          "warranty_intake": {
+            "type": "boolean",
+            "description": "Статус, в который переводится заказ при приёме по гарантии."
           }
         }
       },

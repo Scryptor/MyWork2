@@ -58,6 +58,7 @@
 
 	const fail = (message: string) => toast.show({ message, tone: 'danger' });
 	const byId = (id: number) => catalog.items.find((s) => s.id === id);
+	const warrantyStatus = $derived(catalog.items.find((s) => s.warranty_intake));
 
 	/**
 	 * A select that kept its old kind after a cancel or a refusal is drawn again from the data — that one only:
@@ -204,6 +205,12 @@
 <Card>
 	<div class="body">
 		<p class="note">{t.hint}</p>
+		{#if warrantyStatus}
+			<p class="note">
+				{t.warrantyStatus(warrantyStatus.name)}
+				{#if warrantyStatus.archived}{t.warrantyArchived}{:else if warrantyStatus.kind === 'issued'}{t.warrantyIssued}{/if}
+			</p>
+		{/if}
 
 		<CatalogRows
 			rows={catalog.loadError ? [] : catalog.rows}

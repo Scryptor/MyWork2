@@ -1,6 +1,6 @@
 //! Состояние приложения и настройки HTTP-слоя.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,6 +17,8 @@ use crate::limiter::LoginLimiter;
 pub struct ApiConfig {
     /// Сервер слушает только loopback-адрес: включает проверку `Host` и режим без входа.
     loopback: bool,
+    pub(crate) trusted_proxies: Vec<IpAddr>,
+    pub(crate) disconnect: tokio_util::sync::CancellationToken,
     /// Папка собранного интерфейса; пусто — интерфейс не раздаётся.
     ui_dir: Option<PathBuf>,
 }
@@ -26,6 +28,8 @@ impl ApiConfig {
     pub fn for_listen_addr(addr: SocketAddr) -> ApiConfig {
         ApiConfig {
             loopback: addr.ip().is_loopback(),
+            trusted_proxies: vec![],
+            disconnect: Default::default(),
             ui_dir: None,
         }
     }
@@ -36,9 +40,22 @@ impl ApiConfig {
         self
     }
 
-    /// Слушает ли сервер только loopback-адрес.
+    /// Любой явно указанный прокси отключает локальные привилегии, даже если он
+    /// передаёт запросы на 127.0.0.1 без заголовков.
+    pub fn with_trusted_proxies(mut self, proxies: Vec<IpAddr>) -> ApiConfig {
+        self.trusted_proxies = proxies.into_iter().map(|ip| ip.to_canonical()).collect();
+        self
+    }
+
+    /// Закрыть подписки только этого слушателя, не останавливая соседнее локальное окно.
+    pub fn with_disconnect(mut self, disconnect: tokio_util::sync::CancellationToken) -> ApiConfig {
+        self.disconnect = disconnect;
+        self
+    }
+
+    /// Прямой локальный доступ без обратного прокси.
     pub fn loopback(&self) -> bool {
-        self.loopback
+        self.loopback && self.trusted_proxies.is_empty()
     }
 
     /// Папка интерфейса, если он раздаётся.
@@ -56,6 +73,7 @@ pub(crate) struct AppState {
     pub(crate) openapi_json: Bytes,
     /// Ограничители неудачных попыток входа и смены пароля.
     pub(crate) limits: Arc<Limits>,
+    pub(crate) order_tickets: Arc<crate::routes::order_events::Tickets>,
     /// Импорт из MyWork 2, запущенный из интерфейса.
     pub(crate) import: Arc<ImportJobs>,
 }

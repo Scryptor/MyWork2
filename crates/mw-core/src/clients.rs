@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::page::validate_page;
-use crate::search_index::client_search_text;
+use crate::search_index::{client_directory_text, client_search_text};
 use crate::sql::{ID_CHUNK, text_sort};
 use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, Page, write_audit};
 
@@ -260,6 +260,13 @@ pub(crate) async fn insert_client(
     let model = client::ActiveModel {
         id: NotSet,
         search_text: Set(search_text(&full_name, &phones)),
+        directory_text: Set(client_directory_text(
+            &new.address,
+            &new.note,
+            &new.source,
+            &phones,
+            new.blacklisted,
+        )),
         phone_key: Set(phone_key(&main)),
         name_key: Set(normalize_search(&full_name)),
         full_name: Set(full_name),
@@ -325,7 +332,7 @@ impl Default for ClientSort {
 /// Условия списка клиентов.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientFilter {
-    /// Слова поиска по имени и телефонам; пусто — все.
+    /// Слова поиска по полям клиента. Пусто — все.
     pub query: String,
     /// Только клиенты, у которых есть похожий (порядок тогда по ключу имени).
     pub duplicates: bool,
@@ -469,6 +476,16 @@ pub(crate) async fn apply_client_fields(
             Expr::value(search_text(f.full_name, f.phones)),
         )
         .col_expr(
+            client::Column::DirectoryText,
+            Expr::value(client_directory_text(
+                f.address,
+                f.note,
+                f.source,
+                f.phones,
+                f.blacklisted,
+            )),
+        )
+        .col_expr(
             client::Column::NameKey,
             Expr::value(normalize_search(f.full_name)),
         )
@@ -535,10 +552,13 @@ impl Core {
     ) -> Result<Client, CoreError> {
         actor.require_any(&[Permission::ClientsEdit, Permission::OrdersEdit])?;
         let tx = self.begin_write().await?;
-        let (updated, _) = self
+        let (updated, changed) = self
             .update_client_in(&tx, actor, id, expected_version, patch, None)
             .await?;
         tx.commit().await?;
+        if changed {
+            self.order_updates.send_replace(());
+        }
         Ok(updated)
     }
 
@@ -836,9 +856,12 @@ fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
 pub(crate) fn client_filtered(filter: &ClientFilter) -> Select<client::Entity> {
     let mut select = client::Entity::find().filter(client::Column::DeletedAt.is_null());
     for token in search_tokens(&filter.query) {
+        let matches =
+            |column| Expr::col(column).like(LikeExpr::new(like_contains(&token)).escape('\\'));
         select = select.filter(
-            Expr::col(client::Column::SearchText)
-                .like(sea_orm::sea_query::LikeExpr::new(like_contains(&token)).escape('\\')),
+            Condition::any()
+                .add(matches(client::Column::SearchText))
+                .add(matches(client::Column::DirectoryText)),
         );
     }
     if filter.duplicates {

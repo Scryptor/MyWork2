@@ -57,6 +57,7 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		device_pattern: '',
 		completeness: '',
 		device_condition: '',
+		client_part: null,
 		malfunction: 'Не включается',
 		work_done: '',
 		internal_comment: '',
@@ -98,17 +99,42 @@ export function client(id: number, over: Partial<Client> = {}): Client {
 }
 
 export const STATUSES: Status[] = [
-	{ id: 1, name: 'Принят', kind: 'open', color: 'gray', sort_order: 1, archived: false },
+	{
+		id: 1,
+		name: 'Принят',
+		kind: 'open',
+		color: 'gray',
+		warranty_intake: false,
+		sort_order: 1,
+		archived: false
+	},
 	{
 		id: 2,
 		name: 'Диагностика',
 		kind: 'diagnostics',
 		color: 'blue',
+		warranty_intake: false,
 		sort_order: 2,
 		archived: false
 	},
-	{ id: 3, name: 'Готов', kind: 'ready', color: 'green', sort_order: 3, archived: false },
-	{ id: 4, name: 'Выдан', kind: 'issued', color: 'slate', sort_order: 4, archived: false }
+	{
+		id: 3,
+		name: 'Готов',
+		kind: 'ready',
+		color: 'green',
+		warranty_intake: false,
+		sort_order: 3,
+		archived: false
+	},
+	{
+		id: 4,
+		name: 'Выдан',
+		kind: 'issued',
+		color: 'slate',
+		warranty_intake: false,
+		sort_order: 4,
+		archived: false
+	}
 ];
 
 export const POINTS: ServicePoint[] = [

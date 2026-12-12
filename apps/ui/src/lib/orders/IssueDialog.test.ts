@@ -3,9 +3,23 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
-import IssueDialog from './IssueDialog.svelte';
+import { printSettings } from '#lib/print/settings.svelte.js';
+import IssueDialog from './IssueDialogHarness.test-helper.svelte';
 
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { settings: { issue_required: [] } } }));
+
+vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
+
+it('число копий действует только для текущей выдачи', async () => {
+	const { ui, onissue } = show();
+	const copies = screen.getByRole('textbox', { name: 'Копий акта' });
+	expect(copies).toHaveValue('1');
+	await ui.clear(copies);
+	await ui.type(copies, '3');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ copies: 3 }));
+	expect(printSettings.actCopies).toBe(1);
+});
 
 function show(paid: number | null = 50_000, price: number | null = 350_000) {
 	const onissue = vi.fn(async () => {});
@@ -24,6 +38,120 @@ function show(paid: number | null = 50_000, price: number | null = 350_000) {
 const take = () => screen.queryByRole('switch', { name: 'Принять оплату' });
 const amount = () => screen.getByRole('textbox', { name: 'Сумма оплаты' });
 const submit = () => screen.getByRole('button', { name: /^Выдать/ });
+
+it('после выдачи коллегой оставляет несохранённый текст и цену для копирования без повторной выдачи', async () => {
+	const { ui, onissue, props, rerender } = show();
+	await ui.type(
+		screen.getByRole('textbox', { name: 'Выполненные работы' }),
+		'Чистка{Enter}Замена разъёма'
+	);
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	await ui.clear(price);
+	await ui.type(price, '4200');
+	onissue.mockImplementationOnce(async () => {
+		await rerender({
+			...props,
+			order: { ...props.order, version: 2, work_done: 'Заменили дисплей', status_id: 4 },
+			issuedNotice: 'Заказ № 7 уже выдан. Новый платёж не добавлен.'
+		});
+		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
+	});
+	await ui.click(submit());
+	expect(await screen.findByText(/уже выдан/)).toBeInTheDocument();
+	expect(screen.getByText('Ваш вариант не сохранён')).toBeInTheDocument();
+	expect(screen.getByText(/Чистка Замена разъёма/).textContent).toBe('Чистка\nЗамена разъёма');
+	expect(screen.getByText('4 200 ₽')).toBeInTheDocument();
+	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.queryByRole('button', { name: /^Выдать/ })).toBeNull();
+	await ui.keyboard('{Control>}{Enter}{/Control}{Meta>}{Enter}{/Meta}');
+	expect(onissue).toHaveBeenCalledTimes(1);
+	await ui.click(screen.getByText('Закрыть'));
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('после конфликта показывает новые работы, цену и остаток до повторного подтверждения', async () => {
+	const { ui, onissue, props, rerender } = show();
+	const work = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	await ui.type(work, 'Чистка');
+	await ui.clear(amount());
+	await ui.type(amount(), '700');
+	onissue.mockImplementationOnce(async () => {
+		await rerender({
+			...props,
+			order: { ...props.order, version: 2, work_done: 'Замена экрана', final_price: 400_000 }
+		});
+		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
+	});
+	await ui.click(submit());
+	expect(await screen.findByText(/Проверьте обновлённые данные/)).toBeInTheDocument();
+	expect(onissue).toHaveBeenCalledTimes(1);
+	expect(props.onretry).toHaveBeenCalledOnce();
+	expect(work).toHaveValue('Замена экрана');
+	expect(screen.getByText('Ваш вариант не сохранён')).toBeInTheDocument();
+	expect(screen.getByText('Чистка')).toBeInTheDocument();
+	expect(amount()).toHaveDisplayValue(/3\s500/);
+	await ui.click(submit());
+	expect(onissue).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			work_done: 'Замена экрана',
+			final_price: 400_000,
+			payment: 350_000
+		})
+	);
+});
+
+it('после изменения комментария коллегой сохраняет свой текст и цену, но пересчитывает оплату', async () => {
+	const { ui, onissue, props, rerender } = show();
+	const work = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	await ui.type(work, 'Чистка{Enter}Замена разъёма');
+	await ui.clear(price);
+	await ui.type(price, '4000');
+	await ui.clear(amount());
+	await ui.type(amount(), '700');
+	onissue.mockImplementationOnce(async () => {
+		await rerender({
+			...props,
+			paid: 100_000,
+			order: { ...props.order, version: 2, internal_comment: 'Уточнили время выдачи' }
+		});
+		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
+	});
+	await ui.click(submit());
+	expect(await screen.findByText(/Проверьте обновлённые данные/)).toBeInTheDocument();
+	expect(work).toHaveValue('Чистка\nЗамена разъёма');
+	expect(price).toHaveDisplayValue(/4\s000/);
+	expect(screen.queryByText('Ваш вариант не сохранён')).not.toBeInTheDocument();
+	expect(amount()).toHaveDisplayValue(/3\s000/);
+	await ui.click(submit());
+	expect(onissue).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			work_done: 'Чистка\nЗамена разъёма',
+			final_price: 400_000,
+			payment: 300_000
+		})
+	);
+});
+
+it('при спорной цене сохраняет отдельно свою сумму, в расчёте участвует новая цена и своя скидка', async () => {
+	const { ui, onissue, props, rerender } = show();
+	const price = screen.getByRole('textbox', { name: 'Итоговая цена' });
+	await ui.clear(price);
+	await ui.type(price, '4800');
+	await ui.type(screen.getByRole('textbox', { name: 'Скидка' }), '200');
+	onissue.mockImplementationOnce(async () => {
+		await rerender({
+			...props,
+			order: { ...props.order, version: 2, final_price: 400_000 }
+		});
+		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
+	});
+	await ui.click(submit());
+	expect(await screen.findByText('Ваш вариант не сохранён')).toBeInTheDocument();
+	expect(screen.getByText('4 800 ₽')).toBeInTheDocument();
+	expect(price).toHaveDisplayValue(/4\s000/);
+	expect(amount()).toHaveDisplayValue(/3\s300/);
+});
 
 it('offers to take the rest, showing all payments in the calculation', () => {
 	show();

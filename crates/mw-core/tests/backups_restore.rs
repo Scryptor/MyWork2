@@ -161,17 +161,17 @@ struct Prepared {
 
 /// Заказ 1 с вложением A, ручная копия, заказ 2 с вложением B.
 async fn prepare(env: &Env) -> Prepared {
+    prepare_kind(env, BackupKind::Manual).await
+}
+
+async fn prepare_kind(env: &Env, kind: BackupKind) -> Prepared {
     let (core, db) = env.open().await;
     let who = admin();
     let one = core.create_order(&who, sample_new_order()).await.unwrap();
     core.add_order_attachment(&who, one.id, "a.pdf", b"%PDF-1.4 A".to_vec())
         .await
         .unwrap();
-    let name = core
-        .create_backup(&who, BackupKind::Manual)
-        .await
-        .unwrap()
-        .name;
+    let name = core.create_backup(&who, kind).await.unwrap().name;
     let files_a = files(&env.data.join("attachments"));
     let two = core.create_order(&who, sample_new_order()).await.unwrap();
     core.add_order_attachment(&who, two.id, "b.pdf", b"%PDF-1.4 B".to_vec())
@@ -881,5 +881,128 @@ async fn a_new_request_clears_the_last_result() {
         .unwrap();
         assert!(data.join(RESTORE_MARKER).exists());
         assert!(!data.join(RESTORE_RESULT).exists());
+    }
+}
+
+#[tokio::test]
+async fn lost_staged_files_after_copied_leave_the_workshop_untouched() {
+    for env in envs().await {
+        if !env.sqlite() {
+            continue;
+        }
+        let p = prepare_kind(&env, BackupKind::BeforeImport).await;
+        p.core.request_restore(&admin(), &p.name).await.unwrap();
+        close(p.core, p.db).await;
+        let data = &env.data;
+        assert!(
+            apply_pending_restore_until(data, RestoreStop::AfterCopied)
+                .await
+                .is_err()
+        );
+        let safety = env.backups().join(safety_of_phase(data));
+        std::fs::remove_dir_all(data.join(RESTORE_STAGING).join("attachments")).unwrap();
+        let failed = apply_pending_restore(data).await.unwrap().unwrap();
+        assert!(!failed.ok);
+        assert!(failed.safety.is_none() && !safety.exists());
+        assert_eq!(files(&data.join("attachments")), p.files_ab);
+        assert_eq!(orders_in(&data.join("mywork.db")).await, 2);
+        assert!(!data.join(RESTORE_MARKER).exists());
+
+        // Тот же запрос можно повторить с исправной исходной копией.
+        let (core, db) = env.open().await;
+        core.request_restore(&admin(), &p.name).await.unwrap();
+        close(core, db).await;
+        let result = apply_pending_restore(data).await.unwrap().unwrap();
+        assert!(result.ok);
+        check_restored(&env, &p.files_a, &p.files_ab, &result.safety.unwrap()).await;
+    }
+}
+
+#[tokio::test]
+async fn resumed_placement_checks_both_staged_and_already_moved_files() {
+    for env in envs().await {
+        if !env.sqlite() {
+            continue;
+        }
+        let p = prepare_kind(&env, BackupKind::BeforeImport).await;
+        p.core.request_restore(&admin(), &p.name).await.unwrap();
+        close(p.core, p.db).await;
+        let data = &env.data;
+        assert!(
+            apply_pending_restore_until(data, RestoreStop::AfterMovedAside)
+                .await
+                .is_err()
+        );
+        let safety = safety_of_phase(data);
+        let staging = data.join(RESTORE_STAGING);
+        let staged = staging.join("attachments");
+        let removed = data.join("removed");
+        std::fs::rename(&staged, &removed).unwrap();
+        assert!(apply_pending_restore(data).await.is_err());
+        assert!(staging.join("mywork.db").is_file() && !data.join("mywork.db").exists());
+        assert!(data.join(RESTORE_MARKER).exists() && !data.join(RESTORE_RESULT).exists());
+        assert_eq!(
+            files(&env.backups().join(&safety).join("attachments")),
+            p.files_ab
+        );
+
+        // Перенос прервался между перемещением вложений и базы. Подмена уже
+        // перенесённого файла того же размера тоже не даёт закончить восстановление.
+        let placed = data.join("attachments");
+        std::fs::rename(&removed, &placed).unwrap();
+        let file = placed.join(&p.files_a[0]);
+        let original = std::fs::read(&file).unwrap();
+        std::fs::write(&file, vec![1; original.len()]).unwrap();
+        assert!(apply_pending_restore(data).await.is_err());
+        assert!(staging.join("mywork.db").is_file());
+        std::fs::write(&file, original).unwrap();
+        assert!(apply_pending_restore(data).await.unwrap().unwrap().ok);
+        check_restored(&env, &p.files_a, &p.files_ab, &safety).await;
+    }
+}
+
+#[tokio::test]
+async fn restored_database_does_not_revive_a_revoked_session_even_after_a_restart() {
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let role_id = role_id_by_name(&core, "Администратор").await;
+        core.create_user(
+            &admin(),
+            mw_core::NewUser {
+                login: "operator".into(),
+                display_name: "Тест".into(),
+                role_id,
+                password: "1234".into(),
+                can_sign_in: true,
+                is_master: false,
+            },
+        )
+        .await
+        .unwrap();
+        let token = core.login("operator", "1234", "Тест").await.unwrap().token;
+        let copy = core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        core.logout(&token).await.unwrap();
+        core.request_restore(&admin(), &copy.name).await.unwrap();
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        // Процесс оборвался после переноса файлов и до открытия базы.
+        assert!(apply_pending_restore(&env.data).await.unwrap().is_none());
+        let (core, db) = env.open().await;
+        core.clear_restored_sessions().await.unwrap();
+        assert!(matches!(
+            core.authenticate(&token).await,
+            Err(CoreError::Unauthenticated)
+        ));
+        let fresh = core.login("operator", "1234", "Тест").await.unwrap().token;
+        core.clear_restored_sessions().await.unwrap();
+        assert!(core.authenticate(&fresh).await.is_ok());
+        close(core, db).await;
     }
 }

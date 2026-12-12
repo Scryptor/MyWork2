@@ -223,14 +223,14 @@ fn overflow() -> CoreError {
     CoreError::Internal("сумма отчёта не помещается в число".into())
 }
 
-fn add(a: Money, b: Money) -> Result<Money, CoreError> {
+pub(super) fn add(a: Money, b: Money) -> Result<Money, CoreError> {
     a.kopecks()
         .checked_add(b.kopecks())
         .map(Money::from_kopecks)
         .ok_or_else(overflow)
 }
 
-fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
+pub(super) fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
     a.kopecks()
         .checked_sub(b.kopecks())
         .map(Money::from_kopecks)
@@ -277,7 +277,7 @@ impl Spellings {
 }
 
 /// Условия, общие для заказов и запчастей: выдан сейчас, не удалён, период, точка, мастер, ключи.
-fn base_condition(filter: &ReportFilter) -> Condition {
+pub(super) fn base_condition(filter: &ReportFilter) -> Condition {
     let o = |c: order::Column| Expr::col((order::Entity, c));
     let mut cond = Condition::all()
         .add(Expr::col((status::Entity, status::Column::Kind)).eq(StatusKind::Issued.as_str()))
@@ -307,7 +307,7 @@ fn base_condition(filter: &ReportFilter) -> Condition {
     cond
 }
 
-fn order_status_join(
+pub(super) fn order_status_join(
     q: &mut sea_orm::sea_query::SelectStatement,
 ) -> &mut sea_orm::sea_query::SelectStatement {
     q.inner_join(

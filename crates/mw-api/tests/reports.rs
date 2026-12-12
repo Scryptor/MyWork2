@@ -313,3 +313,24 @@ async fn moves_endpoint() {
         assert_eq!(r.status, 401, "{}", t.label);
     }
 }
+
+#[tokio::test]
+async fn debts_require_report_rights_on_the_network() {
+    for t in apis(Listen::Network).await {
+        let path = "/api/v1/reports/debts";
+        let reader = t
+            .token_with(
+                "reader",
+                &[Permission::ReportsView, Permission::OrdersCreate],
+            )
+            .await;
+        let plain = t.token_with("plain", &[Permission::OrdersCreate]).await;
+        assert_eq!(t.get(path, None).await.status, 401);
+        assert_eq!(t.get(path, Some(&plain)).await.status, 403);
+        two_issued(&t, &reader, "Бренд").await;
+        let r = t.get(path, Some(&reader)).await;
+        assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+        assert_eq!(r.body["total"], json!(30000));
+        assert_eq!(r.body["clients"][0]["orders"][0]["remaining"], json!(20000));
+    }
+}

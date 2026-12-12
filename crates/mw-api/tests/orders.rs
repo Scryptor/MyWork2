@@ -463,6 +463,19 @@ async fn issue_checks_the_paid_total_before_taking_money() {
             t.label,
             stale.body
         );
+        let without_payment = t
+            .send(
+                Method::POST,
+                &url,
+                Some(&token),
+                Some(json!({ "expected_paid": 100000 })),
+            )
+            .await;
+        assert_eq!(without_payment.status, 422, "{}", t.label);
+        assert_eq!(
+            without_payment.body["fields"][0]["code"],
+            json!("paid_changed")
+        );
         let unchanged = t.get(&order, Some(&token)).await.body;
         assert_eq!(unchanged["version"], json!(version));
         assert_eq!(unchanged["issued_at"], json!(null));
@@ -470,8 +483,14 @@ async fn issue_checks_the_paid_total_before_taking_money() {
 
         let issued = issue(20000, 90000).await;
         assert_eq!(issued.status, 200);
+        assert!(issued.headers.get("x-mw-replayed").is_none(), "{}", t.label);
         let retry = issue(20000, 90000).await;
-        assert_eq!((retry.status, retry.body), (200, issued.body));
+        assert_eq!(retry.headers["x-mw-replayed"], "1", "{}", t.label);
+        assert_eq!((retry.status, &retry.body), (200, &issued.body));
+        // На другом рабочем месте диалог открыли до выдачи и ввели иную сумму.
+        let other = issue(20000, 100000).await;
+        assert_eq!(other.headers["x-mw-replayed"], "1", "{}", t.label);
+        assert_eq!((other.status, other.body), (200, issued.body));
         let result = t.get(&payments, Some(&token)).await.body;
         assert_eq!(result["paid"], json!(110000));
         assert_eq!(result["payments"].as_array().unwrap().len(), 2);

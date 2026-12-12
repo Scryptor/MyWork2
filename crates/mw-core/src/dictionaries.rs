@@ -443,6 +443,13 @@ impl Core {
         )
         .await?;
         self.commit_with_settings(tx, settings).await?;
+        if records_changed > 0 {
+            if kind == DictionaryKind::PartType {
+                self.stock_changes.send_replace(());
+            } else {
+                self.order_updates.send_replace(());
+            }
+        }
         Ok(RewriteResult {
             item: to_item(model)?,
             records_changed,
@@ -540,6 +547,13 @@ impl Core {
         )
         .await?;
         self.commit_with_settings(tx, settings).await?;
+        if records_changed > 0 {
+            if kind == DictionaryKind::PartType {
+                self.stock_changes.send_replace(());
+            } else {
+                self.order_updates.send_replace(());
+            }
+        }
         Ok(RewriteResult {
             item: to_item(target)?,
             records_changed,

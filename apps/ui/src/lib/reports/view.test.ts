@@ -153,3 +153,11 @@ describe('выбранный столбик', () => {
 		});
 	});
 });
+
+it('keeps the selected debtor in the address only for debts', () => {
+	const v = fromSearch('tab=debts&client=27&point=2026-01-03');
+	expect(v).toEqual({ ...plain, tab: 'debts', clientId: 27 });
+	expect(reportViewToSearch(v)).toBe('tab=debts&client=27');
+	expect(reportViewToSearch({ ...v, tab: 'orders' })).toBe('');
+	expect(fromSearch('tab=debts&client=0')).toEqual({ ...plain, tab: 'debts' });
+});

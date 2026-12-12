@@ -9,7 +9,7 @@ use mw_db::ids::IdTable;
 use mw_domain::permission::PermissionSet;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
 
 fn now() -> chrono::NaiveDateTime {
@@ -26,7 +26,11 @@ async fn insert_client_row(db: &DatabaseConnection, id: Option<i64>) -> i64 {
         updated_at: Set(now()),
         ..Default::default()
     };
-    model.insert(db).await.unwrap().id
+    client::Entity::insert(model)
+        .exec(db)
+        .await
+        .unwrap()
+        .last_insert_id
 }
 
 async fn insert_order_row_with_id(db: &DatabaseConnection, client_id: i64, id: i64) -> i64 {
@@ -239,7 +243,10 @@ async fn insert_order_row_with_warranty(
     warranty_days: Option<i32>,
 ) -> i64 {
     let first_status = status::Entity::find()
+        .select_only()
+        .column(status::Column::Id)
         .order_by_asc(status::Column::SortOrder)
+        .into_tuple::<i64>()
         .one(db)
         .await
         .unwrap()
@@ -253,7 +260,7 @@ async fn insert_order_row_with_warranty(
             sql,
             [
                 client_id.into(),
-                first_status.id.into(),
+                first_status.into(),
                 now().into(),
                 warranty_days.into(),
             ],
@@ -528,5 +535,33 @@ async fn missing_default_warranty_days_setting_adds_nothing() {
     for (label, db) in mw_db::testing::all_backends_up_to(2).await {
         mw_db::migrate(&db).await.unwrap();
         assert_eq!(setting_row(&db, "default_warranty").await, None, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn migrate_orders_preserves_renamed_builtin_warranty_status() {
+    for (label, db) in mw_db::testing::all_backends_up_to(25).await {
+        let client = insert_client_row(&db, None).await;
+        let id = insert_order_row_with_warranty(&db, client, None).await;
+        db.execute_raw(Statement::from_string(
+            db.get_database_backend(),
+            "UPDATE statuses SET name = 'Повторный приём' WHERE name = 'Принят по гарантии'",
+        ))
+        .await
+        .unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let statuses = status::Entity::find()
+            .filter(status::Column::WarrantyIntake.eq(true))
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(statuses.len(), 1, "{label}");
+        assert_eq!(statuses[0].name, "Повторный приём");
+        let o = order::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(o.client_part, None);
     }
 }

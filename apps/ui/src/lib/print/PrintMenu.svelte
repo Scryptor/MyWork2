@@ -9,7 +9,8 @@
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
-	import { documentName, menuDocuments, shortcutKind } from './print.svelte.js';
+	import { canPrintDirectly } from './platform.js';
+	import { documentName, menuDocuments, printTarget, shortcutKind } from './print.svelte.js';
 
 	let {
 		issued,
@@ -37,7 +38,9 @@
 		const kinds = menuDocuments(wasIssued);
 		const main = shortcutKind(issued);
 		const item = (kind: DocumentKind): MenuItem => ({
-			label: documentName(kind),
+			label: canPrintDirectly()
+				? t.menuCopies(documentName(kind), printTarget(kind).copies)
+				: documentName(kind),
 			shortcut: kind === main ? 'Mod+P' : undefined,
 			onselect: () => onprint(kind)
 		});

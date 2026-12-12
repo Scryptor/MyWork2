@@ -431,3 +431,36 @@ test('the transfers tab counts a move between two points and opens the order', a
 		await api.dispose();
 	}
 });
+
+test('debts group issued orders by client and refresh after the order closes', async ({
+	page,
+	playwright
+}) => {
+	await withOrders(page, playwright, async (api) => {
+		const name = uniq('Клиент');
+		const first = await createOrder(api, { clientName: name, prepayment: 10_000 });
+		const second = await createOrder(api, { client: { existing: first.client_id } });
+		for (const order of [first, second]) {
+			const patched = await patchOrder(api, order.id, { final_price: 40_000, discount: 5_000 });
+			await issue(api, order.id, patched.version);
+		}
+		await page.goto('/reports');
+		await page.getByRole('tab', { name: 'Долги' }).click();
+		const table = page.getByRole('table', { name: 'Задолженность клиентов' });
+		const row = table.getByRole('row', { name: new RegExp(name) });
+		await expect(row.getByRole('cell')).toHaveText(money(60_000));
+		await row.getByRole('button').click();
+		await expect(page).toHaveURL(new RegExp(`tab=debts&client=${first.client_id}`));
+		const details = page.getByRole('table', { name, exact: true });
+		await expect(details.getByText(money(25_000))).toBeVisible();
+		await expect(details.getByText(money(35_000))).toBeVisible();
+		await details.getByRole('button', { name: `№ ${first.id}`, exact: true }).click();
+		const panel = page.getByRole('dialog', { name: /^№/ });
+		await expect(panel).toBeVisible();
+		await patchOrder(api, first.id, { final_price: 15_000 });
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+		await expect(row.getByRole('cell')).toHaveText(money(35_000));
+		await expect(details.getByRole('button')).toHaveCount(1);
+	});
+});

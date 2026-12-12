@@ -10,6 +10,7 @@ pub struct Model {
     pub color: String,
     pub sort_order: i32,
     pub archived: bool,
+    pub warranty_intake: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

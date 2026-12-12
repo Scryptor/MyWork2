@@ -19,7 +19,13 @@ afterEach(() => {
 });
 
 const code = (s: string): Block => ({ copies: 'both', body: { type: 'typst_code', code: s } });
-const PAGES: DocumentPages = { dpi: 96, width_mm: 210, height_mm: 297, pages: [] };
+const PAGES: DocumentPages = {
+	layout: 'one_per_page',
+	dpi: 96,
+	width_mm: 210,
+	height_mm: 297,
+	pages: []
+};
 
 const codeError = (diagnostics: CodeDiagnostic[]) =>
 	new ApiError(422, 'validation', 'Ошибка в своём Typst-коде', {

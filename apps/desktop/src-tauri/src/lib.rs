@@ -1,12 +1,14 @@
 //! Программа MyWork для компьютера: окно Tauri над встроенным сервером.
 //!
-//! Сервер (`mw-server`) слушает 127.0.0.1 и раздаёт интерфейс; окно открывает его адрес, и интерфейс
-//! говорит с сервером по HTTP, как в браузере. Через Tauri идут только выбор папки (`tauri-plugin-dialog`),
-//! события окна и печать на принтер этого компьютера (`print`). Одна копия на папку данных (`mw_server::lock`),
-//! закрытие окна останавливает сервер штатно.
+//! Окно всегда показывает установленный интерфейс с 127.0.0.1. Локально оно обращается
+//! к своему ядру, в режиме рабочего места — к API мастерской по HTTPS. Команды Tauri управляют
+//! печатью, выбором папок, сетевым режимом и перезапуском. Одна копия на папку данных
+//! (`mw_server::lock`), закрытие окна останавливает сервер штатно.
 
+mod geometry;
 pub mod launch;
 pub mod navigation;
+mod network;
 pub mod print;
 pub mod system;
 
@@ -19,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
+use tauri::utils::config::WindowConfig;
 use tauri::webview::DownloadEvent;
 use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -27,7 +30,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 const TITLE: &str = "MyWork";
 /// Метка окна; её же называет `capabilities/default.json`.
 const MAIN_WINDOW: &str = "main";
-/// Размер окна при запуске (логические точки; положение и размер пока не запоминаются); на маленьком
+/// Начальный размер окна в логических точках. На маленьком
 /// экране — меньше.
 const WINDOW_SIZE: (f64, f64) = (1280.0, 800.0);
 const WINDOW_MIN_SIZE: (f64, f64) = (480.0, 400.0);
@@ -118,7 +121,14 @@ pub fn run() {
             print::print_pdf,
             print::print_pages,
             system::restart_app,
-            system::open_folder
+            system::open_folder,
+            network::network_status,
+            network::set_host,
+            network::find_workshops,
+            network::inspect_workshop,
+            network::forget_workshop,
+            network::use_workshop,
+            network::leave_workshop
         ])
         .manage(desktop)
         .setup(move |app| {
@@ -151,6 +161,9 @@ pub fn run() {
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|app, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                geometry::flush(app);
+            }
             if let RunEvent::Exit = event {
                 shut_down(app);
             }
@@ -167,21 +180,30 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let ui_dir = app.path().resource_dir()?.join("ui");
     let running = tauri::async_runtime::block_on(launch::start(data_dir, &ui_dir))?;
     let url: Url = running.url.parse()?;
+    let profile = running.profile;
+    app.manage(running.network.clone());
     tracing::info!("окно открывает {url}");
     *locked(&app.state::<Desktop>().running) = Some(running);
 
-    let (width, height) = window_size(app);
     let origin = url.origin();
     let own = origin.clone();
     // Куда сохраняется каждая принятая загрузка: macOS в конце пути не сообщает.
     let saved = Mutex::new(HashMap::<Url, PathBuf>::new());
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
-        .title(TITLE)
-        .inner_size(width, height)
-        .min_inner_size(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1)
-        .center()
-        // Масштаб страницы выключен: размер программы меняют её собственные клавиши (Ctrl/⌘ + − 0).
-        .zoom_hotkeys_enabled(false)
+    let builder =
+        WebviewWindowBuilder::from_config(app, &main_window_config(url, window_size(app)))?;
+    // Отдельное хранилище для каждой мастерской: чужие токены, черновики и настройки
+    // не должны попасть в другое рабочее место даже при совпадении портов.
+    let builder = match profile {
+        Some(id) => builder.data_store_identifier(id).data_directory(
+            app.path()
+                .app_local_data_dir()?
+                .join("workshops")
+                .join(hex::encode(id)),
+        ),
+        None => builder,
+    };
+    let window = builder
+        .visible(false)
         .on_navigation(move |to| match navigation::navigation(to, &origin) {
             Navigation::Allow => true,
             Navigation::System => {
@@ -234,7 +256,27 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             _ => true,
         })
         .build()?;
+    geometry::restore_and_track(&window, data_dir);
+    window.show()?;
     Ok(())
+}
+
+fn main_window_config(url: Url, (width, height): (f64, f64)) -> WindowConfig {
+    WindowConfig {
+        label: MAIN_WINDOW.into(),
+        url: WebviewUrl::External(url),
+        title: TITLE.into(),
+        width,
+        height,
+        min_width: Some(WINDOW_MIN_SIZE.0),
+        min_height: Some(WINDOW_MIN_SIZE.1),
+        center: true,
+        // Файлы принимает HTML-зона формы. Обработчик Tauri перехватил бы их до события drop.
+        drag_drop_enabled: false,
+        // Масштаб программы меняют её собственные клавиши (Ctrl/⌘ + − 0).
+        zoom_hotkeys_enabled: false,
+        ..Default::default()
+    }
 }
 
 /// Звонок, письмо, внешний сайт — программой системы. Адрес может назвать клиента (номер, почта): в журнал
@@ -387,6 +429,13 @@ mod tests {
     use tauri::utils::acl::RemoteUrlPattern;
 
     #[test]
+    fn the_main_webview_receives_file_drops_from_the_file_manager() {
+        let url = Url::parse("http://127.0.0.1:8080").unwrap();
+        let config = main_window_config(url, WINDOW_SIZE);
+        assert!(!config.drag_drop_enabled);
+    }
+
+    #[test]
     fn the_crash_file_keeps_the_newest_whole_entries_within_its_limit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CRASH_FILE);
@@ -419,10 +468,9 @@ mod tests {
         assert_eq!(names, vec![std::ffi::OsString::from(CRASH_FILE)]);
     }
 
-    /// Права окна — узкие: только адрес встроенного сервера, только выбор папки, события окна, печать, перезапуск и открытие папки.
+    /// Права окна — только на адресе встроенного сервера.
     #[test]
-    fn the_window_rights_reach_only_the_embedded_server_and_only_folders_window_events_printing_restart_and_open_folder()
-     {
+    fn the_window_rights_reach_only_the_embedded_server() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         assert_eq!(capability["windows"], serde_json::json!([MAIN_WINDOW]));
@@ -437,7 +485,14 @@ mod tests {
                 "allow-print-pdf",
                 "allow-print-pages",
                 "allow-restart-app",
-                "allow-open-folder"
+                "allow-open-folder",
+                "allow-network-status",
+                "allow-set-host",
+                "allow-find-workshops",
+                "allow-inspect-workshop",
+                "allow-forget-workshop",
+                "allow-use-workshop",
+                "allow-leave-workshop"
             ])
         );
         let urls = capability["remote"]["urls"].as_array().unwrap();

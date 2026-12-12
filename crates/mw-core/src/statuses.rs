@@ -27,6 +27,8 @@ pub struct Status {
     pub sort_order: i32,
     /// Скрыт из выбора (в архиве).
     pub archived: bool,
+    /// Статус, в который переводится заказ при приёме по гарантии.
+    pub warranty_intake: bool,
 }
 
 /// Данные нового статуса.
@@ -76,7 +78,13 @@ fn to_status(m: status::Model) -> Result<Status, CoreError> {
         color: m.color,
         sort_order: m.sort_order,
         archived: m.archived,
+        warranty_intake: m.warranty_intake,
     })
+}
+
+/// Для баз после переноса, в которых статус приёма по гарантии ещё не задан.
+pub(crate) fn warranty_name(name: &str) -> bool {
+    normalize_search(name) == normalize_search("Принят по гарантии")
 }
 
 fn is_live_issued(m: &status::Model) -> bool {
@@ -158,6 +166,7 @@ impl Core {
             color: Set(color),
             sort_order: Set(sort_order),
             archived: Set(false),
+            warranty_intake: Set(!rows.iter().any(|r| r.warranty_intake) && warranty_name(&name)),
         }
         .insert(&tx)
         .await?;
@@ -254,6 +263,9 @@ impl Core {
             crate::orders::restage_payments_for_status(&tx, id).await?;
         }
         let mut active: status::ActiveModel = current.into();
+        if !rows.iter().any(|r| r.warranty_intake) && warranty_name(&name) {
+            active.warranty_intake = Set(true);
+        }
         active.name = Set(name.clone());
         active.kind = Set(kind);
         active.color = Set(color);

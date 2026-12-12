@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
@@ -27,13 +27,44 @@ pub(crate) async fn request_log(req: Request, next: Next) -> Response {
     response
 }
 
-/// Ограничивает время обработки: дольше `limit` — 503 `unavailable`. Кроме `POST UNTIMED_LEGACY_CHECK`.
+/// Не переносим полномочия, номер и версию заказа с одной базы на другую.
+/// Оба слушателя пользуются одним ядром. Сам импорт держит исключительную блокировку
+/// до конца фоновой задачи, а запросы хода переноса остаются доступны.
+pub(crate) async fn guard_database_access(
+    axum::extract::State(core): axum::extract::State<mw_core::Core>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let path = req.uri().path();
+    if !path.starts_with("/api/v1/")
+        || matches!(
+            path,
+            "/api/v1/legacy-import/current" | "/api/v1/server-info"
+        )
+        || (req.method() == Method::POST && path == "/api/v1/legacy-import")
+    {
+        return Ok(next.run(req).await);
+    }
+    let _guard = if path == "/api/v1/auth/login" {
+        core.hold_api_access().await
+    } else {
+        core.try_hold_api_access()?
+    };
+    Ok(next.run(req).await)
+}
+
+/// Ограничивает время обработки: дольше `limit` — 503 `unavailable`. Две локальные проверки могут идти дольше.
 pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     limit: Duration,
 ) -> Router<S> {
     router.layer(from_fn(move |req: Request, next: Next| async move {
-        if req.method() == Method::POST && req.uri().path() == UNTIMED_LEGACY_CHECK {
+        if req.method() == Method::POST
+            && matches!(
+                req.uri().path(),
+                UNTIMED_LEGACY_CHECK | UNTIMED_RESTORE_CHECK
+            )
+        {
             return next.run(req).await;
         }
         match tokio::time::timeout(limit, next.run(req)).await {
@@ -47,6 +78,9 @@ pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
 /// каждый файл, на большой или медленной папке это дольше `REQUEST_TIMEOUT`. Маршрут только для сервера на
 /// loopback и для того, у кого есть права импорта, и ничего не пишет.
 pub(crate) const UNTIMED_LEGACY_CHECK: &str = "/api/v1/legacy-import/check";
+/// Перед записью отметки восстановления читаются вся база и вложения для сверки SHA-256.
+/// Только локальный сервер, с правами управления настройками и пользователями.
+const UNTIMED_RESTORE_CHECK: &str = "/api/v1/backups/restore";
 
 /// Имя хоста без порта и квадратных скобок, в нижнем регистре.
 fn host_name(raw: &str) -> String {
@@ -68,7 +102,17 @@ pub(crate) async fn require_local_host(req: Request, next: Next) -> Response {
     let allowed = raw
         .map(|r| matches!(host_name(&r).as_str(), "127.0.0.1" | "localhost" | "::1"))
         .unwrap_or(false);
-    if allowed {
+    let local = req
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|peer| peer.0.ip().to_canonical().is_loopback());
+    // Подделанный заголовок никогда не расширяет доступ. Для настоящего прокси
+    // оператор явно указывает его IP, сервер тогда всегда требует входа.
+    let proxied = req.headers().keys().any(|name| {
+        matches!(name.as_str(), "forwarded" | "x-real-ip" | "via")
+            || name.as_str().starts_with("x-forwarded-")
+    });
+    if allowed && local && !proxied {
         next.run(req).await
     } else {
         ApiError::host_forbidden().into_response()
@@ -199,7 +243,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn checking_a_legacy_folder_is_not_limited_in_time() {
+    async fn checking_a_legacy_folder_or_restore_is_not_limited_in_time() {
         let slow = || async {
             tokio::time::sleep(Duration::from_millis(100)).await;
             "готово"
@@ -207,6 +251,10 @@ mod tests {
         let app = with_timeout(
             Router::new()
                 .route(UNTIMED_LEGACY_CHECK, axum::routing::post(slow).get(slow))
+                .route(
+                    "/api/v1/backups/restore",
+                    axum::routing::post(slow).delete(slow),
+                )
                 .route("/api/v1/legacy-import", axum::routing::post(slow)),
             Duration::from_millis(20),
         );
@@ -222,20 +270,20 @@ mod tests {
             }
         };
         assert_eq!(status(Method::POST, UNTIMED_LEGACY_CHECK).await, 200);
-        // Только этот маршрут и только POST: остальное ограничено, как раньше.
+        assert_eq!(status(Method::POST, "/api/v1/backups/restore").await, 200);
+        // Только эти проверки и только POST. Отмена восстановления ограничена, как раньше.
+        assert_eq!(status(Method::DELETE, "/api/v1/backups/restore").await, 503);
         assert_eq!(status(Method::GET, UNTIMED_LEGACY_CHECK).await, 503);
         assert_eq!(status(Method::POST, "/api/v1/legacy-import").await, 503);
     }
 
     #[test]
-    fn the_untimed_path_is_the_route_of_the_legacy_folder_check() {
+    fn both_local_checks_are_post_routes() {
         let api = crate::openapi();
-        let item = api
-            .paths
-            .paths
-            .get(UNTIMED_LEGACY_CHECK)
-            .expect("маршрут проверки папки");
-        assert!(item.post.is_some());
+        for path in [UNTIMED_LEGACY_CHECK, UNTIMED_RESTORE_CHECK] {
+            let item = api.paths.paths.get(path).expect("маршрут проверки");
+            assert!(item.post.is_some());
+        }
     }
 
     #[test]

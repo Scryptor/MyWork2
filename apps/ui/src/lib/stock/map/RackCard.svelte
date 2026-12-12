@@ -95,6 +95,7 @@
 	}
 	.title {
 		margin: 0;
+		overflow-wrap: anywhere;
 		font-size: var(--text-lg);
 		font-weight: 600;
 	}

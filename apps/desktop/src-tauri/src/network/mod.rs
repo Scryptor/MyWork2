@@ -1,0 +1,451 @@
+//! Настройки этого компьютера. Права на управление хостом проверяются по локальной сессии.
+//! Режим рабочего места меняется с перезапуском, чтобы разделить хранилища и сессии.
+mod discovery;
+mod host;
+pub(crate) mod relay;
+#[cfg(test)]
+mod tests;
+mod tls;
+
+use host::Host;
+use mw_core::Core;
+use mw_domain::permission::Permission;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::{AppHandle, State};
+use tokio::sync::Mutex;
+
+const CHANGED: &str = "Сертификат мастерской изменился. Подключение заблокировано. Проверьте адрес и свяжитесь с администратором.";
+const INVALID: &str = "Укажите адрес и порт мастерской, например 192.168.1.10:8443";
+const FILE: &str = "network.json";
+
+fn endpoint(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    let secure = value.strip_prefix("https://");
+    let address = secure.unwrap_or(value);
+    let authority = address.strip_suffix('/').unwrap_or(address);
+    if authority.is_empty()
+        || authority.contains(['/', '\\', '@', '#', '?'])
+        || authority
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(INVALID.into());
+    }
+    let url = url::Url::parse(&format!("https://{authority}")).map_err(|_| INVALID)?;
+    let host = url.host_str().ok_or(INVALID)?;
+    let port = if secure.is_none()
+        && !authority
+            .rsplit_once(']')
+            .map_or(authority, |(_, tail)| tail)
+            .contains(':')
+    {
+        8443
+    } else {
+        url.port_or_known_default().ok_or(INVALID)?
+    };
+    if port == 0 {
+        return Err(INVALID.into());
+    }
+    Ok(format!("{host}:{port}"))
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Peer {
+    address: String,
+    pin: String,
+}
+
+impl Peer {
+    pub fn profile(&self) -> [u8; 16] {
+        let hash = Sha256::digest(format!("{}|{}", self.address, self.pin).as_bytes());
+        let mut id = [0; 16];
+        id.copy_from_slice(&hash[..16]);
+        id
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Settings {
+    host: Option<u16>,
+    pub peer: Option<Peer>,
+    pins: BTreeMap<String, String>,
+    ports: BTreeMap<String, u16>,
+}
+
+impl Settings {
+    pub fn read(data: &Path) -> Result<Self, mw_server::ServerError> {
+        let settings: Self = match std::fs::read(data.join(FILE)) {
+            Ok(raw) => serde_json::from_slice(&raw).map_err(|_| {
+                mw_server::ServerError::Config("Не удалось прочитать network.json".into())
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(source) => {
+                return Err(mw_server::ServerError::Io {
+                    context: "Не удалось открыть network.json".into(),
+                    source,
+                });
+            }
+        };
+        if settings.host == Some(0)
+            || settings.peer.as_ref().is_some_and(|p| {
+                settings.host.is_some()
+                    || endpoint(&p.address).as_ref() != Ok(&p.address)
+                    || settings.pins.get(&p.address) != Some(&p.pin)
+                    || p.pin.len() != 64
+                    || !p.pin.bytes().all(|c| c.is_ascii_hexdigit())
+            })
+        {
+            return Err(mw_server::ServerError::Config(
+                "Проверьте настройки подключения в network.json".into(),
+            ));
+        }
+        Ok(settings)
+    }
+
+    fn save(&self, data: &Path) -> Result<(), String> {
+        let raw =
+            serde_json::to_vec_pretty(self).map_err(|_| "Не удалось запомнить настройки сети")?;
+        let temp = data.join("network.json.tmp");
+        std::fs::write(&temp, raw)
+            .and_then(|()| std::fs::rename(temp, data.join(FILE)))
+            .map_err(|e| format!("Не удалось сохранить настройки сети: {e}"))
+    }
+
+    pub async fn client_listener(
+        &mut self,
+        data: &Path,
+        peer: &Peer,
+        local_port: Option<u16>,
+    ) -> Result<tokio::net::TcpListener, mw_server::ServerError> {
+        use std::net::Ipv4Addr;
+        use tokio::net::TcpListener;
+        let key = hex::encode(peer.profile());
+        if let Some(&port) = self.ports.get(&key)
+            && Some(port) != local_port
+            && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+        {
+            return Ok(listener);
+        }
+        // Собственный источник на каждую пару «адрес + сертификат», даже на системах
+        // без поддержки отдельного хранилища WebView. Старые порты не переиспользуем.
+        for _ in 0..32 {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .map_err(|source| mw_server::ServerError::Io {
+                    context: "Не удалось запустить рабочее место".into(),
+                    source,
+                })?;
+            let port = listener
+                .local_addr()
+                .map_err(|source| mw_server::ServerError::Io {
+                    context: "Не удалось узнать адрес рабочего места".into(),
+                    source,
+                })?
+                .port();
+            if Some(port) != local_port && !self.ports.values().any(|&p| p == port) {
+                if let Some(old) = self.ports.insert(key, port) {
+                    self.ports.insert(format!("reserved-{old}"), old);
+                }
+                self.save(data).map_err(mw_server::ServerError::Config)?;
+                return Ok(listener);
+            }
+        }
+        Err(mw_server::ServerError::Config(
+            "Не удалось занять отдельный порт рабочего места".into(),
+        ))
+    }
+}
+
+pub(crate) struct Network {
+    data: PathBuf,
+    ui: PathBuf,
+    core: Option<Core>,
+    state: Mutex<Session>,
+}
+
+struct Session {
+    settings: Settings,
+    host: Option<Host>,
+    pending: Option<Peer>,
+    problem: Option<String>,
+}
+
+impl Network {
+    pub async fn start(
+        data: &Path,
+        ui: &Path,
+        core: Option<Core>,
+        settings: Settings,
+    ) -> Arc<Self> {
+        let mut state = Session {
+            settings,
+            host: None,
+            pending: None,
+            problem: None,
+        };
+        if let (Some(core), Some(port)) = (&core, state.settings.host) {
+            match Host::start(core, data, ui, port, false).await {
+                Ok(host) => state.host = Some(host),
+                Err(message) => {
+                    tracing::warn!("Хост не запущен: {message}");
+                    state.problem = Some(message);
+                }
+            }
+        }
+        Arc::new(Self {
+            data: data.into(),
+            ui: ui.into(),
+            core,
+            state: Mutex::new(state),
+        })
+    }
+
+    pub async fn stop(&self) {
+        if let Some(host) = self.state.lock().await.host.take() {
+            host.stop().await;
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub(crate) enum Status {
+    Local {
+        problem: Option<String>,
+    },
+    Host {
+        port: u16,
+        addresses: Vec<String>,
+        code: String,
+        discoverable: bool,
+    },
+    Client {
+        address: String,
+        code: String,
+    },
+}
+
+impl Session {
+    fn status(&self) -> Status {
+        if let Some(host) = &self.host {
+            let port = host.port;
+            Status::Host {
+                port,
+                addresses: discovery::addresses()
+                    .iter()
+                    .map(|nic| format!("{}:{port}", nic.ip))
+                    .collect(),
+                code: tls::code(&host.pin),
+                discoverable: host.discoverable,
+            }
+        } else if let Some(peer) = &self.settings.peer {
+            Status::Client {
+                address: peer.address.clone(),
+                code: tls::code(&peer.pin),
+            }
+        } else {
+            Status::Local {
+                problem: self.problem.clone(),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn network_status(net: State<'_, Arc<Network>>) -> Result<Status, String> {
+    Ok(net.state.lock().await.status())
+}
+
+#[tauri::command]
+pub(crate) async fn set_host(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    port: Option<u16>,
+) -> Result<Status, String> {
+    let core = net
+        .core
+        .as_ref()
+        .ok_or("Сначала вернитесь к локальной базе")?;
+    let mut state = net.state.lock().await;
+    let actor = core
+        .authenticate(&token)
+        .await
+        .map_err(|_| "Войдите в программу как администратор")?;
+    actor
+        .require(Permission::SettingsManage)
+        .and_then(|()| actor.require(Permission::UsersManage))
+        .map_err(|_| "Для управления хостом нужны права «Настройки» и «Пользователи и права»")?;
+    let mut settings = state.settings.clone();
+    settings.host = port;
+    if let Some(port) = port {
+        if port == 0 {
+            return Err("Укажите порт от 1 до 65535".into());
+        }
+        if state.host.is_some() {
+            return Err("Сначала отключите режим хоста".into());
+        }
+        let host = Host::start(core, &net.data, &net.ui, port, false).await?;
+        if let Err(e) = settings.save(&net.data) {
+            host.stop().await;
+            return Err(e);
+        }
+        state.host = Some(host);
+    } else {
+        settings.save(&net.data)?;
+        if let Some(host) = state.host.take() {
+            host.stop().await;
+        }
+    }
+    state.settings = settings;
+    state.problem = None;
+    Ok(state.status())
+}
+
+#[tauri::command]
+pub(crate) async fn find_workshops() -> Result<Vec<discovery::Workshop>, String> {
+    discovery::discover()
+        .await
+        .map_err(|_| "Поиск в сети недоступен. Введите адрес мастерской вручную".into())
+}
+
+#[derive(Serialize)]
+pub(crate) struct Candidate {
+    address: String,
+    code: String,
+    known: bool,
+    changed: bool,
+}
+
+impl Session {
+    fn active(&self, address: &str) -> bool {
+        self.settings
+            .peer
+            .as_ref()
+            .is_some_and(|peer| peer.address == address)
+    }
+
+    fn inspect(&mut self, peer: Peer) -> Result<Candidate, String> {
+        self.pending = None;
+        let old = self.settings.pins.get(&peer.address);
+        if let Some(previous) = old
+            && previous != &peer.pin
+        {
+            if self.active(&peer.address) {
+                return Err(format!(
+                    "{CHANGED} Для сброса вернитесь к локальной базе с отметкой «Забыть сертификат этой мастерской»."
+                ));
+            }
+            // Запрос подключения не получит этот сертификат даже при вызове
+            // команды напрямую. После удаления нужна новая проверка адреса.
+            return Ok(Candidate {
+                address: peer.address,
+                code: tls::code(previous),
+                known: false,
+                changed: true,
+            });
+        }
+        let candidate = Candidate {
+            address: peer.address.clone(),
+            code: tls::code(&peer.pin),
+            known: old.is_some(),
+            changed: false,
+        };
+        self.pending = Some(peer);
+        Ok(candidate)
+    }
+
+    fn forget(&mut self, data: &Path, address: &str, code: &str) -> Result<(), String> {
+        if self.active(address) {
+            return Err("Для сброса текущего подключения вернитесь к локальной базе".into());
+        }
+        if self
+            .settings
+            .pins
+            .get(address)
+            .is_none_or(|old| tls::code(old) != code)
+        {
+            return Err("Сохранённый сертификат изменился. Заново проверьте адрес".into());
+        }
+        let mut settings = self.settings.clone();
+        settings.pins.remove(address);
+        settings.save(data)?;
+        self.settings = settings;
+        self.pending = None;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn inspect_workshop(
+    net: State<'_, Arc<Network>>,
+    address: String,
+) -> Result<Candidate, String> {
+    let address = endpoint(&address)?;
+    let pin = tls::probe(&address).await?;
+    net.state.lock().await.inspect(Peer { address, pin })
+}
+
+#[tauri::command]
+pub(crate) async fn forget_workshop(
+    net: State<'_, Arc<Network>>,
+    address: String,
+    code: String,
+) -> Result<(), String> {
+    net.state.lock().await.forget(&net.data, &address, &code)
+}
+
+#[tauri::command]
+pub(crate) async fn use_workshop(
+    net: State<'_, Arc<Network>>,
+    app: AppHandle,
+    address: String,
+    code: String,
+) -> Result<(), String> {
+    let mut state = net.state.lock().await;
+    if state.host.is_some() {
+        return Err("Сначала отключите режим хоста".into());
+    }
+    let peer = state
+        .pending
+        .take()
+        .filter(|p| p.address == address && tls::code(&p.pin) == code)
+        .ok_or("Заново проверьте адрес и код мастерской")?;
+    relay::verify(&peer).await?;
+    let mut settings = state.settings.clone();
+    settings.pins.insert(address, peer.pin.clone());
+    settings.peer = Some(peer);
+    settings.host = None;
+    settings.save(&net.data)?;
+    state.settings = settings;
+    drop(state);
+    crate::system::restart_app(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn leave_workshop(
+    net: State<'_, Arc<Network>>,
+    app: AppHandle,
+    forget: bool,
+) -> Result<(), String> {
+    let mut state = net.state.lock().await;
+    let mut settings = state.settings.clone();
+    let peer = settings
+        .peer
+        .take()
+        .ok_or("Уже используется локальная база")?;
+    if forget {
+        settings.pins.remove(&peer.address);
+    }
+    settings.save(&net.data)?;
+    state.settings = settings;
+    drop(state);
+    crate::system::restart_app(app);
+    Ok(())
+}

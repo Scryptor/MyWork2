@@ -10,13 +10,14 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::copy::{
-    MANIFEST_FORMAT, Manifest, remove_dir_checked, unique_name, write_manifest, write_synced,
+    Checksums, MANIFEST_FORMAT, Manifest, remove_dir_checked, unique_name, write_manifest,
+    write_synced,
 };
 use super::{
     BackupCopy, BackupKind, BackupRestorePending, BackupRestoreResult, MANIFEST_FILE,
     default_backups_dir,
 };
-use crate::attachments::tree::copy_tree;
+use crate::attachments::tree::{copy_tree, tree_stats};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Отметка «восстановить при запуске» в папке данных.
@@ -26,6 +27,7 @@ pub const RESTORE_STAGING: &str = ".restore";
 /// Итог последнего восстановления в папке данных.
 pub const RESTORE_RESULT: &str = "restore-result.json";
 
+const RESET_SESSIONS: &str = "restore-reset-sessions";
 const PHASE_FILE: &str = "phase.json";
 const PHASE_COPIED: &str = "copied";
 const PHASE_MOVED_ASIDE: &str = "moved_aside";
@@ -40,6 +42,8 @@ struct Marker {
     /// Полный путь папки копии.
     copy_path: PathBuf,
     copy: BackupCopy,
+    #[serde(default)]
+    sha256: Option<Checksums>,
     requested_at: NaiveDateTime,
     requested_by: String,
 }
@@ -169,7 +173,7 @@ fn read_manifest(copy_dir: &Path) -> Option<Manifest> {
 }
 
 /// Годится ли файл базы: цел и без неизвестных миграций. `Err` — код ошибки поля `name`.
-async fn check_base(db: &Path) -> Result<(), &'static str> {
+pub(super) async fn check_base(db: &Path) -> Result<(), &'static str> {
     match mw_db::backup::inspect_copy(db).await {
         Err(_) => Err("backup_damaged"),
         Ok(c) if !c.intact => Err("backup_damaged"),
@@ -178,18 +182,52 @@ async fn check_base(db: &Path) -> Result<(), &'static str> {
     }
 }
 
-/// Проверки копии: есть, формат известен, база цела и не от новой версии.
-async fn check_copy(copy_dir: &Path) -> Result<BackupCopy, &'static str> {
+/// Для копии перед импортом сверяем с описанием и файл базы, и все вложения.
+/// Обычные копии прежнего формата не содержат контрольных сумм.
+async fn check_snapshot(
+    dir: &Path,
+    attachments: &Path,
+    copy: &BackupCopy,
+    sha256: Option<&Checksums>,
+) -> Result<(), &'static str> {
+    let path = dir.join(DB_FILE);
+    check_base(&path).await?;
+    if copy.kind != BackupKind::BeforeImport {
+        return Ok(());
+    }
+    let expected = sha256.ok_or("backup_damaged")?.clone();
+    let dir = dir.to_owned();
+    let attachments = attachments.to_owned();
+    let (database_bytes, files, files_bytes) = (copy.database_bytes, copy.files, copy.files_bytes);
+    let valid = tokio::task::spawn_blocking(move || {
+        std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == database_bytes)
+            && !exists(&dir.join(DB_WAL))
+            && tree_stats(&attachments) == (files, files_bytes)
+            && Checksums::read(&path, &attachments).is_ok_and(|sums| sums == expected)
+    })
+    .await
+    .map_err(|_| "backup_damaged")?;
+    valid.then_some(()).ok_or("backup_damaged")
+}
+
+async fn check_copy(copy_dir: &Path) -> Result<(BackupCopy, Option<Checksums>), &'static str> {
     let manifest = read_manifest(copy_dir).ok_or("backup_missing")?;
     if manifest.format > MANIFEST_FORMAT {
         return Err("backup_too_new");
     }
-    check_base(&copy_dir.join(DB_FILE)).await?;
     let name = copy_dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(manifest.to_copy(&name))
+    let copy = manifest.to_copy(&name);
+    check_snapshot(
+        copy_dir,
+        &copy_dir.join(ATTACHMENTS),
+        &copy,
+        manifest.sha256.as_ref(),
+    )
+    .await?;
+    Ok((copy, manifest.sha256))
 }
 
 /// Проверяет копию и пишет отметку `restore.json`; без `Core`, для запроса и командной строки.
@@ -199,14 +237,22 @@ pub async fn schedule_restore(
     requested_at: NaiveDateTime,
     requested_by: &str,
 ) -> Result<BackupRestorePending, CoreError> {
-    let copy = check_copy(copy_dir).await.map_err(bad)?;
-    write_marker(data_dir, copy_dir, &copy, requested_at, requested_by)
+    let (copy, sha256) = check_copy(copy_dir).await.map_err(bad)?;
+    write_marker(
+        data_dir,
+        copy_dir,
+        &copy,
+        sha256,
+        requested_at,
+        requested_by,
+    )
 }
 
 fn write_marker(
     data_dir: &Path,
     copy_dir: &Path,
     copy: &BackupCopy,
+    sha256: Option<Checksums>,
     requested_at: NaiveDateTime,
     requested_by: &str,
 ) -> Result<BackupRestorePending, CoreError> {
@@ -214,6 +260,7 @@ fn write_marker(
     let marker = Marker {
         copy_path: copy_dir.to_path_buf(),
         copy: copy.clone(),
+        sha256,
         requested_at,
         requested_by: requested_by.to_owned(),
     };
@@ -256,7 +303,7 @@ impl Core {
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let path = self.find_copy(name)?;
         let _guard = self.backup_guard()?;
-        let copy = check_copy(&path).await.map_err(bad)?;
+        let (copy, sha256) = check_copy(&path).await.map_err(bad)?;
         let at = self.now();
         let tx = self.begin_write().await?;
         write_audit(
@@ -273,7 +320,7 @@ impl Core {
             },
         )
         .await?;
-        let pending = write_marker(&data_dir, &path, &copy, at, &actor.name)?;
+        let pending = write_marker(&data_dir, &path, &copy, sha256, at, &actor.name)?;
         if let Err(e) = tx.commit().await {
             std::fs::remove_file(data_dir.join(RESTORE_MARKER)).ok();
             return Err(e.into());
@@ -320,11 +367,32 @@ impl Core {
         Ok(())
     }
 
+    /// Сеансы из снимка могли отозвать после его создания. Даже при перезапуске
+    /// между установкой файлов и открытием базы очищаем их до приёма запросов.
+    pub async fn clear_restored_sessions(&self) -> Result<(), CoreError> {
+        use sea_orm::EntityTrait;
+        let marker = self.backups_data_dir()?.join(RESET_SESSIONS);
+        if !marker
+            .try_exists()
+            .map_err(|e| io_err("не удалось проверить отметку сброса сеансов", &marker, e))?
+        {
+            return Ok(());
+        }
+        let tx = self.begin_write().await?;
+        mw_db::entity::session::Entity::delete_many()
+            .exec(&tx)
+            .await?;
+        tx.commit().await?;
+        std::fs::remove_file(&marker)
+            .map_err(|e| io_err("не удалось убрать отметку сброса сеансов", &marker, e))
+    }
+
     /// Пишет в журнал действий итог восстановления: от имени того, кто его запросил.
     pub async fn record_restore(&self, result: &BackupRestoreResult) -> Result<(), CoreError> {
         if !result.ok {
             return Ok(());
         }
+        self.clear_restored_sessions().await?;
         let actor = Actor::unrestricted(result.requested_by.clone());
         let tx = self.begin_write().await?;
         write_audit(
@@ -388,7 +456,40 @@ async fn apply(
         p.belongs_to(&marker) && matches!(p.phase.as_str(), PHASE_COPIED | PHASE_MOVED_ASIDE)
     });
 
-    if phase.is_none() {
+    if let Some(saved) = &phase {
+        // Отметка подтверждает прошлую проверку. За время остановки подготовленные
+        // файлы могли исчезнуть или измениться. В середине шага 3 часть из них
+        // уже перенесена, а часть ещё в .restore.
+        let moving = saved.phase == PHASE_MOVED_ASIDE;
+        let root = |name| {
+            if moving && !exists(&staging.join(name)) {
+                data_dir
+            } else {
+                staging.as_path()
+            }
+        };
+        let checked = check_snapshot(
+            root(DB_FILE),
+            &root(ATTACHMENTS).join(ATTACHMENTS),
+            &marker.copy,
+            marker.sha256.as_ref(),
+        )
+        .await;
+        if let Err(code) = checked {
+            let safety = default_backups_dir(data_dir).join(&saved.safety);
+            let reason = FieldError::new("name", code).message_ru().to_owned();
+            // До первого переноса исходные данные целы. Если перенос мог уже
+            // начаться, не удаляем ни отметку, ни одну часть восстановления.
+            if !moving && !exists(&safety) && data_dir.join(DB_FILE).is_file() {
+                return fail(data_dir, &marker, &staging, reason).map(Some);
+            }
+            return Err(CoreError::Internal(format!(
+                "Восстановление не закончено. {reason}. Проверьте подготовленные данные в {} и страховочную копию в {}.",
+                staging.display(),
+                safety.display()
+            )));
+        }
+    } else {
         // Начать заново можно, только пока на месте прежняя база или подготовка ещё пуста.
         check_staging_without_database(data_dir)?;
         match prepare(data_dir, &marker, &staging).await {
@@ -451,6 +552,9 @@ async fn apply(
         safety: Some(phase.safety),
         error: None,
     };
+    let reset = data_dir.join(RESET_SESSIONS);
+    write_synced(&reset, b"1")
+        .map_err(|e| io_err("не удалось отметить сброс сеансов", &reset, e))?;
     // Итог — до удаления отметки: оборвавшись между ними, следующий запуск дойдёт до конца сам.
     let result_path = data_dir.join(RESTORE_RESULT);
     write_json(&result_path, &result)
@@ -508,7 +612,8 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
     let code_text = |code: &str| FieldError::new("name", code).message_ru().to_owned();
     let copy_dir = &marker.copy_path;
     match check_copy(copy_dir).await {
-        Ok(_) => {}
+        Ok((copy, sha256)) if copy == marker.copy && sha256 == marker.sha256 => {}
+        Ok(_) => return Err(code_text("backup_damaged")),
         Err("backup_missing") => {
             return Err(format!("Копии больше нет: {}", copy_dir.display()));
         }
@@ -519,7 +624,14 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Не удалось подготовить копию к восстановлению: {e}"))?;
-    if let Err(code) = check_base(&staging.join(DB_FILE)).await {
+    if let Err(code) = check_snapshot(
+        staging,
+        &staging.join(ATTACHMENTS),
+        &marker.copy,
+        marker.sha256.as_ref(),
+    )
+    .await
+    {
         return Err(code_text(code));
     }
     Ok(unique_name(
@@ -603,6 +715,7 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
     let manifest = Manifest {
         format: MANIFEST_FORMAT,
         kind: BackupKind::BeforeRestore,
+        sha256: None,
         created_at: marker.requested_at,
         app_version: mw_domain::product_version().to_owned(),
         source: std::fs::canonicalize(data_dir)
@@ -616,31 +729,18 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
     write_manifest(&safety_dir, &manifest).map_err(fail)
 }
 
-/// Файлов и байт в дереве (ссылки не обходятся).
-fn tree_stats(dir: &Path) -> (u64, u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return (0, 0);
-    };
-    let (mut files, mut bytes) = (0, 0);
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            let (f, b) = tree_stats(&entry.path());
-            files += f;
-            bytes += b;
-        } else if kind.is_file() {
-            files += 1;
-            bytes += entry.metadata().map_or(0, |m| m.len());
-        }
-    }
-    (files, bytes)
-}
-
 /// Шаг 3: копия из `.restore/` встаёт на место; вложения раньше базы, база — последней.
 fn move_into_place(data_dir: &Path, staging: &Path) -> Result<(), CoreError> {
-    for name in [ATTACHMENTS, DB_WAL, DB_FILE] {
+    let names = [ATTACHMENTS, DB_WAL, DB_FILE];
+    for name in names {
+        if exists(&staging.join(name)) && exists(&data_dir.join(name)) {
+            return Err(CoreError::Internal(format!(
+                "Восстановление не закончено. {name} есть и в папке данных, и в подготовленной копии {}.",
+                staging.display()
+            )));
+        }
+    }
+    for name in names {
         let from = staging.join(name);
         if exists(&from) {
             let to = data_dir.join(name);

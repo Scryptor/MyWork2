@@ -6,7 +6,7 @@ import type { ClientSortField } from "./ClientSortField";
  */
 export type ClientExportQuery = { 
 /**
- * Часть имени или телефона; без учёта регистра. Пусто — все клиенты.
+ * Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.
  */
 query?: string, 
 /**

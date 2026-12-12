@@ -30,7 +30,8 @@ use crate::auth::PasswordScheme;
 use crate::clients::validate_client;
 use crate::orders::warranty_columns;
 use crate::search_index::{
-    SEARCH_INDEX_VERSION, client_search_text, order_search_text, set_order_keys, set_stock_keys,
+    SEARCH_INDEX_VERSION, client_directory_text, client_search_text, order_search_text,
+    set_order_keys, set_stock_keys,
 };
 use crate::settings::{self, AppSettings, put};
 use crate::{Actor, Core, CoreError};
@@ -356,6 +357,7 @@ async fn write_catalogs(
             name: Set(s.name.clone()),
             kind: Set(s.kind.as_str().to_owned()),
             color: Set(s.color.clone()),
+            warranty_intake: Set(crate::statuses::warranty_name(&s.name)),
             sort_order: Set(i as i32),
             archived: Set(false),
         })
@@ -473,6 +475,13 @@ async fn write_clients(conn: &impl ConnectionTrait, b: &ImportBundle) -> Result<
             deleted_at: Set(None),
             version: Set(1),
             search_text: Set(client_search_text(&c.full_name, &numbers)),
+            directory_text: Set(client_directory_text(
+                &c.address,
+                &c.note,
+                &c.source,
+                &list,
+                c.blacklisted,
+            )),
             name_key: Set(mw_domain::search::normalize_search(&c.full_name)),
         });
         for (i, p) in list.iter().enumerate() {
@@ -523,6 +532,7 @@ async fn write_orders(
             device_pattern: String::new(),
             completeness: o.completeness.clone(),
             device_condition: o.device_condition.clone(),
+            client_part: None,
             malfunction: o.malfunction.clone(),
             work_done: o.work_done.clone(),
             internal_comment: o.internal_comment.clone(),
@@ -752,13 +762,27 @@ impl Core {
     }
 
     /// Записывает пакет из MyWork 2 в одной транзакции: или всё, или ничего.
-    /// `Replace` (только SQLite) под блокировкой писателя снимает копию базы, затем стирает и пишет заново.
+    /// `Replace` (только SQLite) под блокировкой писателя снимает копию базы и вложений, затем стирает и пишет заново.
     pub async fn import_bundle(
         &self,
         actor: &Actor,
         bundle: ImportBundle,
         mode: ImportMode,
     ) -> Result<ImportSummary, CoreError> {
+        let (summary, _guard) = self
+            .import_bundle_for_placement(actor, bundle, mode)
+            .await?;
+        Ok(summary)
+    }
+
+    /// При переносе из папки держим запрет на автокопирование до установки файлов.
+    /// Иначе в копию могли бы попасть новая база и вложения прежних заказов.
+    pub async fn import_bundle_for_placement(
+        &self,
+        actor: &Actor,
+        bundle: ImportBundle,
+        mode: ImportMode,
+    ) -> Result<(ImportSummary, tokio::sync::OwnedMutexGuard<()>), CoreError> {
         self.check_import_rights(actor)?;
         validate_bundle(&bundle)?;
         if matches!(mode, ImportMode::Replace { .. })
@@ -769,6 +793,7 @@ impl Core {
                 "replace_unsupported",
             )]));
         }
+        let guard = self.backup_guard()?;
         let tx = self.begin_write().await?;
         match self.write_bundle(&tx, actor, &bundle, &mode).await {
             Ok(summary) => {
@@ -781,7 +806,7 @@ impl Core {
                     }
                 };
                 self.commit_with_settings(tx, Some(loaded)).await?;
-                Ok(summary)
+                Ok((summary, guard))
             }
             Err(e) => {
                 tx.rollback().await.ok();
@@ -805,8 +830,13 @@ impl Core {
         }
         // Копия снимается под блокировкой писателя: между копией и стиранием база не меняется.
         // Другое соединение пула читает последнее зафиксированное состояние (WAL).
-        if let ImportMode::Replace { backup_to } = mode {
-            mw_db::backup::vacuum_into(&self.db, backup_to).await?;
+        if let ImportMode::Replace {
+            backup_dir,
+            attachments_dir,
+        } = mode
+        {
+            self.backup_before_import(backup_dir, attachments_dir)
+                .await?;
         }
         let timezone = settings::load(tx).await?.timezone;
         wipe(tx).await?;

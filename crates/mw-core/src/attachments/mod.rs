@@ -25,6 +25,12 @@ pub use store::resolve;
 
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
+/// Перед заменой папки проверяет, не появились ли новые вложения с момента
+/// снимка базы. При несовпадении содержимого импорт сохраняет обе папки.
+pub fn matches_backup(folder: &std::path::Path, saved: &std::path::Path) -> bool {
+    matches!((tree::digest(folder, false), tree::digest(saved, false)), (Ok(a), Ok(b)) if a == b)
+}
+
 const ENTITY: &str = "вложение";
 const MAX_CAPTION_CHARS: usize = 500;
 

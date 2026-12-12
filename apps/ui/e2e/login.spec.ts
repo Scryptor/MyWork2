@@ -42,6 +42,7 @@ test('login returns to the page that asked for it', async ({ page }) => {
 	await expect(page.getByLabel('Запомнить на этом устройстве')).toBeChecked();
 	await signIn(page, 'неверно');
 	await expect(page.getByText('Неверный логин или пароль')).toBeVisible();
+	expect(await page.evaluate(() => localStorage.getItem('mw.logins'))).toBeNull();
 	await signIn(page);
 	await expect(page).toHaveURL(/\/orders\?chips=all$/);
 	await expect(page.getByRole('navigation', { name: 'Разделы' })).toContainText('Заказы');
@@ -56,6 +57,15 @@ test('logout from the user menu goes to login', async ({ page }) => {
 	await expect(page.getByRole('menuitem', { name: 'Сменить пароль' })).toBeVisible();
 	await page.getByRole('menuitem', { name: 'Выйти' }).click();
 	await expect(page).toHaveURL(/\/login$/);
+	await page.reload();
+	await page.getByLabel('Пароль').fill('другой ввод');
+	await page.getByRole('button', { name: 'Выбрать сотрудника' }).click();
+	await page.getByRole('menuitem', { name: E2E_ADMIN_LOGIN }).click();
+	await expect(page.getByLabel('Логин', { exact: true })).toHaveValue(E2E_ADMIN_LOGIN);
+	await expect(page.getByLabel('Пароль')).toHaveValue('');
+	expect(await page.evaluate(() => localStorage.getItem('mw.logins'))).toBe(
+		JSON.stringify([E2E_ADMIN_LOGIN])
+	);
 	// The token is gone: the program asks to sign in again.
 	await page.goto('/orders');
 	await expect(page).toHaveURL(/\/login\?next=%2Forders$/);
@@ -170,6 +180,9 @@ test('an expired session with an unsaved edit on the order card goes to login', 
 	const o = await cardWithUnsavedEdit(page, playwright, 401);
 	await expect(page).toHaveURL(new RegExp(`/login\\?next=%2Forders%2F${o.id}$`));
 	await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+	await expect(page.getByRole('status', { name: 'Уведомления' })).toContainText(
+		'Сеанс истёк — войдите снова'
+	);
 });
 
 /** Test password of the second user made here (fictional). */
@@ -265,8 +278,13 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 
 	// Another user signs in on the same device: nothing of the first one is shown or sent.
 	const writes: string[] = [];
+	const subscriptions: string[] = [];
 	page.on('request', (r) => {
-		if (r.method() !== 'GET' && r.url().includes('/api/v1/orders')) writes.push(r.url());
+		const path = new URL(r.url()).pathname;
+		if (r.method() === 'GET' || !path.startsWith('/api/v1/orders')) return;
+		if (path === '/api/v1/orders/events' && r.method() === 'POST' && !r.postData())
+			subscriptions.push(r.headers()['authorization'] ?? '');
+		else writes.push(path);
 	});
 	await page.getByLabel('Логин').fill(second.login);
 	await page.getByLabel('Пароль').fill(SECOND_PASSWORD);
@@ -278,6 +296,9 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.waitForTimeout(1500);
 	expect(writes).toEqual([]);
+	const activeToken = await sessionToken(page);
+	expect(subscriptions.length).toBeGreaterThan(0);
+	expect(subscriptions.every((auth) => auth === `Bearer ${activeToken}`)).toBe(true);
 });
 
 /**
@@ -302,9 +323,17 @@ async function otherTabWithPendingEdit(
 
 	const other = await context.newPage();
 	const writes: { url: string; auth: string }[] = [];
+	const subscriptions: string[] = [];
 	other.on('request', (r) => {
-		if (r.method() !== 'GET')
-			writes.push({ url: r.url(), auth: r.headers()['authorization'] ?? '' });
+		if (r.method() === 'GET') return;
+		const auth = r.headers()['authorization'] ?? '';
+		if (
+			new URL(r.url()).pathname === '/api/v1/orders/events' &&
+			r.method() === 'POST' &&
+			!r.postData()
+		)
+			subscriptions.push(auth);
+		else writes.push({ url: r.url(), auth });
 	});
 	await other.goto(`/orders/${o.id}`);
 	const work = other.getByRole('main').getByRole('textbox', { name: 'Выполненные работы' });
@@ -316,7 +345,7 @@ async function otherTabWithPendingEdit(
 	const text = uniq('Замена');
 	await work.fill(text);
 	await expect(other.getByRole('main').getByText('Не сохранено')).toBeVisible();
-	return { token, o, other, writes, text, online: () => other.unroute(offline) };
+	return { token, o, other, writes, subscriptions, text, online: () => other.unroute(offline) };
 }
 
 /** The order and its history, read with `token`. */
@@ -347,7 +376,7 @@ test('signing out and in as another user in one tab sends the other tab to the l
 	context,
 	playwright
 }) => {
-	const { token, o, other, writes, online } = await otherTabWithPendingEdit(
+	const { token, o, other, writes, subscriptions, online } = await otherTabWithPendingEdit(
 		page,
 		context,
 		playwright
@@ -381,6 +410,7 @@ test('signing out and in as another user in one tab sends the other tab to the l
 	await online();
 	await other.waitForTimeout(1500);
 	expect(writes.filter((w) => w.auth === `Bearer ${secondToken}`)).toEqual([]);
+	expect(subscriptions.at(-1)).toBe(`Bearer ${secondToken}`);
 	const { order, history } = await readOrder(playwright, secondToken, o.id);
 	expect(order.work_done).toBe('');
 	expect(history.every((e) => e.user_name !== second.display)).toBe(true);

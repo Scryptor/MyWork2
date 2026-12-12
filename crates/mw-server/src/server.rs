@@ -85,6 +85,14 @@ pub(crate) fn system_timezone(config: &Config) -> String {
 impl Server {
     /// Создаёт папку данных, подключает базу, применяет миграции и занимает порт.
     pub async fn start(config: &Config) -> Result<Server, ServerError> {
+        Self::start_with_proxies(config, vec![]).await
+    }
+
+    /// Список доверенных прокси применяется и при привязке к локальному адресу.
+    pub async fn start_with_proxies(
+        config: &Config,
+        proxies: Vec<std::net::IpAddr>,
+    ) -> Result<Server, ServerError> {
         if let Some(dir) = &config.ui_dir {
             validate_ui_dir(dir)?;
         }
@@ -100,7 +108,7 @@ impl Server {
             dirs: vec![config.data_dir.join("fonts")],
             system: true,
         });
-        let server = Server::start_with_restore(config, db, restored).await?;
+        let server = Server::start_with_restore(config, db, restored, proxies).await?;
         // Книга шрифтов собирается в фоне, чтобы первый документ не ждал её.
         tokio::task::spawn_blocking(mw_docs::warm_fonts);
         Ok(server)
@@ -111,13 +119,14 @@ impl Server {
         config: &Config,
         db: DatabaseConnection,
     ) -> Result<Server, ServerError> {
-        Server::start_with_restore(config, db, None).await
+        Server::start_with_restore(config, db, None, vec![]).await
     }
 
     async fn start_with_restore(
         config: &Config,
         db: DatabaseConnection,
         restored: Option<BackupRestoreResult>,
+        proxies: Vec<std::net::IpAddr>,
     ) -> Result<Server, ServerError> {
         if let Some(name) = &config.timezone {
             validate_timezone(name)?;
@@ -131,6 +140,9 @@ impl Server {
             .with_attachments_dir(config.data_dir.clone());
         if config.database_url.is_none() {
             core = core.with_backups();
+            if core.database_kind() == mw_core::DatabaseKind::Sqlite {
+                core.clear_restored_sessions().await?;
+            }
         }
         if let Some(result) = &restored {
             record_restore(&core, result).await;
@@ -164,7 +176,9 @@ impl Server {
         })?;
         let router = mw_api::router(
             core.clone(),
-            ApiConfig::for_listen_addr(local_addr).with_ui_dir(config.ui_dir.clone()),
+            ApiConfig::for_listen_addr(local_addr)
+                .with_trusted_proxies(proxies)
+                .with_ui_dir(config.ui_dir.clone()),
         );
         tracing::info!("сервер слушает {local_addr}");
         if let Some(pool) = render_pool {

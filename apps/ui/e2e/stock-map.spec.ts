@@ -180,3 +180,93 @@ test('places_finds_maps_and_prints_a_cell', async ({ page, request }) => {
 	await field.fill('номер');
 	await expect(options.filter({ hasText: 'Номер заказа' })).toHaveCount(0);
 });
+
+test('a wide rack wraps with its neighbour and scrolls inside its card', async ({
+	page,
+	request
+}) => {
+	const point = await request.post('/api/v1/service-points', { data: { name: uniq('Склад') } });
+	expect(point.ok(), await point.text()).toBe(true);
+	const { id } = (await point.json()) as { id: number };
+	const suffix = uniq().slice(-5).toUpperCase();
+	const wide = `W${suffix}`;
+	const small = `S${suffix}`;
+	const created: number[] = [];
+	try {
+		for (const [code, perShelf] of [
+			[wide, 10],
+			[small, 3]
+		] as const) {
+			const rack = await request.post('/api/v1/stock/racks', {
+				data: { code, label: '', shelves: 5, cells_per_shelf: perShelf, service_point_id: id }
+			});
+			expect(rack.ok(), await rack.text()).toBe(true);
+			created.push(((await rack.json()) as { id: number }).id);
+		}
+
+		await page.addInitScript(() =>
+			localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.25 }))
+		);
+		await page.setViewportSize({ width: 2400, height: 900 });
+		await page.goto(`/stock?view=map&point=${id}`);
+		const group = page.getByRole('group', { name: `Ячейки шкафа ${wide}` });
+		const neighbour = page.getByRole('group', { name: `Ячейки шкафа ${small}` });
+		const cells = group.getByRole('button');
+		await expect(cells).toHaveCount(50);
+		await page.evaluate(() => document.fonts.ready);
+		const codes = cells.getByText(new RegExp(`^${wide}-`));
+		await expect(codes).toHaveCount(50);
+		expect(
+			await codes.evaluateAll((els) =>
+				els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent)
+			)
+		).toEqual([]);
+		const wideGrid = (await group.boundingBox())!;
+		const smallGrid = (await neighbour.boundingBox())!;
+		expect(smallGrid.y).toBe(wideGrid.y);
+		expect(smallGrid.x).toBeGreaterThan(wideGrid.x + wideGrid.width);
+		const rows = await cells.evaluateAll((buttons) => {
+			const counts = new Map<number, number>();
+			for (const button of buttons) {
+				const y = button.getBoundingClientRect().top;
+				counts.set(y, (counts.get(y) ?? 0) + 1);
+			}
+			return [...counts.values()];
+		});
+		expect(rows).toEqual([10, 10, 10, 10, 10]);
+		const last = group.getByRole('button', { name: `${wide}-5-10, пусто` });
+		const lastBox = (await last.boundingBox())!;
+		expect(lastBox.x + lastBox.width).toBeLessThanOrEqual(wideGrid.x + wideGrid.width + 1);
+
+		await page.setViewportSize({ width: 1160, height: 900 });
+		await expect
+			.poll(async () => {
+				const a = (await group.boundingBox())!;
+				const b = (await neighbour.boundingBox())!;
+				return b.y > a.y + a.height;
+			})
+			.toBe(true);
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(page.locator('html')).toHaveAttribute('data-width', 'xs');
+		expect(await group.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+		const outside = await group.evaluate((el) => {
+			for (let p = el.parentElement; p; p = p.parentElement) {
+				if (p.scrollWidth > p.clientWidth + 1) return p.className || p.tagName;
+			}
+			return null;
+		});
+		expect(outside).toBeNull();
+		await last.scrollIntoViewIfNeeded();
+		expect(await group.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+		await last.click();
+		await expect(page.getByRole('dialog', { name: `Ячейка ${wide}-5-10` })).toBeVisible();
+	} finally {
+		for (const rackId of created) {
+			const removed = await request.delete(`/api/v1/stock/racks/${rackId}`, {
+				headers: { 'Content-Type': 'application/json' }
+			});
+			await expect(removed).toBeOK();
+		}
+	}
+});

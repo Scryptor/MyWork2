@@ -46,8 +46,8 @@ pub struct IssueRequest {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub payment: Option<Money>,
-    /// Сколько уже внесено на момент выбора оплаты, в копейках. При выдаче с оплатой
-    /// сервер сверяет эту сумму с платежами заказа.
+    /// Сколько уже внесено к моменту подтверждения выдачи, в копейках. Сервер сверяет эту
+    /// сумму с платежами заказа и при выдаче без нового платежа.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub expected_paid: Option<Money>,
@@ -86,6 +86,10 @@ pub struct NewOrder {
     pub completeness: String,
     /// Внешнее состояние устройства.
     pub device_condition: String,
+    /// Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub client_part: Option<String>,
     /// Неисправность со слов клиента.
     pub malfunction: String,
     /// Внутренний комментарий.
@@ -176,6 +180,9 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub device_condition: Option<String>,
+    /// Запчасть клиента. Пустая строка — деталь без уточнения, null — снять отметку.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub client_part: Option<Option<String>>,
     /// Неисправность со слов клиента.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -259,6 +266,9 @@ pub struct Order {
     pub completeness: String,
     /// Внешнее состояние устройства.
     pub device_condition: String,
+    /// Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил.
+    #[schema(required = true)]
+    pub client_part: Option<String>,
     /// Неисправность со слов клиента.
     pub malfunction: String,
     /// Выполненные работы.
@@ -328,6 +338,7 @@ impl From<order::Model> for Order {
             device_pattern: m.device_pattern,
             completeness: m.completeness,
             device_condition: m.device_condition,
+            client_part: m.client_part,
             malfunction: m.malfunction,
             work_done: m.work_done,
             internal_comment: m.internal_comment,
@@ -368,6 +379,7 @@ impl std::fmt::Debug for NewOrder {
             .field("device_pattern", &"***")
             .field("completeness", &self.completeness)
             .field("device_condition", &self.device_condition)
+            .field("client_part", &self.client_part)
             .field("malfunction", &self.malfunction)
             .field("internal_comment", &self.internal_comment)
             .field("master_user_id", &self.master_user_id)
@@ -404,6 +416,7 @@ impl std::fmt::Debug for OrderPatch {
             )
             .field("completeness", &self.completeness)
             .field("device_condition", &self.device_condition)
+            .field("client_part", &self.client_part)
             .field("malfunction", &self.malfunction)
             .field("work_done", &self.work_done)
             .field("internal_comment", &self.internal_comment)
@@ -439,6 +452,7 @@ impl std::fmt::Debug for Order {
             .field("device_pattern", &"***")
             .field("completeness", &self.completeness)
             .field("device_condition", &self.device_condition)
+            .field("client_part", &self.client_part)
             .field("malfunction", &self.malfunction)
             .field("work_done", &self.work_done)
             .field("internal_comment", &self.internal_comment)
@@ -514,6 +528,7 @@ mod tests {
             device_pattern: pattern.into(),
             completeness: String::new(),
             device_condition: String::new(),
+            client_part: None,
             malfunction: String::new(),
             work_done: String::new(),
             internal_comment: String::new(),

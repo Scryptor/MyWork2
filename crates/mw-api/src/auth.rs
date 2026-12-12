@@ -61,13 +61,64 @@ impl FromRequestParts<AppState> for CurrentActor {
 /// Адрес клиента из `ConnectInfo`.
 pub(crate) struct ClientIp(pub(crate) IpAddr);
 
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+/// Идём от своего соединения вглубь цепочки прокси. Берём первый адрес,
+/// за который поручился доверенный прокси. Всё левее мог вписать клиент.
+fn client_ip(headers: &HeaderMap, peer: IpAddr, trusted: &[IpAddr]) -> IpAddr {
+    let mut ip = peer.to_canonical();
+    if trusted.contains(&ip) {
+        let fields: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
+        for field in fields.into_iter().rev() {
+            let Ok(value) = field.to_str() else { break };
+            for raw in value.rsplit(',') {
+                if !trusted.contains(&ip) {
+                    return ip;
+                }
+                let Ok(next) = raw.trim().parse::<IpAddr>() else {
+                    return ip;
+                };
+                ip = next.to_canonical();
+            }
+        }
+    }
+    ip
+}
+
+impl FromRequestParts<AppState> for ClientIp {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         match parts.extensions.get::<ConnectInfo<SocketAddr>>() {
-            Some(ConnectInfo(addr)) => Ok(ClientIp(addr.ip())),
+            Some(ConnectInfo(addr)) => Ok(ClientIp(client_ip(
+                &parts.headers,
+                addr.ip(),
+                &state.config.trusted_proxies,
+            ))),
             None => Err(CoreError::Internal("нет адреса клиента в запросе".into()).into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_trusted_peer_can_extend_the_address_chain() {
+        let local = IpAddr::from([127, 0, 0, 1]);
+        let proxy = IpAddr::from([10, 0, 0, 2]);
+        let public = IpAddr::from([192, 0, 2, 1]);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "198.51.100.1, 192.0.2.1, 10.0.0.2".parse().unwrap(),
+        );
+        assert_eq!(client_ip(&headers, local, &[]), local);
+        assert_eq!(client_ip(&headers, local, &[local]), proxy);
+        assert_eq!(client_ip(&headers, local, &[local, proxy]), public);
+        headers.append("x-forwarded-for", "broken".parse().unwrap());
+        assert_eq!(client_ip(&headers, local, &[local, proxy]), local);
     }
 }

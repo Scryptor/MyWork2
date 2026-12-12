@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BackupCopy, BackupKind, MANIFEST_FILE, PARTIAL_PREFIX};
 use crate::CoreError;
-use crate::attachments::tree::copy_tree;
+use crate::attachments::tree::{copy_tree, file_digest, tree_digest};
 
 /// Версия формата описания.
 pub(crate) const MANIFEST_FORMAT: u32 = 1;
@@ -25,6 +25,24 @@ pub(crate) struct Manifest {
     pub database_bytes: u64,
     pub files: u64,
     pub files_bytes: u64,
+    /// У копий перед импортом обязательны контрольные суммы и базы, и дерева вложений.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<Checksums>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Checksums {
+    database: String,
+    attachments: String,
+}
+
+impl Checksums {
+    pub(super) fn read(database: &Path, attachments: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            database: file_digest(database)?,
+            attachments: tree_digest(attachments)?,
+        })
+    }
 }
 
 impl Manifest {
@@ -73,15 +91,16 @@ pub(crate) fn sort_copies(copies: &mut [ListedCopy]) {
 }
 
 /// Копии папки: только настоящие папки с понятным описанием; новые сверху.
-pub(crate) fn list_copies(dir: &Path) -> Vec<ListedCopy> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+pub(crate) fn list_copies(dir: &Path) -> std::io::Result<Vec<ListedCopy>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !kind.is_dir() || name.starts_with('.') {
             continue;
@@ -96,7 +115,7 @@ pub(crate) fn list_copies(dir: &Path) -> Vec<ListedCopy> {
         out.push((path, manifest.to_copy(&name), manifest));
     }
     sort_copies(&mut out);
-    out
+    Ok(out)
 }
 
 /// Имя папки копии по времени; занято — `-2`, `-3`.
@@ -149,7 +168,7 @@ pub(crate) struct BuildPlan {
     pub name: String,
     pub at: NaiveDateTime,
     pub kind: BackupKind,
-    pub data_dir: PathBuf,
+    pub attachments_dir: PathBuf,
     pub source: String,
 }
 
@@ -161,17 +180,41 @@ pub(crate) fn finish_copy(
 ) -> Result<BackupCopy, CoreError> {
     let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
     let result = (|| {
-        let link_from = list_copies(&plan.dir)
-            .into_iter()
-            .find(|(path, _, m)| m.source == plan.source && path.join("attachments").is_dir())
-            .map(|(path, _, _)| path.join("attachments"));
+        // Импорт заменяет содержимое прежних путей, даже если длина файла та же.
+        // Копию перед заменой делаем независимо. В дальнейшем и она не служит
+        // источником жёстких ссылок для других копий.
+        let before_import = plan.kind == BackupKind::BeforeImport;
+        let link_from = if before_import {
+            None
+        } else {
+            list_copies(&plan.dir)?
+                .into_iter()
+                .find(|(path, _, m)| {
+                    m.source == plan.source
+                        && m.kind != BackupKind::BeforeImport
+                        && path.join("attachments").is_dir()
+                })
+                .map(|(path, _, _)| path.join("attachments"))
+        };
         let stats = copy_tree(
-            &plan.data_dir.join("attachments"),
+            &plan.attachments_dir,
             &partial.join("attachments"),
             link_from.as_deref(),
             cancel,
         )?;
+        let sha256 = if before_import {
+            let sums = Checksums::read(&partial.join("mywork.db"), &partial.join("attachments"))?;
+            if tree_digest(&plan.attachments_dir)? != sums.attachments {
+                return Err(std::io::Error::other(
+                    "копия вложений не совпадает с исходными файлами",
+                ));
+            }
+            Some(sums)
+        } else {
+            None
+        };
         let manifest = Manifest {
+            sha256,
             format: MANIFEST_FORMAT,
             kind: plan.kind,
             created_at: plan.at,
@@ -198,7 +241,10 @@ pub(crate) fn finish_copy(
 /// Оставляет `keep` последних автокопий этой папки данных; остальное не трогает. Копию, которая ждёт
 /// восстановления (`pending`), не удаляет никогда.
 pub(crate) fn prune_auto(dir: &Path, source: &str, keep: usize, pending: Option<&Path>) {
-    let own_auto = list_copies(dir)
+    let Ok(copies) = list_copies(dir) else {
+        return;
+    };
+    let own_auto = copies
         .into_iter()
         .filter(|(_, c, m)| c.kind == BackupKind::Auto && m.source == source);
     for (path, _, _) in own_auto.skip(keep) {

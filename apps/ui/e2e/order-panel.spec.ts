@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import type { CurrentUser } from '$api/CurrentUser';
 import type { Order } from '$api/Order';
 import type { ServicePoint } from '$api/ServicePoint';
 import { createOrder, deleteOrder, masterId, patchOrder, statusId, uniq } from './support/api';
@@ -40,6 +41,62 @@ async function openPanel(page: Page, marker: string, id: number) {
 /** PATCH requests of one order. */
 const patchesOf = (id: number) => (url: URL) => url.pathname === `/api/v1/orders/${id}`;
 const isPatch = (route: Route) => route.request().method() === 'PATCH';
+
+test('a late device password can be added, cancelled and changed in the panel', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('M');
+	const o = await createOrder(request, { model: marker });
+	await openPanel(page, marker, o.id);
+	const panel = panelOf(page, o.id);
+	const dialog = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
+	await panel.getByRole('button', { name: 'Добавить пароль…' }).click();
+	const input = dialog.getByLabel('Новый пароль', { exact: true });
+	await input.fill('test-1234');
+	await dialog.getByRole('button', { name: /^Сохранить/ }).click();
+	await expect
+		.poll(async () => (await fetchOrder(request, o.id)).device_password)
+		.toBe('test-1234');
+	await expect(panel.getByText('test-1234', { exact: false })).toHaveCount(0);
+	const edit = panel.getByRole('button', { name: 'Изменить пароль…' });
+	await edit.click();
+	await expect(input).toHaveAttribute('type', 'password');
+	await input.fill('test-cancel');
+	await dialog.getByRole('button', { name: 'Отмена' }).click();
+	await edit.click();
+	await expect(input).toHaveValue('test-1234');
+	await input.fill('test-5678');
+	await input.press(`${await mod(page)}+Enter`);
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole('dialog', { name: /^Выдача заказа/ })).toHaveCount(0);
+	await expect
+		.poll(async () => (await fetchOrder(request, o.id)).device_password)
+		.toBe('test-5678');
+	await panel.getByRole('button', { name: 'Показать пароль' }).click();
+	await expect(panel.getByText('Пароль test-5678')).toBeVisible();
+});
+
+test('a read-only panel keeps the device password masked and has no edit action', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('M');
+	const o = await createOrder(request, { model: marker, device_password: 'test-readonly' });
+	await page.route('**/api/v1/auth/me', async (route) => {
+		const response = await route.fetch();
+		const me: CurrentUser = await response.json();
+		await route.fulfill({
+			response,
+			json: { ...me, permissions: me.permissions.filter((p) => p !== 'orders_edit') }
+		});
+	});
+	await openPanel(page, marker, o.id);
+	const panel = panelOf(page, o.id);
+	await expect(panel.getByRole('button', { name: 'Показать пароль' })).toBeVisible();
+	await expect(panel.getByRole('button', { name: /(?:Добавить|Изменить) пароль/ })).toHaveCount(0);
+	await expect(panel.getByText('test-readonly', { exact: false })).toHaveCount(0);
+});
 
 test('edits save by themselves and survive a reload', async ({ page, request }) => {
 	const m = uniq('M');
@@ -475,7 +532,12 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeVisible();
 
-	await work.fill('Замена аккумулятора');
+	await work.fill('Проверено');
+	const works = dialog.getByRole('combobox', { name: 'Типовые работы' });
+	for (const name of ['Диагностика', 'Замена аккумулятора']) {
+		await works.click();
+		await page.getByRole('option', { name, exact: true }).click();
+	}
 	// The master is a user marked «Мастер»: chosen from the list.
 	await dialog.getByRole('combobox', { name: /^Мастер/ }).click();
 	await page.getByRole('option', { name: 'Тестов', exact: true }).click();
@@ -493,7 +555,7 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	const after = await fetchOrder(request, o.id);
 	expect(after.status_id).toBe(issued);
 	expect(after.issued_at).not.toBeNull();
-	expect(after.work_done).toBe('Замена аккумулятора');
+	expect(after.work_done).toBe('Проверено\nДиагностика\nЗамена аккумулятора');
 	expect(after.master).toBe('Тестов');
 	expect(after.final_price).toBe(350000);
 	expect(after.warranty).toBe('30 дней');

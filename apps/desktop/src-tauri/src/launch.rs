@@ -1,9 +1,11 @@
 //! Встроенный сервер программы для компьютера: папка данных, адрес на 127.0.0.1, штатная остановка.
 
+use crate::network::{self, Network};
 use mw_server::{Config, Server, ServerError, data_dir_name, os_data_dir, portable_data_dir};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -49,6 +51,8 @@ pub fn data_dir_for(
 pub struct Running {
     /// Адрес для окна: `http://127.0.0.1:<порт>/`.
     pub url: String,
+    pub(crate) network: Arc<Network>,
+    pub(crate) profile: Option<[u8; 16]>,
     stop: oneshot::Sender<()>,
     serving: JoinHandle<Result<(), ServerError>>,
 }
@@ -57,6 +61,7 @@ impl Running {
     /// Штатная остановка: новые запросы не принимаются, начатое (перенос файлов, запись импорта)
     /// доходит до конца или отменяется (`Server::serve` ждёт до 30 с), база закрывается.
     pub async fn shutdown(self) -> Result<(), ServerError> {
+        self.network.stop().await;
         // Сервер, уже завершившийся сам, сигнал не ждёт: ошибку отправки не к чему применить.
         let _ = self.stop.send(());
         self.serving.await.unwrap_or_else(|e| {
@@ -72,6 +77,29 @@ impl Running {
 /// адрес, а с ним и источник, к которому браузерное хранилище привязывает настройки вида, сохранённые виды и вход.
 pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerError> {
     let remembered = remembered_port(data_dir);
+    let mut settings = network::Settings::read(data_dir)?;
+    if let Some(peer) = settings.peer.clone() {
+        let profile = Some(peer.profile());
+        let listener = settings
+            .client_listener(data_dir, &peer, remembered)
+            .await?;
+        let addr = listener.local_addr().map_err(|source| ServerError::Io {
+            context: "Не удалось узнать адрес рабочего места".into(),
+            source,
+        })?;
+        let network = Network::start(data_dir, ui_dir, None, settings).await;
+        let ui = ui_dir.to_owned();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let serving =
+            tokio::spawn(async move { network::relay::serve(listener, &ui, peer, stopped).await });
+        return Ok(Running {
+            url: format!("http://{addr}/"),
+            network,
+            profile,
+            stop,
+            serving,
+        });
+    }
     let port = choose_port(remembered, random_number, port_is_free);
     let server = match Server::start(&config(data_dir, ui_dir, port)).await {
         // Порт заняли между проверкой и привязкой.
@@ -85,12 +113,15 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
     if Some(addr.port()) != remembered {
         remember_port(data_dir, addr.port());
     }
+    let network = Network::start(data_dir, ui_dir, Some(server.core().clone()), settings).await;
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async {
         let _ = stopped.await;
     }));
     Ok(Running {
         url: format!("http://{addr}/"),
+        network,
+        profile: None,
         stop,
         serving,
     })

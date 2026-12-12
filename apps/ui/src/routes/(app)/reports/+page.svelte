@@ -1,22 +1,22 @@
-<!-- «Отчёты»: the report of the issued orders and, on the next tab, the transfers of orders between the
-     points. The view (tab, period, filters, grouping) lives in the address: view.ts reads and writes it;
-     every change asks the server again for the tab shown and calls the earlier request off. -->
+<!-- Вид отчёта и выбранная строка живут в адресе. При смене вкладки отменяем прежний запрос. -->
 <script lang="ts">
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import type { DebtReport } from '$api/DebtReport';
 	import type { MovesReport } from '$api/MovesReport';
 	import type { ReportTotals } from '$api/ReportTotals';
 	import type { OrderReport } from '$api/OrderReport';
 	import { errorReason } from '#lib/api/client.js';
-	import { downloadOrderReport, movesReport, orderReport } from '#lib/api/reports.js';
+	import { debtReport, downloadOrderReport, movesReport, orderReport } from '#lib/api/reports.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatDateRange, isoDay } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
+	import DebtsReport from '#lib/reports/DebtsReport.svelte';
 	import MovesReportView from '#lib/reports/MovesReport.svelte';
 	import OrdersReport from '#lib/reports/OrdersReport.svelte';
 	import ReportOrdersPanel from '#lib/reports/ReportOrdersPanel.svelte';
@@ -46,15 +46,23 @@
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
 	const query = $derived(reportQuery(view, today));
 	const moves = $derived(view.tab === 'moves');
+	const debts = $derived(view.tab === 'debts');
 	/** What is asked for the tab shown: the tabs never ask for each other's report. */
-	const queryKey = $derived(JSON.stringify(moves ? [view.tab, movesQuery(view, today)] : query));
+	const queryKey = $derived(
+		debts ? 'debts' : JSON.stringify(moves ? [view.tab, movesQuery(view, today)] : query)
+	);
 	const tabItems = [
 		{ value: 'orders', label: t.orders },
-		{ value: 'moves', label: t.moves }
+		{ value: 'moves', label: t.moves },
+		{ value: 'debts', label: t.debts }
 	];
 	/** An end earlier than the start is shown at the field «По»; there is nothing to ask. */
 	const reversed = $derived(
-		view.period === 'custom' && view.from !== null && view.to !== null && view.to < view.from
+		!debts &&
+			view.period === 'custom' &&
+			view.from !== null &&
+			view.to !== null &&
+			view.to < view.from
 	);
 
 	// The view the address is going to have: a change made before the last one has arrived builds on it.
@@ -75,6 +83,7 @@
 	}
 
 	let report = $state.raw<OrderReport | null>(null);
+	let outstanding = $state.raw<DebtReport | null>(null);
 	let transfers = $state.raw<MovesReport | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
@@ -101,7 +110,7 @@
 	let wasViewingOrder = false;
 	$effect(() => {
 		const viewing = orderPanel.id !== null;
-		if (wasViewingOrder && !viewing && details) untrack(() => revision++);
+		if (wasViewingOrder && !viewing && (details || debts)) untrack(() => revision++);
 		wasViewingOrder = viewing;
 	});
 
@@ -116,7 +125,11 @@
 		loading = true;
 		error = null;
 		try {
-			if (tab === 'moves') {
+			if (tab === 'debts') {
+				const next = await debtReport(mine.signal);
+				if (controller !== mine) return;
+				outstanding = next;
+			} else if (tab === 'moves') {
 				const next = await movesReport(ask2, mine.signal);
 				if (controller !== mine) return;
 				transfers = next;
@@ -129,7 +142,8 @@
 		} catch (e) {
 			// Called off by a newer view: its answer is the one to show.
 			if (controller !== mine || mine.signal.aborted) return;
-			if (tab === 'moves') transfers = null;
+			if (tab === 'debts') outstanding = null;
+			else if (tab === 'moves') transfers = null;
 			else report = null;
 			error = errorReason(e);
 		} finally {
@@ -197,21 +211,38 @@
 	</div>
 {:else}
 	<div class="reports" class:phone={display.phone}>
-		<ReportHeader orders={!moves} {exporting} disabled={reversed} onexport={exportFile} />
+		<ReportHeader
+			orders={view.tab === 'orders'}
+			{exporting}
+			disabled={reversed}
+			onexport={exportFile}
+		/>
 		<Tabs
 			items={tabItems}
 			bind:value={
 				() => view.tab,
-				(tab) => navigate((v) => ({ ...v, tab: tab === 'moves' ? 'moves' : 'orders' }))
+				(tab) =>
+					navigate((v) => ({ ...v, tab: tab === 'moves' || tab === 'debts' ? tab : 'orders' }))
 			}
 		/>
-		<ReportFilters {view} {today} onchange={navigate} />
+		{#if !debts}<ReportFilters {view} {today} onchange={navigate} />{/if}
 		{#if error}
 			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
 		{/if}
-		{#if moves ? transfers : report}
+		{#if debts ? outstanding : moves ? transfers : report}
 			<div class="body" class:stale={loading} aria-busy={loading}>
-				{#if moves && transfers}
+				{#if debts && outstanding}
+					<DebtsReport
+						report={outstanding}
+						clientId={view.clientId}
+						onclient={(clientId) => navigate((v) => ({ ...v, clientId }), true)}
+						onorder={(id, ids) =>
+							void orderPanel.open(id, {
+								neighbors: () => ids,
+								back: { label: t.backToDebts, href: resolve(`reports?${reportViewToSearch(view)}`) }
+							})}
+					/>
+				{:else if moves && transfers}
 					<MovesReportView
 						report={transfers}
 						onorder={(id, ids) => void orderPanel.open(id, { neighbors: () => [...ids] })}
@@ -232,7 +263,7 @@
 	</div>
 {/if}
 
-{#if canView && !moves && details}
+{#if canView && view.tab === 'orders' && details}
 	<ReportOrdersPanel
 		open
 		title={t.issuedFor(periodLabel)}

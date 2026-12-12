@@ -10,6 +10,16 @@ import { orderPanel } from './panel.svelte.js';
 import { payment, sums } from './payments.test-helper.js';
 import OrderPanel from './OrderPanel.svelte';
 
+const changes = vi.hoisted(() => new Map<string, () => void>());
+vi.mock('#lib/api/order-events.js', () => ({
+	watchListChanges(topic: string, refresh: () => void) {
+		changes.set(topic, refresh);
+		return () => {
+			changes.delete(topic);
+		};
+	}
+}));
+
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('#lib/api/client.js', async (original) => ({
 	...(await original<typeof import('#lib/api/client.js')>()),
@@ -106,4 +116,29 @@ it('a payment list arriving after leaving the app does not update the next sessi
 	} finally {
 		stop();
 	}
+});
+
+it('после отмены пароля перечитывает отложенные изменения, включая оплату без смены версии', async () => {
+	mockPanelReads(sums());
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	const payments = await screen.findByRole('region', { name: 'Платежи' });
+	await waitFor(() => expect(payments).toHaveTextContent('Платежей нет'));
+	await userEvent.click(screen.getByRole('button', { name: /Добавить пароль/ }));
+	const dialog = await screen.findByRole('dialog', { name: 'Пароль устройства' });
+	mockPanelReads(sums(payment));
+	request.mockClear();
+	changes.get('order')!();
+	changes.get('order')!();
+	await tick();
+	expect(request.mock.calls.some(([, path]) => path === '/orders/7')).toBe(false);
+	await userEvent.keyboard('{Escape}');
+	await waitFor(() => expect(dialog).not.toBeInTheDocument());
+	await waitFor(() => expect(payments).toHaveTextContent('Иванов'));
+	expect(request.mock.calls.filter(([, path]) => path === '/orders/7')).toHaveLength(1);
+	expect(request.mock.calls.some(([, path]) => path.startsWith('/clients/'))).toBe(true);
+	changes.get('stock')!();
+	await waitFor(() =>
+		expect(request.mock.calls.some(([, path]) => path === '/orders/7/parts')).toBe(true)
+	);
 });

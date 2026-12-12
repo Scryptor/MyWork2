@@ -4,6 +4,7 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { OrderPart } from '$api/OrderPart';
 	import { errorMessage } from '#lib/api/client.js';
@@ -20,8 +21,22 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { OrderPartsState } from './parts.svelte.js';
 
-	let { parts, orderDeleted = false }: { parts: OrderPartsState; orderDeleted?: boolean } =
-		$props();
+	let {
+		parts,
+		orderDeleted = false,
+		onreviewed
+	}: {
+		parts: OrderPartsState;
+		orderDeleted?: boolean;
+		onreviewed?: () => void;
+	} = $props();
+
+	let prompt = $state<HTMLElement | null>(null);
+	onMount(() => {
+		if (!onreviewed) return;
+		void parts.load();
+		prompt?.scrollIntoView?.({ block: 'nearest' });
+	});
 
 	const t = ru.orderParts;
 	const canView = $derived(app.can('stock_view'));
@@ -43,55 +58,60 @@
 	}
 </script>
 
-<Section title={t.title} region>
-	{#snippet actions()}
-		{#if canWrite}
-			<Button size="sm" icon={Plus} onclick={() => (picking = true)}>{t.add}</Button>
-		{/if}
-	{/snippet}
-	{#if parts.error}
-		<p class="error" role="alert">{t.loadFailed}: {parts.error}</p>
-		<div>
-			<Button size="sm" busy={parts.loading} onclick={() => void parts.load()}
-				>{ru.common.retry}</Button
-			>
-		</div>
-	{:else if parts.parts.length > 0}
-		<ul>
-			{#each parts.parts as p (p.id)}
-				<li>
-					<div class="line">
-						<span class="text">
-							{#if canView && p.item_exists && p.stock_item_id !== null}
-								<a href={resolve(stockItemHref(p.stock_item_id))}>{p.name}</a>
-							{:else}
-								{p.name}
+<div class:review={!!onreviewed} bind:this={prompt}>
+	<Section title={onreviewed ? t.check : t.title} region>
+		{#snippet actions()}
+			{#if canWrite}
+				<Button size="sm" icon={Plus} onclick={() => (picking = true)}>{t.add}</Button>
+			{/if}
+		{/snippet}
+		{#if parts.error}
+			<p class="error" role="alert">{t.loadFailed}: {parts.error}</p>
+			<div>
+				<Button size="sm" busy={parts.loading} onclick={() => void parts.load()}
+					>{ru.common.retry}</Button
+				>
+			</div>
+		{:else if parts.parts.length > 0}
+			<ul>
+				{#each parts.parts as p (p.id)}
+					<li>
+						<div class="line">
+							<span class="text">
+								{#if canView && p.item_exists && p.stock_item_id !== null}
+									<a href={resolve(stockItemHref(p.stock_item_id))}>{p.name}</a>
+								{:else}
+									{p.name}
+								{/if}
+								× {p.quantity} — <span class="num">{formatMoney(p.sum)}</span>
+							</span>
+							{#if canWrite}
+								<Button
+									size="sm"
+									variant="ghost"
+									icon={Undo2}
+									aria-label="{t.giveBack}: {p.name}"
+									busy={parts.isReturning(p.id)}
+									onclick={() => (giving = p)}>{t.giveBack}</Button
+								>
 							{/if}
-							× {p.quantity} — <span class="num">{formatMoney(p.sum)}</span>
-						</span>
-						{#if canWrite}
-							<Button
-								size="sm"
-								variant="ghost"
-								icon={Undo2}
-								aria-label="{t.giveBack}: {p.name}"
-								busy={parts.isReturning(p.id)}
-								onclick={() => (giving = p)}>{t.giveBack}</Button
-							>
-						{/if}
-					</div>
-					<p class="meta">
-						{meta(p)}{#if !p.item_exists}<span class="num"> · {t.noItem}</span>{/if}
-					</p>
-					{#if p.places.length > 0}<p class="meta">{p.places.join(', ')}</p>{/if}
-				</li>
-			{/each}
-		</ul>
-		<p class="total num">{t.total} <strong>{formatMoney(parts.total)}</strong></p>
-	{:else if !parts.loading}
-		<p class="meta">{t.empty}</p>
-	{/if}
-</Section>
+						</div>
+						<p class="meta">
+							{meta(p)}{#if !p.item_exists}<span class="num"> · {t.noItem}</span>{/if}
+						</p>
+						{#if p.places.length > 0}<p class="meta">{p.places.join(', ')}</p>{/if}
+					</li>
+				{/each}
+			</ul>
+			<p class="total num">{t.total} <strong>{formatMoney(parts.total)}</strong></p>
+		{:else if !parts.loading}
+			<p class="meta">{t.empty}</p>
+		{/if}
+		{#if onreviewed}
+			<div><Button size="sm" variant="ghost" onclick={onreviewed}>{ru.common.close}</Button></div>
+		{/if}
+	</Section>
+</div>
 
 {#if canWrite}
 	<StockPickDialog bind:open={picking} {parts} />
@@ -110,6 +130,12 @@
 />
 
 <style>
+	.review {
+		padding: var(--space-3);
+		border-radius: var(--radius-md);
+		background: var(--accent-soft);
+	}
+
 	ul {
 		display: flex;
 		flex-direction: column;

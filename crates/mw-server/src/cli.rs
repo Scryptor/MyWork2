@@ -20,6 +20,9 @@ pub struct Cli {
     /// Адрес и порт, на которых слушает сервер.
     #[arg(long, env = "MW_LISTEN", default_value = DEFAULT_LISTEN)]
     pub listen: SocketAddr,
+    /// Доверять X-Forwarded-For от прокси с этим IP. Можно повторять. Вход обязателен и на 127.0.0.1.
+    #[arg(long, value_name = "IP")]
+    pub trusted_proxy: Vec<std::net::IpAddr>,
     /// Папка данных (по умолчанию — `MyWork3` в папке данных ОС, у отладочной сборки — `MyWork3-dev`;
     /// `data` рядом с программой при `portable.txt`).
     #[arg(long, env = "MW_DATA_DIR")]
@@ -52,6 +55,7 @@ impl std::fmt::Debug for Cli {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cli")
             .field("listen", &self.listen)
+            .field("trusted_proxy", &self.trusted_proxy)
             .field("data_dir", &self.data_dir)
             .field(
                 "database_url",
@@ -175,7 +179,7 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
     match cli.command {
         None | Some(Command::Serve) => {
             let _lock = lock_data_dir(&config)?;
-            let server = Server::start(&config).await?;
+            let server = Server::start_with_proxies(&config, cli.trusted_proxy).await?;
             if cli.assume_setup {
                 server.core().assume_setup_done().await?;
             }
@@ -528,5 +532,30 @@ mod tests {
             cli.command,
             Some(Command::ImportLegacy { replace: false, .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+
+    #[test]
+    fn trusts_only_explicit_proxy_addresses() {
+        assert!(
+            Cli::try_parse_from(["mw-server"])
+                .unwrap()
+                .trusted_proxy
+                .is_empty()
+        );
+        let cli = Cli::try_parse_from([
+            "mw-server",
+            "--trusted-proxy",
+            "127.0.0.1",
+            "--trusted-proxy",
+            "::1",
+        ])
+        .unwrap();
+        assert_eq!(cli.trusted_proxy.len(), 2);
+        assert!(Cli::try_parse_from(["mw-server", "--trusted-proxy", "*"]).is_err());
     }
 }

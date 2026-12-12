@@ -59,6 +59,8 @@ export interface IntakeDraft {
 	pattern: string;
 	completeness: string[];
 	condition: string[];
+	/** null — своей детали нет, пустая строка — принесли без уточнения. */
+	clientPart: string | null;
 	/** Выбранные подсказки сохраняются, даже если справочник поменяют до следующего открытия. */
 	malfunctionChips: string[];
 	malfunction: string;
@@ -137,6 +139,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		pattern: '',
 		completeness: [],
 		condition: [],
+		clientPart: null,
 		malfunctionChips: [],
 		malfunction: '',
 		masterId: settings.default_master_user_id,
@@ -266,6 +269,7 @@ export function parseDraft(
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
 		completeness: readChips(o, 'completeness'),
 		condition: readChips(o, 'condition'),
+		clientPart: typeof o.clientPart === 'string' ? o.clientPart : null,
 		malfunctionChips,
 		malfunction: missingChips.length ? joinChips([...missingChips, malfunction]) : malfunction,
 		// A draft of an older version kept the master as text: it gets the default master.
@@ -498,6 +502,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null, photos = fals
 		device_pattern: d.pattern,
 		completeness: joinChips(d.completeness),
 		device_condition: joinChips(d.condition),
+		client_part: d.clientPart,
 		malfunction: d.malfunction.trim(),
 		internal_comment: d.comment.trim(),
 		master_user_id: d.masterId,

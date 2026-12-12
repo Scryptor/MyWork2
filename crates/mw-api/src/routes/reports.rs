@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::response::Response;
-use mw_core::{MovesReport, OrderReport, OrderReportDetails};
+use mw_core::{DebtReport, MovesReport, OrderReport, OrderReportDetails};
 use utoipa::IntoParams;
 use utoipa::openapi::{
     Required,
@@ -109,4 +109,19 @@ pub(super) async fn moves_report(
     Query(q): Query<MovesReportQuery>,
 ) -> Result<Json<MovesReport>, ApiError> {
     Ok(Json(state.core.moves_report(&actor, &q.filter()).await?))
+}
+
+/// Задолженность клиентов по выданным заказам на всех точках (право `reports_view`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/debts",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Суммы долгов и заказы клиентов", body = DebtReport))
+)]
+pub(super) async fn debt_report(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Json<DebtReport>, ApiError> {
+    Ok(Json(state.core.debt_report(&actor).await?))
 }

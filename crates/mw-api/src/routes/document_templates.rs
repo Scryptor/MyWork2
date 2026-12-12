@@ -136,7 +136,12 @@ pub(super) async fn preview_template(
     let DocumentBytes::Png(pages) = file.bytes else {
         return Err(mw_core::CoreError::Internal("Превью вернуло не PNG".into()).into());
     };
-    Ok(no_store(png_response(&pages, file.page_size_mm, dpi)))
+    Ok(no_store(png_response(
+        &pages,
+        file.page_size_mm,
+        file.layout,
+        dpi,
+    )))
 }
 
 /// Typst-код, который печатает то же, что блок шаблона (право «настройки»). Блок, который в код не

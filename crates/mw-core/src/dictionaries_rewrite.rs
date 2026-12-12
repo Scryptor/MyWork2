@@ -173,6 +173,10 @@ fn field_patch(kind: DictionaryKind, value: String) -> Option<FieldPatch> {
             ..Default::default()
         }),
         DictionaryKind::Master => return None,
+        DictionaryKind::ClientPart => order(OrderPatch {
+            client_part: Some(v),
+            ..Default::default()
+        }),
         DictionaryKind::PartType => FieldPatch::Stock(StockItemPatch {
             part_type: v,
             ..Default::default()

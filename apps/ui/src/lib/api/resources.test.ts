@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { listClients, mergeClients, similarClients, updateClient } from './clients.js';
-import { changeStatus, createOrder, orderValues, listOrders } from './orders.js';
+import { changeStatus, createOrder, issueOrder, orderValues, listOrders } from './orders.js';
 
 function stubFetch() {
 	const fn = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -71,3 +71,21 @@ it('createOrder tells a replayed answer (X-MW-Replayed: 1) from a first one', as
 	vi.stubGlobal('fetch', answer({ 'X-MW-Replayed': '1' }));
 	await expect(createOrder({} as never)).resolves.toEqual({ order: { id: 5 }, replayed: true });
 });
+
+it.each([false, true])(
+	'выдача читает признак повтора в ответе 200, повтор %s',
+	async (replayed) => {
+		const headers = new Headers();
+		if (replayed) headers.set('x-mw-replayed', '1');
+		const fn = vi.fn(async () => new Response('{"id":5}', { status: 200, headers }));
+		vi.stubGlobal('fetch', fn);
+		await expect(issueOrder(5, 3, { payment: 10000 })).resolves.toEqual({
+			order: { id: 5 },
+			replayed
+		});
+		const [url, init] = call(fn);
+		expect(url).toBe('/api/v1/orders/5/issue?version=3');
+		expect(init.method).toBe('POST');
+		expect(init.body).toBe('{"payment":10000}');
+	}
+);

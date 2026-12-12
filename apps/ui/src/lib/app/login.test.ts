@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { isSignIn, loginPath, safeNext } from './login.js';
+import { describe, expect, it, vi } from 'vitest';
+import { isSignIn, loginPath, safeNext, saveLogin, savedLogins } from './login.js';
 
 const ORIGIN = 'http://127.0.0.1:4174';
 
@@ -44,5 +44,29 @@ describe('isSignIn', () => {
 		expect(isSignIn(at('/orders'))).toBe(false);
 		expect(isSignIn(at('/orders/5'))).toBe(false);
 		expect(isSignIn(at('/loginx'))).toBe(false);
+	});
+});
+
+describe('список логинов на рабочем месте', () => {
+	it('хранит только логины без повторов, последнего сотрудника показывает первым', () => {
+		localStorage.removeItem('mw.logins');
+		saveLogin('Мастер');
+		saveLogin('Приёмщик');
+		saveLogin('Мастер');
+		expect(savedLogins()).toEqual(['Мастер', 'Приёмщик']);
+		localStorage.removeItem('mw.logins');
+	});
+
+	it('не мешает входу при повреждённом или недоступном хранилище', () => {
+		localStorage.setItem('mw.logins', '{');
+		expect(savedLogins()).toEqual([]);
+		localStorage.removeItem('mw.logins');
+		vi.stubGlobal('localStorage', null);
+		try {
+			expect(() => saveLogin('Мастер')).not.toThrow();
+			expect(savedLogins()).toEqual([]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

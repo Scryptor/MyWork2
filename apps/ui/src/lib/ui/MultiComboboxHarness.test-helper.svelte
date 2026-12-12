@@ -5,6 +5,7 @@
 		selected = [],
 		options,
 		allowCustom = false,
+		commitOnBlur = false,
 		oncreate,
 		limit,
 		withChosen = false,
@@ -13,6 +14,7 @@
 		selected?: string[];
 		options: string[];
 		allowCustom?: boolean;
+		commitOnBlur?: boolean;
 		oncreate?: (value: string) => void;
 		limit?: number;
 		/** The options take in the chosen values, as the intake does (`mergeSuggestions`). */
@@ -31,6 +33,7 @@
 	options={withChosen ? [...options, ...v.filter((x) => !options.includes(x))] : options}
 	label="Комплектность"
 	{allowCustom}
+	{commitOnBlur}
 	{oncreate}
 	{limit}
 	{error}

@@ -10,6 +10,7 @@ use tauri::AppHandle;
 /// копии (`restart` на главном потоке события выхода пропускает).
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
+    crate::geometry::flush(&app);
     app.request_restart();
 }
 

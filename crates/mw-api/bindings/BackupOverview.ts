@@ -19,6 +19,18 @@ folder: string,
  */
 folder_problem: string | null, 
 /**
+ * Ошибка чтения списка, при которой можно повторить запрос.
+ */
+list_error: string | null, 
+/**
+ * Последняя удачная автоматическая копия этой мастерской.
+ */
+last_auto_at: string | null, 
+/**
+ * Причина последнего сбоя до следующего успешного автокопирования.
+ */
+auto_error: string | null, 
+/**
  * Новые сверху.
  */
 copies: Array<BackupCopy>, job: BackupJob | null, pending: BackupRestorePending | null, last_restore: BackupRestoreResult | null, legacy: BackupLegacySettings | null, };

@@ -97,6 +97,7 @@ pub(crate) fn usage_target(kind: DictionaryKind) -> UsageTarget {
         DictionaryKind::Malfunction => ("orders", "malfunction", true),
         DictionaryKind::WorkDone => ("orders", "work_done", true),
         DictionaryKind::ClientSource => ("clients", "source", false),
+        DictionaryKind::ClientPart => ("orders", "client_part", false),
         DictionaryKind::PartType => ("stock_items", "part_type", false),
     };
     UsageTarget {

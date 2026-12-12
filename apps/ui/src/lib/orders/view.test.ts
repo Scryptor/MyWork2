@@ -45,7 +45,15 @@ describe('viewToQuery', () => {
 	it('work chip keeps the orders of an archived open status', () => {
 		const withArchived: Status[] = [
 			...STATUSES,
-			{ id: 6, name: 'Старый', kind: 'open', color: 'gray', sort_order: 5, archived: true }
+			{
+				id: 6,
+				name: 'Старый',
+				kind: 'open',
+				color: 'gray',
+				warranty_intake: false,
+				sort_order: 5,
+				archived: true
+			}
 		];
 		expect(viewToQuery(defaultView(), withArchived, null).status_ids).toEqual([1, 2, 6]);
 		const { main } = quickFilterItems(withArchived, summaryOf({ 1: 4, 6: 2 }));
@@ -369,8 +377,24 @@ describe('applied filters', () => {
 describe('quick filters', () => {
 	const WITH_AGREED: Status[] = [
 		...STATUSES.slice(0, 2),
-		{ id: 5, name: 'Согласовано', kind: 'open', color: 'indigo', sort_order: 2, archived: false },
-		{ id: 6, name: 'Старый', kind: 'open', color: 'gray', sort_order: 3, archived: true },
+		{
+			id: 5,
+			name: 'Согласовано',
+			kind: 'open',
+			color: 'indigo',
+			warranty_intake: false,
+			sort_order: 2,
+			archived: false
+		},
+		{
+			id: 6,
+			name: 'Старый',
+			kind: 'open',
+			color: 'gray',
+			warranty_intake: false,
+			sort_order: 3,
+			archived: true
+		},
 		...STATUSES.slice(2)
 	];
 
@@ -397,10 +421,19 @@ describe('quick filters', () => {
 				name: 'Выдан по гарантии',
 				kind: 'issued',
 				color: 'slate',
+				warranty_intake: false,
 				sort_order: 9,
 				archived: false
 			},
-			{ id: 8, name: 'Выдан давно', kind: 'issued', color: 'slate', sort_order: 10, archived: true }
+			{
+				id: 8,
+				name: 'Выдан давно',
+				kind: 'issued',
+				color: 'slate',
+				warranty_intake: false,
+				sort_order: 10,
+				archived: true
+			}
 		];
 		const { main } = quickFilterItems(two, summaryOf({ 4: 50, 7: 5, 8: 2 }));
 		expect(main.find((i) => i.id === 'issued')).toEqual({
@@ -439,6 +472,7 @@ describe('quick filters', () => {
 				name: 'Выдан по гарантии',
 				kind: 'issued',
 				color: 'slate',
+				warranty_intake: false,
 				sort_order: 9,
 				archived: false
 			}

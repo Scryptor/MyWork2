@@ -7,6 +7,7 @@
 	import type { Client } from '$api/Client';
 	import type { DictionaryKind } from '$api/DictionaryKind';
 	import type { Order } from '$api/Order';
+	import type { OrderListItem } from '$api/OrderListItem';
 	import type { OrderValueField } from '$api/OrderValueField';
 	import { discardDraft } from '#lib/api/attachments.js';
 	import { addDictionaryItem, dictionaryUsage, listDictionary } from '#lib/api/catalogs.js';
@@ -25,6 +26,7 @@
 	import { printSettings } from '#lib/print/settings.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import ChipGroup from '#lib/ui/ChipGroup.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
@@ -125,6 +127,7 @@
 		'condition',
 		'malfunction',
 		'client_source',
+		'client_part',
 		'warranty'
 	] as const satisfies readonly DictionaryKind[];
 	type Kind = (typeof KINDS)[number];
@@ -407,6 +410,12 @@
 		leave();
 		void orderPanel.open(id);
 	}
+	function reuseDevice(order: Pick<OrderListItem, 'device_type' | 'brand' | 'model'>) {
+		draft.deviceType = order.device_type;
+		draft.brand = order.brand;
+		draft.model = order.model;
+		void focusField(missing[0] ?? 'malfunction');
+	}
 
 	// Suggestions: the dictionary, then the values of past orders, asked a moment after the last key.
 	function suggestions(field: OrderValueField, text: () => string, brand?: () => string) {
@@ -459,6 +468,12 @@
 	// Values of the draft stay in the lists even when the dictionary no longer has them.
 	const completeness = $derived(mergeSuggestions(dictionaries.completeness, draft.completeness));
 	const condition = $derived(mergeSuggestions(dictionaries.condition, draft.condition));
+	const clientParts = $derived([
+		{ value: '', label: ru.order.unspecifiedPart },
+		...mergeSuggestions(dictionaries.client_part, draft.clientPart ? [draft.clientPart] : []).map(
+			(value) => ({ value, label: value })
+		)
+	]);
 	const frequent = $derived(
 		mergeSuggestions(dictionaries.malfunction.slice(0, FREQUENT), draft.malfunctionChips)
 	);
@@ -736,6 +751,19 @@
 						oncreate={(v) => remember('condition', v)}
 					/>
 				</div>
+				<Checkbox
+					label={ru.order.fromClient}
+					bind:checked={
+						() => draft.clientPart !== null, (checked) => (draft.clientPart = checked ? '' : null)
+					}
+				/>
+				{#if draft.clientPart !== null}
+					<Select
+						label={ru.order.clientPart}
+						items={clientParts}
+						bind:value={() => draft.clientPart, (value) => (draft.clientPart = value ?? '')}
+					/>
+				{/if}
 			</Section>
 
 			<Section title={t.malfunction}>
@@ -806,7 +834,9 @@
 			wrong={wrong.map((k) => MONEY_FIELDS[k].label)}
 			clientId={draft.clientId}
 			serial={draft.serial}
+			locked={intake.formLocked}
 			onopen={openOrder}
+			onreuse={reuseDevice}
 		/>
 	</div>
 

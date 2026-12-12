@@ -6,6 +6,7 @@ import FolderInput from '@lucide/svelte/icons/folder-input';
 import Info from '@lucide/svelte/icons/info';
 import ListOrdered from '@lucide/svelte/icons/list-ordered';
 import MapPin from '@lucide/svelte/icons/map-pin';
+import Network from '@lucide/svelte/icons/network';
 import Palette from '@lucide/svelte/icons/palette';
 import Printer from '@lucide/svelte/icons/printer';
 import ShieldCheck from '@lucide/svelte/icons/shield-check';
@@ -42,5 +43,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{ id: 'roles', label: ru.settings.roles, icon: ShieldCheck, href: 'settings/roles' },
 	{ id: 'import', label: ru.settings.import, icon: FolderInput, href: 'settings/import' },
 	{ id: 'backups', label: ru.settings.backups, icon: DatabaseBackup, href: 'settings/backups' },
+	{ id: 'network', label: ru.settings.network, icon: Network, href: 'settings/network' },
 	{ id: 'about', label: ru.settings.about, icon: Info, href: 'settings/about' }
 ];

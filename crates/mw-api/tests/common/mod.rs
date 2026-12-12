@@ -28,11 +28,21 @@ pub enum Listen {
     Network,
 }
 
+impl Listen {
+    fn client(self) -> [u8; 4] {
+        match self {
+            Self::Loopback => [127, 0, 0, 1],
+            Self::Network => [10, 0, 0, 1],
+        }
+    }
+}
+
 pub struct TestApi {
     pub label: &'static str,
     pub core: Core,
     pub clock: Arc<FixedClock>,
-    router: Router,
+    pub router: Router,
+    listen: Listen,
     _attachments: tempfile::TempDir,
 }
 
@@ -66,6 +76,7 @@ pub async fn apis(listen: Listen) -> Vec<TestApi> {
             core,
             clock,
             router,
+            listen,
             _attachments: dir,
         });
     }
@@ -107,6 +118,7 @@ pub async fn backup_apis(listen: Listen) -> Vec<TestApi> {
             core,
             clock,
             router,
+            listen,
             _attachments: dir,
         });
     }
@@ -125,7 +137,7 @@ impl TestApi {
         token: Option<&str>,
         body: Option<serde_json::Value>,
     ) -> TestResponse {
-        self.send_from([10, 0, 0, 1], method, path, token, body)
+        self.send_from(self.listen.client(), method, path, token, body)
             .await
     }
 
@@ -164,7 +176,7 @@ impl TestApi {
             .body(Body::empty())
             .unwrap();
         req.extensions_mut()
-            .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 50000))));
+            .insert(ConnectInfo(SocketAddr::from((self.listen.client(), 50000))));
         let resp = self.router.clone().oneshot(req).await.unwrap();
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
@@ -193,7 +205,7 @@ impl TestApi {
             .body(Body::from(serde_json::to_vec(&body).unwrap()))
             .unwrap();
         req.extensions_mut()
-            .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 50000))));
+            .insert(ConnectInfo(SocketAddr::from((self.listen.client(), 50000))));
         let resp = self.router.clone().oneshot(req).await.unwrap();
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
@@ -207,11 +219,11 @@ impl TestApi {
         (status, headers, bytes)
     }
 
-    /// Отправляет запрос как есть; без `ConnectInfo` подставляет 10.0.0.1:50000.
+    /// Отправляет запрос как есть; без `ConnectInfo` подставляет адрес клиента по режиму сервера.
     pub async fn request(&self, mut req: Request<Body>) -> TestResponse {
         if req.extensions().get::<ConnectInfo<SocketAddr>>().is_none() {
             req.extensions_mut()
-                .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 50000))));
+                .insert(ConnectInfo(SocketAddr::from((self.listen.client(), 50000))));
         }
         let resp = self.router.clone().oneshot(req).await.unwrap();
         let status = resp.status().as_u16();

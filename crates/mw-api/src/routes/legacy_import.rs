@@ -84,6 +84,13 @@ pub(super) async fn start_legacy_import(
             "Укажите полный путь к папке MyWork 2",
         ));
     }
+    if state.import.current().is_some_and(|job| job.is_running()) {
+        return Err(ApiError::import_running());
+    }
+    let replacement = body
+        .replace
+        .then(|| state.core.reserve_replacement())
+        .transpose()?;
     let job = state
         .import
         .try_start()
@@ -94,6 +101,7 @@ pub(super) async fn start_legacy_import(
     );
     // На трекере `Core`: остановка сервера отменяет импорт до записи в базу, а начатую запись ждёт.
     state.core.spawn_background(run_import(
+        replacement,
         state.import.clone(),
         state.core.clone(),
         actor,
@@ -229,6 +237,7 @@ impl Drop for FinishOnDrop {
 
 /// Фоновая задача: импорт, затем файлы отчёта в `<данные>/import-reports` и итог в `jobs`.
 async fn run_import(
+    _replacement: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
     jobs: Arc<ImportJobs>,
     core: Core,
     actor: Actor,

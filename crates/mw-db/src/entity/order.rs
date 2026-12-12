@@ -19,6 +19,7 @@ pub struct Model {
     pub device_password: String,
     pub completeness: String,
     pub device_condition: String,
+    pub client_part: Option<String>,
     pub malfunction: String,
     pub work_done: String,
     pub internal_comment: String,

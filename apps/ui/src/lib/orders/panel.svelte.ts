@@ -2,6 +2,8 @@ import { pushRecent } from '#lib/app/recent.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 
 export interface PanelOptions {
+	/** Сразу открыть обращение по гарантии для выбранного заказа. */
+	warranty?: boolean;
 	/** The numbers of the list the order was opened from, as they are now: ‹ › and ↑↓ go along them. */
 	neighbors?: () => number[];
 	/** Where «Назад» of the panel leads, when it was opened from another screen. */
@@ -18,6 +20,7 @@ export type LeaveGuard = () => Promise<boolean>;
  */
 class OrderPanel {
 	id = $state<number | null>(null);
+	warrantyFor = $state<number | null>(null);
 	back = $state.raw<PanelOptions['back'] | null>(null);
 	#neighbors: (() => number[]) | undefined;
 	#guard: LeaveGuard | null = null;
@@ -64,6 +67,7 @@ class OrderPanel {
 		if (id === this.#card) return this.close();
 		return this.#leave(id, () => {
 			this.id = id;
+			this.warrantyFor = opts.warranty ? id : null;
 			this.back = opts.back ?? null;
 			this.#neighbors = opts.neighbors;
 			pushRecent(id);
@@ -76,6 +80,7 @@ class OrderPanel {
 
 	#shut(): void {
 		this.id = null;
+		this.warrantyFor = null;
 		this.back = null;
 		this.#neighbors = undefined;
 	}
@@ -111,6 +116,7 @@ class OrderPanel {
 			if (id === undefined) return;
 			if (id === this.#card) return this.#shut();
 			this.id = id;
+			this.warrantyFor = null;
 			pushRecent(id);
 		});
 	}

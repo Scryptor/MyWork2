@@ -114,7 +114,10 @@ fn interrupted(context: &str) -> impl FnOnce(tokio::task::JoinError) -> LegacyEr
 
 /// Свободная папка `backups_dir/<время>` (при совпадении времени — с суффиксом).
 fn backup_folder(backups_dir: &Path, stamp: &str) -> PathBuf {
-    let mut dir = backups_dir.join(stamp);
+    // Свой суффикс исключает совпадение имён с ручной или автоматической копией
+    // той же секунды в папке, выбранной пользователем.
+    let stamp = format!("{stamp}-import");
+    let mut dir = backups_dir.join(&stamp);
     let mut n = 1;
     while dir.exists() {
         n += 1;
@@ -295,7 +298,8 @@ pub(crate) async fn import_folder_with(
     );
     let mode = match &backup {
         Some(dir) => ImportMode::Replace {
-            backup_to: dir.join("mywork.db"),
+            backup_dir: dir.clone(),
+            attachments_dir: options.attachments_dir.clone(),
         },
         None => ImportMode::IntoEmpty,
     };
@@ -308,7 +312,8 @@ pub(crate) async fn import_folder_with(
             .await
             .ok();
     }
-    let summary = match core.import_bundle(actor, bundle, mode).await {
+    let (summary, _backup_guard) = match core.import_bundle_for_placement(actor, bundle, mode).await
+    {
         Ok(summary) => summary,
         Err(e) => {
             staging.abort();

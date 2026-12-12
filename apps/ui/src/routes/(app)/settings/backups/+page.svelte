@@ -36,7 +36,8 @@
 	const tones: Record<BackupKind, 'info' | 'neutral' | 'warning'> = {
 		manual: 'info',
 		auto: 'neutral',
-		before_restore: 'warning'
+		before_restore: 'warning',
+		before_import: 'warning'
 	};
 
 	let restoring = $state<BackupCopy | null>(null);
@@ -70,10 +71,23 @@
 	onDestroy(() => screen.dispose());
 </script>
 
+{#snippet retry(message: string)}
+	<Callout tone="danger" title={t.listFailed}>
+		{message}
+		{#snippet actions()}
+			<Button size="sm" busy={screen.reloading} onclick={() => screen.reload()}
+				>{ru.common.retry}</Button
+			>
+		{/snippet}
+	</Callout>
+{/snippet}
+
 <h1 class="title">{ru.settings.backups}</h1>
 
 {#if screen.blocked}
 	<Callout tone={app.can('settings_manage') ? 'warning' : 'info'}>{screen.blocked}</Callout>
+{:else if screen.loadError}
+	{@render retry(screen.loadError)}
 {:else if o === null}
 	<Skeleton height="6rem" radius="md" />
 {:else}
@@ -130,6 +144,8 @@
 		<Card>
 			<div class="fields">
 				<h2 id="{uid}-auto">{t.autoCard}</h2>
+				<p class="hint">{o.last_auto_at ? t.lastAuto(formatFull(o.last_auto_at)) : t.noAuto}</p>
+				{#if o.auto_error}<Callout tone="danger" title={t.autoFailed}>{o.auto_error}</Callout>{/if}
 				<Switch
 					label={t.auto}
 					help={ru.help.backups.auto}
@@ -196,9 +212,12 @@
 						{t.makeNow}
 					</Button>
 				</div>
-				{#if o.job?.error}<Callout tone="danger">{o.job.error}</Callout>{/if}
+				{#if o.job?.error && o.job.kind !== 'auto'}<Callout tone="danger">{o.job.error}</Callout
+					>{/if}
 				{#if o.job?.note}<Callout tone="warning">{o.job.note}</Callout>{/if}
-				{#if o.copies.length === 0}
+				{#if o.list_error}
+					{@render retry(o.list_error)}
+				{:else if o.copies.length === 0}
 					<p class="hint">{t.none}</p>
 				{:else}
 					<ul class="copies" aria-label={t.copiesCard}>
@@ -237,7 +256,7 @@
 		bind:open={() => restoring !== null, (v) => !v && (restoring = null)}
 		tone="primary"
 		title={t.restoreTitle}
-		description={t.restoreText(formatFull(target.created_at))}
+		description={t.restoreText(formatFull(target.created_at), target.kind === 'before_import')}
 		confirmLabel={t.restoreConfirm}
 		onconfirm={() => screen.restore(target.name)}
 	/>

@@ -311,6 +311,7 @@ impl Core {
         .await?;
         let parts = order_parts(&tx, order_id, true).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(parts)
     }
 
@@ -393,6 +394,9 @@ impl Core {
         .await?;
         let parts = order_parts(&tx, order_id, true).await?;
         tx.commit().await?;
+        if restocked {
+            self.stock_changes.send_replace(());
+        }
         Ok(parts)
     }
 }

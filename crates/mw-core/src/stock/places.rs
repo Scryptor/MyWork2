@@ -315,6 +315,7 @@ impl Core {
         .await?;
         let out = item_with_places(&tx, id).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(out)
     }
 
@@ -368,6 +369,7 @@ impl Core {
         .await?;
         let out = item_with_places(&tx, id).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(out)
     }
 
@@ -413,6 +415,7 @@ impl Core {
         .await?;
         let out = item_with_places(&tx, id).await?;
         tx.commit().await?;
+        self.stock_changes.send_replace(());
         Ok(out)
     }
 }

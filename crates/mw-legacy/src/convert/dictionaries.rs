@@ -120,7 +120,7 @@ fn texts<'a>(
         DictionaryKind::Malfunction => of(|o| &o.malfunction),
         DictionaryKind::WorkDone => of(|o| &o.work_done),
         DictionaryKind::ClientSource => clients.iter().map(|c| c.source.as_str()).collect(),
-        DictionaryKind::PartType => Vec::new(),
+        DictionaryKind::PartType | DictionaryKind::ClientPart => Vec::new(),
         DictionaryKind::Master => return None,
     })
 }
@@ -218,6 +218,11 @@ pub(crate) fn build_dictionaries(
             let Some(texts) = texts(*kind, &live, &clients) else {
                 return (*kind, Vec::new());
             };
+            // В MyWork 2 отметки о детали клиента не было. Оставляем стартовый набор
+            // без строки отчёта о разборе заказов и файлов.
+            if *kind == DictionaryKind::ClientPart {
+                return (*kind, list_values.values.clone());
+            }
             let list = is_list(*kind);
             let m = merge(*kind, &texts, list_values);
             let clients = *kind == DictionaryKind::ClientSource;

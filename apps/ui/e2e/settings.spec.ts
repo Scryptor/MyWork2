@@ -71,6 +71,7 @@ test('«Настройки» in the menu opens «Общие»; the subsections a
 		'Роли',
 		'Импорт из MyWork 2',
 		'Резервные копии',
+		'Сеть',
 		'О программе'
 	]);
 	await expect(sections.getByRole('link', { name: 'Общие' })).toHaveAttribute(

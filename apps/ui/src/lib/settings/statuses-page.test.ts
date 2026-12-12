@@ -40,6 +40,14 @@ beforeEach(() => {
 });
 
 describe('«Статусы»', () => {
+	it('показывает новое название статуса приёма по гарантии', async () => {
+		api.listStatuses.mockResolvedValue([
+			{ ...status(2, 'Повторный ремонт'), warranty_intake: true }
+		]);
+		render(Page);
+		expect(await screen.findByText('Приём по гарантии — «Повторный ремонт».')).toBeVisible();
+	});
+
 	it('a change of one status keeps the select of the other as it is', async () => {
 		render(Page);
 		const second = await screen.findByRole('combobox', { name: 'Вид статуса „Второй“' });

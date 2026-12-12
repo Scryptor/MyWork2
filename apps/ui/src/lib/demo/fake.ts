@@ -8,7 +8,7 @@ import { deviceOf } from '#lib/orders/view.js';
 import type { SortState } from '#lib/ui/table/types.js';
 
 function status(id: number, name: string, kind: StatusKind, color: string): Status {
-	return { id, name, kind, color, sort_order: id - 1, archived: false };
+	return { id, name, kind, color, warranty_intake: id === 6, sort_order: id - 1, archived: false };
 }
 
 /** The eight default statuses of a new database (names, kinds and colours as in mw-domain) and «Куплен». */

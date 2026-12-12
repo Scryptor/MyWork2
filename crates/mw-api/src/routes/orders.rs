@@ -180,11 +180,15 @@ pub(super) async fn create_order(
     Json(new): Json<NewOrder>,
 ) -> Result<(StatusCode, HeaderMap, Json<Order>), ApiError> {
     let (order, replayed) = state.core.create_order_marked(&actor, new).await?;
+    Ok((StatusCode::CREATED, replay_headers(replayed), Json(order)))
+}
+
+fn replay_headers(replayed: bool) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if replayed {
         headers.insert("x-mw-replayed", HeaderValue::from_static("1"));
     }
-    Ok((StatusCode::CREATED, headers, Json(order)))
+    headers
 }
 
 /// Изменение заказа по версии записи. Правка без различий успешна и версию не проверяет.
@@ -239,7 +243,10 @@ pub(super) async fn change_order_status(
 
 /// Выдача заказа клиенту по версии записи. Тело обязательно: `{}` — выдача без оплаты; `payment`
 /// — принятая при выдаче сумма, `status_id` — выдающий статус. Если передан `expected_paid`
-/// и общая сумма платежей изменилась, выдача с оплатой вернёт 422 (`payment` / `paid_changed`).
+/// и общая сумма платежей изменилась, новая выдача вернёт 422 (`payment` / `paid_changed`)
+/// даже без нового платежа.
+/// Если заказ уже в выбранном статусе выдачи, запрос вернёт 200 и `X-MW-Replayed: 1`
+/// без проверки версии и суммы предыдущих платежей. Новый платёж при этом не добавляется.
 #[utoipa::path(
     post,
     path = "/api/v1/orders/{id}/issue",
@@ -247,7 +254,12 @@ pub(super) async fn change_order_status(
     security(("bearer" = [])),
     params(("id" = i64, Path, description = "Номер заказа"), VersionParam),
     request_body = IssueRequest,
-    responses((status = 200, description = "Заказ после выдачи", body = Order))
+    responses((
+        status = 200,
+        description = "Заказ после выдачи или уже выданный заказ при повторе",
+        body = Order,
+        headers(("X-MW-Replayed" = String, description = "`1` — заказ уже выдан, новый платёж не добавлен"))
+    ))
 )]
 pub(super) async fn issue_order(
     State(state): State<AppState>,
@@ -255,13 +267,12 @@ pub(super) async fn issue_order(
     Path(id): Path<i64>,
     Query(v): Query<VersionParam>,
     Json(body): Json<IssueRequest>,
-) -> Result<Json<Order>, ApiError> {
-    Ok(Json(
-        state
-            .core
-            .issue_order_with(&actor, id, v.version, body)
-            .await?,
-    ))
+) -> Result<(HeaderMap, Json<Order>), ApiError> {
+    let (order, replayed) = state
+        .core
+        .issue_order_marked(&actor, id, v.version, body)
+        .await?;
+    Ok((replay_headers(replayed), Json(order)))
 }
 
 /// История заказа: записи журнала, новые сверху. Права на журнал не нужно, достаточно войти.

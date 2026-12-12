@@ -721,3 +721,128 @@ async fn dictionaries_are_written_in_the_order_of_use() -> Res {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn replace_publishes_a_complete_verified_backup_before_wiping_the_database() -> Res {
+    use mw_core::backups::{BackupKind, BackupSettingsPatch, apply_pending_restore};
+    for t in cores().await {
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let opts = options(src.path(), data.path(), true);
+        let who = admin();
+        if t.core.database_kind() == DatabaseKind::Postgres {
+            assert!(matches!(
+                import_folder(&t.core, &who, &opts).await,
+                Err(LegacyError::ReplaceUnsupported)
+            ));
+            continue;
+        }
+        let db_path = data.path().join("mywork.db");
+        let core = file_sqlite_core(&db_path)
+            .await
+            .with_attachments_dir(data.path().into())
+            .with_backups();
+        let custom = tempfile::tempdir()?;
+        core.update_backup_settings(
+            &who,
+            BackupSettingsPatch {
+                folder: Some(Some(custom.path().to_string_lossy().into_owned())),
+                ..Default::default()
+            },
+        )
+        .await?;
+        core.create_order(&who, sample_new_order()).await?;
+        let root = &opts.attachments_dir;
+        for folder in ["orders/1", "stock/1", "legacy", "logo", "other"] {
+            std::fs::create_dir_all(root.join(folder))?;
+            std::fs::write(root.join(folder).join("old.bin"), b"before")?;
+        }
+        let expected = hash_tree(root);
+        let held = core.hold_backup_lock_for_tests()?;
+        assert!(import_folder(&core, &who, &opts).await.is_err());
+        assert_eq!(core.import_target_state().await?.orders, 1);
+        assert_eq!(hash_tree(root), expected);
+        drop(held);
+
+        let backup = import_folder(&core, &who, &opts).await?.backup.unwrap();
+        let o = core.backup_overview(&who).await?;
+        assert_eq!(o.copies.len(), 1);
+        let copy = &o.copies[0];
+        assert_eq!(copy.kind, BackupKind::BeforeImport);
+        assert_eq!(copy.files, 5);
+        assert_eq!(hash_tree(&backup.join("attachments")), expected);
+        assert_eq!(opts.backups_dir.join(&copy.name), backup);
+        assert!(!root.join("orders/1/old.bin").exists());
+
+        // Проводник Finder оставляет служебный файл уже после создания копии.
+        std::fs::write(backup.join("attachments/logo/.DS_Store"), b"cache")?;
+        let file = backup.join("attachments/logo/old.bin");
+        std::fs::write(&file, b"broken")?;
+        assert!(matches!(
+            core.request_restore(&who, &copy.name).await,
+            Err(CoreError::Validation(_))
+        ));
+        std::fs::write(&file, b"before")?;
+        core.request_restore(&who, &copy.name).await?;
+        let db = core.db().clone();
+        drop(core);
+        db.close().await?;
+        std::fs::remove_file(&file)?;
+        let failed = apply_pending_restore(data.path()).await?.unwrap();
+        assert!(!failed.ok);
+        assert_eq!(order_and_comment_counts_in_file(&db_path).await.0, 11);
+        std::fs::write(&file, b"before")?;
+        let core = file_sqlite_core(&db_path)
+            .await
+            .with_attachments_dir(data.path().into())
+            .with_backups();
+        core.request_restore(&who, &copy.name).await?;
+        let db = core.db().clone();
+        drop(core);
+        db.close().await?;
+        assert!(apply_pending_restore(data.path()).await?.unwrap().ok);
+        assert_eq!(order_and_comment_counts_in_file(&db_path).await.0, 1);
+        assert_eq!(hash_tree(root), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn replacement_keeps_a_hidden_user_photo_from_the_previous_import() -> Res {
+    for t in cores().await {
+        if t.core.database_kind() == DatabaseKind::Postgres {
+            continue;
+        }
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let old_photo = src.path().join("ClientFiles/1/1/.photo.jpg");
+        std::fs::write(&old_photo, b"photo")?;
+        let core = file_sqlite_core(&data.path().join("mywork.db"))
+            .await
+            .with_attachments_dir(data.path().into())
+            .with_backups();
+        let who = admin();
+        let opts = options(src.path(), data.path(), false);
+        import_folder(&core, &who, &opts).await?;
+        let relative = "attachments/orders/1/.photo.jpg";
+        assert_eq!(std::fs::read(data.path().join(relative))?, b"photo");
+        std::fs::remove_file(old_photo)?;
+        let backup = import_folder(&core, &who, &options(src.path(), data.path(), true))
+            .await?
+            .backup
+            .unwrap();
+        assert!(!data.path().join(relative).exists());
+        assert_eq!(std::fs::read(backup.join(relative))?, b"photo");
+        let name = &core.backup_overview(&who).await?.copies[0].name;
+        core.request_restore(&who, name).await?;
+        let db = core.db().clone();
+        drop(core);
+        db.close().await?;
+        assert!(
+            mw_core::backups::apply_pending_restore(data.path())
+                .await?
+                .unwrap()
+                .ok
+        );
+        assert_eq!(std::fs::read(data.path().join(relative))?, b"photo");
+    }
+    Ok(())
+}

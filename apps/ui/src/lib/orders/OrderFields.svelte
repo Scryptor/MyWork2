@@ -10,6 +10,7 @@
 	import type { Order } from '$api/Order';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import {
 		countLabel,
 		displayName,
@@ -18,8 +19,12 @@
 		dialNumber
 	} from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { joinChips, splitChips } from '#lib/intake/draft.js';
+	import MultiCombobox from '#lib/ui/MultiCombobox.svelte';
 	import Badge from '#lib/ui/Badge.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
@@ -62,6 +67,8 @@
 			device_type?: string[];
 			brand?: string[];
 			color?: string[];
+			completeness?: string[];
+			condition?: string[];
 		};
 		/** No editing (no right to edit orders). An issued order keeps its fields editable. */
 		readonly?: boolean;
@@ -122,6 +129,13 @@
 		'device_condition'
 	] as const satisfies readonly OrderField[];
 	const DEVICE_ALL = [...DEVICE, ...DEVICE_NOTES];
+	type NoteField = (typeof DEVICE_NOTES)[number];
+	let notes = $state<Partial<Record<NoteField, ReturnType<typeof MultiCombobox>>>>({});
+
+	export function commitDeviceNotes() {
+		for (const f of DEVICE_NOTES) notes[f]?.commitPending();
+	}
+
 	const idOf = (f: OrderField) => `${idPrefix}-${f}`;
 	/** «Что это?» of the fields whose meaning the label does not tell. */
 	const HELP: Partial<Record<OrderField, readonly string[]>> = {
@@ -193,6 +207,25 @@
 
 	/** The password and the pattern key are shown (one button for both). */
 	let revealed = $state(false);
+	let passwordOpen = $state(false);
+	let passwordDraft = $state('');
+
+	function editPassword() {
+		revealed = false;
+		passwordDraft = shown('device_password');
+		passwordOpen = true;
+	}
+
+	function savePassword() {
+		if (!readonly && passwordDraft !== shown('device_password'))
+			autosave.commit('device_password', passwordDraft);
+		passwordOpen = false;
+	}
+
+	$effect(() => {
+		if (passwordOpen && !readonly) return submitShortcut(savePassword);
+	});
+
 	const revealLabel = $derived.by(() => {
 		if (order.device_password && order.device_pattern)
 			return revealed ? t.hideSecrets : t.showSecrets;
@@ -226,6 +259,7 @@
 		if (f === 'service_point_id') return typeof v === 'number' ? pointLabel(v) : t.noPoint;
 		if (typeof v === 'boolean') return v ? t.yes : t.no;
 		if (v === null || v === '') return t.empty;
+		if (f === 'device_password' && !revealed) return '••••';
 		if (f === 'master_user_id' && typeof v === 'number') {
 			return masterName(dictionaries.masters, v, String(v));
 		}
@@ -290,6 +324,12 @@
 		{/if}
 	</Section>
 
+	{#if order.client_part !== null}
+		<Callout tone="info"
+			>{t.fromClient}{#if order.client_part}
+				· <strong>{order.client_part}</strong>{/if}</Callout
+		>
+	{/if}
 	<Section title={t.work}>
 		<div
 			class="flashable"
@@ -431,12 +471,20 @@
 			<div class="notes">
 				{#each DEVICE_NOTES as f (f)}
 					<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
-						<Textarea
+						<MultiCombobox
+							bind:this={notes[f]}
 							id={idOf(f)}
-							label={LABELS[f]}
-							minRows={1}
+							label={LABELS[f] ?? f}
+							options={(f === 'completeness'
+								? dictionaries.completeness
+								: dictionaries.condition) ?? []}
+							allowCustom
+							commitOnBlur
+							placeholder={ru.intake.pickOrType}
 							disabled={readonly}
-							bind:value={() => shown(f), (v) => autosave.edit(f, v)}
+							bind:selected={
+								() => splitChips(shown(f)), (values) => autosave.commit(f, joinChips(values))
+							}
 						/>
 						{@render dispute(f)}
 					</div>
@@ -450,6 +498,13 @@
 			onanimationend={() => endFlash(DEVICE_ALL)}
 		>
 			<Section title={t.device}>
+				{#snippet actions()}
+					{#if !readonly}
+						<Button size="sm" onclick={editPassword}>
+							{order.device_password ? t.changeDevicePassword : t.addDevicePassword}
+						</Button>
+					{/if}
+				{/snippet}
 				{#if deviceLine}<p class="line">{deviceLine}</p>{/if}
 				{#if order.serial || order.device_password || order.device_pattern}
 					<p class="line muted num">
@@ -482,6 +537,7 @@
 						{/if}
 					</p>
 				{/if}
+				{@render dispute('device_password')}
 				{#each DEVICE_NOTES as f (f)}
 					{#if order[f]}<p class="line muted">{LABELS[f]}: {order[f]}</p>{/if}
 				{/each}
@@ -541,6 +597,30 @@
 		{@render dispute('internal_comment')}
 	</div>
 </div>
+
+{#if !editDevice && !readonly}
+	<Dialog bind:open={passwordOpen} title={t.devicePasswordTitle} size="sm">
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				savePassword();
+			}}
+		>
+			<TextInput
+				label={ru.password.next}
+				type="password"
+				autocomplete="off"
+				revealable
+				bind:value={passwordDraft}
+			/>
+		</form>
+		{#snippet footer()}
+			<Button onclick={() => (passwordOpen = false)}>{ru.common.cancel}</Button>
+			<Button variant="primary" shortcut="Mod+Enter" onclick={savePassword}>{ru.orders.save}</Button
+			>
+		{/snippet}
+	</Dialog>
+{/if}
 
 <style>
 	.fields {

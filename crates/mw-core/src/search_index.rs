@@ -18,8 +18,8 @@ use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Версия правил построения индекса: 1 — планы 1–2 (без NFC, один телефон клиента),
 /// 2 — NFC и все телефоны клиента, 3 — ключи сортировки и фильтров заказа,
-/// 4 — ключ имени клиента (`name_key`), 5 — позиции склада.
-pub const SEARCH_INDEX_VERSION: i64 = 5;
+/// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов.
+pub const SEARCH_INDEX_VERSION: i64 = 6;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
@@ -36,6 +36,23 @@ pub struct ReindexStats {
 pub(crate) fn client_search_text(full_name: &str, phones: &[String]) -> String {
     let mut parts: Vec<&str> = vec![full_name];
     parts.extend(phones.iter().map(String::as_str));
+    index_text(&parts)
+}
+
+/// Дополнительные поля видны в справочнике. Поиск заказов не должен раскрывать
+/// адреса и заметки, когда у сотрудника нет доступа к клиентам.
+pub(crate) fn client_directory_text(
+    address: &str,
+    note: &str,
+    source: &str,
+    phones: &[crate::ClientPhone],
+    blacklisted: bool,
+) -> String {
+    let mut parts = vec![address, note, source];
+    parts.extend(phones.iter().map(|p| p.note.as_str()));
+    if blacklisted {
+        parts.push("Чёрный список");
+    }
     index_text(&parts)
 }
 
@@ -86,14 +103,20 @@ pub(crate) fn set_stock_keys(m: &mut stock_item::Model) {
 /// Пересчитывает `search_text` всех клиентов, заказов и позиций склада, пишет только отличающиеся
 /// строки.
 pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexStats, CoreError> {
-    let mut phones: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut phones: HashMap<i64, Vec<crate::ClientPhone>> = HashMap::new();
     let rows = client_phone::Entity::find()
         .order_by_asc(client_phone::Column::ClientId)
         .order_by_asc(client_phone::Column::Position)
         .all(conn)
         .await?;
     for r in rows {
-        phones.entry(r.client_id).or_default().push(r.phone);
+        phones
+            .entry(r.client_id)
+            .or_default()
+            .push(crate::ClientPhone {
+                phone: r.phone,
+                note: r.note,
+            });
     }
 
     let mut stats = ReindexStats {
@@ -103,11 +126,13 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
     };
     for c in client::Entity::find().all(conn).await? {
         let list = phones.get(&c.id).map(Vec::as_slice).unwrap_or(&[]);
-        let text = client_search_text(&c.full_name, list);
+        let text = crate::clients::search_text(&c.full_name, list);
+        let directory = client_directory_text(&c.address, &c.note, &c.source, list, c.blacklisted);
         let name_key = normalize_search(&c.full_name);
-        if text != c.search_text || name_key != c.name_key {
+        if text != c.search_text || directory != c.directory_text || name_key != c.name_key {
             client::Entity::update_many()
                 .col_expr(client::Column::SearchText, Expr::value(text))
+                .col_expr(client::Column::DirectoryText, Expr::value(directory))
                 .col_expr(client::Column::NameKey, Expr::value(name_key))
                 .filter(client::Column::Id.eq(c.id))
                 .exec(conn)

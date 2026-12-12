@@ -684,3 +684,50 @@ async fn stock_migration_while_an_import_runs_is_refused() {
         assert!(job["error"].is_null(), "{}: {job}", t.label);
     }
 }
+
+#[tokio::test]
+async fn replacing_blocks_reads_and_writes_from_a_second_listener_until_the_old_session_is_gone() {
+    for mut t in backup_apis(Listen::Loopback).await {
+        if t.label != "sqlite" {
+            continue;
+        }
+        let token = t.admin_token().await;
+        let src = fixture(0).await;
+        let body = json!({ "path": path_of(&src), "replace": true });
+        let active = t.core.hold_api_access().await;
+        let busy = t
+            .send(Method::POST, START, Some(&token), Some(body.clone()))
+            .await;
+        assert_eq!(busy.status, 503, "{}", busy.body);
+        drop(active);
+        let held = hold(src.path(), ImportStage::Copying);
+        let started = t.send(Method::POST, START, Some(&token), Some(body)).await;
+        assert_eq!(started.status, 202, "{}", started.body);
+        held.reached.await.unwrap();
+        assert_eq!(t.get(CURRENT, Some(&token)).await.body["stage"], "copying");
+        let remote = mw_api::router(
+            t.core.clone(),
+            mw_api::ApiConfig::for_listen_addr(([0, 0, 0, 0], 8443).into()),
+        );
+        let local = std::mem::replace(&mut t.router, remote);
+        let path = "/api/v1/orders/1?version=1";
+        let patch = json!({"model":"Чужая правка"});
+        // До завершения замены не начинаем работу с прежней учётной записью.
+        assert_eq!(t.get("/api/v1/orders/1", Some(&token)).await.status, 503);
+        let blocked = t
+            .send(Method::PATCH, path, Some(&token), Some(patch.clone()))
+            .await;
+        assert_eq!(blocked.status, 503, "{}", blocked.body);
+        held.release.send(()).unwrap();
+        drop(t.core.hold_api_access().await);
+        assert_eq!(
+            t.send(Method::PATCH, path, Some(&token), Some(patch))
+                .await
+                .status,
+            401
+        );
+        t.router = local;
+        let job = wait_finished(&t, &mut None).await;
+        assert!(job["error"].is_null(), "{job}");
+    }
+}

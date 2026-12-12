@@ -21,6 +21,7 @@
 	import { stockColumns } from '#lib/stock/columns.js';
 	import { createLegacyStock } from '#lib/stock/legacy.svelte.js';
 	import LegacyStockNotice from '#lib/stock/LegacyStockNotice.svelte';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { createStockList } from '#lib/stock/list.svelte.js';
 	import { cellParam } from '#lib/stock/map/racks.js';
 	import StockMap from '#lib/stock/map/StockMap.svelte';
@@ -101,10 +102,21 @@
 	});
 	const query = $derived(stockViewToQuery(view));
 	const queryKey = $derived(JSON.stringify(query));
+	// Открытие панели и ввод фильтра меняют адрес, но список остаётся на экране.
+	// Завершаем подписку и отменяем запросы только при уходе из списка.
+	const showingList = $derived(canView && !view.map);
 	$effect(() => {
 		void queryKey;
-		if (!canView || view.map) return;
+		if (!showingList) return;
 		untrack(() => list.load(query));
+	});
+	$effect(() => {
+		if (!showingList) return;
+		const stop = watchListChanges('stock', () => list.refresh());
+		return () => {
+			stop();
+			list.dispose();
+		};
 	});
 	// A page more that failed keeps the rows; the toast offers to ask again.
 	$effect(() => {

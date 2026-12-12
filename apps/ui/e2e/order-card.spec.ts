@@ -83,6 +83,26 @@ test('without a previous page «←» leads to the orders list', async ({ page, 
 	await expect(page).toHaveURL(/\/orders$/);
 });
 
+test('«Назад» в браузере сохраняет комплектность без Enter и без смены фокуса', async ({
+	page,
+	request
+}) => {
+	const model = uniq('M');
+	const o = await createOrder(request, { model });
+	const list = `/orders?q=${encodeURIComponent(model)}&chips=all`;
+	await page.goto(list);
+	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
+	await panelOf(page, o.id).getByRole('button', { name: 'Открыть карточку' }).click();
+	const input = cardOf(page).getByRole('combobox', { name: 'Комплектность' });
+	await input.fill('Шнур питания');
+	await expect(input).toBeFocused();
+	await page.evaluate(() => history.back());
+	await expect(page).toHaveURL(new RegExp(`/orders\\?q=${model}`));
+	await expect
+		.poll(async () => (await fetchOrder(request, o.id)).completeness)
+		.toBe('Шнур питания');
+});
+
 test('warranty case on an issued order', async ({ page, request }) => {
 	const m = uniq('M');
 	const o = await createOrder(request, {
@@ -102,15 +122,18 @@ test('warranty case on an issued order', async ({ page, request }) => {
 	const issuedAt = (await fetchOrder(request, o.id)).issued_at;
 	expect(issuedAt).not.toBeNull();
 
-	// The panel offers it too.
-	await page.goto(`/orders?q=${encodeURIComponent(m)}&chips=all`);
-	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
+	// Из выданных заказов сразу открывается то же обращение, что и в панели.
+	await page.goto(`/orders?q=${encodeURIComponent(m)}&chips=issued`);
+	await rowOf(page, o.id).getByRole('button', { name: 'Принять по гарантии…' }).click();
+	const first = page.getByRole('dialog', { name: `Приём заказа № ${o.id} по гарантии` });
+	await expect(first).toBeVisible();
+	const complaint = first.getByRole('textbox', { name: /^Жалоба/ });
+	await complaint.fill('Проверить ещё раз');
+	await complaint.press('Escape');
+	await expect(first).toBeHidden();
 	const panel = panelOf(page, o.id);
-	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
-	await panel.getByRole('button', { name: 'Ещё действия' }).click();
-	await expect(page.getByRole('menuitem', { name: 'Принять по гарантии…' })).toBeVisible();
-	await page.keyboard.press('Escape');
-	await page.keyboard.press('Escape');
+	await expect(panel.getByRole('button', { name: 'Принять по гарантии…' })).toBeVisible();
+	await panel.getByRole('button', { name: 'Закрыть', exact: true }).click();
 	await expect(panel).toBeHidden();
 
 	await openCard(page, o.id);
@@ -169,12 +192,17 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 	await model.fill(`${m}-Pro`);
 	await card.getByRole('textbox', { name: 'IMEI/серийный' }).fill('356789104512346');
 	await card.getByRole('combobox', { name: 'Цвет' }).fill('Синий');
-	const completeness = card.getByRole('textbox', { name: 'Комплектность' });
-	await expect(completeness).toHaveValue('Зарядка');
-	await completeness.fill('Зарядка, чехол');
-	const condition = card.getByRole('textbox', { name: 'Внешнее состояние' });
-	await expect(condition).toHaveValue('Царапины на корпусе');
-	await condition.fill('Царапины, скол угла');
+	const completeness = card.getByRole('combobox', { name: 'Комплектность' });
+	await expect(card.getByRole('button', { name: 'Убрать: Зарядка' })).toBeVisible();
+	await completeness.click();
+	await completeness.fill('Чехол');
+	await page.getByRole('option', { name: 'Чехол', exact: true }).click();
+	await card.getByRole('button', { name: 'Убрать: Царапины на корпусе' }).click();
+	const condition = card.getByRole('combobox', { name: 'Внешнее состояние' });
+	await condition.click();
+	await condition.fill('Царапины');
+	await page.getByRole('option', { name: 'Царапины', exact: true }).click();
+	await condition.fill('скол угла');
 	await card.getByRole('textbox', { name: 'Неисправность' }).click();
 	await expect(card.getByText('✓ Сохранено')).toBeVisible();
 	await expect
@@ -182,7 +210,7 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 			const after = await fetchOrder(request, o.id);
 			return [after.model, after.serial, after.color, after.completeness, after.device_condition];
 		})
-		.toEqual([`${m}-Pro`, '356789104512346', 'Синий', 'Зарядка, чехол', 'Царапины, скол угла']);
+		.toEqual([`${m}-Pro`, '356789104512346', 'Синий', 'Зарядка, Чехол', 'Царапины, скол угла']);
 	// The header shows the new model.
 	await expect(card.getByText(`Тест ${m}-Pro`)).toBeVisible();
 
@@ -192,7 +220,7 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 	const panel = panelOf(page, o.id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 	await expect(panel.getByText(`Смартфон · Тест · ${m}-Pro · Синий`)).toBeVisible();
-	await expect(panel.getByText('Комплектность: Зарядка, чехол')).toBeVisible();
+	await expect(panel.getByText('Комплектность: Зарядка, Чехол')).toBeVisible();
 	await expect(panel.getByText('Внешнее состояние: Царапины, скол угла')).toBeVisible();
 	await expect(panel.getByRole('textbox', { name: 'Модель' })).toHaveCount(0);
 	await expect(panel.getByRole('textbox', { name: 'Комплектность' })).toHaveCount(0);

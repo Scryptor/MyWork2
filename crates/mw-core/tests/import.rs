@@ -697,17 +697,19 @@ async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
         .await
         .unwrap();
     make_board_content(&core).await;
-    let backup = dir.path().join("backups").join("before.db");
+    let backup = dir.path().join("backups").join("before");
     core.import_bundle(
         &admin(),
         sample_bundle(),
         ImportMode::Replace {
-            backup_to: backup.clone(),
+            backup_dir: backup.clone(),
+            attachments_dir: dir.path().join("attachments"),
         },
     )
     .await
     .unwrap();
-    assert_eq!(order_count_in_file(&backup).await, 4);
+    assert_eq!(order_count_in_file(&backup.join("mywork.db")).await, 4);
+    assert!(backup.join("mywork-backup.json").is_file());
     let restored = core.import_target_state().await.unwrap();
     assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));
     make_board_content(&core).await;
@@ -716,7 +718,10 @@ async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
         core.import_bundle(
             &admin(),
             sample_bundle(),
-            ImportMode::Replace { backup_to: backup }
+            ImportMode::Replace {
+                backup_dir: backup,
+                attachments_dir: dir.path().join("attachments")
+            }
         )
         .await
         .is_err()
@@ -729,7 +734,8 @@ async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
                 &admin(),
                 sample_bundle(),
                 ImportMode::Replace {
-                    backup_to: dir.path().join("x.db"),
+                    backup_dir: dir.path().join("x"),
+                    attachments_dir: dir.path().join("attachments"),
                 },
             )
             .await,
@@ -813,7 +819,8 @@ async fn replace_wipes_the_stock_written_after_the_previous_import() {
             &admin(),
             sample_bundle(),
             ImportMode::Replace {
-                backup_to: dir.path().join("backups").join("before.db"),
+                backup_dir: dir.path().join("backups").join("before"),
+                attachments_dir: dir.path().join("attachments"),
             },
         )
         .await

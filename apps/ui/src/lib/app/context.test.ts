@@ -108,6 +108,7 @@ describe('the catalogs of the program', () => {
 		name: 'Старый',
 		kind: 'open' as const,
 		color: 'gray',
+		warranty_intake: false,
 		sort_order: 9,
 		archived: true
 	};

@@ -110,6 +110,55 @@ describe('createOrderParts', () => {
 		expect(keys[0]).not.toBe(keys[1]);
 	});
 
+	it.each([
+		new ApiError(408, 'unavailable', 'Превышено время ожидания', null),
+		new ApiError(502, 'unavailable', 'Связь с сервером потеряна', null),
+		new ApiError(500, 'internal', 'Ошибка сервера', null),
+		new Error('Ответ оборвался')
+	])('после неоднозначного ответа %s повтор списания передаёт тот же ключ', async (error) => {
+		api.addOrderPart.mockRejectedValueOnce(error).mockResolvedValueOnce(parts(1));
+		const p = createOrderParts(7);
+		await expect(p.add(5, 2)).rejects.toBe(error);
+		await p.add(5, 2);
+		expect(api.addOrderPart.mock.calls[0]![1].request_key).toBe(
+			api.addOrderPart.mock.calls[1]![1].request_key
+		);
+	});
+
+	it('неполный ответ списания сохраняет прежний список и ключ запроса', async () => {
+		api.listOrderParts.mockResolvedValueOnce(parts(1));
+		api.addOrderPart.mockResolvedValueOnce({}).mockResolvedValueOnce(parts(1, 2));
+		const p = createOrderParts(7);
+		await p.load();
+		await expect(p.add(5, 2)).rejects.toThrow();
+		expect(p.total).toBe(200_000);
+		await p.add(5, 2);
+		expect(api.addOrderPart.mock.calls[0]![1].request_key).toBe(
+			api.addOrderPart.mock.calls[1]![1].request_key
+		);
+		expect(p.total).toBe(400_000);
+	});
+
+	it.each(['add', 'giveBack'] as const)(
+		'после %s старое чтение не удерживает индикатор загрузки и не меняет список',
+		async (operation) => {
+			const pending = Promise.withResolvers<OrderParts>();
+			api.listOrderParts.mockReturnValueOnce(pending.promise);
+			const save = operation === 'add' ? api.addOrderPart : api.returnOrderPart;
+			save.mockResolvedValueOnce(parts(1));
+			const p = createOrderParts(7);
+			const done = p.load();
+			expect(p.loading).toBe(true);
+			if (operation === 'add') await p.add(5, 2);
+			else await p.giveBack(2);
+			expect(p.loading).toBe(false);
+			pending.resolve(parts(2));
+			await done;
+			expect(p.parts.map((x) => x.id)).toEqual([1]);
+			expect(p.loading).toBe(false);
+		}
+	);
+
 	it('the counter «Докупить» is asked again after adding and giving back', async () => {
 		api.addOrderPart.mockResolvedValue(parts(1));
 		api.returnOrderPart.mockResolvedValue(parts());

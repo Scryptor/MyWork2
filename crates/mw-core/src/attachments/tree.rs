@@ -1,4 +1,4 @@
-//! Копирование дерева `attachments/` в копию (резервную копию): без черновиков, скрытых имён и
+//! Копирование дерева `attachments/` в копию (резервную копию): без черновиков, служебных файлов и
 //! символических ссылок, с жёсткими ссылками на файлы прошлой копии.
 
 use std::io::{Error, ErrorKind};
@@ -16,9 +16,19 @@ pub(crate) struct TreeStats {
 /// Верхняя папка черновиков: живёт сутки и в копию не входит.
 const DRAFTS_DIR: &str = "drafts";
 
-/// Копирует `src` в `dst`. Пропускает верхнюю папку `drafts`, любые имена с точки и всё, что не
+/// Общие исключения для обхода, подсчёта и сверки. В старой базе имена
+/// пользовательских файлов и папок тоже могут начинаться с точки.
+fn skip_entry(name: &str, top: bool, is_dir: bool) -> bool {
+    if is_dir {
+        top && (name == DRAFTS_DIR || name.starts_with(".import-"))
+    } else {
+        name == ".DS_Store"
+    }
+}
+
+/// Копирует `src` в `dst`. Пропускает служебные папки, файлы Finder и всё, что не
 /// файл и не папка (символические ссылки не обходятся). Файл, который есть в `link_from` по тому же
-/// относительному пути и с тем же размером, становится жёсткой ссылкой на него; не вышло —
+/// относительному пути и с тем же содержимым, становится жёсткой ссылкой на него; не вышло —
 /// обычная копия. Нет `src` — пустой итог. Отмена между файлами — `ErrorKind::Interrupted`.
 /// Вызывается из `spawn_blocking`.
 pub(crate) fn copy_tree(
@@ -67,12 +77,12 @@ fn walk(
         let entry = entry?;
         let name = entry.file_name();
         let Some(text) = name.to_str() else { continue };
-        if text.starts_with('.') || (top && text == DRAFTS_DIR) {
-            continue;
-        }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        if skip_entry(text, top, kind.is_dir()) {
+            continue;
+        }
         let from = entry.path();
         let to = dst.join(&name);
         if kind.is_dir() {
@@ -84,7 +94,7 @@ fn walk(
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            let linked = link.is_some_and(|l| try_link(&l.join(&name), &to, size));
+            let linked = link.is_some_and(|l| try_link(&l.join(&name), &from, &to, size));
             if !linked {
                 match std::fs::copy(&from, &to) {
                     Ok(_) => {}
@@ -100,12 +110,122 @@ fn walk(
     Ok(())
 }
 
-/// Жёсткая ссылка на файл прошлой копии: только настоящий файл того же размера.
-fn try_link(previous: &Path, to: &Path, size: u64) -> bool {
+/// После замены данных прежний путь может указывать на другой файл той же длины.
+fn try_link(previous: &Path, from: &Path, to: &Path, size: u64) -> bool {
     match std::fs::symlink_metadata(previous) {
-        Ok(m) if m.is_file() && m.len() == size => std::fs::hard_link(previous, to).is_ok(),
+        Ok(m) if m.is_file() && m.len() == size => {
+            matches!((file_digest(previous), file_digest(from)), (Ok(a), Ok(b)) if a == b)
+                && std::fs::hard_link(previous, to).is_ok()
+        }
         _ => false,
     }
+}
+
+/// Считывает даже крупный файл по частям.
+pub(crate) fn file_digest(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+/// Хешируем относительные пути и содержимое в устойчивом порядке.
+pub(crate) fn tree_digest(root: &Path) -> std::io::Result<String> {
+    digest(root, true)
+}
+
+/// При замене отдельной папки (например, orders) вложенные drafts и .import-*
+/// принадлежат пользователю, к служебным каталогам корня они не относятся.
+pub(super) fn digest(root: &Path, top: bool) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+
+    fn walk(dir: &Path, top: bool, digest: &mut Sha256) -> std::io::Result<()> {
+        let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let text = name
+                .to_str()
+                .ok_or_else(|| Error::other("не удалось прочитать имя вложения"))?;
+            let kind = entry.file_type()?;
+            if skip_entry(text, top, kind.is_dir()) {
+                continue;
+            }
+            if kind.is_dir() {
+                digest.update(b"dir\0");
+                digest.update(text.as_bytes());
+                digest.update([0]);
+                walk(&entry.path(), false, digest)?;
+                digest.update(b"end\0");
+            } else if kind.is_file() {
+                digest.update(b"file\0");
+                digest.update(text.as_bytes());
+                digest.update([0]);
+                digest.update(file_digest(&entry.path())?.as_bytes());
+            } else {
+                return Err(Error::other(
+                    "вместо вложения обнаружена ссылка или специальный файл",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    let mut digest = Sha256::new();
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if meta.is_dir() => walk(root, top, &mut digest)?,
+        Ok(_) => {
+            return Err(Error::other(
+                "вместо папки вложений обнаружен файл или ссылка",
+            ));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+/// Файлов и байт в дереве (ссылки не обходятся).
+pub(crate) fn tree_stats(dir: &Path) -> (u64, u64) {
+    count(dir, true)
+}
+
+fn count(dir: &Path, top: bool) -> (u64, u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let (mut files, mut bytes) = (0, 0);
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| skip_entry(name, top, kind.is_dir()))
+        {
+            continue;
+        }
+        if kind.is_dir() {
+            let (f, b) = count(&entry.path(), false);
+            files += f;
+            bytes += b;
+        } else if kind.is_file() {
+            files += 1;
+            bytes += entry.metadata().map_or(0, |m| m.len());
+        }
+    }
+    (files, bytes)
 }
 
 #[cfg(test)]
@@ -142,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_tree_skips_drafts_hidden_names_and_links() {
+    fn copy_tree_skips_drafts_service_entries_and_links() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
         let dst = tmp.path().join("dst");
@@ -172,6 +292,35 @@ mod tests {
                 bytes: 5 + 6
             }
         );
+    }
+
+    #[test]
+    fn hidden_user_files_are_counted_copied_and_hashed_like_other_attachments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        put(&src, "orders/1/.photo.jpg", b"first");
+        put(&src, "orders/1/.import-a/.name", b"second");
+        put(&src, ".import-a/ignore.jpg", b"staged");
+        put(&src, "orders/1/.DS_Store", b"junk");
+        let stats = copy_tree(&src, &dst, None, &CancellationToken::new()).unwrap();
+        assert_eq!(
+            files_of(&dst),
+            ["orders/1/.import-a/.name", "orders/1/.photo.jpg"]
+        );
+        assert_eq!(
+            stats,
+            TreeStats {
+                files: 2,
+                bytes: 11
+            }
+        );
+        let digest = tree_digest(&src).unwrap();
+        assert_eq!(tree_digest(&dst).unwrap(), digest);
+        put(&dst, "orders/.DS_Store", b"other");
+        assert_eq!(tree_digest(&dst).unwrap(), digest);
+        put(&dst, "orders/1/.photo.jpg", b"wrong");
+        assert_ne!(tree_digest(&dst).unwrap(), digest);
     }
 
     #[test]
@@ -211,6 +360,8 @@ mod tests {
         put(&src, "orders/1/b.jpg", b"new-bytes");
         put(&prev, "orders/1/a.jpg", b"photo");
         put(&prev, "orders/1/b.jpg", b"old");
+        put(&src, "orders/1/c.jpg", b"new");
+        put(&prev, "orders/1/c.jpg", b"old");
 
         let stats = copy_tree(&src, &dst, Some(&prev), &CancellationToken::new()).unwrap();
 
@@ -223,8 +374,9 @@ mod tests {
             std::fs::read(dst.join("orders/1/b.jpg")).unwrap(),
             b"new-bytes"
         );
-        assert_eq!(stats.files, 2);
-        assert_eq!(stats.bytes, 5 + 9);
+        assert_eq!(std::fs::read(dst.join("orders/1/c.jpg")).unwrap(), b"new");
+        assert_eq!(stats.files, 3);
+        assert_eq!(stats.bytes, 5 + 9 + 3);
     }
 
     #[test]

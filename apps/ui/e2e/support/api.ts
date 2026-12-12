@@ -113,6 +113,7 @@ export async function createOrder(
 		device_pattern: '',
 		completeness: '',
 		device_condition: '',
+		client_part: null,
 		malfunction: 'Не включается',
 		internal_comment: '',
 		master_user_id: master === undefined ? null : await masterId(request, master),

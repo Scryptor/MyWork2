@@ -30,16 +30,25 @@ export const updateOrder = (id: number, version: number, patch: OrderPatch) =>
 export const changeStatus = (id: number, version: number, change: StatusChange) =>
 	request<Order>('POST', `/orders/${id}/status`, { query: { version }, body: change });
 
-export const issueOrder = (id: number, version: number, req: IssueRequest = {}) =>
-	request<Order>('POST', `/orders/${id}/issue`, { query: { version }, body: req });
+function orderResult({ data, headers }: { data: Order; headers: Headers }) {
+	return { order: data, replayed: headers.get('X-MW-Replayed') === '1' };
+}
+
+/** При `replayed` заказ уже был выдан, повторный запрос не добавил платёж. */
+export async function issueOrder(id: number, version: number, req: IssueRequest = {}) {
+	const result = await requestWithHeaders<Order>('POST', `/orders/${id}/issue`, {
+		query: { version },
+		body: req
+	});
+	return orderResult(result);
+}
 
 /** `replayed`: the server answered an attempt that had already made this order (`X-MW-Replayed: 1`). */
 export async function createOrder(
 	n: NewOrder,
 	signal?: AbortSignal
 ): Promise<{ order: Order; replayed: boolean }> {
-	const { data, headers } = await requestWithHeaders<Order>('POST', '/orders', { body: n, signal });
-	return { order: data, replayed: headers.get('X-MW-Replayed') === '1' };
+	return orderResult(await requestWithHeaders<Order>('POST', '/orders', { body: n, signal }));
 }
 
 export const ordersByBarcode = (code: string) =>

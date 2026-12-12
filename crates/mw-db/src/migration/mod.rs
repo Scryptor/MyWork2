@@ -29,6 +29,8 @@ mod m20261126_000002_order_payments_from_prepayment;
 mod m20261205_000001_assignments;
 mod m20261205_000002_assignment_permissions;
 mod m20261206_000001_client_phone_prefix;
+mod m20261212_000001_order_catalogs;
+mod m20261212_000002_order_catalog_data;
 
 pub struct Migrator;
 
@@ -61,6 +63,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261205_000001_assignments::Migration),
             Box::new(m20261205_000002_assignment_permissions::Migration),
             Box::new(m20261206_000001_client_phone_prefix::Migration),
+            Box::new(m20261212_000001_order_catalogs::Migration),
+            Box::new(m20261212_000002_order_catalog_data::Migration),
         ]
     }
 }

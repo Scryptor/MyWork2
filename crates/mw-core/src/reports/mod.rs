@@ -1,5 +1,6 @@
 //! Отчёты по заказам и перемещениям.
 
+mod debts;
 pub(crate) mod moves;
 pub(crate) mod orders;
 
@@ -8,6 +9,7 @@ use mw_domain::validation::FieldError;
 
 use crate::CoreError;
 
+pub use debts::{ClientDebt, DebtOrder, DebtReport};
 pub use moves::{MoveItem, MoveRoute, MovesFilter, MovesReport};
 pub use orders::{
     OrderReport, OrderReportDetails, OrderReportGroup, ReportDetailRow, ReportFilter,

@@ -8,8 +8,9 @@ import { daysInMonth, isoDay, parseLocalDateTime } from '#lib/format/date.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export interface ReportView {
-	/** `moves` is the transfer report of its own tab; the default is the orders. */
-	tab: 'orders' | 'moves';
+	tab: 'orders' | 'moves' | 'debts';
+	/** Клиент, для которого показана расшифровка долга. */
+	clientId?: number;
 	period: PeriodKind;
 	/** The first and the last day of `custom`; other periods have no days of their own. */
 	from: string | null;
@@ -47,8 +48,9 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 	const groupBy =
 		(Object.keys(GROUP_PARAM) as (keyof typeof GROUP_PARAM)[]).find((k) => GROUP_PARAM[k] === by) ??
 		'master';
+	const tab = p.get('tab');
 	const view: ReportView = {
-		tab: p.get('tab') === 'moves' ? 'moves' : 'orders',
+		tab: tab === 'moves' || tab === 'debts' ? tab : 'orders',
 		period,
 		from: period === 'custom' ? day(p.get('from')) : null,
 		to: period === 'custom' ? day(p.get('to')) : null,
@@ -65,6 +67,8 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 	set('deviceType', text(p.get('t')));
 	set('brand', text(p.get('b')));
 	set('source', text(p.get('s')));
+	const client = positive(p.get('client'));
+	if (view.tab === 'debts' && client) view.clientId = client;
 	const point = day(p.get('point'));
 	if (view.tab === 'orders' && point) view.point = point;
 	return view;
@@ -73,7 +77,8 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 /** The search part of the address without `?`; the default view is ''. */
 export function reportViewToSearch(v: ReportView): string {
 	const out: [string, string][] = [];
-	if (v.tab === 'moves') out.push(['tab', 'moves']);
+	if (v.tab !== 'orders') out.push(['tab', v.tab]);
+	if (v.tab === 'debts' && v.clientId) out.push(['client', String(v.clientId)]);
 	if (v.period !== DEFAULT_PERIOD) out.push(['period', v.period]);
 	if (v.period === 'custom') {
 		if (v.from !== null) out.push(['from', v.from]);

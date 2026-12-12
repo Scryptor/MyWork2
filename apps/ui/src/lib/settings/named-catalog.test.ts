@@ -8,6 +8,7 @@ const st = (id: number, name: string, archived = false): Status => ({
 	name,
 	kind: 'open',
 	color: 'gray',
+	warranty_intake: false,
 	sort_order: id,
 	archived
 });

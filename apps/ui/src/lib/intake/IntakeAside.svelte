@@ -1,15 +1,18 @@
 <!-- The right column of the intake (spec 6.5): what is left to fill, the client's past orders and the
      orders with the same IMEI, with the warranty check. -->
 <script lang="ts">
+	import { getAbortSignal } from 'svelte';
 	import type { OrderListItem } from '$api/OrderListItem';
-	import type { OrderPage } from '$api/OrderPage';
+	import { errorMessage } from '#lib/api/client.js';
 	import { getOrder, listOrders } from '#lib/api/orders.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { createPagedList, type Paged } from '#lib/app/paged-list.svelte.js';
 	import { formatDay, formatDate } from '#lib/format/date.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { deviceOf } from '#lib/orders/view.js';
+	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Section from '#lib/ui/Section.svelte';
@@ -27,15 +30,19 @@
 		wrong,
 		clientId,
 		serial,
-		onopen
+		locked,
+		onopen,
+		onreuse
 	}: {
 		missing: RequiredKey[];
 		/** Labels of the money fields holding text that is not an amount. */
 		wrong: string[];
 		clientId: number | null;
 		serial: string;
+		locked: boolean;
 		/** An order of the column was clicked. */
 		onopen: (id: number) => void;
+		onreuse: (order: OrderListItem) => void;
 	} = $props();
 
 	const t = ru.intake;
@@ -43,19 +50,19 @@
 	/** Pause after the last character of the serial before the check. */
 	const LOOKUP_MS = 300;
 
-	let past = $state.raw<{ clientId: number; page: OrderPage } | null>(null);
-	$effect(() => {
+	// У каждого клиента свой список: поздний ответ не добавит строки к истории другого клиента.
+	const pastOrders = $derived.by(() => {
 		const id = clientId;
-		if (id === null) return;
-		const controller = new AbortController();
-		listOrders({ client_id: id, limit: SHOWN }, controller.signal).then(
-			(page) => (past = { clientId: id, page }),
-			// Aborted, or no connection: the column is a help, the intake works without it.
-			() => {}
+		if (id === null) return null;
+		const lifetime = getAbortSignal();
+		return createPagedList<OrderListItem, Paged>(({ offset }, signal) =>
+			listOrders(
+				{ client_id: id, limit: SHOWN, offset },
+				signal ? AbortSignal.any([signal, lifetime]) : lifetime
+			)
 		);
-		return () => controller.abort();
 	});
-	const pastOrders = $derived(past !== null && past.clientId === clientId ? past.page : null);
+	$effect(() => pastOrders?.load({}));
 
 	interface Seen {
 		order: OrderListItem;
@@ -137,23 +144,45 @@
 		</Callout>
 	{/if}
 
-	{#if clientId !== null && pastOrders !== null && pastOrders.items.length > 0}
+	{#if pastOrders && (pastOrders.rows.length || pastOrders.loading || pastOrders.error)}
+		{@const history = pastOrders}
 		<Card padding="sm">
 			<Section title={t.pastOrders}>
-				<ul class="orders" aria-label={t.pastOrders}>
-					{#each pastOrders.items as o (o.id)}
-						{@const status = app.statusById(o.status_id)}
-						<li>
-							<button type="button" class="order" onclick={() => onopen(o.id)}>
-								<span class="num">№ {o.id} · {formatDate(o.received_at)}</span>
-								<span>{deviceOf(o)}</span>
-							</button>
-							{#if status}<StatusBadge name={status.name} color={status.color} size="sm" />{/if}
-						</li>
-					{/each}
-				</ul>
-				{#if pastOrders.total > pastOrders.items.length}
-					<p class="muted">{t.pastTotal(countLabel(pastOrders.total, ru.orders.forms))}</p>
+				{#if history.rows.length}
+					<ul class="orders" aria-label={t.pastOrders}>
+						{#each history.rows as o (o.id)}
+							{@const status = app.statusById(o.status_id)}
+							<li>
+								<button type="button" class="order" onclick={() => onopen(o.id)}>
+									<span class="num">№ {o.id} · {formatDate(o.received_at)}</span>
+									<span>{deviceOf(o)}</span>
+								</button>
+								{#if status}<StatusBadge name={status.name} color={status.color} size="sm" />{/if}
+								<Button size="sm" disabled={locked} onclick={() => onreuse(o)}
+									>{t.reuseDevice}</Button
+								>
+							</li>
+						{/each}
+					</ul>
+				{:else if history.loading}
+					<p class="muted" role="status">{ru.common.loading}</p>
+				{/if}
+				{#if history.total > history.rows.length}
+					<p class="muted">{t.pastTotal(countLabel(history.total, ru.orders.forms))}</p>
+				{/if}
+				{#if history.error}
+					<p class="missing" role="alert">{errorMessage(history.error)}</p>
+				{/if}
+				{#if history.error || history.total > history.rows.length}
+					<div>
+						<Button
+							size="sm"
+							disabled={history.loading}
+							busy={history.loading}
+							onclick={() => (history.rows.length ? history.loadMore() : history.load({}))}
+							>{history.error ? ru.common.retry : t.morePastOrders}</Button
+						>
+					</div>
 				{/if}
 			</Section>
 		</Card>

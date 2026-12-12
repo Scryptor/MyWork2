@@ -228,3 +228,73 @@ it('withPaid changes prepayment and paid only', () => {
 	expect(withPaid(row, sums)).toEqual({ ...row, ...sums });
 	expect(row.prepayment).toBe(2000);
 });
+
+describe('обновление открытого списка после сетевого приёма', () => {
+	it('ждёт догрузки и сохраняет строки до прежней нижней границы, включая отмеченную', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createOrderList(fetchPage);
+		list.load({ query: 'Телефон' });
+		calls[0]!.answer({ items: ids(1, 100), total: 303 });
+		await flush();
+		list.loadMore();
+		list.refresh();
+		list.refresh();
+		expect(calls).toHaveLength(2);
+		expect(calls[1]!.signal?.aborted).toBe(false);
+		calls[1]!.answer({ items: ids(101, 100), total: 303 });
+		await flush();
+		const previous = list.rows;
+		expect(calls[2]!.q).toEqual({ query: 'Телефон', offset: 0, limit: 200 });
+		calls[2]!.answer({ items: ids(0, 200), total: 304 });
+		await flush();
+		expect(list.rows).toBe(previous);
+		expect(calls[3]!.q.offset).toBe(200);
+		calls[3]!.answer({ items: [item(200)], total: 304 });
+		await flush();
+		expect(list.rows.map((r) => r.id)).toEqual(ids(0, 201).map((r) => r.id));
+		expect(list.total).toBe(304);
+	});
+
+	it('не очищает список при временной ошибке, повторяет запрос и отдаёт приоритет новому фильтру', async () => {
+		vi.useFakeTimers();
+		try {
+			const { calls, fetchPage } = fakeServer();
+			const list = createOrderList(fetchPage);
+			list.load({ query: 'первый' });
+			calls[0]!.answer({ items: [item(1)], total: 1 });
+			await vi.advanceTimersByTimeAsync(0);
+			list.refresh();
+			calls[1]!.fail(new ApiError(503, 'unavailable', 'Временно недоступно', null));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(list.rows.map((r) => r.id)).toEqual([1]);
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(calls).toHaveLength(3);
+			list.load({ query: 'второй' });
+			list.refresh();
+			expect(calls[2]!.signal?.aborted).toBe(true);
+			expect(calls[3]!.signal?.aborted).toBe(false);
+			calls[3]!.answer({ items: [item(4)], total: 1 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(list.rows.map((r) => r.id)).toEqual([4]);
+			expect(calls[4]!.q.query).toBe('второй');
+			list.dispose();
+			expect(calls[4]!.signal?.aborted).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+it('после отзыва права на удалённые заказы закрывает прежние строки при обновлении', async () => {
+	const { calls, fetchPage } = fakeServer();
+	const list = createOrderList(fetchPage);
+	list.load({ include_deleted: true });
+	calls[0]!.answer({ items: [item(7)], total: 1 });
+	await flush();
+	list.refresh();
+	calls[1]!.fail(new ApiError(403, 'forbidden', 'Недостаточно прав', null));
+	await flush();
+	expect(list.rows).toHaveLength(0);
+	expect(list.total).toBe(0);
+	expect(list.error?.status).toBe(403);
+});

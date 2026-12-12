@@ -51,6 +51,7 @@ const NULLABLE: &[(&str, &str)] = &[
     ("OrderPatch", "service_point_id"),
     ("OrderPatch", "master_user_id"),
     ("OrderPatch", "issued_at"),
+    ("OrderPatch", "client_part"),
     ("OrderPatch", "estimate_from"),
     ("OrderPatch", "estimate_to"),
     ("OrderPatch", "final_price"),
@@ -280,7 +281,7 @@ fn field_error_messages_are_russian() {
     );
 }
 
-/// У тела запроса все поля обязательны во всех трёх представлениях: serde, TS и OpenAPI.
+/// Обязательные поля тела запроса одинаковы во всех трёх представлениях.
 fn check_new<T>(complete: serde_json::Value)
 where
     T: DeserializeOwned + TS + utoipa::ToSchema,
@@ -299,8 +300,24 @@ where
         .iter()
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(required, props, "{name}: required в OpenAPI");
-    assert!(!T::decl(&cfg()).contains("?:"), "{name}: TS");
+    let mut expected = props.clone();
+    let decl = T::decl(&cfg());
+    if name == "NewOrder" {
+        // Прежние клиенты API присылают заказы без отметки о запчасти.
+        assert!(expected.remove("client_part"));
+        assert_eq!(ts_field_type(&decl, "client_part"), "string | null");
+        assert!(
+            schema["properties"]["client_part"]
+                .to_string()
+                .contains("\"null\"")
+        );
+    }
+    assert_eq!(required, expected, "{name}: required в OpenAPI");
+    assert_eq!(
+        decl.matches("?:").count(),
+        props.len() - expected.len(),
+        "{name}: TS"
+    );
     let body = complete.as_object().unwrap();
     let keys: std::collections::BTreeSet<String> = body.keys().cloned().collect();
     assert_eq!(keys, props, "{name}: полное тело должно содержать все поля");
@@ -309,15 +326,16 @@ where
     for field in body.keys() {
         let mut partial = body.clone();
         partial.remove(field);
-        assert!(
+        assert_eq!(
             serde_json::from_value::<T>(serde_json::Value::Object(partial)).is_err(),
-            "{name}.{field}: serde принял тело без поля"
+            expected.contains(field),
+            "{name}.{field}: serde"
         );
     }
 }
 
 #[test]
-fn request_bodies_require_every_field() {
+fn request_bodies_agree_on_required_fields() {
     check_new::<NewOrderPayment>(
         json!({ "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1" }),
     );
@@ -346,7 +364,7 @@ fn request_bodies_require_every_field() {
     check_new::<NewOrder>(json!({
         "client": { "existing": 1 }, "service_point_id": null, "status_id": null,
         "device_type": "", "brand": "", "model": "", "serial": "", "color": "",
-        "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "",
+        "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,
         "malfunction": "", "internal_comment": "", "master_user_id": null, "estimate_from": null,
         "estimate_to": null,
         "prepayment": 0, "warranty": "30 дней", "need_call": false, "need_parts": false,
@@ -405,6 +423,7 @@ fn code_enums_use_wire_codes_everywhere() {
             K::Brand,
             K::Color,
             K::PartType,
+            K::ClientPart,
             K::Completeness,
             K::Condition,
             K::Malfunction,
@@ -418,6 +437,7 @@ fn code_enums_use_wire_codes_everywhere() {
             "brand",
             "color",
             "part_type",
+            "client_part",
             "completeness",
             "condition",
             "malfunction",

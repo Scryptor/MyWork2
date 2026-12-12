@@ -6,7 +6,7 @@ use mw_db::entity::{client, order, order_payment, status};
 use mw_db::testing::{all_backends, all_backends_up_to};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, NotSet, QueryFilter,
-    QueryOrder, Set,
+    QueryOrder, QuerySelect, Set,
 };
 
 /// Миграций до платежей (схемы ещё нет).
@@ -21,16 +21,16 @@ fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
 }
 
 async fn insert_client(db: &DatabaseConnection) -> i64 {
-    client::ActiveModel {
+    client::Entity::insert(client::ActiveModel {
         full_name: Set("Иванов Иван".to_owned()),
         created_at: Set(at(2015, 3, 1, 9, 0)),
         updated_at: Set(at(2015, 3, 1, 9, 0)),
         ..Default::default()
-    }
-    .insert(db)
+    })
+    .exec(db)
     .await
     .unwrap()
-    .id
+    .last_insert_id
 }
 
 async fn insert_order(
@@ -42,13 +42,15 @@ async fn insert_order(
     deleted_at: Option<NaiveDateTime>,
 ) -> i64 {
     let status = status::Entity::find()
+        .select_only()
+        .column(status::Column::Id)
         .order_by_asc(status::Column::SortOrder)
+        .into_tuple::<i64>()
         .one(db)
         .await
         .unwrap()
-        .unwrap()
-        .id;
-    order::ActiveModel {
+        .unwrap();
+    order::Entity::insert(order::ActiveModel {
         client_id: Set(client_id),
         status_id: Set(status),
         received_at: Set(received_at),
@@ -58,11 +60,11 @@ async fn insert_order(
         created_at: Set(received_at),
         updated_at: Set(received_at),
         ..Default::default()
-    }
-    .insert(db)
+    })
+    .exec(db)
     .await
     .unwrap()
-    .id
+    .last_insert_id
 }
 
 async fn insert_payment(

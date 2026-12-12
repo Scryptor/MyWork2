@@ -759,3 +759,60 @@ async fn pruning_keeps_the_copy_waiting_for_a_restore() {
         assert_eq!(present, [fourth], "{third} и {first} убраны");
     }
 }
+
+#[tokio::test]
+async fn auto_status_survives_manual_jobs_and_restart_then_clears_after_success() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let who = admin();
+        let core = &t.core;
+        let old = core.run_auto_backup_if_due().await.unwrap().unwrap();
+        t.at(11, 12);
+        // Путь существует, но по нему больше нельзя создать копию.
+        let saved = t.data.join("saved");
+        std::fs::rename(t.backups(), &saved).unwrap();
+        std::fs::write(t.backups(), b"file").unwrap();
+        assert!(core.run_auto_backup_if_due().await.is_err());
+        let failed = core.backup_overview(&who).await.unwrap();
+        assert!(failed.list_error.is_some());
+        assert_eq!(failed.last_auto_at, Some(old.created_at));
+        assert!(failed.auto_error.as_ref().is_some_and(|e| !e.is_empty()));
+
+        std::fs::remove_file(t.backups()).unwrap();
+        std::fs::rename(&saved, t.backups()).unwrap();
+        core.create_backup(&who, BackupKind::Manual).await.unwrap();
+        let reopened = Core::open(core.db().clone(), t.clock.clone(), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(t.data.clone())
+            .with_backups();
+        let o = reopened.backup_overview(&who).await.unwrap();
+        assert_eq!(o.auto_error, failed.auto_error);
+        assert_eq!(o.last_auto_at, Some(old.created_at));
+        assert!(o.list_error.is_none());
+        let new = reopened.run_auto_backup_if_due().await.unwrap().unwrap();
+        let o = reopened.backup_overview(&who).await.unwrap();
+        assert_eq!(o.last_auto_at, Some(new.created_at));
+        assert!(o.auto_error.is_none());
+    }
+}
+
+#[tokio::test]
+async fn last_auto_without_history_is_derived_only_from_own_automatic_copies() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let dir = t.backups();
+        let source = data_source(&t);
+        manifest(&dir, "own", "auto", "2026-03-10T12:00:00", &source);
+        manifest(&dir, "manual", "manual", "2026-03-11T12:00:00", &source);
+        manifest(&dir, "foreign", "auto", "2026-03-12T12:00:00", "/other");
+        let o = t.core.backup_overview(&admin()).await.unwrap();
+        assert_eq!(o.last_auto_at, Some(t.core.now()));
+    }
+}

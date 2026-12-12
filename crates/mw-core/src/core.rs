@@ -51,12 +51,20 @@ pub struct Core {
     pub(crate) background: TaskTracker,
     /// Остановка началась (`wait_background`): задачи, которые можно прервать без вреда, прерываются.
     pub(crate) shutdown: CancellationToken,
+    /// Сигнал перечитать список после приёма устройства.
+    pub(crate) order_creations: tokio::sync::watch::Sender<()>,
+    pub(crate) order_updates: tokio::sync::watch::Sender<()>,
+    pub(crate) stock_changes: tokio::sync::watch::Sender<()>,
+    /// Общая для локального окна и сетевого хоста граница замены базы.
+    replacement: Arc<tokio::sync::RwLock<()>>,
     /// Порядок обновления кэша настроек (см. `Core::commit_with_settings`).
     pub(crate) settings_gate: Arc<tokio::sync::Mutex<()>>,
     /// Резервные копии включены (`with_backups`).
     pub(crate) backups_on: bool,
     /// Одна копия за раз.
     pub(crate) backup_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Итог автокопирования, в том числе когда нет места записать его на диск.
+    pub(crate) auto_status: Arc<std::sync::Mutex<Option<crate::backups::AutoStatus>>>,
     /// Ход последней копии с запуска.
     pub(crate) backup_job: Arc<std::sync::Mutex<Option<crate::backups::BackupJob>>>,
 }
@@ -84,10 +92,34 @@ impl Core {
             data_dir: None,
             background: TaskTracker::new(),
             shutdown: CancellationToken::new(),
+            order_creations: tokio::sync::watch::Sender::new(()),
+            order_updates: tokio::sync::watch::Sender::new(()),
+            stock_changes: tokio::sync::watch::Sender::new(()),
+            replacement: Arc::default(),
             settings_gate: Arc::new(tokio::sync::Mutex::new(())),
             backups_on: false,
             backup_lock: Arc::new(tokio::sync::Mutex::new(())),
             backup_job: Arc::new(std::sync::Mutex::new(None)),
+            auto_status: Arc::new(std::sync::Mutex::new(None)),
+        })
+    }
+
+    /// Вход при замене ждёт новой базы, чтобы не выдать токен из старой.
+    pub async fn hold_api_access(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        self.replacement.clone().read_owned().await
+    }
+
+    /// От определения сотрудника до конца запроса база должна оставаться одной и той же.
+    pub fn try_hold_api_access(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, CoreError> {
+        self.replacement.clone().try_read_owned().map_err(|_| {
+            CoreError::Unavailable("Идёт замена базы. Дождитесь окончания импорта и войдите снова")
+        })
+    }
+
+    /// Не начинаем замену поверх запроса со старыми полномочиями и версией заказа.
+    pub fn reserve_replacement(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, CoreError> {
+        self.replacement.clone().try_write_owned().map_err(|_| {
+            CoreError::Unavailable("База занята. Дождитесь завершения запросов и повторите импорт")
         })
     }
 

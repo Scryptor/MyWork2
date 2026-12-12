@@ -557,6 +557,50 @@ async fn issue_with_payment_writes_one_at_issue_payment() -> Result<(), CoreErro
 }
 
 #[tokio::test]
+async fn issue_without_a_new_payment_rechecks_the_paid_balance() -> Result<(), CoreError> {
+    for t in cores().await {
+        issuable(&t).await;
+        let o = priced(&t).await;
+        let paid = t
+            .core
+            .add_order_payment(
+                &admin(),
+                o.id,
+                pay(day(2026, 11, 11), 3000, "Иванов", "full"),
+            )
+            .await?;
+        assert_eq!(paid.paid, Money::from_rubles(3500));
+        let after = t
+            .core
+            .remove_order_payment(&admin(), o.id, paid.payments[1].id)
+            .await?;
+        let issue = async |expected| {
+            t.core
+                .issue_order_marked(
+                    &admin(),
+                    o.id,
+                    o.version,
+                    IssueRequest {
+                        expected_paid: Some(expected),
+                        ..Default::default()
+                    },
+                )
+                .await
+        };
+        assert_validation(issue(paid.paid).await, &[("payment", "paid_changed")]);
+        let unchanged = t.core.get_order(&admin(), o.id).await?;
+        assert_eq!(unchanged.version, o.version);
+        assert_eq!(unchanged.issued_at, None);
+        let (issued, replayed) = issue(after.paid).await?;
+        assert!(!replayed);
+        assert!(issued.issued_at.is_some());
+        // Повтор в том же статусе по-прежнему не требует актуальной суммы и версии.
+        assert_eq!(issue(paid.paid).await?, (issued, true));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn issue_refuses_a_wrong_payment_or_status() -> Result<(), CoreError> {
     for t in cores().await {
         issuable(&t).await;
@@ -631,13 +675,17 @@ async fn repeated_issue_takes_no_second_payment() -> Result<(), CoreError> {
     for t in cores().await {
         issuable(&t).await;
         let o = priced(&t).await;
-        t.core
-            .issue_order_with(&admin(), o.id, o.version, with_payment(3000))
-            .await?;
-        let again = t
+        let (first, replayed) = t
             .core
-            .issue_order_with(&admin(), o.id, o.version, with_payment(3000))
+            .issue_order_marked(&admin(), o.id, o.version, with_payment(3000))
             .await?;
+        assert!(!replayed, "{}", t.label);
+        let (again, replayed) = t
+            .core
+            .issue_order_marked(&admin(), o.id, o.version, with_payment(1500))
+            .await?;
+        assert!(replayed, "{}", t.label);
+        assert_eq!(again, first, "{}", t.label);
         assert_eq!(
             again.status_id,
             status_id_by_kind(&t.core, StatusKind::Issued).await

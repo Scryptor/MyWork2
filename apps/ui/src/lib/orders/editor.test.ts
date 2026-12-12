@@ -86,6 +86,23 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('createOrderEditor', () => {
+	it('свежая версия обновляет чистую панель, но не снимает проверку версии с набранного текста', async () => {
+		const server = fakeServer(order(7, { version: 1, model: 'A' }));
+		const ed = createOrderEditor(server.current, { api: server.api });
+		server.elsewhere({ model: 'B' });
+		ed.receive(server.current);
+		expect(ed.order.model).toBe('B');
+		ed.autosave.edit('model', 'C');
+		server.elsewhere({ model: 'D' });
+		ed.receive(server.current);
+		expect(ed.current.model).toBe('C');
+		expect(ed.order.version).toBe(2);
+		expect(await ed.flush()).toBe(false);
+		expect(ed.conflicts.get('model')).toEqual({ mine: 'C', theirs: 'D' });
+		ed.take('model');
+		expect(ed.current.model).toBe('D');
+		ed.dispose();
+	});
 	it('saves with the current version, takes the answer and tells the others', async () => {
 		const server = fakeServer(order(7, { version: 3 }));
 		const emit = vi.fn();

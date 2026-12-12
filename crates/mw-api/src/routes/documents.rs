@@ -157,7 +157,9 @@ async fn respond(
             let name = file_name(kind, order_id.filter(|_| kind.for_order()));
             pdf_response(pdf, &name)
         }
-        DocumentBytes::Png(pages) => png_response(&pages, file.page_size_mm, raster_dpi),
+        DocumentBytes::Png(pages) => {
+            png_response(&pages, file.page_size_mm, file.layout, raster_dpi)
+        }
     };
     Ok(no_store(response))
 }
@@ -235,9 +237,15 @@ pub(super) fn render_options(
 }
 
 /// Страницы PNG как `DocumentPages` (base64).
-pub(super) fn png_response(pages: &[Vec<u8>], page_size_mm: (f64, f64), dpi: u32) -> Response {
+pub(super) fn png_response(
+    pages: &[Vec<u8>],
+    page_size_mm: (f64, f64),
+    layout: mw_domain::document_template::Layout,
+    dpi: u32,
+) -> Response {
     let engine = base64::engine::general_purpose::STANDARD;
     Json(DocumentPages {
+        layout,
         dpi,
         width_mm: page_size_mm.0 as f32,
         height_mm: page_size_mm.1 as f32,

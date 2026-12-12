@@ -32,7 +32,7 @@
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import StatusPicker from '#lib/ui/StatusPicker.svelte';
 	import { closeEditor, OrderActions } from './actions.svelte.js';
-	import { createOrderEditor, type OrderEditor } from './editor.svelte.js';
+	import { createOrderEditor, watchOpenOrder, type OrderEditor } from './editor.svelte.js';
 	import { onOrderChanged } from './events.js';
 	import { dispute } from './dispute.svelte.js';
 	import type { MasterList } from './masters.js';
@@ -62,8 +62,9 @@
 	let payments = $state.raw<OrderPaymentsState | null>(null);
 	let cameraInput = $state<HTMLInputElement | null>(null);
 	let loadError = $state<string | null>(null);
-	let dictionaries = $state.raw<{ masters: MasterList; warranty: string[] }>({
+	let dictionaries = $state.raw<{ masters: MasterList; warranty: string[]; work_done: string[] }>({
 		masters: null,
+		work_done: [],
 		warranty: []
 	});
 	let body = $state<HTMLElement | null>(null);
@@ -110,17 +111,25 @@
 					dictionaries = { ...dictionaries, masters: 'failed' };
 			}
 		);
-		listDictionary('warranty').then(
-			(warranty) => {
-				if (current) dictionaries = { ...dictionaries, warranty: warranty.map((d) => d.value) };
-			},
-			() => {
-				// Without it the field still takes any text.
-			}
-		);
+		for (const kind of ['warranty', 'work_done'] as const) {
+			void listDictionary(kind)
+				.then((items) => {
+					if (current) dictionaries = { ...dictionaries, [kind]: items.map((d) => d.value) };
+				})
+				.catch(() => {
+					// При недоступном справочнике остаётся ручной ввод.
+				});
+		}
 		return () => {
 			current = false;
 		};
+	});
+
+	$effect(() => {
+		const id = orderPanel.warrantyFor;
+		if (id === null || order?.id !== id || orderPanel.id !== id) return;
+		orderPanel.warrantyFor = null;
+		if (issued && canEdit && !order.deleted_at) orderActions.warrantyOpen = true;
 	});
 
 	let token = 0;
@@ -157,13 +166,16 @@
 	async function loadClient(id: number) {
 		try {
 			const c = await getClient(id);
-			if (editor?.order.client_id === id) client = c;
+			if (editor?.order.client_id === id && (client?.id !== id || c.version >= client.version))
+				client = c;
 		} catch {
 			// No right to see clients, or no connection: «Клиент № …» stays.
 		}
 	}
 
 	function swap(next: OrderEditor | null) {
+		orderActions.finishReview();
+		orderActions.warrantyOpen = false;
 		const old = editor;
 		editor = next;
 		media?.detach();
@@ -212,6 +224,13 @@
 
 	// Changes made elsewhere in the program (an undo, the list) reach the open order.
 	$effect(() => onOrderChanged((o) => editor?.receive(o)));
+	$effect(() =>
+		watchOpenOrder(
+			editor,
+			() => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
+			{ loadClient, payments, parts }
+		)
+	);
 	// The program's frame goes (signing out): what is typed is still sent, a failure is told.
 	$effect(
 		() => () =>
@@ -326,6 +345,11 @@
 				{#if editor}<SaveIndicator {editor} />{/if}
 			</p>
 			{#if !display.phone}{@render statusPicker()}{/if}
+			{#if issued && canEdit && !order.deleted_at && orderPanel.id === order.id}
+				<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
+					>{t.warrantyCase}</Button
+				>
+			{/if}
 		{/if}
 	{/snippet}
 
@@ -333,6 +357,9 @@
 		{#if editor}
 			{@const ed = editor}
 			{#key ed}
+				{#if parts && orderActions.reviewParts}
+					<OrderParts {parts} onreviewed={() => orderActions.finishReview()} />
+				{/if}
 				<OrderFields
 					order={ed.order}
 					autosave={ed.autosave}
@@ -355,7 +382,10 @@
 					orderId={ed.order.id}
 					canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}
 				/>
-				{#if parts}<OrderParts {parts} orderDeleted={ed.order.deleted_at !== null} />{/if}
+				{#if parts && !orderActions.reviewParts}<OrderParts
+						{parts}
+						orderDeleted={ed.order.deleted_at !== null}
+					/>{/if}
 				{#if media}<OrderPhotos {media} readonly={!canEdit} />{/if}
 				<OrderHistory
 					orderId={ed.order.id}

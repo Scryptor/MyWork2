@@ -15,7 +15,7 @@ use mw_docs::{
     DocsError, DocumentData, FontSources, Job, JobBytes, JobLimits, JobOutput, JobResult,
     RenderOptions, RenderPool, WorkerLimits, sample_data, standard_template,
 };
-use mw_domain::document_template::Template;
+use mw_domain::document_template::{Layout, Template};
 use mw_domain::documents::DocumentKind;
 use mw_domain::money::{Money, doc_text, format_money_doc};
 use mw_domain::pages::PageSelection;
@@ -356,15 +356,18 @@ impl std::fmt::Debug for DocumentBytes {
 /// Выгруженный документ.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentFile {
+    /// Раскладка фактически напечатанного шаблона, включая замену на стандартный.
+    pub layout: Layout,
     /// Размер первой страницы, мм (ширина, высота).
     pub page_size_mm: (f64, f64),
     pub page_count: usize,
     pub bytes: DocumentBytes,
 }
 
-impl From<JobResult> for DocumentFile {
-    fn from(result: JobResult) -> Self {
+impl DocumentFile {
+    fn from_job(result: JobResult, layout: Layout) -> Self {
         Self {
+            layout,
             page_size_mm: result.page_size_mm,
             page_count: result.page_count,
             bytes: match result.bytes {
@@ -678,9 +681,10 @@ impl Core {
 
     /// Задание рендера; его ошибка — ошибка ядра.
     async fn render_job(&self, job: Job, kind: DocumentKind) -> Result<DocumentFile, CoreError> {
+        let layout = job.template.layout;
         self.build(job)
             .await
-            .map(DocumentFile::from)
+            .map(|result| DocumentFile::from_job(result, layout))
             .map_err(|e| e.into_core(kind))
     }
 
@@ -696,8 +700,9 @@ impl Core {
             template: standard_template(kind),
             ..job.clone()
         };
+        let layout = job.template.layout;
         match self.build(job).await {
-            Ok(result) => Ok(result.into()),
+            Ok(result) => Ok(DocumentFile::from_job(result, layout)),
             Err(e) if e.is_code_refusal() => {
                 let (kind_name, summary) = (kind.as_str(), refusal_summary(&e));
                 if e.renderer_missing() {

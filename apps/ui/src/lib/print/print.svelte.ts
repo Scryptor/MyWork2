@@ -18,7 +18,6 @@ import {
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
-import { normalizeSearch } from '#lib/format/search.js';
 import { ru } from '#lib/i18n/ru.js';
 import { downloadBlob } from '#lib/platform/download.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -108,21 +107,9 @@ export function documentOptions(kind: DocumentKind): PdfOptions {
 		: { printerDpi: printerDpi(kind) };
 }
 
-/**
- * The status «Принять по гарантии» sets, found by its name as `Core::accept_warranty_case` finds it
- * (`crates/mw-core/src/orders/update.rs`: `normalize_search` of the name, mirrored by `normalizeSearch`).
- */
-const WARRANTY_STATUS = normalizeSearch('Принят по гарантии');
-
-/**
- * The act printed after «Выдать» (spec 6.4): the issue act after warranty when the order is issued from
- * «Принят по гарантии», the ordinary one from any other status — after «Вернуть в работу» too, though the
- * order keeps its first issue date then. `statusBefore`: the name of the status before this issue.
- */
-export const issueKind = (statusBefore: string | undefined): DocumentKind =>
-	statusBefore !== undefined && normalizeSearch(statusBefore) === WARRANTY_STATUS
-		? 'warranty_issue_act'
-		: 'issue_act';
+/** Вид акта зависит от признака статуса перед выдачей. Переименование его не меняет. */
+export const issueKind = (warrantyIntake: boolean | undefined): DocumentKind =>
+	warrantyIntake ? 'warranty_issue_act' : 'issue_act';
 
 /**
  * Ctrl/⌘P: an order not issued yet prints its intake act, an issued one its issue act. An order issued
@@ -153,6 +140,7 @@ export const BATCH_DOCUMENTS: readonly DocumentKind[] = [
 
 /** A document for the preview, and the others of the same order it can switch to. */
 export interface PreviewRequest {
+	copies?: number;
 	kind: DocumentKind;
 	target: DocumentTarget;
 	kinds: readonly DocumentKind[];
@@ -208,9 +196,15 @@ onSessionReset(() => preview.reset());
 export function openPreview(
 	kind: DocumentKind,
 	target: DocumentTarget,
-	kinds: readonly DocumentKind[] = [kind]
+	kinds: readonly DocumentKind[] = [kind],
+	copies?: number
 ): void {
-	preview.open({ kind, target, kinds: kinds.includes(kind) ? kinds : [kind, ...kinds] });
+	preview.open({
+		kind,
+		target,
+		...(copies === undefined ? {} : { copies }),
+		kinds: kinds.includes(kind) ? kinds : [kind, ...kinds]
+	});
 }
 
 /** The pages of the preview, the barcode as it is printed. */
@@ -282,9 +276,10 @@ async function send(
 	kind: DocumentKind,
 	target: DocumentTarget,
 	printer: string,
-	selection?: string
+	selection?: string,
+	copies = printTarget(kind).copies
 ): Promise<void> {
-	const { copies, mediaMm } = printTarget(kind);
+	const { mediaMm } = printTarget(kind);
 	const opts = withPages(documentOptions(kind), selection);
 	if ((await printFormat()) === 'png') {
 		const pages = await documentPages(kind, target, { ...opts, dpi: printerDpi(kind) });
@@ -331,6 +326,8 @@ function failureText(e: unknown): string {
 const sending = new Set<string>();
 
 export interface PrintOptions {
+	/** Количество копий для одного задания принтеру. */
+	copies?: number;
 	/**
 	 * The preview does not open by itself: asked from the preview (its «Печать»), or over a form that stays
 	 * open (the intake with another order typed). Without a printer a notice says why and leads to
@@ -363,7 +360,7 @@ async function printOne(
 	opts: PrintOptions
 ): Promise<string | null> {
 	if (!canPrintDirectly()) {
-		openPreview(kind, target);
+		openPreview(kind, target, [kind], opts.copies);
 		return null;
 	}
 	const job = `${kind}:${targetKey(target)}:${opts.pages ?? ''}`;
@@ -371,18 +368,18 @@ async function printOne(
 	sending.add(job);
 	try {
 		const printer = await printerName(printTarget(kind).printer);
-		await send(kind, target, printer, opts.pages);
+		await send(kind, target, printer, opts.pages, opts.copies);
 		toast.show({ message: ru.print.sent(printer), tone: 'success' });
 	} catch (e) {
 		if (noPrinter(e)) {
 			if (opts.noPreview) return noPrinterText(e);
-			openPreview(kind, target);
+			openPreview(kind, target, [kind], opts.copies);
 			return null;
 		}
 		toast.show({
 			message: failureText(e),
 			tone: 'danger',
-			action: { label: ru.print.preview, run: () => openPreview(kind, target) }
+			action: { label: ru.print.preview, run: () => openPreview(kind, target, [kind], opts.copies) }
 		});
 	} finally {
 		sending.delete(job);

@@ -349,3 +349,43 @@ async fn order_history_cursor_follows_time_even_when_it_runs_backwards() -> Resu
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn renamed_warranty_status_keeps_its_role_even_when_the_old_name_is_reused()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let issued = issued_order(&t).await?;
+        let id = status_id_by_name(&t.core, "Принят по гарантии").await;
+        let renamed = t
+            .core
+            .update_status(
+                &admin(),
+                id,
+                mw_core::StatusPatch {
+                    name: Some("Повторное обращение".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(renamed.warranty_intake);
+        let other = t
+            .core
+            .create_status(
+                &admin(),
+                mw_core::NewStatus {
+                    name: "Принят по гарантии".into(),
+                    kind: StatusKind::Open,
+                    color: "teal".into(),
+                },
+            )
+            .await?;
+        assert!(!other.warranty_intake);
+        let after = t
+            .core
+            .accept_warranty_case(&admin(), issued.id, issued.version, case("Повтор"))
+            .await?;
+        assert_eq!(after.status_id, id);
+        assert_eq!(after.issued_at, issued.issued_at);
+    }
+    Ok(())
+}

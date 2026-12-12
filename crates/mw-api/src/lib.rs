@@ -61,7 +61,7 @@ const API_DESCRIPTION: &str = "\
 HTTP API учёта сервисного центра MyWork 3.
 
 **Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке \
-`Authorization: Bearer <токен>`. Если сервер слушает только локальный адрес и в базе нет \
+`Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет \
 пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и \
 задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).
 
@@ -199,6 +199,10 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
     };
     let mut app = routes
         .method_not_allowed_fallback(method_not_allowed_fallback)
+        .layer(axum::middleware::from_fn_with_state(
+            core.clone(),
+            middleware::guard_database_access,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn(security_headers))
         .layer(from_fn(require_json_content_type));
@@ -212,6 +216,18 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
             config,
             openapi_json,
             limits: Arc::new(Limits::new()),
+            order_tickets: Arc::default(),
             import: Arc::new(ImportJobs::default()),
         })
+}
+
+/// Рабочее место показывает только установленный интерфейс. Удалённые ответы
+/// принимаются обработчиком API, остальные пути обслуживаются из папки программы.
+pub fn workstation_router(dir: &std::path::Path, api: axum::routing::MethodRouter) -> Router {
+    Router::new()
+        .route("/api/v1/{*path}", api)
+        .fallback(static_ui::handler(dir))
+        .layer(from_fn(security_headers))
+        .layer(from_fn(require_json_content_type))
+        .layer(from_fn(require_local_host))
 }

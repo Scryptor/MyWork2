@@ -11,18 +11,21 @@
 		discount: number;
 		warranty: string;
 		payment: number | null;
+		copies?: number;
 	}
 </script>
 
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { Order } from '$api/Order';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { printSettings } from '#lib/print/settings.svelte.js';
+	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import { canPrintDirectly } from '#lib/print/platform.js';
+	import { COPIES, printSettings } from '#lib/print/settings.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
@@ -31,13 +34,15 @@
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
-	import { masterChoices, masterOf, masterValue, type MasterList } from './masters.js';
+	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
+	import { mergeRemote } from './merge.js';
 	import { isNoWarranty, issueWarranty, remaining } from './view.js';
 
 	let {
 		open = $bindable(false),
 		order,
 		paid,
+		issuedNotice = null,
 		paymentError = null,
 		onretry,
 		dictionaries,
@@ -48,10 +53,12 @@
 		/** The order as the panel shows it, own unsaved values included. */
 		order: Order | null;
 		paid: number | null;
+		/** Пока оператор редактировал поля, заказ уже выдали. Осталось скопировать свои правки. */
+		issuedNotice?: string | null;
 		paymentError?: string | null;
 		onretry: () => void | Promise<void>;
 		/** `masters` is `null` until read: the chosen master then is not «(отключён)». */
-		dictionaries: { masters: MasterList; warranty: string[] };
+		dictionaries: { masters: MasterList; warranty: string[]; work_done?: string[] };
 		defaultWarranty: string;
 		/** Saves and issues; throws the server's error, which the dialog shows. */
 		onissue: (values: IssueValues) => Promise<void>;
@@ -82,7 +89,17 @@
 	);
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
+	let copies = $state(1);
 	let work = $state('');
+	const typicalWorks = $derived(
+		(dictionaries.work_done ?? []).map((value) => ({ value, label: value }))
+	);
+	function addWork(value: string | null) {
+		if (!value) return;
+		work = work.trimEnd();
+		work = work ? work + '\n' + value : value;
+		drop('work');
+	}
 	let master = $state<number | null>(null);
 	let price = $state<number | null>(null);
 	let discount = $state<number | null>(0);
@@ -97,24 +114,87 @@
 	let failure = $state<string | null>(null);
 	let busy = $state(false);
 
+	type Draft = {
+		work: string;
+		master: number | null;
+		price: number | null;
+		discount: number;
+		warranty: string;
+	};
+	let baseline = $state.raw<Draft | null>(null);
+	let unsaved = $state<Partial<Record<keyof Draft, string>>>({});
+
+	const draftLabels = {
+		work: t.workDone,
+		master: t.master,
+		price: t.issuePrice,
+		discount: t.discount,
+		warranty: t.warranty
+	};
+	function unsavedFields() {
+		const mine = { work, master, price, discount: discount ?? 0, warranty };
+		return (Object.keys(mine) as (keyof Draft)[]).flatMap((key) => {
+			const value = mine[key] !== baseline?.[key] ? draftText(key, mine) : unsaved[key];
+			return value === undefined ? [] : [{ key, value }];
+		});
+	}
+
+	function draftText(key: keyof Draft, draft: Draft) {
+		const value = draft[key];
+		if (value === null || value === '') return t.empty;
+		if (typeof value === 'string') return value;
+		return key === 'master'
+			? masterName(dictionaries.masters, value, ru.fields.masterNumber(value))
+			: formatMoney(value);
+	}
+
+	function readOrder(afterConflict = false) {
+		if (!order) return;
+		const fresh: Draft = {
+			work: order.work_done,
+			master: order.master_user_id,
+			price: order.final_price,
+			discount: order.discount,
+			warranty: issueWarranty(order, defaultWarranty)
+		};
+		let next = fresh;
+		if (afterConflict && baseline) {
+			const mine = { work, master, price, discount: discount ?? 0, warranty };
+			const local: Partial<Draft> = { ...mine };
+			for (const key of Object.keys(mine) as (keyof Draft)[]) {
+				if (mine[key] === baseline[key]) delete local[key];
+			}
+			// Если одно поле меняли оба, оставим свой вариант для копирования рядом с новым.
+			for (const key of mergeRemote(baseline, local, fresh).conflicts) {
+				unsaved[key] = draftText(key, mine);
+				delete local[key];
+			}
+			next = { ...fresh, ...local };
+		} else {
+			unsaved = {};
+		}
+		baseline = fresh;
+		priceInvalid = false;
+		discountInvalid = false;
+		enteredPayment = undefined;
+		paymentInvalid = false;
+		work = next.work;
+		master = next.master;
+		price = next.price;
+		discount = next.discount;
+		warranty = next.warranty;
+	}
+
 	// Every opening starts from the order as it is now.
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
-			priceInvalid = false;
-			discountInvalid = false;
+			copies = printSettings.actCopies;
 			takePayment = true;
-			enteredPayment = undefined;
-			paymentInvalid = false;
 			serverErrors = {};
 			failure = null;
 			busy = false;
-			if (!order) return;
-			work = order.work_done;
-			master = order.master_user_id;
-			price = order.final_price;
-			discount = order.discount;
-			warranty = issueWarranty(order, defaultWarranty);
+			readOrder();
 		});
 	});
 
@@ -160,7 +240,7 @@
 	}
 
 	async function issue() {
-		if (busy || !order || paid === null) return;
+		if (busy || issuedNotice || !order || paid === null) return;
 		const first = (Object.keys(blocking) as Key[]).find((k) => blocking[k]);
 		if (first !== undefined) {
 			document.getElementById(IDS[first])?.focus();
@@ -177,9 +257,18 @@
 				final_price: price,
 				discount: discount ?? 0,
 				warranty: warranty.trim(),
-				payment: collecting ? amount : null
+				payment: collecting ? amount : null,
+				...(printSettings.onIssue.act && canPrintDirectly() ? { copies } : {})
 			});
 		} catch (e) {
+			if (e instanceof ApiError && e.code === 'conflict') {
+				await tick();
+				if (!open || issuedNotice) return;
+				readOrder(true);
+				failure = t.issueChanged;
+				await onretry();
+				return;
+			}
 			const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
 			const stale = fields.find((f) => f.field === 'payment' && f.code === 'paid_changed');
 			if (stale || paid !== shownPaid) {
@@ -206,12 +295,31 @@
 	}
 
 	$effect(() => {
-		if (open) return submitShortcut(() => void issue());
+		if (open && !issuedNotice) return submitShortcut(() => void issue());
 	});
 </script>
 
+{#snippet previous(key: keyof Draft)}
+	{#if unsaved[key] !== undefined}
+		<Callout tone="warning" title={t.issueDraft}>
+			<div class="previous">{unsaved[key]}</div>
+		</Callout>
+	{/if}
+{/snippet}
+
 <Dialog bind:open dismissible={!busy} title={t.issueTitle(order?.id ?? 0)}>
-	{#if order}
+	{#if issuedNotice}
+		<div class="issue">
+			<Callout tone="warning">{issuedNotice}</Callout>
+			<strong>{t.issueDraft}</strong>
+			{#each unsavedFields() as field (field.key)}
+				<div>
+					<div class="muted">{draftLabels[field.key]}</div>
+					<div class="previous">{field.value}</div>
+				</div>
+			{/each}
+		</div>
+	{:else if order}
 		<div class="issue">
 			{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
 			<Textarea
@@ -227,6 +335,16 @@
 				}
 				error={missing.work ? t.required : serverErrors.work}
 			/>
+			{@render previous('work')}
+			{#if typicalWorks.length > 0}
+				<Select
+					label={t.typicalWork}
+					placeholder={t.addWork}
+					items={typicalWorks}
+					bind:value={() => null, addWork}
+					disabled={busy}
+				/>
+			{/if}
 			<Select
 				id={IDS.master}
 				label={t.master}
@@ -241,35 +359,42 @@
 				}
 				error={missing.master ? t.required : serverErrors.master}
 			/>
+			{@render previous('master')}
 			<div class="pair">
-				<MoneyInput
-					id={IDS.price}
-					label={t.issuePrice}
-					required={needs.price}
-					bind:value={
-						() => price,
-						(v) => {
-							price = v;
-							drop('price');
+				<div class="amount">
+					<MoneyInput
+						id={IDS.price}
+						label={t.issuePrice}
+						required={needs.price}
+						bind:value={
+							() => price,
+							(v) => {
+								price = v;
+								drop('price');
+							}
 						}
-					}
-					bind:invalid={priceInvalid}
-					error={missing.price && !priceInvalid ? t.required : serverErrors.price}
-				/>
-				<MoneyInput
-					id={IDS.discount}
-					label={t.discount}
-					nullable={false}
-					bind:value={
-						() => discount,
-						(v) => {
-							discount = v;
-							drop('discount');
+						bind:invalid={priceInvalid}
+						error={missing.price && !priceInvalid ? t.required : serverErrors.price}
+					/>
+					{@render previous('price')}
+				</div>
+				<div class="amount">
+					<MoneyInput
+						id={IDS.discount}
+						label={t.discount}
+						nullable={false}
+						bind:value={
+							() => discount,
+							(v) => {
+								discount = v;
+								drop('discount');
+							}
 						}
-					}
-					bind:invalid={discountInvalid}
-					error={serverErrors.discount}
-				/>
+						bind:invalid={discountInvalid}
+						error={serverErrors.discount}
+					/>
+					{@render previous('discount')}
+				</div>
 			</div>
 			<div class="sum num">
 				<p class="to-pay" class:negative={pay !== null && pay < 0}>{payLine}</p>
@@ -333,28 +458,43 @@
 				}
 				error={missing.warranty ? t.required : serverErrors.warranty}
 			/>
+			{@render previous('warranty')}
+			{#if printSettings.onIssue.act && canPrintDirectly()}
+				<QuantityInput
+					label={ru.print.actCopies}
+					help={ru.print.oneJob}
+					min={COPIES.min}
+					max={COPIES.max}
+					bind:value={copies}
+					disabled={busy}
+				/>
+			{/if}
 		</div>
 	{/if}
 	{#snippet footer()}
-		<!-- At the bottom, left of the buttons (spec 6.5); Ctrl/⌘+Enter on it still submits. -->
-		<div class="print">
-			<Switch
-				label={ru.print.onIssue}
-				bind:checked={
-					() => printSettings.onIssue.act, (v) => printSettings.set({ onIssue: { act: v } })
-				}
-			/>
-		</div>
-		<div class="buttons">
-			<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
-			<Button
-				variant="primary"
-				shortcut="Mod+Enter"
-				{busy}
-				disabled={paid === null}
-				onclick={() => void issue()}>{t.issue}</Button
-			>
-		</div>
+		{#if issuedNotice}
+			<Button variant="primary" onclick={() => (open = false)}>{ru.common.close}</Button>
+		{:else}
+			<!-- At the bottom, left of the buttons (spec 6.5); Ctrl/⌘+Enter on it still submits. -->
+			<div class="print">
+				<Switch
+					label={ru.print.onIssue}
+					bind:checked={
+						() => printSettings.onIssue.act, (v) => printSettings.set({ onIssue: { act: v } })
+					}
+				/>
+			</div>
+			<div class="buttons">
+				<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
+				<Button
+					variant="primary"
+					shortcut="Mod+Enter"
+					{busy}
+					disabled={paid === null}
+					onclick={() => void issue()}>{t.issue}</Button
+				>
+			</div>
+		{/if}
 	{/snippet}
 </Dialog>
 
@@ -378,6 +518,16 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-3);
+	}
+	.amount {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.previous {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
 	}
 	.sum {
 		display: flex;

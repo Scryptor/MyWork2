@@ -20,6 +20,7 @@ import type { OrderPaymentsState } from './payments.svelte.js';
 
 const orders = vi.hoisted(() => ({
 	issueOrder: vi.fn(),
+	updateOrder: vi.fn(),
 	getOrder: vi.fn(),
 	changeStatus: vi.fn(),
 	acceptWarrantyCase: vi.fn()
@@ -113,6 +114,7 @@ describe('printing an order', () => {
 		const flush = vi.fn(async () => true);
 		const ed = {
 			order: o,
+			current: o,
 			conflicts: new Map(),
 			autosave: { error: null, flush: vi.fn(async () => {}) },
 			flush,
@@ -235,7 +237,15 @@ describe('printing an order', () => {
 			me: user({ permissions: ['orders_edit'] }),
 			statuses: [
 				...STATUSES,
-				{ id: 6, name, kind: 'open', color: 'teal', sort_order: 6, archived: false }
+				{
+					id: 6,
+					name,
+					warranty_intake: true,
+					kind: 'open',
+					color: 'teal',
+					sort_order: 6,
+					archived: false
+				}
 			],
 			points: POINTS,
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
@@ -252,8 +262,8 @@ describe('printing an order', () => {
 		});
 	});
 
-	it('the warranty status written in another case is found as the server finds it', async () => {
-		withWarranty('ПРИНЯТ  по гарантии');
+	it('переименованный гарантийный статус сохраняет выбор акта', async () => {
+		withWarranty('Повторное обращение');
 		const o = order(8, { status_id: 6, issued_at: '2026-11-01T10:00:00' });
 		await shown(o, { ...o, status_id: ISSUED, version: 2 }).actions.issue(issueValues);
 		await settle();
@@ -306,7 +316,7 @@ describe('payments at issue', () => {
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
 		});
 		printSettings.set({ onIssue: { act: false } });
-		orders.issueOrder.mockResolvedValue(issued);
+		orders.issueOrder.mockResolvedValue({ order: issued, replayed: false });
 		orders.getOrder.mockResolvedValue(issued);
 		orders.changeStatus.mockResolvedValue({ ...issued, status_id: 3, version: 3 });
 	});
@@ -354,6 +364,157 @@ describe('payments at issue', () => {
 		expect(load).toHaveBeenCalledOnce();
 	});
 
+	const changed = { ...initial, version: 2, final_price: 400_000, work_done: 'Замена экрана' };
+	const conflict = () => new ApiError(409, 'conflict', 'Заказ изменили', null);
+
+	it('конфликт при сохранении полей выдачи не перезаписывает правки коллеги', async () => {
+		const { actions, ed } = setup();
+		actions.openIssue();
+		orders.updateOrder.mockRejectedValueOnce(conflict());
+		orders.getOrder.mockResolvedValueOnce(changed);
+		await expect(actions.issue({ ...values, work_done: 'Чистка' })).rejects.toMatchObject({
+			code: 'conflict'
+		});
+		expect(orders.updateOrder).toHaveBeenCalledExactlyOnceWith(7, 1, { work_done: 'Чистка' });
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+		expect(ed.order).toEqual(changed);
+		expect(actions.issueOpen).toBe(true);
+	});
+
+	it('правка без изменений вернула новую цену вместо 409 — нужна повторная проверка', async () => {
+		const { actions, ed } = setup();
+		actions.openIssue();
+		orders.updateOrder.mockResolvedValueOnce(changed);
+		await expect(actions.issue({ ...values, work_done: changed.work_done })).rejects.toMatchObject({
+			code: 'conflict'
+		});
+		expect(ed.order.final_price).toBe(changed.final_price);
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+		expect(actions.issueOpen).toBe(true);
+	});
+
+	it('если после конфликта не удалось загрузить заказ, выдача не повторяется', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		orders.issueOrder.mockRejectedValueOnce(conflict());
+		orders.getOrder.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+		await expect(actions.issue(values)).rejects.toThrow('Не удалось загрузить изменения');
+		expect(orders.issueOrder).toHaveBeenCalledTimes(1);
+		expect(actions.issueOpen).toBe(true);
+	});
+
+	it('собственное автосохранение перед выдачей не требует повторного подтверждения', async () => {
+		const { actions, ed } = setup();
+		ed.autosave.edit('work_done', 'Чистка ');
+		actions.openIssue();
+		orders.updateOrder.mockResolvedValueOnce({ ...initial, version: 2, work_done: 'Чистка' });
+		await actions.issue({ ...values, work_done: 'Чистка' });
+		expect(orders.updateOrder).toHaveBeenCalledTimes(1);
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 2, {
+			payment: 300_000,
+			expected_paid: 50_000
+		});
+	});
+
+	it('спор при автосохранении нужно разрешить до выдачи', async () => {
+		const { actions, ed } = setup();
+		ed.autosave.edit('work_done', 'Чистка');
+		actions.openIssue();
+		orders.updateOrder.mockRejectedValueOnce(conflict());
+		orders.getOrder.mockResolvedValueOnce(changed);
+		await expect(actions.issue({ ...values, work_done: 'Чистка' })).rejects.toThrow('не сохранены');
+		expect(ed.conflicts.has('work_done')).toBe(true);
+		expect(orders.updateOrder).toHaveBeenCalledTimes(1);
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+	});
+
+	it('конфликт при выдаче после сохранения требует подтверждения новой суммы', async () => {
+		const { actions, ed } = setup();
+		actions.openIssue();
+		orders.updateOrder.mockResolvedValueOnce({ ...initial, version: 2, work_done: 'Чистка' });
+		orders.issueOrder.mockRejectedValueOnce(conflict());
+		orders.getOrder.mockResolvedValueOnce({ ...changed, version: 3 });
+		await expect(actions.issue({ ...values, work_done: 'Чистка' })).rejects.toMatchObject({
+			code: 'conflict'
+		});
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 2, {
+			payment: 300_000,
+			expected_paid: 50_000
+		});
+		expect(ed.order.final_price).toBe(400_000);
+		expect(actions.issueOpen).toBe(true);
+		orders.issueOrder.mockResolvedValueOnce({ order: { ...issued, version: 4 }, replayed: false });
+		await actions.issue({
+			...values,
+			work_done: changed.work_done,
+			final_price: 400_000,
+			payment: 350_000
+		});
+		expect(orders.updateOrder).toHaveBeenCalledTimes(1);
+		expect(orders.issueOrder).toHaveBeenLastCalledWith(7, 3, {
+			payment: 350_000,
+			expected_paid: 50_000
+		});
+	});
+
+	it('известное изменение цены при открытом диалоге останавливает выдачу до запроса', async () => {
+		const { actions, ed } = setup();
+		actions.openIssue();
+		ed.receive(changed);
+		await expect(actions.issue(values)).rejects.toMatchObject({ code: 'conflict' });
+		expect(orders.updateOrder).not.toHaveBeenCalled();
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+	});
+
+	it('если заказ уже выдан на другом компьютере, повторно выдать его нельзя', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		orders.issueOrder.mockRejectedValueOnce(conflict());
+		await expect(actions.issue(values)).rejects.toMatchObject({ code: 'conflict' });
+		expect(orders.issueOrder).toHaveBeenCalledTimes(1);
+		expect(actions.issueOpen).toBe(false);
+		expect(toast.items.at(-1)?.message).toContain('уже выдан');
+	});
+
+	it('409 при сохранении работ в уже выданном заказе оставляет свой вариант для копирования', async () => {
+		const { actions, load } = setup();
+		actions.openIssue();
+		load.mockClear();
+		orders.updateOrder.mockRejectedValueOnce(conflict());
+		orders.getOrder.mockResolvedValueOnce({ ...issued, work_done: 'Замена экрана' });
+		await expect(actions.issue({ ...values, work_done: 'Чистка' })).rejects.toMatchObject({
+			code: 'conflict'
+		});
+		expect(actions.issueOpen).toBe(true);
+		expect(actions.issuedNotice).toContain('уже выдан');
+		expect(load).toHaveBeenCalledOnce();
+		await actions.issue({ ...values, work_done: 'Ещё одна попытка' });
+		expect(orders.updateOrder).toHaveBeenCalledTimes(1);
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+		expect(print.printDocument).not.toHaveBeenCalled();
+	});
+
+	it.each([null, 300_000])(
+		'повтор выдачи с HTTP 200 и суммой %s не предлагает отмену и не печатает акт',
+		async (payment) => {
+			const { actions, ed, load } = setup();
+			printSettings.set({ onIssue: { act: true } });
+			actions.openIssue();
+			load.mockClear();
+			orders.issueOrder.mockResolvedValueOnce({ order: issued, replayed: true });
+			await actions.issue({ ...values, payment });
+			expect(actions.issueOpen).toBe(false);
+			expect(ed.order).toEqual(issued);
+			expect(load).toHaveBeenCalledOnce();
+			expect(toast.items).toHaveLength(1);
+			expect(toast.items[0]?.message).toContain('уже выдан');
+			if (payment !== null) expect(toast.items[0]?.message).toContain('Новый платёж не добавлен');
+			expect(print.printDocument).not.toHaveBeenCalled();
+			await undo.run();
+			expect(orders.changeStatus).not.toHaveBeenCalled();
+		}
+	);
+
 	it('sends payment to /issue and reads payments again', async () => {
 		const { actions, load } = setup();
 		expect(actions.paid).toBe(50_000);
@@ -374,19 +535,29 @@ describe('payments at issue', () => {
 		});
 	});
 
-	it('issues to the selected status without sending an unchecked payment', async () => {
+	it('при отказе от оплаты передаёт показанную сумму платежей вместе с выбранным статусом', async () => {
 		const { actions } = setup();
 		await actions.pickStatus(4, 3);
 		await actions.issue({ ...values, payment: null });
-		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, { status_id: 4 });
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
+			status_id: 4,
+			expected_paid: 50_000
+		});
 		expect(orders.changeStatus).not.toHaveBeenCalled();
+	});
+
+	it('при нулевом остатке проверяет сумму уже внесённых платежей', async () => {
+		const { actions, payments } = setup();
+		payments.paid = initial.final_price!;
+		await actions.issue({ ...values, payment: null });
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, { expected_paid: 350_000 });
 	});
 
 	it('the payments of a different order are not read after issue', async () => {
 		const { actions, switchOrder, load } = setup();
 		orders.issueOrder.mockImplementationOnce(async () => {
 			switchOrder();
-			return issued;
+			return { order: issued, replayed: false };
 		});
 		await actions.issue(values);
 		expect(load).not.toHaveBeenCalled();
@@ -450,8 +621,9 @@ describe('payments at issue', () => {
 
 	it('a payment changing while issue waits for autosave needs a new confirmation', async () => {
 		const { actions, payments, ed } = setup();
-		vi.spyOn(ed.autosave, 'flush').mockImplementationOnce(async () => {
+		vi.spyOn(ed, 'flush').mockImplementationOnce(async () => {
 			payments.paid += 10_000;
+			return true;
 		});
 		await expect(actions.issue(values)).rejects.toThrow();
 		expect(orders.issueOrder).not.toHaveBeenCalled();

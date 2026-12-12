@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Search from '@lucide/svelte/icons/search';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -72,6 +72,7 @@
 
 	// The rows: a new view loads anew and drops the selection.
 	const list = createClientList();
+	onDestroy(() => list.dispose());
 	const query = $derived(clientsViewToQuery(view));
 	const queryKey = $derived(JSON.stringify(query));
 	let selected = $state.raw(new Set<RowId>());
@@ -93,7 +94,7 @@
 			});
 		}
 	});
-	// A new order changes the count and the last order of its client: that row only, no page is read again.
+	// У принятого заказа может быть как новый клиент, так и уже открытая строка.
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			if (change === 'created') list.orderCreated(o);

@@ -3,14 +3,19 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import { isTauri } from '#lib/platform/tauri.js';
 	import { login } from '#lib/api/auth.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { adoptStored, setSessionFoundHandler, setToken } from '#lib/api/session.js';
-	import { safeNext } from '#lib/app/login.js';
+	import { safeNext, saveLogin, savedLogins } from '#lib/app/login.js';
 	import { takeLoginNotices } from '#lib/app/login-notice.js';
 	import { resetSession } from '#lib/app/session-reset.js';
 	import '#lib/app/page-card.css';
 	import { ru } from '#lib/i18n/ru.js';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -36,6 +41,14 @@
 		return goto(next, { replaceState: true });
 	}
 
+	const recent = savedLogins();
+	let passwordField = $state<HTMLInputElement | null>(null);
+	function chooseLogin(loginName: string) {
+		name = loginName;
+		password = '';
+		passwordError = nameError = undefined;
+		passwordField?.focus();
+	}
 	let name = $state('');
 	let password = $state('');
 	let remember = $state(true);
@@ -63,6 +76,7 @@
 		try {
 			const session = await login({ login: name, password, device_label: '' });
 			setToken(session.token, remember, session.user.id);
+			saveLogin(session.user.login);
 			await goToNext();
 		} catch (err) {
 			passwordError = failure(err);
@@ -83,15 +97,40 @@
 			error={nameError}
 			autocomplete="username"
 			autofocus
-		/>
+		>
+			{#snippet suffix()}
+				{#if recent.length}
+					<DropdownMenu
+						label={ru.auth.savedLogins}
+						items={recent.map((label) => ({ label, onselect: () => chooseLogin(label) }))}
+					>
+						{#snippet trigger(props)}
+							<IconButton
+								{...props}
+								icon={ChevronDown}
+								size="sm"
+								label={ru.auth.savedLogins}
+								disabled={busy}
+							/>
+						{/snippet}
+					</DropdownMenu>
+				{/if}
+			{/snippet}
+		</TextInput>
 		<TextInput
 			label={ru.auth.password}
 			type="password"
 			bind:value={password}
+			bind:ref={passwordField}
 			error={passwordError}
 			autocomplete="current-password"
 		/>
 		<Checkbox label={ru.auth.remember} bind:checked={remember} />
 		<Button type="submit" variant="primary" {busy}>{ru.auth.submit}</Button>
+		{#if isTauri()}
+			<Button variant="ghost" href={resolve('connection')} disabled={busy}
+				>{ru.network.connection}</Button
+			>
+		{/if}
 	</form>
 </main>

@@ -535,6 +535,7 @@ async fn unchanged_names_skip_the_collision_check_for_legacy_data() -> Result<()
             color: Set("gray".into()),
             sort_order: Set(100),
             archived: Set(false),
+            warranty_intake: Set(false),
         }
         .insert(t.core.db())
         .await

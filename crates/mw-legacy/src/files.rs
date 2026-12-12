@@ -48,8 +48,11 @@ impl Control {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct StagingMark {
-    /// Папка копии `backups/<время>` при замене: прежние файлы уходят в её `attachments`.
+    /// Папка копии перед заменой.
     backup: Option<PathBuf>,
+    /// Новая версия сохраняет вложения до записи базы. Старые отметки без этого
+    /// поля по-прежнему требуют перенести исходные папки в копию.
+    full_backup: bool,
     /// Прежние папки из `IMPORT_DIRS`, которые были на месте перед записью базы (только при замене).
     previous: Vec<String>,
     /// Из них уже унесены в копию; дописывается после каждого переноса.
@@ -369,7 +372,7 @@ impl Staging {
     }
 
     /// Предварительная отметка перед записью базы. При замене (`backup`) в ней — какие прежние папки
-    /// `attachments_dir` сейчас на месте: только их установка унесёт в копию.
+    /// `attachments_dir` сейчас на месте: только их установка сможет заменить.
     pub(crate) fn mark_pending(
         &mut self,
         attachments_dir: &Path,
@@ -385,6 +388,7 @@ impl Staging {
         };
         let mark = StagingMark {
             backup: backup.map(Path::to_path_buf),
+            full_backup: backup.is_some(),
             previous,
             moved: Vec::new(),
             import_id: None,
@@ -405,7 +409,7 @@ impl Staging {
         Ok(())
     }
 
-    /// Ставит файлы на место; при замене прежние `orders`, `stock` и `legacy` из отметки уходят в копию.
+    /// Ставит файлы на место; при замене убирает только прежние папки из отметки.
     /// Ошибка — файлы не поставлены (остаются в промежуточной папке); неудачная уборка — только предупреждение.
     pub(crate) fn commit(
         mut self,
@@ -459,7 +463,7 @@ fn missing_or_empty(path: &Path) -> bool {
 
 /// Ставит папки из промежуточной папки `dir` на место; годится и для продолжения оборванной установки.
 ///
-/// При замене в копию уходят только прежние папки, отмеченные в `mark.previous` и ещё не унесённые
+/// При замене убираются только прежние папки, отмеченные в `mark.previous` и ещё не унесённые
 /// (`mark.moved` дописывается в отметку после каждого переноса). Отмеченной папки уже нет — она
 /// унесена до обрыва; в копии такая папка уже есть — ошибка, ничего не сливается.
 /// Папка ставится, только если на её месте ничего нет или пусто; иначе — ошибка, `dir` остаётся.
@@ -472,13 +476,27 @@ fn place(
     warnings: &mut Warnings,
 ) -> Result<(), LegacyError> {
     if let Some(backup) = mark.backup.clone() {
-        let saved = backup.join("attachments");
+        // Полную копию уже опубликовали до записи базы. Старые папки временно
+        // убираем внутрь промежуточной, откуда их удалит успешная установка.
+        let saved = if mark.full_backup {
+            dir.join(".previous")
+        } else {
+            backup.join("attachments")
+        };
         for name in mark.previous.clone() {
             if mark.moved.contains(&name) {
                 continue;
             }
             let old = attachments_dir.join(&name);
             if present(&old) {
+                if mark.full_backup
+                    && !mw_core::attachments::matches_backup(
+                        &old,
+                        &backup.join("attachments").join(&name),
+                    )
+                {
+                    return Err(LegacyError::AttachmentsNotEmpty(old));
+                }
                 let to = saved.join(&name);
                 if present(&to) {
                     return Err(LegacyError::AttachmentsNotEmpty(to));
@@ -749,6 +767,7 @@ mod tests {
     fn mark(import_id: Option<i64>) -> StagingMark {
         StagingMark {
             backup: None,
+            full_backup: false,
             previous: Vec::new(),
             moved: Vec::new(),
             import_id,
@@ -763,6 +782,7 @@ mod tests {
     fn replace_mark(att: &Path, previous: &[&str], moved: &[&str]) -> StagingMark {
         StagingMark {
             backup: Some(att.join("backup")),
+            full_backup: false,
             previous: previous.iter().map(|s| (*s).to_owned()).collect(),
             moved: moved.iter().map(|s| (*s).to_owned()).collect(),
             import_id: Some(1),

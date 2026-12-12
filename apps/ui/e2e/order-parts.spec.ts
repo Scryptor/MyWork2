@@ -265,3 +265,22 @@ test('without stock_view the block only lists', async ({ page, browser }) => {
 		await request.dispose();
 	}
 });
+
+test('при готовности заказа видны списанные детали и доступен подбор со склада', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	const request = await api(page);
+	const model = uniq('Модель');
+	const item = await makeItem(request, uniq('Деталь'), 2);
+	const order = await createOrder(request, { model });
+	await writeOff(request, order.id, item.id, 1);
+	const panel = await openPanel(page, model, order.id);
+	await panel.getByRole('radio', { name: 'Готов' }).check();
+	const prompt = panel.getByRole('region', { name: 'Проверьте запчасти' });
+	await expect(prompt.getByRole('listitem')).toContainText('× 1');
+	await prompt.getByRole('button', { name: 'Добавить со склада' }).click();
+	await expect(page.getByRole('dialog', { name: 'Запчасть со склада' })).toBeVisible();
+	expect(await itemQuantity(request, item.id)).toBe(1);
+	await request.dispose();
+});

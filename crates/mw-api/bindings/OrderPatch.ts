@@ -58,6 +58,10 @@ completeness?: string,
  */
 device_condition?: string, 
 /**
+ * Запчасть клиента. Пустая строка — деталь без уточнения, null — снять отметку.
+ */
+client_part?: string | null, 
+/**
  * Неисправность со слов клиента.
  */
 malfunction?: string, 

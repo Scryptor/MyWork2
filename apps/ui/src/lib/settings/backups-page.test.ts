@@ -173,6 +173,32 @@ describe('the copies', () => {
 		expect(screen.getByText('Копия ушла в папку по умолчанию')).toBeInTheDocument();
 	});
 
+	it('waits for the local restore check before offering a restart', async () => {
+		const user = userEvent.setup();
+		const target = copy('s', 'before_import', '2026-11-25T10:00:00');
+		const pending = { copy: target, requested_at: '2026-11-25T11:00:00', requested_by: 'Тест' };
+		api.getBackups
+			.mockResolvedValueOnce(overview({ copies: [target] }))
+			.mockResolvedValue(overview({ pending }));
+		let finish!: () => void;
+		api.requestRestore.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = () => resolve(pending);
+			})
+		);
+		render(Page);
+		await user.click(await screen.findByRole('button', { name: /^Восстановить копию от/ }));
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog).toHaveTextContent('Проверка базы и вложений может занять несколько минут');
+		const confirm = within(dialog).getByRole('button', { name: 'Восстановить' });
+		await user.click(confirm);
+		expect(confirm).toHaveAttribute('aria-busy', 'true');
+		expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled();
+		finish();
+		await waitFor(() => expect(dialog).not.toBeInTheDocument());
+		expect(await screen.findByText(/при следующем запуске программы/)).toBeInTheDocument();
+	});
+
 	it('asks before deleting a copy', async () => {
 		const user = userEvent.setup();
 		api.getBackups.mockResolvedValue(
@@ -511,5 +537,42 @@ describe('the settings of the copies', () => {
 		api.getBackups.mockResolvedValue(overview({ folder_problem: 'Папка только для чтения' }));
 		render(Page);
 		expect(await screen.findByText('Папка только для чтения')).toBeInTheDocument();
+	});
+});
+
+describe('automatic backup status and retry', () => {
+	it('shows the last automatic success and failure independently of a manual copy', async () => {
+		api.getBackups.mockResolvedValue(
+			overview({
+				last_auto_at: '2026-11-24T03:00:00',
+				auto_error: 'Недостаточно места в папке копий',
+				copies: [
+					copy('c2', 'manual', '2026-11-25T10:00:00'),
+					copy('c1', 'before_import', '2026-11-24T09:00:00')
+				]
+			})
+		);
+		render(Page);
+		expect(
+			await screen.findByText(/Последняя удачная автокопия.*24 ноября 2026, 03:00/)
+		).toBeInTheDocument();
+		expect(screen.getByText('Недостаточно места в папке копий')).toBeInTheDocument();
+		expect(screen.getByText('Перед импортом')).toBeInTheDocument();
+	});
+
+	it('retries both a failed request and an unreadable copy folder', async () => {
+		const user = userEvent.setup();
+		api.getBackups
+			.mockRejectedValueOnce(new ApiError(0, 'network', 'Сервер недоступен', null))
+			.mockResolvedValueOnce(overview({ list_error: 'Папка недоступна' }))
+			.mockResolvedValue(overview({ copies: [copy('a', 'auto', '2026-11-24T03:00:00')] }));
+		render(Page);
+		expect(await screen.findByText('Сервер недоступен')).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByText('Папка недоступна')).toBeInTheDocument();
+		expect(screen.queryByText('Копий пока нет')).not.toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByText('Авто')).toBeInTheDocument();
+		expect(screen.queryByText('Папка недоступна')).not.toBeInTheDocument();
 	});
 });

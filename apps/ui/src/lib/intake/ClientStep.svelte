@@ -7,10 +7,15 @@
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import type { Client } from '$api/Client';
+	import type { ClientListItem } from '$api/ClientListItem';
+	import type { ClientListQuery } from '$api/ClientListQuery';
 	import type { ClientSuggestionField } from '$api/ClientSuggestionField';
 	import type { ClientPhone } from '$api/ClientPhone';
 	import { errorMessage } from '#lib/api/client.js';
-	import { getClient, suggestClients } from '#lib/api/clients.js';
+	import { getClient, suggestClients, listClients } from '#lib/api/clients.js';
+	import { createPagedList } from '#lib/app/paged-list.svelte.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import { displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Avatar from '#lib/ui/Avatar.svelte';
@@ -45,6 +50,74 @@
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
 	let addressOpen = $state(untrack(() => draft.address !== ''));
+	const directory = createPagedList<ClientListItem, ClientListQuery>(listClients);
+	let picking = $state(false);
+	let query = $state('');
+	let searched = $state('');
+	let more = $state(false);
+	let pickingId = $state<number | null>(null);
+	let pickError = $state<string | null>(null);
+	let requestId = 0;
+
+	function openDirectory() {
+		query = '';
+		searched = '';
+		pickError = null;
+		picking = true;
+	}
+
+	$effect(() => {
+		if (!picking) return;
+		const q = query.trim();
+		const load = () => {
+			searched = q;
+			more = false;
+			pickError = null;
+			directory.load({ query: q, sort: 'name' });
+		};
+		if (!q) untrack(load);
+		else {
+			const timer = setTimeout(load, 200);
+			return () => clearTimeout(timer);
+		}
+	});
+
+	function moreClients() {
+		more = true;
+		directory.loadMore();
+	}
+
+	$effect(() => {
+		if (!picking) return;
+		const unsubscribe = submitShortcut(() => {
+			const [first] = directory.rows;
+			if (first && directory.total === 1 && !directory.loading && query.trim() === searched)
+				void pick(first.id);
+		});
+		return () => {
+			unsubscribe();
+			directory.dispose();
+			requestId++;
+			pickingId = null;
+		};
+	});
+
+	async function pick(id: number) {
+		if (pickingId !== null) return;
+		const mine = ++requestId;
+		pickingId = id;
+		pickError = null;
+		try {
+			const client = await getClient(id);
+			if (!picking || requestId !== mine) return;
+			picking = false;
+			choose(client);
+		} catch (e) {
+			if (picking && requestId === mine) pickError = t.clientFailed(errorMessage(e));
+		} finally {
+			if (mine === requestId) pickingId = null;
+		}
+	}
 
 	// The chosen client as the server has them (also for a draft or a prefill that has only the number).
 	$effect(() => {
@@ -116,6 +189,7 @@
 			<span class="num">{phoneLine(p, i === 0 && c.phones.length > 1)}</span>
 		{/each}
 	</div>
+	{#if c.address}<p>{c.address}</p>{/if}
 	{#if c.source}<p class="muted">{t.sourceLine(c.source)}</p>{/if}
 	{#if c.note}<p class="note">{c.note}</p>{/if}
 {/snippet}
@@ -127,6 +201,9 @@
 {/snippet}
 
 <Section title={t.client}>
+	{#snippet actions()}
+		<Button size="sm" onclick={openDirectory}>{t.pickClient}</Button>
+	{/snippet}
 	{#if draft.clientId !== null}
 		<section class="client" aria-label={t.chosen}>
 			{#if chosen}
@@ -211,7 +288,80 @@
 	{/if}
 </Section>
 
+<Dialog bind:open={picking} title={t.directory}>
+	<div class="grid">
+		<TextInput
+			label={t.directorySearch}
+			type="search"
+			placeholder={t.directoryHint}
+			bind:value={query}
+			disabled={pickingId !== null}
+		/>
+		{#if pickError}<Callout tone="danger">{pickError}</Callout>{/if}
+		{#if query.trim() !== searched || (directory.loading && !more)}
+			<p role="status">{ru.common.loading}</p>
+		{:else}
+			<div class="results">
+				{#each directory.rows as c (c.id)}
+					<button
+						class="result"
+						type="button"
+						disabled={pickingId !== null}
+						aria-busy={pickingId === c.id}
+						onclick={() => void pick(c.id)}
+					>
+						<strong>{displayName(c.full_name) || t.noName}</strong>
+						{#if c.blacklisted}<span class="error">{t.blacklisted}</span>{/if}
+						{#each c.phones as p, i (i)}
+							<span class="num">{phoneLine(p, i === 0 && c.phones.length > 1)}</span>
+						{/each}
+						{#if c.source}<span class="muted">{t.sourceLine(c.source)}</span>{/if}
+					</button>
+				{:else}
+					{#if !directory.error}<p role="status">{ru.common.nothingFound}</p>{/if}
+				{/each}
+			</div>
+			{#if directory.error}
+				<Callout tone="danger">{errorMessage(directory.error)}</Callout>
+				<Button
+					onclick={() =>
+						directory.rows.length
+							? moreClients()
+							: directory.load({ query: searched, sort: 'name' })}>{ru.common.retry}</Button
+				>
+			{:else if directory.rows.length < directory.total}
+				<Button busy={directory.loading} onclick={moreClients}>{ru.card.showMore}</Button>
+			{/if}
+		{/if}
+	</div>
+</Dialog>
+
 <style>
+	.results {
+		display: grid;
+		max-height: 45dvh;
+		overflow-y: auto;
+	}
+	.result {
+		display: flex;
+		flex-direction: column;
+		align-items: start;
+		gap: var(--space-1);
+		border: 0;
+		border-bottom: 1px solid var(--border);
+		padding: var(--space-2);
+		background: transparent;
+		text-align: start;
+		color: var(--text);
+		font: inherit;
+		overflow-wrap: anywhere;
+		cursor: pointer;
+	}
+	.result:hover,
+	.result:focus-visible {
+		background: var(--accent-soft);
+	}
+
 	.grid {
 		display: grid;
 		gap: var(--space-3);

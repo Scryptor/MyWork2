@@ -35,6 +35,12 @@ export interface PagedList<Row, Q> {
 	load(q: Q): void;
 	/** The next page; after a failure it may be asked again, the rows that came stay. */
 	loadMore(): void;
+	/** Перечитать загруженные страницы по текущему запросу в фоне. */
+	refresh(): void;
+	/** Добавить ожидаемую новую строку сверху, сверив порядок и итог с сервером. */
+	refreshFirst(id: number): void;
+	/** Список закрыт: отменить запросы и отложенные повторы. */
+	dispose(): void;
 	/**
 	 * The row of this id as `change` makes it; `change` gives undefined to leave it as it is (an older
 	 * answer). A row not in the list is not added.
@@ -52,6 +58,97 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 	let query = {} as Q;
 	let controller: AbortController | null = null;
 
+	let background: AbortController | null = null;
+	let refreshPending = false;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	let retryDelay = 1000;
+
+	function cancelBackground() {
+		clearTimeout(retry);
+		retry = undefined;
+		background?.abort();
+		background = null;
+	}
+
+	async function refreshWhenIdle(expectedFirst?: number) {
+		if (!refreshPending || controller || background || retry !== undefined) return;
+		refreshPending = false;
+		const mine = new AbortController();
+		background = mine;
+		const previousCount = rows.length;
+		const previousTotal = total;
+		const previousLast = rows.at(-1)?.id;
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- временный результат, в состояние попадёт готовый массив
+		const updated = new Map<number, Row>();
+		let wanted = Math.max(PAGE_SIZE, previousCount);
+		let offset = 0;
+		try {
+			// После приёма новый клиент обычно первый. При смене сортировки, одновременных
+			// записях или совпадении времени до секунды порядок определяет сервер.
+			if (expectedFirst !== undefined) {
+				const page = await fetchPage({ ...query, limit: 1, offset: 0 }, mine.signal);
+				if (mine.signal.aborted) return;
+				const first = page.items[0];
+				if (first?.id === expectedFirst && page.total === previousTotal + 1) {
+					rows = [first, ...rows];
+					total = page.total;
+					return;
+				}
+				// Весь результат фильтра уже на экране, новый клиент в него не попал.
+				if (
+					page.total === previousTotal &&
+					previousTotal === previousCount &&
+					first?.id !== expectedFirst
+				)
+					return;
+			}
+			let newTotal: number;
+			do {
+				// Больше 500 строк за один запрос ядро не допускает.
+				const limit = Math.min(500, wanted - offset);
+				const page = await fetchPage({ ...query, limit, offset }, mine.signal);
+				if (mine.signal.aborted) return;
+				for (const row of page.items) updated.set(row.id, row);
+				offset += page.items.length;
+				newTotal = page.total;
+				if (page.items.length < limit || offset >= newTotal) break;
+				// Новый заказ мог сдвинуть отмеченные строки за прежнюю нижнюю границу.
+				if (previousLast !== undefined && !updated.has(previousLast)) {
+					wanted = Math.max(wanted, previousCount + newTotal - previousTotal);
+				} else if (previousCount === previousTotal && previousLast !== undefined) {
+					// В полностью открытом списке покажется и приём, отсортированный в конец.
+					wanted = Math.max(wanted, Math.min(newTotal, previousCount + PAGE_SIZE));
+				}
+			} while (offset < wanted);
+			rows = [...updated.values()];
+			total = newTotal;
+			error = null;
+			retryDelay = 1000;
+		} catch (e) {
+			if (mine.signal.aborted) return;
+			if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+				rows = [];
+				total = 0;
+				error = e;
+				refreshPending = false;
+				return;
+			}
+			if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) {
+				refreshPending = true;
+				retry = setTimeout(() => {
+					retry = undefined;
+					void refreshWhenIdle();
+				}, retryDelay);
+				retryDelay = Math.min(retryDelay * 2, 30_000);
+			}
+		} finally {
+			if (background === mine) {
+				background = null;
+				void refreshWhenIdle();
+			}
+		}
+	}
+
 	function request(offset: number, done: (p: Page<Row>) => void, failed: () => void) {
 		controller?.abort();
 		const mine = new AbortController();
@@ -64,6 +161,7 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 				controller = null;
 				loading = false;
 				done(page);
+				void refreshWhenIdle();
 			},
 			(e: unknown) => {
 				if (controller !== mine || isAbort(e)) return;
@@ -71,6 +169,7 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 				loading = false;
 				error = asApiError(e);
 				failed();
+				void refreshWhenIdle();
 			}
 		);
 	}
@@ -89,6 +188,9 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 			return error;
 		},
 		load(q) {
+			cancelBackground();
+			refreshPending = false;
+			retryDelay = 1000;
 			query = { ...q };
 			request(
 				0,
@@ -104,6 +206,8 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 		},
 		loadMore() {
 			if (loading || rows.length >= total) return;
+			if (background) refreshPending = true;
+			cancelBackground();
 			request(
 				rows.length,
 				(page) => {
@@ -115,12 +219,33 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 				() => {}
 			);
 		},
+		refresh() {
+			refreshPending = true;
+			void refreshWhenIdle();
+		},
+		refreshFirst(id) {
+			refreshPending = true;
+			void refreshWhenIdle(id);
+		},
+		dispose() {
+			cancelBackground();
+			refreshPending = false;
+			controller?.abort();
+			controller = null;
+		},
 		update(id, change) {
 			const at = rows.findIndex((r) => r.id === id);
 			const row = rows[at];
 			if (row === undefined) return;
 			const next = change(row);
-			if (next !== undefined) rows = rows.with(at, next);
+			if (next === undefined) return;
+			rows = rows.with(at, next);
+			// Ответ фонового запроса, начатого до местной записи, уже устарел.
+			if (background) {
+				cancelBackground();
+				refreshPending = true;
+				void refreshWhenIdle();
+			}
 		}
 	};
 }

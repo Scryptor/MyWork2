@@ -766,3 +766,97 @@ async fn timeline_is_capped_at_600_points() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        relax_issue(&t).await;
+        let core = &t.core;
+        let who = admin();
+        assert!(matches!(
+            core.debt_report(&actor_with(&[])).await,
+            Err(CoreError::Forbidden(Permission::ReportsView))
+        ));
+        let reader = actor_with(&[Permission::ReportsView]);
+        assert!(core.debt_report(&reader).await?.clients.is_empty());
+
+        let mut ids = Vec::new();
+        let mut client = sample_new_order().client;
+        for (i, price) in [1000, 500, 300, 100, 40, 35, 18].into_iter().enumerate() {
+            let o = core
+                .create_order(
+                    &who,
+                    NewOrder {
+                        client,
+                        prepayment: if i == 0 { rub(200) } else { Money::ZERO },
+                        ..sample_new_order()
+                    },
+                )
+                .await?;
+            client = if i == 5 {
+                sample_new_order().client
+            } else {
+                ClientRef::Existing(o.client_id)
+            };
+            let o = core
+                .update_order(
+                    &who,
+                    o.id,
+                    o.version,
+                    OrderPatch {
+                        final_price: Some(Some(rub(price))),
+                        discount: Some(if i == 0 { rub(100) } else { Money::ZERO }),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            ids.push(o.id);
+            if i == 3 {
+                continue;
+            }
+            let o = core.issue_order(&who, o.id, o.version).await?;
+            if i == 4 {
+                core.delete_order(&who, o.id, o.version).await?;
+            }
+            if i == 5 {
+                let open = status_id_by_kind(core, StatusKind::Open).await;
+                core.change_status(&who, o.id, o.version, open).await?;
+            }
+        }
+        let payment = |amount, key: &str| mw_core::NewOrderPayment {
+            day: core.now().date(),
+            amount: rub(amount),
+            request_key: key.to_owned(),
+            received_by: String::new(),
+        };
+        core.add_order_payment(&who, ids[0], payment(250, "part"))
+            .await?;
+        core.add_order_payment(&who, ids[2], payment(350, "over"))
+            .await?;
+        let report = core.debt_report(&reader).await?;
+        assert_eq!(report.total, rub(968), "{}", t.label);
+        assert_eq!(report.clients.len(), 2);
+        let first = &report.clients[0];
+        let second = &report.clients[1];
+        assert_eq!(first.client_name, second.client_name);
+        assert_ne!(first.client_id, second.client_id);
+        assert_eq!(first.total, rub(950));
+        assert_eq!(
+            first
+                .orders
+                .iter()
+                .map(|o| (o.id, o.remaining))
+                .collect::<Vec<_>>(),
+            [(ids[0], rub(450)), (ids[1], rub(500))]
+        );
+        assert_eq!(second.total, rub(18));
+        assert_eq!(first.orders[0].issued_at, Some(core.now()));
+        core.add_order_payment(&who, ids[0], payment(450, "rest"))
+            .await?;
+        let report = core.debt_report(&reader).await?;
+        assert_eq!(report.total, rub(518));
+        assert_eq!(report.clients[0].orders.len(), 1);
+    }
+    Ok(())
+}

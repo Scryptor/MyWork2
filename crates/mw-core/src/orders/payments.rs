@@ -398,6 +398,7 @@ impl Core {
         .await?;
         let payments = order_payments(&tx, order_id).await?;
         tx.commit().await?;
+        self.order_updates.send_replace(());
         Ok(payments)
     }
 
@@ -440,6 +441,7 @@ impl Core {
         .await?;
         let payments = order_payments(&tx, order_id).await?;
         tx.commit().await?;
+        self.order_updates.send_replace(());
         Ok(payments)
     }
 

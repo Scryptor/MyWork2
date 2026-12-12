@@ -45,6 +45,12 @@ async fn default_status_id(conn: &impl ConnectionTrait) -> Result<Option<i64>, C
 }
 
 impl Core {
+    /// Список действующих заказов доступен каждому вошедшему пользователю. Несколько приёмов
+    /// могут дать один сигнал: подписчик перечитывает свой список со своими фильтрами и правами.
+    pub fn subscribe_order_creations(&self, _actor: &Actor) -> tokio::sync::watch::Receiver<()> {
+        self.order_creations.subscribe()
+    }
+
     /// Приём устройства: клиент, заказ, штрихкод и запись журнала в одной транзакции.
     /// Повтор с тем же `request_key` возвращает уже созданный заказ.
     pub async fn create_order(&self, actor: &Actor, new: NewOrder) -> Result<Order, CoreError> {
@@ -225,6 +231,7 @@ impl Core {
             device_pattern: Set(device_pattern),
             completeness: Set(trimmed(&new.completeness)),
             device_condition: Set(trimmed(&new.device_condition)),
+            client_part: Set(new.client_part.as_deref().map(trimmed)),
             malfunction: Set(malfunction),
             work_done: Set(String::new()),
             internal_comment: Set(trimmed(&new.internal_comment)),
@@ -339,6 +346,7 @@ impl Core {
             None => Vec::new(),
         };
         tx.commit().await?;
+        self.order_creations.send_replace(());
         if !moved.is_empty() {
             self.move_draft_files(model.id, moved).await;
         }

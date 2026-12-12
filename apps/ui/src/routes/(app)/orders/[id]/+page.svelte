@@ -11,7 +11,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { Client } from '$api/Client';
-	import { listDictionary } from '#lib/api/catalogs.js';
+	import { listDictionary, dictionaryUsage } from '#lib/api/catalogs.js';
+	import { loadDictionaries } from '#lib/intake/ranking.js';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { getClient } from '#lib/api/clients.js';
 	import { listMasters } from '#lib/api/masters.js';
@@ -25,7 +26,11 @@
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { closeEditor, OrderActions, unsavedText } from '#lib/orders/actions.svelte.js';
 	import { createCardHistory } from '#lib/orders/card-history.svelte.js';
-	import { createOrderEditor, type OrderEditor } from '#lib/orders/editor.svelte.js';
+	import {
+		createOrderEditor,
+		watchOpenOrder,
+		type OrderEditor
+	} from '#lib/orders/editor.svelte.js';
 	import { dispute } from '#lib/orders/dispute.svelte.js';
 	import { onOrderChanged } from '#lib/orders/events.js';
 	import { historyItems, statusTimeline, warrantyCases } from '#lib/orders/history.js';
@@ -75,10 +80,22 @@
 	let dictionaries = $state.raw<{
 		masters: MasterList;
 		warranty: string[];
+		work_done: string[];
+		completeness: string[];
+		condition: string[];
 		device_type: string[];
 		brand: string[];
 		color: string[];
-	}>({ masters: null, warranty: [], device_type: [], brand: [], color: [] });
+	}>({
+		masters: null,
+		warranty: [],
+		work_done: [],
+		completeness: [],
+		condition: [],
+		device_type: [],
+		brand: [],
+		color: []
+	});
 
 	const orderActions = new OrderActions(
 		() => editor,
@@ -97,7 +114,15 @@
 	// The dictionaries of the fields, once per opening of the card: settings may have changed. The masters
 	// on their own: dictionaries not read leave them, and the other way round.
 	$effect(() => {
-		const kinds = ['warranty', 'device_type', 'brand', 'color'] as const;
+		const kinds = [
+			'warranty',
+			'work_done',
+			'device_type',
+			'brand',
+			'color',
+			'completeness',
+			'condition'
+		] as const;
 		let current = true;
 		listMasters().then(
 			(masters) => {
@@ -108,18 +133,12 @@
 				if (current) dictionaries = { ...dictionaries, masters: 'failed' };
 			}
 		);
-		Promise.all(kinds.map((k) => listDictionary(k))).then(
+		void loadDictionaries(
+			kinds,
+			['completeness', 'condition'],
+			{ list: (k) => listDictionary(k), usage: dictionaryUsage },
 			(lists) => {
-				if (!current) return;
-				dictionaries = {
-					...dictionaries,
-					...(Object.fromEntries(
-						kinds.map((k, i) => [k, (lists[i] ?? []).map((d) => d.value)])
-					) as Omit<typeof dictionaries, 'masters'>)
-				};
-			},
-			() => {
-				// Without them the fields still take any text.
+				if (current) dictionaries = { ...dictionaries, ...lists };
 			}
 		);
 		return () => {
@@ -167,13 +186,19 @@
 	async function loadClient(clientId: number) {
 		try {
 			const found = await getClient(clientId);
-			if (editor?.order.client_id === clientId) client = found;
+			if (
+				editor?.order.client_id === clientId &&
+				(client?.id !== clientId || found.version >= client.version)
+			)
+				client = found;
 		} catch {
 			// No right to see clients, or no connection: «Клиент № …» stays.
 		}
 	}
 
 	function swap(next: OrderEditor | null) {
+		orderActions.finishReview();
+		orderActions.warrantyOpen = false;
 		const old = editor;
 		editor = next;
 		media?.detach();
@@ -190,6 +215,13 @@
 
 	// Changes made elsewhere in the program (an undo, a bulk action, the panel) reach the card.
 	$effect(() => onOrderChanged((o) => editor?.receive(o)));
+	$effect(() =>
+		watchOpenOrder(
+			editor,
+			() => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
+			{ loadClient, payments, parts }
+		)
+	);
 	// The scanner or Ctrl K asking for this very order shows the card, not a panel over it.
 	$effect(() => {
 		const n = id;
@@ -219,12 +251,19 @@
 	const timeline = $derived(statusTimeline(journal.timeline));
 	const cases = $derived(warrantyCases(journal.timeline));
 
+	let orderFields = $state<ReturnType<typeof OrderFields> | null>(null);
+	function hasChanges(ed: OrderEditor) {
+		// «Назад» и закрытие вкладки могут не снять фокус с поля до проверки правок.
+		orderFields?.commitDeviceNotes();
+		return ed.unsaved;
+	}
+
 	/**
 	 * Before the card is left what is typed is saved. When it cannot be (no connection, a conflict to
 	 * decide) the user stays here, the toast says why; false: stay.
 	 */
 	async function saved(ed: OrderEditor): Promise<boolean> {
-		if (!ed.unsaved) return true;
+		if (!hasChanges(ed)) return true;
 		const ok = await ed.leave(() => dispute.ask(ed.order.id));
 		// A dispute left undecided was asked about in its own dialog.
 		if (!ok && editor === ed && ed.conflicts.size === 0)
@@ -255,13 +294,16 @@
 	// Closing or reloading the tab with unsaved changes gets the browser's own question. The sign-in page
 	// is not held (`leaveGuard`): without a session nothing can be saved, and leaving the card tells what
 	// was lost.
-	leaveGuard<OrderEditor>({ editor: () => editor, unsaved: (ed) => ed.unsaved, saved });
+	leaveGuard<OrderEditor>({ editor: () => editor, unsaved: hasChanges, saved });
 
 	// «Выдать» on Ctrl/⌘+Enter and the act on Ctrl/⌘P; the order panel over the card has its own.
 	$effect(() => orderActions.issueShortcut(() => orderPanel.id === null));
 	$effect(() => orderActions.printShortcut(() => orderPanel.id === null));
 
 	let tab = $state('order');
+	$effect(() => {
+		if (orderActions.reviewParts) tab = 'order';
+	});
 	const TABS = [
 		{ value: 'order', label: c.order },
 		{ value: 'history', label: c.history },
@@ -274,7 +316,11 @@
 
 {#snippet fields(ed: OrderEditor)}
 	{#key ed}
+		{#if parts && orderActions.reviewParts}
+			<OrderParts {parts} onreviewed={() => orderActions.finishReview()} />
+		{/if}
 		<OrderFields
+			bind:this={orderFields}
 			order={ed.order}
 			autosave={ed.autosave}
 			client={shownClient}
@@ -297,7 +343,7 @@
 			canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}
 		/>
 		<!-- One column (narrow): «Запчасти» sit in the main tab, by the «Расходы» they explain. -->
-		{#if parts && !display.cardColumns}
+		{#if parts && !orderActions.reviewParts && !display.cardColumns}
 			<OrderParts {parts} orderDeleted={ed.order.deleted_at !== null} />
 		{/if}
 	{/key}
@@ -373,7 +419,7 @@
 		</TabPane>
 		<TabPane value="files" bare={display.cardColumns}>
 			<div class="group">
-				{#if parts && order && display.cardColumns}
+				{#if parts && order && !orderActions.reviewParts && display.cardColumns}
 					<div class="s2">
 						<OrderParts {parts} orderDeleted={order.deleted_at !== null} />
 					</div>
@@ -429,6 +475,11 @@
 		</div>
 		{#if order && editor}
 			<p class="meta num">
+				{#if issued && canEdit && !order.deleted_at}
+					<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
+						>{t.warrantyCase}</Button
+					>
+				{/if}
 				<span>{t.received(formatRelative(order.received_at, serverClock.now()))}</span>
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
 				<SaveIndicator {editor} />

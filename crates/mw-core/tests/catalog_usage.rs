@@ -429,3 +429,39 @@ async fn usage_counts_need_settings_intake_or_edit() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn client_part_distinguishes_absent_unspecified_and_named() -> Result<(), CoreError> {
+    use mw_core::OrderPatch;
+
+    for t in cores().await {
+        let kind = DictionaryKind::ClientPart;
+        let display = item_id(&t.core, kind, "Дисплей").await;
+        let id = order_with(&t.core, |o| o.client_part = Some(" Дисплей ".into())).await;
+        let o = t.core.get_order(&admin(), id).await?;
+        assert_eq!(o.client_part.as_deref(), Some("Дисплей"));
+        let unnamed = order_with(&t.core, |o| o.client_part = Some("  ".into())).await;
+        assert_eq!(
+            t.core
+                .get_order(&admin(), unnamed)
+                .await?
+                .client_part
+                .as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            usage(&t.core.dictionary_usage(&admin(), kind).await?),
+            [(display, 1)]
+        );
+        let no_op = OrderPatch {
+            client_part: Some(o.client_part.clone()),
+            ..Default::default()
+        };
+        assert_eq!(t.core.update_order(&admin(), id, 0, no_op).await?, o);
+        let clear: OrderPatch = serde_json::from_str(r#"{"client_part": null}"#).unwrap();
+        let cleared = t.core.update_order(&admin(), id, o.version, clear).await?;
+        assert_eq!(cleared.client_part, None);
+        assert!(t.core.dictionary_usage(&admin(), kind).await?.is_empty());
+    }
+    Ok(())
+}

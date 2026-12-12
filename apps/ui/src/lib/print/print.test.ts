@@ -141,6 +141,16 @@ describe('the printer of a document', () => {
 		}
 	});
 
+	it('использует разовое число копий в PDF и GDI и сохраняет настройку', async () => {
+		await printDocument('issue_act', { orderId: 7 }, { copies: 4 });
+		expect(platform.printPdf).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 4 }));
+		platform.printFormat.mockResolvedValue('png');
+		await printDocument('issue_act', { orderId: 7 }, { copies: 3 });
+		expect(platform.printPages).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 3 }));
+		await printDocument('issue_act', { orderId: 7 });
+		expect(platform.printPages).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 2 }));
+	});
+
 	it('prints a PDF on that printer and says where it went', async () => {
 		await printDocument('sticker', { orderId: 42 });
 		expect(documents.documentPdf).toHaveBeenCalledWith(
@@ -558,21 +568,10 @@ describe('Ctrl/⌘P', () => {
 	});
 });
 
-describe('the act of an issue', () => {
-	it('is the one after warranty when the order is issued from «Принят по гарантии»', () => {
-		expect(issueKind('Принят по гарантии')).toBe('warranty_issue_act');
-	});
-
-	it('finds that status as the server does: case and spaces do not matter (normalize_search)', () => {
-		for (const name of ['ПРИНЯТ ПО ГАРАНТИИ', 'принят по Гарантии', '  Принят  по\tгарантии ']) {
-			expect(issueKind(name), name).toBe('warranty_issue_act');
-		}
-	});
-
-	it('is the ordinary issue act from any other status, or an unknown one', () => {
-		for (const name of ['Готов', 'Принят', 'В работе', 'Принят по гарантии (старый)', '']) {
-			expect(issueKind(name), name).toBe('issue_act');
-		}
+describe('Вид акта при выдаче', () => {
+	it('использует признак статуса до выдачи', () => {
+		expect(issueKind(true)).toBe('warranty_issue_act');
+		expect(issueKind(false)).toBe('issue_act');
 		expect(issueKind(undefined)).toBe('issue_act');
 	});
 });

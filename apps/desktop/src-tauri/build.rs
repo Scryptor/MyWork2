@@ -7,6 +7,13 @@ const COMMANDS: &[&str] = &[
     "print_pages",
     "restart_app",
     "open_folder",
+    "network_status",
+    "set_host",
+    "find_workshops",
+    "inspect_workshop",
+    "forget_workshop",
+    "use_workshop",
+    "leave_workshop",
 ];
 
 fn main() {

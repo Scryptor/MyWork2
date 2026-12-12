@@ -30,3 +30,29 @@ export function loginPath(path: string): '/login' | `/login?next=${string}` {
 export function isSignIn(url: URL): boolean {
 	return url.pathname === '/login';
 }
+
+const SAVED_LOGINS = 'mw.logins';
+
+/** История имён на этом устройстве не зависит от сохранения сеанса. */
+export function savedLogins(): string[] {
+	try {
+		const stored: unknown = JSON.parse(localStorage.getItem(SAVED_LOGINS) ?? '[]');
+		return Array.isArray(stored)
+			? [...new Set(stored.filter((v): v is string => typeof v === 'string' && v.trim() !== ''))]
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+/** Сохраняем только каноническое имя из ответа сервера после успешного входа. */
+export function saveLogin(login: string): void {
+	try {
+		localStorage.setItem(
+			SAVED_LOGINS,
+			JSON.stringify([login, ...savedLogins().filter((v) => v !== login)])
+		);
+	} catch {
+		// Вход доступен и в браузере с отключённым локальным хранилищем.
+	}
+}

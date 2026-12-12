@@ -179,7 +179,7 @@ pub struct NewServicePoint {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ClientListQuery {
-    /// Часть имени или телефона; без учёта регистра. Пусто — все клиенты.
+    /// Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.
     pub query: Option<String>,
     /// Поле сортировки; по умолчанию дата последнего заказа, новые сверху, без заказов в конце.
     pub sort: Option<mw_core::ClientSortField>,
@@ -217,7 +217,7 @@ impl ClientListQuery {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ClientExportQuery {
-    /// Часть имени или телефона; без учёта регистра. Пусто — все клиенты.
+    /// Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.
     pub query: Option<String>,
     /// Поле сортировки; по умолчанию дата последнего заказа, новые сверху, без заказов в конце.
     pub sort: Option<mw_core::ClientSortField>,
@@ -250,7 +250,7 @@ impl ClientExportQuery {
 pub struct ContactsExportQuery {
     /// Формат файла: `csv` (Google Контакты) или `vcard`.
     pub format: mw_core::ContactsFormat,
-    /// Часть имени или телефона; без учёта регистра. Пусто — все клиенты.
+    /// Поиск по имени, телефонам и пометкам, адресу, заметке, источнику и отметке «Чёрный список». Пусто — все клиенты.
     pub query: Option<String>,
     /// Поле сортировки; по умолчанию дата последнего заказа, новые сверху, без заказов в конце.
     pub sort: Option<mw_core::ClientSortField>,
@@ -1016,6 +1016,8 @@ pub struct TemplatePreview {
 /// Документ как страницы PNG.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, ToSchema)]
 pub struct DocumentPages {
+    /// Раскладка экземпляров в построенном документе.
+    pub layout: mw_domain::document_template::Layout,
     /// Разрешение растра, точек на дюйм.
     pub dpi: u32,
     /// Ширина первой страницы, мм.

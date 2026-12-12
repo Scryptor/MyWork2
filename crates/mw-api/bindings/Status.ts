@@ -28,4 +28,8 @@ sort_order: number,
 /**
  * Скрыт из выбора (в архиве).
  */
-archived: boolean, };
+archived: boolean, 
+/**
+ * Статус, в который переводится заказ при приёме по гарантии.
+ */
+warranty_intake: boolean, };

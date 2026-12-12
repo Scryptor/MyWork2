@@ -29,37 +29,44 @@
 </script>
 
 <div
-	class="grid"
+	class="viewport"
 	role="group"
 	aria-label={label}
 	data-shelves={shelves}
 	style:--per-shelf={perShelf}
 >
-	{#each cells as c (c.code)}
-		<button
-			type="button"
-			class="cell"
-			class:occupied={c.positions > 0}
-			class:found={c.found}
-			aria-label={name(c)}
-			aria-pressed={selected === c.code}
-			data-found={c.found ? '' : undefined}
-			onclick={() => onselect?.(c.code)}
-		>
-			<span class="code">{c.code}</span>
-			<span class="meta">
-				{#if c.found}<Search size={14} aria-hidden="true" />{/if}
-				{#if c.positions > 0}<span class="num">{c.positions}</span>{/if}
-			</span>
-		</button>
-	{/each}
+	<div class="grid">
+		{#each cells as c (c.code)}
+			<button
+				type="button"
+				class="cell"
+				class:occupied={c.positions > 0}
+				class:found={c.found}
+				aria-label={name(c)}
+				aria-pressed={selected === c.code}
+				data-found={c.found ? '' : undefined}
+				onclick={() => onselect?.(c.code)}
+			>
+				<span class="code">{c.code}</span>
+				<span class="meta">
+					{#if c.found}<Search size={14} aria-hidden="true" />{/if}
+					{#if c.positions > 0}<span class="num">{c.positions}</span>{/if}
+				</span>
+			</button>
+		{/each}
+	</div>
 </div>
 
 <style>
+	.viewport {
+		overflow-x: auto;
+	}
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(var(--per-shelf), minmax(var(--control-lg), 1fr));
+		min-width: max-content;
+		grid-template-columns: repeat(var(--per-shelf), 1fr);
 		gap: var(--space-1-5);
+		padding: var(--space-1);
 	}
 	.cell {
 		box-sizing: border-box;
@@ -67,7 +74,7 @@
 		flex-direction: column;
 		justify-content: space-between;
 		gap: var(--space-0-5);
-		min-width: 0;
+		min-width: var(--control-lg);
 		min-height: var(--space-12);
 		padding: var(--space-1) var(--space-1-5);
 		border: 1px dashed var(--border);
@@ -97,8 +104,6 @@
 		outline-offset: 1px;
 	}
 	.code {
-		overflow: hidden;
-		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.meta {

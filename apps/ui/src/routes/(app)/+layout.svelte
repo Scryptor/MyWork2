@@ -39,7 +39,7 @@
 	import ChangePasswordDialog from '#lib/app/ChangePasswordDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
 	import { loginPath } from '#lib/app/login.js';
-	import { clearLoginNotices, queueLoginNotice } from '#lib/app/login-notice.js';
+	import { clearLoginNotices, queueLoginNotice, queueExpiryNotice } from '#lib/app/login-notice.js';
 	import { discardQueues, resetSession, settleQueues } from '#lib/app/session-reset.js';
 	import UnsavedLogoutDialog from '#lib/app/UnsavedLogoutDialog.svelte';
 	import {
@@ -65,6 +65,7 @@
 	import IntakeSheet from '#lib/intake/IntakeSheet.svelte';
 	import { onOrderChanged } from '#lib/orders/events.js';
 	import { stockItemHref } from '#lib/stock/view.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import DisputeDialog from '#lib/orders/DisputeDialog.svelte';
 	import OrderPanel from '#lib/orders/OrderPanel.svelte';
@@ -91,6 +92,7 @@
 	// A session that ends while the program is open (expired, closed elsewhere): sign in again here.
 	$effect(() => {
 		setUnauthenticatedHandler(() => {
+			queueExpiryNotice(ru.auth.sessionExpired);
 			expireToken();
 			if (page.url.pathname !== '/login') void goto(resolve(loginPath(here())));
 		});
@@ -139,6 +141,9 @@
 		}
 	}
 	async function finishSignOut() {
+		// Решение выйти уже принято. Ответы фоновых запросов с закрытым сеансом
+		// не должны открывать прежний заказ при входе следующего сотрудника.
+		setUnauthenticatedHandler(() => {});
 		try {
 			await logout();
 		} catch {
@@ -182,6 +187,16 @@
 	// Counts of the sidebar (and of the quick filters): at the start, for another point, after edits.
 	$effect(() => summary.refresh(app.point));
 	$effect(() => onOrderChanged(() => summary.refresh(app.point)));
+	// При замене базы все сеансы закрываются. Итог и повторный вход показывает мастер импорта,
+	// фоновая подписка не должна раньше него получить 401 и увести пользователя со страницы.
+	const importing = $derived(page.url.pathname.startsWith(resolve('settings/import')));
+	$effect(() => {
+		if (!importing) return watchListChanges('orders', () => summary.refresh(app.point));
+	});
+	$effect(() => {
+		if (!importing && app.can('stock_view'))
+			return watchListChanges('stock', () => stockCount.refresh());
+	});
 	// «Склад» of the sidebar counts what is to be bought; it is the same for every point.
 	$effect(() => {
 		if (app.can('stock_view')) stockCount.refresh();

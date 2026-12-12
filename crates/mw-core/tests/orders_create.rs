@@ -313,3 +313,36 @@ async fn a_new_order_keeps_its_pattern_key() -> Result<(), CoreError> {
     assert!(serde_json::from_value::<NewOrder>(body).is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn only_a_committed_new_intake_notifies_other_workstations() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut changes = t.core.subscribe_order_creations(&actor_with(&[]));
+        let order = NewOrder {
+            request_key: Some("shared-intake".into()),
+            ..sample_new_order()
+        };
+        assert!(
+            t.core
+                .create_order(&actor_with(&[]), order.clone())
+                .await
+                .is_err()
+        );
+        assert!(!changes.has_changed().unwrap());
+        let created = t.core.create_order(&admin(), order.clone()).await?;
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        assert_eq!(t.core.get_order(&admin(), created.id).await?, created);
+        assert_eq!(t.core.create_order(&admin(), order).await?, created);
+        assert!(!changes.has_changed().unwrap());
+    }
+    Ok(())
+}
+
+#[test]
+fn intake_without_client_part_remains_compatible() {
+    let mut body = serde_json::to_value(sample_new_order()).unwrap();
+    body.as_object_mut().unwrap().remove("client_part");
+    let new = serde_json::from_value::<NewOrder>(body).unwrap();
+    assert_eq!(new.client_part, None);
+}

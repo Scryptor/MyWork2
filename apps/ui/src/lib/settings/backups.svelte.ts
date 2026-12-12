@@ -36,6 +36,8 @@ export interface BackupsScreen {
 	readonly overview: BackupOverview | null;
 	/** Instead of the screen: why there is none (no right, a refusal of the server, no answer). */
 	readonly blocked: string | null;
+	readonly loadError: string | null;
+	readonly reloading: boolean;
 	/** A request of «Сделать копию сейчас» is out, or a copy is running. */
 	readonly making: boolean;
 	/** The name of a copy being restored or deleted: one action at a time. */
@@ -74,6 +76,9 @@ export function createBackupsScreen(opts: {
 }): BackupsScreen {
 	let overview = $state.raw<BackupOverview | null>(null);
 	let blocked = $state<string | null>(opts.allowed ? null : t.rights);
+	let loadError = $state<string | null>(null);
+	let reloading = $state(false);
+	let readId = 0;
 	let starting = $state(false);
 	let working = $state(false);
 	let errors = $state<Record<string, string>>({});
@@ -101,9 +106,14 @@ export function createBackupsScreen(opts: {
 	}
 
 	async function reload() {
+		if (!opts.allowed || disposed) return;
+		const id = ++readId;
+		clearTimeout(timer);
+		reloading = true;
 		try {
 			const next = await getBackups();
-			if (disposed) return;
+			if (disposed || id !== readId) return;
+			loadError = null;
 			const was = watched;
 			overview = next;
 			blocked = next.supported ? null : (next.reason ?? t.rights);
@@ -111,11 +121,20 @@ export function createBackupsScreen(opts: {
 			if (was && !watched && next.job && !next.job.error)
 				toast.show({ message: t.made, tone: 'success' });
 		} catch (e) {
-			if (disposed) return;
-			// A failed reading of a running copy is tried again; any other one is the answer of the screen.
-			if (!running(overview)) blocked = errorMessage(e);
+			if (disposed || id !== readId) return;
+			if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+				overview = null;
+				blocked = errorMessage(e);
+				loadError = null;
+			} else {
+				loadError = errorMessage(e);
+			}
+		} finally {
+			if (id === readId && !disposed) {
+				reloading = false;
+				schedule();
+			}
 		}
-		schedule();
 	}
 
 	if (opts.allowed) void reload();
@@ -185,6 +204,12 @@ export function createBackupsScreen(opts: {
 		},
 		get blocked() {
 			return blocked;
+		},
+		get loadError() {
+			return loadError;
+		},
+		get reloading() {
+			return reloading;
 		},
 		get making() {
 			return starting || running(overview);

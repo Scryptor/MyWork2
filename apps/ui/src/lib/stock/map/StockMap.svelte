@@ -8,6 +8,7 @@
 	import type { StockCellRef } from '$api/StockCellRef';
 	import type { StockRack } from '$api/StockRack';
 	import type { StockRackQuery } from '$api/StockRackQuery';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import { deleteStockRack, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -72,6 +73,7 @@
 			if (mine === ask) loaded = true;
 		}
 	}
+	$effect(() => watchListChanges('stock', () => void load()));
 	const queryKey = $derived(JSON.stringify(query));
 	$effect(() => {
 		void queryKey;
@@ -226,9 +228,14 @@
 		gap: var(--space-4);
 	}
 	.racks {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
-		align-items: start;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
 		gap: var(--space-3);
+	}
+	.racks > :global(*) {
+		box-sizing: border-box;
+		min-width: 0;
+		max-width: 100%;
 	}
 </style>

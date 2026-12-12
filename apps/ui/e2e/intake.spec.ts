@@ -42,6 +42,8 @@ const conditionOf = (page: Page) =>
 const tagOf = (page: Page, value: string) =>
 	sheetOf(page).getByRole('button', { name: `Убрать: ${value}`, exact: true });
 const summaryOf = (page: Page) => sheetOf(page).getByRole('complementary', { name: 'Сводка' });
+const acceptOrderOf = (page: Page) =>
+	sheetOf(page).getByRole('button', { name: /^Принять(?:\s*(?:Ctrl|⌘)|$)/ });
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 const photoZoneOf = (page: Page) => sheetOf(page).getByRole('group', { name: 'Область для фото' });
 const photoTilesOf = (page: Page) =>
@@ -213,11 +215,130 @@ test('an existing client is found by a second phone', async ({ page, request }) 
 
 	await fillDevice(page, 'Ноутбук');
 	await malfunctionOf(page).fill('Не включается');
-	await sheetOf(page)
-		.getByRole('button', { name: /^Принять/ })
-		.click();
+	await acceptOrderOf(page).click();
 	const id = await acceptedNumber(page);
 	expect((await fetchOrder(request, id)).client_id).toBe(past.client_id);
+});
+
+test('repeat intake uses only the device from the chosen past order', async ({ page, request }) => {
+	const client = await createClient(request);
+	const past = await createOrder(request, {
+		client: { existing: client.id },
+		device_type: 'Планшет',
+		brand: uniq('Марка'),
+		model: uniq('Модель'),
+		serial: uniq('Серия'),
+		color: 'Синий',
+		malfunction: 'Разбит экран',
+		estimate_from: 50000,
+		prepayment: 10000
+	});
+	await patchOrder(request, past.id, { work_done: 'Замена экрана', final_price: 60000 });
+	for (let i = 0; i < 5; i++) {
+		await createOrder(request, { client: { existing: client.id }, model: uniq('Другая') });
+	}
+
+	await openIntake(page);
+	await nameOf(page).fill(client.full_name);
+	await page.getByRole('option').filter({ hasText: client.full_name }).click();
+	const history = summaryOf(page).getByRole('list', { name: 'Прошлые заказы' });
+	const entry = history.getByRole('listitem').filter({ hasText: past.model });
+	await expect(history.getByRole('listitem')).toHaveCount(5);
+	await expect(entry).toHaveCount(0);
+	const more = summaryOf(page).getByRole('button', { name: 'Показать ещё' });
+	await expect(more).toBeVisible();
+	const secondPage = (url: URL) =>
+		url.pathname === '/api/v1/orders' &&
+		url.searchParams.get('client_id') === String(client.id) &&
+		url.searchParams.get('offset') === '5';
+	await page.route(secondPage, (route) => route.abort(), { times: 1 });
+	await more.click();
+	const retry = summaryOf(page).getByRole('button', { name: 'Повторить' });
+	await expect(retry).toBeVisible();
+	await expect(history.getByRole('listitem')).toHaveCount(5);
+	await retry.click();
+	await expect(history.getByRole('listitem')).toHaveCount(6);
+	await expect(more).toHaveCount(0);
+	const reuse = entry.getByRole('button', { name: 'Принять это устройство', exact: true });
+	await expect(reuse).toBeVisible();
+	await malfunctionOf(page).fill('Не работает камера');
+	await reuse.click();
+	await expect(typeOf(page)).toHaveValue(past.device_type);
+	await expect(sheetOf(page).getByRole('combobox', { name: /^Бренд/ })).toHaveValue(past.brand);
+	await expect(sheetOf(page).getByRole('combobox', { name: /^Модель/ })).toHaveValue(past.model);
+	await expect(malfunctionOf(page)).toHaveValue('Не работает камера');
+
+	await entry.getByRole('button', { name: new RegExp(`^№ ${past.id} ·`) }).click();
+	await expect(panelOf(page, past.id)).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(panelOf(page, past.id)).toBeHidden();
+	await page.keyboard.press('n');
+	await expect(typeOf(page)).toHaveValue(past.device_type);
+	await acceptOrderOf(page).click();
+	const id = await acceptedNumber(page);
+	expect(id).not.toBe(past.id);
+	expect(await fetchOrder(request, id)).toMatchObject({
+		client_id: client.id,
+		device_type: past.device_type,
+		brand: past.brand,
+		model: past.model,
+		serial: '',
+		color: '',
+		malfunction: 'Не работает камера',
+		estimate_from: null,
+		prepayment: 0,
+		work_done: '',
+		final_price: null
+	});
+});
+
+test('a late history response cannot replace the selected client’s orders', async ({
+	page,
+	request
+}) => {
+	const first = await createClient(request);
+	const second = await createClient(request);
+	const oldOrder = await createOrder(request, {
+		client: { existing: first.id },
+		model: uniq('Прежняя')
+	});
+	for (let i = 0; i < 5; i++) {
+		await createOrder(request, { client: { existing: first.id }, model: uniq('Позднее') });
+	}
+	const current = await createOrder(request, {
+		client: { existing: second.id },
+		model: uniq('Нужная')
+	});
+	const historyOf = (id: number, offset: number) => (url: URL) =>
+		url.pathname === '/api/v1/orders' &&
+		url.searchParams.get('client_id') === String(id) &&
+		Number(url.searchParams.get('offset')) === offset;
+	const held = Promise.withResolvers<Route>();
+	await page.route(historyOf(first.id, 5), (route) => held.resolve(route));
+	await page.route(historyOf(second.id, 0), (route) => route.abort(), { times: 1 });
+
+	await openIntake(page);
+	async function select(name: string) {
+		await nameOf(page).fill(name);
+		await page.getByRole('option').filter({ hasText: name }).click();
+	}
+	await select(first.full_name);
+	const summary = summaryOf(page);
+	const history = summary.getByRole('list', { name: 'Прошлые заказы' });
+	await expect(history.getByRole('listitem')).toHaveCount(5);
+	await summary.getByRole('button', { name: 'Показать ещё' }).click();
+	const pending = await held.promise;
+	const response = await pending.fetch();
+	await sheetOf(page).getByRole('button', { name: 'Другой клиент' }).click();
+	await expect(history).toHaveCount(0);
+	await select(second.full_name);
+	await summary.getByRole('button', { name: 'Повторить' }).click();
+	await expect(history).toContainText(current.model);
+	await pending.fulfill({ response });
+	await expect(history.getByRole('listitem')).toHaveCount(1);
+	await expect(history).not.toContainText(oldOrder.model);
+	await history.getByRole('button', { name: 'Принять это устройство' }).click();
+	await expect(sheetOf(page).getByRole('combobox', { name: /^Модель/ })).toHaveValue(current.model);
 });
 
 test('a name fragment offers the client with their phone and Enter selects them', async ({
@@ -759,29 +880,31 @@ test('the order of the attempt was deleted meanwhile: «Принять» says so
 	expect((await fetchOrder(request, id)).malfunction).toBe(marker);
 });
 
-test('a photo chosen in intake goes to the accepted order', async ({ page, request }) => {
-	await openIntake(page);
-	await phoneOf(page).fill(uniqPhone());
-	await fillDevice(page);
-	await malfunctionOf(page).fill('Разбит экран');
-	await photoZoneOf(page)
-		.locator('input[type=file]')
-		.setInputFiles([png('a.png', 1)]);
-	await expect(photoTilesOf(page)).toHaveCount(1);
-	await expect(sheetOf(page).getByText('1 из 10')).toBeVisible();
-	await sheetOf(page)
-		.getByRole('button', { name: /^Принять/ })
-		.click();
-	const id = await acceptedNumber(page);
-	const photos = (await (await request.get(`/api/v1/orders/${id}/attachments`)).json()) as {
-		kind: string;
-	}[];
-	expect(photos.map((p) => p.kind)).toEqual(['photo']);
-	// The next intake is a new draft: no photos.
-	await openIntake(page);
-	await expect(sheetOf(page).getByText('0 из 10')).toBeVisible();
-	await expect(photoTilesOf(page)).toHaveCount(0);
-});
+for (const method of ['chosen', 'dropped'] as const) {
+	test(`a photo ${method} in intake goes to the accepted order`, async ({ page, request }) => {
+		await openIntake(page);
+		await phoneOf(page).fill(uniqPhone());
+		await fillDevice(page);
+		await malfunctionOf(page).fill('Разбит экран');
+		const photo = png('a.png', 1);
+		if (method === 'dropped') await photoZoneOf(page).drop({ files: photo });
+		else await photoZoneOf(page).locator('input[type=file]').setInputFiles(photo);
+		await expect(photoTilesOf(page)).toHaveCount(1);
+		await expect(sheetOf(page).getByText('1 из 10')).toBeVisible();
+		await sheetOf(page)
+			.getByRole('button', { name: /^Принять/ })
+			.click();
+		const id = await acceptedNumber(page);
+		const photos = (await (await request.get(`/api/v1/orders/${id}/attachments`)).json()) as {
+			kind: string;
+		}[];
+		expect(photos.map((p) => p.kind)).toEqual(['photo']);
+		// The next intake is a new draft: no photos.
+		await openIntake(page);
+		await expect(sheetOf(page).getByText('0 из 10')).toBeVisible();
+		await expect(photoTilesOf(page)).toHaveCount(0);
+	});
+}
 
 test('a photo deleted just before «Принять» is not in the order, and its history has no deletion', async ({
 	page,
@@ -1337,4 +1460,32 @@ test('the lists do not wait for the usage counts; the most used go up when the c
 	slow = false;
 	for (const route of held.splice(0)) await route.continue();
 	await expect(options).toHaveText([second, first, `Добавить «${mark}»`]);
+});
+
+test('выбор из справочника по адресу и приём запчасти клиента', async ({ page, request }) => {
+	const address = uniq('Переулок');
+	const c = await createClient(request, { address });
+	await openIntake(page);
+	const sheet = sheetOf(page);
+	await sheet.getByRole('button', { name: 'Выбрать из справочника' }).click();
+	const directory = page.getByRole('dialog', { name: 'Выбор клиента' });
+	await directory.getByRole('searchbox').fill(address);
+	await directory.getByRole('button', { name: new RegExp(c.full_name) }).click();
+	await expect(directory).toBeHidden();
+	await expect(sheet).toContainText(address);
+	await fillByHand(page, uniq('Причина'));
+	const checkbox = sheet.getByRole('checkbox', { name: 'Запчасть предоставил клиент' });
+	const picker = sheet.getByRole('combobox', { name: 'Запчасть клиента' });
+	await expect(picker).toHaveCount(0);
+	await checkbox.check();
+	await picker.click();
+	await page.getByRole('option', { name: 'Дисплей', exact: true }).click();
+	await acceptOrderOf(page).click();
+	const id = await acceptedNumber(page);
+	const order = await fetchOrder(request, id);
+	expect(order.client_id).toBe(c.id);
+	expect(order.client_part).toBe('Дисплей');
+	await toastsOf(page).getByRole('button', { name: 'Открыть' }).click();
+	await expect(panelOf(page, id)).toContainText('Запчасть предоставил клиент');
+	await expect(panelOf(page, id)).toContainText('Дисплей');
 });

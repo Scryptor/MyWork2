@@ -5,6 +5,7 @@ import type { OrderPart } from '$api/OrderPart';
 import type { OrderParts } from '$api/OrderParts';
 import { ApiError, errorMessage } from '#lib/api/client.js';
 import { addOrderPart, listOrderParts, returnOrderPart } from '#lib/api/stock.js';
+import { ru } from '#lib/i18n/ru.js';
 import { stockCount } from '#lib/stock/summary.svelte.js';
 
 /** The cost of an order, in kopecks: «Расходы» and the parts written off from the stock. */
@@ -57,9 +58,13 @@ export function createOrderParts(orderId: number): OrderPartsState {
 	const giving = new SvelteMap<number, Promise<void>>();
 
 	function take(answer: OrderParts) {
+		if (!Array.isArray(answer?.parts) || typeof answer.total !== 'number') {
+			throw new Error(ru.api.failed);
+		}
 		parts = answer.parts;
 		total = answer.total;
 		error = null;
+		loading = false;
 	}
 
 	async function load() {
@@ -91,14 +96,16 @@ export function createOrderParts(orderId: number): OrderPartsState {
 					request_key: key
 				});
 				if (alive) {
-					seq += 1;
 					take(answer);
+					seq += 1;
 				}
 				revision += 1;
 				stockCount.refresh();
 			} catch (e) {
 				// The answer may have been lost after the write-off: the repeat asks with the same key.
-				if (e instanceof ApiError && e.code === 'network') lost = { itemId, quantity, key };
+				if (!(e instanceof ApiError) || !e.status || e.status === 408 || e.status >= 500) {
+					lost = { itemId, quantity, key };
+				}
 				throw e;
 			} finally {
 				sending = null;
@@ -116,8 +123,8 @@ export function createOrderParts(orderId: number): OrderPartsState {
 			try {
 				const answer = await returnOrderPart(orderId, partId);
 				if (alive) {
-					seq += 1;
 					take(answer);
+					seq += 1;
 				}
 				revision += 1;
 				stockCount.refresh();

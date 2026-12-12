@@ -198,6 +198,122 @@ test.describe('Платежи с входом', () => {
 		expect(result.payments.map((p) => p.amount)).toEqual([100_000, 200_000]);
 	});
 
+	test('повторная выдача с другого рабочего места не записывает оплату и не предлагает отменить чужую выдачу', async ({
+		page,
+		admin
+	}) => {
+		const model = uniq('Модель');
+		const { id } = await createOrder(admin, {
+			model,
+			master: 'Тестов',
+			status_id: await statusId(admin, 'Готов')
+		});
+		const ready = await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		const panel = await openPanel(page, id, model);
+		await panel.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
+		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
+			data: {}
+		});
+		await expect(other).toBeOK();
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toBeHidden();
+		const notices = page.getByRole('status', { name: 'Уведомления' });
+		await expect(notices).toContainText(`Заказ № ${id} уже выдан`);
+		await expect(notices.getByRole('button', { name: 'Отменить' })).toHaveCount(0);
+		expect((await payments(admin, id)).paid).toBe(0);
+		expect((await fetchOrder(admin, id)).version).toBe(ready.version + 1);
+	});
+
+	test('после изменения цены коллегой выдача ждёт подтверждения и сохраняет введённую работу', async ({
+		page,
+		admin
+	}) => {
+		const model = uniq('Модель');
+		const ready = await statusId(admin, 'Готов');
+		const { id } = await createOrder(admin, { model, master: 'Тестов', status_id: ready });
+		await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		const panel = await openPanel(page, id, model);
+		await panel.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+		const work = issue.getByRole('textbox', { name: /^Выполненные работы/ });
+		const amount = issue.getByRole('textbox', { name: 'Сумма оплаты' });
+		await expect(amount).toHaveValue(/^3\s000$/);
+		await work.fill('Чистка и настройка');
+		await patchOrder(admin, id, { final_price: 250_000 });
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toContainText('Заказ изменили');
+		await expect(work).toHaveValue('Чистка и настройка');
+		await expect(amount).toHaveValue(/^2\s500$/);
+		expect((await fetchOrder(admin, id)).status_id).toBe(ready);
+		expect((await payments(admin, id)).paid).toBe(0);
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toBeHidden();
+		expect((await payments(admin, id)).paid).toBe(250_000);
+		expect((await fetchOrder(admin, id)).work_done).toBe('Чистка и настройка');
+	});
+
+	test('если коллега успел выдать заказ, своё несохранённое описание можно скопировать', async ({
+		page,
+		admin
+	}) => {
+		const model = uniq('Модель');
+		const { id } = await createOrder(admin, {
+			model,
+			master: 'Тестов',
+			status_id: await statusId(admin, 'Готов')
+		});
+		const ready = await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		const panel = await openPanel(page, id, model);
+		await panel.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+		const draft = uniq('Замена разъёма');
+		await issue.getByRole('textbox', { name: /^Выполненные работы/ }).fill(draft);
+		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
+			data: {}
+		});
+		await expect(other).toBeOK();
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toContainText('уже выдан');
+		await expect(issue).toContainText(draft);
+		await expect(issue.getByRole('button', { name: /^Выдать/ })).toHaveCount(0);
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toBeVisible();
+		await issue.getByText('Закрыть', { exact: true }).click();
+		await expect(issue).toBeHidden();
+		expect((await fetchOrder(admin, id)).work_done).toBe('Чистка');
+		expect((await payments(admin, id)).paid).toBe(0);
+	});
+
+	test('при удалении полной предоплаты коллегой заказ не выдаётся в долг без проверки остатка', async ({
+		page,
+		admin
+	}) => {
+		const model = uniq('Модель');
+		const ready = await statusId(admin, 'Готов');
+		const { id } = await createOrder(admin, {
+			model,
+			master: 'Тестов',
+			status_id: ready,
+			prepayment: 300_000
+		});
+		await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		const panel = await openPanel(page, id, model);
+		await panel.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+		await expect(issue).toContainText(/К оплате\s*0\s₽/);
+		const paid = (await payments(admin, id)).payments[0]!;
+		const response = await admin.delete(`/api/v1/orders/${id}/payments/${paid.id}`, {
+			headers: { 'Content-Type': 'application/json' }
+		});
+		await expect(response).toBeOK();
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(issue).toContainText(/К оплате\s*3\s000\s₽/);
+		expect((await fetchOrder(admin, id)).status_id).toBe(ready);
+		expect((await payments(admin, id)).paid).toBe(0);
+	});
+
 	test('the list shows Оплачено and Остаток after a payment', async ({ page, admin }) => {
 		const model = uniq('Модель');
 		const { id } = await createOrder(admin, { model, prepayment: 30_000 });
