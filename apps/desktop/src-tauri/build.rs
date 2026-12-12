@@ -38,9 +38,21 @@ fn main() {
     std::fs::write(std::path::Path::new(&out).join("release-notes.md"), notes)
         .unwrap_or_else(|e| panic!("Не удалось сохранить описание выпуска: {e}"));
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
-    if let Err(error) =
-        tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+    let mut attributes = tauri_build::Attributes::new().app_manifest(manifest);
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
+        // Ресурс tauri-build получают только bin. Тесты библиотеки тоже используют
+        // диалоги Tauri и без Common Controls 6 падают ещё до входа в main.
+        // Подключаем тот же манифест линкером ко всем EXE, ровно один раз.
+        attributes = attributes
+            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest());
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("windows-app.manifest");
+        println!("cargo:rerun-if-changed={}", file.display());
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", file.display());
+    }
+    if let Err(error) = tauri_build::try_build(attributes) {
         panic!("tauri-build: {error:#}");
     }
 }
