@@ -1,5 +1,6 @@
 // The master of an order is a user marked «Мастер» (plan 5.8): a select of them, with «Не выбран».
 import type { MasterUser } from '$api/MasterUser';
+import type { Order } from '$api/Order';
 import { ru } from '#lib/i18n/ru.js';
 
 /** «Не выбран» in a select of masters: selects take numbers, an order takes `null`. */
@@ -81,6 +82,26 @@ export function masterChoices(
 	return masters === null || masters === 'failed'
 		? pendingMasterItems(current, masters === 'failed', currentName)
 		: masterItems(masters, current, currentName);
+}
+
+/** Без права назначения можно лишь взять свободный заказ на себя. */
+export function orderMasterChoices(
+	masters: MasterList,
+	canAssign: boolean,
+	userId: number | null,
+	order?: Pick<Order, 'master_user_id' | 'master'>
+): { items: MasterItem[]; disabled: boolean } {
+	const current = order?.master_user_id ?? null;
+	const name = order?.master ?? '';
+	if (canAssign || current !== null) {
+		return { items: masterChoices(masters, current, name), disabled: !canAssign };
+	}
+	// В старой базе могло остаться имя без связи с пользователем. Прочерк — не имя.
+	if (/\p{Alphabetic}/u.test(name)) {
+		return { items: [{ value: NO_MASTER, label: name }], disabled: true };
+	}
+	const own = Array.isArray(masters) ? masters.filter((m) => m.active && m.id === userId) : [];
+	return { items: masterItems(own), disabled: own.length === 0 };
 }
 
 /**

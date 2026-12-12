@@ -11,8 +11,7 @@ const BEFORE_USER_FLAGS: u32 = 7;
 /// Миграций до готовых ролей.
 const BEFORE_BUILTIN_ROLES: u32 = 8;
 
-/// Права готовых ролей на новой базе — те же, что добавляет импорт (`mw_db::roles`); с
-/// просмотром склада и поручениями после двух миграций данных, поэтому версия 3.
+/// Права готовых ролей на новой базе — те же, что добавляет импорт (`mw_db::roles`).
 const MASTER_PERMISSIONS: &str = mw_db::masters::MASTER_ROLE_PERMISSIONS;
 const CLERK_PERMISSIONS: &str = mw_db::roles::RECEPTIONIST_ROLE_PERMISSIONS;
 
@@ -57,9 +56,50 @@ async fn new_base_has_builtin_master_and_clerk_roles() {
         );
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 4),
+            (CLERK_PERMISSIONS.to_owned(), 5),
             "{label}"
         );
+        assert!(
+            roles["Приёмщик"].0.contains(r#""order_master_assign""#),
+            "{label}"
+        );
+        assert!(
+            !roles["Мастер"].0.contains(r#""order_master_assign""#),
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn master_assignment_goes_only_to_full_admins_and_the_unmodified_receptionist() {
+    const BEFORE_MASTER_ASSIGNMENT: u32 = 35;
+    for (label, db) in all_backends_up_to(BEFORE_MASTER_ASSIGNMENT).await {
+        exec(
+            &db,
+            "UPDATE roles SET name = 'Директор' WHERE name = 'Администратор'",
+        )
+        .await;
+        // Роль с тем же набором прав, но под другим названием, создана пользователем.
+        exec(
+            &db,
+            "INSERT INTO roles (name, permissions, version) \
+             SELECT 'Оператор', permissions, 7 FROM roles WHERE name = 'Приёмщик'",
+        )
+        .await;
+        exec(
+            &db,
+            r#"UPDATE roles SET permissions = '["orders_edit","orders_create"]' WHERE name = 'Приёмщик'"#,
+        )
+        .await;
+        let before = roles(&db).await;
+        mw_db::migrate_up_to(&db, 1).await.unwrap();
+        let after = roles(&db).await;
+        let (admin, version) = &after["Директор"];
+        assert!(admin.contains(r#""order_master_assign""#), "{label}");
+        assert_eq!(*version, before["Директор"].1 + 1, "{label}");
+        for name in ["Оператор", "Приёмщик", "Мастер"] {
+            assert_eq!(after[name], before[name], "{label}: {name}");
+        }
     }
 }
 
@@ -103,7 +143,7 @@ async fn existing_role_with_the_same_name_is_neither_doubled_nor_changed() {
         assert_eq!(roles["Мастер"], ("[]".to_owned(), 1), "{label}");
         assert_eq!(
             roles["Приёмщик"],
-            (CLERK_PERMISSIONS.to_owned(), 4),
+            (CLERK_PERMISSIONS.to_owned(), 5),
             "{label}"
         );
     }

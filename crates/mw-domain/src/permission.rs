@@ -9,6 +9,7 @@ code_enum! {
         OrdersEdit => "orders_edit",
         OrdersDelete => "orders_delete",
         OrderDatesEdit => "order_dates_edit",
+        OrderMasterAssign => "order_master_assign",
         ReportsView => "reports_view",
         DataExport => "data_export",
         StockView => "stock_view",
@@ -29,11 +30,12 @@ code_enum! {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 20] = [
+    pub const ALL: [Permission; 21] = [
         Self::OrdersCreate,
         Self::OrdersEdit,
         Self::OrdersDelete,
         Self::OrderDatesEdit,
+        Self::OrderMasterAssign,
         Self::ReportsView,
         Self::DataExport,
         Self::StockView,
@@ -58,6 +60,7 @@ impl Permission {
             Self::OrdersEdit => "Изменение заказов",
             Self::OrdersDelete => "Удаление заказов",
             Self::OrderDatesEdit => "Изменение дат заказов",
+            Self::OrderMasterAssign => "Назначение мастера",
             Self::ReportsView => "Отчёты",
             Self::DataExport => "Выгрузка заказов, клиентов и контактов",
             Self::StockView => "Просмотр склада",
@@ -137,7 +140,12 @@ mod tests {
             serde_json::to_string(&set).unwrap(),
             r#"["orders_create","users_manage"]"#
         );
-        assert_eq!(PermissionSet::all().iter().count(), 20);
+        assert_eq!(PermissionSet::all().iter().count(), 21);
+        assert!(
+            PermissionSet::all()
+                .iter()
+                .any(|p| p.as_str() == "order_master_assign")
+        );
         assert_eq!(
             Permission::DataExport.label_ru(),
             "Выгрузка заказов, клиентов и контактов"

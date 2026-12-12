@@ -1095,6 +1095,7 @@ async fn import_keeps_the_builtin_roles() {
                 &PermissionSet::from_codes([
                     "orders_create",
                     "orders_edit",
+                    "order_master_assign",
                     "stock_view",
                     "clients_view",
                     "clients_create",

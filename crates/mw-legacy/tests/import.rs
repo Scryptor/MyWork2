@@ -516,6 +516,7 @@ async fn builtin_roles_stay_next_to_the_legacy_groups() -> Res {
             PermissionSet::from_codes([
                 "orders_create",
                 "orders_edit",
+                "order_master_assign",
                 "stock_view",
                 "clients_view",
                 "clients_create",

@@ -268,10 +268,10 @@ test.describe('Рабочие места с входом', () => {
 			for (const { id } of batch)
 				await expect(grid.getByRole('gridcell', { name: String(id), exact: true })).toBeVisible();
 			await grid.getByRole('checkbox', { name: 'Выбрать все видимые' }).click();
-			await technician
-				.getByRole('region', { name: 'Выбранные строки' })
-				.getByRole('button', { name: 'Статус' })
-				.click();
+			const selection = technician.getByRole('region', { name: 'Выбранные строки' });
+			await expect(selection).toBeVisible();
+			await expect(selection.getByRole('button', { name: 'Мастер' })).toHaveCount(0);
+			await selection.getByRole('button', { name: 'Статус' }).click();
 			await technician.getByRole('menuitem', { name: 'Выдан' }).click();
 			const dialog = technician.getByRole('dialog', { name: 'Дата выдачи' });
 			await expect(dialog.getByRole('textbox', { name: /Оплата/ })).toHaveCount(0);

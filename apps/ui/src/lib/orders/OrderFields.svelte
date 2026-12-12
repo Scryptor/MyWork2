@@ -42,9 +42,16 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { Autosave } from './autosave.js';
 	import type { Conflict, OrderField, OrderValues } from './editor.svelte.js';
-	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
+	import {
+		orderMasterChoices,
+		masterName,
+		masterOf,
+		masterValue,
+		type MasterList
+	} from './masters.js';
 	import { orderCost } from './parts.svelte.js';
 	import OrderPayments from './OrderPayments.svelte';
 	import type { OrderPaymentsState } from './payments.svelte.js';
@@ -176,9 +183,22 @@
 			DEVICE_CHOICES.map((f) => [f, (dictionaries[f] ?? []).map((value) => ({ value }))])
 		) as Record<DeviceChoice, { value: string }[]>
 	);
+	const canAssignMaster = $derived(app.can('order_master_assign'));
 	const masterOptions = $derived(
-		masterChoices(dictionaries.masters, order.master_user_id, order.master)
+		orderMasterChoices(dictionaries.masters, canAssignMaster, app.me.user_id, order)
 	);
+	// Отметку «Мастер» могли снять после открытия карточки. Отклонённое назначение
+	// нельзя исправить выбором другого мастера, а остальные правки можно сохранить.
+	$effect(() => {
+		if (canAssignMaster || autosave.error?.code !== 'validation') return;
+		const rejected = autosave.error.body?.fields.find((f) => f.field === 'master_user_id');
+		if (!rejected || autosave.pending.master_user_id === undefined) return;
+		untrack(() => {
+			autosave.discard('master_user_id');
+			autosave.retry();
+			toast.show({ message: rejected.message, tone: 'danger' });
+		});
+	});
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	/** «Без точки» in the select of points: selects take numbers, an order takes `null` (ids start at 1). */
@@ -376,7 +396,7 @@
 		<FieldDispute
 			label={LABELS[f] ?? f}
 			theirs={asText(f, c.theirs)}
-			onkeep={() => onkeep?.(f)}
+			onkeep={f === 'master_user_id' && masterOptions.disabled ? undefined : () => onkeep?.(f)}
 			ontake={() => ontake?.(f)}
 		/>
 	{/if}
@@ -514,8 +534,10 @@
 					<Select
 						id={idOf('master_user_id')}
 						label={t.master}
-						items={masterOptions}
-						disabled={readonly}
+						items={masterOptions.items}
+						disabled={readonly ||
+							masterOptions.disabled ||
+							(!canAssignMaster && autosave.pending.master_user_id !== undefined)}
 						bind:value={
 							() => masterValue(shown('master_user_id')),
 							(v) => autosave.commit('master_user_id', masterOf(v))

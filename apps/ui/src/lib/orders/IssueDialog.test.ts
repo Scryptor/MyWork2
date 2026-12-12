@@ -6,10 +6,10 @@ import { order } from '#lib/app/fixtures.test-helper.js';
 import { printSettings } from '#lib/print/settings.svelte.js';
 import IssueDialog from './IssueDialogHarness.test-helper.svelte';
 
-const canCash = vi.hoisted(() => vi.fn(() => true));
-const me = vi.hoisted(() => ({ open_mode: false, name: 'Тестова Анна Александровна' }));
+const can = vi.hoisted(() => vi.fn<(permission: string) => boolean>(() => true));
+const me = vi.hoisted(() => ({ user_id: 3, open_mode: false, name: 'Тестова Анна Александровна' }));
 vi.mock('#lib/app/context.svelte.js', () => ({
-	app: { can: canCash, me, settings: { issue_required: [] } }
+	app: { can, me, settings: { issue_required: [] } }
 }));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
@@ -433,14 +433,14 @@ it('при выдаче передаёт способ и время платеж
 });
 
 it('без права на кассу выдаёт заказ без оплаты', async () => {
-	canCash.mockReturnValue(false);
+	can.mockImplementation((p) => p !== 'cash');
 	try {
 		const { ui, onissue } = show();
 		expect(take()).toBeNull();
 		await ui.click(submit());
 		expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
 	} finally {
-		canCash.mockReturnValue(true);
+		can.mockReset();
 	}
 });
 
@@ -456,6 +456,68 @@ async function outcome(ui: ReturnType<typeof userEvent.setup>, name: string, fie
 	const options = await screen.findAllByRole('option', { hidden: true });
 	await ui.click(options.find((o) => o.textContent?.trim() === name)!);
 }
+
+const masters = [
+	{ id: 3, display_name: me.name, active: true },
+	{ id: 5, display_name: 'Иван', active: true }
+];
+
+it('при выдаче без права назначения мастер может указать только себя', async () => {
+	can.mockImplementation((p) => p !== 'order_master_assign');
+	try {
+		const { ui, onissue, props, rerender } = show();
+		await rerender({ ...props, dictionaries: { masters, warranty: [] } });
+		screen.getByRole('combobox', { name: /Мастер/ }).focus();
+		await ui.keyboard('{Enter}');
+		const options = await screen.findAllByRole('option', { hidden: true });
+		expect(options.map((o) => o.textContent?.trim())).toEqual(['Не выбран', me.name]);
+		await ui.click(options[1]!);
+		await ui.click(withoutPrint());
+		expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ master_user_id: 3 }));
+	} finally {
+		can.mockReset();
+	}
+});
+
+it('при выдаче без ремонта нельзя снять мастера или заменить его собой', async () => {
+	can.mockImplementation((p) => p !== 'order_master_assign');
+	try {
+		const { ui, onissue, props, rerender } = show();
+		await rerender({ ...props, open: false });
+		await rerender({
+			...props,
+			order: { ...props.order, master_user_id: 5, master: 'Иван' },
+			dictionaries: { masters, warranty: [] }
+		});
+		await outcome(ui, 'Только диагностика');
+		const master = screen.getByRole('combobox', { name: /Мастер/ });
+		expect(master).toHaveTextContent('Иван');
+		expect(master).toBeDisabled();
+		await ui.type(screen.getByRole('textbox', { name: /Заключение/ }), 'Требуется новый шлейф');
+		await ui.click(withoutPrint());
+		expect(onissue).toHaveBeenCalledWith(
+			expect.objectContaining({
+				without_repair: expect.objectContaining({ master_user_id: 5 })
+			})
+		);
+	} finally {
+		can.mockReset();
+	}
+});
+
+it('объясняет, кто может заполнить недоступное обязательное поле мастера', async () => {
+	can.mockImplementation((p) => p !== 'order_master_assign');
+	try {
+		const { ui, props, rerender } = show();
+		await rerender({ ...props, dictionaries: { masters: masters.slice(1), warranty: [] } });
+		await outcome(ui, 'Только диагностика');
+		const master = screen.getByRole('combobox', { name: /Мастер/ });
+		expect(master).toBeDisabled();
+		expect(master).toHaveAccessibleDescription(/правом «Назначение мастера»/);
+	} finally {
+		can.mockReset();
+	}
+});
 
 it('бесплатный отказ учитывает переплату, требует пояснение и не предлагает принять деньги', async () => {
 	const { ui, onissue } = show();

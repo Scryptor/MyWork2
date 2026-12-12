@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::handoff_write::record;
 use super::handoffs::with_handoffs;
-use super::master::{available_master, master_unavailable};
+use super::master::{available_master, master_unavailable, require_master_assignment};
 use super::payments::{PaymentRow, insert_payment, payment_details, received_by_of};
 use super::types::warranty_columns;
 use crate::attachments::valid_key;
@@ -119,6 +119,9 @@ impl Core {
     }
 
     async fn create_order_once(&self, actor: &Actor, new: NewOrder) -> Result<Order, CoreError> {
+        if new.master_user_id.is_some() {
+            require_master_assignment(actor, None, new.master_user_id)?;
+        }
         let required = self.settings().intake_required_fields;
         let device_type = trimmed(&new.device_type);
         let brand = trimmed(&new.brand);

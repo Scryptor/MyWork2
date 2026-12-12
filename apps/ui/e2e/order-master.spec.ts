@@ -1,6 +1,16 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import type { LoginResponse } from '$api/LoginResponse';
+import type { Role } from '$api/Role';
 import type { User } from '$api/User';
-import { createOrder, fetchOrder, masterId, uniq } from './support/api';
+import {
+	createOrder,
+	E2E_ADMIN_LOGIN,
+	E2E_ADMIN_PASSWORD,
+	fetchOrder,
+	masterId,
+	sessionToken,
+	uniq
+} from './support/api';
 
 // The master of an order is a user marked «Мастер» (plan 5.8): the card, the filter, a disabled master.
 // The server of 4173 runs in open mode (every permission). Each test makes its own masters and orders.
@@ -106,4 +116,101 @@ test('a saved address with the master as text still filters', async ({ page, req
 	await expect(rowOf(page, a.id)).toBeVisible();
 	await expect(rowOf(page, b.id)).toHaveCount(0);
 	await expect(page.getByText(`Мастер: ${mine}`, { exact: true })).toBeVisible();
+});
+
+test.describe('Назначение мастера с проверкой прав', () => {
+	test.use({ baseURL: 'http://127.0.0.1:4174' });
+
+	test('мастер берёт свободный заказ только себе, приёмщик может сменить мастера', async ({
+		page,
+		request,
+		playwright,
+		baseURL
+	}) => {
+		const password = E2E_ADMIN_PASSWORD;
+		async function headers(login: string) {
+			const response = await request.post('/api/v1/auth/login', {
+				data: { login, password, device_label: 'Назначение мастера' }
+			});
+			await expect(response).toBeOK();
+			const { token }: LoginResponse = await response.json();
+			return { Authorization: `Bearer ${token}` };
+		}
+		const admin = await playwright.request.newContext({
+			baseURL,
+			extraHTTPHeaders: await headers(E2E_ADMIN_LOGIN)
+		});
+		try {
+			const roles: Role[] = await (await admin.get('/api/v1/roles')).json();
+			const roleResult = await admin.post('/api/v1/roles', {
+				data: { name: uniq('Исполнитель'), permissions: ['orders_create', 'orders_edit'] }
+			});
+			await expect(roleResult).toBeOK();
+			const role: Role = await roleResult.json();
+			async function employee(role_id: number, is_master: boolean): Promise<User> {
+				const login = uniq('employee');
+				const display_name = uniq(is_master ? 'Мастер' : 'Приёмщик');
+				const response = await admin.post('/api/v1/users', {
+					data: { login, display_name, password, role_id, is_master, can_sign_in: true }
+				});
+				await expect(response).toBeOK();
+				return response.json();
+			}
+			const master = await employee(role.id, true);
+			const receiver = await employee(roles.find((r) => r.name === 'Приёмщик')!.id, false);
+			const otherName = uniq('Мастер');
+			const other = await masterId(admin, otherName);
+			const order = await createOrder(admin, { model: uniq('Модель') });
+
+			await page.goto('/login');
+			await page.getByLabel('Логин').fill(master.login);
+			await page.getByLabel('Пароль').fill(password);
+			await page.getByRole('button', { name: 'Войти' }).click();
+			await expect(gridOf(page)).toBeVisible();
+			const mine = { Authorization: `Bearer ${await sessionToken(page)}` };
+			const choices = page.getByRole('listbox').getByRole('option');
+			// Черновик был сохранён до снятия права назначения.
+			await page.evaluate(
+				(masterId) => localStorage.setItem('mw.intake.draft', JSON.stringify({ masterId })),
+				other
+			);
+			await page.keyboard.press('n');
+			const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+			const intakeMaster = intake.getByRole('combobox', { name: 'Мастер' });
+			await expect(intakeMaster).toContainText('Не выбран');
+			await intakeMaster.click();
+			await expect(choices).toHaveText(['Не выбран', master.display_name]);
+			await page.keyboard.press('Escape');
+			await intake.getByRole('button', { name: 'Отмена' }).click();
+
+			await openPanel(page, order.model, order.id);
+			const field = panelOf(page, order.id).getByRole('combobox', { name: 'Мастер' });
+			await field.click();
+			await expect(choices).toHaveText(['Не выбран', master.display_name]);
+			await page.getByRole('option', { name: master.display_name, exact: true }).click();
+			const current = () => fetchOrder(admin, order.id);
+			await expect.poll(async () => (await current()).master_user_id).toBe(master.id);
+			await expect(field).toContainText(master.display_name);
+			await expect(field).toBeDisabled();
+
+			async function assign(headers: Record<string, string>, master_user_id: number | null) {
+				const { version } = await current();
+				return request.patch(`/api/v1/orders/${order.id}?version=${version}`, {
+					headers,
+					data: { master_user_id }
+				});
+			}
+			expect((await assign(mine, null)).status()).toBe(403);
+			expect((await assign(mine, other)).status()).toBe(403);
+			const reception = await headers(receiver.login);
+			await expect(await assign(reception, other)).toBeOK();
+			await openPanel(page, order.model, order.id);
+			await expect(field).toContainText(otherName);
+			await expect(field).toBeDisabled();
+			expect((await assign(mine, master.id)).status()).toBe(403);
+			expect((await current()).master_user_id).toBe(other);
+		} finally {
+			await admin.dispose();
+		}
+	});
 });

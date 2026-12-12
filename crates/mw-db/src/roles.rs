@@ -1,8 +1,8 @@
 //! Готовые роли «Мастер» и «Приёмщик» — один список для всего, что пишет роли не миграцией: импорт
 //! MyWork 2 стирает роли базы и после ролей пакета добавляет отсюда те, которых нет.
 //!
-//! Миграции готовых ролей (`m20261120_000002_builtin_roles`, `m20261124_000002_stock_data`) держат
-//! свои замороженные литералы: смена набора или прав — новая миграция данных и правка этого списка.
+//! Миграции готовых ролей хранят свои замороженные литералы. При смене набора или прав
+//! нужна новая миграция данных и правка этого списка.
 //! Права здесь — в порядке `Permission`, такие же, как у ролей новой базы.
 
 use mw_domain::search::normalize_search;
@@ -14,7 +14,7 @@ use crate::masters::{MASTER_ROLE, MASTER_ROLE_PERMISSIONS};
 /// Готовая роль приёмщика.
 pub const RECEPTIONIST_ROLE: &str = "Приёмщик";
 /// Права роли «Приёмщик» в JSON, в порядке `Permission`.
-pub const RECEPTIONIST_ROLE_PERMISSIONS: &str = r#"["orders_create","orders_edit","stock_view","clients_view","clients_create","clients_edit","assignments_use","cash"]"#;
+pub const RECEPTIONIST_ROLE_PERMISSIONS: &str = r#"["orders_create","orders_edit","order_master_assign","stock_view","clients_view","clients_create","clients_edit","assignments_use","cash"]"#;
 
 /// (название, права в JSON) готовых ролей. «Администратор» (все права) сюда не входит: он есть в
 /// пакете импорта и в начальной настройке.

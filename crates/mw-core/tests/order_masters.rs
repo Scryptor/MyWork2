@@ -5,10 +5,12 @@ mod common;
 
 use common::*;
 use mw_core::{
-    CoreError, DictionaryMerge, DictionaryRename, NewOrder, OrderFilter, OrderPatch, SettingsPatch,
-    UserPatch,
+    Actor, CoreError, DictionaryMerge, DictionaryRename, IssueRequest, NewOrder, NoRepairOutcome,
+    OrderFilter, OrderPatch, SettingsPatch, UserPatch, WithoutRepair,
 };
 use mw_domain::dictionary::DictionaryKind;
+use mw_domain::money::Money;
+use mw_domain::permission::{Permission, PermissionSet};
 use serde_json::json;
 
 fn with_master(id: Option<i64>) -> NewOrder {
@@ -23,6 +25,146 @@ fn set_master(id: Option<i64>) -> OrderPatch {
         master_user_id: Some(id),
         ..Default::default()
     }
+}
+
+fn technician(id: i64) -> Actor {
+    Actor::for_tests(
+        Some(id),
+        "Мастер",
+        PermissionSet::from_codes(["orders_create", "orders_edit"]),
+    )
+}
+
+fn assert_assignment_forbidden(result: Result<mw_core::Order, CoreError>) {
+    assert!(
+        matches!(
+            result,
+            Err(CoreError::Forbidden(Permission::OrderMasterAssign))
+        ),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn intake_allows_only_self_or_no_master_without_assignment_right() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let me = make_master(c, "Антон").await;
+        let other = make_master(c, "Борис").await;
+        let actor = technician(me);
+        assert_assignment_forbidden(c.create_order(&actor, with_master(Some(other))).await);
+        let mine = c.create_order(&actor, with_master(Some(me))).await?;
+        assert_eq!(mine.master, "Антон");
+        let free = c.create_order(&actor, with_master(None)).await?;
+        assert_eq!(free.master_user_id, None);
+        let user = insert_user_row(c, "plain", role_id_by_name(c, "Приёмщик").await, true).await;
+        assert_unavailable(
+            c.create_order(&technician(user), with_master(Some(user)))
+                .await,
+            "master_user_id",
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_master_can_claim_only_free_orders_and_cannot_release_them() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let me = make_master(c, "Антон").await;
+        let other = make_master(c, "Борис").await;
+        let actor = technician(me);
+        let o = c.create_order(&admin(), with_master(None)).await?;
+        assert_assignment_forbidden(
+            c.update_order(&actor, o.id, 1, set_master(Some(other)))
+                .await,
+        );
+        let mine = c
+            .update_order(&actor, o.id, 1, set_master(Some(me)))
+            .await?;
+        assert_eq!(mine.master, "Антон");
+        assert!(matches!(
+            c.update_order(&technician(other), o.id, 1, set_master(Some(other)))
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        for who in [&actor, &technician(other)] {
+            for target in [None, Some(other)] {
+                assert_assignment_forbidden(c.update_order(who, o.id, 2, set_master(target)).await);
+            }
+        }
+        // Повтор с тем же номером мастера не меняет ни версию, ни журнал.
+        let same = c
+            .update_order(&technician(other), o.id, 1, set_master(Some(me)))
+            .await?;
+        assert_eq!(same.version, 2);
+        assert_eq!(audit_summaries(c, o.id).await.len(), 2);
+        let clerk = Actor::for_tests(
+            None,
+            "Диспетчер",
+            PermissionSet::from_codes(["orders_edit", "order_master_assign"]),
+        );
+        let reassigned = c
+            .update_order(&clerk, o.id, 2, set_master(Some(other)))
+            .await?;
+        assert_eq!(reassigned.master, "Борис");
+        let cleared = c.update_order(&clerk, o.id, 3, set_master(None)).await?;
+        assert_eq!(cleared.master_user_id, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_legacy_placeholder_does_not_prevent_self_assignment() -> Result<(), CoreError> {
+    use mw_core::ImportMode;
+    for t in cores().await {
+        let c = &t.core;
+        let mut bundle = sample_bundle();
+        bundle
+            .orders
+            .iter_mut()
+            .find(|o| o.id == 10)
+            .unwrap()
+            .master = "-".into();
+        c.import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+            .await?;
+        let me = make_master(c, "Антон").await;
+        let free = c.get_order(&admin(), 10).await?;
+        assert_eq!(free.master, "-");
+        let mine = c
+            .update_order(&technician(me), free.id, free.version, set_master(Some(me)))
+            .await?;
+        assert_eq!(mine.master, "Антон");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn issue_without_repair_cannot_bypass_master_assignment() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let me = make_master(c, "Антон").await;
+        let other = make_master(c, "Борис").await;
+        let o = c.create_order(&admin(), with_master(Some(other))).await?;
+        let actor = technician(me);
+        let decline = |master_user_id| IssueRequest {
+            without_repair: Some(WithoutRepair {
+                outcome: NoRepairOutcome::Declined,
+                reason: "Клиент передумал".into(),
+                diagnostic_price: Money::ZERO,
+                master_user_id,
+            }),
+            ..Default::default()
+        };
+        for target in [Some(me), None] {
+            assert_assignment_forbidden(c.issue_order_with(&actor, o.id, 1, decline(target)).await);
+        }
+        let issued = c
+            .issue_order_with(&actor, o.id, 1, decline(Some(other)))
+            .await?;
+        assert_eq!(issued.master_user_id, Some(other));
+    }
+    Ok(())
 }
 
 /// Ровно эта ошибка поля и текст «Мастер не найден или отключён».
@@ -318,6 +460,15 @@ async fn issue_needs_a_master_user() -> Result<(), CoreError> {
                 "{}",
                 t.label
             );
+            if text == "Петров" {
+                for target in [Some(anton), None] {
+                    assert_assignment_forbidden(
+                        t.core
+                            .update_order(&technician(anton), o.id, o.version, set_master(target))
+                            .await,
+                    );
+                }
+            }
             assert_validation(
                 t.core.issue_order(&admin(), o.id, o.version).await,
                 &[("master", "required_for_issue")],

@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::handoff_write::{cancel, issue_to_undo, record};
 use super::handoffs::with_handoffs;
-use super::master::{available_master, master_unavailable};
+use super::master::{available_master, master_unavailable, require_master_assignment};
 use super::payments::{
     PaymentRow, insert_payment, payment_details, payment_sums_by_order, received_by_of,
     restage_payments,
@@ -484,6 +484,10 @@ impl Core {
             });
         }
 
+        // Если заказ уже успел взять другой мастер, сначала сообщаем о конфликте версий.
+        if m.master_user_id != current.master_user_id || m.master != current.master {
+            require_master_assignment(actor, Some(&current), m.master_user_id)?;
+        }
         let mut errors: Vec<FieldError> = Vec::new();
         if master_invalid {
             errors.push(master_unavailable("master_user_id"));

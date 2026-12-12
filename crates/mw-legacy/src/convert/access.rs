@@ -108,6 +108,7 @@ fn group_permissions(
         .all(|permission| set.contains(*permission))
     {
         set.insert(Permission::AssignmentsUse);
+        set.insert(Permission::OrderMasterAssign);
     }
     set
 }

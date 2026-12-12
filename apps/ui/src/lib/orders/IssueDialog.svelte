@@ -42,7 +42,13 @@
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
-	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
+	import {
+		orderMasterChoices,
+		masterName,
+		masterOf,
+		masterValue,
+		type MasterList
+	} from './masters.js';
 	import { mergeRemote, sameValue } from './merge.js';
 	import { isNoWarranty, issueWarranty, orderTotal } from './view.js';
 
@@ -98,7 +104,14 @@
 		warranty: 'warranty'
 	};
 	const masterOptions = $derived(
-		order ? masterChoices(dictionaries.masters, order.master_user_id, order.master) : []
+		order
+			? orderMasterChoices(
+					dictionaries.masters,
+					app.can('order_master_assign'),
+					app.me.user_id,
+					order
+				)
+			: { items: [], disabled: true }
 	);
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
@@ -493,7 +506,8 @@
 				id={IDS.master}
 				label={t.master}
 				required={needs.master}
-				items={masterOptions}
+				items={masterOptions.items}
+				disabled={masterOptions.disabled}
 				bind:value={
 					() => masterValue(master),
 					(v) => {
@@ -501,7 +515,11 @@
 						drop('master');
 					}
 				}
-				error={missing.master ? t.required : serverErrors.master}
+				error={missing.master
+					? masterOptions.disabled
+						? t.masterRequiredLocked
+						: t.required
+					: serverErrors.master}
 			/>
 			{@render previous('master')}
 			{#if repaired}

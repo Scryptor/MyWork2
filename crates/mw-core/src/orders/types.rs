@@ -43,7 +43,7 @@ pub struct WithoutRepair {
     pub reason: String,
     /// Стоимость диагностики в копейках, ноль для бесплатной выдачи.
     pub diagnostic_price: Money,
-    /// Мастер обязателен, кроме бесплатного отказа клиента.
+    /// Мастер обязателен, кроме бесплатного отказа клиента. Права на смену те же, что при правке заказа.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
     pub master_user_id: Option<i64>,
@@ -161,7 +161,7 @@ pub struct NewOrder {
     /// Внутренний комментарий.
     pub internal_comment: String,
     /// Мастер — активный пользователь с отметкой «Мастер»; пусто — не выбран. Имя мастера
-    /// записывается в заказ сервером.
+    /// записывается в заказ сервером. Без права `order_master_assign` можно назначить только себя.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
     pub master_user_id: Option<i64>,
@@ -287,6 +287,7 @@ pub struct OrderPatch {
     pub internal_comment: Option<String>,
     /// Мастер — активный пользователь с отметкой «Мастер»; `null` — снять. Имя мастера сервер
     /// записывает в заказ сам; прежний мастер, которого отключили, остаётся, пока его не сменят.
+    /// Без права `order_master_assign` можно только взять свободный заказ на себя.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub master_user_id: Option<Option<i64>>,
     /// Оценка стоимости: нижняя граница, в копейках.

@@ -234,12 +234,13 @@
 
 	// Bulk actions of the selection bar (spec 6.1): one order after another, one «Отменить» for all.
 	const canEdit = $derived(app.can('orders_edit'));
+	const canAssignMaster = $derived(canEdit && app.can('order_master_assign'));
 	const anySelected = $derived(selected.size > 0);
 	let bulkBusy = $state(false);
 	let masters = $state.raw<MasterUser[]>([]);
 	// The active masters, asked when a selection starts: they may have changed.
 	$effect(() => {
-		if (!anySelected || !canEdit) return;
+		if (!anySelected || !canAssignMaster) return;
 		let current = true;
 		listMasters().then(
 			(items) => {
@@ -630,7 +631,9 @@
 				>
 					{#if canEdit && !printProgress}
 						{@render bulkMenu(statusItems, ru.bulk.changeStatus, ru.bulk.status)}
-						{@render bulkMenu(masterItems, ru.bulk.changeMaster, ru.bulk.master)}
+						{#if canAssignMaster}
+							{@render bulkMenu(masterItems, ru.bulk.changeMaster, ru.bulk.master)}
+						{/if}
 						{@render bulkMenu(markItems, ru.bulk.changeMarks, ru.bulk.marks)}
 					{/if}
 					<BulkPrintMenu

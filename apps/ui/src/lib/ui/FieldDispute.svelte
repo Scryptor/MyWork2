@@ -24,7 +24,7 @@
 <div class="dispute" role="group" aria-label={o.conflictField(label)}>
 	<p class="theirs"><span class="muted">{o.theirs}:</span> {theirs}</p>
 	<div class="choices">
-		<Button size="sm" onclick={() => onkeep?.()}>{o.keepMine}</Button>
+		{#if onkeep}<Button size="sm" onclick={onkeep}>{o.keepMine}</Button>{/if}
 		<Button size="sm" onclick={() => ontake?.()}>{o.takeNew}</Button>
 	</div>
 </div>

@@ -23,7 +23,13 @@
 	import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { emitOrderChanged } from '#lib/orders/events.js';
-	import { masterChoices, masterOf, masterValue, type MasterList } from '#lib/orders/masters.js';
+	import {
+		masterChoices,
+		masterOf,
+		masterValue,
+		orderMasterChoices,
+		type MasterList
+	} from '#lib/orders/masters.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import { createDraftMedia, type Media } from '#lib/orders/photos.svelte.js';
 	import { printDocuments } from '#lib/print/print.svelte.js';
@@ -201,6 +207,8 @@
 		if (stored.prepayment && !stored.paymentTime)
 			stored.paymentTime = formatTime(serverClock.now());
 		const next = withPrefill(stored, intake.prefill, app.settings, app.statuses);
+		// В черновике или настройках мог остаться другой мастер.
+		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
 		written = JSON.stringify(next);
 		// A draft already accepted is replaced at once, not at the first key: it is not offered again.
 		if (next !== stored && stored.acceptedAs !== null) writeStorage(INTAKE_DRAFT_KEY, written);
@@ -321,6 +329,9 @@
 			(list) => {
 				if (mine !== dictionarySeq) return;
 				masters = list;
+				if (!canAssignMaster && !list.some((m) => m.active && m.id === draft.masterId)) {
+					draft.masterId = null;
+				}
 			},
 			() => {
 				if (mine !== dictionarySeq) return;
@@ -471,7 +482,12 @@
 	const brandItems = $derived(items(mergeSuggestions(dictionaries.brand, brands.values)));
 	const modelItems = $derived(items(models.values));
 	const colorItems = $derived(items(dictionaries.color));
-	const masterOptions = $derived(masterChoices(masters, draft.masterId));
+	const canAssignMaster = $derived(app.can('order_master_assign'));
+	const masterOptions = $derived(
+		canAssignMaster || (!Array.isArray(masters) && draft.masterId !== null)
+			? { items: masterChoices(masters, draft.masterId), disabled: false }
+			: orderMasterChoices(masters, canAssignMaster, app.me.user_id)
+	);
 	const warrantyItems = $derived(
 		items(mergeSuggestions(dictionaries.warranty, [app.settings.default_warranty]))
 	);
@@ -808,7 +824,8 @@
 				<div class="grid three">
 					<Select
 						label={t.master}
-						items={masterOptions}
+						items={masterOptions.items}
+						disabled={masterOptions.disabled}
 						bind:value={() => masterValue(draft.masterId), (v) => (draft.masterId = masterOf(v))}
 					/>
 					<Select
