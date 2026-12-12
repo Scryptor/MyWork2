@@ -240,6 +240,32 @@ async fn login_is_limited_per_login_and_per_address() {
 }
 
 #[tokio::test]
+async fn ipv6_login_limit_is_shared_within_one_prefix_only() {
+    use axum::extract::ConnectInfo;
+    use std::net::{Ipv6Addr, SocketAddr};
+    for t in apis(Listen::Network).await {
+        let login = |network, host| {
+            let ip = Ipv6Addr::new(0x2001, 0xdb8, 0, network, host, 0, 0, 1);
+            let body =
+                json!({ "login": format!("user{host}"), "password": "x", "device_label": "" });
+            t.request(
+                Request::post("/api/v1/auth/login")
+                    .header("host", "127.0.0.1:8080")
+                    .header("content-type", "application/json")
+                    .extension(ConnectInfo(SocketAddr::from((ip, 50000))))
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+        };
+        for i in 1..=20 {
+            assert_eq!(login(1, i).await.status, 401, "{}", t.label);
+        }
+        assert_eq!(login(1, 21).await.status, 429, "{}", t.label);
+        assert_eq!(login(2, 21).await.status, 401, "{}", t.label);
+    }
+}
+
+#[tokio::test]
 async fn password_change_is_limited_and_revokes_sessions() {
     for t in apis(Listen::Network).await {
         t.create_admin_user("Ирина").await;

@@ -9,12 +9,13 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Upload from '@lucide/svelte/icons/upload';
+	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import PhotoTicketDialog from '#lib/mobile/PhotoTicketDialog.svelte';
 	import { limitPhotos, type Media } from '#lib/orders/photos.svelte.js';
 	import AttachmentImage from '#lib/ui/AttachmentImage.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import CameraDialog from '#lib/ui/CameraDialog.svelte';
-	import Dialog from '#lib/ui/Dialog.svelte';
 	import FileDrop from '#lib/ui/FileDrop.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
 	import PhotoStrip from '#lib/ui/PhotoStrip.svelte';
@@ -43,7 +44,7 @@
 
 	let drop = $state<{ open: () => void } | null>(null);
 	let cameraOpen = $state(false);
-	let phoneOpen = $state(false);
+	let phone = $state<PhotoTicketDialog | null>(null);
 	let viewerOpen = $state(false);
 	let viewerIndex = $state(0);
 
@@ -110,15 +111,23 @@
 			<Button size="sm" icon={Upload} disabled={locked || room === 0} onclick={() => drop?.open()}
 				>{ru.media.chooseFiles}</Button
 			>
-			<!-- Shooting with a phone needs the host mode (plan 10): until then the button says how. -->
-			<Button size="sm" variant="ghost" icon={Smartphone} onclick={() => (phoneOpen = true)}
-				>{t.takeWithPhone}</Button
-			>
+			{#if !display.phone}
+				<Button
+					size="sm"
+					variant="ghost"
+					icon={Smartphone}
+					disabled={locked || room === 0}
+					onclick={() => {
+						onadd?.();
+						phone?.show();
+					}}>{t.takeWithPhone}</Button
+				>
+			{/if}
 			{#if reason === 'accepted'}
 				<span class="hint" role="status">{t.photosAccepted}</span>
 			{:else if reason === 'unanswered'}
 				<span class="hint" role="status">{t.photosUnanswered}</span>
-			{:else if !locked}
+			{:else if !locked && !display.phone}
 				<span class="hint">{ru.media.dropHint} <Kbd shortcut="Mod+V" /></span>
 			{/if}
 		</div>
@@ -142,12 +151,11 @@
 	ondelete={(id) => void media.remove(id)}
 />
 
-<Dialog bind:open={phoneOpen} title={t.takeWithPhone} size="sm">
-	<p class="how">{t.phoneHowTo}</p>
-	{#snippet footer()}
-		<Button variant="primary" onclick={() => (phoneOpen = false)}>{ru.common.understood}</Button>
-	{/snippet}
-</Dialog>
+{#if !locked}
+	{#key media}
+		<PhotoTicketDialog bind:this={phone} {media} />
+	{/key}
+{/if}
 
 <style>
 	.actions {
@@ -159,9 +167,6 @@
 	.hint {
 		color: var(--text-3);
 		font-size: var(--text-sm);
-	}
-	.how {
-		margin: 0;
 	}
 	.error {
 		display: flex;

@@ -22,6 +22,7 @@
 				firm_details: '',
 				firm_legal_details: '',
 				firm_links: [],
+				status_url: '',
 				intake_terms: '',
 				issue_terms: '',
 				timezone: 'UTC'

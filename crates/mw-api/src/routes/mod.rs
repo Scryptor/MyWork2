@@ -20,6 +20,7 @@ mod headers;
 mod legacy_import;
 mod logo;
 mod meta;
+mod mobile;
 pub(crate) mod order_events;
 mod order_payments;
 mod orders;
@@ -39,6 +40,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(file_routes())
         .merge(meta_routes())
+        .merge(mobile_routes())
         .merge(catalog_routes())
         .merge(assignment_routes())
         .merge(client_routes())
@@ -53,6 +55,20 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(user_routes())
         .merge(legacy_import_routes())
         .merge(backup_routes())
+}
+
+#[inline(never)]
+fn mobile_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(mobile::issue_mobile_ticket))
+        .routes(routes!(mobile::login_mobile))
+        .routes(routes!(mobile::open_mobile_camera))
+        .routes(routes!(mobile::revoke_mobile_ticket))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(mobile::upload_mobile_photo))
+                .layer(DefaultBodyLimit::max(attachments::UPLOAD_BODY_LIMIT)),
+        )
 }
 
 /// Вложения, черновики, фото склада и логотип; загрузки — со своим пределом тела.
@@ -222,6 +238,7 @@ fn order_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(orders::order_comments, orders::add_order_comment))
         .routes(routes!(orders::order_parts, orders::add_order_part))
         .routes(routes!(orders::return_order_part))
+        .routes(routes!(orders::order_warranty_cases))
         .routes(routes!(orders::accept_warranty_case))
 }
 

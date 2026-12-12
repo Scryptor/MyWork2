@@ -234,7 +234,15 @@ async fn fields_listed() {
         let token = t.admin_token().await;
         let r = t.get("/api/v1/document-fields", Some(&token)).await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
-        assert_eq!(r.body.as_array().unwrap().len(), 41 + 4, "{}", t.label);
+        assert_eq!(r.body.as_array().unwrap().len(), 42 + 4, "{}", t.label);
+        assert!(
+            r.body
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["key"] == "order.status_url"
+                    && f["placeholder"] == "заказ.ссылка_статуса")
+        );
     }
 }
 

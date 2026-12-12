@@ -564,6 +564,32 @@ pub(crate) struct LatestImport {
     pub(crate) staging: Option<String>,
 }
 
+/// На остановленном сервере промежуточной папки быть не должно. Её файлы могут
+/// относиться к последней записи в базе и ещё не попасть в дерево для копирования.
+pub(crate) fn check_previous_import(dir: &Path) -> Result<(), LegacyError> {
+    let error = |source| LegacyError::Io {
+        context: "Не удалось проверить папку вложений перед заменой".into(),
+        source,
+    };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(error(e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(error)?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGING_PREFIX)
+            && entry.file_type().map_err(error)?.is_dir()
+        {
+            return Err(LegacyError::PendingImport);
+        }
+    }
+    Ok(())
+}
+
 /// Итог уборки промежуточных папок при запуске.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StagingCleanup {

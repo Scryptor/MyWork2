@@ -4,6 +4,7 @@ mod drafts;
 mod logo;
 mod photo;
 mod store;
+pub(crate) mod transfer;
 pub(crate) mod tree;
 
 use std::path::PathBuf;
@@ -488,29 +489,9 @@ impl Core {
         let files = written.files.clone();
         let inserted = async {
             let tx = self.begin_write().await?;
-            let now = self.now();
-            let model = written
-                .into_active(Some(order_id), None, now)
-                .insert(&tx)
+            let model = self
+                .insert_order_attachment(&tx, actor, order_id, written)
                 .await?;
-            write_audit(
-                &tx,
-                now,
-                actor,
-                NewAuditEntry {
-                    action: "attachment.added",
-                    order_id: Some(order_id),
-                    client_id: None,
-                    stock_item_id: None,
-                    summary: format!("Добавлен файл «{}»", model.name),
-                    details: Some(serde_json::json!({
-                        "name": model.name,
-                        "kind": model.kind,
-                        "size": model.size,
-                    })),
-                },
-            )
-            .await?;
             tx.commit().await?;
             Ok::<_, CoreError>(model)
         }
@@ -522,5 +503,38 @@ impl Core {
                 Err(e)
             }
         }
+    }
+
+    pub(crate) async fn insert_order_attachment(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        actor: &Actor,
+        order_id: i64,
+        written: Written,
+    ) -> Result<attachment::Model, CoreError> {
+        let now = self.now();
+        let model = written
+            .into_active(Some(order_id), None, now)
+            .insert(tx)
+            .await?;
+        write_audit(
+            tx,
+            now,
+            actor,
+            NewAuditEntry {
+                action: "attachment.added",
+                order_id: Some(order_id),
+                client_id: None,
+                stock_item_id: None,
+                summary: format!("Добавлен файл «{}»", model.name),
+                details: Some(serde_json::json!({
+                    "name": model.name,
+                    "kind": model.kind,
+                    "size": model.size,
+                })),
+            },
+        )
+        .await?;
+        Ok(model)
     }
 }

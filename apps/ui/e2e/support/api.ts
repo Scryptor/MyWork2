@@ -8,6 +8,7 @@ import type { MasterUser } from '$api/MasterUser';
 import type { NewClient } from '$api/NewClient';
 import type { NewOrder } from '$api/NewOrder';
 import type { Order } from '$api/Order';
+import type { OrderPayments } from '$api/OrderPayments';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { Role } from '$api/Role';
 import type { Status } from '$api/Status';
@@ -195,6 +196,13 @@ export async function addDictionaryItem(
 /** Gets an order as the server has it now. */
 export async function fetchOrder(request: APIRequestContext, id: number): Promise<Order> {
 	return json<Order>(await request.get(`/api/v1/orders/${id}`));
+}
+
+export async function fetchPayments(
+	request: APIRequestContext,
+	id: number
+): Promise<OrderPayments> {
+	return json<OrderPayments>(await request.get(`/api/v1/orders/${id}/payments`));
 }
 
 /** Sets a status through the API with the order's current version. */

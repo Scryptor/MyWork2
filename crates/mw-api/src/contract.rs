@@ -34,6 +34,11 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     ServerInfo::export_all(&cfg)?;
     LoginRequest::export_all(&cfg)?;
     LoginResponse::export_all(&cfg)?;
+    mw_core::MobileTarget::export_all(&cfg)?;
+    mw_core::MobileTicket::export_all(&cfg)?;
+    mw_core::MobileLogin::export_all(&cfg)?;
+    mw_core::MobileCode::export_all(&cfg)?;
+    mw_core::MobileCamera::export_all(&cfg)?;
     CurrentUser::export_all(&cfg)?;
     ChangePasswordRequest::export_all(&cfg)?;
     IncludeArchived::export_all(&cfg)?;
@@ -62,6 +67,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     PageQuery::export_all(&cfg)?;
     HistoryQuery::export_all(&cfg)?;
     mw_core::NewWarrantyCase::export_all(&cfg)?;
+    mw_core::OrderWarrantyCase::export_all(&cfg)?;
     mw_core::IssueRequest::export_all(&cfg)?;
     NextOrderNumber::export_all(&cfg)?;
     OrderPage::export_all(&cfg)?;
@@ -128,6 +134,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_legacy::ImportReportView::export_all(&cfg)?;
     mw_core::LegacyStockState::export_all(&cfg)?;
     mw_core::StockImportSummary::export_all(&cfg)?;
+    mw_core::TransferReport::export_all(&cfg)?;
     mw_core::BackupOverview::export_all(&cfg)?;
     mw_core::BackupSettings::export_all(&cfg)?;
     mw_core::BackupSettingsPatch::export_all(&cfg)?;

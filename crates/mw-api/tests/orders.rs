@@ -591,6 +591,54 @@ async fn patching_the_point_moves_the_order() {
     }
 }
 
+/// Список обращений виден читателю заказа без права на журнал или изменение заказа.
+#[tokio::test]
+async fn order_warranty_cases_for_signed_in_readers() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let reader = t.token_with("reader", &[]).await;
+        let (id, version) = order_ready_to_issue(&t, &admin).await;
+        let path = format!("/api/v1/orders/{id}/warranty-cases");
+        assert_eq!(t.get(&path, None).await.status, 401, "{}", t.label);
+        let empty = t.get(&path, Some(&reader)).await;
+        assert_eq!((empty.status, empty.body), (200, json!([])), "{}", t.label);
+        let missing = format!("/api/v1/orders/{}/warranty-cases", id + 1);
+        assert_eq!(t.get(&missing, Some(&reader)).await.status, 404);
+
+        let issue = t
+            .send(
+                Method::POST,
+                &format!("/api/v1/orders/{id}/issue?version={version}"),
+                Some(&admin),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(issue.status, 200, "{}: {}", t.label, issue.body);
+        let version = issue.body["version"].as_i64().unwrap();
+        let complaint = "После замены снова гаснет экран";
+        let accepted = t
+            .send(
+                Method::POST,
+                &format!("/api/v1/orders/{id}/warranty-case?version={version}"),
+                Some(&admin),
+                Some(json!({ "complaint": complaint })),
+            )
+            .await;
+        assert_eq!(accepted.status, 200, "{}: {}", t.label, accepted.body);
+
+        let cases = t.get(&path, Some(&reader)).await;
+        assert_eq!(cases.status, 200, "{}: {}", t.label, cases.body);
+        let case_id = cases.body[0]["id"].as_i64().unwrap();
+        assert!(case_id > 0);
+        assert_eq!(
+            cases.body,
+            json!([{"id": case_id, "at": t.core.now(), "complaint": complaint, "active": true}]),
+            "{}",
+            t.label
+        );
+    }
+}
+
 #[tokio::test]
 async fn warranty_case_and_unstamped_issue() {
     for t in apis(Listen::Network).await {

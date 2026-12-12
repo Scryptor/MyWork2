@@ -35,6 +35,7 @@ mod m20261212_000003_price_adjustments;
 mod m20261212_000004_cash;
 mod m20261212_000005_point_details;
 mod m20261212_000006_order_locations;
+mod m20261212_000007_order_status_tokens;
 
 pub struct Migrator;
 
@@ -73,6 +74,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261212_000004_cash::Migration),
             Box::new(m20261212_000005_point_details::Migration),
             Box::new(m20261212_000006_order_locations::Migration),
+            Box::new(m20261212_000007_order_status_tokens::Migration),
         ]
     }
 }

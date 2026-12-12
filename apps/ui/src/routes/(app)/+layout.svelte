@@ -10,6 +10,7 @@
 	import Moon from '@lucide/svelte/icons/moon';
 	import Palette from '@lucide/svelte/icons/palette';
 	import Plus from '@lucide/svelte/icons/plus';
+	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Sun from '@lucide/svelte/icons/sun';
 	import Type from '@lucide/svelte/icons/type';
@@ -51,6 +52,7 @@
 	import { recentIds } from '#lib/app/recent.js';
 	import { resolveScan } from '#lib/app/scan.js';
 	import ScanChoiceDialog from '#lib/app/ScanChoiceDialog.svelte';
+	import ScanDialog from '#lib/scan/ScanDialog.svelte';
 	import { ATTENTION_KEYS, summary } from '#lib/app/summary.svelte.js';
 	import { undo } from '#lib/app/undo.svelte.js';
 	import { forgetDraft } from '#lib/intake/draft.js';
@@ -147,9 +149,9 @@
 		try {
 			await logout();
 		} catch {
-			// No connection: the token is dropped on this device anyway.
+			// Сеанс уже сменился в соседней вкладке. Там мог войти другой сотрудник.
+			return;
 		}
-		clearToken();
 		await goto(resolve('/login'));
 		resetSession();
 		// Only signing out takes the draft of the intake away; an expired session keeps it.
@@ -241,6 +243,7 @@
 		...(canIntake
 			? [{ id: 'cmd:intake', label: ru.app.intakeDevice, icon: Plus, shortcut: 'N' }]
 			: []),
+		{ id: 'cmd:scan', label: ru.scan.open, icon: ScanBarcode },
 		...(['light', 'dark', 'system'] as const).map((t) => ({
 			id: `cmd:theme:${t}`,
 			label: ru.app.themeCommand[t],
@@ -289,6 +292,7 @@
 		if (kind === 'stock') return void goto(resolve(stockItemHref(Number(value))));
 		const [command, arg] = value.split(':');
 		if (command === 'intake') intake.open();
+		else if (command === 'scan') scannerOpen = true;
 		else if (command === 'blankAct') void printDocument('blank_intake_act', {});
 		else if (command === 'theme') prefs.set({ theme: arg as ThemePref });
 		else if (command === 'settings') void goto(resolve('settings'));
@@ -302,6 +306,7 @@
 	// The scanner works from anywhere outside fields and modals; a scan into a field stays there.
 	let choice = $state.raw<{ code: string; orders: OrderListItem[] }>({ code: '', orders: [] });
 	let choiceOpen = $state(false);
+	let scannerOpen = $state(false);
 	const byNumber = (n: number) =>
 		getOrder(n).catch((e: unknown) => {
 			if (e instanceof ApiError && e.status === 404) return null;
@@ -412,6 +417,7 @@
 		{#snippet topbar()}
 			<AppTopBar
 				onsearch={() => (paletteOpen = true)}
+				onscan={() => (scannerOpen = true)}
 				onintake={canIntake ? () => intake.open() : undefined}
 				onchangepassword={() => (passwordOpen = true)}
 				onlogout={() => void signOut()}
@@ -447,6 +453,16 @@
 	loading={searching}
 	{onselect}
 />
+{#if scannerOpen}
+	<ScanDialog
+		bind:open={scannerOpen}
+		canViewStock={canSeeStock}
+		canEditStock={app.can('stock_edit')}
+		onorder={onscan}
+		onitem={(id) => void goto(resolve(stockItemHref(id)))}
+		onmoved={(message) => toast.show({ message, tone: 'success' })}
+	/>
+{/if}
 <ScanChoiceDialog
 	bind:open={choiceOpen}
 	code={choice.code}

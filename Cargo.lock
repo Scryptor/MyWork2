@@ -2713,7 +2713,7 @@ checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
 
 [[package]]
 name = "mw-api"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "axum",
  "axum-extra",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "mw-core"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "argon2",
  "calamine",
@@ -2760,6 +2760,7 @@ dependencies = [
  "mw-db",
  "mw-docs",
  "mw-domain",
+ "percent-encoding",
  "rust_xlsxwriter",
  "sea-orm",
  "serde",
@@ -2772,13 +2773,14 @@ dependencies = [
  "tokio-util",
  "tracing",
  "ts-rs",
+ "url",
  "utoipa",
  "uuid",
 ]
 
 [[package]]
 name = "mw-db"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2797,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "mw-docs"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "comemo",
  "fontdb",
@@ -2820,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "mw-domain"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "serde",
  "serde_json",
@@ -2832,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "mw-legacy"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -2857,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "mw-server"
-version = "0.0.8+5"
+version = "0.0.8+6"
 dependencies = [
  "axum",
  "chrono",
@@ -2880,6 +2882,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "url",
+ "zip",
 ]
 
 [[package]]

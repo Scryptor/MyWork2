@@ -1,6 +1,4 @@
-<!-- «Выдать» (spec 6.4): what is required is filled in right here, then the sum to pay; Ctrl/⌘+Enter
-     issues. The fields the dialog changed are saved first, then the order is issued; then the issue act
-     is printed when «Печатать акт выдачи» is on (kept on this computer). -->
+<!-- Выбор печати действует только на эту выдачу. Обе кнопки используют одну проверку полей и оплаты. -->
 <script lang="ts" module>
 	import type { PaymentMethod } from '$api/PaymentMethod';
 	import type { IssueRequest } from '$api/IssueRequest';
@@ -13,7 +11,7 @@
 		final_price: number | null;
 		discount_rule: PriceAdjustment;
 		urgency_rule: PriceAdjustment;
-		skipPrint?: boolean;
+		printAct: boolean;
 		warranty: string;
 		payment: number | null;
 		copies?: number;
@@ -28,12 +26,14 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, paymentTime } from '#lib/format/date.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { isMac, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatMoney, adjustmentAmount, adjustmentText } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
 	import { canPrintDirectly } from '#lib/print/platform.js';
 	import { COPIES, printSettings } from '#lib/print/settings.svelte.js';
+	import Tooltip from '#lib/ui/Tooltip.svelte';
+	import { mergeTriggerProps } from '#lib/ui/merge-props.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
@@ -102,7 +102,6 @@
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	let copies = $state(1);
-	let skipPrint = $state(false);
 	let work = $state('');
 	const typicalWorks = $derived(
 		(dictionaries.work_done ?? []).map((value) => ({ value, label: value }))
@@ -131,7 +130,8 @@
 	let discountInvalid = $state(false);
 	let serverErrors = $state<Partial<Record<Key, string>>>({});
 	let failure = $state<string | null>(null);
-	let busy = $state(false);
+	let pending = $state<'print' | 'withoutPrint' | null>(null);
+	const busy = $derived(pending !== null);
 
 	type Draft = {
 		work: string;
@@ -215,13 +215,12 @@
 		if (!open) return;
 		untrack(() => {
 			copies = printSettings.actCopies;
-			skipPrint = false;
 			takePayment = true;
 			method = 'cash';
 			time = formatTime(serverClock.now());
 			serverErrors = {};
 			failure = null;
-			busy = false;
+			pending = null;
 			readOrder();
 		});
 	});
@@ -270,7 +269,7 @@
 		if (serverErrors[k]) serverErrors = { ...serverErrors, [k]: undefined };
 	}
 
-	async function issue() {
+	async function issue(printAct: boolean) {
 		if (busy || issuedNotice || !order || paid === null) return;
 		const first = (Object.keys(blocking) as Key[]).find((k) => blocking[k]);
 		if (first !== undefined) {
@@ -282,7 +281,7 @@
 			return;
 		}
 		const shownPaid = paid;
-		busy = true;
+		pending = printAct ? 'print' : 'withoutPrint';
 		serverErrors = {};
 		failure = null;
 		try {
@@ -292,11 +291,11 @@
 				final_price: price,
 				discount_rule: discount,
 				urgency_rule: urgency,
-				...(skipPrint ? { skipPrint } : {}),
+				printAct,
 				warranty: warranty.trim(),
 				payment: collecting ? amount : null,
 				...(collecting ? { payment_method: method, payment_time: paymentTime(time) } : {}),
-				...(printSettings.onIssue.act && !skipPrint && canPrintDirectly() ? { copies } : {})
+				...(printAct && canPrintDirectly() ? { copies } : {})
 			});
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'conflict') {
@@ -328,12 +327,12 @@
 			if (known.length > 0) document.getElementById(IDS[known[0]!])?.focus();
 			else failure = errorMessage(e);
 		} finally {
-			busy = false;
+			pending = null;
 		}
 	}
 
 	$effect(() => {
-		if (open && !issuedNotice) return submitShortcut(() => void issue());
+		if (open && !issuedNotice) return submitShortcut(() => void issue(true));
 	});
 </script>
 
@@ -518,7 +517,7 @@
 				error={missing.warranty ? t.required : serverErrors.warranty}
 			/>
 			{@render previous('warranty')}
-			{#if printSettings.onIssue.act && !skipPrint && canPrintDirectly()}
+			{#if canPrintDirectly()}
 				<QuantityInput
 					label={ru.print.actCopies}
 					help={ru.print.oneJob}
@@ -534,48 +533,44 @@
 		{#if issuedNotice}
 			<Button variant="primary" onclick={() => (open = false)}>{ru.common.close}</Button>
 		{:else}
-			<!-- At the bottom, left of the buttons (spec 6.5); Ctrl/⌘+Enter on it still submits. -->
-			<div class="print">
-				<Switch
-					label={ru.print.onIssue}
-					disabled={busy || skipPrint}
-					help={ru.print.onIssueHelp}
-					bind:checked={
-						() => printSettings.onIssue.act && !skipPrint,
-						(v) => printSettings.set({ onIssue: { act: v } })
-					}
-				/>
-				{#if printSettings.onIssue.act}
-					<Switch label={ru.print.skipOnce} bind:checked={skipPrint} disabled={busy} />
-				{/if}
-			</div>
 			<div class="buttons">
 				<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
 				<Button
-					variant="primary"
-					shortcut="Mod+Enter"
-					{busy}
-					disabled={paid === null}
-					onclick={() => void issue()}>{skipPrint ? ru.print.issueWithoutAct : t.issue}</Button
+					busy={pending === 'withoutPrint'}
+					disabled={busy || paid === null}
+					onclick={() => void issue(false)}>{ru.print.issueWithoutAct}</Button
 				>
+				<Tooltip text={ru.print.issueShortcut(isMac())}>
+					{#snippet children(trigger)}
+						<Button
+							{...mergeTriggerProps(trigger, { onclick: () => void issue(true) })}
+							variant="primary"
+							class="issue-print"
+							busy={pending === 'print'}
+							disabled={busy || paid === null}
+							aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
+							>{ru.print.issueWithAct}</Button
+						>
+					{/snippet}
+				</Tooltip>
 			</div>
 		{/if}
 	{/snippet}
 </Dialog>
 
 <style>
-	/* The switch on the left, the buttons on the right; a narrow footer puts the buttons, together, on a
-	   line of their own. */
-	.print {
-		display: flex;
-		flex-direction: column;
-		margin-inline-end: auto;
-	}
 	.buttons {
-		align-self: flex-start;
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		gap: var(--space-2);
-		margin-inline-start: auto;
+		width: 100%;
+	}
+	:global([data-width='xs']) .buttons :global(button) {
+		flex: 1 0 auto;
+	}
+	:global([data-width='xs']) .buttons :global(.issue-print) {
+		flex-basis: 100%;
 	}
 	.issue {
 		display: flex;

@@ -1,12 +1,15 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { display } from '#lib/design/prefs.svelte.js';
+import { isTauri } from '#lib/platform/tauri.js';
 import Network from './NetworkHarness.test-helper.svelte';
 
 const users = vi.hoisted(() => ({ listRoles: vi.fn() }));
 vi.mock('#lib/api/users.js', () => users);
 const bridge = vi.hoisted(() => ({
 	status: vi.fn(),
+	prepareTransfer: vi.fn(),
 	setHost: vi.fn(),
 	findWorkshops: vi.fn(),
 	inspectWorkshop: vi.fn(),
@@ -15,7 +18,7 @@ const bridge = vi.hoisted(() => ({
 	leaveWorkshop: vi.fn()
 }));
 vi.mock('#lib/platform/network.js', () => bridge);
-vi.mock('#lib/platform/tauri.js', () => ({ isTauri: () => true }));
+vi.mock('#lib/platform/tauri.js', () => ({ isTauri: vi.fn(() => true) }));
 
 beforeEach(() => {
 	vi.resetAllMocks();
@@ -113,4 +116,62 @@ it('requires confirmation to forget the old pin and a fresh comparison before sw
 	expect(bridge.useWorkshop).not.toHaveBeenCalled();
 	await userEvent.click(screen.getByRole('button', { name: 'Код совпадает, подключиться' }));
 	await waitFor(() => expect(bridge.useWorkshop).toHaveBeenCalledWith(address, fresh));
+});
+
+it('prepares the local workshop and requires checking the result before connecting', async () => {
+	bridge.prepareTransfer.mockResolvedValue([
+		'/copy/mywork-transfer',
+		{ orders: 14, clients: 9, files: 3 }
+	]);
+	render(Network, { manage: true, settings: true });
+	await userEvent.click(
+		await screen.findByRole('button', { name: 'Перейти на выделенный сервер' })
+	);
+	await userEvent.click(screen.getByRole('button', { name: 'Подготовить копию' }));
+	expect(await screen.findByText('/copy/mywork-transfer')).toBeVisible();
+	expect(screen.getByText(/Заказы — 14/)).toBeVisible();
+	expect(screen.getByText(/Клиенты — 9/)).toBeVisible();
+	expect(screen.getByText(/Файлы — 3/)).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Перейти к подключению' })).toBeDisabled();
+	await userEvent.click(screen.getByRole('checkbox', { name: /сверены/ }));
+	await userEvent.click(screen.getByRole('button', { name: 'Перейти к подключению' }));
+	expect(await screen.findByRole('textbox', { name: 'Адрес сервера' })).toHaveFocus();
+	expect(bridge.useWorkshop).not.toHaveBeenCalled();
+});
+
+it('does not offer a database copy outside the local administrator settings', async () => {
+	render(Network, { manage: false, settings: true });
+	await screen.findByRole('textbox', { name: 'Адрес сервера' });
+	expect(screen.queryByRole('button', { name: 'Перейти на выделенный сервер' })).toBeNull();
+});
+
+it('вошедший сотрудник может подключить свой телефон, до нажатия QR не создаётся', async () => {
+	bridge.status.mockResolvedValue({
+		mode: 'host',
+		port: 8443,
+		addresses: ['192.168.10.2:8443'],
+		code: 'ABCD',
+		discoverable: true
+	});
+	render(Network, { settings: true, manage: false });
+	expect(await screen.findByRole('button', { name: 'Подключить телефон' })).toBeVisible();
+	expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('в режиме без пароля персональный QR недоступен', async () => {
+	render(Network, { settings: true, manage: true, openMode: true });
+	await screen.findByRole('textbox', { name: 'Адрес сервера' });
+	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
+});
+
+it('на телефоне вместо QR предлагает добавить MyWork на главный экран', async () => {
+	const mobile = vi.spyOn(display, 'phone', 'get').mockReturnValue(true);
+	vi.mocked(isTauri).mockReturnValue(false);
+	try {
+		render(Network, { settings: true });
+		expect(await screen.findByText(/Добавить на главный экран/)).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
+	} finally {
+		mobile.mockRestore();
+	}
 });

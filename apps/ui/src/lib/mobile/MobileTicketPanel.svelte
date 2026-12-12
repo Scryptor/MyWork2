@@ -1,0 +1,212 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import type { MobileTarget } from '$api/MobileTarget';
+	import { createTicket } from '#lib/api/mobile.js';
+	import { status } from '#lib/platform/network.js';
+	import { isTauri } from '#lib/platform/tauri.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import { addresses, mobileLink, qrRows } from './address.js';
+
+	let { target, onclose }: { target: MobileTarget; onclose?: () => void } = $props();
+	const t = ru.mobile;
+	const login = $derived(target.kind === 'login');
+	let origins = $state.raw<string[]>([]);
+	let origin = $state<string | null>(null);
+	let ticket = $state.raw<Awaited<ReturnType<typeof createTicket>>>();
+	let busy = $state(true);
+	let problem = $state('');
+	let hint = $state('');
+	let seconds = $state(0);
+	let deadline = 0;
+	let closed = $state(false);
+	let destroyed = false;
+	let closing: Promise<void> | undefined;
+	let pending: Promise<void> | undefined;
+	const rows = $derived(
+		!closed && ticket && origin && seconds > 0
+			? qrRows(mobileLink(origin, target, ticket.code))
+			: []
+	);
+	const path = $derived(
+		rows
+			.map((row, y) =>
+				Array.from(
+					row.matchAll(/1+/g),
+					(m) => 'M' + m.index + ' ' + y + 'h' + m[0].length + 'v1h-' + m[0].length + 'z'
+				).join('')
+			)
+			.join('')
+	);
+
+	function tick() {
+		seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+	}
+
+	async function issue() {
+		busy = true;
+		problem = '';
+		try {
+			if (!origins.length) {
+				const network = isTauri() ? await status() : window.location.origin;
+				origins = addresses(network);
+				if (!origins.length) {
+					hint =
+						typeof network === 'string'
+							? t.https
+							: network.mode === 'local'
+								? t.local
+								: t.noAddress;
+					return;
+				}
+				origin = origins[0]!;
+			}
+			if (ticket) {
+				await ticket.revoke();
+				ticket = undefined;
+			}
+			if (closed) return;
+			const start = Date.now();
+			ticket = await createTicket(target);
+			deadline = start + 1000 * ticket.ttl_seconds;
+			tick();
+		} catch {
+			problem = ticket ? t.revokeFailed : t.failed;
+		} finally {
+			busy = false;
+		}
+	}
+	function refresh() {
+		if (pending || closed) return;
+		pending = issue().finally(() => {
+			pending = undefined;
+		});
+	}
+	function close() {
+		if (closed) return;
+		closed = true;
+		closing = (async () => {
+			if (pending) await pending;
+			if (ticket) {
+				await ticket.revoke();
+				ticket = undefined;
+			}
+		})()
+			.catch(() => {
+				problem = t.revokeFailed;
+			})
+			.finally(() => onclose?.());
+	}
+	async function restore(event: PageTransitionEvent) {
+		if (!event.persisted || !closed) return;
+		await closing;
+		if (!destroyed) closed = false;
+	}
+	onMount(() => {
+		refresh();
+		const interval = setInterval(tick, 1000);
+		window.addEventListener('pagehide', close);
+		window.addEventListener('pageshow', restore);
+		document.addEventListener('visibilitychange', tick);
+		return () => {
+			destroyed = true;
+			clearInterval(interval);
+			window.removeEventListener('pageshow', restore);
+			window.removeEventListener('pagehide', close);
+			document.removeEventListener('visibilitychange', tick);
+			close();
+		};
+	});
+</script>
+
+<div class="pairing">
+	{#if hint}
+		<Callout tone="info">{hint}</Callout>
+	{:else}
+		{#if origins.length > 1}
+			<Select
+				label={t.address}
+				bind:value={origin}
+				items={origins.map((value) => ({ value, label: value }))}
+			/>
+		{:else if origin}
+			<strong class="address">{origin}</strong>
+		{/if}
+		{#if problem}
+			<Callout tone="danger">{problem}</Callout>
+		{:else if busy || closed}
+			<p role="status">{ru.common.loading}</p>
+		{:else if rows.length}
+			<p>{login ? t.scan : t.photo}</p>
+			<svg
+				role="img"
+				aria-label={login ? t.qrLogin : t.qrCapture}
+				viewBox={'0 0 ' + rows.length + ' ' + rows.length}
+				shape-rendering="crispEdges"
+			>
+				<path d={path} />
+			</svg>
+			{#if login && ticket?.pin}
+				<strong class="pin">{ticket.pin}</strong>
+				<p class="notice">{t.warning}</p>
+			{/if}
+		{:else}
+			<Callout tone="info">{login ? t.expired : t.cameraExpired}</Callout>
+		{/if}
+		<div class="actions">
+			{#if !closed && ticket && seconds > 0 && !problem}<span>{t.left(seconds)}</span>{/if}
+			<Button icon={RefreshCw} variant="ghost" busy={closed || busy} onclick={refresh}
+				>{problem ? ru.common.retry : t.refresh}</Button
+			>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.pairing {
+		display: grid;
+		gap: var(--space-3);
+		min-width: 0;
+		text-align: center;
+	}
+	.address {
+		overflow-wrap: anywhere;
+		color: var(--text-2);
+		font-weight: 500;
+	}
+	p {
+		margin: 0;
+		text-wrap: pretty;
+	}
+	svg {
+		display: block;
+		width: min(100%, var(--qr-width));
+		aspect-ratio: 1;
+		justify-self: center;
+		fill: var(--qr-ink);
+		background: var(--qr-background);
+		border-radius: var(--radius-md);
+	}
+	.pin {
+		font-size: var(--text-2xl);
+		font-family: var(--font-mono);
+		letter-spacing: var(--space-1);
+		color: var(--accent-text);
+	}
+	.notice {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		align-items: center;
+		gap: var(--space-3);
+		color: var(--text-2);
+		font-variant-numeric: tabular-nums;
+	}
+</style>

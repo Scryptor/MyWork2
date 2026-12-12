@@ -59,7 +59,7 @@ pub struct ImportOptions {
     pub attachments_dir: PathBuf,
     /// Папка копий; при замене в ней появляется `<время>/`.
     pub backups_dir: PathBuf,
-    /// Заменить уже имеющиеся данные (только SQLite), предварительно сняв копию.
+    /// Заменить уже имеющиеся данные, предварительно сняв копию. Для PostgreSQL — только командой.
     pub replace: bool,
     /// Ход по этапам; `Done` приходит последним и только при успехе.
     pub progress: Option<Progress>,
@@ -187,7 +187,18 @@ pub async fn import_folder(
     actor: &Actor,
     options: &ImportOptions,
 ) -> Result<ImportReport, LegacyError> {
-    import_folder_with(core, actor, options, convert::CURRENT_STEPS).await
+    import_folder_with(core, actor, options, convert::CURRENT_STEPS, None).await
+}
+
+/// Импорт командой при остановленном сервере под блокировкой папки данных.
+/// Для архива `source` — его имя в отчёте, а `options.source` — временная папка распаковки.
+pub async fn import_from_command(
+    core: &Core,
+    actor: &Actor,
+    options: &ImportOptions,
+    source: &Path,
+) -> Result<ImportReport, LegacyError> {
+    import_folder_with(core, actor, options, convert::CURRENT_STEPS, Some(source)).await
 }
 
 /// `import_folder` с шагами разбора `steps` (см. `convert::convert_with`).
@@ -196,6 +207,7 @@ pub(crate) async fn import_folder_with(
     actor: &Actor,
     options: &ImportOptions,
     steps: convert::ConvertSteps,
+    command_source: Option<&Path>,
 ) -> Result<ImportReport, LegacyError> {
     options.emit(ImportStage::Reading, 0);
     core.check_import_rights(actor)?;
@@ -213,8 +225,11 @@ pub(crate) async fn import_folder_with(
     options.emit(ImportStage::Reading, 100);
     options.check_cancelled()?;
 
-    if options.replace && core.database_kind() != DatabaseKind::Sqlite {
+    if options.replace && command_source.is_none() && core.database_kind() != DatabaseKind::Sqlite {
         return Err(LegacyError::ReplaceUnsupported);
+    }
+    if options.replace && command_source.is_some() {
+        files::check_previous_import(&options.attachments_dir)?;
     }
     if !options.replace {
         let target = core.import_target_state().await?;
@@ -288,6 +303,9 @@ pub(crate) async fn import_folder_with(
         return Err(e);
     }
     let mut bundle = conversion.bundle;
+    if let Some(source) = command_source {
+        bundle.source_path = source.display().to_string();
+    }
     bundle.legacy_rows.extend(rows);
     bundle.report = report::stored_report(
         &conversion.schema,
@@ -330,7 +348,7 @@ pub(crate) async fn import_folder_with(
 
     let mut report = ImportReport {
         started_at,
-        source: options.source.clone(),
+        source: command_source.unwrap_or(&options.source).to_owned(),
         schema: conversion.schema,
         summary,
         files: file_stats,

@@ -151,24 +151,26 @@
 						<IconButton label={ru.common.back} icon={ArrowLeft} onclick={close} />
 					{/if}
 					<h2 id={titleId}>{title}</h2>
-					{#if onprev || onnext}
-						<IconButton
-							label={ru.panel.prev}
-							icon={ChevronLeft}
-							disabled={!onprev}
-							onclick={() => step(onprev)}
-						/>
-						<IconButton
-							label={ru.panel.next}
-							icon={ChevronRight}
-							disabled={!onnext}
-							onclick={() => step(onnext)}
-						/>
-					{/if}
-					{@render actions?.()}
-					{#if !display.phone}
-						<IconButton label={ru.common.close} icon={X} onclick={close} />
-					{/if}
+					<div class="tools">
+						{#if onprev || onnext}
+							<IconButton
+								label={ru.panel.prev}
+								icon={ChevronLeft}
+								disabled={!onprev}
+								onclick={() => step(onprev)}
+							/>
+							<IconButton
+								label={ru.panel.next}
+								icon={ChevronRight}
+								disabled={!onnext}
+								onclick={() => step(onnext)}
+							/>
+						{/if}
+						{@render actions?.()}
+						{#if !display.phone}
+							<IconButton label={ru.common.close} icon={X} onclick={close} />
+						{/if}
+					</div>
 				</div>
 				{@render header?.()}
 			</div>
@@ -218,6 +220,23 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
+	}
+	.tools {
+		display: contents;
+	}
+	/* На телефоне при крупном масштабе переносим действия вместе, сохраняя место для номера. */
+	.phone .bar {
+		flex-wrap: wrap;
+	}
+	.phone h2 {
+		flex-basis: calc(2 * var(--control-md));
+	}
+	.phone .tools {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--space-1);
+		margin-inline-start: auto;
 	}
 	h2 {
 		flex: 1;

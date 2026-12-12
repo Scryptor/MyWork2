@@ -17,7 +17,7 @@ use super::{
     BackupCopy, BackupKind, BackupRestorePending, BackupRestoreResult, MANIFEST_FILE,
     default_backups_dir,
 };
-use crate::attachments::tree::{copy_tree, tree_stats};
+use crate::attachments::tree::{copy_package, copy_tree, package_stats, tree_stats};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Отметка «восстановить при запуске» в папке данных.
@@ -202,7 +202,7 @@ async fn check_snapshot(
     let valid = tokio::task::spawn_blocking(move || {
         std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == database_bytes)
             && !exists(&dir.join(DB_WAL))
-            && tree_stats(&attachments) == (files, files_bytes)
+            && package_stats(&attachments) == (files, files_bytes)
             && Checksums::read(&path, &attachments).is_ok_and(|sums| sums == expected)
     })
     .await
@@ -210,7 +210,9 @@ async fn check_snapshot(
     valid.then_some(()).ok_or("backup_damaged")
 }
 
-async fn check_copy(copy_dir: &Path) -> Result<(BackupCopy, Option<Checksums>), &'static str> {
+pub(crate) async fn check_copy(
+    copy_dir: &Path,
+) -> Result<(BackupCopy, Option<Checksums>), &'static str> {
     let manifest = read_manifest(copy_dir).ok_or("backup_missing")?;
     if manifest.format > MANIFEST_FORMAT {
         return Err("backup_too_new");
@@ -620,7 +622,8 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
         Err(code) => return Err(code_text(code)),
     }
     let (src, dst) = (copy_dir.clone(), staging.to_path_buf());
-    tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst))
+    let verified = marker.copy.kind == BackupKind::BeforeImport && marker.sha256.is_some();
+    tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst, verified))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Не удалось подготовить копию к восстановлению: {e}"))?;
@@ -640,7 +643,7 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
     ))
 }
 
-fn copy_into_staging(copy_dir: &Path, staging: &Path) -> std::io::Result<()> {
+fn copy_into_staging(copy_dir: &Path, staging: &Path, verified: bool) -> std::io::Result<()> {
     remove_dir_checked(staging)?;
     std::fs::create_dir_all(staging)?;
     std::fs::copy(copy_dir.join(DB_FILE), staging.join(DB_FILE))?;
@@ -648,12 +651,13 @@ fn copy_into_staging(copy_dir: &Path, staging: &Path) -> std::io::Result<()> {
     if wal.is_file() {
         std::fs::copy(wal, staging.join(DB_WAL))?;
     }
-    copy_tree(
-        &copy_dir.join(ATTACHMENTS),
-        &staging.join(ATTACHMENTS),
-        None,
-        &CancellationToken::new(),
-    )?;
+    let src = copy_dir.join(ATTACHMENTS);
+    let dst = staging.join(ATTACHMENTS);
+    if verified {
+        copy_package(&src, &dst)?;
+    } else {
+        copy_tree(&src, &dst, None, &CancellationToken::new())?;
+    }
     Ok(())
 }
 

@@ -1,0 +1,18 @@
+"""Проверка шаблона WinSW, не требующая установки службы."""
+from pathlib import Path
+from xml.etree import ElementTree
+
+service = ElementTree.parse(Path(__file__).parents[1] / "windows" / "MyWork.xml")
+assert service.findtext("id") == "MyWork"
+assert service.findtext("serviceaccount/username") == "NT AUTHORITY\\LocalService"
+assert service.findtext("executable").endswith("mw-server.exe")
+assert "--trusted-proxy 127.0.0.1" in service.findtext("arguments")
+values = {node.attrib["name"]: node.attrib["value"] for node in service.findall("env")}
+assert values["MW_DATABASE_URL"].startswith("postgres://mywork@127.0.0.1:")
+assert values["MW_DATA_DIR"] != values["MW_UI_DIR"]
+assert values["PGPASSFILE"].endswith("pgpass.conf")
+
+script = (Path(__file__).parents[1] / "windows" / "backup.ps1").read_text()
+assert "MyWork.xml" in script
+assert script.index("Stop-Service") < script.index("pg-backup") < script.index("finally") < script.index("Start-Service")
+assert "$LASTEXITCODE" in script

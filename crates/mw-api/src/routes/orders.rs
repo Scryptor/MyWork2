@@ -4,7 +4,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use mw_core::{
     IssueRequest, NewOrder, NewOrderComment, NewOrderPart, NewWarrantyCase, Order, OrderComment,
-    OrderListItem, OrderParts, OrderPatch, OrderSummary, PageRequest,
+    OrderListItem, OrderParts, OrderPatch, OrderSummary, OrderWarrantyCase, PageRequest,
 };
 
 use crate::DEFAULT_PAGE_LIMIT;
@@ -316,6 +316,28 @@ pub(super) async fn order_history(
             .await?
             .into(),
     ))
+}
+
+/// Гарантийные обращения по заказу с жалобами клиента. Достаточно войти.
+/// Для удалённого заказа список сохраняется, для неизвестного номера возвращается 404.
+#[utoipa::path(
+    get,
+    path = "/api/v1/orders/{id}/warranty-cases",
+    tag = "Заказы",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер заказа")),
+    responses(
+        (status = 200, description = "Гарантийные обращения по заказу", body = Vec<OrderWarrantyCase>),
+        (status = 401, description = "Нужно войти", body = crate::ErrorBody),
+        (status = 404, description = "Заказ не найден", body = crate::ErrorBody)
+    )
+)]
+pub(super) async fn order_warranty_cases(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<OrderWarrantyCase>>, ApiError> {
+    Ok(Json(state.core.order_warranty_cases(&actor, id).await?))
 }
 
 /// Приём выданного заказа по гарантии: статус «Принят по гарантии» и запись в истории.

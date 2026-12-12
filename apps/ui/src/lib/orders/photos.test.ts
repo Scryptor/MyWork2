@@ -74,6 +74,46 @@ afterEach(() => {
 });
 
 describe('createOrderMedia', () => {
+	it('при обновлении по сигналу не возвращает удаляемый снимок, отмена сохраняет новые кадры', async () => {
+		const m = createOrderMedia(7, fakeApi({ list: async () => [attachment(1), attachment(2)] }));
+		await m.idle();
+		await m.remove(1);
+		await m.reload();
+		expect(m.photos.map((a) => a.id)).toEqual([2]);
+		await toast.items[0]?.action?.run();
+		expect(m.photos.map((a) => a.id)).toEqual([1, 2]);
+	});
+
+	it('запоздавший список не воскрешает снимок после удаления на сервере', async () => {
+		const stale = deferred<Attachment[]>();
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce([attachment(1)])
+			.mockReturnValueOnce(stale.promise);
+		const m = createOrderMedia(7, fakeApi({ list }));
+		await m.idle();
+		const reload = m.reload();
+		await m.remove(1);
+		await m.flushDeletes();
+		stale.resolve([attachment(1), attachment(2)]);
+		await reload;
+		expect(m.photos.map((a) => a.id)).toEqual([2]);
+	});
+
+	it('разрешает передать на телефон только цель для заказа или черновика', async () => {
+		const order = createOrderMedia(7, fakeApi());
+		const stock = createStockMedia(7, fakeApi());
+		const draft = createDraftMedia('draft-key', {
+			...fakeApi(),
+			list: async () => [],
+			upload: vi.fn()
+		});
+		await Promise.all([order.idle(), stock.idle(), draft.idle()]);
+		expect(order.mobileTarget).toEqual({ kind: 'order', order_id: 7 });
+		expect(draft.mobileTarget).toEqual({ kind: 'draft', draft_key: 'draft-key' });
+		expect(stock.mobileTarget).toBeNull();
+	});
+
 	it('loads and splits photos from files by kind', async () => {
 		const m = createOrderMedia(7, fakeApi());
 		await m.reload();
@@ -328,6 +368,16 @@ describe('limitPhotos', () => {
 });
 
 describe('createDraftMedia', () => {
+	it('приём с ключом черновика ждёт отправок и удалений, не ждёт обновления галереи', async () => {
+		const list = deferred<Attachment[]>();
+		const m = createDraftMedia('k-1', draftApi({ list: () => list.promise }));
+		expect(m.loading).toBe(true);
+		await expect(m.prepareIntake()).resolves.toBe(true);
+		expect(m.loading).toBe(true);
+		list.resolve([]);
+		await m.idle();
+	});
+
 	function draftApi(over: Partial<MediaApi<string>> = {}): MediaApi<string> {
 		let next = 200;
 		return {

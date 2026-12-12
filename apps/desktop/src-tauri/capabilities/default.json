@@ -17,6 +17,7 @@
 		"allow-restart-app",
 		"allow-open-folder",
 		"allow-network-status",
+		"allow-prepare-transfer",
 		"allow-set-host",
 		"allow-find-workshops",
 		"allow-inspect-workshop",

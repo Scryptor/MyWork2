@@ -8,7 +8,10 @@ use mw_db::entity::{role, session, user};
 use mw_domain::permission::PermissionSet;
 use mw_domain::search::normalize_search;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, NotSet, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    NotSet, QueryFilter, Set,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -47,13 +50,13 @@ fn internal(msg: &str) -> CoreError {
 }
 
 /// 32 случайных байта из ОС в hex (64 символа).
-fn new_token() -> Result<String, CoreError> {
+pub(crate) fn new_token() -> Result<String, CoreError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| internal("не удалось получить случайные байты"))?;
     Ok(hex::encode(bytes))
 }
 
-fn token_hash(token: &str) -> String {
+pub(crate) fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
@@ -64,24 +67,23 @@ fn needs_dummy_verify(scheme: Option<PasswordScheme>) -> bool {
 }
 
 impl Core {
-    /// Проверка пароля против фиксированного хэша: неизвестный логин отвечает за то же время.
-    /// Хэш-пустышка тоже считается внутри ограничителя.
-    async fn verify_against_dummy(&self, password: &str) -> Result<(), CoreError> {
-        static DUMMY: OnceLock<String> = OnceLock::new();
-        let password = password.to_owned();
-        self.hash_gate
-            .run(move || {
-                let stored = DUMMY.get_or_init(|| hash_password("пустышка").unwrap_or_default());
-                verify_password(PasswordScheme::Argon2, stored, &password);
-            })
-            .await
-    }
-
     pub async fn login(
         &self,
         login: &str,
         password: &str,
         device_label: &str,
+    ) -> Result<Session, CoreError> {
+        self.login_with_check(login, password, device_label, || ())
+            .await
+    }
+
+    /// Как `login`, с уведомлением о начале проверки (в том числе для неизвестного логина).
+    pub async fn login_with_check(
+        &self,
+        login: &str,
+        password: &str,
+        device_label: &str,
+        on_check: impl FnOnce(),
     ) -> Result<Session, CoreError> {
         let login = login.trim();
         // Кто не может войти (отключён, без входа, без пароля), отвечает так же, как неизвестный
@@ -96,26 +98,25 @@ impl Core {
         let scheme = found
             .as_ref()
             .and_then(|u| PasswordScheme::from_code(&u.password_scheme));
-        let verified = match found {
-            Some(u) => {
-                let ok = match scheme {
-                    Some(scheme) => {
-                        let (hash, plain) = (u.password_hash.clone(), password.to_owned());
-                        self.hash_gate
-                            .run(move || verify_password(scheme, &hash, &plain))
-                            .await?
-                    }
-                    None => false,
-                };
-                ok.then_some(u)
-            }
-            None => None,
-        };
-        let Some(u) = verified else {
-            // Любой отказ стоит примерно одного Argon2, чтобы не выдавать тип учётной записи.
-            if needs_dummy_verify(scheme) {
-                self.verify_against_dummy(password).await?;
-            }
+        let hash = found.as_ref().map(|u| u.password_hash.clone());
+        let plain = password.to_owned();
+        let verified = self
+            .hash_gate
+            .run_with_start(on_check, move || {
+                let ok = scheme
+                    .zip(hash)
+                    .is_some_and(|(scheme, hash)| verify_password(scheme, &hash, &plain));
+                // Любой отказ стоит примерно одного Argon2, чтобы не выдавать тип учётной записи.
+                if !ok && needs_dummy_verify(scheme) {
+                    static DUMMY: OnceLock<String> = OnceLock::new();
+                    let stored =
+                        DUMMY.get_or_init(|| hash_password("пустышка").unwrap_or_default());
+                    verify_password(PasswordScheme::Argon2, stored, &plain);
+                }
+                ok
+            })
+            .await?;
+        let Some(u) = found.filter(|_| verified) else {
             self.record_failed_login(login).await?;
             return Err(CoreError::InvalidCredentials);
         };
@@ -147,9 +148,7 @@ impl Core {
         upgraded: Option<String>,
         device_label: &str,
     ) -> Result<Option<Session>, CoreError> {
-        let token = new_token()?;
         let tx = self.begin_write().await?;
-        let now = self.now();
         let still_valid = match upgraded {
             Some(hash) => {
                 let res = user::Entity::update_many()
@@ -174,6 +173,39 @@ impl Core {
             tx.rollback().await?;
             return Ok(None);
         }
+        let session = self.insert_session(&tx, u, device_label).await?;
+        tx.commit().await?;
+        Ok(Some(session))
+    }
+
+    /// Проверка сеанса, выдавшего приглашение, идёт внутри транзакции операции телефона.
+    /// Телефон не продлевает срок сеанса компьютера.
+    pub(crate) async fn mobile_owner(
+        &self,
+        db: &impl ConnectionTrait,
+        hash: &str,
+    ) -> Result<user::Model, CoreError> {
+        let session = session::Entity::find()
+            .filter(session::Column::TokenHash.eq(hash))
+            .one(db)
+            .await?
+            .filter(|s| s.last_seen_at >= self.now() - Duration::days(SESSION_IDLE_DAYS))
+            .ok_or(CoreError::Unauthenticated)?;
+        user::Entity::find_by_id(session.user_id)
+            .one(db)
+            .await?
+            .filter(user_signs_in)
+            .ok_or(CoreError::Unauthenticated)
+    }
+
+    pub(crate) async fn insert_session(
+        &self,
+        tx: &DatabaseTransaction,
+        u: user::Model,
+        device_label: &str,
+    ) -> Result<Session, CoreError> {
+        let token = new_token()?;
+        let now = self.now();
         session::ActiveModel {
             id: NotSet,
             user_id: Set(u.id),
@@ -182,15 +214,12 @@ impl Core {
             created_at: Set(now),
             last_seen_at: Set(now),
         }
-        .insert(&tx)
+        .insert(tx)
         .await?;
-        let permissions = match role::Entity::find_by_id(u.role_id).one(&tx).await? {
-            Some(r) => parse_permissions(&r.permissions),
-            None => PermissionSet::empty(),
-        };
+        let permissions = current_permissions(tx, u.role_id).await?;
         let actor = actor_for(&u, permissions.clone());
         write_audit(
-            &tx,
+            tx,
             now,
             &actor,
             NewAuditEntry {
@@ -203,12 +232,11 @@ impl Core {
             },
         )
         .await?;
-        tx.commit().await?;
-        Ok(Some(Session {
+        Ok(Session {
             token,
             user: u.into(),
             permissions,
-        }))
+        })
     }
 
     async fn record_failed_login(&self, login: &str) -> Result<(), CoreError> {
@@ -265,10 +293,7 @@ impl Core {
             .await?
             .filter(user_signs_in)
             .ok_or(CoreError::Unauthenticated)?;
-        let permissions = match role::Entity::find_by_id(u.role_id).one(&self.db).await? {
-            Some(r) => parse_permissions(&r.permissions),
-            None => PermissionSet::empty(),
-        };
+        let permissions = current_permissions(&self.db, u.role_id).await?;
         if now - s.last_seen_at > Duration::seconds(LAST_SEEN_THROTTLE_SECS) {
             let tx = self.begin_write().await?;
             session::ActiveModel {
@@ -308,7 +333,17 @@ impl Core {
     }
 }
 
-fn actor_for(u: &user::Model, permissions: PermissionSet) -> Actor {
+pub(crate) async fn current_permissions(
+    db: &impl ConnectionTrait,
+    role_id: i64,
+) -> Result<PermissionSet, CoreError> {
+    Ok(match role::Entity::find_by_id(role_id).one(db).await? {
+        Some(r) => parse_permissions(&r.permissions),
+        None => PermissionSet::empty(),
+    })
+}
+
+pub(crate) fn actor_for(u: &user::Model, permissions: PermissionSet) -> Actor {
     let name = if u.display_name.is_empty() {
         u.login.clone()
     } else {

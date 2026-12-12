@@ -179,7 +179,7 @@ fn parameters_match_their_paths() {
     }
 }
 
-/// Каждая строка «Карты API» (147, включая `openapi.json`) описана в документе OpenAPI.
+/// Каждая строка «Карты API» (153, включая `openapi.json`) описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
     let api = serde_json::to_value(mw_api::openapi()).unwrap();
@@ -191,7 +191,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 147, "{ops:#?}");
+    assert_eq!(ops.len(), 153, "{ops:#?}");
     for expected in [
         "GET /api/v1/assignments",
         "POST /api/v1/assignments",
@@ -204,6 +204,11 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/server-info",
         "GET /api/v1/openapi.json",
         "POST /api/v1/auth/password",
+        "POST /api/v1/mobile/tickets",
+        "POST /api/v1/mobile/login",
+        "POST /api/v1/mobile/camera",
+        "POST /api/v1/mobile/photos",
+        "POST /api/v1/mobile/revoke",
         "PUT /api/v1/statuses/order",
         "DELETE /api/v1/dictionary-items/{id}",
         "GET /api/v1/clients/{id}/merged-into",
@@ -222,6 +227,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/orders/{id}/comments",
         "POST /api/v1/orders/{id}/comments",
         "POST /api/v1/orders/{id}/warranty-case",
+        "GET /api/v1/orders/{id}/warranty-cases",
         "PUT /api/v1/orders/next-number",
         "GET /api/v1/orders/next-number",
         "GET /api/v1/about",
@@ -338,4 +344,32 @@ fn response_schemas_require_every_property() {
         "поля ответов не помечены обязательными:\n{}",
         problems.join("\n")
     );
+}
+
+#[test]
+fn files_are_bytes_and_local_dates_have_no_utc_offset() {
+    let api = serde_json::to_value(mw_api::openapi()).unwrap();
+    let paths = api["paths"].as_object().unwrap();
+    let mut files = 0;
+    for (path, item) in paths {
+        for op in item.as_object().unwrap().values() {
+            for body in [&op["requestBody"], &op["responses"]["200"]] {
+                if let Some(content) = body["content"].as_object() {
+                    for (mime, media) in content {
+                        if mime == "application/json" {
+                            continue;
+                        }
+                        assert_eq!(media["schema"]["type"], "string", "{path} {mime}");
+                        assert_eq!(media["schema"]["format"], "binary", "{path} {mime}");
+                        files += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(files >= 10);
+    let at = &api["components"]["schemas"]["Order"]["properties"]["received_at"];
+    assert_eq!(at["format"], "local-date-time");
+    assert!(at["pattern"].as_str().unwrap().ends_with('$'));
+    assert!(!api.to_string().contains(r#""format":"date-time""#));
 }

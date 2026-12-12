@@ -80,13 +80,20 @@ pub const LINK_SAMPLES: [(&str, &str); 5] = [
     ("google_maps", "https://maps.google.com/?q=example"),
 ];
 
-static FIELDS: [FieldDef; 45] = [
+static FIELDS: [FieldDef; 46] = [
     field("order.number", "заказ.номер", "Номер заказа", "1234", ""),
     field(
         "order.barcode",
         "заказ.штрихкод",
         "Штрихкод заказа",
         "200000012342",
+        "",
+    ),
+    field(
+        "order.status_url",
+        "заказ.ссылка_статуса",
+        "Ссылка на статус заказа",
+        "https://shop.example/status?key=00000000000000000000000000000000",
         "",
     ),
     field(
@@ -404,7 +411,11 @@ mod tests {
 
     #[test]
     fn link_fields_are_not_static() {
-        assert_eq!(FIELDS.len(), 45);
+        assert_eq!(FIELDS.len(), 46);
+        assert_eq!(
+            field_by_placeholder("заказ.ссылка_статуса").map(|f| f.key),
+            Some("order.status_url")
+        );
         let issue: Vec<_> = fields_for(DocumentKind::IssueAct).map(|f| f.key).collect();
         assert!(issue.contains(&"order.paid") && issue.contains(&"order.remaining"));
         for key in ["firm.telegram", "firm.google_maps", "firm.yandex_maps"] {

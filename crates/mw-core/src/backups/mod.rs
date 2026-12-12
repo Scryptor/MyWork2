@@ -1,8 +1,10 @@
 //! Резервные копии: база и файлы вложений в папке копий, автокопия раз в сутки.
 
-mod copy;
+pub(crate) mod copy;
 mod legacy;
+pub mod postgres;
 mod restore;
+pub(crate) use restore::check_copy;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -10,7 +12,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDateTime;
 use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
-use sea_orm::DatabaseBackend;
+use sea_orm::{DatabaseBackend, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
@@ -23,6 +25,18 @@ pub use restore::{
 pub use restore::{RestoreStop, apply_pending_restore_until};
 
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
+
+/// Временно храним данные мастерской. После переименования готовая папка
+/// сохраняет те же права независимо от настроек запуска сервера.
+pub(crate) fn private_tempdir(parent: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix(prefix).tempdir_in(parent)
+}
 
 /// Файл настроек в папке данных.
 pub const SETTINGS_FILE: &str = "backup-settings.json";
@@ -607,6 +621,7 @@ impl Core {
                 source,
             },
             cancel,
+            None,
         )
         .await
     }
@@ -615,6 +630,7 @@ impl Core {
     /// У команды импорта может не быть настроенного каталога вложений в `Core`.
     pub(crate) async fn backup_before_import(
         &self,
+        tx: &DatabaseTransaction,
         backup_dir: &Path,
         attachments_dir: &Path,
     ) -> Result<(), CoreError> {
@@ -637,7 +653,7 @@ impl Core {
             source: Self::backup_source(attachments_dir.parent().ok_or_else(invalid)?),
         };
         // С этапа записи импорт уже нельзя отменять при закрытии программы.
-        self.build_snapshot(plan, tokio_util::sync::CancellationToken::new())
+        self.build_snapshot(plan, tokio_util::sync::CancellationToken::new(), Some(tx))
             .await?;
         Ok(())
     }
@@ -646,7 +662,12 @@ impl Core {
         &self,
         plan: copy::BuildPlan,
         cancel: tokio_util::sync::CancellationToken,
+        import_tx: Option<&DatabaseTransaction>,
     ) -> Result<BackupCopy, CoreError> {
+        let saved = match import_tx {
+            Some(tx) => crate::attachments::transfer::retained_files(tx).await?,
+            None => Vec::new(),
+        };
         let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
         let db_path = partial.join("mywork.db");
         std::fs::create_dir_all(&plan.dir)
@@ -660,7 +681,18 @@ impl Core {
                 "не удалось пометить папку копии: {e}"
             )));
         }
-        if let Err(e) = mw_db::backup::vacuum_into(&self.db, &db_path).await {
+        let postgres =
+            import_tx.filter(|_| self.db.get_database_backend() == DatabaseBackend::Postgres);
+        let snapshot = match postgres {
+            Some(tx) => {
+                // Уже держим блокировку писателя до окончания импорта. Вторую брать нельзя.
+                self.export_sqlite(tx, &db_path).await
+            }
+            None => mw_db::backup::vacuum_into(&self.db, &db_path)
+                .await
+                .map_err(CoreError::from),
+        };
+        if let Err(e) = snapshot {
             copy::remove_dir(&partial);
             return Err(CoreError::Internal(format!(
                 "не удалось сделать копию базы: {e}"
@@ -672,9 +704,25 @@ impl Core {
                 "Копия базы перед импортом не прошла проверку".into(),
             ));
         }
-        tokio::task::spawn_blocking(move || copy::finish_copy(&plan, &cancel))
+        let dest = plan.dir.join(&plan.name);
+        let copy = tokio::task::spawn_blocking(move || copy::stage_copy(&plan, &cancel, &saved))
             .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
+            .map_err(|e| CoreError::Internal(e.to_string()))??;
+        if let Some(tx) = postgres
+            && let Err(error) = crate::attachments::transfer::verify_references(tx, &partial).await
+        {
+            copy::remove_dir(&partial);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::remove_file(partial.join(copy::PARTIAL_SOURCE))
+            .and_then(|()| std::fs::rename(&partial, dest))
+        {
+            copy::remove_dir(&partial);
+            return Err(CoreError::Internal(format!(
+                "не удалось завершить копию: {error}"
+            )));
+        }
+        Ok(copy)
     }
 
     /// Копия под блокировкой: ход, сборка, запись в журнал для ручной.

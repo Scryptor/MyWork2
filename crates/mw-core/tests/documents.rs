@@ -1590,6 +1590,33 @@ async fn saved_blocks_png(
     (pages, saved.version)
 }
 
+/// QR-код заказа появляется только при включённой публикации. Он отличает два заказа
+/// с одинаковым содержимым, при повторной печати одного заказа не меняется.
+#[tokio::test]
+async fn status_qr_is_optional_and_specific_to_one_order() -> Result<(), CoreError> {
+    for t in cores().await {
+        let first = t.core.create_order(&admin(), sample_new_order()).await?;
+        let second = t.core.create_order(&admin(), sample_new_order()).await?;
+        let qr = || vec![link_qr("{заказ.ссылка_статуса}")];
+        let empty = blocks_png(&t, first.id, vec![]).await;
+        assert!(blocks_png(&t, first.id, qr()).await == empty);
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    status_url: Some("https://shop.example".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let label = blocks_png(&t, first.id, qr()).await;
+        assert!(label != empty);
+        assert!(blocks_png(&t, second.id, qr()).await != label);
+        assert!(blocks_png(&t, first.id, qr()).await == label);
+    }
+    Ok(())
+}
+
 /// Шаблон, написанный до списка ссылок, печатает те же адреса: QR и текст по старым именам и
 /// `firm.*` в своём коде.
 #[tokio::test]

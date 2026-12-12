@@ -71,6 +71,36 @@ it('в локальном режиме без входа не открывает
 	stop();
 });
 
+it('фото обновляет только галереи, при переподключении перечитывает их ещё раз', async () => {
+	vi.useFakeTimers();
+	vi.stubGlobal('fetch', async () => new Response(JSON.stringify('ticket')));
+	vi.stubGlobal('WebSocket', Socket);
+	setToken('session-token', false, 1);
+	const photos = vi.fn();
+	const panel = vi.fn();
+	const stopPhotos = watchListChanges('photo', photos);
+	const stopPanel = watchListChanges('order', panel);
+	try {
+		await vi.advanceTimersByTimeAsync(0);
+		const socket = Socket.all[0]!;
+		socket.message('ready');
+		socket.message('updated');
+		socket.message('created');
+		socket.message('stock');
+		expect(photos).toHaveBeenCalledOnce();
+		socket.message('photo');
+		expect(photos).toHaveBeenCalledTimes(2);
+		expect(panel).toHaveBeenCalledTimes(2);
+		socket.close();
+		await vi.advanceTimersByTimeAsync(1000);
+		Socket.all[1]!.message('ready');
+		expect(photos).toHaveBeenCalledTimes(3);
+	} finally {
+		stopPhotos();
+		stopPanel();
+	}
+});
+
 it('обновляет склад только при подключении и изменении складских данных', async () => {
 	vi.useFakeTimers();
 	vi.stubGlobal('fetch', async () => new Response(JSON.stringify('ticket')));

@@ -19,6 +19,7 @@ mod export;
 mod gate;
 mod import;
 mod legacy_templates;
+mod mobile;
 mod money_text;
 mod orders;
 mod page;
@@ -31,6 +32,8 @@ mod setup;
 mod sql;
 mod statuses;
 mod stock;
+mod transfer;
+pub use transfer::{TransferReport, VerifiedTransfer};
 mod usage;
 
 pub use actor::Actor;
@@ -74,10 +77,12 @@ pub use import::{
     LegacyTarget, StockImport, StockImportSummary,
 };
 pub use legacy_templates::LegacyTemplate;
+pub use mobile::{MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket, MobileUpload};
 pub use orders::{
     ClientRef, IssueRequest, IssuedFilter, NewOrder, NewOrderComment, NewOrderPayment,
     NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch, OrderPayment,
-    OrderPayments, OrderSort, OrderSortField, OrderSummary, OrderValueField, StatusCount,
+    OrderPayments, OrderSort, OrderSortField, OrderSummary, OrderValueField, OrderWarrantyCase,
+    StatusCount,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

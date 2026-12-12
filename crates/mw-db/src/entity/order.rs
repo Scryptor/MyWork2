@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[derive(Clone, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "orders")]
 pub struct Model {
     #[sea_orm(primary_key)]
@@ -12,6 +12,8 @@ pub struct Model {
     pub storage_shelf: Option<i32>,
     pub storage_cell: Option<i32>,
     pub status_id: i64,
+    /// Ключ доступа к статусу. В карточку, поиск и журнал не попадает.
+    pub status_token: Option<String>,
     pub received_at: DateTime,
     pub issued_at: Option<DateTime>,
     pub prepaid_at: Option<DateTime>,
@@ -65,3 +67,11 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Order")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}

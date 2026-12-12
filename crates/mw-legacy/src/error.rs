@@ -30,8 +30,14 @@ pub enum LegacyError {
     TargetNotEmpty(ImportTarget),
     #[error("Папка вложений не пуста: {0}")]
     AttachmentsNotEmpty(PathBuf),
-    #[error("Замена данных для этой базы не поддерживается")]
+    #[error(
+        "Замена данных PostgreSQL из интерфейса не поддерживается. Для замены обратитесь к администратору сервера"
+    )]
     ReplaceUnsupported,
+    #[error(
+        "Есть незавершённый импорт. Запустите сервер для восстановления файлов и проверьте результат перед заменой базы"
+    )]
+    PendingImport,
     #[error("Папка {0} лежит внутри старой папки MyWork 2: в неё ничего не записывается")]
     InsideSource(PathBuf),
     #[error("Импорт прерван: программа закрывается")]
@@ -58,16 +64,16 @@ pub enum StartedFrom {
 /// Сообщение об ошибке импорта; для непустой базы добавляет подсказку, как заменить данные.
 pub fn import_error_message(error: &LegacyError, from: StartedFrom) -> String {
     match error {
-        LegacyError::TargetNotEmpty(_) => {
-            let replace = match from {
-                StartedFrom::Command => "запустите команду ещё раз с --replace",
-                StartedFrom::Interface => "перенесите данные с заменой",
-            };
-            format!(
-                "{error}. Импорт делается только в пустую базу. Чтобы заменить данные SQLite-базы, \
-                 {replace} (сначала будет сделана копия). Для PostgreSQL создайте новую пустую базу."
-            )
-        }
+        LegacyError::TargetNotEmpty(_) => match from {
+            StartedFrom::Command => format!(
+                "{error}. Импорт делается только в пустую базу. Чтобы заменить данные целиком, запустите команду ещё раз с --replace. \
+                 Сначала программа сохранит базу в формате SQLite и скопирует вложения."
+            ),
+            StartedFrom::Interface => format!(
+                "{error}. Импорт делается только в пустую базу. Для SQLite перенесите данные с заменой. \
+                 Для замены данных PostgreSQL обратитесь к администратору сервера."
+            ),
+        },
         // Интерфейс не предлагает переносить файлы руками: запуск сервера доустановит их сам.
         LegacyError::FilesNotPlaced { .. } if from == StartedFrom::Interface => {
             "Файлы не удалось поставить на место — перезапустите программу, она закончит перенос сама"

@@ -20,7 +20,7 @@ afterEach(() => {
 const stored = (fields: Record<string, unknown>) => JSON.stringify({ v: PRINT_VERSION, ...fields });
 
 describe('parsePrintSettings', () => {
-	it('defaults: 58 × 40, no offset, 203 dpi, one copy, the intake act and the issue act', () => {
+	it('настройки по умолчанию сохраняют автопечать акта при приёме', () => {
 		expect(DEFAULT_PRINT_SETTINGS).toEqual({
 			actPrinter: null,
 			labelPrinter: null,
@@ -29,8 +29,7 @@ describe('parsePrintSettings', () => {
 			dpi: 203,
 			actCopies: 1,
 			labelCopies: 1,
-			onIntake: { act: true, sticker: false },
-			onIssue: { act: true }
+			onIntake: { act: true, sticker: false }
 		});
 	});
 
@@ -61,10 +60,10 @@ describe('parsePrintSettings', () => {
 			dpi: 300,
 			actCopies: 2,
 			labelCopies: 99,
-			onIntake: { act: false, sticker: true },
-			onIssue: { act: false }
+			onIntake: { act: false, sticker: true }
 		};
 		expect(parsePrintSettings(stored(all))).toEqual(all);
+		expect(parsePrintSettings(stored({ ...all, onIssue: { act: false } }))).toEqual(all);
 	});
 
 	it('a field that does not fit falls back alone; the others stay', () => {
@@ -158,6 +157,57 @@ describe('the store', () => {
 		const fresh = await import('./settings.svelte.js');
 		expect(fresh.printSettings.labelMm).toEqual([58, 40]);
 		expect(fresh.printSettings.actPrinter).toBeNull();
+	});
+});
+
+describe('печать в нескольких вкладках', () => {
+	const notify = (key: string | null, area = localStorage) =>
+		window.dispatchEvent(
+			new StorageEvent('storage', { key, storageArea: area, newValue: 'устарело' })
+		);
+
+	it('подхватывает последние сохранённые значения без встречной записи и без влияния других ключей', () => {
+		const next = stored({ actPrinter: 'Принтер', dpi: 600, actCopies: 0, onIssue: { act: false } });
+		localStorage.setItem(PRINT_KEY, next);
+		notify('mw.point');
+		notify(PRINT_KEY, sessionStorage);
+		expect(printSettings.actPrinter).toBeNull();
+		notify(PRINT_KEY);
+		expect(printSettings.actPrinter).toBe('Принтер');
+		expect(printSettings.dpi).toBe(600);
+		expect(printSettings.actCopies).toBe(1);
+		expect(printSettings).not.toHaveProperty('onIssue');
+		expect(localStorage.getItem(PRINT_KEY)).toBe(next);
+		localStorage.removeItem(PRINT_KEY);
+		notify(PRINT_KEY);
+		expect(printSettings.actPrinter).toBeNull();
+		printSettings.set({ dpi: 600 });
+		localStorage.clear();
+		notify(null);
+		expect(printSettings.dpi).toBe(203);
+	});
+
+	it('до прихода события правка не затирает уже сохранённые поля соседней вкладки', () => {
+		localStorage.setItem(PRINT_KEY, stored({ onIntake: { act: false }, dpi: 600 }));
+		printSettings.set({ onIntake: { sticker: true } });
+		expect(printSettings.onIntake).toEqual({ act: false, sticker: true });
+		expect(printSettings.dpi).toBe(600);
+	});
+
+	it('при отказе хранилища следующие правки дополняют настройки в памяти', () => {
+		printSettings.set({ dpi: 600 });
+		const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('недоступно');
+		});
+		try {
+			printSettings.set({ actCopies: 3 });
+			printSettings.set({ labelCopies: 2 });
+			expect(printSettings.actCopies).toBe(3);
+			expect(printSettings.labelCopies).toBe(2);
+			expect(printSettings.dpi).toBe(600);
+		} finally {
+			write.mockRestore();
+		}
 	});
 });
 

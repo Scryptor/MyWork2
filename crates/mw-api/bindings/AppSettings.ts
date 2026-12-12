@@ -61,6 +61,10 @@ firm_legal_details: string,
  */
 firm_links: Array<FirmLink>, 
 /**
+ * Сайт, на котором доступен /status. Пустая строка отключает показ статуса.
+ */
+status_url: string, 
+/**
  * Условия приёма (текст акта приёма).
  */
 intake_terms: string, 

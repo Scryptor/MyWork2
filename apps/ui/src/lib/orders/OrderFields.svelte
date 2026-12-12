@@ -46,6 +46,8 @@
 	import { masterChoices, masterName, masterOf, masterValue, type MasterList } from './masters.js';
 	import { orderCost } from './parts.svelte.js';
 	import { patternText } from './pattern.js';
+	import { formatDate } from '#lib/format/date.js';
+	import type { WarrantyCases } from './warranty-cases.svelte.js';
 	import { estimateText, isNoWarranty } from './view.js';
 
 	let {
@@ -62,7 +64,9 @@
 		onkeep,
 		ontake,
 		onflashend,
-		onopenclient
+		onopenclient,
+		warrantyCases,
+		onwarranty
 	}: {
 		order: Order;
 		autosave: Autosave<OrderValues>;
@@ -92,6 +96,8 @@
 		onflashend?: (field: OrderField) => void;
 		/** «открыть» at the client: the panel closes before «Клиенты» opens; without it a plain link. */
 		onopenclient?: (e: MouseEvent) => void;
+		warrantyCases: WarrantyCases;
+		onwarranty: (e: MouseEvent) => void;
 	} = $props();
 
 	// «открыть»: the client's panel on «Клиенты», for those who may see the list.
@@ -423,6 +429,30 @@
 		>
 	{/if}
 	<Section title={t.work}>
+		{#if app.statusById(order.status_id)?.kind !== 'issued'}
+			{#if warrantyCases.failed}
+				<Callout tone="warning">
+					{t.warrantyLoadFailed}
+					{#snippet actions()}
+						<Button size="sm" aria-label={t.retryWarrantyCases} onclick={warrantyCases.retry}
+							>{ru.common.retry}</Button
+						>
+					{/snippet}
+				</Callout>
+			{:else if warrantyCases.active}
+				{@const current = warrantyCases.active}
+				<section class="complaint" aria-label={t.warrantyComplaint}>
+					<div class="line">
+						<strong>{t.warrantyComplaint}</strong>
+						<time class="num" datetime={current.at}>{formatDate(current.at)}</time>
+					</div>
+					<p>{current.complaint}</p>
+					<a href={resolve(`orders/${order.id}#warranty-cases`)} onclick={onwarranty}
+						>{t.allWarrantyCases}</a
+					>
+				</section>
+			{/if}
+		{/if}
 		<div
 			class="flashable"
 			class:flash={flash(['malfunction'])}
@@ -765,6 +795,28 @@
 		align-items: center;
 		gap: var(--space-2);
 		margin: 0;
+	}
+	.complaint {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border-inline-start: var(--space-1) solid var(--accent);
+		border-radius: var(--radius-md);
+		background: var(--accent-soft);
+		overflow-wrap: anywhere;
+	}
+	.complaint p {
+		margin: 0;
+		white-space: pre-wrap;
+	}
+	.complaint time {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+	.complaint a {
+		justify-self: start;
+		font-size: var(--text-sm);
 	}
 	.strong {
 		font-weight: 500;

@@ -45,6 +45,13 @@ fn draft_condition(key: &str) -> sea_orm::Condition {
         .add(attachment::Column::OrderId.is_null())
 }
 
+fn too_many() -> CoreError {
+    CoreError::Validation(vec![FieldError::with_message(
+        "file",
+        "too_many",
+        "В черновике уже 10 фото",
+    )])
+}
 impl Core {
     /// Добавляет фото или файл в черновик приёма.
     pub async fn add_draft_attachment(
@@ -57,13 +64,6 @@ impl Core {
         actor.require(Permission::OrdersCreate)?;
         checked_key("draft_key", draft_key)?;
         let data_dir = self.data_dir()?.to_path_buf();
-        let too_many = || {
-            CoreError::Validation(vec![FieldError::with_message(
-                "file",
-                "too_many",
-                "В черновике уже 10 фото",
-            )])
-        };
         let count = attachment::Entity::find()
             .filter(draft_condition(draft_key))
             .count(&self.db)
@@ -81,16 +81,8 @@ impl Core {
         let files = written.files.clone();
         let inserted = async {
             let tx = self.begin_write().await?;
-            let count = attachment::Entity::find()
-                .filter(draft_condition(draft_key))
-                .count(&tx)
-                .await?;
-            if count >= MAX_DRAFT_ATTACHMENTS {
-                return Err(too_many());
-            }
-            let model = written
-                .into_active(None, Some(draft_key.to_owned()), self.now())
-                .insert(&tx)
+            let model = self
+                .insert_draft_attachment(&tx, draft_key, written)
                 .await?;
             tx.commit().await?;
             Ok::<_, CoreError>(model)
@@ -103,6 +95,26 @@ impl Core {
                 Err(e)
             }
         }
+    }
+
+    pub(crate) async fn insert_draft_attachment(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        draft_key: &str,
+        written: super::Written,
+    ) -> Result<attachment::Model, CoreError> {
+        let count = attachment::Entity::find()
+            .filter(draft_condition(draft_key))
+            .count(tx)
+            .await?;
+        if count >= MAX_DRAFT_ATTACHMENTS {
+            return Err(too_many());
+        }
+        let model = written
+            .into_active(None, Some(draft_key.to_owned()), self.now())
+            .insert(tx)
+            .await?;
+        Ok(model)
     }
 
     /// Вложения черновика по порядку добавления.
@@ -137,6 +149,7 @@ impl Core {
         checked_key("draft_key", draft_key)?;
         let data_dir = self.data_dir()?.to_path_buf();
         let tx = self.begin_write().await?;
+        self.close_mobile_draft(draft_key);
         let rows = attachment::Entity::find()
             .filter(draft_condition(draft_key))
             .all(&tx)

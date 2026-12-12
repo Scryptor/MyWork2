@@ -33,7 +33,10 @@ import { issueWarranty } from './view.js';
 const t = ru.order;
 
 /** Только поля, которые меняет диалог выдачи. */
-function issuePatch(order: Order, values: Omit<IssueValues, 'payment' | 'copies'>): OrderPatch {
+function issuePatch(
+	order: Order,
+	values: Omit<IssueValues, 'payment' | 'copies' | 'printAct'>
+): OrderPatch {
 	const patch: OrderPatch = {};
 	if (values.work_done.trim() !== order.work_done.trim()) patch.work_done = values.work_done.trim();
 	if (values.master_user_id !== order.master_user_id) patch.master_user_id = values.master_user_id;
@@ -311,9 +314,8 @@ export class OrderActions {
 		undo.push(t.statusChanged(id, app.statusById(o.status_id)?.name ?? ''), () =>
 			this.#undoIssue(id, before.status, clearIssuedAt, values.payment)
 		);
-		// «Печатать акт выдачи»: the order is issued already, a failure to print is only told. Issued from
-		// «Принят по гарантии»: the act after warranty.
-		if (printSettings.onIssue.act && !values.skipPrint) {
+		// Печатаем один раз после подтверждения выдачи. Гарантийный акт выбирается по прежнему статусу.
+		if (values.printAct) {
 			const kind = issueKind(app.statusById(before.status)?.warranty_intake);
 			if (values.copies === undefined) void printDocument(kind, { orderId: id });
 			else void printDocument(kind, { orderId: id }, { copies: values.copies });

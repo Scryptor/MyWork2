@@ -60,15 +60,15 @@ describe('«Импорт из MyWork 2» in the settings', () => {
 		catalogs.getAbout.mockRejectedValue(new ApiError(0, 'network', 'Нет связи с сервером', null));
 		render(Page);
 		expect(await screen.findByText('Нет связи с сервером')).toBeInTheDocument();
-		expect(screen.queryByText(/только для базы SQLite/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Для замены данных PostgreSQL/)).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /Перенести/ })).not.toBeInTheDocument();
 	});
 
-	it('PostgreSQL: the replacement is for SQLite only', async () => {
+	it('PostgreSQL: the administrator can replace the database on the server', async () => {
 		catalogs.getAbout.mockResolvedValue(about('PostgreSQL'));
 		render(Page);
 		expect(
-			await screen.findByText('Перенос с заменой есть только для базы SQLite')
+			await screen.findByText(/Для замены данных PostgreSQL обратитесь к администратору сервера/)
 		).toBeInTheDocument();
 	});
 

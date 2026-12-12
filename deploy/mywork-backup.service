@@ -1,0 +1,11 @@
+[Unit]
+Description=Резервная копия PostgreSQL и вложений MyWork
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/mywork/server.env
+Environment=MW_DATA_DIR=/var/lib/mywork
+ExecStart=/opt/mywork/backup.sh systemd
+UMask=0077
+TimeoutStartSec=2h
+TimeoutStopSec=90

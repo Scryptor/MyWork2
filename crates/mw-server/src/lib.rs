@@ -9,6 +9,7 @@ pub mod lock;
 pub mod logging;
 pub mod paths;
 pub mod server;
+mod transfer;
 
 pub use admin::{create_admin, read_password};
 pub use cli::{Cli, Command, run};

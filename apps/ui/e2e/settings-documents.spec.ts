@@ -9,6 +9,7 @@ import { uniq } from './support/api';
 test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
 
 const FIELDS = {
+	status_url: 'Сайт для проверки статуса заказа',
 	firm_phone: 'Телефон сервиса',
 	firm_details: 'Адрес и часы работы',
 	firm_legal_details: 'Реквизиты',
@@ -34,6 +35,7 @@ test('the details and the terms are saved as they are typed and are there after 
 	const before = await currentSettings(request);
 	const mark = uniq('Реквизиты');
 	const values: Record<Field, string> = {
+		status_url: 'https://service.example',
 		firm_phone: '+7 900 000-00-01',
 		firm_details: `${mark}\nг. Энск, ул. Мастеров, 5\nЕжедневно 10–20`,
 		firm_legal_details: `ИП ${mark}, ИНН 000000000000`,
@@ -157,6 +159,24 @@ test.describe('«Печать» in a browser', () => {
 		await expect(page.getByRole('combobox', { name: 'Принтер актов' })).toHaveCount(0);
 		await expect(page.getByRole('combobox', { name: 'Принтер наклеек' })).toHaveCount(0);
 		await expect(labelSize(page).getByRole('radio', { name: '58 × 40 мм' })).toBeChecked();
+	});
+
+	test('размер наклейки и разрешение меняются в обеих вкладках без перезагрузки', async ({
+		page,
+		context
+	}) => {
+		const second = await context.newPage();
+		await page.goto('/settings/print');
+		await second.goto('/settings/print');
+		await expect(labelSize(second)).toBeVisible();
+		await labelSize(page).getByRole('radio', { name: 'Свой' }).check({ force: true });
+		await page.getByRole('textbox', { name: 'Ширина, мм' }).fill('68');
+		await expect(second.getByRole('textbox', { name: 'Ширина, мм' })).toHaveValue('68');
+		await second.getByRole('radio', { name: '600' }).check({ force: true });
+		await expect(page.getByRole('radio', { name: '600' })).toBeChecked();
+		await labelSize(second).getByRole('radio', { name: '40 × 30 мм' }).check({ force: true });
+		await expect(labelSize(page).getByRole('radio', { name: '40 × 30 мм' })).toBeChecked();
+		await second.close();
 	});
 
 	test('keeps the label size on this computer, «Свой» too', async ({ page }) => {

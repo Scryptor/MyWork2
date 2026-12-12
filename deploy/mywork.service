@@ -1,0 +1,24 @@
+[Unit]
+Description=Сервер MyWork
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=mywork
+Group=mywork
+EnvironmentFile=/etc/mywork/server.env
+Environment=MW_DATA_DIR=/var/lib/mywork MW_UI_DIR=/opt/mywork/ui MW_LISTEN=127.0.0.1:8080
+ExecStart=/usr/local/bin/mw-server --trusted-proxy 127.0.0.1 --log-dir none serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+StateDirectory=mywork
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

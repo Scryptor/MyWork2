@@ -159,7 +159,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		await warranty.fill('');
 		await expect(warranty).toHaveAttribute('aria-invalid', 'true');
 		await expect(dialog.locator('#issue-warranty-error')).toHaveText('Заполните перед выдачей');
-		await dialog.getByRole('button', { name: /^Выдать/ }).click();
+		await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 		await expect(dialog).toBeVisible();
 		expect(((await (await api.get(`/api/v1/orders/${o.id}`)).json()) as Order).status_id).toBe(
 			ready
@@ -169,7 +169,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		const price = dialog.getByRole('textbox', { name: /^Итоговая цена/ });
 		await price.click();
 		await price.fill('1200');
-		await dialog.getByRole('button', { name: /^Выдать/ }).click();
+		await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(dialog).toBeHidden();
 		const after = (await (await api.get(`/api/v1/orders/${o.id}`)).json()) as Order;
 		expect(after.status_id).toBe(await statusId(api, 'Выдан'));

@@ -38,6 +38,7 @@
 	import type { MasterList } from './masters.js';
 	import OrderComments from './OrderComments.svelte';
 	import OrderDialogs from './OrderDialogs.svelte';
+	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
 	import OrderPayments from './OrderPayments.svelte';
@@ -77,6 +78,7 @@
 		() => payments
 	);
 	const order = $derived(editor?.order ?? null);
+	const warrantyCases = createWarrantyCases(() => (orderPanel.id === order?.id ? order : null));
 	const status = $derived(orderActions.status);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
@@ -241,13 +243,13 @@
 	);
 
 	/** ⤢ and «все»: the full card; the panel saves and closes first. A click with a modifier opens a tab. */
-	async function openCard(e?: MouseEvent) {
+	async function openCard(e?: MouseEvent, warranty = false) {
 		if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0)) return;
 		e?.preventDefault();
 		const id = order?.id;
 		if (id === undefined) return;
 		if (!(await orderPanel.close())) return;
-		await goto(resolve(`orders/${id}`));
+		await goto(resolve(`orders/${id}${warranty ? '#warranty-cases' : ''}`));
 	}
 
 	const plainClick = (e: MouseEvent) =>
@@ -374,6 +376,8 @@
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
 					onopenclient={openClient}
+					{warrantyCases}
+					onwarranty={(e) => void openCard(e, true)}
 				/>
 				{#if payments && orderPanel.id === ed.order.id}
 					<OrderPayments

@@ -1,5 +1,5 @@
-// The history of the full card (spec 6.3): «История изменений» comes by pages, «Статусы и сроки» and
-// «Гарантийные случаи» are picked out of the whole journal, loaded in big pages.
+// «История изменений» загружается постранично, «Статусы и сроки» выбираются из журнала.
+// Для гарантийных случаев есть отдельный запрос без ограничения по числу записей журнала.
 import type { AuditEntry } from '$api/AuditEntry';
 import type { AuditPage } from '$api/AuditPage';
 import type { HistoryQuery } from '$api/HistoryQuery';
@@ -8,7 +8,7 @@ import { historyCursor, mergeHistory, type HistoryCursor } from './history.js';
 
 /** «История изменений»: «Показать ещё» asks for this many more. */
 export const HISTORY_PAGE = 50;
-/** The journal for statuses and warranty cases comes in pages of the server's biggest size… */
+/** The journal for statuses comes in pages of the server's biggest size… */
 export const TIMELINE_PAGE = 500;
 /** …up to this many entries; a longer journal shows its newest part and says so. */
 export const TIMELINE_MAX = 20 * TIMELINE_PAGE;
@@ -75,7 +75,7 @@ export function createCardHistory(
 		get entries(): AuditEntry[] {
 			return entries;
 		},
-		/** The journal, newest first: «Статусы и сроки» and «Гарантийные случаи» come from it. */
+		/** The journal, newest first: «Статусы и сроки» come from it. */
 		get timeline(): AuditEntry[] {
 			return timeline;
 		},

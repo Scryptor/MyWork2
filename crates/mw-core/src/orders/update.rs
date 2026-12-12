@@ -999,7 +999,11 @@ impl Core {
             restage_payments(tx, id).await?;
         }
         let mut summary = format!("Статус: «{old_name}» → «{}»", new_status.name);
-        let mut details = json!({ "from": current.status_id, "to": new_status.id });
+        // Вид статуса можно поменять позднее. Границу гарантийного обращения определяет
+        // факт выдачи в момент перехода.
+        let mut details = json!({
+            "from": current.status_id, "to": new_status.id, "to_issued": to_issued
+        });
         if to_issued && let Some(previous) = super::types::storage_cell(&current) {
             details["released_cell"] = json!(previous);
         }

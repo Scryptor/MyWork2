@@ -12,13 +12,15 @@
 	let region = $state<HTMLElement | null>(null);
 	let hovered = $state(false);
 	let focused = $state(false);
+	let hidden = $state(document.hidden);
+	const paused = $derived(hovered || focused || hidden);
 
 	// Ctrl/⌘+Z outside fields undoes the newest undoable toast.
 	$effect(() => registerHotkey('Mod+Z', () => toast.undoLast()));
 
-	// Timers wait while the pointer or focus is on the toasts.
+	// Время на отмену тратится только в видимой вкладке, пока нет фокуса и указателя.
 	$effect(() => {
-		if (!hovered && !focused) return;
+		if (!paused) return;
 		toast.pause();
 		return () => toast.resume();
 	});
@@ -47,6 +49,8 @@
 		void settle();
 	}
 </script>
+
+<svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
 
 <!-- data-mw-toaster: a press here keeps an open dialog (dialog.ts, keepOpenOnToasts). A mouse press
      leaves focus where it was, in the dialog among others; the keyboard still reaches the toasts. -->

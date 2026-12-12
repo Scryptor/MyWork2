@@ -1,0 +1,218 @@
+//! Перенос мастерской между СУБД и обратная выгрузка.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+mod common;
+
+use common::*;
+use mw_core::{Core, CoreError, ImportMode, ImportedLegacyRow, LegacyTarget};
+use mw_db::entity::{client_phone, legacy_row, order, order_part, order_payment, session};
+use mw_db::ids::{IdTable, next_id};
+use mw_domain::permission::Permission;
+use sea_orm::{EntityTrait, PaginatorTrait};
+use std::fs;
+
+#[tokio::test]
+async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("мастерская");
+        let copy = root.path().join("копия");
+        let path = "attachments/orders/5/check.txt";
+        fs::create_dir_all(data.join("attachments/orders/5")).unwrap();
+        fs::write(data.join(path), b"check").unwrap();
+        let mut bundle = sample_bundle();
+        bundle.legacy_rows.push(ImportedLegacyRow {
+            source: "ClientFiles".into(),
+            source_key: "ClientFiles/1/5/check.txt".into(),
+            target: Some(LegacyTarget::Order(5)),
+            raw: serde_json::json!({"stored_as":path, "size":5}),
+        });
+        let core = t.core.with_attachments_dir(data);
+        core.import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+            .await
+            .unwrap();
+        core.login("Ирина", "1234", "test").await.unwrap();
+        let report = core.export_workshop(&admin(), &copy).await.unwrap();
+        assert_eq!((report.orders, report.clients, report.files), (3, 2, 1));
+        assert_eq!(fs::read(copy.join(path)).unwrap(), b"check");
+        let file = copy.join("mywork.db");
+        assert!(mw_db::backup::inspect_copy(&file).await.unwrap().intact);
+        let db = mw_db::connect(&mw_db::sqlite_url(&file)).await.unwrap();
+        let restored = Core::open(db.clone(), t.clock.clone(), "UTC")
+            .await
+            .unwrap();
+        assert_eq!(restored.settings().firm_name, "СЕРВИС");
+        assert_eq!(next_id(&db, IdTable::Orders).await.unwrap(), 16);
+        assert_eq!(next_id(&db, IdTable::Clients).await.unwrap(), 15);
+        assert_eq!(next_id(&db, IdTable::StockItems).await.unwrap(), 8);
+        assert_eq!(session::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(session::Entity::find().count(core.db()).await.unwrap(), 1);
+        assert_eq!(client_phone::Entity::find().count(&db).await.unwrap(), 2);
+        assert_eq!(legacy_row::Entity::find().count(&db).await.unwrap(), 6);
+        assert_eq!(order_part::Entity::find().count(&db).await.unwrap(), 2);
+        assert_eq!(
+            order_payment::Entity::find().count(&db).await.unwrap(),
+            order_payment::Entity::find()
+                .count(core.db())
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            order::Entity::find_by_id(5).one(&db).await.unwrap(),
+            order::Entity::find_by_id(5).one(core.db()).await.unwrap()
+        );
+        restored.login("Ирина", "1234", "test").await.unwrap();
+        db.close().await.unwrap();
+        assert!(core.export_workshop(&admin(), &copy).await.is_err());
+        assert_eq!(fs::read(copy.join(path)).unwrap(), b"check");
+    }
+}
+
+#[tokio::test]
+async fn missing_attachment_or_missing_rights_never_publishes_a_copy() {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("копия");
+        fs::create_dir(root.path().join("data")).unwrap();
+        let core = t.core.with_attachments_dir(root.path().join("data"));
+        let mut bundle = sample_bundle();
+        bundle.legacy_rows.push(ImportedLegacyRow {
+            source: "ClientFiles".into(),
+            source_key: "ClientFiles/1/5/missing.txt".into(),
+            target: Some(LegacyTarget::Order(5)),
+            raw: serde_json::json!({"stored_as":"attachments/orders/5/missing.txt", "size":5}),
+        });
+        core.import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+            .await
+            .unwrap();
+        for p in [Permission::SettingsManage, Permission::UsersManage] {
+            assert!(matches!(
+                core.export_workshop(&actor_with(&[p]), &copy).await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        let err = core.export_workshop(&admin(), &copy).await.unwrap_err();
+        assert!(err.to_string().contains("вложен"), "{err}");
+        assert!(!copy.exists());
+    }
+}
+
+#[tokio::test]
+async fn fresh_target_only_and_roundtrip_to_both_backends() {
+    for (backend, target) in mw_db::testing::all_backends_up_to(0).await {
+        let t = cores().await.remove(0);
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let server = root.path().join("server");
+        fs::create_dir_all(data.join("attachments/orders")).unwrap();
+        fs::write(data.join("attachments/orders/old.txt"), "текст").unwrap();
+        let core = t.core.with_attachments_dir(data);
+        core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
+            .await
+            .unwrap();
+        fs::create_dir_all(&server).unwrap();
+        let package = root.path().join("package");
+        core.export_workshop(&admin(), &package).await.unwrap();
+        let verified = Core::verify_transfer_package(&package).await.unwrap();
+        let db_path = package.join("mywork.db");
+        verified.verify_database(&db_path).await.unwrap();
+        let db = mw_db::connect(&mw_db::sqlite_url(&db_path)).await.unwrap();
+        let core = Core::open(db.clone(), t.clock.clone(), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(package);
+
+        let bad = root.path().join("damaged");
+        fs::create_dir(&bad).unwrap();
+        let file = root.path().join("package/attachments/orders/old.txt");
+        fs::write(&file, "отказ").unwrap();
+        assert!(
+            core.transfer_verified_workshop(&admin(), &target, &bad, verified.clone())
+                .await
+                .is_err()
+        );
+        assert!(!bad.join("attachments").exists());
+        fs::write(&file, "текст").unwrap();
+        let result = core
+            .transfer_verified_workshop(&admin(), &target, &server, verified.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            (result.orders, result.clients, result.files),
+            (3, 2, 1),
+            "{backend}"
+        );
+        assert_eq!(next_id(&target, IdTable::Orders).await.unwrap(), 16);
+        let other = root.path().join("other");
+        fs::create_dir(&other).unwrap();
+        assert!(
+            core.transfer_verified_workshop(&admin(), &target, &other, verified)
+                .await
+                .is_err()
+        );
+        assert!(!other.join("attachments").exists());
+        let again = Core::open(target.clone(), t.clock, "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(server);
+        let dst = root.path().join("обратно");
+        let back = again.export_workshop(&admin(), &dst).await.unwrap();
+        assert_eq!(back, result);
+        assert_eq!(
+            fs::read_to_string(dst.join("attachments/orders/old.txt")).unwrap(),
+            "текст"
+        );
+        db.close().await.unwrap();
+        target.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn package_detects_damage_before_transfer() {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let copy = root.path().join("copy");
+        fs::create_dir_all(data.join("attachments")).unwrap();
+        fs::write(data.join("attachments/x"), "abc").unwrap();
+        let core = t.core.with_attachments_dir(data);
+        core.export_workshop(&admin(), &copy).await.unwrap();
+        let verified = Core::verify_transfer_package(&copy).await.unwrap();
+        let damaged = root.path().join("damaged.db");
+        fs::write(&damaged, "changed").unwrap();
+        assert!(verified.verify_database(&damaged).await.is_err());
+        fs::write(copy.join("attachments/x"), "xyz").unwrap();
+        assert!(Core::verify_transfer_package(&copy).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn copies_only_saved_order_files_left_behind_in_drafts() {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let copy = root.path().join("copy");
+        let path = "attachments/drafts/k/a.jpg";
+        let unsaved = "attachments/drafts/k/unsaved.jpg";
+        fs::create_dir_all(data.join("attachments/drafts/k")).unwrap();
+        fs::write(data.join(path), b"saved").unwrap();
+        fs::write(data.join(unsaved), b"private").unwrap();
+        let mut bundle = sample_bundle();
+        bundle.legacy_rows.push(ImportedLegacyRow {
+            source: "ClientFiles".into(),
+            source_key: "ClientFiles/1/5/a.jpg".into(),
+            target: Some(LegacyTarget::Order(5)),
+            raw: serde_json::json!({"stored_as":path, "size":5}),
+        });
+        let core = t.core.with_attachments_dir(data);
+        core.import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+            .await
+            .unwrap();
+        let report = core.export_workshop(&admin(), &copy).await.unwrap();
+        assert_eq!((report.files, report.bytes), (1, 5));
+        assert_eq!(fs::read(copy.join(path)).unwrap(), b"saved");
+        assert!(!copy.join(unsaved).exists());
+        Core::verify_transfer_package(&copy).await.unwrap();
+        fs::write(copy.join(path), b"other").unwrap();
+        assert!(Core::verify_transfer_package(&copy).await.is_err());
+    }
+}

@@ -1,6 +1,6 @@
 {
 	"name": "mywork-ui",
-	"version": "0.0.8+5",
+	"version": "0.0.8+6",
 	"private": true,
 	"type": "module",
 	"scripts": {
@@ -49,8 +49,10 @@
 		"@tanstack/svelte-virtual": "3.13.52",
 		"@tauri-apps/api": "2.12.5",
 		"@tauri-apps/plugin-dialog": "2.8.4",
+		"@zxing/library": "0.21.3",
 		"bits-ui": "2.21.0",
 		"echarts": "6.1.0",
+		"qrcode-generator": "2.0.4",
 		"svelte": "5.57.3"
 	},
 	"engines": {

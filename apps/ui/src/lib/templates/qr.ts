@@ -40,6 +40,14 @@ export function qrLinkId(link: string): string | null {
 	return /^[a-z0-9_]{1,40}$/.test(id) ? id : null;
 }
 
+/** Точка исключает совпадение с идентификатором ссылки фирмы. */
+export const STATUS_SOURCE = 'order.status_url';
+const STATUS_LINK = '{заказ.ссылка_статуса}';
+
+export function qrSource(link: string): string | null {
+	return normalizeSearch(link) === STATUS_LINK ? STATUS_SOURCE : qrLinkId(link);
+}
+
 /** The caption a block starts from for `link`: the default text of a built-in link, else its name. */
 export function linkCaption(link: FirmLink): string {
 	return own(ru.templates.defaults.qrCaptions, link.id) ?? link.name;
@@ -47,6 +55,7 @@ export function linkCaption(link: FirmLink): string {
 
 /** The name of a link by its id when the list does not have it: of a built-in or an old one, else the id. */
 export function linkName(id: string): string {
+	if (id === STATUS_SOURCE) return ru.templates.qrStatus;
 	return own(ru.templates.qrLinkNames, id) ?? id;
 }
 
@@ -60,17 +69,24 @@ export function chooseLink(
 	links: readonly FirmLink[]
 ): QrBody {
 	if (choice === 'custom') {
-		return qrLinkId(body.link) === null ? body : { ...body, link: 'https://' };
+		return qrSource(body.link) === null ? body : { ...body, link: 'https://' };
 	}
 	const chosen = links.find((l) => l.id === choice);
 	const known = new Set([
+		ru.templates.qrStatusCaption,
 		...Object.values(ru.templates.defaults.qrCaptions),
 		...links.flatMap((l) => [l.name, linkCaption(l)])
 	]);
 	const own = body.caption !== '' && !known.has(body.caption);
 	return {
 		...body,
-		link: linkSubstitution(choice),
-		caption: own ? body.caption : chosen ? linkCaption(chosen) : body.caption
+		link: choice === STATUS_SOURCE ? STATUS_LINK : linkSubstitution(choice),
+		caption: own
+			? body.caption
+			: choice === STATUS_SOURCE
+				? ru.templates.qrStatusCaption
+				: chosen
+					? linkCaption(chosen)
+					: body.caption
 	};
 }

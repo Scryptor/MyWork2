@@ -13,7 +13,8 @@ pub(crate) struct TreeStats {
     pub bytes: u64,
 }
 
-/// Верхняя папка черновиков: живёт сутки и в копию не входит.
+/// При обходе рабочей папки черновики пропускаем. Сохранённые заказы
+/// с файлами в этой папке при переносе обрабатываются отдельно.
 const DRAFTS_DIR: &str = "drafts";
 
 /// Общие исключения для обхода, подсчёта и сверки. В старой базе имена
@@ -47,6 +48,26 @@ pub(crate) fn copy_tree(
     let mut stats = TreeStats::default();
     walk(src, dst, link_from, true, cancel, &mut stats)?;
     Ok(stats)
+}
+
+/// Файлы уже отобраны при создании проверенной копии. В том числе в drafts
+/// могут остаться оригиналы фотографий принятых заказов.
+pub(crate) fn copy_package(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(src) {
+        Ok(meta) if meta.is_dir() => walk(
+            src,
+            dst,
+            None,
+            false,
+            &CancellationToken::new(),
+            &mut TreeStats::default(),
+        ),
+        Ok(_) => Err(Error::other(
+            "вместо папки вложений обнаружен файл или ссылка",
+        )),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn check_cancel(cancel: &CancellationToken) -> std::io::Result<()> {
@@ -144,6 +165,11 @@ pub(crate) fn tree_digest(root: &Path) -> std::io::Result<String> {
     digest(root, true)
 }
 
+/// Все вложения, вошедшие в подготовленную копию.
+pub(crate) fn package_digest(root: &Path) -> std::io::Result<String> {
+    digest(root, false)
+}
+
 /// При замене отдельной папки (например, orders) вложенные drafts и .import-*
 /// принадлежат пользователю, к служебным каталогам корня они не относятся.
 pub(super) fn digest(root: &Path, top: bool) -> std::io::Result<String> {
@@ -198,6 +224,11 @@ pub(super) fn digest(root: &Path, top: bool) -> std::io::Result<String> {
 /// Файлов и байт в дереве (ссылки не обходятся).
 pub(crate) fn tree_stats(dir: &Path) -> (u64, u64) {
     count(dir, true)
+}
+
+/// Число файлов и байтов в подготовленной копии.
+pub(crate) fn package_stats(root: &Path) -> (u64, u64) {
+    count(root, false)
 }
 
 fn count(dir: &Path, top: bool) -> (u64, u64) {
@@ -321,6 +352,25 @@ mod tests {
         assert_eq!(tree_digest(&dst).unwrap(), digest);
         put(&dst, "orders/1/.photo.jpg", b"wrong");
         assert_ne!(tree_digest(&dst).unwrap(), digest);
+    }
+
+    #[test]
+    fn verified_package_keeps_an_order_file_left_in_drafts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("package");
+        let dst = tmp.path().join("restore");
+        let rel = "drafts/k/accepted.jpg";
+        put(&src, rel, b"photo");
+        assert_eq!(tree_stats(&src), (0, 0));
+        assert_eq!(package_stats(&src), (1, 5));
+        copy_package(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(dst.join(rel)).unwrap(), b"photo");
+        let hash = package_digest(&src).unwrap();
+        assert_eq!(package_digest(&dst).unwrap(), hash);
+        put(&dst, rel, b"other");
+        assert_ne!(package_digest(&dst).unwrap(), hash);
+        let missing = tmp.path().join("missing");
+        copy_package(&missing, &tmp.path().join("empty")).unwrap();
     }
 
     #[test]

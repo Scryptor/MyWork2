@@ -55,12 +55,9 @@ impl FolderCheck {
 pub async fn check_target(core: &Core, replace: bool) -> Result<Option<FolderCheck>, CoreError> {
     let sqlite = core.database_kind() == DatabaseKind::Sqlite;
     if replace {
-        return Ok((!sqlite).then(|| {
-            FolderCheck::problem(format!(
-                "{}: перенести можно только в новую пустую базу PostgreSQL",
-                LegacyError::ReplaceUnsupported
-            ))
-        }));
+        return Ok(
+            (!sqlite).then(|| FolderCheck::problem(LegacyError::ReplaceUnsupported.to_string()))
+        );
     }
     let target = core.import_target_state().await?;
     if target.is_empty() {
@@ -69,7 +66,7 @@ pub async fn check_target(core: &Core, replace: bool) -> Result<Option<FolderChe
     let remedy = if sqlite {
         "Перенести можно только с заменой: нынешние данные сохранятся копией"
     } else {
-        "Перенести можно только в пустую базу: создайте новую пустую базу PostgreSQL"
+        "Создайте новую пустую базу PostgreSQL или обратитесь к администратору сервера для замены данных"
     };
     Ok(Some(FolderCheck {
         replace_required: sqlite,

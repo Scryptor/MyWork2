@@ -473,8 +473,13 @@ async fn import_replaces_kind() -> Result<(), CoreError> {
 async fn fields_are_listed() {
     for t in cores().await {
         let fields = t.core.document_fields(None);
-        assert_eq!(fields.len(), 41 + 4, "{}", t.label);
-        for key in ["point.address", "point.hours", "point.phone"] {
+        assert_eq!(fields.len(), 42 + 4, "{}", t.label);
+        for key in [
+            "point.address",
+            "point.hours",
+            "point.phone",
+            "order.status_url",
+        ] {
             assert!(fields.iter().any(|f| f.key == key), "{}: {key}", t.label);
         }
         assert_eq!(fields[0].placeholder, "заказ.номер");

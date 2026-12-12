@@ -2,6 +2,42 @@ use crate::config::{DATA_DIR_NAME, ServerError};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+// Не создаём ни папки, ни файла блокировки внутри исходной копии. Для нового пути
+// раскрываем ссылки существующей части, затем возвращаем недостающие имена.
+fn resolve_target(dir: &Path) -> std::io::Result<PathBuf> {
+    let mut path = std::path::absolute(dir)?;
+    let mut missing = Vec::new();
+    while !path.try_exists()? {
+        let name = path
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("Укажите прямой путь к новой папке"))?;
+        missing.push(name.to_owned());
+        path.pop();
+    }
+    let mut resolved = path.canonicalize()?;
+    resolved.extend(missing.into_iter().rev());
+    Ok(resolved)
+}
+
+/// Вызывается до lock_data_dir, поскольку взятие замка уже меняет содержимое папки.
+pub(crate) fn require_separate_destination(
+    source: &Path,
+    target: &Path,
+) -> Result<(), ServerError> {
+    let io = |source| ServerError::Io {
+        context: "Не удалось проверить пути к копии и данным сервера".into(),
+        source,
+    };
+    let package = source.canonicalize().map_err(io)?;
+    let data = resolve_target(target).map_err(io)?;
+    if data.starts_with(&package) || package.starts_with(&data) {
+        return Err(ServerError::Config(
+            "Выберите отдельную папку данных сервера".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Файл рядом с программой, переводящий её в портативный режим (данные — в `data` рядом).
 pub const PORTABLE_FILE: &str = "portable.txt";
 

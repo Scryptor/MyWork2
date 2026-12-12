@@ -16,7 +16,7 @@ const LINKS: FirmLink[] = [
 
 // The server's settings: a save becomes them, as after the answer and `refreshCatalogs`.
 const app = vi.hoisted(() => ({
-	settings: { firm_links: [] as FirmLink[] },
+	settings: { firm_links: [] as FirmLink[], status_url: '' },
 	can: () => true
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app }));
@@ -43,6 +43,15 @@ afterEach(() => {
 });
 
 describe('FirmLinks', () => {
+	it('сохраняет сайт статуса только после выхода из поля', async () => {
+		setup();
+		const field = screen.getByRole('textbox', { name: 'Сайт для проверки статуса заказа' });
+		await userEvent.type(field, 'https://shop.example');
+		expect(save).not.toHaveBeenCalled();
+		await userEvent.tab();
+		await waitFor(() => expect(save).toHaveBeenCalledWith({ status_url: 'https://shop.example' }));
+	});
+
 	it('an own link deleted by mistake comes back to its place with its id by «Вернуть» of the toast', async () => {
 		setup();
 		const site = screen.getByRole('group', { name: 'Сайт' });

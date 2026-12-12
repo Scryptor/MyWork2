@@ -1,3 +1,4 @@
+import type { OrderWarrantyCase } from '$api/OrderWarrantyCase';
 import type { OrderPayments } from '$api/OrderPayments';
 import type { NewOrderPayment } from '$api/NewOrderPayment';
 import type { AuditPage } from '$api/AuditPage';
@@ -66,6 +67,9 @@ export const orderValues = (
 
 export const orderHistory = (id: number, page?: HistoryQuery) =>
 	request<AuditPage>('GET', `/orders/${id}/history`, { query: { ...page } });
+
+export const listOrderWarrantyCases = (id: number, signal?: AbortSignal) =>
+	request<OrderWarrantyCase[]>('GET', `/orders/${id}/warranty-cases`, { signal });
 
 export const acceptWarrantyCase = (id: number, version: number, c: NewWarrantyCase) =>
 	request<Order>('POST', `/orders/${id}/warranty-case`, { query: { version }, body: c });

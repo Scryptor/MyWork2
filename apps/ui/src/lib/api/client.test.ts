@@ -9,7 +9,7 @@ import {
 	requestFile,
 	setUnauthenticatedHandler
 } from './client.js';
-import { revokeToken } from './auth.js';
+import { logout, revokeToken } from './auth.js';
 import { clearToken, getToken, setSessionLostHandler, setToken } from './session.js';
 
 function stubFetch(status: number, body: unknown) {
@@ -29,6 +29,23 @@ afterEach(() => {
 });
 
 describe('a request with an explicit token', () => {
+	it('публичное подключение камеры не берёт токен сотрудника из хранилища', async () => {
+		const fn = stubFetch(401, { code: 'unauthenticated' });
+		const lost = vi.fn();
+		setSessionLostHandler(lost);
+		setUnauthenticatedHandler(lost);
+		setToken('employee', true, 7);
+		localStorage.setItem('mw.session', JSON.stringify({ token: 'other', user_id: 8 }));
+		await expect(request('POST', '/mobile/camera', { token: null })).rejects.toMatchObject({
+			status: 401
+		});
+		expect(fn).toHaveBeenCalledOnce();
+		const init = (fn.mock.calls as unknown as [string, RequestInit][])[0]![1];
+		expect(new Headers(init.headers).has('Authorization')).toBe(false);
+		expect(lost).not.toHaveBeenCalled();
+		expect(getToken()).toBe('employee');
+	});
+
 	it('goes with that token, keepalive, and does not follow the storage', async () => {
 		const fn = stubFetch(204, undefined);
 		const lost = vi.fn();
@@ -55,6 +72,47 @@ describe('a request with an explicit token', () => {
 
 describe('a session another tab changed', () => {
 	const stored = (token: string, userId: number) => JSON.stringify({ token, user_id: userId });
+
+	it('перед отзывом токена сообщает другим вкладкам об обычном выходе', async () => {
+		setToken('one', true, 7);
+		let atRequest: string | null = 'pending';
+		let header: string | null = null;
+		vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+			atRequest = localStorage.getItem('mw.session');
+			header = new Headers(init.headers).get('Authorization');
+			return new Response(null, { status: 204 });
+		});
+		await logout();
+		expect(atRequest).toBeNull();
+		expect(getToken()).toBeNull();
+		expect(header).toBe('Bearer one');
+	});
+
+	it('401 до события storage различает выход в другой вкладке и истечение срока', async () => {
+		const lost = vi.fn();
+		const expired = vi.fn();
+		setSessionLostHandler(lost);
+		setUnauthenticatedHandler(expired);
+		setToken('one', true, 7);
+		stubFetch(401, { code: 'unauthenticated' });
+		const pending = request('GET', '/orders/1');
+		localStorage.removeItem('mw.session');
+		await expect(pending).rejects.toMatchObject({ status: 401 });
+		expect(lost).toHaveBeenCalledWith('changed', 'one');
+		expect(expired).not.toHaveBeenCalled();
+	});
+
+	it('устаревший 401 не гасит новый вход того же сотрудника в соседней вкладке', async () => {
+		const expired = vi.fn();
+		setUnauthenticatedHandler(expired);
+		setToken('one', true, 7);
+		stubFetch(401, { code: 'unauthenticated' });
+		const pending = request('GET', '/orders/1');
+		localStorage.setItem('mw.session', stored('two', 7));
+		await expect(pending).rejects.toMatchObject({ status: 401 });
+		expect(getToken()).toBe('two');
+		expect(expired).not.toHaveBeenCalled();
+	});
 
 	it('another user: nothing is sent, not even under that tab’s token, and the session ends here', async () => {
 		const fn = stubFetch(200, {});

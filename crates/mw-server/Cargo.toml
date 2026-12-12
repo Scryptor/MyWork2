@@ -36,12 +36,13 @@ chrono-tz = { workspace = true }
 url = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
+tempfile = { workspace = true }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 mw-core = { path = "../mw-core", features = ["testing"] }
 mw-docs = { path = "../mw-docs", features = ["testing"] }
 mw-legacy = { path = "../mw-legacy", features = ["fixtures", "testing"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 mw-db = { path = "../mw-db" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }

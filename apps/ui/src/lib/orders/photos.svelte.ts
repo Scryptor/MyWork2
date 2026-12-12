@@ -2,6 +2,7 @@
 // «Загружаю…» tile each, captions and deletion. One instance per open order (the panel and the card each
 // make their own) or per draft of the intake sheet.
 import type { Attachment } from '$api/Attachment';
+import type { MobileTarget } from '$api/MobileTarget';
 import {
 	deleteAttachment,
 	listDraftAttachments,
@@ -134,7 +135,13 @@ interface Detached {
 	added: (what: string) => string;
 }
 
-function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: DraftGuard) {
+function createMedia<K>(
+	owner: K,
+	api: MediaApi<K>,
+	mobileTarget: Exclude<MobileTarget, { kind: 'login' }> | null,
+	left?: Detached,
+	guard?: DraftGuard
+) {
 	/** This instance among the deletions of the page. */
 	const self = {};
 	let attachments = $state.raw<Attachment[]>([]);
@@ -153,6 +160,9 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 	let added = { photo: 0, file: 0 };
 	/** Uploaded while the list was on its way: the list does not know them yet. */
 	let arrived: Attachment[] = [];
+	// Ожидающие удаления и уже удалённые снимки могут ещё прийти в ответе на старый запрос.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- фильтр применяется при чтении списка
+	const removed = new Set<number>();
 
 	const photos = $derived(attachments.filter((a) => a.kind === 'photo'));
 	const files = $derived(attachments.filter((a) => a.kind === 'file'));
@@ -166,7 +176,9 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 			try {
 				const list = await api.list(owner);
 				if (mine !== listSeq) return;
-				attachments = [...list, ...arrived.filter((a) => !list.some((l) => l.id === a.id))];
+				attachments = [...list, ...arrived.filter((a) => !list.some((l) => l.id === a.id))].filter(
+					(a) => !removed.has(a.id)
+				);
 				error = null;
 			} catch (e) {
 				if (mine === listSeq) error = errorMessage(e);
@@ -324,9 +336,11 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 		const index = attachments.findIndex((a) => a.id === id);
 		const before = attachments[index];
 		if (!before) return Promise.resolve();
+		removed.add(id);
 		attachments = attachments.filter((a) => a.id !== id);
 		let settled = false;
 		const restore = () => {
+			removed.delete(id);
 			if (attachments.some((a) => a.id === id)) return;
 			const at = Math.min(index, attachments.length);
 			attachments = [...attachments.slice(0, at), before, ...attachments.slice(at)];
@@ -361,6 +375,7 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 			drop: () => {
 				settled = true;
 				waiting.delete(entry);
+				removed.delete(id);
 			}
 		};
 		waiting.add(entry);
@@ -387,9 +402,16 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 		return settleDeletes(self);
 	}
 
+	/** Список может запаздывать. Сервер прикрепит все снимки по ключу черновика. */
+	async function prepareIntake(): Promise<boolean> {
+		const [, deleted] = await Promise.all([tail, flushDeletes()]);
+		return deleted;
+	}
+
 	void reload();
 
 	return {
+		mobileTarget,
 		get photos() {
 			return photos;
 		},
@@ -408,6 +430,7 @@ function createMedia<K>(owner: K, api: MediaApi<K>, left?: Detached, guard?: Dra
 		add,
 		idle,
 		flushDeletes,
+		prepareIntake,
 		detach,
 		retire,
 		caption,
@@ -420,10 +443,15 @@ export type Media = ReturnType<typeof createMedia>;
 export type OrderMedia = Media;
 
 export function createOrderMedia(orderId: number, api: MediaApi<number> = orderApi): Media {
-	return createMedia(orderId, api, {
-		about: (text) => ru.media.ofOrder(orderId, text),
-		added: (what) => ru.media.addedToOrder(orderId, what)
-	});
+	return createMedia(
+		orderId,
+		api,
+		{ kind: 'order', order_id: orderId },
+		{
+			about: (text) => ru.media.ofOrder(orderId, text),
+			added: (what) => ru.media.addedToOrder(orderId, what)
+		}
+	);
 }
 
 /**
@@ -435,7 +463,7 @@ export function createDraftMedia(
 	api: MediaApi<string> = draftApi,
 	guard?: DraftGuard
 ): Media {
-	return createMedia(key, api, undefined, guard);
+	return createMedia(key, api, { kind: 'draft', draft_key: key }, undefined, guard);
 }
 
 /** The photos of a stock position: at most `MAX_STOCK_PHOTOS`, the server keeps the same limit. */
@@ -448,5 +476,5 @@ export function createStockMedia(
 		locked: () => null
 	}
 ): Media {
-	return createMedia(itemId, api, undefined, guard);
+	return createMedia(itemId, api, null, undefined, guard);
 }

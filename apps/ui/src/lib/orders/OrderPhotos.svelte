@@ -2,9 +2,12 @@
      paste on the block, the viewer for captions and deletion. -->
 <script lang="ts">
 	import Camera from '@lucide/svelte/icons/camera';
+	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Upload from '@lucide/svelte/icons/upload';
 	import { untrack } from 'svelte';
+	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import PhotoTicketDialog from '#lib/mobile/PhotoTicketDialog.svelte';
 	import AttachmentImage from '#lib/ui/AttachmentImage.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import CameraDialog from '#lib/ui/CameraDialog.svelte';
@@ -29,6 +32,7 @@
 	let viewerOpen = $state(false);
 	let viewerIndex = $state(0);
 	let cameraOpen = $state(false);
+	let phone = $state<PhotoTicketDialog | null>(null);
 	/** Pictures taken since the camera was opened: it stops at the limit of one adding. */
 	let shots = $state(0);
 
@@ -49,10 +53,13 @@
 	const strip = $derived(
 		media.photos.map((a) => ({ id: String(a.id), src: '', alt: a.caption || a.name }))
 	);
-	const items: MenuItem[] = [
+	const items: MenuItem[] = $derived([
 		{ label: ru.media.takeWithCamera, icon: Camera, onselect: () => (cameraOpen = true) },
+		...(!display.phone && media.mobileTarget
+			? [{ label: ru.intake.takeWithPhone, icon: Smartphone, onselect: () => phone?.show() }]
+			: []),
 		{ label: ru.media.chooseFiles, icon: Upload, onselect: () => drop?.open() }
-	];
+	]);
 
 	const addFiles = (files: File[]) => void media.add(limitPhotos(files));
 </script>
@@ -105,6 +112,11 @@
 			void media.add([file]);
 		}}
 	/>
+	{#if media.mobileTarget}
+		{#key media}
+			<PhotoTicketDialog bind:this={phone} {media} />
+		{/key}
+	{/if}
 {/if}
 {#if strip.length > previewCount}
 	<div>

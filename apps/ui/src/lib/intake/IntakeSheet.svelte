@@ -560,28 +560,21 @@
 		const form = $state.snapshot(draft);
 		const pointId = point;
 		const photos = media;
-		// The photos still on their way, the list of the draft and the deletions waiting for their toast
-		// come first («Загружаю фото…»): the order takes what the draft has, and a photo deleted just now
-		// is not in it. A list that did not load may have some, so the draft goes then too.
-		const withPhotos = () =>
-			photos !== null && (photos.photos.length > 0 || photos.error !== null || photos.loading);
+		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
 		// The form is inert until the answer (`intake.formLocked`): the field it was sent from loses focus.
 		const from = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		// A deletion the server refused stops the order: its photo is back on the sheet, the user decides.
 		let deleteFailed = false;
-		const answer = await intake.submit(
-			(signal) => createOrder(toNewOrder(form, pointId, withPhotos()), signal),
-			{
-				ready:
-					photos === null
-						? undefined
-						: async () => {
-								const [, deleted] = await Promise.all([photos.idle(), photos.flushDeletes()]);
-								deleteFailed = !deleted;
-								return deleted;
-							}
-			}
-		);
+		const answer = await intake.submit((signal) => createOrder(toNewOrder(form, pointId), signal), {
+			ready:
+				photos === null
+					? undefined
+					: async () => {
+							const deleted = await photos.prepareIntake();
+							deleteFailed = !deleted;
+							return deleted;
+						}
+		});
 		void refocus(from);
 		if (answer === null) {
 			if (deleteFailed && intake.isOpen) showError(t.photoDeleteFailed);

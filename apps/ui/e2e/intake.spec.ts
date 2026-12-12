@@ -1128,14 +1128,15 @@ test('a picture pasted into the intake over an order card goes to the intake, no
 	expect(onCard).toHaveLength(0);
 });
 
-test('«Снять телефоном» explains how to turn on the host mode', async ({ page }) => {
+test('«Снять телефоном» объясняет, почему телефон не подключится к локальному адресу', async ({
+	page
+}) => {
 	await openIntake(page);
 	await sheetOf(page).getByRole('button', { name: 'Снять телефоном' }).click();
 	const hint = page.getByRole('dialog', { name: 'Снять телефоном' });
-	await expect(hint).toContainText(
-		'Телефон подключается к компьютеру по сети. Включите режим хоста в настройках «Сеть» — он появится в следующих версиях'
-	);
-	await hint.getByRole('button', { name: 'Понятно' }).click();
+	await expect(hint).toContainText('Откройте мастерскую по её сетевому адресу HTTPS');
+	await expect(hint.getByRole('img', { name: 'QR-код для съёмки' })).toHaveCount(0);
+	await hint.getByRole('button', { name: 'Готово' }).click();
 	await expect(hint).toBeHidden();
 	await expect(sheetOf(page)).toBeVisible();
 });

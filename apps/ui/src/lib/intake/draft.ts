@@ -308,7 +308,8 @@ export function lateAnswer(now: IntakeDraft, sent: IntakeDraft): 'close' | 'mark
 
 /** What a «Принять» of the draft asks the server for, as text: the order without its point and photos. */
 export function attemptOf(d: IntakeDraft): string {
-	return JSON.stringify(toNewOrder(d, null));
+	// Сохраняем вид попытки из прежних версий. Снимки в сравнении формы не участвуют.
+	return JSON.stringify({ ...toNewOrder(d, null), attachment_draft: null });
 }
 
 /**
@@ -481,7 +482,7 @@ export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
  * The order the draft becomes; text trimmed (except the password), money in kopecks. The key of the
  * draft is the key of the attempt, and the photos of the draft go with it when it has any.
  */
-export function toNewOrder(d: IntakeDraft, pointId: number | null, photos = false): NewOrder {
+export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 	const phones = d.phones
 		.map((p) => ({ phone: phoneDigits(p.phone), note: p.note.trim() }))
 		.filter((p) => p.phone !== '' || p.note !== '');
@@ -523,7 +524,8 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null, photos = fals
 		warranty: d.warranty.trim(),
 		need_call: false,
 		need_parts: false,
-		attachment_draft: photos ? d.key : null,
+		// Последний снимок с телефона уже может быть на сервере, пока уведомление ещё в пути.
+		attachment_draft: d.key,
 		request_key: d.key
 	};
 }

@@ -25,13 +25,11 @@ const ownPorts = portsOf(OWN_PORTS);
 const adminPorts = portsOf(ADMIN_PORTS);
 const ports = [4173, 4174, ...freshPorts, ...ownPorts, ...adminPorts];
 
-// Printing after an intake and an issue is on by default; in a browser it opens the preview, which would
-// cover the screen in every test that accepts or issues an order. Off here, in every origin; the tests of
-// printing (e2e/print.spec.ts) start with a clean browser and so with the defaults.
+// Предпросмотр после приёма закроет заказ в сценариях, где печать не проверяется.
+// Для выдачи способ печати явно выбирают в каждом сценарии.
 const printOff = JSON.stringify({
 	v: 1,
-	onIntake: { act: false, sticker: false },
-	onIssue: { act: false }
+	onIntake: { act: false, sticker: false }
 });
 const storageState = {
 	cookies: [],

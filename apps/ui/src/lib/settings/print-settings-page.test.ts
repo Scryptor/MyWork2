@@ -2,7 +2,12 @@ import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ru } from '#lib/i18n/ru.js';
-import { DEFAULT_PRINT_SETTINGS, printSettings } from '#lib/print/settings.svelte.js';
+import {
+	DEFAULT_PRINT_SETTINGS,
+	printSettings,
+	PRINT_KEY,
+	PRINT_VERSION
+} from '#lib/print/settings.svelte.js';
 
 // «Настройки → Печать»: kept on this computer. In a browser it explains that printing goes through a
 // PDF and has only what shapes the document; the program has the printers and the copies too. The
@@ -77,6 +82,37 @@ describe('in a browser', () => {
 		expect(screen.getByRole('radio', { name: '58 × 40 мм' })).toBeChecked();
 		expect(textbox('Смещение вправо, мм')).toHaveValue('0');
 		expect(screen.getByRole('radio', { name: '203' })).toBeChecked();
+	});
+
+	it('без перезагрузки показывает свой и готовый размер из соседней вкладки', async () => {
+		render(Page);
+		const change = (labelMm: number[]) => {
+			localStorage.setItem(PRINT_KEY, JSON.stringify({ v: PRINT_VERSION, labelMm }));
+			window.dispatchEvent(
+				new StorageEvent('storage', { key: PRINT_KEY, storageArea: localStorage })
+			);
+		};
+		change([68, 34]);
+		await waitFor(() => expect(screen.getByRole('radio', { name: 'Свой' })).toBeChecked());
+		expect(textbox('Ширина, мм')).toHaveValue('68');
+		change([40, 30]);
+		await waitFor(() => expect(screen.getByRole('radio', { name: '40 × 30 мм' })).toBeChecked());
+		expect(screen.queryByRole('textbox', { name: 'Ширина, мм' })).toBeNull();
+	});
+
+	it('смена разрешения в соседней вкладке не закрывает поля «Свой»', async () => {
+		render(Page);
+		await userEvent.click(screen.getByRole('radio', { name: 'Свой' }));
+		localStorage.setItem(
+			PRINT_KEY,
+			JSON.stringify({ v: PRINT_VERSION, labelMm: [58, 40], dpi: 600 })
+		);
+		window.dispatchEvent(
+			new StorageEvent('storage', { key: PRINT_KEY, storageArea: localStorage })
+		);
+		await waitFor(() => expect(screen.getByRole('radio', { name: '600' })).toBeChecked());
+		expect(screen.getByRole('radio', { name: 'Свой' })).toBeChecked();
+		expect(textbox('Ширина, мм')).toHaveValue('58');
 	});
 
 	it('a size of the list is saved at once', async () => {

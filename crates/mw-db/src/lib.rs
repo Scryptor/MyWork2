@@ -9,6 +9,7 @@ pub mod masters;
 pub mod migration;
 pub mod roles;
 pub mod testing;
+pub mod transfer;
 
 pub use connect::{connect, sqlite_url};
 pub use migration::{migrate, migrate_up_to};

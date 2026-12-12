@@ -59,6 +59,10 @@ firm_legal_details?: string,
  */
 firm_links?: Array<FirmLink>, 
 /**
+ * Адрес сайта с https:// без пути или пустая строка для отключения.
+ */
+status_url?: string, 
+/**
  * Условия приёма (текст акта приёма).
  */
 intake_terms?: string, 

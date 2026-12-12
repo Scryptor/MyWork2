@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BackupCopy, BackupKind, MANIFEST_FILE, PARTIAL_PREFIX};
 use crate::CoreError;
-use crate::attachments::tree::{copy_tree, file_digest, tree_digest};
+use crate::attachments::tree::{copy_tree, file_digest, package_digest, tree_digest};
 
 /// Версия формата описания.
 pub(crate) const MANIFEST_FORMAT: u32 = 1;
@@ -32,15 +32,15 @@ pub(crate) struct Manifest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Checksums {
-    database: String,
-    attachments: String,
+    pub(crate) database: String,
+    pub(crate) attachments: String,
 }
 
 impl Checksums {
-    pub(super) fn read(database: &Path, attachments: &Path) -> std::io::Result<Self> {
+    pub(crate) fn read(database: &Path, attachments: &Path) -> std::io::Result<Self> {
         Ok(Self {
             database: file_digest(database)?,
-            attachments: tree_digest(attachments)?,
+            attachments: package_digest(attachments)?,
         })
     }
 }
@@ -185,11 +185,12 @@ pub(crate) struct BuildPlan {
     pub source: String,
 }
 
-/// Файловая часть копии после снимка базы: файлы, описание, переименование `.partial-…`.
+/// Файловая часть копии после снимка базы. Публикация идёт отдельно после проверки вложений.
 /// Ошибка убирает `.partial-…`.
-pub(crate) fn finish_copy(
+pub(super) fn stage_copy(
     plan: &BuildPlan,
     cancel: &CancellationToken,
+    saved: &[String],
 ) -> Result<BackupCopy, CoreError> {
     let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
     let result = (|| {
@@ -209,20 +210,27 @@ pub(crate) fn finish_copy(
                 })
                 .map(|(path, _, _)| path.join("attachments"))
         };
-        let stats = copy_tree(
+        let mut stats = copy_tree(
             &plan.attachments_dir,
             &partial.join("attachments"),
             link_from.as_deref(),
             cancel,
         )?;
         let sha256 = if before_import {
-            let sums = Checksums::read(&partial.join("mywork.db"), &partial.join("attachments"))?;
-            if tree_digest(&plan.attachments_dir)? != sums.attachments {
+            if tree_digest(&plan.attachments_dir)? != tree_digest(&partial.join("attachments"))? {
                 return Err(std::io::Error::other(
                     "копия вложений не совпадает с исходными файлами",
                 ));
             }
-            Some(sums)
+            let source = plan
+                .attachments_dir
+                .parent()
+                .ok_or_else(|| std::io::Error::other("Неверная папка вложений"))?;
+            crate::attachments::transfer::copy_retained(source, &partial, saved, &mut stats)?;
+            Some(Checksums::read(
+                &partial.join("mywork.db"),
+                &partial.join("attachments"),
+            )?)
         } else {
             None
         };
@@ -238,8 +246,6 @@ pub(crate) fn finish_copy(
             files_bytes: stats.bytes,
         };
         write_manifest(&partial, &manifest)?;
-        std::fs::remove_file(partial.join(PARTIAL_SOURCE))?;
-        std::fs::rename(&partial, plan.dir.join(&plan.name))?;
         Ok::<_, std::io::Error>(manifest.to_copy(&plan.name))
     })();
     result.map_err(|e| {

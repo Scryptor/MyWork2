@@ -332,3 +332,37 @@ async fn websocket_closes_the_local_end_when_the_host_falls_silent() {
     );
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn only_signed_in_local_admin_can_prepare_the_transfer() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into());
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let net = Network::start(
+            data.path(),
+            data.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        assert!(net.prepare_transfer("", out.path()).await.is_err());
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+        let token = core
+            .login("admin", "тестовый-пароль", "проверка")
+            .await
+            .unwrap()
+            .token;
+        let (folder, report) = net.prepare_transfer(&token, out.path()).await.unwrap();
+        assert_eq!(report.orders, 0);
+        Core::verify_transfer_package(Path::new(&folder))
+            .await
+            .unwrap();
+    }
+}

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Toaster from './ToasterHarness.test-helper.svelte';
 import { toast } from './toast.svelte.js';
 
@@ -15,6 +15,33 @@ const press = (el: Element) => {
 };
 
 describe('Toaster', () => {
+	it('пока вкладка скрыта, сохраняет остаток времени на отмену удаления', async () => {
+		vi.useFakeTimers();
+		const hidden = vi.spyOn(document, 'hidden', 'get');
+		const close = vi.fn();
+		const { unmount } = render(Toaster);
+		try {
+			toast.undoable('Фото удалено', vi.fn(), close);
+			await vi.advanceTimersByTimeAsync(2000);
+			hidden.mockReturnValue(true);
+			document.dispatchEvent(new Event('visibilitychange'));
+			await tick();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(close).not.toHaveBeenCalled();
+			hidden.mockReturnValue(false);
+			document.dispatchEvent(new Event('visibilitychange'));
+			await tick();
+			await vi.advanceTimersByTimeAsync(3999);
+			expect(close).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(close).toHaveBeenCalledOnce();
+		} finally {
+			unmount();
+			hidden.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it('a press on a toast keeps the focus where it was; a press beside the toasts is the page’s (text selection)', async () => {
 		render(Toaster);
 		toast.show({ message: 'Сохранено' });

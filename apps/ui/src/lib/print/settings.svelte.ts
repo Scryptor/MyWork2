@@ -1,5 +1,5 @@
 // The print settings of this computer (spec 5.2): the printers, the label, the offset, the printer's
-// resolution, the copies and what is printed by itself at the intake and the issue. Kept in the
+// resolution, the copies and what is printed by itself at the intake. Kept in the
 // browser's storage, not on the server: each workplace has its own printers.
 
 import { readStorage, writeStorage } from '#lib/design/storage.js';
@@ -21,14 +21,11 @@ export interface PrintSettings {
 	labelCopies: number;
 	/** Printed by itself when an order is taken in. */
 	onIntake: { act: boolean; sticker: boolean };
-	/** Printed by itself when an order is issued. */
-	onIssue: { act: boolean };
 }
 
-/** A change: the switches of the intake and the issue each on its own. */
-export type PrintSettingsPatch = Partial<Omit<PrintSettings, 'onIntake' | 'onIssue'>> & {
+/** Настройки печати при приёме изменяются независимо друг от друга. */
+export type PrintSettingsPatch = Partial<Omit<PrintSettings, 'onIntake'>> & {
 	onIntake?: Partial<PrintSettings['onIntake']>;
-	onIssue?: Partial<PrintSettings['onIssue']>;
 };
 
 export const PRINT_KEY = 'mw.print';
@@ -55,8 +52,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = Object.freeze({
 	dpi: 203,
 	actCopies: 1,
 	labelCopies: 1,
-	onIntake: Object.freeze({ act: true, sticker: false }),
-	onIssue: Object.freeze({ act: true })
+	onIntake: Object.freeze({ act: true, sticker: false })
 });
 
 const inRange = (n: unknown, r: { min: number; max: number }): n is number =>
@@ -79,7 +75,6 @@ const record = (v: unknown): Record<string, unknown> =>
 /** Field by field: what does not fit is taken from `base`. */
 function merge(o: Record<string, unknown>, base: PrintSettings): PrintSettings {
 	const onIntake = record(o.onIntake);
-	const onIssue = record(o.onIssue);
 	return {
 		actPrinter: 'actPrinter' in o ? printer(o.actPrinter, base.actPrinter) : base.actPrinter,
 		labelPrinter:
@@ -92,8 +87,7 @@ function merge(o: Record<string, unknown>, base: PrintSettings): PrintSettings {
 		onIntake: {
 			act: flag(onIntake.act, base.onIntake.act),
 			sticker: flag(onIntake.sticker, base.onIntake.sticker)
-		},
-		onIssue: { act: flag(onIssue.act, base.onIssue.act) }
+		}
 	};
 }
 
@@ -120,7 +114,26 @@ export function parseMm(text: string): number | null {
 /** Millimetres as the fields show them: a decimal comma. */
 export const formatMm = (n: number): string => String(n).replace('.', ',');
 
-let value = $state.raw<PrintSettings>(parsePrintSettings(readStorage(PRINT_KEY)));
+let lastStored = readStorage(PRINT_KEY);
+let value = $state.raw<PrintSettings>(parsePrintSettings(lastStored));
+
+/** События могут запоздать. Берём последнюю запись, не отправляя её обратно. */
+function syncFromStorage() {
+	const raw = readStorage(PRINT_KEY);
+	if (raw === lastStored) return;
+	lastStored = raw;
+	const next = parsePrintSettings(raw);
+	// Поля «Свой» остаются открытыми, если в другой вкладке поменяли только другие настройки.
+	const sameSize = next.labelMm[0] === value.labelMm[0] && next.labelMm[1] === value.labelMm[1];
+	value = sameSize ? { ...next, labelMm: value.labelMm } : next;
+}
+
+if (typeof window !== 'undefined')
+	window.addEventListener('storage', (event) => {
+		if (event.key !== PRINT_KEY && event.key !== null) return;
+		if (event.storageArea && event.storageArea !== localStorage) return;
+		syncFromStorage();
+	});
 
 /** The print settings of this computer; `set` keeps a change in the storage at once. */
 export const printSettings = {
@@ -148,13 +161,14 @@ export const printSettings = {
 	get onIntake() {
 		return value.onIntake;
 	},
-	get onIssue() {
-		return value.onIssue;
-	},
 	/** A value that does not fit (a label of 10 mm, 100 copies) is not taken: the setting stays. */
 	set(patch: PrintSettingsPatch): void {
+		// У другой вкладки могла пройти запись, а событие ещё в очереди.
+		syncFromStorage();
 		value = merge(patch as Record<string, unknown>, value);
-		// storage unavailable: the settings live in memory until the page is closed
-		writeStorage(PRINT_KEY, JSON.stringify({ v: PRINT_VERSION, ...value }));
+		const raw = JSON.stringify({ v: PRINT_VERSION, ...value });
+		writeStorage(PRINT_KEY, raw);
+		// Если запись не удалась, продолжаем с настройками в памяти.
+		if (readStorage(PRINT_KEY) === raw) lastStored = raw;
 	}
 };

@@ -500,7 +500,7 @@ test('a wrong total in the issue dialog blocks issuing and names the field', asy
 	await expect(dialog).toBeVisible();
 	await expect(price).toHaveAttribute('aria-invalid', 'true');
 	await expect(dialog.getByText('Неверная сумма: Итоговая цена')).toBeVisible();
-	await dialog.getByRole('button', { name: /^Выдать/ }).click();
+	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeVisible();
 
 	await page.keyboard.press('Escape');
@@ -547,7 +547,7 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await expect(dialog.getByText(/^К оплате/)).toHaveText(/^К оплате\s3\s000\s₽$/);
 	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
 	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
-	await page.keyboard.press(`${await mod(page)}+Enter`);
+	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Выдан`);
 	await expect(panel.getByRole('button', { name: 'Ещё: Выдан' })).toBeVisible();

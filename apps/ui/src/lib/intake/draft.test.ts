@@ -45,6 +45,7 @@ const SETTINGS: AppSettings = {
 	firm_details: '',
 	firm_legal_details: '',
 	firm_links: [],
+	status_url: '',
 	intake_terms: '',
 	issue_terms: '',
 	timezone: 'UTC'
@@ -220,7 +221,7 @@ describe('toNewOrder', () => {
 			warranty: '90 дней',
 			need_call: false,
 			need_parts: false,
-			attachment_draft: null,
+			attachment_draft: draft.key,
 			request_key: draft.key
 		});
 	});
@@ -230,17 +231,13 @@ describe('toNewOrder', () => {
 		expect(toNewOrder(filled(), null).device_pattern).toBe('');
 	});
 
-	it('the key of the draft is the key of the attempt, and of its photos when there are any', () => {
+	it('передаёт ключ, даже когда ещё нет уведомления о снимке, и узнаёт прежнюю попытку', () => {
 		const d = filled();
-		expect(toNewOrder(d, null, true)).toMatchObject({
+		expect(toNewOrder(d, null)).toMatchObject({
 			attachment_draft: d.key,
 			request_key: d.key
 		});
-		// Without photos the server has no draft to look at.
-		expect(toNewOrder(d, null, false)).toMatchObject({
-			attachment_draft: null,
-			request_key: d.key
-		});
+		expect(JSON.parse(attemptOf(d)).attachment_draft).toBeNull();
 	});
 });
 

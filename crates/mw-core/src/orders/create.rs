@@ -231,6 +231,7 @@ impl Core {
             storage_shelf: Set(None),
             storage_cell: Set(None),
             status_id: Set(status_id),
+            status_token: Set(Some(crate::orders::new_status_token()?)),
             received_at: Set(now),
             issued_at: Set(None),
             prepaid_at: Set(None),
@@ -358,6 +359,7 @@ impl Core {
                         .exec(&tx)
                         .await?;
                 }
+                self.close_mobile_draft(key);
                 rows
             }
             None => Vec::new(),
@@ -371,11 +373,19 @@ impl Core {
     }
 
     /// Заказ по номеру, включая удалённый (с `deleted_at`).
-    pub async fn get_order(&self, _actor: &Actor, id: i64) -> Result<Order, CoreError> {
+    pub async fn get_order(&self, actor: &Actor, id: i64) -> Result<Order, CoreError> {
+        self.get_order_model(actor, id).await.map(Order::from)
+    }
+
+    /// Для печати нужен ещё ключ статуса. В открытом типе Order его нет.
+    pub(crate) async fn get_order_model(
+        &self,
+        _actor: &Actor,
+        id: i64,
+    ) -> Result<order::Model, CoreError> {
         order::Entity::find_by_id(id)
             .one(&self.db)
             .await?
-            .map(Order::from)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })
     }
 }

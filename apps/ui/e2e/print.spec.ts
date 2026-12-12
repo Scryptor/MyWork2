@@ -5,7 +5,7 @@ import {
 	fetchClient,
 	createOrder,
 	fetchOrder,
-	masterId,
+	fetchPayments,
 	patchOrder,
 	setStatus,
 	statusId,
@@ -15,8 +15,8 @@ import {
 
 // Printing from a browser (server of 4173: open mode, every right). A browser prints no document by
 // itself: every one opens in the preview, its pages and «Сохранить PDF» with the server's file name. The
-// browser's own printing of the page never opens from an order. The other specs keep the switches of
-// the intake and the issue off (playwright.config.ts); here they are as on a new computer: on.
+// browser's own printing of the page never opens from an order.
+// Печать при приёме включена, как на новом компьютере. При выдаче действие выбирают каждый раз.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 async function mod(page: Page): Promise<'Meta' | 'Control'> {
@@ -41,10 +41,7 @@ async function openPanel(page: Page, marker: string, id: number) {
 	return panelOf(page, id);
 }
 
-/**
- * The switches of printing are at the bottom of the form, on the line of its buttons (spec 6.5; a window of
- * 1280 × 720): the middle of `control` is within the height of `button`.
- */
+/** На экране 1280 × 720 оба элемента стоят в одной строке, первый слева от второго. */
 async function expectBeside(control: Locator, button: Locator) {
 	const [c, b] = await Promise.all([control.boundingBox(), button.boundingBox()]);
 	expect(c).not.toBeNull();
@@ -315,28 +312,44 @@ test.describe('intake', () => {
 	});
 });
 
-test('«Выдать» with «Печатать акт выдачи» opens the issue act once the order is issued', async ({
+test('«Выдать и напечатать» показывает сочетание при наведении и открывает акт после выдачи', async ({
 	page,
 	request
 }) => {
 	const m = uniq('M');
 	const ready = await statusId(request, 'Готов');
 	const o = await createOrder(request, { model: m, status_id: ready, master: 'Тестов' });
-	await masterId(request, 'Тестов');
 	await patchOrder(request, o.id, { work_done: 'Замена разъёма', final_price: 150000 });
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
-	const printAct = dialog.getByRole('switch', { name: 'Печатать акт выдачи' });
-	await expect(printAct).toBeChecked();
-	await expectBeside(printAct, dialog.getByRole('button', { name: /^Выдать/ }));
-	await dialog.getByRole('button', { name: /^Выдать/ }).click();
+	const withoutPrint = dialog.getByRole('button', { name: 'Выдать без печати', exact: true });
+	const withPrint = dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true });
+	await expect(withPrint).toBeEnabled();
+	await expect(withoutPrint).toBeEnabled();
+	await expect(dialog.getByRole('switch')).toHaveCount(1);
+	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
+	await expectBeside(dialog.getByRole('button', { name: 'Отмена' }), withoutPrint);
+	await expectBeside(withoutPrint, withPrint);
+	await expect(withPrint).toHaveText('Выдать и напечатать');
+	await expect(withoutPrint).toHaveText('Выдать без печати');
+	const shortcut = (await mod(page)) === 'Meta' ? '⌘+Enter' : 'Ctrl+Enter';
+	const tip = page.getByRole('tooltip', { name: shortcut, exact: true });
+	await withoutPrint.hover();
+	await expect(tip).toBeHidden();
+	await withPrint.hover();
+	await expect(tip).toBeVisible();
+	await withoutPrint.hover();
+	await expect(tip).toBeHidden();
+	const before = await page.evaluate(() => localStorage.getItem('mw.print'));
+	await withPrint.click();
 	await expect(dialog).toBeHidden();
 	await expectPage(previewOf(page, `Акт выдачи · № ${o.id}`));
 	expect((await fetchOrder(request, o.id)).issued_at).not.toBeNull();
+	expect(await page.evaluate(() => localStorage.getItem('mw.print'))).toBe(before);
 });
 
-test('Ctrl/⌘+Enter on «Печатать акт выдачи» issues the order and opens its act, not toggling the switch', async ({
+test('Ctrl/⌘+Enter открывает акт даже при прежнем запрете печати и фокусе на «Выдать без печати»', async ({
 	page,
 	request
 }) => {
@@ -344,13 +357,16 @@ test('Ctrl/⌘+Enter on «Печатать акт выдачи» issues the orde
 	const ready = await statusId(request, 'Готов');
 	const o = await createOrder(request, { model: m, status_id: ready, master: 'Тестов' });
 	await patchOrder(request, o.id, { work_done: 'Замена разъёма', final_price: 150000 });
+	await page.addInitScript(() =>
+		localStorage.setItem('mw.print', JSON.stringify({ v: 1, onIssue: { act: false } }))
+	);
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
-	const printAct = dialog.getByRole('switch', { name: 'Печатать акт выдачи' });
-	await expect(printAct).toBeChecked();
-	await expect(dialog.getByRole('button', { name: /^Выдать/ })).toBeEnabled();
-	await printAct.focus();
+	const withoutPrint = dialog.getByRole('button', { name: 'Выдать без печати', exact: true });
+	await expect(withoutPrint).toBeEnabled();
+	await withoutPrint.focus();
+	await expect(withoutPrint).toBeFocused();
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeHidden();
 	await expectPage(previewOf(page, `Акт выдачи · № ${o.id}`));
@@ -380,7 +396,7 @@ test('«Принять по гарантии» with its switch opens the warrant
 	await expectPage(previewOf(page, `Акт приёма по гарантии · № ${o.id}`));
 });
 
-test('«Выдать» after a warranty case opens the issue act after warranty', async ({
+test('«Выдать и напечатать» после гарантийного приёма открывает акт выдачи после гарантии', async ({
 	page,
 	request
 }) => {
@@ -396,8 +412,7 @@ test('«Выдать» after a warranty case opens the issue act after warranty'
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
-	await expect(dialog.getByRole('switch', { name: 'Печатать акт выдачи' })).toBeChecked();
-	await dialog.getByRole('button', { name: /^Выдать/ }).click();
+	await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expectPage(previewOf(page, `Акт выдачи после гарантии · № ${o.id}`));
 });
@@ -473,7 +488,10 @@ test('settings: «Образец» of every document and «Пробная нак
 	await expectPage(previewOf(page, 'Пробная наклейка'));
 });
 
-test('скидка клиента, срочность и разовый пропуск печати при выдаче', async ({ page, request }) => {
+test('скидка клиента и срочность учитываются при выдаче без печати, следующий заказ печатается с клавиатуры', async ({
+	page,
+	request
+}) => {
 	const c = await createClient(request, { full_name: uniq('Клиент') });
 	await page.goto('/clients?client=' + c.id);
 	const client = page.getByRole('dialog', { name: c.full_name });
@@ -494,15 +512,28 @@ test('скидка клиента, срочность и разовый проп
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Выдача заказа № ' + o.id });
 	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/1\s100/);
-	await dialog.getByRole('switch', { name: 'Без печати только сейчас' }).click();
-	await dialog.getByRole('button', { name: /^Выдать/ }).click();
+	const before = await page.evaluate(() => localStorage.getItem('mw.print'));
+	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect.poll(async () => (await fetchOrder(request, o.id)).issued_at).not.toBeNull();
 	await expect(previewOf(page, 'Акт выдачи · № ' + o.id)).toHaveCount(0);
+	expect(await fetchPayments(request, o.id)).toMatchObject({
+		prepayment: 0,
+		paid: 110000,
+		payments: [{ stage: 'at_issue', amount: 110000 }]
+	});
+	expect(await page.evaluate(() => localStorage.getItem('mw.print'))).toBe(before);
 	const next = await make();
+	await patchOrder(request, next.id, { work_done: 'Чистка', final_price: 100000 });
 	const nextPanel = await openPanel(page, next.model, next.id);
 	await nextPanel.getByRole('button', { name: /^Выдать/ }).click();
 	const again = page.getByRole('dialog', { name: 'Выдача заказа № ' + next.id });
-	await expect(again.getByRole('switch', { name: 'Печатать акт выдачи' })).toBeChecked();
-	await expect(again.getByRole('switch', { name: 'Без печати только сейчас' })).not.toBeChecked();
+	await expect(
+		again.getByRole('button', { name: 'Выдать и напечатать', exact: true })
+	).toBeEnabled();
+	await again
+		.getByRole('textbox', { name: /^Выполненные работы/ })
+		.press(`${await mod(page)}+Enter`);
+	await expect(again).toBeHidden();
+	await expectPage(previewOf(page, `Акт выдачи · № ${next.id}`));
 });

@@ -33,7 +33,7 @@ pub async fn import_before_stock(
         stock: preserved_stock,
         warnings: warnings_before_stock,
     };
-    crate::import_folder_with(core, actor, options, steps).await
+    crate::import_folder_with(core, actor, options, steps, None).await
 }
 
 /// Шаг склада до плана 8.1: таблицы склада только сохраняются следами; «Типы запчастей» — стандартные.

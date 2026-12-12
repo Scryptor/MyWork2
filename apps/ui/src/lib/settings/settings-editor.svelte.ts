@@ -39,6 +39,7 @@ function fieldMessage(field: string, code: string, fallback: string): string {
 	if (code === 'not_a_link') return t.notALink;
 	if (fieldOfPath(field) === 'firm_links') return linkMessage(field, code, fallback);
 	if (code === 'invalid') {
+		if (field === 'status_url') return t.statusUrlInvalid;
 		if (field === 'timezone') return t.unknownTimezone;
 		if (field === 'default_service_point_id') return t.unknownPoint;
 	}

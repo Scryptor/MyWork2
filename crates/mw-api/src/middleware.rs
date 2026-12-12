@@ -140,7 +140,7 @@ fn is_upload_route(req: &Request) -> bool {
     if !octet {
         return false;
     }
-    if logo {
+    if logo || req.uri().path() == "/api/v1/mobile/photos" {
         return true;
     }
     let path = req.uri().path();
@@ -168,6 +168,12 @@ pub(crate) async fn require_json_content_type(req: Request, next: Next) -> Respo
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.split(';').next())
             .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"));
+        if req.method() == Method::POST
+            && req.uri().path() == "/api/v1/mobile/photos"
+            && !is_upload_route(&req)
+        {
+            return ApiError::octet_required().into_response();
+        }
         if !is_json && !is_upload_route(&req) {
             return ApiError::json_required().into_response();
         }

@@ -449,3 +449,46 @@ pub(crate) async fn leave_workshop(
     crate::system::restart_app(app);
     Ok(())
 }
+
+impl Network {
+    async fn prepare_transfer(
+        &self,
+        token: &str,
+        parent: &Path,
+    ) -> Result<(String, mw_core::TransferReport), String> {
+        let state = self.state.lock().await;
+        let core = self
+            .core
+            .as_ref()
+            .ok_or("Сначала вернитесь к локальной базе")?;
+        if state.host.is_some() || state.settings.peer.is_some() {
+            return Err("Для переноса отключите режим хоста и откройте локальную базу".into());
+        }
+        let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
+        let actor = core
+            .authenticate(token)
+            .await
+            .map_err(|_| "Войдите под именем администратора")?;
+        let folder = parent.join(format!(
+            "mywork-transfer-{}",
+            core.now().format("%Y%m%d-%H%M%S")
+        ));
+        let report = core
+            .export_workshop(&actor, &folder)
+            .await
+            .map_err(|e| match e {
+                mw_core::CoreError::Db(_) => "Не удалось проверить записи базы при переносе".into(),
+                other => other.to_string(),
+            })?;
+        Ok((folder.display().to_string(), report))
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_transfer(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    parent: PathBuf,
+) -> Result<(String, mw_core::TransferReport), String> {
+    net.prepare_transfer(&token, &parent).await
+}

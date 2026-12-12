@@ -5,8 +5,10 @@ mod contract;
 mod dto;
 mod error;
 mod extract;
+mod formats;
 mod limiter;
 mod middleware;
+mod public_status;
 mod routes;
 mod state;
 mod static_ui;
@@ -66,7 +68,7 @@ HTTP API учёта сервисного центра MyWork 3.
 задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).
 
 **Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное \
-время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах помечены `date-time`, но \
+время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, \
 смещения в них нет).
 
 **Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, \
@@ -80,7 +82,7 @@ HTTP API учёта сервисного центра MyWork 3.
 
 **Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести \
 `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений \
-(`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`): тело — байты файла, \
+(`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, \
 `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): \
 тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.
 
@@ -123,6 +125,10 @@ impl Modify for CommonDoc {
             components.schemas.entry(name).or_insert(schema);
         }
 
+        components
+            .schemas
+            .values_mut()
+            .for_each(formats::local_dates);
         let error_response = || {
             ResponseBuilder::new()
                 .description("Ошибка")
@@ -143,6 +149,25 @@ impl Modify for CommonDoc {
                 &mut item.patch,
             ];
             for operation in operations.into_iter().flatten() {
+                for parameter in operation.parameters.iter_mut().flatten() {
+                    if let RefOr::T(param) = parameter
+                        && let Some(schema) = &mut param.schema
+                    {
+                        formats::local_dates(schema);
+                    }
+                }
+                if let Some(RefOr::T(body)) = &mut operation.request_body {
+                    for (mime, media) in &mut body.content {
+                        formats::media(mime, media);
+                    }
+                }
+                for response in operation.responses.responses.values_mut() {
+                    if let RefOr::T(response) = response {
+                        for (mime, media) in &mut response.content {
+                            formats::media(mime, media);
+                        }
+                    }
+                }
                 operation
                     .responses
                     .responses
@@ -198,6 +223,7 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
         None => routes.fallback(not_found_fallback),
     };
     let mut app = routes
+        .route("/status", axum::routing::get(public_status::page))
         .method_not_allowed_fallback(method_not_allowed_fallback)
         .layer(axum::middleware::from_fn_with_state(
             core.clone(),

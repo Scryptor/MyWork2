@@ -8,7 +8,6 @@ use chrono::{TimeZone, Utc};
 use common::*;
 use mw_core::{
     AuditFilter, ClientPhone, Core, CoreError, FixedClock, ImportMode, LegacyTarget, NewClient,
-    SystemClock,
 };
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
@@ -687,60 +686,52 @@ async fn make_board_content(core: &Core) {
 }
 
 #[tokio::test]
-async fn replace_mode_backs_up_sqlite_and_is_refused_on_postgres() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = file_sqlite_core(&dir.path().join("mywork.db")).await;
-    core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
-        .await
-        .unwrap();
-    core.create_order(&admin(), sample_new_order())
-        .await
-        .unwrap();
-    make_board_content(&core).await;
-    let backup = dir.path().join("backups").join("before");
-    core.import_bundle(
-        &admin(),
-        sample_bundle(),
-        ImportMode::Replace {
-            backup_dir: backup.clone(),
-            attachments_dir: dir.path().join("attachments"),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(order_count_in_file(&backup.join("mywork.db")).await, 4);
-    assert!(backup.join("mywork-backup.json").is_file());
-    let restored = core.import_target_state().await.unwrap();
-    assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));
-    make_board_content(&core).await;
-    assert_eq!(core.import_target_state().await.unwrap().orders, 3);
-    assert!(
+async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        // Блокировку писателя и VACUUM INTO обслуживают два соединения файловой SQLite.
+        let core = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&dir.path().join("mywork.db")).await
+        } else {
+            t.core
+        };
+        core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
+            .await
+            .unwrap();
+        core.create_order(&admin(), sample_new_order())
+            .await
+            .unwrap();
+        make_board_content(&core).await;
+        let backup = dir.path().join("backups").join("before");
         core.import_bundle(
             &admin(),
             sample_bundle(),
             ImportMode::Replace {
-                backup_dir: backup,
-                attachments_dir: dir.path().join("attachments")
-            }
+                backup_dir: backup.clone(),
+                attachments_dir: dir.path().join("attachments"),
+            },
         )
         .await
-        .is_err()
-    );
-    assert_eq!(core.import_target_state().await.unwrap().orders, 3);
-    if let Some(pg) = mw_db::testing::postgres_isolated().await {
-        let core = Core::open(pg, Arc::new(SystemClock), "UTC").await.unwrap();
-        assert_validation(
+        .unwrap();
+        assert_eq!(order_count_in_file(&backup.join("mywork.db")).await, 4);
+        assert!(backup.join("mywork-backup.json").is_file());
+        let restored = core.import_target_state().await.unwrap();
+        assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));
+        make_board_content(&core).await;
+        assert_eq!(core.import_target_state().await.unwrap().orders, 3);
+        assert!(
             core.import_bundle(
                 &admin(),
                 sample_bundle(),
                 ImportMode::Replace {
-                    backup_dir: dir.path().join("x"),
-                    attachments_dir: dir.path().join("attachments"),
-                },
+                    backup_dir: backup,
+                    attachments_dir: dir.path().join("attachments")
+                }
             )
-            .await,
-            &[("mode", "replace_unsupported")],
+            .await
+            .is_err()
         );
+        assert_eq!(core.import_target_state().await.unwrap().orders, 3);
     }
 }
 

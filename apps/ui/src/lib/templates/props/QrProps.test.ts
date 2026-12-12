@@ -7,6 +7,7 @@ import { editorOf, templateOf } from '../editor-fixtures.test-helper.js';
 import QrProps from './QrProps.svelte';
 
 const settings = vi.hoisted(() => ({
+	status_url: '',
 	firm_links: [
 		{ id: 'yandex_maps', name: 'Яндекс Карты', url: '', enabled: true },
 		{ id: 'telegram', name: 'Telegram', url: '', enabled: true },
@@ -50,6 +51,17 @@ function setup(link: string) {
 }
 
 describe('QrProps', () => {
+	it('добавляет ссылку конкретного заказа и объясняет, когда код не напечатается', async () => {
+		const { body } = setup('{ссылка.telegram}');
+		await choose('Статус заказа');
+		expect(body().link).toBe('{заказ.ссылка_статуса}');
+		expect(body().caption).toBe('Проверить статус заказа');
+		expect(screen.getByText(/Сайт для проверки статуса не указан/)).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Документы и реквизиты' })).toBeInTheDocument();
+		await choose('Своя ссылка');
+		expect(body().link).toBe('https://');
+	});
+
 	it('«Своя ссылка» shows the link field and starts it from https://', async () => {
 		const { body } = setup('{ссылка.telegram}');
 		expect(screen.queryByRole('textbox', { name: 'Ссылка' })).toBeNull();
@@ -125,6 +137,7 @@ describe('QrProps', () => {
 			'Telegram',
 			'Сайт',
 			'Старый сайт (выключена)',
+			'Статус заказа',
 			'Своя ссылка'
 		]);
 	});

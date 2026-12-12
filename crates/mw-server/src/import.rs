@@ -1,8 +1,10 @@
-//! Команда `import-legacy`: перенос папки MyWork 2 и файлы отчёта.
+//! Команда `import-legacy`: перенос папки или ZIP MyWork 2 и файлы отчёта.
+
+mod archive;
 
 use crate::config::{Config, ServerError};
 use mw_core::{Actor, Core, SystemClock};
-use mw_legacy::{ImportOptions, ImportReport, LegacyError, StartedFrom, import_folder};
+use mw_legacy::{ImportOptions, ImportReport, LegacyError, StartedFrom, import_from_command};
 use sea_orm::DatabaseConnection;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +29,19 @@ pub fn import_error_message(error: &LegacyError) -> String {
 /// Проверяет до подключения к базе, что папка данных и файл SQLite лежат вне старой папки MyWork 2:
 /// подключение создаёт файлы, а в старую папку ничего не пишется.
 pub fn refuse_inside_source(config: &Config, source: &Path) -> Result<(), ServerError> {
+    if source == Path::new("-") {
+        return Ok(());
+    }
+    let attachments = config.data_dir.join("attachments");
+    if attachments.is_dir() && mw_legacy::lies_inside_source(source, &attachments) {
+        return Err(ServerError::Config(
+            "Поместите данные MyWork 2 вне папки вложений действующей базы".into(),
+        ));
+    }
+    // Для ZIP исходные данные — сам файл. Его родительская папка не участвует в импорте.
+    if archive::zip_file(source) {
+        return Ok(());
+    }
     let mut targets = vec![config.data_dir.clone()];
     let url = config.database_url();
     if let Ok(parsed) = url::Url::parse(&url)
@@ -50,17 +65,23 @@ pub async fn run_import_with_db(
     source: &Path,
     replace: bool,
 ) -> Result<ImportOutcome, ServerError> {
+    let input = archive::prepare(source).await?;
     let core = Core::open(db, Arc::new(SystemClock), &system_timezone(config)).await?;
     let actor = Actor::unrestricted("Импорт MyWork 2");
     let options = ImportOptions {
-        source: source.to_path_buf(),
+        source: input.folder,
         attachments_dir: config.data_dir.join("attachments"),
         backups_dir: mw_legacy::backups_dir(&config.data_dir),
         replace,
         progress: None,
         cancel: None,
     };
-    match import_folder(&core, &actor, &options).await {
+    let report_source = if source == Path::new("-") {
+        Path::new("ZIP из стандартного ввода")
+    } else {
+        source
+    };
+    match import_from_command(&core, &actor, &options, report_source).await {
         Ok(report) => match write_reports(config, &core, &report) {
             Ok((text_report, json_report)) => {
                 let open_mode = core.is_open_mode().await?;

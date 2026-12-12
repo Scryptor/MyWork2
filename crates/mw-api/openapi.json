@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах помечены `date-time`, но смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` (503), `internal` (500).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.0.8.5"
+    "version": "0.0.8.6"
   },
   "paths": {
     "/api/v1/about": {
@@ -592,12 +592,8 @@
             "content": {
               "application/octet-stream": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -645,12 +641,8 @@
             "content": {
               "image/jpeg": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -737,7 +729,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -747,7 +740,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -808,7 +802,7 @@
           "Вход"
         ],
         "summary": "Вход по логину и паролю. Выдаёт токен для заголовка `Authorization: Bearer`.",
-        "description": "После 5 неудач для одного логина или 20 неудач с одного адреса за 15 минут вход\nблокируется (429 с `Retry-After`); пока блокировка действует, пароль не проверяется.",
+        "description": "После 5 неудач для одного логина или 20 неудач с одного IPv4-адреса либо из одной\nподсети IPv6 /64 за 15 минут вход блокируется (429 с `Retry-After`). Пока блокировка\nдействует, пароль не проверяется.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -935,7 +929,7 @@
           "Вход"
         ],
         "summary": "Смена собственного пароля. Все сеансы пользователя закрываются, нужен новый вход.",
-        "description": "Неверный текущий пароль считается неудачной попыткой: после 5 неудач за 15 минут\n(или 20 с одного адреса) приходит 429 с `Retry-After`.",
+        "description": "Неверный текущий пароль считается неудачной попыткой. После 5 неудач для одного\nпользователя или 20 неудач с одного IPv4-адреса либо из одной подсети IPv6 /64\nза 15 минут приходит 429 с `Retry-After`.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -2751,12 +2745,8 @@
             "content": {
               "application/pdf": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               },
               "application/json": {
@@ -2818,12 +2808,8 @@
             "content": {
               "application/pdf": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -2897,12 +2883,8 @@
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -2995,22 +2977,14 @@
             "content": {
               "text/csv": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               },
               "text/vcard": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -3172,7 +3146,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3182,7 +3157,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3192,7 +3168,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3202,7 +3179,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3239,12 +3217,8 @@
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -3386,12 +3360,8 @@
           "content": {
             "application/octet-stream": {
               "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
+                "type": "string",
+                "format": "binary"
               }
             }
           },
@@ -3757,6 +3727,363 @@
         ]
       }
     },
+    "/api/v1/mobile/camera": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "Однократный обмен QR-кода на право отправить до 10 снимков одному получателю.",
+        "operationId": "open_mobile_camera",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Разрешение на съёмку на 10 минут",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MobileCamera"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Код недействителен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Слишком много попыток",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/login": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "Одноразовый вход. При неверном PIN нужно показать новый QR-код.",
+        "operationId": "login_mobile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Новый независимый сеанс сотрудника",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не удалось подтвердить вход",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Слишком много попыток",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/photos": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "В Authorization передаётся только токен камеры. Направление задаёт сотрудник при выдаче QR.",
+        "operationId": "upload_mobile_photo",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Снимок добавлен"
+          },
+          "401": {
+            "description": "Съёмка завершена или доступ отозван",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Слишком большой запрос",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Нужен application/octet-stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неверный формат или исчерпан лимит черновика",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Уже обрабатываются другие снимки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mobile/revoke": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "Закрытие приглашения и камеры выдавшим их сеансом. Повторный отзыв безопасен.",
+        "operationId": "revoke_mobile_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Готово"
+          },
+          "401": {
+            "description": "Нужен сеанс сотрудника",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mobile/tickets": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "Приглашение для телефона. Показывайте PIN отдельно от QR-кода.",
+        "operationId": "issue_mobile_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Приглашение на 90 секунд",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MobileTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен сеанс сотрудника",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет прав на добавление снимков",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Заказ не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неверный ключ черновика",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Слишком много активных кодов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": [
@@ -3925,7 +4252,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3935,7 +4263,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3945,7 +4274,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -3955,7 +4285,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -4144,7 +4475,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Подписка WebSocket. В Sec-WebSocket-Protocol передаётся билет от POST на тот же путь.\nПосле `ready` клиент перечитывает свой список обычным GET с токеном. События `created` и\n`updated` относятся к заказам, `stock` — к складу и требуют права на просмотр склада.",
+        "summary": "Подписка WebSocket. В Sec-WebSocket-Protocol передаётся билет от POST на тот же путь.\nПосле `ready` клиент перечитывает свой список обычным GET с токеном. События `created` и\n`updated` относятся к заказам, `stock` — к складу и требуют права на просмотр склада.\n`photo` приходит только сеансу, открывшему камеру телефона, и предлагает перечитать вложения.",
         "operationId": "subscribe",
         "responses": {
           "101": {
@@ -4630,12 +4961,8 @@
           "content": {
             "application/octet-stream": {
               "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
+                "type": "string",
+                "format": "binary"
               }
             }
           },
@@ -4920,12 +5247,8 @@
             "content": {
               "application/pdf": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               },
               "application/json": {
@@ -5000,7 +5323,8 @@
             "required": false,
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "local-date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
             }
           },
           {
@@ -5579,6 +5903,77 @@
         ]
       }
     },
+    "/api/v1/orders/{id}/warranty-cases": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Гарантийные обращения по заказу с жалобами клиента. Достаточно войти.\nДля удалённого заказа список сохраняется, для неизвестного номера возвращается 404.",
+        "operationId": "order_warranty_cases",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Гарантийные обращения по заказу",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrderWarrantyCase"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужно войти",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Заказ не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/debts": {
       "get": {
         "tags": [
@@ -6002,12 +6397,8 @@
             "content": {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -6662,12 +7053,8 @@
             "content": {
               "image/png": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -6699,12 +7086,8 @@
           "content": {
             "application/octet-stream": {
               "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
+                "type": "string",
+                "format": "binary"
               }
             }
           },
@@ -7629,12 +8012,8 @@
             "content": {
               "application/pdf": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               },
               "application/json": {
@@ -7767,12 +8146,8 @@
             "content": {
               "application/pdf": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
+                  "type": "string",
+                  "format": "binary"
                 }
               },
               "application/json": {
@@ -8150,12 +8525,8 @@
           "content": {
             "application/octet-stream": {
               "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
+                "type": "string",
+                "format": "binary"
               }
             }
           },
@@ -8713,6 +9084,7 @@
           "firm_details",
           "firm_legal_details",
           "firm_links",
+          "status_url",
           "intake_terms",
           "issue_terms",
           "timezone",
@@ -8803,6 +9175,10 @@
             "description": "Через сколько суток готовый, но не выданный заказ считается «давно готовым».",
             "minimum": 0
           },
+          "status_url": {
+            "type": "string",
+            "description": "Сайт, на котором доступен /status. Пустая строка отключает показ статуса."
+          },
           "timezone": {
             "type": "string",
             "description": "Часовой пояс предприятия (имя IANA)."
@@ -8858,7 +9234,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "id": {
             "type": "integer",
@@ -9038,7 +9415,8 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "height": {
             "type": [
@@ -9127,8 +9505,9 @@
           },
           "at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда произошло (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда произошло (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "client_id": {
             "type": [
@@ -9222,8 +9601,9 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда сделана (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда сделана (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "database_bytes": {
             "type": "integer",
@@ -9283,8 +9663,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда закончилась; пусто — идёт."
+            "format": "local-date-time",
+            "description": "Когда закончилась; пусто — идёт.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "kind": {
             "$ref": "#/components/schemas/BackupKind"
@@ -9298,7 +9679,8 @@
           },
           "started_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           }
         }
       },
@@ -9404,8 +9786,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Последняя удачная автоматическая копия этой мастерской."
+            "format": "local-date-time",
+            "description": "Последняя удачная автоматическая копия этой мастерской.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "last_restore": {
             "oneOf": [
@@ -9472,7 +9855,8 @@
           },
           "requested_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "requested_by": {
             "type": "string"
@@ -9519,7 +9903,8 @@
           },
           "requested_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "requested_by": {
             "type": "string",
@@ -10045,8 +10430,9 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда создано (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда создано (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "discount_rule": {
             "$ref": "#/components/schemas/PriceAdjustment",
@@ -10078,8 +10464,9 @@
           },
           "updated_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда изменено (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда изменено (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "version": {
             "type": "integer",
@@ -10147,8 +10534,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда принят последний заказ (местное время предприятия); пусто, если заказов нет."
+            "format": "local-date-time",
+            "description": "Когда принят последний заказ (местное время предприятия); пусто, если заказов нет.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "orders_count": {
             "type": "integer",
@@ -10422,7 +10810,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "remaining": {
             "$ref": "#/components/schemas/Money"
@@ -10784,8 +11173,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда сохранён, местное время предприятия; `None` — не сохраняли."
+            "format": "local-date-time",
+            "description": "Когда сохранён, местное время предприятия; `None` — не сохраняли.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "version": {
             "type": "integer",
@@ -10815,7 +11205,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "version": {
             "type": "integer",
@@ -11188,7 +11579,8 @@
           },
           "imported_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "mode": {
             "$ref": "#/components/schemas/LegacyImportMode"
@@ -11328,7 +11720,8 @@
           },
           "imported_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "mode": {
             "$ref": "#/components/schemas/LegacyImportMode"
@@ -11597,6 +11990,137 @@
         },
         "additionalProperties": false
       },
+      "MobileCamera": {
+        "type": "object",
+        "description": "Разрешает только загрузку изображений в выбранный на компьютере заказ или черновик.",
+        "required": [
+          "token",
+          "ttl_seconds"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "MobileCode": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MobileLogin": {
+        "type": "object",
+        "description": "Код из QR и шесть цифр с экрана компьютера, включая ведущие нули.",
+        "required": [
+          "code",
+          "pin"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "pin": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MobileTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "login"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "draft_key",
+              "kind"
+            ],
+            "properties": {
+              "draft_key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "order_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "order"
+                ]
+              },
+              "order_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "description": "Для чего сотрудник показывает QR-код на рабочем месте."
+      },
+      "MobileTicket": {
+        "type": "object",
+        "description": "Приглашение. В адрес после # включается только code.",
+        "required": [
+          "code",
+          "ttl_seconds",
+          "pin"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Шесть цифр для отдельного ввода на телефоне. У камеры отсутствуют."
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "Money": {
         "type": "integer",
         "format": "int64",
@@ -11617,8 +12141,9 @@
         "properties": {
           "at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "from": {
             "type": [
@@ -11747,7 +12272,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "note": {
             "type": "string"
@@ -12286,8 +12812,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда клиент обратился; пусто — сейчас."
+            "format": "local-date-time",
+            "description": "Когда клиент обратился; пусто — сейчас.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "complaint": {
             "type": "string",
@@ -12388,16 +12915,18 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда создано (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда создано (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "deleted_at": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда удалено (местное время предприятия); пусто, если не удалено."
+            "format": "local-date-time",
+            "description": "Когда удалено (местное время предприятия); пусто, если не удалено.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "device_condition": {
             "type": "string",
@@ -12474,8 +13003,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда выдан (местное время предприятия); пусто, если не выдан."
+            "format": "local-date-time",
+            "description": "Когда выдан (местное время предприятия); пусто, если не выдан.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "malfunction": {
             "type": "string",
@@ -12519,8 +13049,9 @@
           },
           "received_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда принят (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда принят (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "serial": {
             "type": "string",
@@ -12552,8 +13083,9 @@
           },
           "updated_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда изменено (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда изменено (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "urgency_fee": {
             "$ref": "#/components/schemas/Money",
@@ -12607,7 +13139,8 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "id": {
             "type": "integer",
@@ -12700,8 +13233,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда удалено (местное время предприятия); пусто, если не удалено."
+            "format": "local-date-time",
+            "description": "Когда удалено (местное время предприятия); пусто, если не удалено.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "device_type": {
             "type": "string",
@@ -12754,8 +13288,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда выдан (местное время предприятия); пусто, если не выдан."
+            "format": "local-date-time",
+            "description": "Когда выдан (местное время предприятия); пусто, если не выдан.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "malfunction": {
             "type": "string",
@@ -12795,8 +13330,9 @@
           },
           "received_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда принят (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда принят (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "serial": {
             "type": "string",
@@ -12868,8 +13404,9 @@
         "properties": {
           "added_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда списана (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда списана (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "added_by_name": {
             "type": "string",
@@ -13041,8 +13578,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Когда выдан (местное время предприятия); пусто, если не выдан."
+            "format": "local-date-time",
+            "description": "Когда выдан (местное время предприятия); пусто, если не выдан.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "malfunction": {
             "type": "string",
@@ -13078,8 +13616,9 @@
           },
           "received_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда принят (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда принят (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "serial": {
             "type": "string",
@@ -13137,8 +13676,9 @@
         "properties": {
           "added_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда внесена (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда внесена (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "added_by_name": {
             "type": "string",
@@ -13370,6 +13910,37 @@
           "model",
           "master"
         ]
+      },
+      "OrderWarrantyCase": {
+        "type": "object",
+        "description": "Обращение по гарантии из истории заказа.",
+        "required": [
+          "id",
+          "at",
+          "complaint",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Последнее обращение до следующей выдачи заказа."
+          },
+          "at": {
+            "type": "string",
+            "format": "local-date-time",
+            "description": "Когда обратился клиент (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "complaint": {
+            "type": "string",
+            "description": "Жалоба клиента при приёме по гарантии."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Номер записи журнала."
+          }
+        }
       },
       "PageSetup": {
         "type": "object",
@@ -13644,8 +14215,9 @@
               "string",
               "null"
             ],
-            "format": "date-time",
-            "description": "Дата и время выдачи по местному времени предприятия."
+            "format": "local-date-time",
+            "description": "Дата и время выдачи по местному времени предприятия.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "master": {
             "type": "string",
@@ -14122,6 +14694,10 @@
             "description": "Через сколько суток готовый, но не выданный заказ считается «давно готовым».",
             "minimum": 0
           },
+          "status_url": {
+            "type": "string",
+            "description": "Адрес сайта с https:// без пути или пустая строка для отключения."
+          },
           "timezone": {
             "type": "string",
             "description": "Часовой пояс предприятия (имя IANA)."
@@ -14414,8 +14990,9 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда добавлена (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда добавлена (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "device_type": {
             "type": "string",
@@ -14478,8 +15055,9 @@
           },
           "updated_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда изменена (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда изменена (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "version": {
             "type": "integer",
@@ -14959,8 +15537,9 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "Когда создан (местное время предприятия)."
+            "format": "local-date-time",
+            "description": "Когда создан (местное время предприятия).",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "display_name": {
             "type": "string",

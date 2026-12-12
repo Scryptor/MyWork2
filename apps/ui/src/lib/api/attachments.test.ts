@@ -3,9 +3,10 @@ import {
 	clearAttachmentCache,
 	attachmentUrl,
 	MAX_ORIGINAL_BYTES,
+	uploadMobilePhoto,
 	uploadOrderAttachment
 } from './attachments.js';
-import { clearToken, setToken } from './session.js';
+import { clearToken, getToken, setToken } from './session.js';
 
 let seq = 0;
 const created: string[] = [];
@@ -105,6 +106,22 @@ describe('attachmentUrl', () => {
 		expect(revoked).toEqual([second]);
 		expect(revoked).not.toContain(first);
 	});
+});
+
+it('отправляет только байты и разрешение камеры, сеанс сотрудника не меняется', async () => {
+	setToken('employee', false, 1);
+	const photo = new File(['test'], 'private.png', { type: 'image/png' });
+	const sent = stubFetch(() => new Response(null, { status: 201 }));
+	await uploadMobilePhoto('phone', photo);
+	const [path, init] = sent.mock.calls[0]!;
+	expect(path).toBe('/api/v1/mobile/photos');
+	expect(init.method).toBe('POST');
+	expect(init.body).toBe(photo);
+	expect((init.headers as Headers).get('Content-Type')).toBe('application/octet-stream');
+	expect((init.headers as Headers).get('Authorization')).toBe('Bearer phone');
+	stubFetch(() => new Response(null, { status: 401 }));
+	await expect(uploadMobilePhoto('phone', photo)).rejects.toMatchObject({ status: 401 });
+	expect(getToken()).toBe('employee');
 });
 
 describe('attachmentUrl limits of the originals', () => {

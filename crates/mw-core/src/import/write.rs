@@ -526,6 +526,7 @@ async fn write_orders(
             storage_shelf: None,
             storage_cell: None,
             status_id: status_ids[&o.status],
+            status_token: Some(crate::orders::new_status_token()?),
             received_at: o.received_at,
             issued_at: o.issued_at,
             // Предоплата переезжает в платёж ниже; поле заказа больше не пишется.
@@ -775,7 +776,7 @@ impl Core {
     }
 
     /// Записывает пакет из MyWork 2 в одной транзакции: или всё, или ничего.
-    /// `Replace` (только SQLite) под блокировкой писателя снимает копию базы и вложений, затем стирает и пишет заново.
+    /// `Replace` под блокировкой писателя снимает копию базы и вложений, затем стирает и пишет заново.
     pub async fn import_bundle(
         &self,
         actor: &Actor,
@@ -798,14 +799,6 @@ impl Core {
     ) -> Result<(ImportSummary, tokio::sync::OwnedMutexGuard<()>), CoreError> {
         self.check_import_rights(actor)?;
         validate_bundle(&bundle)?;
-        if matches!(mode, ImportMode::Replace { .. })
-            && self.database_kind() != DatabaseKind::Sqlite
-        {
-            return Err(CoreError::Validation(vec![FieldError::new(
-                "mode",
-                "replace_unsupported",
-            )]));
-        }
         let guard = self.backup_guard()?;
         let tx = self.begin_write().await?;
         match self.write_bundle(&tx, actor, &bundle, &mode).await {
@@ -830,7 +823,7 @@ impl Core {
 
     async fn write_bundle(
         &self,
-        tx: &impl ConnectionTrait,
+        tx: &sea_orm::DatabaseTransaction,
         actor: &Actor,
         b: &ImportBundle,
         mode: &ImportMode,
@@ -842,13 +835,13 @@ impl Core {
             )]));
         }
         // Копия снимается под блокировкой писателя: между копией и стиранием база не меняется.
-        // Другое соединение пула читает последнее зафиксированное состояние (WAL).
+        // В SQLite другое соединение читает последнее зафиксированное состояние (WAL).
         if let ImportMode::Replace {
             backup_dir,
             attachments_dir,
         } = mode
         {
-            self.backup_before_import(backup_dir, attachments_dir)
+            self.backup_before_import(tx, backup_dir, attachments_dir)
                 .await?;
         }
         let timezone = settings::load(tx).await?.timezone;

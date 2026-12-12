@@ -2,7 +2,7 @@ import { onSessionReset } from '#lib/app/session-reset.js';
 import { apiUrl, request } from './client.js';
 import { getToken } from './session.js';
 
-type Topic = 'orders' | 'order' | 'stock';
+type Topic = 'orders' | 'order' | 'stock' | 'photo';
 type Listener = { topic: Topic; refresh: () => void };
 let listeners: Listener[] = [];
 let stop: (() => void) | undefined;
@@ -32,7 +32,8 @@ function dispatch(event: string) {
 		if (
 			event === 'ready' ||
 			(event === 'stock' && topic === 'stock') ||
-			(event === 'updated' && topic !== 'stock') ||
+			(event === 'photo' && topic === 'photo') ||
+			(event === 'updated' && (topic === 'orders' || topic === 'order')) ||
 			(event === 'created' && topic === 'orders')
 		)
 			refresh();

@@ -836,7 +836,16 @@ impl Core {
             | DocumentKind::WarrantyIssueAct
             | DocumentKind::Sticker => match (req.order_id, req.sample) {
                 (Some(id), _) => {
-                    let order = self.get_order(actor, id).await?;
+                    let row = self.get_order_model(actor, id).await?;
+                    let status_url = match &row.status_token {
+                        Some(key)
+                            if !settings.status_url.is_empty() && row.deleted_at.is_none() =>
+                        {
+                            format!("{}/status?key={key}", settings.status_url)
+                        }
+                        _ => String::new(),
+                    };
+                    let order = Order::from(row);
                     let client = self.get_client(actor, order.client_id).await?;
                     let point_id = match req.kind {
                         DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
@@ -849,14 +858,10 @@ impl Core {
                         .await?
                         .remove(&id)
                         .unwrap_or_default();
-                    Ok(order_data(
-                        &order,
-                        sums,
-                        &client,
-                        point.as_ref(),
-                        &settings,
-                        today,
-                    ))
+                    let mut data =
+                        order_data(&order, sums, &client, point.as_ref(), &settings, today);
+                    data.values.insert("order.status_url".into(), status_url);
+                    Ok(data)
                 }
                 // Образец — на своих реквизитах: фирма и точка из настроек, где они заданы.
                 (None, true) => self.sample_values(req.kind, &settings).await,
@@ -1587,6 +1592,7 @@ mod tests {
             .await
             .unwrap();
             let firm = SettingsPatch {
+                status_url: Some("https://shop.example".into()),
                 firm_name: Some("Сервис".into()),
                 firm_phone: Some("+7 900 000-00-01".into()),
                 firm_details: Some("ул. Мастеров, 5".into()),
@@ -1661,6 +1667,17 @@ mod tests {
                 .collect();
             assert!(empty.is_empty(), "{label}: пустые {empty:?}");
             let value = |key: &str| data.values.get(key).cloned().unwrap_or_default();
+            let url = value("order.status_url");
+            let key = url
+                .strip_prefix("https://shop.example/status?key=")
+                .unwrap();
+            assert_eq!(key.len(), 32);
+            assert_eq!(
+                core.public_order_status(key).await.unwrap().as_deref(),
+                Some("Выдан")
+            );
+            assert!(!format!("{data:?}").contains(key));
+            assert!(!serde_json::to_string(&order).unwrap().contains(key));
             for (key, expected) in [
                 ("order.number", order.id.to_string()),
                 ("order.barcode", order.barcode.clone()),

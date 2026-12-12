@@ -20,7 +20,7 @@ it('число копий действует только для текущей 
 	await ui.clear(copies);
 	await ui.type(copies, '3');
 	await ui.click(submit());
-	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ copies: 3 }));
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ printAct: true, copies: 3 }));
 	expect(printSettings.actCopies).toBe(1);
 });
 
@@ -40,7 +40,8 @@ function show(paid: number | null = 50_000, price: number | null = 350_000) {
 
 const take = () => screen.queryByRole('switch', { name: 'Принять оплату' });
 const amount = () => screen.getByRole('textbox', { name: 'Сумма оплаты' });
-const submit = () => screen.getByRole('button', { name: /^Выдать/ });
+const submit = () => screen.getByRole('button', { name: 'Выдать и напечатать' });
+const withoutPrint = () => screen.getByRole('button', { name: 'Выдать без печати' });
 
 it('после выдачи коллегой оставляет несохранённый текст и цену для копирования без повторной выдачи', async () => {
 	const { ui, onissue, props, rerender } = show();
@@ -264,15 +265,40 @@ it.each([200_000, 350_000])(
 	}
 );
 
-it('пропуск печати при одной выдаче не меняет настройку компьютера', async () => {
+it('выдаёт без печати и без передачи числа копий, платёж сохраняет', async () => {
 	const { ui, onissue } = show();
-	await ui.click(screen.getByRole('switch', { name: 'Без печати только сейчас' }));
-	expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
-	expect(screen.getByRole('switch', { name: 'Печатать акт выдачи' })).not.toBeChecked();
-	expect(screen.getByRole('button', { name: /^Выдать без печати/ })).toBeEnabled();
-	await ui.click(submit());
-	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ skipPrint: true }));
-	expect(printSettings.onIssue.act).toBe(true);
+	const before = localStorage.getItem('mw.print');
+	expect(screen.queryByRole('switch', { name: 'Без печати только сейчас' })).toBeNull();
+	expect(screen.queryByRole('switch', { name: 'Печатать акт выдачи' })).toBeNull();
+	expect(take()).toBeChecked();
+	expect(submit().textContent?.trim()).toBe('Выдать и напечатать');
+	expect(screen.queryByRole('tooltip')).toBeNull();
+	await ui.click(withoutPrint());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({ printAct: false, payment: 300000 })
+	);
+	expect(onissue.mock.calls[0]).toEqual([
+		expect.not.objectContaining({ copies: expect.anything() })
+	]);
+	expect(localStorage.getItem('mw.print')).toBe(before);
+});
+
+it('обе кнопки ждут загрузки оплаты и блокируют повторную выдачу', async () => {
+	const { ui, onissue, props, rerender } = show(null);
+	expect(submit()).toBeDisabled();
+	expect(withoutPrint()).toBeDisabled();
+	await rerender({ ...props, paid: 50000 });
+	const pending = Promise.withResolvers<void>();
+	onissue.mockReturnValueOnce(pending.promise);
+	const secondary = withoutPrint();
+	const primary = submit();
+	await ui.click(secondary);
+	expect(secondary).toHaveAttribute('aria-busy', 'true');
+	expect(primary).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onissue).toHaveBeenCalledOnce();
+	pending.resolve();
+	await waitFor(() => expect(primary).toBeEnabled());
 });
 
 it('скидку и срочность считает от одной цены и пересчитывает при её правке', async () => {

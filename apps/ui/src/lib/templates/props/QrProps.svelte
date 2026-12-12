@@ -16,7 +16,7 @@
 	import type { TemplateEditor } from '../editor.svelte.js';
 	import InsertField from '../InsertField.svelte';
 	import { blockAt, replaceBlock, type BlockPath } from '../ops.js';
-	import { chooseLink, linkName, qrLinkId, type QrBody } from '../qr.js';
+	import { chooseLink, linkName, qrSource, STATUS_SOURCE, type QrBody } from '../qr.js';
 	import NumberField from './NumberField.svelte';
 
 	let { editor, path }: { editor: TemplateEditor; path: BlockPath } = $props();
@@ -27,12 +27,19 @@
 	const key = $derived(path.join('.'));
 	const links = $derived(app.settings.firm_links);
 	/** The id of the link of the list the block takes, null for a link of its own. */
-	const linkId = $derived(body ? qrLinkId(body.link) : null);
+	const linkId = $derived(body ? qrSource(body.link) : null);
+	const statusLink = $derived(linkId === STATUS_SOURCE);
+	const forOrder = $derived(
+		!['cell_sticker', 'blank_intake_act', 'calibration'].includes(editor.template.kind)
+	);
 	const firmLink = $derived(links.find((l) => l.id === linkId));
 	/** A link the list lacks: the hint around the link to the settings, where it can be added again. */
-	const gone = $derived(linkId !== null && !firmLink ? t.qrLinkGone(linkName(linkId)) : null);
+	const gone = $derived(
+		linkId !== null && !statusLink && !firmLink ? t.qrLinkGone(linkName(linkId)) : null
+	);
 	/** What else keeps the code from printing, as the hint says it. */
 	const problem = $derived.by(() => {
+		if (statusLink) return app.settings.status_url ? null : t.qrStatusMissing;
 		if (linkId === null || !firmLink) return null;
 		if (!firmLink.enabled) return t.qrLinkOff;
 		return firmLink.url.trim() ? null : t.qrMissing;
@@ -75,7 +82,10 @@
 	/** The links of the list in their order, the one of an old block that the list lacks (by its name), «своя ссылка». */
 	const sources = $derived([
 		...links.map((l) => ({ value: l.id, label: l.enabled ? l.name : t.qrLinkOffItem(l.name) })),
-		...(linkId !== null && !firmLink ? [{ value: linkId, label: linkName(linkId) }] : []),
+		...(linkId !== null && !statusLink && !firmLink
+			? [{ value: linkId, label: linkName(linkId) }]
+			: []),
+		...(forOrder || statusLink ? [{ value: STATUS_SOURCE, label: t.qrStatus }] : []),
 		{ value: 'custom', label: t.qrCustom }
 	]);
 	const ALIGNS: Align[] = ['left', 'center', 'right'];

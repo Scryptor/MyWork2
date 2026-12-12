@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { OrderWarrantyCase } from '$api/OrderWarrantyCase';
 import type { Order } from '$api/Order';
 import { client, order } from '#lib/app/fixtures.test-helper.js';
 import { onOrderPaid } from './events.js';
@@ -49,12 +50,14 @@ afterEach(() => orderPanel.reset());
 
 function mockPanelReads(
 	firstPayments: Promise<ReturnType<typeof sums>> | ReturnType<typeof sums>,
-	second?: Promise<Order>
+	second?: Promise<Order>,
+	cases: () => Promise<OrderWarrantyCase[]> = async () => []
 ) {
 	request.mockImplementation(async (method: string, path: string) => {
 		if (method !== 'GET') throw new Error('unexpected write');
 		if (path === '/orders/7') return order(7);
 		if (path === '/orders/8') return second;
+		if (path === '/orders/7/warranty-cases') return cases();
 		if (path === '/orders/7/payments') return firstPayments;
 		if (path === '/orders/8/payments') return sums();
 		if (path.endsWith('/history')) return { items: [], total: 0 };
@@ -141,4 +144,63 @@ it('после отмены пароля перечитывает отложен
 	await waitFor(() =>
 		expect(request.mock.calls.some(([, path]) => path === '/orders/7/parts')).toBe(true)
 	);
+});
+
+const current: OrderWarrantyCase = {
+	id: 77,
+	at: '2026-12-11T00:00:00',
+	complaint: 'Экран снова гаснет',
+	active: true
+};
+
+it('показывает текущую жалобу отдельно и убирает её сразу при переходе к другому заказу', async () => {
+	let answer!: (o: Order) => void;
+	const second = new Promise<Order>((resolve) => {
+		answer = resolve;
+	});
+	mockPanelReads(sums(), second, async () => [
+		current,
+		{ ...current, id: 76, complaint: 'Старая жалоба', active: false }
+	]);
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	const block = await screen.findByRole('region', { name: 'Жалоба по гарантии' });
+	expect(block).toHaveTextContent('11.12.2026');
+	expect(block).toHaveTextContent(current.complaint);
+	expect(block).not.toHaveTextContent('Старая жалоба');
+	expect(screen.getByRole('textbox', { name: 'Неисправность' })).toHaveValue('Не включается');
+	expect(screen.getByRole('link', { name: 'Все гарантийные случаи' })).toHaveAttribute(
+		'href',
+		'/orders/7#warranty-cases'
+	);
+	await orderPanel.open(8);
+	await tick();
+	expect(block).not.toBeInTheDocument();
+	answer(order(8));
+	await screen.findByRole('region', { name: 'Платежи' });
+	expect(screen.queryByText(current.complaint)).toBeNull();
+});
+
+it('даёт повторить чтение гарантийных случаев, запоздалый ответ не попадает в соседний заказ', async () => {
+	let answer!: (items: OrderWarrantyCase[]) => void;
+	const late = new Promise<OrderWarrantyCase[]>((resolve) => {
+		answer = resolve;
+	});
+	const cases = vi.fn().mockRejectedValueOnce(new Error()).mockReturnValue(late);
+	mockPanelReads(sums(), Promise.resolve(order(8)), cases);
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	await screen.findByText('Не удалось загрузить гарантийные случаи');
+	await userEvent.click(
+		screen.getByRole('button', { name: 'Повторить загрузку гарантийных случаев' })
+	);
+	await waitFor(() => expect(cases).toHaveBeenCalledTimes(2));
+	await orderPanel.open(8);
+	await waitFor(() =>
+		expect(request.mock.calls.some(([, path]) => path === '/orders/8/warranty-cases')).toBe(true)
+	);
+	answer([current]);
+	await late;
+	await tick();
+	expect(screen.queryByText(current.complaint)).toBeNull();
 });

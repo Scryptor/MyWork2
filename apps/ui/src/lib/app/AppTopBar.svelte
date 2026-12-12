@@ -9,6 +9,7 @@
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Moon from '@lucide/svelte/icons/moon';
 	import Plus from '@lucide/svelte/icons/plus';
+	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Search from '@lucide/svelte/icons/search';
 	import Sun from '@lucide/svelte/icons/sun';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
@@ -26,11 +27,13 @@
 
 	let {
 		onsearch,
+		onscan,
 		onintake,
 		onchangepassword,
 		onlogout
 	}: {
 		onsearch: () => void;
+		onscan: () => void;
 		onintake?: () => void;
 		onchangepassword: () => void;
 		onlogout: () => void;
@@ -54,15 +57,21 @@
 
 <TopBar title={ru.app.name}>
 	{#snippet search()}
-		<button type="button" class="find" onclick={onsearch}>
+		<button
+			type="button"
+			class="find"
+			onclick={onsearch}
+			aria-label={display.phone ? ru.palette.title : undefined}
+		>
 			<Search size={14} aria-hidden="true" />
-			<span>{ru.palette.title}…</span>
-			<!-- A phone leaves the whole room to the words (and a touch screen has no keys: Kbd). -->
+			<span>{display.phone ? ru.scan.find : ru.palette.title}…</span>
 			{#if !display.phone}<Kbd shortcut={SEARCH_SHORTCUT} />{/if}
 		</button>
 	{/snippet}
 	{#snippet actions()}
-		{#if !display.phone}
+		{#if display.phone}
+			<IconButton label={ru.scan.open} icon={ScanBarcode} onclick={onscan} />
+		{:else}
 			{#if app.activePoints.length > 0}
 				<DropdownMenu items={pointItems} label={ru.app.point}>
 					{#snippet trigger(props)}

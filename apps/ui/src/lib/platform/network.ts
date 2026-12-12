@@ -1,3 +1,5 @@
+import type { TransferReport } from '$api/TransferReport';
+import { pickFolder } from './folder.js';
 import { getToken } from '#lib/api/session.js';
 import { desktopCommand } from './app.js';
 
@@ -29,3 +31,12 @@ export const forgetWorkshop = (address: string, code: string) =>
 export const useWorkshop = (address: string, code: string) =>
 	desktopCommand('use_workshop', { address, code });
 export const leaveWorkshop = (forget: boolean) => desktopCommand('leave_workshop', { forget });
+
+export async function prepareTransfer(): Promise<[string, TransferReport] | null> {
+	const parent = await pickFolder();
+	if (!parent) return null;
+	return desktopCommand<[string, TransferReport]>('prepare_transfer', {
+		parent,
+		token: getToken() ?? ''
+	});
+}

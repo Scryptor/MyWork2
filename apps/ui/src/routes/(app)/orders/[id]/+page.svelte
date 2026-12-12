@@ -6,7 +6,7 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -33,7 +33,8 @@
 	} from '#lib/orders/editor.svelte.js';
 	import { dispute } from '#lib/orders/dispute.svelte.js';
 	import { onOrderChanged } from '#lib/orders/events.js';
-	import { historyItems, statusTimeline, warrantyCases } from '#lib/orders/history.js';
+	import { createWarrantyCases } from '#lib/orders/warranty-cases.svelte.js';
+	import { historyItems, statusTimeline } from '#lib/orders/history.js';
 	import type { MasterList } from '#lib/orders/masters.js';
 	import OrderComments from '#lib/orders/OrderComments.svelte';
 	import OrderDialogs from '#lib/orders/OrderDialogs.svelte';
@@ -250,7 +251,7 @@
 		if (order) void journal.refresh(order.id);
 	}
 	const timeline = $derived(statusTimeline(journal.timeline));
-	const cases = $derived(warrantyCases(journal.timeline));
+	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
 
 	let orderFields = $state<ReturnType<typeof OrderFields> | null>(null);
 	function hasChanges(ed: OrderEditor) {
@@ -274,8 +275,9 @@
 
 	// «←»: back where the card was opened from; opened by its address — to the list.
 	let cameFromApp = false;
-	afterNavigate(({ from }) => {
+	afterNavigate(({ from, to }) => {
 		cameFromApp = from !== null;
+		warrantyTarget = to?.url.hash === '#warranty-cases' ? id : null;
 	});
 	let goingBack = false;
 	async function back() {
@@ -302,6 +304,27 @@
 	$effect(() => orderActions.printShortcut(() => orderPanel.id === null));
 
 	let tab = $state('order');
+	let warrantyTarget = $state<number | null>(null);
+	let warrantySection = $state<HTMLElement | null>(null);
+
+	// На узком экране сначала открываем вкладку. Прямая ссылка может прийти до загрузки заказа.
+	function openWarranty(e: MouseEvent) {
+		if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+		warrantyTarget = id;
+	}
+
+	$effect(() => {
+		if (warrantyTarget === null || warrantyTarget !== id || order?.id !== id) return;
+		tab = 'history';
+		if (!warrantySection || (!warrantyCases.items && !warrantyCases.failed)) return;
+		const target = warrantySection;
+		warrantyTarget = null;
+		void tick().then(() => {
+			if (!target.isConnected) return;
+			target.focus({ preventScroll: true });
+			target.scrollIntoView({ block: 'start' });
+		});
+	});
 	$effect(() => {
 		if (orderActions.reviewParts) tab = 'order';
 	});
@@ -329,6 +352,8 @@
 			readonly={!canEdit}
 			editDevice
 			idPrefix="order-card"
+			{warrantyCases}
+			onwarranty={openWarranty}
 			partsTotal={parts?.total ?? 0}
 			conflicts={ed.conflicts}
 			flashed={ed.flashed}
@@ -381,13 +406,22 @@
 						{/if}
 					</Section>
 				</div>
-				<div class="s5">
+				<div class="s5" id="warranty-cases" tabindex="-1" bind:this={warrantySection}>
 					<Section title={c.warrantyCases} help={ru.help.order.warrantyCases} region>
-						{#if cases.length === 0}
+						{#if warrantyCases.failed}
+							<p class="muted">{t.warrantyLoadFailed}</p>
+							<div>
+								<Button size="sm" aria-label={t.retryWarrantyCases} onclick={warrantyCases.retry}
+									>{ru.common.retry}</Button
+								>
+							</div>
+						{:else if !warrantyCases.items}
+							<p class="muted">{ru.common.loading}</p>
+						{:else if warrantyCases.items.length === 0}
 							<p class="muted">{c.noWarrantyCases}</p>
 						{:else}
 							<ul class="cases">
-								{#each cases as w (w.id)}
+								{#each warrantyCases.items as w (w.id)}
 									<li>
 										<time class="num muted" datetime={w.at}>{formatDate(w.at)}</time>
 										<span>{w.complaint}</span>
@@ -395,7 +429,6 @@
 								{/each}
 							</ul>
 						{/if}
-						{@render cut()}
 					</Section>
 				</div>
 				<div class="s6">
@@ -625,6 +658,7 @@
 	}
 	.s5 {
 		order: 5;
+		scroll-margin-block-start: var(--space-4);
 	}
 	.s6 {
 		order: 6;
@@ -636,6 +670,9 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+	.cases li span {
+		white-space: pre-wrap;
 	}
 	.cases li {
 		display: flex;

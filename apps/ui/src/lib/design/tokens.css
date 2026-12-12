@@ -75,6 +75,10 @@
 	   only black reaches 4.5:1 on all twelve (indigo 4.7). */
 	--st-on-dot: #000000;
 	--font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	/* Светлое поле сканируемого QR сохраняется при смене темы. */
+	--qr-background: #ffffff;
+	--qr-ink: #000000;
+	--qr-width: 15rem;
 	--font-mono: ui-monospace, 'SF Mono', Consolas, monospace;
 	--text-xs: 0.6875rem;
 	--text-sm: 0.75rem;

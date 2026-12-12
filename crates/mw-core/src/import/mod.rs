@@ -34,7 +34,7 @@ pub enum DatabaseKind {
 pub enum ImportMode {
     /// Только в пустую базу (без клиентов, заказов, пользователей и записей журнала).
     IntoEmpty,
-    /// Заменить всё (только SQLite): сначала полная копия базы и вложений.
+    /// Заменить всё. До записи сохраняем копию базы в формате SQLite и вложения.
     Replace {
         backup_dir: PathBuf,
         attachments_dir: PathBuf,

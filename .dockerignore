@@ -1,0 +1,27 @@
+# Передаём сборщику только исходники сервера, интерфейса и файлы сборки.
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/*/Cargo.toml
+!crates/*/src/
+!crates/*/src/**
+!crates/mw-legacy/examples/make_fixture.rs
+!crates/mw-docs/fonts/
+!crates/mw-docs/fonts/**
+!crates/mw-api/bindings/
+!crates/mw-api/bindings/**
+!apps/ui/package*.json
+!apps/ui/tsconfig.json
+!apps/ui/vite.config.ts
+!apps/ui/src/
+!apps/ui/src/**
+!apps/ui/static/
+!apps/ui/static/**
+!deploy/start.sh
+**/.DS_Store
+**/.env*
+**/*.db
+**/*.sqlite
+**/*.pem
+**/*.key

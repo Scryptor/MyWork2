@@ -75,23 +75,29 @@
 
 	const CUSTOM = 'custom';
 	const key = (mm: readonly [number, number]) => `${mm[0]}x${mm[1]}`;
-	const isPreset = (mm: readonly [number, number]) =>
-		LABEL_PRESETS.some((p) => p[0] === mm[0] && p[1] === mm[1]);
 	const SIZES = [
 		...LABEL_PRESETS.map((p) => ({ value: key(p), label: t.presetMm(p[0], p[1]) })),
 		{ value: CUSTOM, label: t.customSize }
 	];
 	/** «Свой» stays chosen while its fields are typed, even through the size of a preset. */
-	let custom = $state(!isPreset(printSettings.labelMm));
-	const size = $derived(custom ? CUSTOM : key(printSettings.labelMm));
+	const actualSize = $derived(key(printSettings.labelMm));
+	let editing = $state.raw<[number, number] | null>(null);
+	const custom = $derived(
+		editing === printSettings.labelMm || !SIZES.some((item) => item.value === actualSize)
+	);
+	const size = $derived(custom ? CUSTOM : actualSize);
+	function saveCustom(labelMm: [number, number]) {
+		printSettings.set({ labelMm });
+		editing = printSettings.labelMm;
+	}
 	function chooseSize(v: string) {
 		if (v === CUSTOM) {
-			custom = true;
+			editing = printSettings.labelMm;
 			return;
 		}
 		const preset = LABEL_PRESETS.find((p) => key(p) === v);
 		if (!preset) return;
-		custom = false;
+		editing = null;
 		width.reset();
 		height.reset();
 		printSettings.set({ labelMm: [preset[0], preset[1]] });
@@ -162,13 +168,13 @@
 
 	const width = numberField({
 		read: () => printSettings.labelMm[0],
-		save: (n) => printSettings.set({ labelMm: [n, printSettings.labelMm[1]] }),
+		save: (n) => saveCustom([n, printSettings.labelMm[1]]),
 		check: mmCheck(LABEL_MM),
 		notNumber: t.notNumber
 	});
 	const height = numberField({
 		read: () => printSettings.labelMm[1],
-		save: (n) => printSettings.set({ labelMm: [printSettings.labelMm[0], n] }),
+		save: (n) => saveCustom([printSettings.labelMm[0], n]),
 		check: mmCheck(LABEL_MM),
 		notNumber: t.notNumber
 	});

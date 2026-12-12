@@ -2,7 +2,7 @@
 
 mod password;
 mod roles;
-mod sessions;
+pub(crate) mod sessions;
 mod users;
 
 pub use password::{PasswordScheme, hash_password, legacy_sha1_hex, verify_password};

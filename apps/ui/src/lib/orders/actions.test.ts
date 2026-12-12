@@ -190,41 +190,8 @@ describe('printing an order', () => {
 		]);
 	});
 
-	it('the issue prints the issue act after it is saved, when «Печатать акт выдачи» is on', async () => {
-		const o = order(7, { status_id: 3 });
-		const issued = { ...o, status_id: ISSUED, issued_at: '2026-11-20T12:00:00', version: 2 };
-		const on = shown(o, issued);
-		on.actions.issueOpen = true;
-		await on.actions.issue({
-			work_done: '',
-			master_user_id: null,
-			final_price: null,
-			discount_rule: { amount: 0 },
-			urgency_rule: { amount: 0 },
-			payment: null,
-			warranty: ''
-		});
-		await settle();
-		expect(on.actions.issueOpen).toBe(false);
-		// The first issue: the ordinary act.
-		expect(print.printDocument).toHaveBeenCalledExactlyOnceWith('issue_act', { orderId: 7 });
-
-		vi.clearAllMocks();
-		printSettings.set({ onIssue: { act: false } });
-		await shown(o, issued).actions.issue({
-			work_done: '',
-			master_user_id: null,
-			final_price: null,
-			discount_rule: { amount: 0 },
-			urgency_rule: { amount: 0 },
-			payment: null,
-			warranty: ''
-		});
-		await settle();
-		expect(print.printDocument).not.toHaveBeenCalled();
-	});
-
 	const issueValues = {
+		printAct: true,
 		work_done: '',
 		master_user_id: null,
 		final_price: null,
@@ -233,16 +200,30 @@ describe('printing an order', () => {
 		payment: null,
 		warranty: ''
 	};
-	it('при разовом пропуске не отправляет акт на печать', async () => {
+	it('печатает акт только после сохранения выдачи с выбранным числом копий', async () => {
 		const o = order(7, { status_id: 3 });
-		printSettings.set({ onIssue: { act: true } });
-		await shown(o, { ...o, status_id: ISSUED, version: 2 }).actions.issue({
-			...issueValues,
-			skipPrint: true
-		});
+		const { actions } = shown(o, { ...o, status_id: ISSUED, version: 2 });
+		actions.issueOpen = true;
+		await actions.issue({ ...issueValues, copies: 3 });
+		await settle();
+		expect(actions.issueOpen).toBe(false);
+		expect(print.printDocument).toHaveBeenCalledExactlyOnceWith(
+			'issue_act',
+			{ orderId: 7 },
+			{ copies: 3 }
+		);
+	});
+
+	it('«Выдать без печати» пропускает акт только у текущего заказа', async () => {
+		const o = order(7, { status_id: 3 });
+		const issued = { ...o, status_id: ISSUED, version: 2 };
+		await shown(o, issued).actions.issue({ ...issueValues, printAct: false });
 		await settle();
 		expect(print.printDocument).not.toHaveBeenCalled();
-		expect(printSettings.onIssue.act).toBe(true);
+		const other = order(8, { status_id: 3 });
+		await shown(other, { ...other, status_id: ISSUED, version: 2 }).actions.issue(issueValues);
+		await settle();
+		expect(print.printDocument).toHaveBeenCalledExactlyOnceWith('issue_act', { orderId: 8 });
 	});
 	/** The statuses of the program with «Принят по гарантии» (id 6), written as `name`. */
 	const withWarranty = (name: string) =>
@@ -313,6 +294,7 @@ describe('payments at issue', () => {
 	const initial = order(7, { status_id: 3, prepayment: 10_000, final_price: 350_000 });
 	const issued = { ...initial, status_id: 4, issued_at: '2026-11-25T10:00:00', version: 2 };
 	const values = {
+		printAct: false,
 		work_done: '',
 		master_user_id: null,
 		final_price: 350_000,
@@ -330,7 +312,6 @@ describe('payments at issue', () => {
 			points: POINTS,
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
 		});
-		printSettings.set({ onIssue: { act: false } });
 		orders.issueOrder.mockResolvedValue({ order: issued, replayed: false });
 		orders.getOrder.mockResolvedValue(issued);
 		orders.changeStatus.mockResolvedValue({ ...issued, status_id: 3, version: 3 });
@@ -513,11 +494,10 @@ describe('payments at issue', () => {
 		'повтор выдачи с HTTP 200 и суммой %s не предлагает отмену и не печатает акт',
 		async (payment) => {
 			const { actions, ed, load } = setup();
-			printSettings.set({ onIssue: { act: true } });
 			actions.openIssue();
 			load.mockClear();
 			orders.issueOrder.mockResolvedValueOnce({ order: issued, replayed: true });
-			await actions.issue({ ...values, payment });
+			await actions.issue({ ...values, printAct: true, payment });
 			expect(actions.issueOpen).toBe(false);
 			expect(ed.order).toEqual(issued);
 			expect(load).toHaveBeenCalledOnce();

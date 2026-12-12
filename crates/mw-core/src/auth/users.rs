@@ -724,6 +724,18 @@ impl Core {
         current_password: &str,
         new_password: &str,
     ) -> Result<(), CoreError> {
+        self.change_own_password_with_check(actor, current_password, new_password, || ())
+            .await
+    }
+
+    /// Как `change_own_password`, с уведомлением о начале проверки текущего пароля.
+    pub async fn change_own_password_with_check(
+        &self,
+        actor: &Actor,
+        current_password: &str,
+        new_password: &str,
+        on_check: impl FnOnce(),
+    ) -> Result<(), CoreError> {
         let user_id = actor.user_id.ok_or(CoreError::Unauthenticated)?;
         let stored = user::Entity::find_by_id(user_id)
             .one(&self.db)
@@ -737,7 +749,7 @@ impl Core {
             Some(scheme) => {
                 let (hash, plain) = (stored.password_hash.clone(), current_password.to_owned());
                 self.hash_gate
-                    .run(move || verify_password(scheme, &hash, &plain))
+                    .run_with_start(on_check, move || verify_password(scheme, &hash, &plain))
                     .await?
             }
             None => false,

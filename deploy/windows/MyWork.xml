@@ -1,0 +1,19 @@
+<service>
+  <id>MyWork</id>
+  <name>MyWork</name>
+  <description>Сервер мастерской MyWork</description>
+  <executable>%BASE%\mw-server.exe</executable>
+  <arguments>--trusted-proxy 127.0.0.1 --log-dir none serve</arguments>
+  <env name="MW_DATA_DIR" value="C:\ProgramData\MyWork\data"/>
+  <env name="MW_UI_DIR" value="%BASE%\ui"/>
+  <env name="MW_TIMEZONE" value="Europe/Moscow"/>
+  <env name="MW_LISTEN" value="127.0.0.1:8080"/>
+  <env name="MW_DATABASE_URL" value="postgres://mywork@127.0.0.1:5432/mywork"/>
+  <env name="PGPASSFILE" value="C:\ProgramData\MyWork\pgpass.conf"/>
+  <serviceaccount>
+    <username>NT AUTHORITY\LocalService</username>
+  </serviceaccount>
+  <logpath>C:\ProgramData\MyWork\logs</logpath>
+  <log mode="roll"/>
+  <stoptimeout>60 sec</stoptimeout>
+</service>

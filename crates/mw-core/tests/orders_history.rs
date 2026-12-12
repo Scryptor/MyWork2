@@ -193,6 +193,103 @@ fn case_on(at: &str) -> NewWarrantyCase {
 }
 
 #[tokio::test]
+async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let reader = actor_with(&[]);
+        let order = issued_order(&t).await?;
+        let id = order.id;
+        assert!(t.core.order_warranty_cases(&reader, id).await?.is_empty());
+        assert!(matches!(
+            t.core.order_warranty_cases(&reader, 9999).await,
+            Err(CoreError::NotFound { .. })
+        ));
+
+        // Одно и то же время в журнале. День повторного обращения указан вручную с полуночи.
+        let first = t
+            .core
+            .accept_warranty_case(&admin(), id, order.version, case("Шум"))
+            .await?;
+        let ready = status_id_by_kind(&t.core, StatusKind::Ready).await;
+        let repaired = t
+            .core
+            .change_status(&admin(), id, first.version, ready)
+            .await?;
+        let cases = t.core.order_warranty_cases(&reader, id).await?;
+        assert_eq!(cases.len(), 1);
+        assert!(cases[0].active);
+        assert_eq!(cases[0].complaint, "Шум");
+        let first_id = cases[0].id;
+
+        let issued = t.core.issue_order(&admin(), id, repaired.version).await?;
+        assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
+        // Обычный возврат даже в статус приёма по гарантии не открывает старую жалобу.
+        let back = t
+            .core
+            .change_status(&admin(), id, issued.version, first.status_id)
+            .await?;
+        assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
+        let issued = t.core.issue_order(&admin(), id, back.version).await?;
+        let second = case_on("2026-11-11T00:00:00");
+        let at = second.at;
+        t.core
+            .accept_warranty_case(&admin(), id, issued.version, second)
+            .await?;
+        let cases = t.core.order_warranty_cases(&reader, id).await?;
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[1].id, first_id);
+        assert!(cases[0].id > first_id);
+        assert!(cases[0].active && !cases[1].active);
+        assert_eq!(cases[0].complaint, "Сломалось");
+        assert_eq!(Some(cases[0].at), at);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn warranty_cases_keep_the_issue_boundary_after_a_status_kind_edit() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let order = issued_order(&t).await?;
+        let id = order.id;
+        let first = t
+            .core
+            .accept_warranty_case(&admin(), id, order.version, case("Шум"))
+            .await?;
+        let other = t
+            .core
+            .create_status(
+                &admin(),
+                mw_core::NewStatus {
+                    name: "Выдан со склада".into(),
+                    kind: StatusKind::Issued,
+                    color: "gray".into(),
+                },
+            )
+            .await?;
+        let issued = t
+            .core
+            .change_status_with(&admin(), id, first.version, other.id, false)
+            .await?;
+        t.core
+            .change_status(&admin(), id, issued.version, first.status_id)
+            .await?;
+        t.core
+            .update_status(
+                &admin(),
+                other.id,
+                mw_core::StatusPatch {
+                    kind: Some(StatusKind::Open),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(!t.core.order_warranty_cases(&admin(), id).await?[0].active);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn warranty_case_day_lies_between_the_issue_and_now() -> Result<(), CoreError> {
     for t in cores().await {
         // Выданы 2026-11-11 в 09:00, обращение — через три дня.

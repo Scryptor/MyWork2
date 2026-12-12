@@ -74,6 +74,22 @@
 	});
 </script>
 
+<TextInput
+	label={t.statusUrl}
+	hint={t.statusUrlHint}
+	placeholder="https://service.example"
+	inputmode="url"
+	maxlength={500}
+	disabled={locked}
+	error={editor.fieldError('status_url')}
+	bind:value={
+		() => editor.value('status_url', app.settings.status_url) ?? '',
+		(v) => editor.type('status_url', v)
+	}
+	onblur={() => editor.commitTyped('status_url')}
+	onenter={() => editor.commitTyped('status_url')}
+/>
+
 <ul class="links" aria-label={t.qrLinks}>
 	{#each links as link, i (link.id)}
 		<li role="group" aria-label={link.name}>

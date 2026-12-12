@@ -28,10 +28,21 @@ impl BlockingGate {
         &self,
         work: impl FnOnce() -> R + Send + 'static,
     ) -> Result<R, CoreError> {
+        self.run_with_start(|| (), work).await
+    }
+
+    /// Вызывает `on_start` после ожидания, перед передачей работы в пул. Между этими
+    /// действиями нет `.await`, а переданную в пул работу отмена запроса не остановит.
+    pub(crate) async fn run_with_start<R: Send + 'static>(
+        &self,
+        on_start: impl FnOnce(),
+        work: impl FnOnce() -> R + Send + 'static,
+    ) -> Result<R, CoreError> {
         let permit = Arc::clone(&self.permits)
             .acquire_owned()
             .await
             .map_err(|_| CoreError::Internal("ограничитель вычислений закрыт".into()))?;
+        on_start();
         tokio::task::spawn_blocking(move || {
             let result = work();
             drop(permit);
@@ -53,6 +64,22 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[tokio::test]
+    async fn cancellation_while_waiting_does_not_signal_start() {
+        let gate = BlockingGate::new(1, "сбой");
+        let held = gate.permits.acquire().await.unwrap();
+        let mut started = false;
+        tokio::select! {
+            biased;
+            _ = gate.run_with_start(|| started = true, || ()) => panic!("разрешение занято"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(!started);
+        drop(held);
+        gate.run_with_start(|| started = true, || ()).await.unwrap();
+        assert!(started);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn gate_limits_concurrent_work() {

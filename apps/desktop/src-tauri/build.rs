@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "restart_app",
     "open_folder",
     "network_status",
+    "prepare_transfer",
     "set_host",
     "find_workshops",
     "inspect_workshop",

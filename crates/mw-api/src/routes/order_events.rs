@@ -75,6 +75,7 @@ pub(super) async fn ticket(
 /// Подписка WebSocket. В Sec-WebSocket-Protocol передаётся билет от POST на тот же путь.
 /// После `ready` клиент перечитывает свой список обычным GET с токеном. События `created` и
 /// `updated` относятся к заказам, `stock` — к складу и требуют права на просмотр склада.
+/// `photo` приходит только сеансу, открывшему камеру телефона, и предлагает перечитать вложения.
 #[utoipa::path(get, path = "/api/v1/orders/events", tag = "Заказы",
     responses((status = 101, description = "Подписка на изменения заказов и склада открыта")))]
 pub(super) async fn subscribe(
@@ -92,6 +93,7 @@ pub(super) async fn subscribe(
     let creations = state.core.subscribe_order_creations(&actor);
     let updates = state.core.subscribe_order_updates(&actor);
     let stock = state.core.subscribe_stock_changes(&actor).ok();
+    let photos = state.core.subscribe_mobile_photos(&token);
     let shutdown = state.core.shutdown_token();
     Ok(ws
         .protocols([key.to_owned()])
@@ -104,7 +106,7 @@ pub(super) async fn subscribe(
             tokio::select! {
                 _ = shutdown.cancelled() => {},
                 _ = state.config.disconnect.cancelled() => {},
-                _ = stream(socket, state.core, creations, updates, stock, token) => {},
+                _ = stream(socket, state.core, creations, updates, stock, photos, token) => {},
             }
         }))
 }
@@ -124,6 +126,7 @@ async fn stream(
     mut creations: watch::Receiver<()>,
     mut updates: watch::Receiver<()>,
     mut stock: Option<watch::Receiver<()>>,
+    mut photos: watch::Receiver<()>,
     token: String,
 ) {
     if socket.send(Message::Text("ready".into())).await.is_err() {
@@ -136,6 +139,7 @@ async fn stream(
     loop {
         let message = tokio::select! {
             _ = creations.changed() => Message::Text("created".into()),
+            _ = photos.changed() => Message::Text("photo".into()),
             _ = updates.changed() => Message::Text("updated".into()),
             _ = stock_changed(&mut stock) => Message::Text("stock".into()),
             peer = socket.recv() => match peer {

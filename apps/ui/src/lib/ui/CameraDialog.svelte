@@ -27,6 +27,9 @@
 	let error = $state('');
 	let ready = $state(false);
 	let shots = $state(0);
+	const selected = $derived(
+		deviceId || stream?.getVideoTracks()[0]?.getSettings().deviceId || devices[0]?.deviceId
+	);
 
 	function stop() {
 		stream?.getTracks().forEach((t) => t.stop());
@@ -45,7 +48,9 @@
 				if (!navigator.mediaDevices?.getUserMedia) throw new Error('no mediaDevices');
 				const next = await navigator.mediaDevices.getUserMedia({
 					video: {
-						...(wanted ? { deviceId: { exact: wanted } } : {}),
+						...(wanted
+							? { deviceId: { exact: wanted } }
+							: { facingMode: { ideal: 'environment' } }),
 						width: { ideal: 1920 },
 						height: { ideal: 1080 }
 					},
@@ -136,10 +141,10 @@
 			<Select
 				label={ru.camera.choose}
 				bind:value={
-					() => deviceId || devices[0]?.deviceId || null,
+					() => selected || null,
 					(v) => {
 						// Only a real choice restarts the stream.
-						if (v && v !== (deviceId || devices[0]?.deviceId)) deviceId = v;
+						if (v && v !== selected) deviceId = v;
 					}
 				}
 				items={devices.map((d, i) => ({

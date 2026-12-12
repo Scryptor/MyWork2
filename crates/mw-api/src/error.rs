@@ -157,6 +157,14 @@ impl ApiError {
         )
     }
 
+    pub(crate) fn octet_required() -> Self {
+        Self::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ErrorCode::BadRequest,
+            "Нужен заголовок Content-Type: application/octet-stream",
+        )
+    }
+
     pub(crate) fn host_forbidden() -> Self {
         Self::new(
             StatusCode::FORBIDDEN,

@@ -8,8 +8,7 @@ import {
 	historyItems,
 	mergeHistory,
 	statusBeforeIssue,
-	statusTimeline,
-	warrantyCases
+	statusTimeline
 } from './history.js';
 
 function entry(id: number, action: string, details: AuditEntry['details'] = null): AuditEntry {
@@ -100,25 +99,6 @@ describe('statusTimeline', () => {
 			entry(1, 'order.created')
 		];
 		expect(statusTimeline(entries).map((i) => i.id)).toEqual([6, 4, 3, 1]);
-	});
-});
-
-describe('warrantyCases', () => {
-	it('takes the date and the complaint of each case', () => {
-		const entries = [
-			entry(6, 'order.warranty_case', {
-				complaint: 'Снова не включается',
-				at: '2026-11-16T09:00:00'
-			}),
-			entry(5, 'order.status_changed', { from: 6, to: 8 }),
-			entry(4, 'order.warranty_case', { complaint: 'Шумит' }),
-			entry(3, 'order.warranty_case', 'broken')
-		];
-		expect(warrantyCases(entries)).toEqual([
-			{ id: 6, at: '2026-11-16T09:00:00', complaint: 'Снова не включается' },
-			{ id: 4, at: '2026-11-14T10:00:00', complaint: 'Шумит' },
-			{ id: 3, at: '2026-11-13T10:00:00', complaint: 'Запись 3' }
-		]);
 	});
 });
 

@@ -8,6 +8,10 @@ export const listOrderAttachments = (orderId: number) =>
 export const uploadOrderAttachment = (orderId: number, file: File) =>
 	upload<Attachment>(`/orders/${orderId}/attachments`, file, { name: file.name });
 
+/** Устройство не передаёт серверу ни имя файла, ни номер заказа. */
+export const uploadMobilePhoto = (token: string, file: Blob) =>
+	upload<void>('/mobile/photos', file, undefined, 'POST', token);
+
 export const listDraftAttachments = (key: string) =>
 	request<Attachment[]>('GET', `/intake-drafts/${encodeURIComponent(key)}/attachments`);
 

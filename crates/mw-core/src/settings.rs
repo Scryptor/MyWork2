@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub firm_legal_details: String,
     /// Ссылки фирмы для QR-кодов: встроенные и свои, не больше 20.
     pub firm_links: Vec<FirmLink>,
+    /// Сайт, на котором доступен /status. Пустая строка отключает показ статуса.
+    pub status_url: String,
     /// Условия приёма (текст акта приёма).
     pub intake_terms: String,
     /// Условия выдачи (текст акта выдачи).
@@ -76,6 +78,7 @@ impl Default for AppSettings {
             firm_details: String::new(),
             firm_legal_details: String::new(),
             firm_links: default_links(),
+            status_url: String::new(),
             intake_terms: String::new(),
             issue_terms: String::new(),
             timezone: "UTC".to_owned(),
@@ -143,6 +146,10 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub firm_links: Option<Vec<FirmLink>>,
+    /// Адрес сайта с https:// без пути или пустая строка для отключения.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub status_url: Option<String>,
     /// Условия приёма (текст акта приёма).
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -181,6 +188,7 @@ fn keep_differences(p: &mut SettingsPatch, c: &AppSettings) {
     keep(&mut p.firm_details, &c.firm_details);
     keep(&mut p.firm_legal_details, &c.firm_legal_details);
     keep(&mut p.firm_links, &c.firm_links);
+    keep(&mut p.status_url, &c.status_url);
     keep(&mut p.intake_terms, &c.intake_terms);
     keep(&mut p.issue_terms, &c.issue_terms);
     keep(&mut p.timezone, &c.timezone);
@@ -201,6 +209,23 @@ pub(crate) fn parse_timezone(name: &str) -> Tz {
 fn get<T: serde::de::DeserializeOwned>(rows: &[setting::Model], key: &str) -> Option<T> {
     let row = rows.iter().find(|r| r.key == key)?;
     serde_json::from_str(&row.value).ok()
+}
+
+/// Адрес задаёт администратор. Заголовки входящего запроса не влияют на ссылку в QR.
+fn status_origin(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(String::new());
+    }
+    let authority = raw.trim_end_matches('/').split_once("://")?.1;
+    if raw.len() > 500
+        || authority.contains(['/', '\\', '@', '?', '#'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    (url.scheme() == "https" && url.has_host()).then(|| url.origin().ascii_serialization())
 }
 
 /// Читает все настройки; отсутствующие или нечитаемые поля заменяются умолчаниями.
@@ -225,6 +250,10 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
         firm_details: get(&rows, "firm_details").unwrap_or(d.firm_details),
         firm_legal_details: get(&rows, "firm_legal_details").unwrap_or(d.firm_legal_details),
         firm_links: get(&rows, "firm_links").unwrap_or(d.firm_links),
+        status_url: get::<String>(&rows, "status_url")
+            .as_deref()
+            .and_then(status_origin)
+            .unwrap_or_default(),
         intake_terms: get(&rows, "intake_terms").unwrap_or(d.intake_terms),
         issue_terms: get(&rows, "issue_terms").unwrap_or(d.issue_terms),
         timezone: get(&rows, "timezone").unwrap_or(d.timezone),
@@ -442,6 +471,11 @@ impl Core {
             *text = text.trim().to_owned();
         }
 
+        if let Some(raw) = &patch.status_url {
+            patch.status_url = Some(status_origin(raw).ok_or_else(|| {
+                CoreError::Validation(vec![FieldError::new("status_url", "invalid")])
+            })?);
+        }
         patch.issue_required = patch.issue_required.map(in_enum_order);
         if let Some(list) = patch.firm_links.take() {
             patch.firm_links = Some(normalize_links(list).map_err(CoreError::Validation)?);
@@ -573,6 +607,14 @@ impl Core {
                 "firm_links",
                 "ссылки для QR-кодов",
                 *v != current.firm_links,
+                json!(v),
+            );
+        }
+        if let Some(v) = &patch.status_url {
+            apply(
+                "status_url",
+                "сайт для проверки статуса заказа",
+                true,
                 json!(v),
             );
         }

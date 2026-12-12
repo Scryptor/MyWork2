@@ -81,17 +81,23 @@ async function readBody(response: Response): Promise<unknown> {
  * same user is taken up; when that tab ended the session (signed out, or in as another user) nothing is
  * sent and the session ends here too.
  */
-function authHeaders(explicit?: string): Headers {
+function authHeaders(explicit?: string | null): Headers {
+	if (explicit === null) return new Headers();
 	// A request with a token of its own (revoking a lost session) is not this page's session.
 	if (explicit !== undefined) return new Headers({ Authorization: `Bearer ${explicit}` });
+	const token = currentSessionToken();
+	const headers = new Headers();
+	if (token) headers.set('Authorization', `Bearer ${token}`);
+	return headers;
+}
+
+/** Сеанс, которым будет отправлен запрос после синхронизации с другими вкладками. */
+export function currentSessionToken(): string | null {
 	if (followStorage()) {
 		loseSession();
 		throw new ApiError(401, 'unauthenticated', ru.auth.sessionChanged, null);
 	}
-	const headers = new Headers();
-	const token = getToken();
-	if (token) headers.set('Authorization', `Bearer ${token}`);
-	return headers;
+	return getToken();
 }
 
 async function send(
@@ -130,7 +136,9 @@ async function fail(
 		headers.get('Authorization') === (token ? `Bearer ${token}` : null) &&
 		!(method === 'POST' && path === '/auth/login')
 	) {
-		onUnauthenticated();
+		// В другой вкладке успели выйти или войти заново, но событие storage ещё в пути.
+		if (followStorage()) loseSession();
+		else if (getToken() === token) onUnauthenticated();
 	}
 	throw new ApiError(
 		response.status,
@@ -151,8 +159,8 @@ export interface RequestOptions {
 	 * import: the base it has just written has users of its own, and the screen asks one of them to sign in.
 	 */
 	quietUnauthenticated?: boolean;
-	/** Sent with this token instead of the page's session (the token of a session the page lost). */
-	token?: string;
+	/** Указанный токен заменяет сеанс вкладки. null — публичный запрос без авторизации. */
+	token?: string | null;
 }
 
 /** Like `request`, with the answer's headers. */
@@ -173,7 +181,8 @@ export async function requestWithHeaders<T>(
 		signal: opts.signal,
 		keepalive: opts.keepalive
 	});
-	if (!response.ok) return fail(response, method, path, headers, opts.quietUnauthenticated);
+	if (!response.ok)
+		return fail(response, method, path, headers, opts.token === null || opts.quietUnauthenticated);
 	return { data: (await readBody(response)) as T, headers: response.headers };
 }
 
@@ -190,12 +199,14 @@ export async function upload<T>(
 	path: string,
 	body: Blob,
 	query?: Query,
-	method: 'POST' | 'PUT' = 'POST'
+	method: 'POST' | 'PUT' = 'POST',
+	/** Разовое разрешение камеры независимо от сеанса вкладки. */
+	token?: string
 ): Promise<T> {
-	const headers = authHeaders();
+	const headers = authHeaders(token);
 	headers.set('Content-Type', 'application/octet-stream');
 	const response = await send(method, path, query, { headers, body });
-	if (!response.ok) return fail(response, method, path, headers);
+	if (!response.ok) return fail(response, method, path, headers, token !== undefined);
 	return (await readBody(response)) as T;
 }
 

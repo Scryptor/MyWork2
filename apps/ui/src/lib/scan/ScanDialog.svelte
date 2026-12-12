@@ -1,0 +1,372 @@
+<script lang="ts">
+	import Camera from '@lucide/svelte/icons/camera';
+	import CameraOff from '@lucide/svelte/icons/camera-off';
+	import { onDestroy } from 'svelte';
+	import type { StockItem } from '$api/StockItem';
+	import { ApiError, errorReason } from '#lib/api/client.js';
+	import { getStockItem, listStockRacks, moveStock, putStock } from '#lib/api/stock.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import type { ScanResult } from '#lib/design/scanner.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import { cellOf, sameCell, type CellOption } from '#lib/stock/places.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
+	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import TextInput from '#lib/ui/TextInput.svelte';
+	import { readCamera } from './camera.js';
+	import { articleId, destination, moveSources, orderCode } from './codes.js';
+
+	let {
+		open = $bindable(false),
+		canViewStock,
+		canEditStock,
+		onorder,
+		onitem,
+		onmoved
+	}: {
+		open: boolean;
+		canViewStock: boolean;
+		canEditStock: boolean;
+		onorder: (scan: ScanResult) => void;
+		onitem: (id: number) => void;
+		onmoved: (message: string) => void;
+	} = $props();
+
+	const t = ru.scan;
+	type Mode = 'order' | 'product' | 'move';
+	const modes = $derived.by(() => {
+		const options: { value: Mode; label: string }[] = [{ value: 'order', label: t.order }];
+		if (canViewStock) options.push({ value: 'product', label: t.product });
+		if (canViewStock && canEditStock) options.push({ value: 'move', label: t.move });
+		return options;
+	});
+	let mode = $state<Mode>('order');
+	let busy = $state(false);
+	let text = $state('');
+	let problem = $state('');
+	let video = $state<HTMLVideoElement>();
+	let camera = $state(true);
+	let unavailable = $state('');
+	let target = $state.raw<CellOption | null>(null);
+	let item = $state.raw<StockItem | null>(null);
+	let selected = $state<number | null>(null);
+	let quantity = $state(1);
+	const cellStep = $derived(mode === 'move' && !target);
+	const label = $derived(cellStep ? t.cellInput : mode === 'order' ? t.orderInput : t.itemInput);
+	const hint = $derived(cellStep ? t.cellHint : mode === 'order' ? t.orderHint : t.itemHint);
+	const sources = $derived(item && target ? moveSources(item, target.ref) : []);
+	const source = $derived(selected === null ? undefined : sources[selected]);
+
+	let disposed = false;
+	onDestroy(() => {
+		disposed = true;
+	});
+
+	$effect(() => {
+		if (!open || !camera || !video || busy || item) return;
+		// Пока сотрудник переводит телефон на товар, в кадре остаётся этикетка ячейки.
+		return readCamera(
+			video,
+			(code) => void accept(code, true),
+			(message) => {
+				camera = false;
+				unavailable = message;
+			},
+			undefined,
+			target?.value
+		);
+	});
+
+	$effect(() => {
+		if (open)
+			return submitShortcut(() => {
+				if (item) void confirmMove();
+				else void accept(text);
+			});
+	});
+
+	function startCamera() {
+		text = problem = unavailable = '';
+		camera = true;
+	}
+
+	function showItem(next: StockItem | null) {
+		item = next;
+		selected = sources.length === 1 ? 0 : null;
+		quantity = 1;
+		text = '';
+	}
+
+	function restart(next: Mode, keepCell = false) {
+		if (busy) return;
+		mode = next;
+		if (!keepCell) target = null;
+		showItem(null);
+		problem = '';
+	}
+
+	async function accept(input: string, scanned = false) {
+		const code = input.trim();
+		if (busy || item || !code) return;
+		camera = false;
+		problem = '';
+		text = code;
+		if (mode === 'order') {
+			open = false;
+			onorder(orderCode(code));
+			return;
+		}
+		if (!canViewStock || (mode === 'move' && !canEditStock)) return;
+		busy = true;
+		try {
+			if (cellStep) {
+				target = destination(await listStockRacks({}), code);
+				if (!target) problem = t.invalidCell;
+				else {
+					text = '';
+					camera = scanned;
+				}
+				return;
+			}
+			const id = articleId(code);
+			if (!id) {
+				problem = t.invalidItem;
+				return;
+			}
+			const found = await getStockItem(id);
+			if (disposed || !open) return;
+			if (mode === 'product') {
+				open = false;
+				onitem(found.id);
+			} else showItem(found);
+		} catch (e) {
+			problem =
+				e instanceof ApiError && e.status === 404 && !cellStep
+					? t.itemNotFound(Number(code))
+					: errorReason(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Сверяем адреса и доступный остаток перед записью. После отказа не повторяем команду. */
+	async function reload(previous: StockItem, cell: CellOption) {
+		const [fresh, racks] = await Promise.all([getStockItem(previous.id), listStockRacks({})]);
+		const current = destination(racks, cell.value);
+		if (!current || !sameCell(current.ref, cell.ref)) {
+			target = null;
+			showItem(null);
+			problem = t.cellChanged;
+			return false;
+		}
+		if (
+			fresh.version !== previous.version ||
+			fresh.display_name !== previous.display_name ||
+			fresh.unplaced !== previous.unplaced ||
+			JSON.stringify(fresh.places) !== JSON.stringify(previous.places)
+		) {
+			showItem(fresh);
+			problem = t.stockChanged;
+			return false;
+		}
+		return true;
+	}
+
+	async function confirmMove() {
+		if (
+			busy ||
+			!canViewStock ||
+			!canEditStock ||
+			!source ||
+			!target ||
+			!item ||
+			quantity < 1 ||
+			quantity > source.available
+		)
+			return;
+		const previous = item;
+		const cell = target;
+		const { from } = source;
+		problem = '';
+		busy = true;
+		try {
+			if (!(await reload(previous, cell)) || disposed || !open) return;
+			try {
+				const result = from
+					? await moveStock(previous.id, { from: cellOf(from), to: cell.ref, quantity })
+					: await putStock(previous.id, { place: cell.ref, quantity });
+				const placed = result.places.find((p) => sameCell(p, cell.ref));
+				if (!placed) {
+					showItem(result);
+					problem = t.unknownResult;
+					return;
+				}
+				open = false;
+				onmoved(t.moved(placed.code, quantity));
+			} catch (e) {
+				if (e instanceof ApiError && e.code === 'network') {
+					showItem(null);
+					problem = t.unknownResult;
+				} else if (await reload(previous, cell)) problem = errorReason(e);
+			}
+		} catch (e) {
+			problem = errorReason(e);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.hidden) camera = false;
+	}}
+/>
+
+<Dialog bind:open title={t.title} dismissible={!busy}>
+	<div class="workflow">
+		{#if modes.length > 1}
+			<SegmentedControl
+				label={t.mode}
+				options={modes}
+				bind:value={() => mode, (next) => restart(next)}
+				disabled={busy}
+			/>
+		{/if}
+		{#if target}
+			<div class="destination">
+				<strong class="num">{t.to(target.value)}</strong>
+				<Button variant="ghost" disabled={busy} onclick={() => restart('move')}
+					>{t.changeCell}</Button
+				>
+			</div>
+		{/if}
+		{#if item}
+			<div>
+				<strong>{item.display_name}</strong>
+				<div class="secondary">{ru.stock.article(item.id)}</div>
+			</div>
+			{#if sources.length}
+				<Select
+					label={t.from}
+					disabled={busy}
+					items={sources.map(({ from, available }, i) => ({
+						value: i,
+						label: ru.stock.places.line(from?.code ?? t.unplaced, available)
+					}))}
+					bind:value={
+						() => selected,
+						(v) => {
+							selected = v;
+							quantity = 1;
+						}
+					}
+				/>
+				<QuantityInput
+					label={ru.stock.places.quantity}
+					disabled={busy || !source}
+					min={1}
+					max={source?.available ?? 1}
+					bind:value={quantity}
+				/>
+			{:else}
+				<p role="status">{item.quantity === 0 ? ru.stock.places.nothing : t.allHere}</p>
+			{/if}
+		{:else}
+			{#if camera}
+				<p role="status">{hint}</p>
+				<div class="preview">
+					<video bind:this={video} autoplay muted playsinline aria-label={hint}></video>
+				</div>
+			{:else if unavailable}
+				<p role="status" class="secondary">{unavailable}</p>
+			{/if}
+			<Button
+				icon={camera ? CameraOff : Camera}
+				disabled={busy}
+				onclick={() => {
+					if (camera) camera = false;
+					else startCamera();
+				}}
+			>
+				{camera ? t.stop : t.start}
+			</Button>
+			<TextInput
+				{label}
+				bind:value={text}
+				autocomplete="off"
+				disabled={busy}
+				inputmode={mode === 'order' || cellStep ? 'text' : 'numeric'}
+				placeholder={cellStep ? ru.stock.places.cellPlaceholder : undefined}
+				oninput={() => {
+					camera = false;
+					problem = '';
+				}}
+				onenter={() => void accept(text)}
+			/>
+		{/if}
+		{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+	</div>
+	{#snippet footer()}
+		{#if item}
+			<Button disabled={busy} onclick={() => restart('move', true)}>{t.changeItem}</Button>
+			{#if sources.length}
+				<Button variant="primary" {busy} disabled={!source} onclick={() => void confirmMove()}
+					>{t.move}</Button
+				>
+			{/if}
+		{:else}
+			<Button variant="primary" {busy} disabled={!text.trim()} onclick={() => void accept(text)}>
+				{mode === 'move' ? t.next : t.find}
+			</Button>
+		{/if}
+	{/snippet}
+</Dialog>
+
+<style>
+	.workflow {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		overflow-wrap: anywhere;
+	}
+	.destination {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		padding: var(--space-2);
+		background: var(--surface-2);
+		border-radius: var(--radius-md);
+	}
+	.preview {
+		position: relative;
+		background: var(--surface-2);
+		border-radius: var(--radius-md);
+		overflow: hidden;
+	}
+	video {
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		object-fit: cover;
+	}
+	.preview::after {
+		content: '';
+		position: absolute;
+		inset: 50% var(--space-3) auto;
+		border-top: 2px solid var(--accent);
+	}
+	p {
+		margin: 0;
+	}
+	.secondary {
+		color: var(--text-2);
+	}
+	.problem {
+		color: var(--danger-text);
+	}
+</style>

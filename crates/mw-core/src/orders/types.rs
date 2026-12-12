@@ -596,6 +596,7 @@ mod tests {
             storage_shelf: None,
             storage_cell: None,
             status_id: 1,
+            status_token: None,
             received_at: NaiveDateTime::default(),
             issued_at: None,
             prepaid_at: None,

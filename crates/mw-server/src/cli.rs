@@ -82,15 +82,29 @@ pub enum Command {
         #[arg(long, default_value = "")]
         name: String,
     },
-    /// Перенести данные из папки MyWork 2 (или файла baza.sqlite в ней). Импорт — только в пустую базу; --replace заменяет данные SQLite-базы, сначала сохранив копию.
+    /// Перенести данные MyWork 2 в пустую базу. С --replace сначала сохраняется копия SQLite или PostgreSQL.
     ImportLegacy {
-        /// Папка MyWork 2 или файл baza.sqlite в ней.
+        /// Папка MyWork 2, файл baza.sqlite, архив ZIP или - для чтения ZIP из стандартного ввода.
         source: PathBuf,
         #[arg(long)]
         replace: bool,
     },
+    /// Перенести подготовленную копию в новую базу PostgreSQL с проверкой файлов.
+    TransferFromSqlite { source: PathBuf },
+    /// Выгрузить мастерскую в новую папку с mywork.db и вложениями. Остановите сервер.
+    ExportSqlite { folder: PathBuf },
     /// Сохранить резервную копию данных; программа при этом может работать.
     Backup,
+    /// Сохранить PostgreSQL и вложения в новую подпапку хранилища. Остановите сервер.
+    PgBackup {
+        /// Папка для копий вне папки данных.
+        folder: PathBuf,
+    },
+    /// Восстановить PostgreSQL и вложения в пустые базу и папку данных.
+    PgRestore {
+        /// Папка с файлом mywork-postgres.json.
+        copy: PathBuf,
+    },
     /// Восстановить данные из копии (папка с файлом mywork-backup.json). Прежние данные сохраняются
     /// в папке копий. Программу перед этим нужно закрыть.
     Restore {
@@ -165,7 +179,7 @@ async fn stdin_closed() {
 
 /// Замок папки данных на всё время команды: второй сервер или импорт на той же папке отказывают сразу,
 /// до базы (`lock`).
-fn lock_data_dir(config: &Config) -> Result<DataDirLock, ServerError> {
+pub(crate) fn lock_data_dir(config: &Config) -> Result<DataDirLock, ServerError> {
     crate::lock::acquire(&config.data_dir).map_err(|error| match error {
         LockError::Busy { .. } => ServerError::Config(format!(
             "{error}: закройте её (программу MyWork или сервер mw-server) и повторите"
@@ -246,7 +260,44 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             }
             Ok(())
         }
+        Some(Command::TransferFromSqlite { source }) => {
+            let report = crate::transfer::from_sqlite(&config, &source).await?;
+            crate::transfer::print_report(&report);
+            Ok(())
+        }
+        Some(Command::ExportSqlite { folder }) => {
+            let report = crate::transfer::export(&config, &folder).await?;
+            crate::transfer::print_report(&report);
+            Ok(())
+        }
         Some(Command::Backup) => run_backup(&config).await,
+        Some(Command::PgBackup { folder }) => {
+            let _lock = lock_data_dir(&config)?;
+            let path = mw_core::backups::postgres::backup(
+                &config.database_url(),
+                &config.data_dir,
+                &folder,
+            )
+            .await
+            .map_err(|source| ServerError::Io {
+                context: "не удалось создать копию PostgreSQL".into(),
+                source,
+            })?;
+            println!("Копия сохранена: {}", path.display());
+            Ok(())
+        }
+        Some(Command::PgRestore { copy }) => {
+            crate::paths::require_separate_destination(&copy, &config.data_dir)?;
+            let _lock = lock_data_dir(&config)?;
+            mw_core::backups::postgres::restore(&config.database_url(), &config.data_dir, &copy)
+                .await
+                .map_err(|source| ServerError::Io {
+                    context: "не удалось восстановить PostgreSQL".into(),
+                    source,
+                })?;
+            println!("База PostgreSQL и вложения восстановлены");
+            Ok(())
+        }
         Some(Command::Restore { copy }) => run_restore(&config, copy).await,
     }
 }
