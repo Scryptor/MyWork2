@@ -22,6 +22,8 @@ export interface Column<Row> {
 	/** The header click asks for sorting (`onsortchange`); the rows come sorted from outside. */
 	sortable?: boolean;
 	hiddenByDefault?: boolean;
+	/** Место новой колонки при обновлении сохранённого порядка. */
+	initialPosition?: { before: string } | { after: string };
 	cell: Snippet<[Row]>;
 }
 

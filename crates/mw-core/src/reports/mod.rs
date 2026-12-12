@@ -1,6 +1,7 @@
 //! Отчёты по заказам и перемещениям.
 
 mod debts;
+mod handoffs;
 pub(crate) mod moves;
 pub(crate) mod orders;
 mod receipts;
@@ -11,6 +12,9 @@ use mw_domain::validation::FieldError;
 use crate::CoreError;
 
 pub use debts::{ClientDebt, DebtOrder, DebtReport};
+pub use handoffs::{
+    HandoffFilter, HandoffReport, HandoffRow, HandoffSelection, HandoffSide, HandoffSummary,
+};
 pub use moves::{MoveItem, MoveRoute, MovesFilter, MovesReport};
 pub use orders::{
     OrderReport, OrderReportDetails, OrderReportGroup, ReportDetailRow, ReportFilter,

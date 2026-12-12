@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	handoffQuery,
 	movesQuery,
 	pointQuery,
 	reportQuery,
@@ -160,4 +161,41 @@ it('keeps the selected debtor in the address only for debts', () => {
 	expect(reportViewToSearch(v)).toBe('tab=debts&client=27');
 	expect(reportViewToSearch({ ...v, tab: 'orders' })).toBe('');
 	expect(fromSearch('tab=debts&client=0')).toEqual({ ...plain, tab: 'debts' });
+});
+
+describe('Приём и выдача', () => {
+	it('адрес хранит вид действия, сотрудника, сортировку и страницу только у этой вкладки', () => {
+		const view: ReportView = {
+			...plain,
+			tab: 'handoffs',
+			person: 'open',
+			side: 'issue',
+			handoffSort: { columnId: 'issued', descending: false },
+			handoffPage: 3
+		};
+		expect(fromSearch(reportViewToSearch(view))).toEqual(view);
+		expect(reportViewToSearch({ ...view, tab: 'orders' })).toBe('');
+		expect(fromSearch('tab=handoffs&person=23&side=intake')).toEqual({
+			...plain,
+			tab: 'handoffs',
+			person: '23',
+			side: 'intake'
+		});
+		expect(fromSearch('tab=handoffs&person=-2&side=other&page=0&sort=amount')).toEqual({
+			...plain,
+			tab: 'handoffs'
+		});
+	});
+	it('итоги и расшифровка используют границы периода, точку и тип без лишних фильтров', () => {
+		const view = fromSearch(
+			'tab=handoffs&period=last_7&p=2&t=Часы&b=Apple&m=5&person=6&side=issue&page=2'
+		);
+		expect(handoffQuery(view, '2026-01-02')).toEqual({
+			from: '2025-12-27',
+			to: '2026-01-02',
+			point_id: 2,
+			device_type: 'Часы'
+		});
+		expect(handoffQuery({ ...plain, tab: 'handoffs', period: 'all' }, '2026-01-02')).toEqual({});
+	});
 });

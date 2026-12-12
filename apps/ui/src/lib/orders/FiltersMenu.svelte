@@ -20,14 +20,20 @@
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { filterMasterItems, type MasterList } from './masters.js';
-	import type { OrderFilters, Period } from './view.js';
+	import { personFallback, type OrderFilters, type Period } from './view.js';
 
 	let {
+		open = $bindable(false),
+		people,
+		fromReport,
 		filters,
 		onapply,
 		onsaveview,
 		compact = false
 	}: {
+		open: boolean;
+		people: ReadonlyMap<string, string>;
+		fromReport: boolean;
 		filters: OrderFilters;
 		onapply: (f: OrderFilters) => void;
 		/** The name and the filters of the view, as applied when «Сохранить вид…» was pressed. */
@@ -42,6 +48,7 @@
 	const TOP_BAR_POINT = 0;
 	/** «Любой» master, and the name of an old saved view; master ids start at 1. */
 	const ANY_MASTER = 0;
+	const ANY_PERSON = 'any';
 	const BY_NAME = -1;
 
 	interface Draft {
@@ -50,6 +57,8 @@
 		/** A master user, or the name of an old saved view. */
 		masterId: number | undefined;
 		master: string;
+		receiver: string;
+		issuer: string;
 		pointId: number;
 		statusIds: number[];
 		received: Period;
@@ -63,6 +72,8 @@
 		brand: f.brand ?? '',
 		masterId: f.masterId,
 		master: f.master ?? '',
+		receiver: f.receiver ?? ANY_PERSON,
+		issuer: f.issuer ?? ANY_PERSON,
 		pointId: f.pointId ?? TOP_BAR_POINT,
 		statusIds: [...(f.statusIds ?? [])],
 		received: f.received ? [...f.received] : [null, null],
@@ -78,6 +89,8 @@
 			brand: d.brand.trim() || undefined,
 			masterId: d.masterId,
 			master: d.masterId === undefined ? d.master.trim() || undefined : undefined,
+			receiver: d.receiver === ANY_PERSON ? undefined : d.receiver,
+			issuer: d.issuer === ANY_PERSON ? undefined : d.issuer,
 			pointId: d.pointId === TOP_BAR_POINT ? undefined : d.pointId,
 			statusIds: d.statusIds.length > 0 ? [...d.statusIds] : undefined,
 			received: period(d.received),
@@ -88,7 +101,6 @@
 		return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as OrderFilters;
 	}
 
-	let open = $state(false);
 	let draft = $state<Draft>(toDraft({}));
 	const invalid = $state({ rf: false, rt: false, if: false, it: false });
 	const hasInvalid = $derived(Object.values(invalid).some(Boolean));
@@ -146,15 +158,25 @@
 	});
 	/** «Любой», the masters, and the name of an old saved view as one more choice. */
 	const masterOptions = $derived([
-		{ value: ANY_MASTER, label: t.anyMaster },
+		{ value: ANY_MASTER, label: t.anyPerson },
 		...filterMasterItems(masters, draft.masterId),
 		...(draft.master && draft.masterId === undefined
 			? [{ value: BY_NAME, label: draft.master }]
 			: [])
 	]);
 
+	const personOptions = $derived.by(() => {
+		const options: { value: string; label: string }[] = [{ value: ANY_PERSON, label: t.anyPerson }];
+		for (const [value, label] of people) options.push({ value, label });
+		for (const value of [draft.receiver, draft.issuer]) {
+			if (!options.some((o) => o.value === value))
+				options.push({ value, label: personFallback(value) });
+		}
+		return options;
+	});
+
 	const pointItems = $derived([
-		{ value: TOP_BAR_POINT, label: t.pointFromTopBar },
+		{ value: TOP_BAR_POINT, label: fromReport ? ru.app.allPoints : t.pointFromTopBar },
 		...app.points
 			.filter((p) => !p.archived || p.id === draft.pointId)
 			.map((p) => ({ value: p.id, label: p.name }))
@@ -232,6 +254,11 @@
 			<Combobox label={t.deviceType} bind:value={draft.deviceType} items={types.items} />
 			<Combobox label={t.brand} bind:value={draft.brand} items={brands.items} />
 			<Select
+				label={t.receiver}
+				items={personOptions}
+				bind:value={() => draft.receiver, (v) => (draft.receiver = v ?? ANY_PERSON)}
+			/>
+			<Select
 				label={t.master}
 				items={masterOptions}
 				bind:value={
@@ -243,10 +270,15 @@
 					}
 				}
 			/>
+			<Select
+				label={t.issuer}
+				items={personOptions}
+				bind:value={() => draft.issuer, (v) => (draft.issuer = v ?? ANY_PERSON)}
+			/>
 			{#if pointItems.length > 1}
 				<Select
 					label={t.point}
-					help={t.pointHelp}
+					help={fromReport ? undefined : t.pointHelp}
 					items={pointItems}
 					bind:value={() => draft.pointId, (v) => (draft.pointId = v ?? TOP_BAR_POINT)}
 				/>

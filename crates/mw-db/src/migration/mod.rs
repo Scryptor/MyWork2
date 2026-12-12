@@ -38,6 +38,7 @@ mod m20261212_000006_order_locations;
 mod m20261212_000007_order_status_tokens;
 mod m20261212_000008_returned_part_requests;
 mod m20261212_000009_client_files;
+mod m20261212_000010_order_handoffs;
 
 pub struct Migrator;
 
@@ -79,6 +80,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261212_000007_order_status_tokens::Migration),
             Box::new(m20261212_000008_returned_part_requests::Migration),
             Box::new(m20261212_000009_client_files::Migration),
+            Box::new(m20261212_000010_order_handoffs::Migration),
         ]
     }
 }

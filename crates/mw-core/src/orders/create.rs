@@ -13,14 +13,17 @@ use sea_orm::{
 };
 use serde_json::json;
 
+use super::handoff_write::record;
+use super::handoffs::with_handoffs;
 use super::master::{available_master, master_unavailable};
 use super::payments::{PaymentRow, insert_payment, payment_details, received_by_of};
 use super::types::warranty_columns;
 use crate::attachments::valid_key;
+use crate::audit::write_audit_id;
 use crate::clients::{find_live, insert_client};
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
-use crate::{Actor, ClientRef, Core, CoreError, NewAuditEntry, NewOrder, Order, write_audit};
+use crate::{Actor, ClientRef, Core, CoreError, HandoffKind, NewAuditEntry, NewOrder, Order};
 
 const ENTITY: &str = "заказ";
 
@@ -110,7 +113,8 @@ impl Core {
                     "Этот приём уже был удалён — начните новый",
                 )]))
             }
-            other => Ok(other.map(Order::from)),
+            Some(m) => with_handoffs(&self.db, m.into()).await.map(Some),
+            None => Ok(None),
         }
     }
 
@@ -326,7 +330,7 @@ impl Core {
             ));
             details["payment"] = payment_details(&payment);
         }
-        write_audit(
+        let audit_id = write_audit_id(
             &tx,
             now,
             actor,
@@ -340,6 +344,7 @@ impl Core {
             },
         )
         .await?;
+        record(&tx, audit_id, &model, HandoffKind::Intake, now).await?;
         let moved = match &new.attachment_draft {
             Some(key) => {
                 let rows = attachment::Entity::find()
@@ -364,17 +369,19 @@ impl Core {
             }
             None => Vec::new(),
         };
+        let created = with_handoffs(&tx, model.into()).await?;
         tx.commit().await?;
         self.order_creations.send_replace(());
         if !moved.is_empty() {
-            self.move_draft_files(model.id, moved).await;
+            self.move_draft_files(created.id, moved).await;
         }
-        Ok(model.into())
+        Ok(created)
     }
 
     /// Заказ по номеру, включая удалённый (с `deleted_at`).
     pub async fn get_order(&self, actor: &Actor, id: i64) -> Result<Order, CoreError> {
-        self.get_order_model(actor, id).await.map(Order::from)
+        let order = self.get_order_model(actor, id).await?;
+        with_handoffs(&self.db, order.into()).await
     }
 
     /// Для печати нужен ещё ключ статуса. В открытом типе Order его нет.

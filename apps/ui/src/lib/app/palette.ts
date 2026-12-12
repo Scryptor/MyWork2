@@ -206,6 +206,8 @@ export function listItemOf(o: Order, c: Client | null): OrderListItem {
 		id: o.id,
 		received_at: o.received_at,
 		issued_at: o.issued_at,
+		received_by: o.received_by,
+		issued_by: o.issued_by,
 		client_id: o.client_id,
 		client_name: c?.full_name ?? '',
 		client_phone: c?.phones[0]?.phone ?? '',

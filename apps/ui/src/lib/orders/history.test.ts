@@ -51,6 +51,19 @@ describe('statusBeforeIssue', () => {
 });
 
 describe('historyItems', () => {
+	it('показывает отмену выдачи одной строкой смены статуса', () => {
+		const cancellation = {
+			...entry(4, 'order.status_changed', {
+				from: 8,
+				to: 6,
+				intent: 'undo_issue',
+				undo_issue_audit_id: 3
+			}),
+			summary: 'Выдача отменена: «Выдан» → «Готов»'
+		};
+		expect(historyItems([cancellation]).map((line) => line.text)).toEqual([cancellation.summary]);
+	});
+
 	it('turns entries into timeline lines with who did it', () => {
 		expect(historyItems([entry(3, 'order.status_changed')])).toEqual([
 			{ id: 3, at: '2026-11-13T10:00:00', who: 'Администратор', text: 'Запись 3' }

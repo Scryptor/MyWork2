@@ -1,5 +1,6 @@
 <!-- A row of a list on a phone: number and status, what it is, who and when, flags. -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Package from '@lucide/svelte/icons/package';
 	import Phone from '@lucide/svelte/icons/phone';
 	import { ru } from '#lib/i18n/ru.js';
@@ -11,6 +12,7 @@
 		title,
 		subtitle,
 		meta,
+		details,
 		status,
 		flags,
 		active = false,
@@ -20,6 +22,7 @@
 		title: string;
 		subtitle?: string;
 		meta?: string;
+		details?: Snippet;
 		status?: { name: string; color: string };
 		flags?: { needCall: boolean; needParts: boolean };
 		active?: boolean;
@@ -57,6 +60,7 @@
 			{/if}
 		</span>
 	{/if}
+	{#if details}<span class="details">{@render details()}</span>{/if}
 {/snippet}
 
 {#if onclick}
@@ -137,6 +141,11 @@
 			white-space: normal;
 			overflow-wrap: anywhere;
 		}
+	}
+	.details {
+		overflow-wrap: anywhere;
+		color: var(--text-2);
+		font-size: var(--text-sm);
 	}
 	.meta {
 		color: var(--text-3);

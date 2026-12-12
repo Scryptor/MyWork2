@@ -17,6 +17,41 @@ use mw_domain::warranty::WarrantyTerm;
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
 
 #[tokio::test]
+async fn handoffs_are_cleared_on_replace() -> Result<(), CoreError> {
+    use mw_db::entity::order_handoff;
+
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&dir.path().join("mywork.db")).await
+        } else {
+            t.core
+        };
+        // В импортируемой базе заказ № 5 принадлежит другому клиенту.
+        for id in 1..=5 {
+            assert_eq!(
+                core.create_order(&admin(), sample_new_order()).await?.id,
+                id
+            );
+        }
+        assert_eq!(order_handoff::Entity::find().count(core.db()).await?, 5);
+        core.import_bundle(
+            &admin(),
+            sample_bundle(),
+            ImportMode::Replace {
+                backup_dir: dir.path().join("backups").join("before"),
+                attachments_dir: dir.path().join("attachments"),
+            },
+        )
+        .await?;
+        assert_eq!(order_handoff::Entity::find().count(core.db()).await?, 0);
+        let imported = core.get_order(&admin(), 5).await?;
+        assert!(imported.received_by.is_none() && imported.issued_by.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn import_into_empty_database_keeps_numbers_and_continues_them() {
     for t in cores().await {
         let s = t

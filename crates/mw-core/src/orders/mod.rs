@@ -2,6 +2,8 @@
 
 mod comments;
 mod create;
+mod handoff_write;
+pub(crate) mod handoffs;
 mod history;
 mod list;
 mod master;
@@ -12,6 +14,7 @@ mod types;
 mod update;
 
 pub use comments::{NewOrderComment, OrderComment};
+pub use handoffs::{HandoffActor, HandoffKind, HandoffPerson, HandoffStamp};
 pub use history::OrderWarrantyCase;
 pub use list::{IssuedFilter, OrderFilter, OrderListItem, OrderSort, OrderSortField};
 pub(crate) use master::{available_master, master_unavailable};
@@ -22,7 +25,8 @@ pub(crate) use public_status::new_status_token;
 pub use summary::{OrderSummary, OrderValueField, StatusCount};
 pub(crate) use types::warranty_columns;
 pub use types::{
-    ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, WithoutRepair,
+    ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, StatusChange,
+    WithoutRepair,
 };
 
 /// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».

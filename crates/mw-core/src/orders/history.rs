@@ -1,5 +1,7 @@
 //! История заказа: записи журнала без права на просмотр всего журнала.
 
+use std::collections::HashSet;
+
 use chrono::NaiveDateTime;
 use mw_db::entity::{audit_log, order, status};
 use mw_domain::status::StatusKind;
@@ -73,14 +75,24 @@ impl Core {
             .all(&self.db)
             .await?;
         if !issued.contains(&order.status_id) {
+            // Идём от новых записей к старым, чтобы встретить отмену до самой выдачи.
             // Обычный возврат в работу после выдачи не открывает старую жалобу.
             let moves = journal
                 .filter(audit_log::Column::Action.eq("order.status_changed"))
                 .filter(audit_log::Column::Id.gt(latest.id))
+                .order_by_desc(audit_log::Column::Id)
                 .all(&self.db)
                 .await?;
+            let mut cancelled = HashSet::new();
             latest.active = !moves.into_iter().map(AuditEntry::from).any(|entry| {
                 entry.details.is_some_and(|details| {
+                    if let Some(issue_id) = details["undo_issue_audit_id"].as_i64() {
+                        cancelled.insert(issue_id);
+                        return false;
+                    }
+                    if cancelled.remove(&entry.id) {
+                        return false;
+                    }
                     // До появления отметки выдачи в журнале сохранялся только номер статуса.
                     details["to_issued"].as_bool().unwrap_or_else(|| {
                         details["to"]

@@ -11,10 +11,56 @@ use utoipa::openapi::{
 
 use super::headers::export_response;
 use crate::auth::CurrentActor;
+use crate::dto::{HandoffDetailsQuery, HandoffPage, HandoffReportQuery};
 use crate::dto::{MovesReportQuery, OrderReportQuery, ReceiptsReportQuery};
 use crate::error::ApiError;
 use crate::extract::{Json, Query};
 use crate::state::AppState;
+
+/// Приём и выдача устройств по сотрудникам за период (право reports_view).
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/handoffs",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    params(HandoffReportQuery),
+    responses((status = 200, description = "Итоги по сотрудникам", body = mw_core::HandoffReport))
+)]
+pub(super) async fn handoff_report(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<HandoffReportQuery>,
+) -> Result<Json<mw_core::HandoffReport>, ApiError> {
+    Ok(Json(state.core.handoff_report(&actor, &q.into()).await?))
+}
+
+/// Принятые и выданные сотрудником устройства (право reports_view).
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/handoffs/details",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    params(HandoffDetailsQuery),
+    responses((status = 200, description = "Страница действий", body = HandoffPage))
+)]
+pub(super) async fn handoff_details(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<HandoffDetailsQuery>,
+) -> Result<Json<HandoffPage>, ApiError> {
+    let page = mw_core::PageRequest {
+        limit: q.limit.unwrap_or(crate::DEFAULT_PAGE_LIMIT),
+        offset: q.offset.unwrap_or_default(),
+    };
+    let result = state
+        .core
+        .handoff_details(&actor, &q.into_selection()?, page)
+        .await?;
+    Ok(Json(HandoffPage {
+        items: result.items,
+        total: result.total,
+    }))
+}
 
 /// Отчёт по выданным заказам: итоги, группы по разрезу и шкала времени (право `reports_view`).
 #[utoipa::path(

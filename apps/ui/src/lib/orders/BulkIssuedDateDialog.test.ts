@@ -5,6 +5,28 @@ import { item } from '#lib/app/fixtures.test-helper.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import BulkIssuedDateDialog from './BulkIssuedDateDialog.svelte';
 
+it('без права на кассу передаёт только невыданные заказы без суммы и даты', async () => {
+	const onchoose = vi.fn();
+	const items = [item(1), item(2, { paid: 5000 }), item(3, { status_id: 4 })];
+	render(BulkIssuedDateDialog, {
+		open: true,
+		status: 'Выдан',
+		items,
+		onchoose,
+		canCash: false,
+		isIssued: (id) => id === 4
+	});
+	expect(screen.queryByRole('textbox')).toBeNull();
+	await userEvent.click(screen.getByRole('button', { name: 'Не ставить' }));
+	expect(onchoose).toHaveBeenCalledWith(
+		false,
+		new Map([
+			[1, {}],
+			[2, {}]
+		])
+	);
+});
+
 it('показывает приём денег и остаток при полной, частичной и отложенной оплате', async () => {
 	serverClock.sync('2026-12-11T09:05:00');
 	const onchoose = vi.fn();

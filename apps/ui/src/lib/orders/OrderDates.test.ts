@@ -24,6 +24,32 @@ function show(issued_at: string | null, issued = true) {
 	return editor;
 }
 
+it('сохраняет даты заказа и показывает другой день операции, даже при выдаче без даты', () => {
+	const editor = createOrderEditor(
+		order(7, {
+			received_at: '2026-11-15T10:24:00',
+			issued_at: null,
+			received_by: { user_id: 2, name: 'Тестова Анна Александровна', at: '2026-12-01T10:11:12' },
+			issued_by: { user_id: 3, name: 'Игорь', at: '2026-12-11T13:14:15' }
+		})
+	);
+	render(OrderDates, { editor, issued: true });
+	expect(screen.getByText('Приёмщик: Тестова Анна Александровна · 01.12.2026')).toBeVisible();
+	expect(screen.getByText('Выдал: Игорь · 11.12.2026')).toBeVisible();
+	expect(screen.queryByText(/выдан |назад/)).toBeNull();
+});
+
+it('различает открытый режим и отсутствие исполнителя, не повторяет дату совпавшего дня', () => {
+	const editor = createOrderEditor(
+		order(7, {
+			received_by: { user_id: null, name: '', at: '2026-11-15T10:24:00' }
+		})
+	);
+	render(OrderDates, { editor, issued: false });
+	expect(screen.getByText('Приёмщик: Без входа')).toBeVisible();
+	expect(screen.getByText('Выдал: —')).toBeVisible();
+});
+
 it.each([
 	['2026-12-11T23:59:59', '1 день назад'],
 	['2026-12-10T00:01:00', '2 дня назад'],

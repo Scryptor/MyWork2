@@ -25,6 +25,7 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import { unsavedText } from './actions.svelte.js';
 	import type { OrderEditor } from './editor.svelte.js';
+	import { handoffLabel } from './view.js';
 
 	let {
 		editor,
@@ -109,6 +110,9 @@
 </script>
 
 <span>{ru.order.received(formatRelative(editor.order.received_at, now))}</span>
+<span class="person">
+	{handoffLabel(ru.orders.receiver, editor.order.received_by, editor.order.received_at)}
+</span>
 {#if issuedAt}
 	<span class="issued">
 		<time datetime={isoDay(issuedAt)}>{t.issuedOn(formatDay(issuedAt), issued)}</time>
@@ -121,6 +125,9 @@
 		{/if}
 	</span>
 {/if}
+<span class="person">
+	{handoffLabel(ru.orders.issuer, editor.order.issued_by, editor.order.issued_at)}
+</span>
 {#if editable}
 	<Button size="sm" variant="ghost" icon={CalendarDays} onclick={begin}>{t.edit}</Button>
 	<Dialog bind:open title={t.title} size="sm" dismissible={!busy}>
@@ -159,6 +166,9 @@
 {/if}
 
 <style>
+	.person {
+		overflow-wrap: anywhere;
+	}
 	.issued {
 		display: inline-flex;
 		align-items: center;

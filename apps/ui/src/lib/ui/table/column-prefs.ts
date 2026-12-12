@@ -36,7 +36,7 @@ function knownIds(value: unknown, known: (id: string) => boolean): string[] {
 
 /**
  * Stored preferences merged with the current columns. Never throws: unknown columns are dropped, new
- * ones go to the end with their default visibility, widths (of the resized columns only) are clamped,
+ * ones get their initial position (the end by default) and visibility, resized widths are clamped,
  * garbage gives the defaults.
  */
 export function loadColumnPrefs(storageKey: string, columns: Column<never>[]): ColumnPrefs {
@@ -47,7 +47,17 @@ export function loadColumnPrefs(storageKey: string, columns: Column<never>[]): C
 	const storedOrder = knownIds(s.order, (id) => byId.has(id));
 	const seen = new Set(storedOrder);
 	const added = columns.filter((c) => !seen.has(c.id));
-	const order = [...storedOrder, ...added.map((c) => c.id)];
+	const order = [...storedOrder];
+	for (const { id, initialPosition: position } of added) {
+		if (position) {
+			const anchor = 'before' in position ? position.before : position.after;
+			if (seen.has(anchor)) {
+				order.splice(order.indexOf(anchor) + ('after' in position ? 1 : 0), 0, id);
+				continue;
+			}
+		}
+		order.push(id);
+	}
 
 	const defaultHidden = columns.filter((c) => c.hiddenByDefault).map((c) => c.id);
 	let hidden = [

@@ -193,6 +193,79 @@ fn case_on(at: &str) -> NewWarrantyCase {
 }
 
 #[tokio::test]
+async fn handoffs_record_only_real_warranty_cases() -> Result<(), CoreError> {
+    use mw_db::entity::order_handoff;
+    use sea_orm::{EntityTrait, QueryOrder};
+    for t in cores().await {
+        let c = &t.core;
+        let issued = issued_order(&t).await?;
+        let status = status_id_by_name(c, "Принят по гарантии").await;
+        let manual = c
+            .change_status(&admin(), issued.id, issued.version, status)
+            .await?;
+        assert_eq!(manual.received_by, issued.received_by);
+        assert_eq!(manual.issued_by, issued.issued_by);
+        let restored = c
+            .change_status_with(&admin(), issued.id, manual.version, issued.status_id, false)
+            .await?;
+        t.clock.advance(Duration::days(5));
+        let case = case_on("2026-11-12T00:00:00");
+        let at = case.at.unwrap();
+        let reopened = c
+            .accept_warranty_case(&admin(), issued.id, restored.version, case)
+            .await?;
+        let rows = order_handoff::Entity::find()
+            .order_by_asc(order_handoff::Column::AuditId)
+            .all(c.db())
+            .await?;
+        assert_eq!(
+            rows.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(),
+            ["intake", "issue", "warranty"]
+        );
+        assert_eq!(
+            rows[2].audit_id,
+            c.order_warranty_cases(&admin(), issued.id).await?[0].id
+        );
+        assert_eq!(rows[2].at, at);
+        assert_eq!(reopened.received_by.unwrap().at, at);
+        assert!(reopened.issued_by.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoffs_undo_reopens_only_a_warranty_closed_by_that_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let who = admin();
+        let order = issued_order(&t).await?;
+        let id = order.id;
+        let warranty = c
+            .accept_warranty_case(&who, id, order.version, case("Шум"))
+            .await?;
+        let issued = c.issue_order(&who, id, warranty.version).await?;
+        assert!(!c.order_warranty_cases(&who, id).await?[0].active);
+        let undone = c
+            .undo_issue(&who, id, issued.version, warranty.status_id, issued.version)
+            .await?;
+        assert!(c.order_warranty_cases(&who, id).await?[0].active);
+
+        // Если выдачу сохранили и вернули заказ в работу, отмена следующей
+        // выдачи не должна открыть жалобу, закрытую предыдущей.
+        let issued = c.issue_order(&who, id, undone.version).await?;
+        let returned = c
+            .change_status(&who, id, issued.version, warranty.status_id)
+            .await?;
+        assert!(!c.order_warranty_cases(&who, id).await?[0].active);
+        let later = c.issue_order(&who, id, returned.version).await?;
+        c.undo_issue(&who, id, later.version, returned.status_id, later.version)
+            .await?;
+        assert!(!c.order_warranty_cases(&who, id).await?[0].active);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work()
 -> Result<(), CoreError> {
     for t in cores().await {

@@ -15,19 +15,29 @@ use sea_orm::{
 };
 use serde_json::{Map, Value, json};
 
+use super::handoff_write::{cancel, issue_to_undo, record};
+use super::handoffs::with_handoffs;
 use super::master::{available_master, master_unavailable};
 use super::payments::{
     PaymentRow, insert_payment, payment_details, payment_sums_by_order, received_by_of,
     restage_payments,
 };
 use super::types::{IssueRequest, NewWarrantyCase, OrderPatch, warranty_columns};
+use crate::audit::write_audit_id;
 use crate::clients::find_live;
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
-use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, Order, write_audit};
+use crate::{Actor, Core, CoreError, EditVia, HandoffKind, NewAuditEntry, Order, write_audit};
 
 const ENTITY: &str = "заказ";
 const MASK: &str = "***";
+
+#[derive(Clone, Copy)]
+enum StatusIntent {
+    Edit,
+    Issue,
+    UndoIssue { issue_version: i64 },
+}
 
 pub(super) fn deleted_error() -> CoreError {
     CoreError::Validation(vec![FieldError::new("id", "deleted")])
@@ -252,6 +262,7 @@ impl Core {
         let (updated, changed) = self
             .update_order_in(&tx, actor, id, expected_version, patch, None)
             .await?;
+        let updated = with_handoffs(&tx, updated).await?;
         tx.commit().await?;
         if changed {
             self.order_updates.send_replace(());
@@ -719,6 +730,46 @@ impl Core {
         status_id: i64,
         stamp_issued_at: bool,
     ) -> Result<Order, CoreError> {
+        self.set_status(
+            actor,
+            id,
+            expected_version,
+            status_id,
+            stamp_issued_at,
+            StatusIntent::Edit,
+        )
+        .await
+    }
+
+    /// Отменяет только собственную подтверждённую выдачу. Оплата сохраняется.
+    pub async fn undo_issue(
+        &self,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+        status_id: i64,
+        issue_version: i64,
+    ) -> Result<Order, CoreError> {
+        self.set_status(
+            actor,
+            id,
+            expected_version,
+            status_id,
+            false,
+            StatusIntent::UndoIssue { issue_version },
+        )
+        .await
+    }
+
+    async fn set_status(
+        &self,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+        status_id: i64,
+        stamp_issued_at: bool,
+        intent: StatusIntent,
+    ) -> Result<Order, CoreError> {
         actor.require(Permission::OrdersEdit)?;
         let tx = self.begin_write().await?;
         let (updated, changed) = self
@@ -732,8 +783,10 @@ impl Core {
                     stamp_issued_at: Some(stamp_issued_at),
                     ..Default::default()
                 },
+                intent,
             )
             .await?;
+        let updated = with_handoffs(&tx, updated.into()).await?;
         tx.commit().await?;
         if changed {
             self.order_updates.send_replace(());
@@ -815,9 +868,10 @@ impl Core {
                     status_id: Some(warranty.id),
                     ..Default::default()
                 },
+                StatusIntent::Edit,
             )
             .await?;
-        write_audit(
+        let audit_id = write_audit_id(
             &tx,
             now,
             actor,
@@ -831,6 +885,8 @@ impl Core {
             },
         )
         .await?;
+        record(&tx, audit_id, &updated, HandoffKind::Warranty, at).await?;
+        let updated = with_handoffs(&tx, updated.into()).await?;
         tx.commit().await?;
         if changed {
             self.order_updates.send_replace(());
@@ -896,8 +952,9 @@ impl Core {
             }
         }
         let (updated, changed) = self
-            .change_status_in(&tx, actor, id, expected_version, req)
+            .change_status_in(&tx, actor, id, expected_version, req, StatusIntent::Issue)
             .await?;
+        let updated = with_handoffs(&tx, updated.into()).await?;
         tx.commit().await?;
         if changed {
             self.order_updates.send_replace(());
@@ -968,12 +1025,20 @@ impl Core {
         id: i64,
         expected_version: i64,
         request: IssueRequest,
-    ) -> Result<(Order, bool), CoreError> {
+        intent: StatusIntent,
+    ) -> Result<(order::Model, bool), CoreError> {
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
             return Err(deleted_error());
         }
         let invalid = || CoreError::Validation(vec![FieldError::new("status_id", "invalid")]);
+        let undo_id = match intent {
+            StatusIntent::UndoIssue { issue_version } => {
+                let target = request.status_id.ok_or_else(invalid)?;
+                Some(issue_to_undo(tx, actor, &current, target, issue_version).await?)
+            }
+            _ => None,
+        };
         let new_status = match request.status_id {
             Some(sid) => status::Entity::find_by_id(sid).one(tx).await?,
             None => {
@@ -988,7 +1053,7 @@ impl Core {
         };
         let new_status = new_status.filter(|s| !s.archived).ok_or_else(invalid)?;
         if new_status.id == current.status_id {
-            return Ok((current.into(), false));
+            return Ok((current, false));
         }
         if current.version != expected_version {
             return Err(CoreError::Conflict {
@@ -1076,7 +1141,9 @@ impl Core {
                 return Err(CoreError::Validation(errors));
             }
         }
-        let old_name = old_status.map_or_else(|| current.status_id.to_string(), |s| s.name);
+        let old_name = old_status
+            .as_ref()
+            .map_or_else(|| current.status_id.to_string(), |s| s.name.clone());
 
         let now = self.now();
         let issued_at: Option<NaiveDateTime> =
@@ -1110,12 +1177,27 @@ impl Core {
         if from_issued != to_issued {
             restage_payments(tx, id).await?;
         }
-        let mut summary = format!("Статус: «{old_name}» → «{}»", new_status.name);
+        let title = if undo_id.is_some() {
+            "Выдача отменена"
+        } else {
+            "Статус"
+        };
+        let mut summary = format!("{title}: «{old_name}» → «{}»", new_status.name);
         // Вид статуса можно поменять позднее. Границу гарантийного обращения определяет
         // факт выдачи в момент перехода.
         let mut details = json!({
-            "from": current.status_id, "to": new_status.id, "to_issued": to_issued
+            "from": current.status_id, "to": new_status.id,
+            "from_kind": old_status.map(|s| s.kind), "to_kind": new_status.kind,
+            "from_issued": from_issued, "to_issued": to_issued,
+            "intent": match intent {
+                StatusIntent::Edit => "edit",
+                StatusIntent::Issue => "issue",
+                StatusIntent::UndoIssue { .. } => "undo_issue",
+            },
         });
+        if let Some(id) = undo_id {
+            details["undo_issue_audit_id"] = json!(id);
+        }
         if let Some(outcome) = request
             .without_repair
             .map(|r| r.outcome)
@@ -1152,7 +1234,7 @@ impl Core {
             ));
             details["payment"] = payment_details(&row);
         }
-        write_audit(
+        let audit_id = write_audit_id(
             tx,
             now,
             actor,
@@ -1166,7 +1248,14 @@ impl Core {
             },
         )
         .await?;
-        Ok((load(tx, id).await?.into(), true))
+        let updated = load(tx, id).await?;
+        if matches!(intent, StatusIntent::Issue) && !from_issued && to_issued {
+            record(tx, audit_id, &updated, HandoffKind::Issue, now).await?;
+        }
+        if let Some(issue_id) = undo_id {
+            cancel(tx, issue_id, audit_id).await?;
+        }
+        Ok((updated, true))
     }
 }
 

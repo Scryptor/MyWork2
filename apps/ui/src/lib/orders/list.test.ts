@@ -186,6 +186,16 @@ describe('createOrderList', () => {
 });
 
 describe('withOrder', () => {
+	it('обновляет подписи после выдачи и приёма по гарантии', () => {
+		const received_by = { user_id: 1, name: 'Анна', at: '2026-11-15T10:24:00' };
+		const issued_by = { user_id: 2, name: 'Игорь', at: '2026-11-20T12:00:00' };
+		const issued = withOrder(item(7), order(7, { received_by, issued_by }));
+		expect(issued).toMatchObject({ received_by, issued_by });
+		const accepted = { user_id: 3, name: 'Павел', at: '2026-11-21T11:00:00' };
+		const warranty = withOrder(issued, order(7, { received_by: accepted, issued_by: null }));
+		expect(warranty).toMatchObject({ received_by: accepted, issued_by: null });
+	});
+
 	it('a delayed autosave keeps the latest payment snapshot', () => {
 		const row = withPaid(item(7), { prepayment: 50_000, paid: 50_000 });
 		const saved = order(7, { prepayment: 10_000, model: 'Исправлено', version: 2 });

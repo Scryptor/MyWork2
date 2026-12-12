@@ -18,6 +18,7 @@
 	import { errorMessage } from '#lib/api/client.js';
 	import { getClient } from '#lib/api/clients.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
+	import { handoffPeople } from '#lib/api/orders.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -48,6 +49,9 @@
 		deviceOf,
 		displayedChips,
 		estimateText,
+		handoffLabel,
+		handoffName,
+		handoffPersonLabels,
 		hasFilters,
 		isOverdueDiagnostics,
 		quickFilterItems,
@@ -111,6 +115,7 @@
 	// The rows: a new view (or point, or statuses) loads anew and drops the selection.
 	const list = createOrderList();
 	const query = $derived(viewToQuery(view, app.statuses, app.point));
+	const byHandoff = $derived(!!(query.receiver || query.issuer || query.handoff_person));
 	const queryKey = $derived(JSON.stringify(query));
 	let selected = $state.raw(new Set<RowId>());
 	$effect(() => {
@@ -137,7 +142,8 @@
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			// A new order (intake) may belong to the view: the rows come again, the old ones stay meanwhile.
-			if (change === 'created') list.load(query);
+			if (byHandoff) list.refresh();
+			else if (change === 'created') list.load(query);
 			else list.replace(o, app.statusById(o.status_id)?.kind);
 			summary.refresh(app.point);
 		})
@@ -189,8 +195,27 @@
 			current = false;
 		};
 	});
+	// Одни и те же имена для обоих полей и выбранных фильтров, в том числе при открытии ссылки.
+	let filtersOpen = $state(false);
+	let people = $state.raw(handoffPersonLabels([]));
+	$effect(() => {
+		if (!filtersOpen && !byHandoff) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		handoffPeople(signal).then(
+			(list) => {
+				if (!signal.aborted) people = handoffPersonLabels(list);
+			},
+			(e) => {
+				if (!signal.aborted && filtersOpen)
+					toast.show({ message: errorMessage(e), tone: 'danger' });
+			}
+		);
+		return () => controller.abort();
+	});
 	const applied = $derived(
 		appliedFilters(view, {
+			people,
 			statusName: (id) => app.statusById(id)?.name,
 			pointName: (id) => app.points.find((p) => p.id === id)?.name,
 			clientName,
@@ -338,7 +363,9 @@
 			device: deviceCell,
 			malfunction: malfunctionCell,
 			status: statusCell,
+			receiver: receiverCell,
 			master: masterCell,
+			issuer: issuerCell,
 			amount: amountCell,
 			flags: flagsCell,
 			phone: phoneCell,
@@ -385,7 +412,15 @@
 		>
 	{/if}
 {/snippet}
+{#snippet receiverCell(o: OrderListItem)}
+	{@const name = handoffName(o.received_by)}
+	<span title={name}>{name}</span>
+{/snippet}
 {#snippet masterCell(o: OrderListItem)}{o.master ? displayName(o.master) : '—'}{/snippet}
+{#snippet issuerCell(o: OrderListItem)}
+	{@const name = handoffName(o.issued_by)}
+	<span title={name}>{name}</span>
+{/snippet}
 {#snippet amountCell(o: OrderListItem)}
 	{#if o.final_price !== null}
 		{formatMoney(o.final_price)}
@@ -482,6 +517,9 @@
 
 {#snippet filtersMenu()}
 	<FiltersMenu
+		bind:open={filtersOpen}
+		{people}
+		fromReport={!!view.handoff}
 		compact={display.phone}
 		filters={view.filters}
 		onapply={(filters) => change((v) => ({ ...v, filters }))}
@@ -509,6 +547,13 @@
 	{/if}
 	{#if applied.length > 0}
 		<ul class="applied" aria-label={t.applied}>
+			{#if view.handoff}
+				<li>
+					<Button size="sm" variant="ghost" href={resolve(`reports?${view.handoff.reportSearch}`)}>
+						{ru.reports.backToHandoffs}
+					</Button>
+				</li>
+			{/if}
 			{#each applied as a (a.id)}
 				<li class="chip">
 					<span>{a.label}</span>
@@ -542,7 +587,12 @@
 					flags={{ needCall: o.need_call, needParts: o.need_parts }}
 					active={orderPanel.id === o.id}
 					onclick={() => openOrder(o.id)}
-				/>
+				>
+					{#snippet details()}
+						{handoffLabel(t.receiver, o.received_by, o.received_at)}
+						· {handoffLabel(t.issuer, o.issued_by, o.issued_at)}
+					{/snippet}
+				</ListCard>
 				{#if s?.kind === 'issued' && app.can('orders_edit')}
 					<Button size="sm" icon={ShieldCheck} onclick={() => openOrder(o.id, true)}
 						>{ru.order.warrantyCase}</Button
@@ -662,6 +712,9 @@
 	}
 	.chip {
 		display: inline-flex;
+		max-width: 100%;
+		box-sizing: border-box;
+		overflow-wrap: anywhere;
 		align-items: center;
 		gap: var(--space-0-5);
 		padding-left: var(--space-3);

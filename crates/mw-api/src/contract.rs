@@ -62,6 +62,10 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::FirmLogo::export_all(&cfg)?;
     VersionParam::export_all(&cfg)?;
     ClientPage::export_all(&cfg)?;
+    crate::HandoffReportQuery::export_all(&cfg)?;
+    crate::HandoffDetailsQuery::export_all(&cfg)?;
+    crate::HandoffPage::export_all(&cfg)?;
+    mw_core::HandoffReport::export_all(&cfg)?;
     OrderListQuery::export_all(&cfg)?;
     BarcodeQuery::export_all(&cfg)?;
     StatusChange::export_all(&cfg)?;

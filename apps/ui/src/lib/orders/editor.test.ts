@@ -471,13 +471,42 @@ describe('undo of a status', () => {
 	it('revertIssue also takes the issue date away when there was none', async () => {
 		const server = fakeServer(order(7, { status_id: 8, issued_at: '2026-11-17T10:00:00' }));
 		const emit = vi.fn();
-		await revertIssue(7, { statusId: 6, clearIssuedAt: true }, { api: server.api, emit });
+		const issueVersion = server.current.version;
+		server.elsewhere({ internal_comment: 'Уточнение' });
+		await revertIssue(
+			7,
+			{ statusId: 6, issueVersion, stampedAt: server.current.issued_at },
+			{ api: server.api, emit }
+		);
+		expect(server.api.changeStatus).toHaveBeenCalledExactlyOnceWith(7, 2, {
+			status_id: 6,
+			stamp_issued_at: false,
+			undo_issue_version: issueVersion
+		});
 		expect(server.current.status_id).toBe(6);
-		expect(server.api.updateOrder).toHaveBeenCalledWith(7, 2, { issued_at: null });
+		expect(server.api.updateOrder).toHaveBeenCalledWith(7, 3, { issued_at: null });
 		expect(server.current.issued_at).toBeNull();
 		expect(emit).toHaveBeenCalledTimes(2);
 
-		await revertIssue(7, { statusId: 5, clearIssuedAt: false }, { api: server.api, emit });
+		await revertIssue(
+			7,
+			{ statusId: 5, issueVersion: 4, stampedAt: null },
+			{ api: server.api, emit }
+		);
 		expect(server.api.updateOrder).toHaveBeenCalledTimes(1);
+	});
+
+	it('после закрытия карточки отмена не стирает заменённую дату выдачи', async () => {
+		const server = fakeServer(order(7, { status_id: 4, issued_at: '2026-11-17T10:00:00' }));
+		const stampedAt = server.current.issued_at;
+		const issued_at = '2026-11-18T10:00:00';
+		server.elsewhere({ issued_at });
+		await revertIssue(
+			7,
+			{ statusId: 3, issueVersion: 1, stampedAt },
+			{ api: server.api, emit: vi.fn() }
+		);
+		expect(server.current).toMatchObject({ status_id: 3, issued_at });
+		expect(server.api.updateOrder).not.toHaveBeenCalled();
 	});
 });

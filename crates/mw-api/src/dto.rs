@@ -319,6 +319,84 @@ impl OrderReportQuery {
     }
 }
 
+/// Приём и выдача за период по местному времени предприятия.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct HandoffReportQuery {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub point_id: Option<i64>,
+    pub device_type: Option<String>,
+}
+
+impl From<HandoffReportQuery> for mw_core::HandoffFilter {
+    fn from(q: HandoffReportQuery) -> Self {
+        Self {
+            from: q.from,
+            to: q.to,
+            point_id: q.point_id,
+            device_type: q.device_type,
+        }
+    }
+}
+
+/// Действия сотрудника с заказами.
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct HandoffDetailsQuery {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub point_id: Option<i64>,
+    pub device_type: Option<String>,
+    /// Номер учётной записи или open для работы без входа.
+    pub person: String,
+    pub side: Option<mw_core::HandoffSide>,
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+fn handoff_actor(value: &str, field: &str) -> Result<mw_core::HandoffActor, mw_core::CoreError> {
+    if value == "open" {
+        return Ok(mw_core::HandoffActor::Open);
+    }
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0 && id.to_string() == value)
+        .map(mw_core::HandoffActor::User)
+        .ok_or_else(|| {
+            mw_core::CoreError::Validation(vec![mw_domain::validation::FieldError::new(
+                field, "invalid",
+            )])
+        })
+}
+
+impl HandoffDetailsQuery {
+    pub fn into_selection(self) -> Result<mw_core::HandoffSelection, mw_core::CoreError> {
+        Ok(mw_core::HandoffSelection {
+            filter: mw_core::HandoffFilter {
+                from: self.from,
+                to: self.to,
+                point_id: self.point_id,
+                device_type: self.device_type,
+            },
+            actor: handoff_actor(&self.person, "person")?,
+            side: self.side,
+        })
+    }
+}
+
+/// Страница операций, включая общую численность выборки.
+#[derive(Debug, Clone, Serialize, Deserialize, TS, ToSchema)]
+pub struct HandoffPage {
+    pub items: Vec<mw_core::HandoffRow>,
+    pub total: u64,
+}
+
 /// Период поступления денег и точка приёма заказов.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -553,6 +631,17 @@ impl From<mw_core::Page<mw_core::ClientListItem>> for ClientPage {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct OrderExportQuery {
+    /// Приёмщик последнего обращения, ID пользователя или open.
+    pub receiver: Option<String>,
+    /// Кто выдал устройство после последнего приёма, ID пользователя или open.
+    pub issuer: Option<String>,
+    /// Выборка из отчёта, ID пользователя или open. Требуется reports_view.
+    pub handoff_person: Option<String>,
+    pub handoff_side: Option<mw_core::HandoffSide>,
+    pub handoff_from: Option<NaiveDate>,
+    pub handoff_to: Option<NaiveDate>,
+    pub handoff_point_id: Option<i64>,
+    pub handoff_device_type: Option<String>,
     /// Слова поиска по тексту заказа и клиента; все слова должны найтись. Пусто — без поиска.
     pub query: Option<String>,
     /// Только эти статусы (параметр можно повторять); пусто — любые.
@@ -598,8 +687,18 @@ pub struct OrderExportQuery {
 
 impl OrderExportQuery {
     /// Фильтр и порядок для ядра — те же, что строит список заказов.
-    pub fn into_filter_and_sort(self) -> (mw_core::OrderFilter, mw_core::OrderSort) {
+    pub fn into_filter_and_sort(
+        self,
+    ) -> Result<(mw_core::OrderFilter, mw_core::OrderSort), mw_core::CoreError> {
         OrderListQuery {
+            receiver: self.receiver,
+            issuer: self.issuer,
+            handoff_person: self.handoff_person,
+            handoff_side: self.handoff_side,
+            handoff_from: self.handoff_from,
+            handoff_to: self.handoff_to,
+            handoff_point_id: self.handoff_point_id,
+            handoff_device_type: self.handoff_device_type,
             query: self.query,
             status_ids: self.status_ids,
             service_point_id: self.service_point_id,
@@ -633,6 +732,17 @@ impl OrderExportQuery {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct OrderListQuery {
+    /// Приёмщик последнего обращения, ID пользователя или open.
+    pub receiver: Option<String>,
+    /// Кто выдал устройство после последнего приёма, ID пользователя или open.
+    pub issuer: Option<String>,
+    /// Выборка из отчёта, ID пользователя или open. Требуется reports_view.
+    pub handoff_person: Option<String>,
+    pub handoff_side: Option<mw_core::HandoffSide>,
+    pub handoff_from: Option<NaiveDate>,
+    pub handoff_to: Option<NaiveDate>,
+    pub handoff_point_id: Option<i64>,
+    pub handoff_device_type: Option<String>,
     /// Слова поиска по тексту заказа и клиента; все слова должны найтись. Пусто — без поиска.
     pub query: Option<String>,
     /// Только эти статусы (параметр можно повторять); пусто — любые.
@@ -682,7 +792,9 @@ pub struct OrderListQuery {
 
 impl OrderListQuery {
     /// Фильтр и порядок для ядра.
-    pub fn into_filter_and_sort(self) -> (mw_core::OrderFilter, mw_core::OrderSort) {
+    pub fn into_filter_and_sort(
+        self,
+    ) -> Result<(mw_core::OrderFilter, mw_core::OrderSort), mw_core::CoreError> {
         let sort = match self.sort {
             None => mw_core::OrderSort::default(),
             Some(field) => mw_core::OrderSort {
@@ -690,7 +802,41 @@ impl OrderListQuery {
                 descending: self.descending.unwrap_or(false),
             },
         };
+        let handoff = match self.handoff_person {
+            Some(person) => Some(mw_core::HandoffSelection {
+                actor: handoff_actor(&person, "handoff_person")?,
+                side: self.handoff_side,
+                filter: mw_core::HandoffFilter {
+                    from: self.handoff_from,
+                    to: self.handoff_to,
+                    point_id: self.handoff_point_id,
+                    device_type: self.handoff_device_type,
+                },
+            }),
+            None if self.handoff_side.is_some()
+                || self.handoff_from.is_some()
+                || self.handoff_to.is_some()
+                || self.handoff_point_id.is_some()
+                || self.handoff_device_type.is_some() =>
+            {
+                return Err(mw_core::CoreError::Validation(vec![
+                    mw_domain::validation::FieldError::required("handoff_person"),
+                ]));
+            }
+            None => None,
+        };
         let filter = mw_core::OrderFilter {
+            handoff,
+            receiver: self
+                .receiver
+                .as_deref()
+                .map(|s| handoff_actor(s, "receiver"))
+                .transpose()?,
+            issuer: self
+                .issuer
+                .as_deref()
+                .map(|s| handoff_actor(s, "issuer"))
+                .transpose()?,
             query: self.query.unwrap_or_default(),
             status_ids: self.status_ids.unwrap_or_default(),
             service_point_id: self.service_point_id,
@@ -710,7 +856,7 @@ impl OrderListQuery {
             issued_to: self.issued_to,
             stale_ready: self.stale_ready.unwrap_or(false),
         };
-        (filter, sort)
+        Ok((filter, sort))
     }
 }
 
@@ -747,22 +893,7 @@ pub struct BarcodeQuery {
     pub code: String,
 }
 
-/// Смена статуса заказа.
-#[derive(Debug, Clone, Deserialize, TS, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StatusChange {
-    /// Номер нового статуса.
-    pub status_id: i64,
-    /// Ставить ли дату выдачи при переходе в вид «выдан»; по умолчанию да.
-    #[serde(default = "default_true")]
-    #[schema(default = true)]
-    #[ts(as = "Option<bool>", optional)]
-    pub stamp_issued_at: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
+pub use mw_core::StatusChange;
 
 /// Страница списка: размер и смещение.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]

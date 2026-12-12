@@ -1,6 +1,9 @@
 // The view of the orders list (spec 6.1): quick filters or an item of «Требуют внимания», the list
 // filter, «Фильтры ▾», the client, the sort. The view lives in the address, so back and forward and
 // «Мои виды» work; here it is read, written and turned into the server's query.
+import type { HandoffDetailsQuery } from '$api/HandoffDetailsQuery';
+import type { HandoffPerson } from '$api/HandoffPerson';
+import type { HandoffStamp } from '$api/HandoffStamp';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderSummary } from '$api/OrderSummary';
@@ -30,6 +33,8 @@ export interface OrderFilters {
 	/** A master user; the filter of a saved view of the old kind has the name in `master`. */
 	masterId?: number;
 	master?: string;
+	receiver?: string;
+	issuer?: string;
 	pointId?: number;
 	statusIds?: number[];
 	received?: Period;
@@ -47,6 +52,55 @@ export interface OrdersView {
 	sort: SortState;
 	columns?: string[];
 	clientId: number | null;
+	/** Отбор из отчёта относится к операциям, а не к датам и точке в карточке. */
+	handoff?: Omit<HandoffDetailsQuery, 'limit' | 'offset'> & { reportSearch: string };
+}
+
+export const handoffPersonKey = (person: HandoffPerson) => String(person.user_id ?? 'open');
+
+export function handoffName(person: HandoffPerson | null): string {
+	if (!person) return '—';
+	return person.user_id === null ? ru.orders.openMode : person.name;
+}
+
+/** У одноимённых сотрудников сохраняем различие и в отчёте, и в фильтрах. */
+export function handoffPersonLabels(people: readonly HandoffPerson[]): Map<string, string> {
+	const counts = new Map<string, number>();
+	for (const person of people) {
+		const name = handoffName(person);
+		counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
+	return new Map(
+		people.map((person) => {
+			const name = handoffName(person);
+			const duplicate = person.user_id !== null && counts.get(name)! > 1;
+			return [handoffPersonKey(person), duplicate ? `${name} № ${person.user_id}` : name];
+		})
+	);
+}
+
+export const personFallback = (key: string) => (key === 'open' ? ru.orders.openMode : `№ ${key}`);
+
+/** Дату действия дописываем только при расхождении с датой самой карточки. */
+export function handoffLabel(
+	label: string,
+	stamp: HandoffStamp | null,
+	date: string | null
+): string {
+	const name = `${label}: ${handoffName(stamp)}`;
+	if (!stamp) return name;
+	const day = formatDate(stamp.at);
+	return date && formatDate(date) === day ? name : `${name} · ${day}`;
+}
+
+/** Обратно ведём на ту же страницу отчёта. В адресе хранится только строка параметров. */
+export function handoffOrdersHref(query: HandoffDetailsQuery, back: string): `orders?${string}` {
+	const reportSearch = back.split('?')[1] ?? 'tab=handoffs';
+	return `orders?${viewToSearch({
+		...defaultView(),
+		chips: ['all'],
+		handoff: { ...query, reportSearch }
+	})}`;
 }
 
 export const DEFAULT_SORT: SortState = { columnId: 'received', descending: true };
@@ -71,8 +125,8 @@ export function workStatusIds(statuses: readonly Status[]): number[] {
 	return statuses.filter((s) => IN_WORK.includes(s.kind)).map((s) => s.id);
 }
 
-const isStatusChip = (c: string) => /^[1-9]\d*$/.test(c);
-const isChip = (c: string) => c === 'work' || c === 'issued' || c === 'all' || isStatusChip(c);
+const isId = (c: string) => /^[1-9]\d*$/.test(c);
+const isChip = (c: string) => c === 'work' || c === 'issued' || c === 'all' || isId(c);
 
 function chipsQuery(
 	chips: readonly string[],
@@ -87,7 +141,7 @@ function chipsQuery(
 				? workStatusIds(statuses)
 				: c === 'issued'
 					? statuses.filter((s) => s.kind === 'issued').map((s) => s.id)
-					: isStatusChip(c)
+					: isId(c)
 						? [Number(c)]
 						: [];
 		for (const id of add) if (!ids.includes(id)) ids.push(id);
@@ -119,12 +173,20 @@ export function viewToQuery(
 		need_parts: f.needParts,
 		overdue_diagnostics: undefined,
 		stale_ready: undefined,
-		service_point_id: f.pointId ?? pointId ?? undefined,
+		service_point_id: f.pointId ?? (v.handoff ? undefined : (pointId ?? undefined)),
 		client_id: v.clientId ?? undefined,
 		device_type: f.deviceType || undefined,
 		brand: f.brand || undefined,
 		master: f.master || undefined,
 		master_user_id: f.masterId,
+		receiver: f.receiver,
+		issuer: f.issuer,
+		handoff_person: v.handoff?.person,
+		handoff_side: v.handoff?.side,
+		handoff_point_id: v.handoff?.point_id,
+		handoff_device_type: v.handoff?.device_type,
+		handoff_from: v.handoff?.from,
+		handoff_to: v.handoff?.to,
 		received_from: dayStart(f.received?.[0]),
 		received_to: dayEnd(f.received?.[1]),
 		issued_from: dayStart(f.issued?.[0]),
@@ -147,10 +209,11 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (s: string | null): s is string =>
 	s !== null && DAY.test(s) && parseLocalDateTime(s) !== null;
 const positive = (s: string | null): number | undefined =>
-	s !== null && /^[1-9]\d*$/.test(s) ? Number(s) : undefined;
+	s !== null && isId(s) ? Number(s) : undefined;
 const flag = (s: string | null): boolean | undefined =>
 	s === '1' ? true : s === '0' ? false : undefined;
 const text = (s: string | null): string | undefined => (s ? s : undefined);
+const personKey = (s: string | null) => (s && (s === 'open' || isId(s)) ? s : undefined);
 
 function period(from: string | null, to: string | null): Period | undefined {
 	const p: Period = [isDay(from) ? from : null, isDay(to) ? to : null];
@@ -175,6 +238,21 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
 	v.attention = ATTENTION_KEYS.find((k) => k === p.get('attention')) ?? null;
 	v.query = p.get('q') ?? '';
 	v.clientId = positive(p.get('client')) ?? null;
+	const person = personKey(p.get('handoff_person'));
+	if (person) {
+		const side = p.get('handoff_side');
+		const from = p.get('handoff_from');
+		const to = p.get('handoff_to');
+		v.handoff = {
+			person,
+			side: side === 'intake' || side === 'issue' ? side : undefined,
+			point_id: positive(p.get('handoff_point_id')),
+			device_type: text(p.get('handoff_device_type')),
+			from: isDay(from) ? from : undefined,
+			to: isDay(to) ? to : undefined,
+			reportSearch: p.get('handoff_back') || 'tab=handoffs'
+		};
+	}
 	const columns = new Set((p.get('columns') ?? '').split(','));
 	const visible = ORDER_COLUMN_IDS.filter((id) => columns.has(id));
 	if (visible.length) v.columns = visible;
@@ -187,6 +265,8 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
 		brand: text(p.get('brand')),
 		master: text(p.get('master')),
 		masterId: positive(p.get('master_id')),
+		receiver: personKey(p.get('receiver')),
+		issuer: personKey(p.get('issuer')),
 		pointId: positive(p.get('point')),
 		statusIds: statusIds.length > 0 ? [...new Set(statusIds)] : undefined,
 		received: period(p.get('rf'), p.get('rt')),
@@ -209,6 +289,15 @@ export function viewToSearch(v: OrdersView): string {
 	put('attention', v.attention);
 	if (v.query !== '') put('q', v.query);
 	put('client', v.clientId);
+	if (v.handoff) {
+		put('handoff_person', v.handoff.person);
+		put('handoff_side', v.handoff.side);
+		put('handoff_point_id', v.handoff.point_id);
+		put('handoff_device_type', v.handoff.device_type);
+		put('handoff_from', v.handoff.from);
+		put('handoff_to', v.handoff.to);
+		put('handoff_back', v.handoff.reportSearch);
+	}
 	if (v.columns?.length) put('columns', v.columns.join(','));
 	if (v.sort.columnId !== DEFAULT_SORT.columnId || v.sort.descending !== DEFAULT_SORT.descending) {
 		put('sort', v.sort.columnId);
@@ -219,6 +308,8 @@ export function viewToSearch(v: OrdersView): string {
 	put('brand', f.brand || undefined);
 	put('master', f.master || undefined);
 	put('master_id', f.masterId);
+	put('receiver', f.receiver);
+	put('issuer', f.issuer);
 	put('point', f.pointId);
 	if (f.statusIds?.length) put('st', f.statusIds.join(','));
 	put('rf', f.received?.[0]);
@@ -257,7 +348,7 @@ export function resetFilters(v: OrdersView): OrdersView {
 }
 
 export interface AppliedFilter {
-	id: keyof OrderFilters | 'client';
+	id: keyof OrderFilters | 'client' | 'handoff';
 	label: string;
 }
 
@@ -266,14 +357,15 @@ export interface AppliedContext {
 	pointName: (id: number) => string | undefined;
 	/** The name of a master user; before the masters are loaded it is unknown. */
 	masterName?: (id: number) => string | undefined;
+	people?: ReadonlyMap<string, string>;
 	/** null while the client is being loaded. */
 	clientName: string | null;
 }
 
-function periodLabel(name: string, p: Period): string {
+function periodText(p: Period): string {
 	const [from, to] = p.map((d) => (d ? formatDate(d) : null));
-	if (from && to) return `${name}: ${from} – ${to}`;
-	return from ? `${name}: ${ru.orders.from} ${from}` : `${name}: ${ru.orders.to} ${to ?? ''}`;
+	if (from && to) return `${from} – ${to}`;
+	return from ? `${ru.orders.from} ${from}` : `${ru.orders.to} ${to ?? ''}`;
 }
 
 const flagLabel = (name: string, on: boolean) => (on ? name : `${name}: ${ru.orders.no}`);
@@ -283,15 +375,31 @@ export function appliedFilters(v: OrdersView, ctx: AppliedContext): AppliedFilte
 	const t = ru.orders;
 	const f = v.filters;
 	const out: AppliedFilter[] = [];
+	const person = (key: string) => ctx.people?.get(key) ?? personFallback(key);
+	if (v.handoff) {
+		const h = v.handoff;
+		const side = h.side ? ru.reports[h.side] : ru.reports.handoffs;
+		const label = [
+			`${side}: ${person(h.person)}`,
+			h.from || h.to ? periodText([h.from ?? null, h.to ?? null]) : '',
+			h.point_id ? (ctx.pointName(h.point_id) ?? `№ ${h.point_id}`) : ru.app.allPoints,
+			h.device_type
+		]
+			.filter(Boolean)
+			.join(' · ');
+		out.push({ id: 'handoff', label });
+	}
 	if (v.clientId !== null)
 		out.push({ id: 'client', label: `${t.client}: ${ctx.clientName ?? '…'}` });
 	if (f.deviceType) out.push({ id: 'deviceType', label: `${t.deviceType}: ${f.deviceType}` });
 	if (f.brand) out.push({ id: 'brand', label: `${t.brand}: ${f.brand}` });
+	if (f.receiver) out.push({ id: 'receiver', label: `${t.receiver}: ${person(f.receiver)}` });
 	if (f.masterId !== undefined) {
 		const name = ctx.masterName?.(f.masterId) ?? `№ ${f.masterId}`;
 		out.push({ id: 'masterId', label: `${t.master}: ${name}` });
 	}
 	if (f.master) out.push({ id: 'master', label: `${t.master}: ${f.master}` });
+	if (f.issuer) out.push({ id: 'issuer', label: `${t.issuer}: ${person(f.issuer)}` });
 	if (f.pointId !== undefined) {
 		out.push({
 			id: 'pointId',
@@ -305,8 +413,8 @@ export function appliedFilters(v: OrdersView, ctx: AppliedContext): AppliedFilte
 			label: `${f.statusIds.length === 1 ? t.status : t.statuses}: ${names}`
 		});
 	}
-	if (f.received) out.push({ id: 'received', label: periodLabel(t.received, f.received) });
-	if (f.issued) out.push({ id: 'issued', label: periodLabel(t.issuedAt, f.issued) });
+	if (f.received) out.push({ id: 'received', label: `${t.received}: ${periodText(f.received)}` });
+	if (f.issued) out.push({ id: 'issued', label: `${t.issuedAt}: ${periodText(f.issued)}` });
 	if (f.needCall !== undefined) {
 		out.push({ id: 'needCall', label: flagLabel(ru.flags.needCall, f.needCall) });
 	}
@@ -318,6 +426,11 @@ export function appliedFilters(v: OrdersView, ctx: AppliedContext): AppliedFilte
 
 export function withoutFilter(v: OrdersView, id: AppliedFilter['id']): OrdersView {
 	if (id === 'client') return { ...v, clientId: null };
+	if (id === 'handoff') {
+		const next = { ...v };
+		delete next.handoff;
+		return next;
+	}
 	const filters = { ...v.filters };
 	delete filters[id];
 	return { ...v, filters };

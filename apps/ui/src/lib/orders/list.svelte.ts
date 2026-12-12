@@ -19,6 +19,8 @@ export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): Orde
 		...row,
 		received_at: o.received_at,
 		issued_at: o.issued_at,
+		received_by: o.received_by,
+		issued_by: o.issued_by,
 		service_point_id: o.service_point_id,
 		status_id: o.status_id,
 		device_type: o.device_type,

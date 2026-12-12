@@ -669,6 +669,7 @@
 			<Button variant="primary" onclick={() => (open = false)}>{ru.common.close}</Button>
 		{:else}
 			<div class="buttons">
+				{#if !app.me.open_mode}<span class="issuer muted">{t.issuing(app.me.name)}</span>{/if}
 				<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
 				<Button
 					busy={pending === 'withoutPrint'}
@@ -697,9 +698,17 @@
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		justify-content: flex-end;
 		gap: var(--space-2);
 		width: 100%;
+	}
+	.issuer {
+		margin-right: auto;
+		overflow-wrap: anywhere;
+	}
+	:global([data-width='xs']) .issuer {
+		flex-basis: 100%;
 	}
 	:global([data-width='xs']) .buttons :global(button) {
 		flex: 1 0 auto;

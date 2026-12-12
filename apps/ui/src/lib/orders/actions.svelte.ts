@@ -312,9 +312,9 @@ export class OrderActions {
 		this.finishReview();
 		// Toasts wait for the dialog to go.
 		await tick();
-		const clearIssuedAt = before.issuedAt === null && app.can('order_dates_edit');
+		const stampedAt = before.issuedAt === null && app.can('order_dates_edit') ? o.issued_at : null;
 		undo.push(t.statusChanged(id, app.statusById(o.status_id)?.name ?? ''), () =>
-			this.#undoIssue(id, before.status, clearIssuedAt, values.payment)
+			this.#undoIssue(id, o.version, before.status, stampedAt, values.payment)
 		);
 		// Печатаем один раз после подтверждения выдачи. Гарантийный акт выбирается по прежнему статусу.
 		if (values.printAct) {
@@ -328,18 +328,23 @@ export class OrderActions {
 
 	async #undoIssue(
 		id: number,
+		issueVersion: number,
 		statusId: number,
-		clearIssuedAt: boolean,
+		stampedAt: string | null,
 		payment: number | null
 	): Promise<void> {
 		const ed = this.editor;
 		if (ed && ed.order.id === id) {
-			const o = await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
-			if (clearIssuedAt && o.issued_at !== null) {
-				await ed.run((v) => updateOrder(id, v, { issued_at: null }));
+			const o = await ed.run((v) =>
+				changeStatus(id, v, { status_id: statusId, undo_issue_version: issueVersion })
+			);
+			if (stampedAt !== null && o.issued_at === stampedAt) {
+				await ed.run((v) => updateOrder(id, v, { issued_at: null }), {
+					expectedVersion: o.version
+				});
 			}
 		} else {
-			await revertIssue(id, { statusId, clearIssuedAt });
+			await revertIssue(id, { statusId, issueVersion, stampedAt });
 		}
 		await this.#reloadPayments(id);
 		if (payment !== null)

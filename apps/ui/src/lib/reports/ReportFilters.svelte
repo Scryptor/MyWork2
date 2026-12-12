@@ -65,7 +65,9 @@
 	// The masters (the disabled ones too: old orders have them) and the sources of clients.
 	let masters = $state.raw<{ value: number; label: string }[]>([]);
 	let sources = $state.raw<{ value: string; label: string }[]>([]);
+	const orders = $derived(view.tab === 'orders');
 	$effect(() => {
+		if (!orders) return;
 		let current = true;
 		listMasters().then(
 			(list) => {
@@ -136,7 +138,7 @@
 		});
 		// Suggestions of the orders' list: the same source as its filters.
 		$effect(() => {
-			if (!extraOpen || view.tab !== 'orders') return;
+			if (view.tab === 'handoffs' ? field !== 'deviceType' : !orders || !extraOpen) return;
 			const query = text.trim();
 			const mine = ++seq;
 			const id = setTimeout(() => {
@@ -190,7 +192,7 @@
 				onchange={changePeriod}
 			/>
 		</div>
-		{#if view.tab === 'orders' || pointItems.length > 1}
+		{#if orders || view.tab === 'handoffs' || pointItems.length > 1}
 			<div class="choice">
 				<Select
 					ariaLabel={t.point}
@@ -200,6 +202,19 @@
 						() => view.servicePointId ?? ANY,
 						(id) => onchange((v) => ({ ...v, servicePointId: id || undefined }))
 					}
+				/>
+			</div>
+		{/if}
+		{#if view.tab === 'handoffs'}
+			<div class="choice device">
+				<Combobox
+					label={t.deviceType}
+					placeholder={t.anyDevice}
+					items={deviceType.items}
+					bind:value={deviceType.text}
+					onselect={deviceType.apply}
+					onenter={deviceType.apply}
+					onblur={deviceType.apply}
 				/>
 			</div>
 		{/if}
@@ -294,6 +309,13 @@
 	.choice {
 		width: 17ch;
 		min-width: 0;
+	}
+	.device {
+		width: 21ch;
+	}
+	.device :global(.head) {
+		position: absolute;
+		clip-path: inset(50%);
 	}
 	.period {
 		min-width: 0;

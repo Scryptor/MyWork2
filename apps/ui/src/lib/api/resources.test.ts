@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { listClients, mergeClients, similarClients, updateClient } from './clients.js';
-import { changeStatus, createOrder, issueOrder, orderValues, listOrders } from './orders.js';
+import {
+	changeStatus,
+	createOrder,
+	handoffPeople,
+	issueOrder,
+	orderValues,
+	listOrders
+} from './orders.js';
 
 function stubFetch() {
 	const fn = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -25,6 +32,17 @@ it('lists orders with repeated status ids', async () => {
 	const fn = stubFetch();
 	await listOrders({ status_ids: [1, 2], limit: 10 });
 	expect(call(fn)[0]).toBe('/api/v1/orders?status_ids=1&status_ids=2&limit=10');
+});
+
+it('получает участников приёмов и выдач из заказов, передаёт два независимых фильтра', async () => {
+	const fn = stubFetch();
+	const { signal } = new AbortController();
+	await handoffPeople(signal);
+	expect(call(fn)[0]).toBe('/api/v1/orders/handoff-people');
+	expect(call(fn)[1].signal).toBe(signal);
+	fn.mockClear();
+	await listOrders({ receiver: '5', issuer: 'open' });
+	expect(call(fn)[0]).toBe('/api/v1/orders?receiver=5&issuer=open');
 });
 
 it('skips the brand when it is not given', async () => {

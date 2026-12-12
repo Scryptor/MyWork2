@@ -2,8 +2,11 @@ mod common;
 
 use chrono::Duration;
 use common::*;
-use mw_core::{CoreError, NewOrder, OrderPatch};
+use mw_core::{CoreError, IssueRequest, NewOrder, OrderPatch};
+use mw_db::entity::order_handoff;
+use mw_domain::money::Money;
 use mw_domain::permission::Permission;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::json;
 
 #[tokio::test]
@@ -585,6 +588,270 @@ fn set_required(list: &[mw_domain::issue::IssueRequirement]) -> mw_core::Setting
         issue_required: Some(list.to_vec()),
         ..Default::default()
     }
+}
+
+async fn issues(t: &TestCore) -> Result<Vec<order_handoff::Model>, CoreError> {
+    Ok(order_handoff::Entity::find()
+        .filter(order_handoff::Column::Kind.eq("issue"))
+        .order_by_asc(order_handoff::Column::AuditId)
+        .all(t.core.db())
+        .await?)
+}
+
+#[tokio::test]
+async fn handoffs_require_confirmed_issue() -> Result<(), CoreError> {
+    use mw_domain::status::StatusKind;
+    for t in cores().await {
+        let c = &t.core;
+        let editor = actor_with(&[Permission::OrdersEdit]);
+        let o = order_with(&t, true, true, true, true).await?;
+        let to = status_id_by_kind(c, StatusKind::Issued).await;
+        let changed = c.change_status(&editor, o.id, o.version, to).await?;
+        assert!(changed.issued_by.is_none());
+        assert!(issues(&t).await?.is_empty());
+        let returned = c
+            .change_status(&editor, o.id, changed.version, o.status_id)
+            .await?;
+        let issued = c
+            .issue_order_with(
+                &editor,
+                o.id,
+                returned.version,
+                IssueRequest {
+                    stamp_issued_at: Some(false),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let other = c
+            .create_status(
+                &admin(),
+                mw_core::NewStatus {
+                    name: "Выдан со склада".into(),
+                    kind: StatusKind::Issued,
+                    color: "gray".into(),
+                },
+            )
+            .await?;
+        let corrected = c
+            .issue_order_with(
+                &editor,
+                o.id,
+                issued.version,
+                IssueRequest {
+                    status_id: Some(other.id),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let rows = issues(&t).await?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].issue_version, Some(issued.version));
+        assert_eq!(corrected.issued_by, issued.issued_by);
+        assert_eq!(corrected.issued_by.unwrap().at, c.now());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoffs_are_atomic_on_retry() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let who = admin();
+        let o = order_with(&t, true, true, true, true).await?;
+        let req = IssueRequest {
+            payment: Some(Money::from_rubles(100)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            c.issue_order_with(
+                &actor_with(&[Permission::OrdersEdit]),
+                o.id,
+                o.version,
+                req.clone()
+            )
+            .await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert!(matches!(
+            c.issue_order(&who, o.id, o.version - 1).await,
+            Err(CoreError::Conflict { .. })
+        ));
+        assert_validation(
+            c.issue_order_with(
+                &who,
+                o.id,
+                o.version,
+                IssueRequest {
+                    expected_paid: Some(Money::from_rubles(1)),
+                    ..req.clone()
+                },
+            )
+            .await,
+            &[("payment", "paid_changed")],
+        );
+        assert!(issues(&t).await?.is_empty());
+        let (a, b) = tokio::join!(
+            c.issue_order_marked(&who, o.id, o.version, req.clone()),
+            c.issue_order_marked(&who, o.id, o.version, req)
+        );
+        let (a, b) = (a?, b?);
+        assert_ne!(a.1, b.1);
+        assert_eq!(a.0, b.0);
+        assert_eq!(issues(&t).await?.len(), 1);
+        assert_eq!(c.list_order_payments(&who, o.id).await?.payments.len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoffs_undo_targets_one_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let who = admin();
+        let o = order_with(&t, true, true, true, true).await?;
+        let first = c.issue_order(&who, o.id, o.version).await?;
+        let first_id = issues(&t).await?[0].audit_id;
+        let back = c
+            .change_status(&who, o.id, first.version, o.status_id)
+            .await?;
+        let restored = c
+            .change_status_with(&who, o.id, back.version, first.status_id, false)
+            .await?;
+        assert_eq!(issues(&t).await?.len(), 1);
+        let back = c
+            .change_status(&who, o.id, restored.version, o.status_id)
+            .await?;
+        t.clock.advance(Duration::days(1));
+        let second = c
+            .issue_order_with(
+                &who,
+                o.id,
+                back.version,
+                IssueRequest {
+                    payment: Some(Money::from_rubles(100)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let before = c.list_order_payments(&who, o.id).await?;
+        // Пока открыто уведомление об отмене, обычная правка меняет версию карточки.
+        let edited = c
+            .update_order(
+                &who,
+                o.id,
+                second.version,
+                OrderPatch {
+                    model: Some("A52s".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(matches!(
+            c.undo_issue(&who, o.id, second.version, o.status_id, second.version)
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        let undo = || c.undo_issue(&who, o.id, edited.version, o.status_id, second.version);
+        let undone = undo().await?;
+        assert_eq!(undone, undo().await?);
+        assert_eq!(undone.model, edited.model);
+        assert_eq!(undone.issued_by, first.issued_by);
+        assert_eq!(undone.issued_at, first.issued_at);
+        let after = c.list_order_payments(&who, o.id).await?;
+        assert_eq!(after.paid, before.paid);
+        assert_eq!(after.payments.len(), 1);
+        assert_eq!(after.payments[0].id, before.payments[0].id);
+        let rows = issues(&t).await?;
+        let active_issues: Vec<_> = rows
+            .iter()
+            .filter(|r| r.cancelled_by_audit_id.is_none())
+            .map(|r| r.audit_id)
+            .collect();
+        assert_eq!(active_issues, [first_id]);
+        let last = c
+            .order_history(&who, o.id, Default::default())
+            .await?
+            .items
+            .remove(0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].cancelled_by_audit_id, Some(last.id));
+        assert!(last.summary.contains("Выдача отменена"));
+        assert_eq!(
+            last.details.unwrap()["undo_issue_audit_id"],
+            rows[1].audit_id
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoffs_reject_stale_undo() -> Result<(), CoreError> {
+    use mw_core::{Actor, NoRepairOutcome, WithoutRepair};
+    use mw_domain::permission::PermissionSet;
+    for t in cores().await {
+        let c = &t.core;
+        let id = make_master(c, "Антон").await;
+        let who = Actor::for_tests(Some(id), "Антон", PermissionSet::all());
+        let o = c.create_order(&who, sample_new_order()).await?;
+        let issued = c
+            .issue_order_with(
+                &who,
+                o.id,
+                o.version,
+                IssueRequest {
+                    without_repair: Some(WithoutRepair {
+                        outcome: NoRepairOutcome::Declined,
+                        reason: "Клиент передумал".into(),
+                        diagnostic_price: Money::ZERO,
+                        master_user_id: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(issued.version, o.version + 2);
+        assert_eq!(issues(&t).await?[0].issue_version, Some(issued.version));
+        let other = Actor::for_tests(
+            Some(make_master(c, "Андрей").await),
+            "Антон",
+            PermissionSet::all(),
+        );
+        assert!(matches!(
+            c.undo_issue(&other, o.id, issued.version, o.status_id, issued.version)
+                .await,
+            Err(CoreError::Forbidden(_))
+        ));
+        let wrong_status = status_id_by_name(c, "Готов").await;
+        for (target, version) in [
+            (wrong_status, issued.version),
+            (o.status_id, issued.version - 1),
+        ] {
+            assert!(matches!(
+                c.undo_issue(&who, o.id, issued.version, target, version)
+                    .await,
+                Err(CoreError::Conflict { .. })
+            ));
+        }
+        let back = c
+            .change_status(&who, o.id, issued.version, o.status_id)
+            .await?;
+        assert!(matches!(
+            c.undo_issue(&who, o.id, issued.version, o.status_id, issued.version)
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        let restored = c
+            .change_status_with(&who, o.id, back.version, issued.status_id, false)
+            .await?;
+        assert!(matches!(
+            c.undo_issue(&who, o.id, restored.version, o.status_id, issued.version)
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        assert_eq!(issues(&t).await?[0].cancelled_by_audit_id, None);
+    }
+    Ok(())
 }
 
 #[tokio::test]

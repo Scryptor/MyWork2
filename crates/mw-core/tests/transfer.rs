@@ -11,6 +11,52 @@ use sea_orm::{EntityTrait, PaginatorTrait};
 use std::fs;
 
 #[tokio::test]
+async fn handoffs_survive_transfer() -> Result<(), CoreError> {
+    use mw_db::entity::{audit_log, order_handoff};
+    use sea_orm::QueryOrder;
+
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("копия");
+        let data = root.path().join("мастерская");
+        fs::create_dir(&data).unwrap();
+        let core = t.core.with_attachments_dir(data);
+        let who = admin();
+        let order = core.create_order(&who, sample_new_order()).await?;
+        core.update_settings(
+            &who,
+            mw_core::SettingsPatch {
+                issue_required: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let issued = core.issue_order(&who, order.id, order.version).await?;
+        core.undo_issue(
+            &who,
+            order.id,
+            issued.version,
+            order.status_id,
+            issued.version,
+        )
+        .await?;
+        let handoffs = order_handoff::Entity::find().order_by_asc(order_handoff::Column::AuditId);
+        let before = handoffs.clone().all(core.db()).await?;
+        assert_eq!(before.len(), 2);
+        let cancellation = before[1].cancelled_by_audit_id.unwrap();
+        core.export_workshop(&who, &copy).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        assert_eq!(handoffs.all(&db).await?, before);
+        for id in [before[0].audit_id, before[1].audit_id, cancellation] {
+            let entry = audit_log::Entity::find_by_id(id);
+            assert_eq!(entry.clone().one(&db).await?, entry.one(core.db()).await?);
+        }
+        db.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
     for t in cores().await {
         let root = tempfile::tempdir().unwrap();

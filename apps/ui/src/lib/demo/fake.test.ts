@@ -13,6 +13,10 @@ import type { OrderListItem } from '$api/OrderListItem';
 const orders = makeOrders(2000);
 
 describe('makeOrders', () => {
+	it('не назначает автора по имени мастера', () => {
+		expect(orders[0]).toMatchObject({ received_by: null, issued_by: null });
+	});
+
 	it('is deterministic for a seed', () => {
 		expect(makeOrders(3, 1)).toEqual(makeOrders(3, 1));
 		expect(makeOrders(3, 1)).not.toEqual(makeOrders(3, 2));
@@ -130,6 +134,8 @@ function order(patch: Partial<OrderListItem> = {}): OrderListItem {
 		id: 10001,
 		received_at: '2026-11-15T10:00:00',
 		issued_at: null,
+		received_by: null,
+		issued_by: null,
 		client_id: 2,
 		client_name: 'ИВАНОВ ИВАН',
 		client_phone: '70001234567',

@@ -1,4 +1,5 @@
 import type { ErrorBody } from '$api/ErrorBody';
+import type { IssueRequest } from '$api/IssueRequest';
 import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';
@@ -192,7 +193,16 @@ function fakeServer(orders: Order[]) {
 			write(id, version, (o) => ({ ...o, ...p }) as Order)
 		)
 	} satisfies BulkApi;
-	return { api, db };
+	const issue = vi.fn(async (id: number, version: number, request: IssueRequest = {}) => ({
+		order: await write(id, version, (o) => ({
+			...o,
+			status_id: request.status_id ?? 4,
+			issued_at:
+				request.stamp_issued_at === false ? o.issued_at : (o.issued_at ?? '2026-11-17T12:00:00')
+		})),
+		replayed: false
+	}));
+	return { api, db, issue };
 }
 
 function harness() {
@@ -213,41 +223,102 @@ const statusName = (id: number) => ({ 1: 'Принят', 3: 'Готов', 4: 'В
 
 describe('performBulk', () => {
 	it('one undo puts back the status of each order', async () => {
-		const { api, db } = fakeServer([order(1, { status_id: 1 }), order(2, { status_id: 3 })]);
+		const { api, db, issue } = fakeServer([order(1, { status_id: 1 }), order(2, { status_id: 3 })]);
 		const h = harness();
 		const r = await performBulk(
 			[item(1, { status_id: 1 }), item(2, { status_id: 3 })],
-			{ kind: 'status', statusId: 4, stamp: true },
+			{
+				kind: 'status',
+				statusId: 4,
+				stamp: true,
+				requests: new Map([
+					[1, {}],
+					[2, {}]
+				])
+			},
 			{ statusName, canClearIssuedAt: true },
-			{ api, ...h.deps }
+			{ api, issue, ...h.deps }
 		);
 		expect(r.done).toHaveLength(2);
-		expect(api.changeStatus).toHaveBeenCalledWith(1, 1, { status_id: 4, stamp_issued_at: true });
+		expect(issue).toHaveBeenCalledTimes(2);
+		expect(issue).toHaveBeenCalledWith(1, 1, { status_id: 4, stamp_issued_at: true });
+		expect(api.changeStatus).not.toHaveBeenCalled();
 		expect(h.undo.map((u) => u.label)).toEqual(['Статус «Выдан» у 2 заказов']);
 		expect(h.toasts).toEqual([]);
 		expect(db.get(1)?.issued_at).not.toBeNull();
 
 		await h.undo[0]!.run();
+		expect(api.changeStatus).toHaveBeenCalledWith(1, 2, {
+			status_id: 1,
+			stamp_issued_at: false,
+			undo_issue_version: 2
+		});
 		expect(db.get(1)).toMatchObject({ status_id: 1, issued_at: null });
 		expect(db.get(2)).toMatchObject({ status_id: 3, issued_at: null });
 	});
 
 	it('undo keeps an issue date that was there before, and any date without the right', async () => {
-		const { api, db } = fakeServer([
+		const { api, db, issue } = fakeServer([
 			order(1, { status_id: 3, issued_at: '2020-01-10T10:00:00' }),
 			order(2, { status_id: 3 })
 		]);
 		const h = harness();
 		await performBulk(
 			[item(1, { status_id: 3, issued_at: '2020-01-10T10:00:00' }), item(2, { status_id: 3 })],
-			{ kind: 'status', statusId: 4, stamp: true },
+			{
+				kind: 'status',
+				statusId: 4,
+				stamp: true,
+				requests: new Map([
+					[1, {}],
+					[2, {}]
+				])
+			},
 			{ statusName, canClearIssuedAt: false },
-			{ api, ...h.deps }
+			{ api, issue, ...h.deps }
 		);
 		await h.undo[0]!.run();
 		expect(db.get(1)).toMatchObject({ status_id: 3, issued_at: '2020-01-10T10:00:00' });
 		expect(db.get(2)).toMatchObject({ status_id: 3, issued_at: '2026-11-17T12:00:00' });
 		expect(api.updateOrder).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])(
+		'отмена сохраняет дату, введённую коллегой после массовой выдачи, с датой %s',
+		async (stamp) => {
+			const { api, db, issue } = fakeServer([order(1, { status_id: 3 })]);
+			const h = harness();
+			const result = await performBulk(
+				[item(1, { status_id: 3 })],
+				{ kind: 'status', statusId: 4, stamp, requests: new Map([[1, {}]]) },
+				{ statusName, canClearIssuedAt: true },
+				{ api, issue, ...h.deps }
+			);
+			const issued_at = '2026-11-18T12:00:00';
+			await api.updateOrder(1, result.done[0]!.version, { issued_at });
+			await h.undo[0]!.run();
+			expect(db.get(1)).toMatchObject({ status_id: 3, issued_at });
+			expect(api.updateOrder).toHaveBeenCalledOnce();
+		}
+	);
+
+	it('показывает отменённую выдачу и отдельно сообщает об ошибке снятия даты', async () => {
+		const { api, db, issue } = fakeServer([order(1, { status_id: 3 })]);
+		const h = harness();
+		await performBulk(
+			[item(1, { status_id: 3 })],
+			{ kind: 'status', statusId: 4, stamp: true, requests: new Map([[1, {}]]) },
+			{ statusName, canClearIssuedAt: true },
+			{ api, issue, ...h.deps }
+		);
+		api.updateOrder.mockRejectedValueOnce(apiError('conflict'));
+		await h.undo[0]!.run();
+		expect(db.get(1)?.status_id).toBe(3);
+		expect(h.deps.emit).toHaveBeenLastCalledWith(db.get(1));
+		expect(api.changeStatus).toHaveBeenCalledOnce();
+		expect(h.toasts).toEqual([
+			{ message: expect.stringMatching(/Выдачу отменили.*дату выдачи.*№ 1/), tone: 'danger' }
+		]);
 	});
 
 	it('undo back to an issued status does not stamp a date it did not have', async () => {
@@ -266,17 +337,37 @@ describe('performBulk', () => {
 	});
 
 	it('issue without a date sends stamp_issued_at false', async () => {
-		const { api, db } = fakeServer([order(1, { status_id: 3 })]);
+		const { api, db, issue } = fakeServer([order(1, { status_id: 3 }), order(2, { status_id: 4 })]);
 		const h = harness();
 		await performBulk(
-			[item(1, { status_id: 3 })],
-			{ kind: 'status', statusId: 4, stamp: false },
+			[item(1, { status_id: 3 }), item(2, { status_id: 4 })],
+			{ kind: 'status', statusId: 5, stamp: false, requests: new Map([[1, {}]]) },
 			{ statusName, canClearIssuedAt: true },
-			{ api, ...h.deps }
+			{ api, issue, ...h.deps }
 		);
-		expect(api.changeStatus).toHaveBeenCalledWith(1, 1, { status_id: 4, stamp_issued_at: false });
+		expect(issue).toHaveBeenCalledExactlyOnceWith(1, 1, { status_id: 5, stamp_issued_at: false });
+		expect(api.changeStatus).toHaveBeenCalledExactlyOnceWith(2, 1, {
+			status_id: 5,
+			stamp_issued_at: false
+		});
 		expect(db.get(1)?.issued_at).toBeNull();
-		expect(h.undo.map((u) => u.label)).toEqual(['Статус «Выдан» у 1 заказа']);
+		await h.undo[0]!.run();
+		expect(api.changeStatus).toHaveBeenCalledWith(2, 2, { status_id: 4, stamp_issued_at: false });
+	});
+
+	it('не включает уже выданный в этот статус заказ в отмену', async () => {
+		const { api, issue } = fakeServer([order(1, { status_id: 4 })]);
+		const h = harness();
+		const result = await performBulk(
+			[item(1, { status_id: 4 })],
+			{ kind: 'status', statusId: 4, stamp: true, requests: new Map() },
+			{ statusName, canClearIssuedAt: true },
+			{ api, issue, ...h.deps }
+		);
+		expect(result.done).toEqual([]);
+		expect(h.undo).toEqual([]);
+		expect(issue).not.toHaveBeenCalled();
+		expect(api.changeStatus).not.toHaveBeenCalled();
 	});
 
 	it('master and its undo, each order back to its own master', async () => {
@@ -450,7 +541,7 @@ describe('performBulk', () => {
 		const h = harness();
 		await performBulk(
 			[item(1, { status_id: 1 })],
-			{ kind: 'status', statusId: 4, stamp: false },
+			{ kind: 'status', statusId: 2 },
 			{ statusName, canClearIssuedAt: true },
 			{ api, ...h.deps }
 		);
@@ -513,4 +604,42 @@ it('при массовой выдаче сверяет сумму, не пов�
 	expect(result.done.map((o) => o.id)).toEqual([3]);
 	expect(result.failed.map((o) => o.id)).toEqual([1, 2]);
 	expect(api.changeStatus).not.toHaveBeenCalled();
+	await h.undo[0]!.run();
+	expect(api.changeStatus).toHaveBeenCalledExactlyOnceWith(3, 1, {
+		status_id: 1,
+		stamp_issued_at: false,
+		undo_issue_version: 1
+	});
+});
+
+it('без кассы отменяет только успешную выдачу, даже после другой правки заказа', async () => {
+	const { api, issue } = fakeServer([order(1), order(2)]);
+	const h = harness();
+	issue.mockRejectedValueOnce(apiError('validation'));
+	const result = await performBulk(
+		[item(1), item(2)],
+		{
+			kind: 'status',
+			statusId: 4,
+			stamp: false,
+			requests: new Map([
+				[1, {}],
+				[2, {}]
+			])
+		},
+		{ statusName, canClearIssuedAt: false },
+		{ api, issue, ...h.deps }
+	);
+	expect(issue).toHaveBeenCalledTimes(2);
+	expect(result.done.map((o) => o.id)).toEqual([2]);
+	const issued = result.done[0]!;
+	const latest = await api.updateOrder(issued.id, issued.version, {
+		internal_comment: 'Уточнение'
+	});
+	await h.undo[0]!.run();
+	expect(api.changeStatus).toHaveBeenLastCalledWith(2, latest.version, {
+		status_id: 1,
+		stamp_issued_at: false,
+		undo_issue_version: issued.version
+	});
 });

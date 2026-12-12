@@ -600,15 +600,52 @@ describe('payments at issue', () => {
 			const { actions, load, switchOrder } = setup();
 			await actions.issue(values);
 			load.mockClear();
-			if (changed) switchOrder();
+			if (changed) {
+				switchOrder();
+				orders.getOrder.mockResolvedValueOnce({ ...issued, version: 5 });
+			}
 			await undo.run();
-			expect(orders.changeStatus).toHaveBeenCalledOnce();
+			expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(
+				7,
+				changed ? 5 : issued.version,
+				expect.objectContaining({ status_id: 3, undo_issue_version: issued.version })
+			);
 			expect(load).toHaveBeenCalledTimes(changed ? 0 : 1);
 			expect(toast.items.map((t) => t.message.replace(/\s/g, ' '))).toContain(
 				'Платёж 3 000 ₽ остался в заказе — удалите его в «Платежах», если он ошибочный'
 			);
 		}
 	);
+
+	it.each([false, true])(
+		'отмена сохраняет исправленную коллегой дату, карточка закрыта %s',
+		async (closed) => {
+			app.me.permissions.push('order_dates_edit');
+			const { actions, switchOrder } = setup();
+			await actions.issue({ ...values, payment: null });
+			if (closed) switchOrder();
+			orders.changeStatus.mockResolvedValueOnce({
+				...initial,
+				issued_at: '2026-11-26T10:00:00',
+				version: 4
+			});
+			await undo.run();
+			expect(orders.changeStatus).toHaveBeenCalledOnce();
+			expect(orders.updateOrder).not.toHaveBeenCalled();
+		}
+	);
+
+	it('при конфликте после отмены не повторяет очистку даты на новой версии', async () => {
+		app.me.permissions.push('order_dates_edit');
+		const { actions, ed } = setup();
+		await actions.issue({ ...values, payment: null });
+		const edited = { ...initial, issued_at: '2026-11-26T10:00:00', version: 4 };
+		orders.getOrder.mockResolvedValueOnce(edited);
+		orders.updateOrder.mockRejectedValueOnce(conflict());
+		await undo.run();
+		expect(orders.updateOrder).toHaveBeenCalledExactlyOnceWith(7, 3, { issued_at: null });
+		expect(ed.order.issued_at).toBe(edited.issued_at);
+	});
 
 	it('undo without payment shows no extra toast', async () => {
 		const { actions } = setup();
@@ -634,6 +671,10 @@ describe('payments at issue', () => {
 		await actions.returnToWork(3);
 		expect(load).toHaveBeenCalledTimes(1);
 		await undo.run();
+		expect(orders.changeStatus).toHaveBeenLastCalledWith(7, 3, {
+			status_id: 4,
+			stamp_issued_at: false
+		});
 		expect(load).toHaveBeenCalledTimes(2);
 	});
 

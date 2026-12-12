@@ -8,6 +8,9 @@ import {
 	deviceOf,
 	displayedChips,
 	estimateText,
+	handoffOrdersHref,
+	handoffPersonKey,
+	handoffPersonLabels,
 	hasFilters,
 	isNoWarranty,
 	isOverdueDiagnostics,
@@ -312,6 +315,82 @@ describe('applied filters', () => {
 		clientName: 'Тестова Анна',
 		masterName: (id: number) => (id === 5 ? 'Борис' : undefined)
 	};
+
+	it('одинаковые имена различаются по ID, приёмщик и выдающий выбираются независимо', () => {
+		const people = [
+			{ user_id: 2, name: 'Ирина' },
+			{ user_id: 7, name: 'Ирина' },
+			{ user_id: null, name: '' },
+			{ user_id: 9, name: 'Игорь' }
+		];
+		const labels = handoffPersonLabels(people);
+		expect(people.map((p) => labels.get(handoffPersonKey(p)))).toEqual([
+			'Ирина № 2',
+			'Ирина № 7',
+			'Без входа',
+			'Игорь'
+		]);
+		const view = { ...defaultView(), filters: { receiver: '2', issuer: 'open' } };
+		expect(viewFromSearch(new URLSearchParams(viewToSearch(view)))).toEqual(view);
+		expect(viewToQuery(view, STATUSES, null)).toMatchObject({ receiver: '2', issuer: 'open' });
+		expect(appliedFilters(view, { ...ctx, people: labels })).toEqual([
+			{ id: 'receiver', label: 'Приёмщик: Ирина № 2' },
+			{ id: 'issuer', label: 'Выдал: Без входа' }
+		]);
+		expect(withoutFilter(view, 'receiver').filters).toEqual({ issuer: 'open' });
+		expect(withoutFilter(view, 'issuer').filters).toEqual({ receiver: '2' });
+		expect(viewFromSearch(new URLSearchParams('receiver=-1&issuer=0')).filters).toEqual({});
+	});
+
+	it('берёт условия из отчёта, отдельно сбрасывает их и сохраняет адрес расшифровки', () => {
+		const back = '/reports?tab=handoffs&period=all&person=7&page=2';
+		const href = handoffOrdersHref(
+			{
+				person: '7',
+				side: 'issue',
+				device_type: 'Часы + наушники',
+				from: '2026-11-01',
+				to: '2026-11-30'
+			},
+			back
+		);
+		expect(href).toMatch(/^orders\?/);
+		const url = new URL(href, 'http://localhost');
+		expect(url.pathname).toBe('/orders');
+		const view = viewFromSearch(url.searchParams);
+		expect(view.chips).toEqual(['all']);
+		expect(view.handoff?.reportSearch).toBe(back.split('?')[1]);
+		const query = viewToQuery(view, STATUSES, 1);
+		expect(query.service_point_id).toBeUndefined();
+		expect(query.status_ids).toBeUndefined();
+		expect(query.issued_from).toBeUndefined();
+		expect(query.received_to).toBeUndefined();
+		expect(query).toMatchObject({
+			handoff_person: '7',
+			handoff_side: 'issue',
+			handoff_device_type: 'Часы + наушники',
+			handoff_from: '2026-11-01',
+			handoff_to: '2026-11-30'
+		});
+		expect(appliedFilters(view, ctx)).toEqual([
+			{
+				id: 'handoff',
+				label: 'Выдача: № 7 · 01.11.2026 – 30.11.2026 · Все точки · Часы + наушники'
+			}
+		]);
+		const cleared = withoutFilter({ ...view, query: 'часы' }, 'handoff');
+		expect(cleared).toEqual({ ...defaultView(), chips: ['all'], query: 'часы' });
+		expect(viewToQuery(cleared, STATUSES, 1).service_point_id).toBe(1);
+	});
+
+	it('точка операции передаётся отдельно от текущей точки, «Все» не задаёт вид действия', () => {
+		const href = handoffOrdersHref({ person: 'open', point_id: 3 }, '/reports?tab=handoffs');
+		const view = viewFromSearch(new URL(href, 'http://localhost').searchParams);
+		const query = viewToQuery(view, STATUSES, 1);
+		expect(query).toMatchObject({ handoff_person: 'open', handoff_point_id: 3 });
+		expect(query.handoff_side).toBeUndefined();
+		expect(query.service_point_id).toBeUndefined();
+	});
 
 	it('each chosen filter is a chip; removing one leaves the others', () => {
 		const v: OrdersView = {

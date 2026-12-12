@@ -28,7 +28,7 @@
 		items: readonly OrderListItem[];
 		canCash: boolean;
 		isIssued?: (statusId: number) => boolean;
-		onchoose: (stamp: boolean, requests?: ReadonlyMap<number, IssueRequest>) => void;
+		onchoose: (stamp: boolean, requests: ReadonlyMap<number, IssueRequest>) => void;
 	} = $props();
 
 	type Row = {
@@ -68,24 +68,17 @@
 
 	function choose(stamp: boolean) {
 		if (!open || invalid) return;
-		const requests =
-			canCash && active.length
-				? new Map<number, IssueRequest>(
-						rows.map((r) => [
-							r.order.id,
-							{
-								expected_paid: r.order.paid,
-								...(!r.issued && r.amount
-									? {
-											payment: r.amount,
-											payment_method: r.method,
-											payment_time: paymentTime(r.time)
-										}
-									: {})
-							}
-						])
-					)
-				: undefined;
+		const requests = new Map<number, IssueRequest>(
+			active.map((r) => {
+				const request: IssueRequest = canCash ? { expected_paid: r.order.paid } : {};
+				if (canCash && r.amount) {
+					request.payment = r.amount;
+					request.payment_method = r.method;
+					request.payment_time = paymentTime(r.time);
+				}
+				return [r.order.id, request];
+			})
+		);
 		open = false;
 		onchoose(stamp, requests);
 	}

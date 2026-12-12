@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "paths": {
     "/api/v1/about": {
@@ -3191,6 +3191,76 @@
         "operationId": "export_orders",
         "parameters": [
           {
+            "name": "receiver",
+            "in": "query",
+            "description": "Приёмщик последнего обращения, ID пользователя или open.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issuer",
+            "in": "query",
+            "description": "Кто выдал устройство после последнего приёма, ID пользователя или open.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "handoff_person",
+            "in": "query",
+            "description": "Выборка из отчёта, ID пользователя или open. Требуется reports_view.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "handoff_side",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HandoffSide"
+            }
+          },
+          {
+            "name": "handoff_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "handoff_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "handoff_point_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "handoff_device_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "query",
             "in": "query",
             "description": "Слова поиска по тексту заказа и клиента; все слова должны найтись. Пусто — без поиска.",
@@ -4297,6 +4367,76 @@
         "operationId": "list_orders",
         "parameters": [
           {
+            "name": "receiver",
+            "in": "query",
+            "description": "Приёмщик последнего обращения, ID пользователя или open.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issuer",
+            "in": "query",
+            "description": "Кто выдал устройство после последнего приёма, ID пользователя или open.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "handoff_person",
+            "in": "query",
+            "description": "Выборка из отчёта, ID пользователя или open. Требуется reports_view.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "handoff_side",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HandoffSide"
+            }
+          },
+          {
+            "name": "handoff_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "handoff_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "handoff_point_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "handoff_device_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "query",
             "in": "query",
             "description": "Слова поиска по тексту заказа и клиента; все слова должны найтись. Пусто — без поиска.",
@@ -4681,6 +4821,45 @@
               "application/json": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/handoff-people": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Участники приёма и выдачи в действующих заказах.",
+        "operationId": "handoff_people",
+        "responses": {
+          "200": {
+            "description": "Сотрудники для фильтров",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HandoffPerson"
+                  }
                 }
               }
             }
@@ -6163,6 +6342,189 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/handoffs": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Приём и выдача устройств по сотрудникам за период (право reports_view).",
+        "operationId": "handoff_report",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Итоги по сотрудникам",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/handoffs/details": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Принятые и выданные сотрудником устройства (право reports_view).",
+        "operationId": "handoff_details",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "person",
+            "in": "query",
+            "description": "Номер учётной записи или open для работы без входа.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "side",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HandoffSide"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница действий",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPage"
                 }
               }
             }
@@ -11829,6 +12191,169 @@
           }
         }
       },
+      "HandoffKind": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "warranty",
+          "issue"
+        ]
+      },
+      "HandoffPage": {
+        "type": "object",
+        "description": "Страница операций, включая общую численность выборки.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandoffRow"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "HandoffPerson": {
+        "type": "object",
+        "description": "В списках сотрудников показываем последнее известное имя.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "HandoffReport": {
+        "type": "object",
+        "required": [
+          "rows",
+          "received",
+          "issued"
+        ],
+        "properties": {
+          "issued": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandoffSummary"
+            }
+          }
+        }
+      },
+      "HandoffRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "order_id",
+          "kind",
+          "at",
+          "device"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "device": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Номер действия. Один заказ может встречаться несколько раз."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HandoffKind"
+          },
+          "order_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "HandoffSide": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "issue"
+        ]
+      },
+      "HandoffStamp": {
+        "type": "object",
+        "description": "Автор отдельного действия. Пустой номер означает работу без входа.",
+        "required": [
+          "user_id",
+          "name",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "HandoffSummary": {
+        "type": "object",
+        "required": [
+          "person",
+          "received",
+          "issued"
+        ],
+        "properties": {
+          "issued": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "person": {
+            "$ref": "#/components/schemas/HandoffPerson"
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "ImportJob": {
         "type": "object",
         "description": "Состояние импорта, запущенного из интерфейса (одна задача на сервер).",
@@ -13193,6 +13718,8 @@
           "status_id",
           "received_at",
           "issued_at",
+          "received_by",
+          "issued_by",
           "device_type",
           "brand",
           "model",
@@ -13350,6 +13877,17 @@
             "description": "Когда выдан (местное время предприятия); пусто, если не выдан.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
+          "issued_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandoffStamp",
+                "description": "Последняя подтверждённая выдача с момента этого приёма."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "malfunction": {
             "type": "string",
             "description": "Неисправность со слов клиента."
@@ -13395,6 +13933,17 @@
             "format": "local-date-time",
             "description": "Когда принят (местное время предприятия).",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "received_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandoffStamp",
+                "description": "Кто принял устройство при последнем обращении."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "serial": {
             "type": "string",
@@ -13519,6 +14068,8 @@
           "id",
           "received_at",
           "issued_at",
+          "received_by",
+          "issued_by",
           "client_id",
           "client_name",
           "client_phone",
@@ -13635,6 +14186,16 @@
             "description": "Когда выдан (местное время предприятия); пусто, если не выдан.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
+          "issued_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandoffStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "malfunction": {
             "type": "string",
             "description": "Неисправность со слов клиента."
@@ -13676,6 +14237,16 @@
             "format": "local-date-time",
             "description": "Когда принят (местное время предприятия).",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "received_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandoffStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "serial": {
             "type": "string",
@@ -15151,6 +15722,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер нового статуса."
+          },
+          "undo_issue_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Итоговая версия отменяемой выдачи. Обычная смена статуса её не отменяет."
           }
         },
         "additionalProperties": false

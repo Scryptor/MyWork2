@@ -12,6 +12,7 @@
 	import type { ReportTotals } from '$api/ReportTotals';
 	import type { OrderReport } from '$api/OrderReport';
 	import { errorReason } from '#lib/api/client.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import {
 		debtReport,
 		downloadOrderReport,
@@ -23,8 +24,10 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatDateRange, isoDay } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { onOrderChanged } from '#lib/orders/events.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import DebtsReport from '#lib/reports/DebtsReport.svelte';
+	import HandoffsReport from '#lib/reports/HandoffsReport.svelte';
 	import MovesReportView from '#lib/reports/MovesReport.svelte';
 	import OrdersReport from '#lib/reports/OrdersReport.svelte';
 	import ReportOrdersPanel from '#lib/reports/ReportOrdersPanel.svelte';
@@ -53,6 +56,7 @@
 	let today = $state(isoDay(serverClock.now()));
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
 	const query = $derived(reportQuery(view, today));
+	const handoffs = $derived(view.tab === 'handoffs');
 	const moves = $derived(view.tab === 'moves');
 	const debts = $derived(view.tab === 'debts');
 	const receipts = $derived(view.tab === 'receipts');
@@ -64,6 +68,7 @@
 	);
 	const tabItems = [
 		{ value: 'orders', label: t.orders },
+		{ value: 'handoffs', label: t.handoffs },
 		{ value: 'receipts', label: t.receipts },
 		{ value: 'moves', label: t.moves },
 		{ value: 'debts', label: t.debts }
@@ -80,7 +85,7 @@
 	// The view the address is going to have: a change made before the last one has arrived builds on it.
 	let pending: ReportView | null = null;
 	async function navigate(change: (v: ReportView) => ReportView, replace = false) {
-		if (view.point && orderPanel.id !== null && !(await orderPanel.close())) return;
+		if ((view.point || handoffs) && orderPanel.id !== null && !(await orderPanel.close())) return;
 		const next = change({ ...(pending ?? view), point: undefined });
 		const search = reportViewToSearch(next);
 		if (search === reportViewToSearch(pending ?? view)) return;
@@ -120,10 +125,30 @@
 	}
 
 	let revision = $state(0);
+	$effect(() => {
+		if (!canView || !handoffs || reversed || orderPanel.id !== null) return;
+		// Объединяем местное изменение и его сетевое уведомление. Без входа доступны
+		// только местные события. Пока открыта панель, обновление ждёт её закрытия.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		function refresh() {
+			if (timer !== undefined) return;
+			timer = setTimeout(() => {
+				timer = undefined;
+				revision++;
+			}, 150);
+		}
+		const stopLocal = onOrderChanged(refresh);
+		const stopRemote = watchListChanges('orders', refresh);
+		return () => {
+			clearTimeout(timer);
+			stopLocal();
+			stopRemote();
+		};
+	});
 	let wasViewingOrder = false;
 	$effect(() => {
 		const viewing = orderPanel.id !== null;
-		if (wasViewingOrder && !viewing && (details || debts)) untrack(() => revision++);
+		if (wasViewingOrder && !viewing && (details || debts || handoffs)) untrack(() => revision++);
 		wasViewingOrder = viewing;
 	});
 
@@ -189,7 +214,7 @@
 		void queryKey;
 		void revision;
 		if (!canView) return;
-		if (reversed) {
+		if (reversed || handoffs) {
 			untrack(() => {
 				controller?.abort();
 				controller = null;
@@ -243,15 +268,40 @@
 				(tab) =>
 					navigate((v) => ({
 						...v,
-						tab: tab === 'moves' || tab === 'debts' || tab === 'receipts' ? tab : 'orders'
+						tab:
+							tab === 'moves' || tab === 'debts' || tab === 'receipts' || tab === 'handoffs'
+								? tab
+								: 'orders'
 					}))
 			}
 		/>
-		{#if !debts}<ReportFilters {view} {today} onchange={navigate} />{/if}
+		{#if !debts}
+			<ReportFilters
+				{view}
+				{today}
+				onchange={(change, replace) =>
+					navigate((v) => ({ ...change(v), handoffPage: undefined }), replace)}
+			/>
+		{/if}
 		{#if error}
 			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
 		{/if}
-		{#if debts ? outstanding : moves ? transfers : receipts ? received : report}
+		{#if handoffs && !reversed}
+			<HandoffsReport
+				{view}
+				{today}
+				{revision}
+				onchange={(change, replace) => {
+					// Итоги могли прийти уже после открытия заказа. Исправление адреса подождёт закрытия.
+					if (!replace || orderPanel.id === null) void navigate(change, replace);
+				}}
+				onorder={(id, ids) =>
+					void orderPanel.open(id, {
+						neighbors: () => ids,
+						back: { label: t.backToHandoffs, href: resolve(`reports?${reportViewToSearch(view)}`) }
+					})}
+			/>
+		{:else if debts ? outstanding : moves ? transfers : receipts ? received : report}
 			<div class="body" class:stale={loading} aria-busy={loading}>
 				{#if debts && outstanding}
 					<DebtsReport

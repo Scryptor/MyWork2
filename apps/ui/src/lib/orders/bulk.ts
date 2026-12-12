@@ -104,11 +104,13 @@ export function failureText(
 
 /** What the selection bar changes. */
 export type BulkChange =
+	| { kind: 'status'; statusId: number; stamp?: never; requests?: never }
 	| {
 			kind: 'status';
 			statusId: number;
-			stamp?: boolean;
-			requests?: ReadonlyMap<number, IssueRequest>;
+			stamp: boolean;
+			/** Только заказы, которые на момент подтверждения ещё не выданы. */
+			requests: ReadonlyMap<number, IssueRequest>;
 	  }
 	/** `masterId` null — «Снять мастера»; `name` — for the toast. */
 	| { kind: 'master'; masterId: number | null; name: string }
@@ -174,17 +176,26 @@ async function putBack(
 	before: Order,
 	row: BulkRow,
 	api: BulkApi,
-	ctx: BulkContext
+	stampedAt: string | undefined,
+	dateFailures: BulkFailure[]
 ): Promise<Order> {
 	switch (change.kind) {
 		case 'status': {
 			// Back to an issued status: as it was, no new date.
-			let o = await api.changeStatus(row.id, row.version, {
+			const issued = change.requests?.has(row.id);
+			const version = issued ? (await api.getOrder(row.id)).version : row.version;
+			const o = await api.changeStatus(row.id, version, {
 				status_id: before.status_id,
+				...(issued && { undo_issue_version: row.version }),
 				stamp_issued_at: false
 			});
-			if (before.issued_at === null && o.issued_at !== null && ctx.canClearIssuedAt) {
-				o = await api.updateOrder(row.id, o.version, { issued_at: null });
+			if (stampedAt !== undefined && o.issued_at === stampedAt) {
+				try {
+					return await api.updateOrder(row.id, o.version, { issued_at: null });
+				} catch (e) {
+					// Отмена уже прошла. Обновим список и сообщим отдельно о дате.
+					dateFailures.push({ id: row.id, error: asApiError(e) });
+				}
 			}
 			return o;
 		}
@@ -240,9 +251,15 @@ export async function performBulk(
 		const current = await api.getOrder(row.id);
 		before.set(row.id, current);
 		if (change.kind === 'status' && change.requests) {
-			const req = change.requests.get(row.id);
-			if (!req || current.version !== row.version)
+			if (current.version !== row.version)
 				throw new ApiError(409, 'conflict', ru.order.issueChanged, null);
+			const req = change.requests.get(row.id);
+			// Между двумя статусами вида «Выдан» меняется только статус.
+			if (!req) {
+				if (current.status_id === change.statusId)
+					throw new ApiError(409, 'conflict', ru.order.alreadyIssued(row.id, false), null);
+				return send(change, row, api);
+			}
 			const { order, replayed } = await (deps.issue ?? issueOrder)(row.id, row.version, {
 				...req,
 				status_id: change.statusId,
@@ -263,12 +280,22 @@ export async function performBulk(
 
 	const r = await runBulk(items.map(rowOf), apply, runDeps);
 	if (r.done.length > 0) {
+		const stamped = new Map<number, string>();
+		if (change.kind === 'status' && change.stamp && ctx.canClearIssuedAt) {
+			for (const { id, issued_at } of r.done) {
+				if (before.get(id)!.issued_at === null && issued_at !== null) stamped.set(id, issued_at);
+			}
+		}
 		undo.push(doneText(change, r.done.length, ctx), async () => {
+			const dateFailures: BulkFailure[] = [];
 			const back = await runBulk(
 				r.done.map(rowOf),
-				(row) => putBack(change, before.get(row.id)!, row, api, ctx),
+				(row) => putBack(change, before.get(row.id)!, row, api, stamped.get(row.id), dateFailures),
 				runDeps
 			);
+			if (dateFailures.length > 0) {
+				toast.show({ message: failureText(dateFailures, ru.bulk.dateFailed), tone: 'danger' });
+			}
 			if (back.failed.length > 0) {
 				toast.show({ message: failureText(back.failed, ru.bulk.undoFailed), tone: 'danger' });
 			}

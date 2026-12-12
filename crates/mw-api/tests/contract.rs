@@ -154,7 +154,9 @@ fn parameters_match_their_paths() {
                     }
                     "query" => {
                         let required = p["required"].as_bool().unwrap_or(false);
-                        if path == "/api/v1/reports/orders/details" && matches!(name, "from" | "to")
+                        if (path == "/api/v1/reports/orders/details"
+                            && matches!(name, "from" | "to"))
+                            || (path == "/api/v1/reports/handoffs/details" && name == "person")
                         {
                             assert!(required, "{at}: для расшифровки нужен параметр {name}");
                         } else {
@@ -179,7 +181,7 @@ fn parameters_match_their_paths() {
     }
 }
 
-/// Каждая строка «Карты API» (153, включая `openapi.json`) описана в документе OpenAPI.
+/// Каждая строка «Карты API» описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
     let api = serde_json::to_value(mw_api::openapi()).unwrap();
@@ -191,8 +193,11 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 157, "{ops:#?}");
+    assert_eq!(ops.len(), 160, "{ops:#?}");
     for expected in [
+        "GET /api/v1/orders/handoff-people",
+        "GET /api/v1/reports/handoffs",
+        "GET /api/v1/reports/handoffs/details",
         "GET /api/v1/clients/{id}/attachments",
         "POST /api/v1/clients/{id}/attachments",
         "POST /api/v1/dictionary-items/{id}/stock-preview",

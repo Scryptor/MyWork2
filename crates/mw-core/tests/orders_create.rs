@@ -10,6 +10,84 @@ use mw_domain::status::StatusKind;
 use sea_orm::EntityTrait;
 
 #[tokio::test]
+async fn handoffs_use_the_acting_user() -> Result<(), CoreError> {
+    use mw_core::{Actor, OrderPatch};
+    use mw_db::entity::{audit_log, order_handoff, user};
+    use mw_domain::permission::PermissionSet;
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder, Set};
+
+    for t in cores().await {
+        let c = &t.core;
+        let role = role_id_by_name(c, "Администратор").await;
+        for (id, name) in [(11, "Анна"), (22, "Павел"), (33, "Игорь")] {
+            user::Entity::insert(user::ActiveModel {
+                id: Set(id),
+                login: Set(name.into()),
+                login_key: Set(mw_domain::search::normalize_search(name)),
+                display_name: Set(name.into()),
+                is_master: Set(id == 22),
+                active: Set(true),
+                role_id: Set(role),
+                password_hash: Set(String::new()),
+                password_scheme: Set("argon2".into()),
+                created_at: Set(c.now()),
+                updated_at: Set(c.now()),
+                ..Default::default()
+            })
+            .exec(c.db())
+            .await?;
+        }
+        let receiver = Actor::for_tests(
+            Some(11),
+            "Анна",
+            PermissionSet::from_codes(["orders_create"]),
+        );
+        for (id, name) in [(33, "Игорь"), (22, "Павел")] {
+            let issuer = Actor::for_tests(Some(id), name, PermissionSet::all());
+            let new = NewOrder {
+                request_key: Some(format!("intake-{id}")),
+                ..sample_new_order()
+            };
+            let order = c.create_order(&receiver, new.clone()).await?;
+            let (replay, repeated) = c.create_order_marked(&issuer, new).await?;
+            assert!(repeated);
+            assert_eq!(replay, order);
+            let ready = c
+                .update_order(
+                    &issuer,
+                    order.id,
+                    order.version,
+                    OrderPatch {
+                        master_user_id: Some(Some(22)),
+                        work_done: Some("Замена экрана".into()),
+                        final_price: Some(Some(Money::ZERO)),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let issued = c.issue_order(&issuer, order.id, ready.version).await?;
+            assert_eq!(issued.received_by.unwrap().user_id, Some(11));
+            assert_eq!(issued.issued_by.unwrap().user_id, Some(id));
+            let rows = order_handoff::Entity::find()
+                .filter(order_handoff::Column::OrderId.eq(order.id))
+                .order_by_asc(order_handoff::Column::AuditId)
+                .all(c.db())
+                .await?;
+            let mut actors = vec![];
+            for row in rows {
+                let entry = audit_log::Entity::find_by_id(row.audit_id)
+                    .one(c.db())
+                    .await?
+                    .unwrap();
+                actors.push(entry.user_id);
+            }
+            assert_eq!(actors, [Some(11), Some(id)]);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn intake_creates_client_order_barcode_and_audit() -> Result<(), CoreError> {
     for t in cores().await {
         let o = t

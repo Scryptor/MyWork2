@@ -247,6 +247,107 @@ async fn refusal(env: &Env) {
 }
 
 #[tokio::test]
+async fn handoffs_survive_restore() -> Result<(), CoreError> {
+    use mw_db::entity::{audit_log, order_handoff};
+
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let p = prepare(&env).await;
+        let kept = order_handoff::Entity::find()
+            .all(&p.db)
+            .await?
+            .into_iter()
+            .find(|row| row.order_id == 1)
+            .unwrap();
+        let entry = audit_log::Entity::find_by_id(kept.audit_id)
+            .one(&p.db)
+            .await?
+            .unwrap();
+        assert_eq!(entry.action, "order.created");
+        p.core.request_restore(&admin(), &p.name).await?;
+        close(p.core, p.db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        assert_eq!(order_handoff::Entity::find().all(&db).await?, [kept]);
+        assert_eq!(
+            audit_log::Entity::find_by_id(entry.id).one(&db).await?,
+            Some(entry)
+        );
+        close(core, db).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError> {
+    use mw_db::entity::audit_log;
+    use mw_domain::status::StatusKind;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        // Старая программа сохранила выданный заказ и два события в журнале.
+        let db = mw_db::connect(&mw_db::sqlite_url(&env.data.join("mywork.db"))).await?;
+        mw_db::migrate_up_to(&db, 34).await?;
+        let old = Core::open(db.clone(), clock(), "UTC")
+            .await?
+            .with_attachments_dir(env.data.clone())
+            .with_backups();
+        let client = old
+            .create_client(
+                &admin(),
+                mw_core::NewClient {
+                    full_name: "Клиент".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let now = old.now();
+        let order = order::ActiveModel {
+            client_id: Set(client.id),
+            status_id: Set(status_id_by_kind(&old, StatusKind::Issued).await),
+            received_at: Set(now),
+            issued_at: Set(Some(now)),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
+        for action in ["order.created", "order.status_changed"] {
+            audit_log::ActiveModel {
+                action: Set(action.into()),
+                at: Set(now),
+                order_id: Set(Some(order.id)),
+                user_name: Set("Тест".into()),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await?;
+        }
+        let backup = old.create_backup(&admin(), BackupKind::Manual).await?;
+        close(old, db).await;
+
+        let (current, db) = env.open().await;
+        current.request_restore(&admin(), &backup.name).await?;
+        close(current, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        let restored = core.get_order(&admin(), order.id).await?;
+        assert_eq!(restored.received_by.unwrap().at, now);
+        assert_eq!(restored.issued_by, None);
+        close(core, db).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn restore_brings_back_the_base_and_the_files() {
     for env in envs().await {
         if !env.sqlite() {

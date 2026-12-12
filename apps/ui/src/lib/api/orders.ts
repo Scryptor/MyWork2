@@ -2,6 +2,7 @@ import type { OrderWarrantyCase } from '$api/OrderWarrantyCase';
 import type { OrderPayments } from '$api/OrderPayments';
 import type { NewOrderPayment } from '$api/NewOrderPayment';
 import type { AuditPage } from '$api/AuditPage';
+import type { HandoffPerson } from '$api/HandoffPerson';
 import type { IssueRequest } from '$api/IssueRequest';
 import type { NewOrderComment } from '$api/NewOrderComment';
 import type { OrderComment } from '$api/OrderComment';
@@ -21,6 +22,9 @@ import { request, requestWithHeaders } from './client.js';
 
 export const listOrders = (q: OrderListQuery, signal?: AbortSignal) =>
 	request<OrderPage>('GET', '/orders', { query: q, signal });
+
+export const handoffPeople = (signal?: AbortSignal) =>
+	request<HandoffPerson[]>('GET', '/orders/handoff-people', { signal });
 
 export const getOrder = (id: number, signal?: AbortSignal) =>
 	request<Order>('GET', `/orders/${id}`, { signal });

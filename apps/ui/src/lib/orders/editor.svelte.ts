@@ -114,32 +114,30 @@ export function createOrderEditor(initial: Order, opts: EditorOptions = {}): Ord
 export async function revertStatus(
 	id: number,
 	statusId: number,
-	opts: Pick<EditorOptions, 'api' | 'emit'> = {}
+	opts: Pick<EditorOptions, 'api' | 'emit'> & { issueVersion?: number } = {}
 ): Promise<Order> {
 	const api = opts.api ?? DEFAULT_API;
 	const emit = opts.emit ?? emitOrderChanged;
 	const current = await api.getOrder(id);
 	const o = await api.changeStatus(id, current.version, {
 		status_id: statusId,
+		...(opts.issueVersion !== undefined && { undo_issue_version: opts.issueVersion }),
 		stamp_issued_at: false
 	});
 	emit(o);
 	return o;
 }
 
-/**
- * «Отменить» of an issue: the status before it and, when the order had no issue date before, none again
- * (`clearIssuedAt` needs the right `order_dates_edit`; without it the date stays).
- */
+/** Снимаем лишь дату, проставленную этой выдачей и не исправленную с тех пор. */
 export async function revertIssue(
 	id: number,
-	back: { statusId: number; clearIssuedAt: boolean },
+	back: { statusId: number; issueVersion: number; stampedAt: string | null },
 	opts: Pick<EditorOptions, 'api' | 'emit'> = {}
 ): Promise<Order> {
 	const api = opts.api ?? DEFAULT_API;
 	const emit = opts.emit ?? emitOrderChanged;
-	let o = await revertStatus(id, back.statusId, opts);
-	if (back.clearIssuedAt && o.issued_at !== null) {
+	let o = await revertStatus(id, back.statusId, { ...opts, issueVersion: back.issueVersion });
+	if (back.stampedAt !== null && o.issued_at === back.stampedAt) {
 		o = await api.updateOrder(id, o.version, { issued_at: null });
 		emit(o);
 	}

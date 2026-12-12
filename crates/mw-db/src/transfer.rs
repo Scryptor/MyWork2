@@ -60,6 +60,7 @@ fn tables() -> Vec<Table> {
         table(legacy_import::Entity),
         table(legacy_row::Entity),
         table(audit_log::Entity),
+        table(order_handoff::Entity),
     ]
 }
 

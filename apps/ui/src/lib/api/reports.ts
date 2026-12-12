@@ -1,6 +1,10 @@
 import type { ReceiptsReport } from '$api/ReceiptsReport';
 import type { ReceiptsReportQuery } from '$api/ReceiptsReportQuery';
 import type { DebtReport } from '$api/DebtReport';
+import type { HandoffDetailsQuery } from '$api/HandoffDetailsQuery';
+import type { HandoffPage } from '$api/HandoffPage';
+import type { HandoffReport } from '$api/HandoffReport';
+import type { HandoffReportQuery } from '$api/HandoffReportQuery';
 import type { MovesReport } from '$api/MovesReport';
 import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportDetails } from '$api/OrderReportDetails';
@@ -15,6 +19,12 @@ const UNNAMED_REPORT = 'report.xlsx';
 /** The report of the issued orders; `signal` calls a request off when the view has changed. */
 export const orderReport = (query: OrderReportQuery, signal?: AbortSignal) =>
 	request<OrderReport>('GET', '/reports/orders', { query, signal });
+
+export const handoffReport = (query: HandoffReportQuery, signal?: AbortSignal) =>
+	request<HandoffReport>('GET', '/reports/handoffs', { query, signal });
+
+export const handoffDetails = (query: HandoffDetailsQuery, signal?: AbortSignal) =>
+	request<HandoffPage>('GET', '/reports/handoffs/details', { query, signal });
 
 /** The same report as a file of Excel, given to the user under the name the server chose. */
 export async function downloadOrderReport(query: OrderReportQuery): Promise<void> {

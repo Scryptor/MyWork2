@@ -1,5 +1,7 @@
 // The view of «Отчёты»: the tab, the period, the grouping and the filters. It lives in the address like
 // the other lists; `reportQuery` turns it into the server's query.
+import type { HandoffReportQuery } from '$api/HandoffReportQuery';
+import type { HandoffSide } from '$api/HandoffSide';
 import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
 import type { ReportGroupBy } from '$api/ReportGroupBy';
@@ -7,8 +9,14 @@ import type { ReportStep } from '$api/ReportStep';
 import { daysInMonth, isoDay, parseLocalDateTime } from '#lib/format/date.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
+export type HandoffColumn = 'name' | 'received' | 'issued';
+
 export interface ReportView {
-	tab: 'orders' | 'moves' | 'debts' | 'receipts';
+	tab: 'orders' | 'handoffs' | 'moves' | 'debts' | 'receipts';
+	person?: string;
+	side?: HandoffSide;
+	handoffSort?: { columnId: HandoffColumn; descending: boolean };
+	handoffPage?: number;
 	/** Клиент, для которого показана расшифровка долга. */
 	clientId?: number;
 	period: PeriodKind;
@@ -50,7 +58,10 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 		'master';
 	const tab = p.get('tab');
 	const view: ReportView = {
-		tab: tab === 'moves' || tab === 'debts' || tab === 'receipts' ? tab : 'orders',
+		tab:
+			tab === 'moves' || tab === 'debts' || tab === 'receipts' || tab === 'handoffs'
+				? tab
+				: 'orders',
 		period,
 		from: period === 'custom' ? day(p.get('from')) : null,
 		to: period === 'custom' ? day(p.get('to')) : null,
@@ -71,6 +82,20 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 	if (view.tab === 'debts' && client) view.clientId = client;
 	const point = day(p.get('point'));
 	if (view.tab === 'orders' && point) view.point = point;
+	if (view.tab === 'handoffs') {
+		const person = p.get('person');
+		if (person && (person === 'open' || Number.isSafeInteger(positive(person))))
+			view.person = person;
+		const side = p.get('side');
+		if (side === 'intake' || side === 'issue') view.side = side;
+		const sort = p.get('sort') ?? '';
+		const columnId = sort.replace(/^-/, '');
+		if (columnId === 'name' || columnId === 'received' || columnId === 'issued') {
+			view.handoffSort = { columnId, descending: sort.startsWith('-') };
+		}
+		const page = positive(p.get('page'));
+		if (page && page > 1 && Number.isSafeInteger(page)) view.handoffPage = page;
+	}
 	return view;
 }
 
@@ -91,6 +116,15 @@ export function reportViewToSearch(v: ReportView): string {
 	if (v.brand) out.push(['b', v.brand]);
 	if (v.source) out.push(['s', v.source]);
 	if (v.tab === 'orders' && v.point) out.push(['point', v.point]);
+	if (v.tab === 'handoffs') {
+		if (v.person) out.push(['person', v.person]);
+		if (v.side) out.push(['side', v.side]);
+		if (v.handoffSort) {
+			const { columnId, descending } = v.handoffSort;
+			out.push(['sort', (descending ? '-' : '') + columnId]);
+		}
+		if (v.handoffPage && v.handoffPage > 1) out.push(['page', String(v.handoffPage)]);
+	}
 	return out.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
 }
 
@@ -115,6 +149,15 @@ export function movesQuery(v: ReportView, today: string): MovesReportQuery {
 	if (from !== null) q.from = from;
 	if (to !== null) q.to = to;
 	if (v.servicePointId !== undefined) q.service_point_id = v.servicePointId;
+	return q;
+}
+
+/** Учитывается точка операции, фильтры по мастеру, бренду и источнику здесь не действуют. */
+export function handoffQuery(v: ReportView, today: string): HandoffReportQuery {
+	const { service_point_id, ...period } = movesQuery(v, today);
+	const q: HandoffReportQuery = period;
+	if (service_point_id !== undefined) q.point_id = service_point_id;
+	if (v.deviceType) q.device_type = v.deviceType;
 	return q;
 }
 

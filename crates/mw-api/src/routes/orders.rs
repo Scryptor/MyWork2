@@ -34,12 +34,27 @@ pub(super) async fn list_orders(
 ) -> Result<Json<OrderPage>, ApiError> {
     let limit = q.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
     let offset = q.offset.unwrap_or(0);
-    let (filter, sort) = q.into_filter_and_sort();
+    let (filter, sort) = q.into_filter_and_sort()?;
     let page = state
         .core
         .list_orders(&actor, &filter, sort, limit, offset)
         .await?;
     Ok(Json(page.into()))
+}
+
+/// Участники приёма и выдачи в действующих заказах.
+#[utoipa::path(
+    get,
+    path = "/api/v1/orders/handoff-people",
+    tag = "Заказы",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Сотрудники для фильтров", body = [mw_core::HandoffPerson]))
+)]
+pub(super) async fn handoff_people(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Json<Vec<mw_core::HandoffPerson>>, ApiError> {
+    Ok(Json(state.core.handoff_people(&actor).await?))
 }
 
 /// Сводка: заказы по статусам и сколько требуют внимания (достаточно войти).
@@ -233,6 +248,14 @@ pub(super) async fn change_order_status(
     Query(v): Query<VersionParam>,
     Json(body): Json<StatusChange>,
 ) -> Result<Json<Order>, ApiError> {
+    if let Some(version) = body.undo_issue_version {
+        return Ok(Json(
+            state
+                .core
+                .undo_issue(&actor, id, v.version, body.status_id, version)
+                .await?,
+        ));
+    }
     Ok(Json(
         state
             .core

@@ -11,4 +11,8 @@ status_id: number,
 /**
  * Ставить ли дату выдачи при переходе в вид «выдан»; по умолчанию да.
  */
-stamp_issued_at?: boolean, };
+stamp_issued_at?: boolean, 
+/**
+ * Итоговая версия отменяемой выдачи. Обычная смена статуса её не отменяет.
+ */
+undo_issue_version?: number, };

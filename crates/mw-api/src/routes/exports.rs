@@ -27,7 +27,7 @@ pub(super) async fn export_orders(
     CurrentActor(actor): CurrentActor,
     Query(q): Query<OrderExportQuery>,
 ) -> Result<Response, ApiError> {
-    let (filter, sort) = q.into_filter_and_sort();
+    let (filter, sort) = q.into_filter_and_sort()?;
     Ok(export_response(
         state.core.export_orders_xlsx(&actor, &filter, sort).await?,
     ))

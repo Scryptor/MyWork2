@@ -33,10 +33,11 @@ pub use dto::{
     BarcodeQuery, BlockCode, BlockCodeRequest, CaptionPatch, ChangePasswordRequest,
     ClientExportQuery, ClientListQuery, ClientPage, ClientSuggestionsQuery, ContactsExportQuery,
     CurrentUser, DictionaryListQuery, DictionaryValue, DocumentBatch, DocumentFieldsQuery,
-    DocumentFormat, DocumentPages, DocumentQuery, HistoryQuery, IncludeArchived, LegacyImportCheck,
-    LegacyImportStart, LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint,
-    NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery,
-    OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
+    DocumentFormat, DocumentPages, DocumentQuery, HandoffDetailsQuery, HandoffPage,
+    HandoffReportQuery, HistoryQuery, IncludeArchived, LegacyImportCheck, LegacyImportStart,
+    LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint, NextOrderNumber,
+    OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery, OrderPage,
+    OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
     ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
     StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
 };
@@ -193,6 +194,7 @@ impl Modify for CommonDoc {
     mw_core::OrderValueField,
     mw_domain::documents::DocumentKind,
     dto::DocumentFormat,
+    mw_core::HandoffSide,
     mw_core::ReportGroupBy
 )))]
 struct ApiDoc;

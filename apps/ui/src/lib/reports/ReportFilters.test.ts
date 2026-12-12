@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReportView } from './view.js';
@@ -11,6 +11,8 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 	app: { points: [], can: () => true }
 }));
 
+import { listMasters } from '#lib/api/masters.js';
+import { orderValues } from '#lib/api/orders.js';
 import ReportFilters from './ReportFilters.svelte';
 
 const view: ReportView = {
@@ -125,4 +127,21 @@ describe('ReportFilters', () => {
 		expect(onchange).toHaveBeenCalled();
 		for (const call of onchange.mock.calls) expect(call[1]).toBe(true);
 	});
+});
+
+it('приём и выдача сразу показывает период, точку и тип устройства и не запрашивает мастеров', async () => {
+	vi.mocked(listMasters).mockClear();
+	vi.mocked(orderValues).mockClear();
+	const current: ReportView = { ...view, tab: 'handoffs', handoffPage: 2 };
+	const onchange = vi.fn();
+	render(ReportFilters, { view: current, today, onchange });
+	expect(periodTrigger()).toBeVisible();
+	expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Все точки');
+	expect(screen.queryByRole('button', { name: /Ещё фильтры/ })).toBeNull();
+	const device = screen.getByRole('combobox', { name: 'Тип устройства' });
+	await userEvent.type(device, 'Часы');
+	await userEvent.tab();
+	expect(onchange.mock.calls.at(-1)?.[0](current)).toMatchObject({ deviceType: 'Часы' });
+	await waitFor(() => expect(orderValues).toHaveBeenCalledWith('device_type', 'Часы'));
+	expect(listMasters).not.toHaveBeenCalled();
 });

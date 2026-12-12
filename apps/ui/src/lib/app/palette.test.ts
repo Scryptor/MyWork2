@@ -240,6 +240,16 @@ describe('createPaletteSearch', () => {
 });
 
 describe('loadRecent', () => {
+	it('сохраняет приёмщика и выдающего при загрузке недавнего заказа', async () => {
+		const received_by = { user_id: 3, name: 'Ирина', at: '2026-12-01T10:00:00' };
+		const issued_by = { user_id: 7, name: 'Олег', at: '2026-12-01T13:00:00' };
+		const rows = await loadRecent([5], {
+			getOrder: async (id) => order(id, { received_by, issued_by }),
+			getClient: async (id) => client(id)
+		});
+		expect(rows[0]).toMatchObject({ received_by, issued_by });
+	});
+
 	it('keeps the order of the numbers, adds the client and skips orders that are gone', async () => {
 		const getOrder = vi.fn(async (id: number) => {
 			if (id === 2) throw new ApiError(404, 'not_found', 'Нет', null);

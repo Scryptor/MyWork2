@@ -82,14 +82,15 @@ pub use legacy_templates::LegacyTemplate;
 pub use mobile::{MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket, MobileUpload};
 pub use mw_domain::issue::NoRepairOutcome;
 pub use orders::{
-    ClientRef, IssueRequest, IssuedFilter, NewOrder, NewOrderComment, NewOrderPayment,
-    NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch, OrderPayment,
-    OrderPayments, OrderSort, OrderSortField, OrderSummary, OrderValueField, OrderWarrantyCase,
-    StatusCount, WithoutRepair,
+    ClientRef, HandoffActor, HandoffKind, HandoffPerson, HandoffStamp, IssueRequest, IssuedFilter,
+    NewOrder, NewOrderComment, NewOrderPayment, NewWarrantyCase, Order, OrderComment, OrderFilter,
+    OrderListItem, OrderPatch, OrderPayment, OrderPayments, OrderSort, OrderSortField,
+    OrderSummary, OrderValueField, OrderWarrantyCase, StatusChange, StatusCount, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{
-    ClientDebt, DebtOrder, DebtReport, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
+    ClientDebt, DebtOrder, DebtReport, HandoffFilter, HandoffReport, HandoffRow, HandoffSelection,
+    HandoffSide, HandoffSummary, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
     OrderReportDetails, OrderReportGroup, ReceiptDay, ReceiptTotals, ReceiptsReport,
     ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
 };

@@ -1,6 +1,7 @@
 import type { OrderListItem } from '$api/OrderListItem';
 import type { Snippet } from 'svelte';
 import { describe, expect, it } from 'vitest';
+import { columnPrefsKey, loadColumnPrefs, saveColumnPrefs } from '#lib/ui/table/column-prefs.js';
 import { ORDER_COLUMN_IDS, SORT_FIELD, orderColumns, type OrderColumnId } from './columns.js';
 
 const cell = (() => {}) as unknown as Snippet<[OrderListItem]>;
@@ -25,6 +26,8 @@ describe('orderColumns', () => {
 			'flags'
 		]);
 		expect(columns.filter((c) => c.hiddenByDefault).map((c) => c.id)).toEqual([
+			'receiver',
+			'issuer',
 			'phone',
 			'type',
 			'serial',
@@ -35,6 +38,34 @@ describe('orderColumns', () => {
 			'remaining',
 			'barcode'
 		]);
+	});
+
+	it('по обе стороны от мастера можно включить приёмщика и выдающего', () => {
+		const ids = columns.map((c) => c.id);
+		const i = ids.indexOf('master');
+		expect(ids.slice(i - 1, i + 2)).toEqual(['receiver', 'master', 'issuer']);
+		expect(columns[i - 1]?.flex).toBe(true);
+		expect(columns[i + 1]?.flex).toBe(true);
+	});
+
+	it('встраивает новые колонки в старый вид рядом с мастером, сохраняя ручной порядок', () => {
+		const key = 'orders';
+		try {
+			saveColumnPrefs(key, {
+				order: ['device', 'master', 'id'],
+				hidden: ['id'],
+				widths: { master: 142 }
+			});
+			const upgraded = loadColumnPrefs(key, columns);
+			expect(upgraded.order.slice(0, 5)).toEqual(['device', 'receiver', 'master', 'issuer', 'id']);
+			expect(upgraded.hidden).toEqual(expect.arrayContaining(['id', 'receiver', 'issuer']));
+			expect(upgraded.widths.master).toBe(142);
+			const order = ['issuer', 'id', 'master', 'receiver', 'device'];
+			saveColumnPrefs(key, { ...upgraded, order });
+			expect(loadColumnPrefs(key, columns).order.slice(0, 5)).toEqual(order);
+		} finally {
+			localStorage.removeItem(columnPrefsKey(key));
+		}
 	});
 
 	it.each(['paid', 'remaining'])('%s is a hidden numeric column without sorting', (id) => {
@@ -69,7 +100,9 @@ describe('orderColumns', () => {
 			'Устройство',
 			'Неисправность',
 			'Статус',
+			'Приёмщик',
 			'Мастер',
+			'Выдал',
 			'Сумма',
 			'Отметки',
 			'Телефон',

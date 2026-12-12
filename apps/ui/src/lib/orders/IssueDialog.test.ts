@@ -7,8 +7,9 @@ import { printSettings } from '#lib/print/settings.svelte.js';
 import IssueDialog from './IssueDialogHarness.test-helper.svelte';
 
 const canCash = vi.hoisted(() => vi.fn(() => true));
+const me = vi.hoisted(() => ({ open_mode: false, name: 'Тестова Анна Александровна' }));
 vi.mock('#lib/app/context.svelte.js', () => ({
-	app: { can: canCash, settings: { issue_required: [] } }
+	app: { can: canCash, me, settings: { issue_required: [] } }
 }));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
@@ -42,6 +43,23 @@ const take = () => screen.queryByRole('switch', { name: 'Принять опла
 const amount = () => screen.getByRole('textbox', { name: 'Сумма оплаты' });
 const submit = () => screen.getByRole('button', { name: 'Выдать и напечатать' });
 const withoutPrint = () => screen.getByRole('button', { name: 'Выдать без печати' });
+
+it('указывает вошедшего сотрудника рядом с обеими командами выдачи', () => {
+	show();
+	const signature = screen.getByText('Выдаёт Тестова Анна Александровна');
+	expect(signature.parentElement).toContainElement(submit());
+	expect(signature.parentElement).toContainElement(withoutPrint());
+});
+
+it('в открытом режиме не ставит персональную подпись', () => {
+	me.open_mode = true;
+	try {
+		show();
+		expect(screen.queryByText(/Выдаёт/)).toBeNull();
+	} finally {
+		me.open_mode = false;
+	}
+});
 
 it('после выдачи коллегой оставляет несохранённый текст и цену для копирования без повторной выдачи', async () => {
 	const { ui, onissue, props, rerender } = show();

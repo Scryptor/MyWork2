@@ -35,6 +35,49 @@ fn sheet(bytes: Vec<u8>, name: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+#[tokio::test]
+async fn handoff_export_includes_only_distinct_orders_of_the_selected_person()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let id = make_master(&t.core, "Анна").await;
+        let employee = mw_core::Actor::for_tests(
+            Some(id),
+            "Анна",
+            mw_domain::permission::PermissionSet::all(),
+        );
+        let order = t.core.create_order(&employee, sample_new_order()).await?;
+        t.core.create_order(&admin(), sample_new_order()).await?;
+        t.core
+            .update_settings(
+                &admin(),
+                mw_core::SettingsPatch {
+                    issue_required: Some(vec![]),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        t.core
+            .issue_order(&employee, order.id, order.version)
+            .await?;
+        let filter = OrderFilter {
+            handoff: Some(mw_core::HandoffSelection {
+                actor: mw_core::HandoffActor::User(id),
+                filter: Default::default(),
+                side: None,
+            }),
+            ..Default::default()
+        };
+        let file = t
+            .core
+            .export_orders_xlsx(&admin(), &filter, OrderSort::default())
+            .await?;
+        let rows = sheet(file.bytes, "Заказы");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][0], order.id.to_string());
+    }
+    Ok(())
+}
+
 const ORDER_COLUMNS: [&str; 27] = [
     "№ заказа",
     "Принят",

@@ -17,6 +17,7 @@ use sea_orm::{ConnectionTrait, FromQueryResult, StatementBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::handoffs::{handoffs_by_order, latest_matches};
 use super::{PaymentSums, payment_sums_by_order};
 use crate::page::validate_page;
 use crate::sql::text_sort;
@@ -62,6 +63,10 @@ pub struct OrderFilter {
     pub master: Option<String>,
     /// Мастер — пользователь.
     pub master_user_id: Option<i64>,
+    pub receiver: Option<crate::HandoffActor>,
+    pub issuer: Option<crate::HandoffActor>,
+    /// Переход из отчёта по действиям, включая предыдущие обращения.
+    pub handoff: Option<crate::HandoffSelection>,
     /// Принят не раньше (включительно).
     pub received_from: Option<NaiveDateTime>,
     /// Принят не позже (включительно).
@@ -133,6 +138,10 @@ pub struct OrderListItem {
     /// Когда выдан (местное время предприятия); пусто, если не выдан.
     #[schema(required = true)]
     pub issued_at: Option<NaiveDateTime>,
+    #[schema(required = true)]
+    pub received_by: Option<crate::HandoffStamp>,
+    #[schema(required = true)]
+    pub issued_by: Option<crate::HandoffStamp>,
     /// Номер клиента.
     pub client_id: i64,
     /// Имя клиента.
@@ -222,11 +231,13 @@ struct Row {
 }
 
 impl OrderListItem {
-    fn from_row(r: Row, sums: PaymentSums) -> Self {
+    fn from_row(r: Row, sums: PaymentSums, stamps: super::handoffs::OrderHandoffs) -> Self {
         Self {
             id: r.id,
             received_at: r.received_at,
             issued_at: r.issued_at,
+            received_by: stamps.received_by,
+            issued_by: stamps.issued_by,
             client_id: r.client_id,
             client_name: r.client_name,
             client_phone: r.client_phone,
@@ -375,11 +386,13 @@ impl Core {
         let rows = Row::find_by_statement(stmt).all(&self.db).await?;
         let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
         let mut payments = payment_sums_by_order(&self.db, &ids).await?;
+        let mut stamps = handoffs_by_order(&self.db, &ids).await?;
         Ok(rows
             .into_iter()
             .map(|row| {
                 let sums = payments.remove(&row.id).unwrap_or_default();
-                OrderListItem::from_row(row, sums)
+                let pair = stamps.remove(&row.id).unwrap_or_default();
+                OrderListItem::from_row(row, sums, pair)
             })
             .collect())
     }
@@ -417,6 +430,15 @@ impl Core {
         }
         if let Some(id) = filter.master_user_id {
             cond = cond.add(o(order::Column::MasterUserId).eq(id));
+        }
+        if let Some(person) = filter.receiver {
+            cond = cond.add(latest_matches(person, false));
+        }
+        if let Some(person) = filter.issuer {
+            cond = cond.add(latest_matches(person, true));
+        }
+        if let Some(selection) = &filter.handoff {
+            cond = cond.add(selection.order_condition(actor)?);
         }
         if let Some(v) = filter.need_call {
             cond = cond.add(o(order::Column::NeedCall).eq(v));

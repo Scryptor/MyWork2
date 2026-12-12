@@ -59,6 +59,28 @@ impl std::fmt::Debug for WithoutRepair {
     }
 }
 
+/// Смена статуса заказа.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusChange {
+    /// Номер нового статуса.
+    pub status_id: i64,
+    /// Ставить ли дату выдачи при переходе в вид «выдан»; по умолчанию да.
+    #[serde(default = "default_true")]
+    #[schema(default = true)]
+    #[ts(as = "Option<bool>", optional)]
+    pub stamp_issued_at: bool,
+    /// Итоговая версия отменяемой выдачи. Обычная смена статуса её не отменяет.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub undo_issue_version: Option<i64>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Выдача заказа: необязательный выдающий статус и оплата в той же транзакции.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -329,6 +351,12 @@ pub struct Order {
     /// Когда выдан (местное время предприятия); пусто, если не выдан.
     #[schema(required = true)]
     pub issued_at: Option<NaiveDateTime>,
+    /// Кто принял устройство при последнем обращении.
+    #[schema(required = true)]
+    pub received_by: Option<crate::HandoffStamp>,
+    /// Последняя подтверждённая выдача с момента этого приёма.
+    #[schema(required = true)]
+    pub issued_by: Option<crate::HandoffStamp>,
     /// Тип устройства.
     pub device_type: String,
     /// Бренд.
@@ -427,6 +455,8 @@ impl From<order::Model> for Order {
             status_id: m.status_id,
             received_at: m.received_at,
             issued_at: m.issued_at,
+            received_by: None,
+            issued_by: None,
             device_type: m.device_type,
             brand: m.brand,
             model: m.model,
