@@ -486,16 +486,16 @@
 				{#if order}<span class="device">{deviceOf(order)}</span>{/if}
 			</div>
 			{#if order}
+				{#if media}
+					{#key order.id}
+						<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} full />
+					{/key}
+				{/if}
 				<div class="actions">
-					{#if media}
-						{#key order.id}
-							<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} full />
-						{/key}
-					{/if}
 					{#if !issued}
 						<Button
 							variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
-							shortcut="Mod+Enter"
+							shortcut={display.phone ? undefined : 'Mod+Enter'}
 							disabled={!canEdit}
 							onclick={() => orderActions.openIssue()}>{t.issue}</Button
 						>
@@ -608,8 +608,10 @@
 		gap: var(--space-2);
 		min-width: 0;
 	}
+	.identity {
+		flex: 1;
+	}
 	.actions {
-		margin-inline-start: auto;
 		flex: none;
 	}
 	h1 {
@@ -702,6 +704,11 @@
 		padding: var(--space-3) var(--space-3) var(--space-8);
 	}
 	:global([data-width='xs']) .title {
+		flex-wrap: wrap;
+	}
+	:global([data-width='xs']) .actions {
+		flex-basis: 100%;
+		justify-content: flex-end;
 		flex-wrap: wrap;
 	}
 </style>

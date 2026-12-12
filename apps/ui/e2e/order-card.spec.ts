@@ -508,10 +508,16 @@ test('на телефоне при 150 % видны прошлая выдача 
 	const card = cardOf(page);
 	await expect(card.getByText(/^выдавался /)).toBeInViewport({ ratio: 0.99 });
 	await expect(card.getByText(/1\s?001 день назад/)).toBeInViewport({ ratio: 0.99 });
-	await expect(card.getByRole('button', { name: /^Выдать/ })).toBeInViewport({ ratio: 0.99 });
+	const folder = card.getByRole('button', { name: 'Открыть папку заказа', exact: true });
+	await expect(folder).toBeInViewport({ ratio: 0.99 });
+	const issue = card.getByRole('button', { name: /^Выдать/ });
+	await expect(issue).toBeInViewport({ ratio: 0.99 });
 	await expect(card.getByRole('button', { name: 'Печать', exact: true })).toBeInViewport({
 		ratio: 0.99
 	});
+	// Папка в строке номера оставляет место для длинного сочетания клавиш на Linux и Windows.
+	const box = (await folder.boundingBox())!;
+	expect(box.y + box.height).toBeLessThanOrEqual((await issue.boundingBox())!.y);
 });
 
 test('правка дат в карточке сохраняет день приёма и выдачи', async ({ page, request }) => {
