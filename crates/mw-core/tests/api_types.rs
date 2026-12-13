@@ -321,6 +321,7 @@ where
             ("payment_time", "string"),
         ],
         "DictionaryRename" => &[("stock_preview", "string")],
+        "StockPut" | "NewOrderPart" => &[("service_point_id", "number")],
         _ => &[],
     };
     for &(field, ty) in optional {
@@ -396,9 +397,21 @@ fn request_bodies_agree_on_required_fields() {
         json!({ "code": "B", "label": "", "shelves": 3, "cells_per_shelf": 5, "service_point_id": null }),
     );
     check_new::<StockCellRef>(json!({ "rack_id": 1, "shelf": 1, "cell": 1 }));
-    check_new::<StockPut>(
-        json!({ "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1 }),
-    );
+    check_new::<StockPut>(json!({
+        "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1, "service_point_id": 0
+    }));
+    check_new::<mw_core::NewOrderPart>(json!({
+        "stock_item_id": 1, "quantity": 1, "service_point_id": 1, "request_key": "p-1"
+    }));
+    check_new::<mw_core::StockBalanceUpdate>(json!({
+        "version": 1, "service_point_id": 1, "quantity": 2, "restock_threshold": null
+    }));
+    check_new::<mw_core::StockTransfer>(json!({
+        "version": 1, "from": 0, "to": 2, "quantity": 1
+    }));
+    check_new::<mw_core::StockPointAssignment>(json!({
+        "items": [{ "id": 1, "version": 1 }], "service_point_id": 1
+    }));
     check_new::<StockMove>(json!({
         "from": { "rack_id": 1, "shelf": 1, "cell": 1 },
         "to": { "rack_id": 1, "shelf": 1, "cell": 2 }, "quantity": 1 }));
@@ -411,6 +424,37 @@ fn request_bodies_agree_on_required_fields() {
         "prepayment": 1000, "payment_method": "cash", "payment_time": "11:15:00",
         "warranty": "30 дней", "need_call": false, "need_parts": false,
         "attachment_draft": null, "request_key": null
+    }));
+}
+
+#[test]
+fn omitted_stock_point_round_trips_and_zero_explicitly_means_unassigned() {
+    fn check<T: serde::Serialize + DeserializeOwned>(mut body: serde_json::Value) {
+        let old: T = serde_json::from_value(body.clone()).unwrap();
+        assert!(
+            serde_json::to_value(old)
+                .unwrap()
+                .get("service_point_id")
+                .is_none()
+        );
+        body["service_point_id"] = json!(0);
+        let unassigned: T = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(unassigned).unwrap()["service_point_id"],
+            0
+        );
+        body["service_point_id"] = json!(null);
+        assert!(serde_json::from_value::<T>(body).is_err());
+    }
+    check::<mw_core::NewStockItem>(json!({ "name": "Матрица" }));
+    let schema =
+        serde_json::to_value(<mw_core::NewStockItem as utoipa::PartialSchema>::schema()).unwrap();
+    assert_eq!(schema["properties"]["service_point_id"]["default"], 0);
+    check::<StockPut>(json!({
+        "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1
+    }));
+    check::<mw_core::NewOrderPart>(json!({
+        "stock_item_id": 1, "quantity": 1, "request_key": "p-1"
     }));
 }
 

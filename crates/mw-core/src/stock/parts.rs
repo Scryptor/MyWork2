@@ -82,8 +82,13 @@ pub struct NewOrderPart {
     /// Номер позиции склада.
     pub stock_item_id: i64,
     /// Источник списания. Если не передан, используется точка заказа. Ноль — без точки.
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
+    #[schema(nullable = false)]
     pub service_point_id: Option<i64>,
     /// Сколько штук списать: 1…1 000 000.
     pub quantity: i64,

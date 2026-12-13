@@ -137,8 +137,13 @@ pub struct StockCellRef {
 #[serde(deny_unknown_fields)]
 pub struct StockPut {
     /// Точка свободного остатка. 0 — явно без точки.
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
+    #[schema(nullable = false)]
     pub service_point_id: Option<i64>,
     /// Ячейка.
     pub place: StockCellRef,
@@ -197,9 +202,14 @@ pub(crate) fn stock_item(
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct NewStockItem {
-    /// Точка свободного остатка. 0 — явно без точки.
-    #[serde(default)]
+    /// Без ячейки по умолчанию 0 (без точки). При выборе ячейки пропустите поле или укажите точку шкафа.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
+    #[schema(nullable = false, default = 0)]
     pub service_point_id: Option<i64>,
     /// Категория. Если не выбрана, позиция появится в разделе «Без категории».
     pub category_id: Option<i64>,

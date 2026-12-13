@@ -7,7 +7,7 @@ import type { StockCellRef } from "./StockCellRef";
  */
 export type NewStockItem = { 
 /**
- * Точка свободного остатка. 0 — явно без точки.
+ * Без ячейки по умолчанию 0 (без точки). При выборе ячейки пропустите поле или укажите точку шкафа.
  */
 service_point_id?: number, 
 /**
