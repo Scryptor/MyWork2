@@ -10,6 +10,7 @@
 	import { listDictionary } from '#lib/api/catalogs.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import { createStockItem, listStockRacks } from '#lib/api/stock.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -18,10 +19,11 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
-	import { cellOptions } from './places.js';
+	import { cellOptions, pointName } from './places.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import { stockCount } from './summary.svelte.js';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
@@ -31,12 +33,15 @@
 		legacyPending = false,
 		categories = [],
 		categoryId = null,
+		preferredPoint,
 		oncreated
 	}: {
 		open: boolean;
 		legacyPending?: boolean;
 		categories?: StockCategory[];
 		categoryId?: number | null;
+		/** null — явно выбрано «Без точки», undefined — все точки. */
+		preferredPoint?: number | null;
 		oncreated: (item: StockItem) => void;
 	} = $props();
 
@@ -68,6 +73,12 @@
 	/** The cells to put the whole quantity into; none without racks: then there is no field. */
 	let cells = $state.raw<ReturnType<typeof cellOptions>>([]);
 	let cellText = $state('');
+	const points = $derived(app.points.filter((p) => !p.archived));
+	const pointItems = $derived([
+		...points.map((p) => ({ value: p.id, label: p.name })),
+		{ value: 0, label: pointName(points, null) }
+	]);
+	let point = $state(0);
 	const items = (values: string[]) => values.map((value) => ({ value }));
 
 	// Every opening starts from an empty form and fresh dictionaries (the settings may have changed).
@@ -79,6 +90,10 @@
 			priceInvalid = false;
 			cellText = '';
 			cells = [];
+			const suggested = preferredPoint === undefined ? app.point : preferredPoint;
+			point =
+				points.find((p) => p.id === suggested)?.id ??
+				(preferredPoint === undefined && points.length === 1 ? points[0]!.id : 0);
 			let current = true;
 			void Promise.all(KINDS.map((k) => listDictionary(k).catch(() => []))).then((lists) => {
 				// Without them the fields still take any text.
@@ -90,7 +105,14 @@
 			// Without the racks (or without their list) the position is made with no cell.
 			void listStockRacks({})
 				.then((racks) => {
-					if (current) cells = cellOptions(racks);
+					if (current)
+						cells = cellOptions(
+							racks.filter(
+								(r) =>
+									r.service_point_id === null || points.some((p) => p.id === r.service_point_id)
+							),
+							points
+						);
 				})
 				.catch(() => {});
 			stopLoading = () => (current = false);
@@ -104,7 +126,7 @@
 	});
 
 	/** The name the server will make when this one stays empty: shown as the hint of the field. */
-	const derived = $derived(
+	const generatedName = $derived(
 		[form.part_type, form.device_type, form.brand, form.model, form.color]
 			.map((v) => v.trim())
 			.filter((v) => v !== '')
@@ -117,6 +139,7 @@
 		busy = true;
 		try {
 			const text = (v: string) => v.trim();
+			const place = cells.find((c) => c.value === cellText)?.ref ?? null;
 			const body: NewStockItem = {
 				name: text(form.name),
 				category_id: form.category_id,
@@ -129,7 +152,9 @@
 				quantity: form.quantity,
 				price: form.price,
 				restock_threshold: form.restock_threshold,
-				place: cells.find((c) => c.value === cellText)?.ref ?? null
+				place,
+				// Сервер сверит, что за время заполнения шкаф не перенесли на другую точку.
+				...(place || point ? { service_point_id: point } : {})
 			};
 			const item = await createStockItem(body);
 			stockCount.refresh();
@@ -159,7 +184,7 @@
 		<TextInput
 			label={STOCK_FIELDS.name}
 			hint={t.nameHint}
-			placeholder={derived}
+			placeholder={generatedName}
 			autocomplete="off"
 			maxlength={200}
 			error={errors.name}
@@ -226,17 +251,42 @@
 				bind:value={form.restock_threshold}
 			/>
 		</div>
-		{#if cells.length > 0}
-			<Combobox
-				label={t.places.cell}
-				placeholder={t.places.cellPlaceholder}
-				items={cells}
-				allowCustom={false}
-				hint={t.places.addHint}
-				error={errors.place}
-				bind:value={cellText}
-			/>
-		{/if}
+		<div class="grid">
+			{#if points.length > 0}
+				<Select
+					label={ru.stock.map.rack.point}
+					items={pointItems}
+					error={errors.service_point_id}
+					bind:value={
+						() => point,
+						(value) => {
+							if (value === null || value === point) return;
+							point = value;
+							cellText = '';
+						}
+					}
+				/>
+			{/if}
+			{#if cells.length > 0}
+				<div>
+					<Combobox
+						label={t.places.cell}
+						placeholder={t.places.cellPlaceholder}
+						items={cells}
+						allowCustom={false}
+						hint={cellText ? undefined : t.places.addHint}
+						error={errors.place}
+						bind:value={cellText}
+						onselect={(value) => (point = cells.find((c) => c.value === value)?.pointId ?? 0)}
+					/>
+					{#if cellText}
+						<Button size="sm" variant="ghost" disabled={busy} onclick={() => (cellText = '')}>
+							{t.map.unplaced}
+						</Button>
+					{/if}
+				</div>
+			{/if}
+		</div>
 		<Textarea
 			label={STOCK_FIELDS.note}
 			maxlength={2000}

@@ -10,6 +10,26 @@ import StockFields from './StockFieldsHarness.test-helper.svelte';
 const api = vi.hoisted(() => ({ stockOriginalText: vi.fn() }));
 vi.mock('#lib/api/stock.js', () => api);
 
+it('при двух источниках только показывает общий остаток и разрешает править общий порог', () => {
+	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
+	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
+	render(StockFields, {
+		item: stockItem({
+			balances: [
+				{ service_point_id: 1, quantity: 3, unplaced: 3, restock_threshold: null },
+				{ service_point_id: 2, quantity: 2, unplaced: 2, restock_threshold: 1 }
+			]
+		}),
+		autosave,
+		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
+	});
+	const count = screen.getByRole('textbox', { name: 'Количество' });
+	expect(count).toBeDisabled();
+	expect(count).toHaveValue('5');
+	expect(screen.getByRole('textbox', { name: 'Докупить при' })).toBeEnabled();
+	autosave.dispose();
+});
+
 it('показывает путь категории при конфликте, включая снятие категории', async () => {
 	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
 	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
@@ -53,6 +73,7 @@ it('lets the operator shorten a long name in several saves and read the original
 		created_at: '2026-12-12T10:00:00',
 		updated_at: '2026-12-12T10:00:00',
 		version: 1,
+		balances: [{ service_point_id: null, quantity: 1, unplaced: 1, restock_threshold: null }],
 		places: [],
 		unplaced: 1
 	};
@@ -75,5 +96,19 @@ it('lets the operator shorten a long name in several saves and read the original
 	expect(screen.getByText(source)).toBeVisible();
 	expect(api.stockOriginalText).toHaveBeenCalledTimes(1);
 	expect(screen.queryByText('Исходное примечание из MyWork 2')).not.toBeInTheDocument();
+	autosave.dispose();
+});
+
+it('у привязанного остатка правка количества всегда требует подтверждения точки и версии', () => {
+	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
+	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
+	render(StockFields, {
+		item: stockItem({
+			balances: [{ service_point_id: 7, quantity: 5, unplaced: 5, restock_threshold: null }]
+		}),
+		autosave,
+		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
+	});
+	expect(screen.getByRole('textbox', { name: 'Количество' })).toBeDisabled();
 	autosave.dispose();
 });

@@ -9,6 +9,8 @@ import { place, rack, stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	putStock: vi.fn(),
+	saveStockBalance: vi.fn(),
+	transferStock: vi.fn(),
 	moveStock: vi.fn(),
 	unplaceStock: vi.fn(),
 	getStockItem: vi.fn(),
@@ -16,6 +18,10 @@ const api = vi.hoisted(() => ({
 	listStock: vi.fn()
 }));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/app/context.svelte.js', async () => {
+	const { POINTS } = await import('#lib/app/fixtures.test-helper.js');
+	return { app: { points: [...POINTS, { ...POINTS[0], id: 3, name: 'Север' }], point: 1 } };
+});
 
 import Harness from './StockPlacesHarness.test-helper.svelte';
 
@@ -59,6 +65,150 @@ afterEach(() => {
 });
 
 describe('StockPlaces', () => {
+	const splitItem = () =>
+		stockItem({
+			quantity: 8,
+			unplaced: 5,
+			places: [{ ...place('B-2-4', 3), service_point_id: 1 }],
+			balances: [
+				{ service_point_id: 1, quantity: 5, unplaced: 2, restock_threshold: 6 },
+				{ service_point_id: 3, quantity: 2, unplaced: 2, restock_threshold: null },
+				{ service_point_id: null, quantity: 1, unplaced: 1, restock_threshold: null }
+			]
+		});
+
+	it('показывает остатки по точкам и отдельно без точки, не даёт править без права', () => {
+		const ed = editorOf(splitItem());
+		render(Harness, { editor: ed, racks, canEdit: false });
+		const center = screen.getByRole('group', { name: 'Центр' });
+		expect(center).toHaveTextContent('5 шт.');
+		expect(center).toHaveTextContent('B-2-4 · 3 шт.');
+		expect(center).toHaveTextContent('Не разложено: 2');
+		expect(center).toHaveTextContent('Докупить при 6');
+		expect(screen.getByRole('group', { name: 'Север' })).not.toHaveTextContent('B-2-4');
+		expect(screen.getByRole('group', { name: 'Точка не указана' })).toHaveTextContent('1 шт.');
+		expect(screen.queryByRole('button', { name: /Переместить|Остаток по точке/ })).toBeNull();
+	});
+
+	it('в ячейку кладёт только неразложенное из выбранной точки', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		const ed = editorOf(item);
+		api.putStock.mockResolvedValue(next(item, {}));
+		render(Harness, { editor: ed, racks: [{ ...racks[0]!, service_point_id: 1 }] });
+		const group = screen.getByRole('group', { name: 'Север' });
+		await ui.click(within(group).getByRole('button', { name: /^Положить/ }));
+		const dialog = within(screen.getByRole('dialog'));
+		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('2');
+		expect(dialog.queryByText(/Точка не указана/)).toBeNull();
+		await ui.type(dialog.getByRole('combobox', { name: 'Ячейка' }), 'A-1');
+		await ui.click(await option());
+		expect(dialog.getByText('Север → Центр')).toBeInTheDocument();
+		await ui.click(dialog.getByRole('button', { name: 'Положить' }));
+		expect(api.putStock).toHaveBeenCalledWith(7, {
+			place: { rack_id: 1, shelf: 1, cell: 1 },
+			quantity: 2,
+			service_point_id: 3
+		});
+	});
+
+	it('пополняет пустую точку и сохраняет индивидуальный порог, не меняя общий', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({
+			quantity: 0,
+			unplaced: 0,
+			balances: [{ service_point_id: 1, quantity: 0, unplaced: 0, restock_threshold: null }]
+		});
+		const ed = editorOf(item);
+		api.saveStockBalance.mockResolvedValue(next(item, { quantity: 8, unplaced: 8 }));
+		render(Harness, { editor: ed, racks: [] });
+		expect(screen.getByText(/Чтобы пополнить запас/)).toBeInTheDocument();
+		await ui.click(screen.getByRole('button', { name: 'Остаток по точке' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Остаток по точке' }));
+		expect(dialog.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
+		const input = dialog.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(input);
+		await ui.type(input, '8');
+		await ui.click(dialog.getByRole('checkbox', { name: 'Свой порог для этой точки' }));
+		const threshold = dialog.getByRole('textbox', { name: 'Докупить при' });
+		await ui.clear(threshold);
+		await ui.type(threshold, '3');
+		await ui.click(dialog.getByRole('button', { name: 'Сохранить' }));
+		await waitFor(() =>
+			expect(api.saveStockBalance).toHaveBeenCalledWith(7, {
+				version: 1,
+				service_point_id: 1,
+				quantity: 8,
+				restock_threshold: 3
+			})
+		);
+		expect(ed.item.quantity).toBe(8);
+		expect(ed.item.restock_threshold).toBe(2);
+	});
+
+	it('предлагает пополнить опустевшую точку, даже если на других есть детали', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		item.quantity -= 2;
+		item.unplaced -= 2;
+		item.balances[1] = { service_point_id: 3, quantity: 0, unplaced: 0, restock_threshold: null };
+		render(Harness, { editor: editorOf(item), racks });
+		const group = within(screen.getByRole('group', { name: 'Север' }));
+		await ui.click(group.getByRole('button', { name: 'Пополнить' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Остаток по точке' }));
+		expect(dialog.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Север');
+		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('0');
+	});
+
+	it('перемещает между точками, дождавшись автосохранения полей позиции', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		const ed = editorOf(item);
+		api.updateStockItem.mockResolvedValue(next(item, { note: 'x' }));
+		api.transferStock.mockResolvedValue(next(item, { version: 3 }));
+		render(Harness, { editor: ed, racks });
+		ed.autosave.commit('note', 'x');
+		await ui.click(screen.getByRole('button', { name: 'Переместить' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Переместить между точками' }));
+		expect(dialog.getByRole('combobox', { name: 'Откуда' })).toHaveTextContent('Центр');
+		dialog.getByRole('combobox', { name: 'Куда' }).focus();
+		await ui.keyboard('{Enter}');
+		await ui.click(await screen.findByText('Север', { selector: '[role="option"]' }));
+		const qty = dialog.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(qty);
+		await ui.type(qty, '4');
+		expect(dialog.getByText(/из ячеек/)).toBeInTheDocument();
+		await ui.click(dialog.getByRole('button', { name: 'Переместить' }));
+		await waitFor(() =>
+			expect(api.transferStock).toHaveBeenCalledWith(7, {
+				version: 2,
+				from: 1,
+				to: 3,
+				quantity: 4
+			})
+		);
+		expect(ed.item.version).toBe(3);
+	});
+
+	it('при конфликте обновляет остаток и не повторяет перемещение без подтверждения', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		const ed = editorOf(item);
+		api.transferStock.mockRejectedValue(new ApiError(409, 'conflict', 'Запись изменена', null));
+		api.getStockItem.mockResolvedValue(next(item, {}));
+		render(Harness, { editor: ed, racks });
+		await ui.click(screen.getByRole('button', { name: 'Переместить' }));
+		const dialog = within(await screen.findByRole('dialog'));
+		dialog.getByRole('combobox', { name: 'Куда' }).focus();
+		await ui.keyboard('{Enter}');
+		await ui.click(await screen.findByText('Север', { selector: '[role="option"]' }));
+		await ui.click(dialog.getByRole('button', { name: 'Переместить' }));
+		expect(await dialog.findByRole('alert')).toHaveTextContent(/Позиция изменилась/);
+		expect(dialog.getByRole('button', { name: 'Переместить' })).toBeDisabled();
+		expect(api.transferStock).toHaveBeenCalledTimes(1);
+		expect(ed.item.version).toBe(2);
+	});
+
 	it('lists places and the unplaced rest', () => {
 		const ed = editorOf(stockItem({ quantity: 5, places: [place('B-2-4', 3)], unplaced: 2 }));
 		render(Harness, { editor: ed, racks });
@@ -97,7 +247,8 @@ describe('StockPlaces', () => {
 		await waitFor(() => expect(api.putStock).toHaveBeenCalled());
 		expect(api.putStock).toHaveBeenCalledWith(7, {
 			place: { rack_id: 2, shelf: 2, cell: 4 },
-			quantity: 2
+			quantity: 2,
+			service_point_id: 0
 		});
 		expect(api.updateStockItem.mock.invocationCallOrder[0]).toBeLessThan(
 			api.putStock.mock.invocationCallOrder[0]!

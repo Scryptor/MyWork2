@@ -367,7 +367,11 @@
 			{@const ed = editor}
 			{#key ed}
 				{#if parts && orderActions.reviewParts}
-					<OrderParts {parts} onreviewed={() => orderActions.finishReview()} />
+					<OrderParts
+						{parts}
+						pointId={ed.order.service_point_id}
+						onreviewed={() => orderActions.finishReview()}
+					/>
 				{/if}
 				<OrderFields
 					order={ed.order}
@@ -397,7 +401,14 @@
 				<Card padding="none">
 					<div class="extras">
 						{#if parts && !orderActions.reviewParts}
-							<div><OrderParts panel {parts} orderDeleted={ed.order.deleted_at !== null} /></div>
+							<div>
+								<OrderParts
+									panel
+									{parts}
+									pointId={ed.order.service_point_id}
+									orderDeleted={ed.order.deleted_at !== null}
+								/>
+							</div>
 						{/if}
 						{#if media}<div><OrderPhotos panel {media} readonly={!canEdit} /></div>{/if}
 						<div>

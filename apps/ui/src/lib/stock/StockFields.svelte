@@ -20,6 +20,7 @@
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, MAX_TEXT_CHARS, MAX_NOTE_CHARS } from './fields.js';
 	import { categoryPath } from './categories.js';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
+	import { balanceText } from './balance-text.js';
 
 	let {
 		item,
@@ -27,6 +28,7 @@
 		categories = [],
 		dictionaries,
 		readonly = false,
+		hasPoints = false,
 		errors = {},
 		conflicts = new Map(),
 		flashed = new Set(),
@@ -41,6 +43,7 @@
 		dictionaries: Record<'part_type' | 'device_type' | 'brand' | 'color', string[]>;
 		/** No editing (no right to edit the stock). */
 		readonly?: boolean;
+		hasPoints?: boolean;
 		/** What the server said is wrong with a field. */
 		errors?: Partial<Record<string, string>>;
 		conflicts?: ReadonlyMap<StockEditField, StockConflict>;
@@ -52,6 +55,11 @@
 
 	const t = ru.stock;
 	const o = ru.order;
+	// После перемещения всего остатка итог не меняется. Автосохранение могло бы
+	// повторить старую правку уже на другой точке, поэтому количество меняем по версии точки.
+	const localQuantity = $derived(
+		hasPoints || item.balances?.some((balance) => balance.service_point_id !== null)
+	);
 
 	/** What the field shows: own unsaved value, or the position's. */
 	const shown = <K extends StockEditField>(f: K): StockValues[K] => autosave.value(f, item[f]);
@@ -189,7 +197,8 @@
 			max={MAX_STOCK_QUANTITY}
 			label={STOCK_FIELDS[f]}
 			help={f === 'restock_threshold' ? ru.help.stock.threshold : undefined}
-			disabled={readonly || conflicts.has(f)}
+			hint={!readonly && f === 'quantity' && localQuantity ? balanceText.totalHint : undefined}
+			disabled={readonly || conflicts.has(f) || (f === 'quantity' && localQuantity)}
 			error={errors[f]}
 			value={shown(f)}
 			onchange={(v) => autosave.edit(f, v)}

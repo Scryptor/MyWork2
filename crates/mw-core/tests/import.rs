@@ -755,6 +755,7 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         let original_tree = core.stock_categories(&admin()).await.unwrap();
         let write_off = mw_core::NewOrderPart {
             stock_item_id: 1,
+            service_point_id: Some(0),
             quantity: 1,
             request_key: "before-replace".into(),
         };
@@ -858,6 +859,7 @@ async fn replace_wipes_the_stock_written_after_the_previous_import() {
         10,
         NewOrderPart {
             stock_item_id: item.id,
+            service_point_id: Some(point),
             quantity: 1,
             request_key: "r1".into(),
         },

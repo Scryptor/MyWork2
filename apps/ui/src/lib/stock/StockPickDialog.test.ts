@@ -7,6 +7,13 @@ import type { OrderPartsState } from '#lib/orders/parts.svelte.js';
 
 const api = vi.hoisted(() => ({ listStock: vi.fn(), getStockItem: vi.fn() }));
 vi.mock('#lib/api/stock.js', () => api);
+const context = vi.hoisted(() => ({
+	points: [
+		{ id: 1, name: 'Центр', archived: false },
+		{ id: 2, name: 'Север', archived: false }
+	]
+}));
+vi.mock('#lib/app/context.svelte.js', () => ({ app: context }));
 
 import Harness from './StockPickDialogHarness.test-helper.svelte';
 
@@ -29,6 +36,7 @@ const item = (over: Partial<StockItem> = {}): StockItem => ({
 	updated_at: '2026-11-24T10:00:00',
 	version: 1,
 	places: [],
+	balances: [{ service_point_id: null, quantity: 3, unplaced: 3, restock_threshold: null }],
 	unplaced: 3,
 	...over
 });
@@ -60,13 +68,104 @@ const partsWith = (add: OrderPartsState['add']): OrderPartsState => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	context.points[1]!.archived = false;
 });
 
 describe('StockPickDialog', () => {
+	it('для заказа без точки подставляет единственную действующую точку с остатком', async () => {
+		context.points[1]!.archived = true;
+		const ui = userEvent.setup();
+		const add = vi.fn().mockResolvedValue(undefined);
+		const local = item({
+			balances: [{ service_point_id: 1, quantity: 3, unplaced: 3, restock_threshold: null }]
+		});
+		api.listStock.mockResolvedValue({ items: [local], total: 1 });
+		render(Harness, { parts: partsWith(add) });
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		expect(screen.queryByRole('combobox', { name: 'Откуда списать' })).toBeNull();
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		expect(add).toHaveBeenCalledWith(5, 1, 1);
+	});
+
+	it('предлагает остаток точки заказа и ограничивает количество именно им', async () => {
+		const ui = userEvent.setup();
+		const add = vi.fn().mockResolvedValue(undefined);
+		const screenItem = item({
+			balances: [
+				{ service_point_id: 2, quantity: 2, unplaced: 2, restock_threshold: null },
+				{ service_point_id: 1, quantity: 1, unplaced: 1, restock_threshold: null }
+			]
+		});
+		api.listStock.mockResolvedValue({ items: [screenItem], total: 1 });
+		render(Harness, { parts: partsWith(add), pointId: 1 });
+		const row = await screen.findByRole('button', { name: /Дисплей/ });
+		expect(row).toHaveTextContent('Центр · 1 шт.');
+		expect(row).toHaveTextContent('Север · 2 шт.');
+		await ui.click(row);
+		expect(screen.getByRole('combobox', { name: 'Откуда списать' })).toHaveTextContent('Центр');
+		await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '3');
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		expect(add).toHaveBeenCalledWith(5, 1, 1);
+	});
+
+	it('не списывает с другой точки до явного выбора мастера', async () => {
+		const ui = userEvent.setup();
+		const add = vi.fn().mockResolvedValue(undefined);
+		const remote = item({
+			balances: [{ service_point_id: 2, quantity: 3, unplaced: 3, restock_threshold: null }]
+		});
+		api.listStock.mockResolvedValue({ items: [remote], total: 1 });
+		render(Harness, { parts: partsWith(add), pointId: 1 });
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		const send = screen.getByRole('button', { name: 'Списать' });
+		expect(send).toBeDisabled();
+		const source = screen.getByRole('combobox', { name: 'Откуда списать' });
+		expect(source).toHaveTextContent('Центр · 0 шт.');
+		source.focus();
+		await ui.keyboard('{Enter}');
+		await screen.findAllByRole('option', { hidden: true });
+		await ui.keyboard('{End}{Enter}');
+		expect(source).toHaveTextContent('Север · 3 шт.');
+		await ui.click(send);
+		expect(add).toHaveBeenCalledWith(5, 1, 2);
+	});
+
+	it('у прежнего остатка явно передаёт отсутствие точки даже для заказа с точкой', async () => {
+		const ui = userEvent.setup();
+		const add = vi.fn().mockResolvedValue(undefined);
+		api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+		render(Harness, { parts: partsWith(add), pointId: 1 });
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		expect(screen.getByRole('combobox', { name: 'Откуда списать' })).toHaveTextContent(
+			'Точка не указана'
+		);
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		expect(add).toHaveBeenCalledWith(5, 1, 0);
+	});
+
+	it('при нехватке не заменяет выбранный источник остатком другой точки', async () => {
+		const ui = userEvent.setup();
+		const remote = { service_point_id: 2, quantity: 2, unplaced: 2, restock_threshold: null };
+		const local = { service_point_id: 1, quantity: 1, unplaced: 1, restock_threshold: null };
+		const fresh = item({ version: 2, quantity: 2, unplaced: 2, balances: [remote] });
+		api.listStock
+			.mockResolvedValueOnce({ items: [item({ balances: [local, remote] })], total: 1 })
+			.mockResolvedValue({ items: [fresh], total: 1 });
+		api.getStockItem.mockResolvedValue(fresh);
+		render(Harness, {
+			parts: partsWith(vi.fn().mockRejectedValue(validation('quantity', 'not_enough_stock'))),
+			pointId: 1
+		});
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		await ui.click(screen.getByRole('button', { name: 'Списать' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('осталось 0');
+		expect(screen.getByRole('button', { name: 'Списать' })).toBeDisabled();
+	});
+
 	it('после нехватки обновляет и выбранную позицию, и соседнюю строку', async () => {
 		const ui = userEvent.setup();
 		const other = item({ id: 6, display_name: 'Стекло' });
-		const empty = item({ quantity: 0 });
+		const empty = item({ quantity: 0, unplaced: 0, balances: [] });
 		api.listStock
 			.mockResolvedValueOnce({ items: [item(), other], total: 2 })
 			.mockResolvedValue({ items: [empty, { ...other, quantity: 1 }], total: 2 });

@@ -305,6 +305,7 @@
 					autosave={ed.autosave}
 					{dictionaries}
 					readonly={!canEdit}
+					hasPoints={app.activePoints.length > 0}
 					{errors}
 					conflicts={ed.conflicts}
 					flashed={ed.flashed}

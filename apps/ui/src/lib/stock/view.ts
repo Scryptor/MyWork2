@@ -21,7 +21,7 @@ export interface StockView {
 	map: boolean;
 	/** Отдельный список удалённых позиций. */
 	deleted: boolean;
-	/** `point=`: the service point whose racks the map shows; `'none'` — the racks without one. */
+	/** null — весь склад, 'none' — остатки без точки, иначе номер точки списка и карты. */
 	point: number | typeof NO_POINT | null;
 }
 
@@ -127,6 +127,8 @@ export function withStockQuery(v: StockView, query: string): StockView {
 /** The server's query of a view; paging is added by the list. */
 export function stockMapQuery(v: StockView): StockRackQuery {
 	return {
+		service_point_id:
+			v.deleted || v.point === null ? undefined : v.point === NO_POINT ? 0 : v.point,
 		query: v.query.trim() || undefined,
 		restock: v.restock ? true : undefined,
 		as_text: v.asText || v.deleted ? true : undefined,

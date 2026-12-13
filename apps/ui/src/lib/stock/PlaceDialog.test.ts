@@ -5,16 +5,51 @@ import { stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({ listStock: vi.fn() }));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/app/context.svelte.js', async () => {
+	const { POINTS } = await import('#lib/app/fixtures.test-helper.js');
+	return { app: { points: POINTS } };
+});
 
 import Harness from './PlaceDialogHarness.test-helper.svelte';
 
 beforeEach(() => vi.clearAllMocks());
 
 describe('PlaceDialog of a cell', () => {
+	it('для двух остатков без ячеек требует явно выбрать точку-источник', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({
+			balances: [
+				{ service_point_id: 1, quantity: 3, unplaced: 3, restock_threshold: null },
+				{ service_point_id: null, quantity: 2, unplaced: 2, restock_threshold: null }
+			]
+		});
+		api.listStock.mockResolvedValue({ items: [item], total: 1, place: null });
+		const onsubmit = vi.fn().mockResolvedValue(undefined);
+		render(Harness, { onsubmit, reload: vi.fn() });
+		await ui.type(screen.getByRole('combobox', { name: 'Позиция' }), 'диспл');
+		await ui.click(await screen.findByText(/Дисплей iPhone/));
+		const put = screen.getByRole('button', { name: 'Положить' });
+		expect(put).toBeDisabled();
+		screen.getByRole('combobox', { name: 'Откуда' }).focus();
+		await ui.keyboard('{Enter}');
+		await ui.click(await screen.findByText(/Центр · 3 шт./));
+		expect(screen.getByRole('textbox', { name: 'Количество' })).toHaveValue('3');
+		await ui.click(put);
+		expect(onsubmit).toHaveBeenCalledWith(7, { rack_id: 2, shelf: 2, cell: 4 }, 3, 1);
+	});
+
 	it('finds a position with something unplaced and lays it into the given cell', async () => {
 		const ui = userEvent.setup();
 		api.listStock.mockResolvedValue({
-			items: [stockItem({ id: 9, unplaced: 4 }), stockItem({ id: 10, unplaced: 0 })],
+			items: [
+				stockItem({
+					id: 9,
+					quantity: 4,
+					unplaced: 4,
+					balances: [{ service_point_id: null, quantity: 4, unplaced: 4, restock_threshold: null }]
+				}),
+				stockItem({ id: 10, unplaced: 0 })
+			],
 			total: 2,
 			place: null
 		});
@@ -26,6 +61,7 @@ describe('PlaceDialog of a cell', () => {
 			expect(api.listStock).toHaveBeenCalledWith({
 				query: 'диспл',
 				as_text: true,
+				unplaced_only: true,
 				limit: 50,
 				sort: 'name'
 			})
@@ -45,7 +81,7 @@ describe('PlaceDialog of a cell', () => {
 		);
 		await ui.click(screen.getByRole('button', { name: 'Положить' }));
 		await waitFor(() =>
-			expect(onsubmit).toHaveBeenCalledWith(9, { rack_id: 2, shelf: 2, cell: 4 }, 4)
+			expect(onsubmit).toHaveBeenCalledWith(9, { rack_id: 2, shelf: 2, cell: 4 }, 4, 0)
 		);
 	});
 

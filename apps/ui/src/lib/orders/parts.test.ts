@@ -16,6 +16,7 @@ import { createOrderParts, orderCost } from './parts.svelte.js';
 const part = (id: number, quantity = 2, price = 100_000) => ({
 	id,
 	stock_item_id: 5,
+	service_point_id: null,
 	item_exists: true,
 	name: 'Дисплей',
 	price,
@@ -97,6 +98,22 @@ describe('createOrderParts', () => {
 			{ stock_item_id: 5, quantity: 2, request_key: keys[0] }
 		]);
 		expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+	});
+
+	it('повтор после обрыва сохраняет ключ только для той же точки', async () => {
+		api.addOrderPart
+			.mockRejectedValueOnce(network())
+			.mockRejectedValueOnce(network())
+			.mockResolvedValueOnce(parts(1));
+		const p = createOrderParts(7);
+		await expect(p.add(5, 2, 1)).rejects.toMatchObject({ code: 'network' });
+		await expect(p.add(5, 2, 1)).rejects.toMatchObject({ code: 'network' });
+		await p.add(5, 2, 0);
+		const [first, retry, other] = api.addOrderPart.mock.calls.map((c) => c[1]);
+		expect(first.service_point_id).toBe(1);
+		expect(retry).toEqual(first);
+		expect(other.service_point_id).toBe(0);
+		expect(other.request_key).not.toBe(first.request_key);
 	});
 
 	it('a refusal of the server drops the key', async () => {

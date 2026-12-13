@@ -10,19 +10,23 @@
 	import type { StockRack } from '$api/StockRack';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { listStock } from '#lib/api/stock.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
-	import { cellOptions, exceedText, sameCell } from './places.js';
+	import Select from '#lib/ui/Select.svelte';
+	import { balanceText } from './balance-text.js';
+	import { cellOptions, exceedText, pointName, sameCell, unplacedSources } from './places.js';
 
 	let {
 		open = $bindable(false),
 		mode,
 		racks,
 		item,
+		sourcePoint,
 		from,
 		cell,
 		onsubmit,
@@ -33,11 +37,18 @@
 		racks: StockRack[];
 		/** `put` and `move`: the position. */
 		item?: StockItem;
+		/** «Положить» в строке конкретной точки. */
+		sourcePoint?: number;
 		/** `move`: the place the units are taken from. */
 		from?: StockPlace;
 		/** `here`: the cell is given, the position is chosen. */
 		cell?: { ref: StockCellRef; code: string };
-		onsubmit: (itemId: number, ref: StockCellRef, quantity: number) => Promise<void>;
+		onsubmit: (
+			itemId: number,
+			ref: StockCellRef,
+			quantity: number,
+			source?: number
+		) => Promise<void>;
 		/** The position as the server has it now: for the text of `places_exceed`. */
 		reload: (itemId: number) => Promise<StockItem>;
 	} = $props();
@@ -49,6 +60,7 @@
 	let chosen = $state.raw<StockItem | null>(null);
 	let found = $state.raw<StockItem[]>([]);
 	let quantity = $state(1);
+	let source = $state<number | null>(null);
 	let busy = $state(false);
 	let cellError = $state<string | undefined>();
 	let itemError = $state<string | undefined>();
@@ -57,7 +69,12 @@
 
 	const label = (i: StockItem) => `${i.display_name} · ${ru.stock.article(i.id)}`;
 	const options = $derived(
-		cellOptions(racks).filter((o) => !(mode === 'move' && from && sameCell(o.ref, from)))
+		cellOptions(
+			racks.filter(
+				(r) => !r.service_point_id || !app.points.find((p) => p.id === r.service_point_id)?.archived
+			),
+			racks.some((r) => r.service_point_id) ? app.points : undefined
+		).filter((o) => !(mode === 'move' && from && sameCell(o.ref, from)))
 	);
 	const target = $derived(
 		mode === 'here' ? (cell?.ref ?? null) : (options.find((o) => o.value === cellText)?.ref ?? null)
@@ -66,7 +83,20 @@
 	const subject = $derived(
 		mode === 'here' ? (chosen && itemText.trim() === label(chosen) ? chosen : null) : (item ?? null)
 	);
-	const available = $derived(mode === 'move' ? (from?.quantity ?? 0) : (subject?.unplaced ?? 0));
+	const targetPoint = $derived(racks.find((r) => r.id === target?.rack_id)?.service_point_id);
+	const selected = $derived(mode === 'here' ? source : sourcePoint);
+	const sources = $derived(subject && mode !== 'move' ? unplacedSources(subject) : []);
+	const origin = $derived(sources.find((s) => (s.point ?? 0) === selected));
+	const available = $derived(mode === 'move' ? (from?.quantity ?? 0) : (origin?.available ?? 0));
+	const route = $derived.by(() => {
+		if (!target) return undefined;
+		const start = from?.service_point_id ?? origin?.point;
+		if (!start && !targetPoint) return undefined;
+		const end = pointName(app.points, targetPoint);
+		return (origin || from) && start !== targetPoint
+			? balanceText.route(pointName(app.points, start), end)
+			: balanceText.cellPoint(end);
+	});
 	const title = $derived(
 		mode === 'put' ? t.putTitle : mode === 'move' ? t.moveTitle : t.hereTitle(cell?.code ?? '')
 	);
@@ -82,6 +112,7 @@
 			cellText = '';
 			itemText = '';
 			chosen = null;
+			source = null;
 			found = [];
 			cellError = itemError = quantityError = problem = undefined;
 			quantity = Math.max(1, available);
@@ -95,7 +126,13 @@
 		let current = true;
 		const timer = setTimeout(
 			() => {
-				listStock({ query: text || undefined, as_text: true, limit: 50, sort: 'name' })
+				listStock({
+					query: text || undefined,
+					as_text: true,
+					unplaced_only: true,
+					limit: 50,
+					sort: 'name'
+				})
 					.then((page) => {
 						if (current) found = page.items.filter((i) => i.unplaced > 0);
 					})
@@ -115,8 +152,9 @@
 		const i = found.find((f) => label(f) === value);
 		if (!i) return;
 		chosen = i;
+		source = sources.length === 1 ? (sources[0]!.point ?? 0) : null;
 		itemError = undefined;
-		quantity = Math.max(1, i.unplaced);
+		quantity = Math.max(1, available);
 	}
 
 	$effect(() => {
@@ -134,9 +172,11 @@
 			cellError = t.pickCell;
 			return;
 		}
+		if (!available || quantity > available) return;
 		busy = true;
 		try {
-			await onsubmit(subject.id, target, quantity);
+			if (origin?.point === undefined) await onsubmit(subject.id, target, quantity);
+			else await onsubmit(subject.id, target, quantity, origin.point);
 			open = false;
 		} catch (e) {
 			await explain(e, subject);
@@ -154,8 +194,11 @@
 					mode === 'move' && from
 						? (fresh.places.find((p) => sameCell(p, from)) ?? { ...from, quantity: 0 })
 						: undefined;
-				quantityError = exceedText(fresh, now);
-				quantity = Math.max(1, Math.min(quantity, now ? now.quantity : fresh.unplaced));
+				const unplaced =
+					unplacedSources(fresh).find((s) => (s.point ?? 0) === selected)?.available ?? 0;
+				if (mode === 'here') chosen = fresh;
+				quantityError = exceedText({ unplaced }, now);
+				quantity = Math.max(1, Math.min(quantity, now ? now.quantity : unplaced));
 			} catch (again) {
 				problem = t.failed(errorMessage(again));
 			}
@@ -188,6 +231,24 @@
 				bind:value={itemText}
 				onselect={pickItem}
 			/>
+			{#if sources.length > 1 || sources[0]?.point}
+				<Select
+					label={balanceText.from}
+					items={sources.map((s) => ({
+						value: s.point ?? 0,
+						label: t.line(pointName(app.points, s.point), s.available)
+					}))}
+					disabled={busy}
+					bind:value={
+						() => source,
+						(value) => {
+							source = value;
+							quantity = Math.max(1, available);
+							quantityError = undefined;
+						}
+					}
+				/>
+			{/if}
 		{:else}
 			<Combobox
 				label={t.cell}
@@ -200,6 +261,8 @@
 		{/if}
 		<QuantityInput
 			label={t.quantity}
+			disabled={!available || busy}
+			hint={route}
 			min={1}
 			max={Math.max(1, available)}
 			error={quantityError}
@@ -209,7 +272,9 @@
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 		<div class="actions">
 			<Button onclick={() => (open = false)} disabled={busy}>{ru.common.cancel}</Button>
-			<Button type="submit" variant="primary" {busy}>{submitLabel}</Button>
+			<Button type="submit" variant="primary" {busy} disabled={!!subject && !available}
+				>{submitLabel}</Button
+			>
 		</div>
 	</form>
 </Dialog>

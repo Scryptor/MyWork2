@@ -127,3 +127,71 @@ describe('RackDialog', () => {
 		);
 	});
 });
+
+describe('Перенос шкафа на другую точку', () => {
+	const occupied = {
+		...current,
+		cells: current.cells.map((c) => ({ ...c, positions: 1 }))
+	};
+	const picker = () => screen.getByRole('combobox', { name: 'Точка' });
+	async function choose(ui: ReturnType<typeof userEvent.setup>, label: string) {
+		const field = picker();
+		field.focus();
+		await ui.keyboard('{Enter}');
+		const options = await screen.findAllByRole('option', { hidden: true });
+		await ui.click(options.find((o) => o.textContent?.trim() === label)!);
+		await waitFor(() => expect(field).toHaveTextContent(label));
+	}
+	it('требует подтвердить перенос запчастей и сбрасывает согласие при смене точки', async () => {
+		const ui = userEvent.setup();
+		api.updateStockRack.mockResolvedValue(occupied);
+		render(Harness, { rack: occupied, points: POINTS });
+		const save = screen.getByRole('button', { name: 'Сохранить' });
+		expect(screen.queryByRole('checkbox')).toBeNull();
+		await choose(ui, 'Центр');
+		expect(await screen.findByText(/Все запчасти в шкафу.*Центр/)).toBeInTheDocument();
+		expect(save).toBeDisabled();
+		// В фокусе списка Enter повторно раскрывает его даже с Ctrl.
+		// Сочетание для отправки формы проверяем из текстового поля.
+		screen.getByRole('textbox', { name: 'Подпись' }).focus();
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.updateStockRack).not.toHaveBeenCalled();
+		expect(picker()).toHaveAttribute('aria-expanded', 'false');
+		await ui.click(screen.getByRole('checkbox', { name: 'Перенести содержимое шкафа' }));
+		await choose(ui, 'Без точки');
+		expect(screen.queryByRole('checkbox')).toBeNull();
+		await choose(ui, 'Центр');
+		expect(save).toBeDisabled();
+		await ui.click(screen.getByRole('checkbox', { name: 'Перенести содержимое шкафа' }));
+		await ui.click(save);
+		expect(api.updateStockRack).toHaveBeenCalledWith(current.id, {
+			service_point_id: 1,
+			move_contents: true
+		});
+	});
+
+	it('запрашивает подтверждение, если запчасти появились после открытия пустого шкафа', async () => {
+		const ui = userEvent.setup();
+		render(Harness, { rack: current, points: POINTS });
+		api.updateStockRack
+			.mockRejectedValueOnce(
+				refusal(422, 'validation', 'Неверно', [
+					{ field: 'move_contents', code: 'required', message: 'x' }
+				] as never)
+			)
+			.mockResolvedValue(current);
+		await choose(ui, 'Центр');
+		const save = screen.getByRole('button', { name: 'Сохранить' });
+		await ui.click(save);
+		expect(api.updateStockRack).toHaveBeenCalledWith(current.id, { service_point_id: 1 });
+		const approve = await screen.findByRole('checkbox', { name: 'Перенести содержимое шкафа' });
+		expect(approve).not.toBeChecked();
+		expect(save).toBeDisabled();
+		await ui.click(approve);
+		await ui.click(save);
+		expect(api.updateStockRack).toHaveBeenLastCalledWith(current.id, {
+			service_point_id: 1,
+			move_contents: true
+		});
+	});
+});

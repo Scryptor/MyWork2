@@ -14,6 +14,10 @@ id: number,
  */
 stock_item_id: number | null, 
 /**
+ * Откуда списали запчасть. Без права просмотра склада точка скрыта.
+ */
+service_point_id: number | null, 
+/**
  * Позиция есть на складе (не удалена).
  */
 item_exists: boolean, 
@@ -46,6 +50,6 @@ added_at: string,
  */
 legacy: boolean, 
 /**
- * Коды ячеек, где сейчас лежит живая позиция; пусто без права `stock_view` или без позиции.
+ * Текущие ячейки позиции в точке списания. Пусто без права `stock_view` или без позиции.
  */
 places: Array<string>, };

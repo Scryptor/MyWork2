@@ -1,7 +1,10 @@
 //! Склад: позиции (`items`) — типы API, проверки и выводимое наименование; фото позиций
 //! (`photos`); запчасти заказа — списание и возврат (`parts`).
 
+mod balance_filter;
+mod balances;
 mod categories;
+pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
 mod items;
 mod parts;
@@ -86,6 +89,10 @@ pub struct StockItem {
     pub version: i64,
     /// Где лежит: ячейки по порядку кодов.
     pub places: Vec<StockPlace>,
+    /// Остаток каждой точки с учётом ячеек. Строка без точки включает только нераспределённое.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub balances: Vec<StockBalance>,
     /// Сколько штук не разложено по ячейкам: остаток минус сумма мест.
     pub unplaced: i64,
 }
@@ -93,6 +100,10 @@ pub struct StockItem {
 /// Место позиции: сколько штук лежит в ячейке шкафа.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct StockPlace {
+    /// Точка шкафа.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub service_point_id: Option<i64>,
     /// Номер шкафа.
     pub rack_id: i64,
     /// Номер полки, с 1.
@@ -125,6 +136,10 @@ pub struct StockCellRef {
 )]
 #[serde(deny_unknown_fields)]
 pub struct StockPut {
+    /// Точка свободного остатка. 0 — явно без точки.
+    #[serde(default)]
+    #[ts(optional)]
+    pub service_point_id: Option<i64>,
     /// Ячейка.
     pub place: StockCellRef,
     /// Сколько штук положить: не больше, чем «Не разложено».
@@ -146,12 +161,17 @@ pub struct StockMove {
 }
 
 /// Позиция из строки БД и её мест (уже по порядку кодов).
-pub(crate) fn stock_item(m: stock_item::Model, places: Vec<StockPlace>) -> StockItem {
+pub(crate) fn stock_item(
+    m: stock_item::Model,
+    places: Vec<StockPlace>,
+    loose: Vec<mw_db::entity::stock_balance::Model>,
+) -> StockItem {
     let placed: i64 = places.iter().map(|p| p.quantity).sum();
     StockItem {
         display_name: display_name(&m),
         needs_restock: needs_restock(m.quantity, m.restock_threshold),
         unplaced: (m.quantity - placed).max(0),
+        balances: balances::summarize(m.quantity, &places, loose),
         places,
         id: m.id,
         category_id: m.category_id,
@@ -177,6 +197,10 @@ pub(crate) fn stock_item(m: stock_item::Model, places: Vec<StockPlace>) -> Stock
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct NewStockItem {
+    /// Точка свободного остатка. 0 — явно без точки.
+    #[serde(default)]
+    #[ts(optional)]
+    pub service_point_id: Option<i64>,
     /// Категория. Если не выбрана, позиция появится в разделе «Без категории».
     pub category_id: Option<i64>,
     /// Наименование; пусто — выводится из полей позиции.
@@ -280,11 +304,13 @@ pub struct StockSort {
 /// Условия списка склада.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StockFilter {
+    /// Номер точки, 0 — без точки. По умолчанию весь склад.
+    pub service_point_id: Option<i64>,
     /// Только указанная категория и все её подкатегории.
     pub category_id: Option<i64>,
     /// Только позиции без категории.
     pub uncategorized: bool,
-    /// Есть остаток, но вся позиция пока без ячейки.
+    /// Есть хотя бы одна штука без ячейки.
     pub unplaced_only: bool,
     /// Нулевой остаток.
     pub out_of_stock: bool,

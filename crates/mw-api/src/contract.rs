@@ -108,6 +108,9 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::StockPlace::export_all(&cfg)?;
     mw_core::StockCellRef::export_all(&cfg)?;
     mw_core::StockPut::export_all(&cfg)?;
+    mw_core::StockBalanceUpdate::export_all(&cfg)?;
+    mw_core::StockTransfer::export_all(&cfg)?;
+    mw_core::StockPointAssignment::export_all(&cfg)?;
     mw_core::StockMove::export_all(&cfg)?;
     mw_core::NewStockRack::export_all(&cfg)?;
     mw_core::StockRackPatch::export_all(&cfg)?;

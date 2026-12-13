@@ -87,6 +87,7 @@ async fn seed(t: &TestCore, brand: &str) -> Result<(), CoreError> {
             a.id,
             NewOrderPart {
                 stock_item_id: item.id,
+                service_point_id: None,
                 quantity: 2,
                 request_key: "xlsx-a".into(),
             },

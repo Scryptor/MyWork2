@@ -85,6 +85,10 @@ pub struct NewStockRack {
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct StockRackPatch {
+    /// При смене точки заполненного шкафа переместить его содержимое вместе с ним.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub move_contents: Option<bool>,
     /// Код шкафа.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -224,6 +228,20 @@ async fn found_cells(
     let places = scope
         .as_ref()
         .map_or_else(stock_place::Entity::find, place_rows);
+    let places = if let Some(id) = filter.service_point_id {
+        let racks = stock_rack::Entity::find()
+            .filter(if id == 0 {
+                stock_rack::Column::ServicePointId.is_null()
+            } else {
+                stock_rack::Column::ServicePointId.eq(id)
+            })
+            .select_only()
+            .column(stock_rack::Column::Id)
+            .into_query();
+        places.filter(stock_place::Column::RackId.in_subquery(racks))
+    } else {
+        places
+    };
     let items = stock_item::Entity::find()
         .filter(stock_item::Column::DeletedAt.is_null())
         .filter(filter_condition(filter, scope.as_ref()))
@@ -289,7 +307,7 @@ async fn one(conn: &impl ConnectionTrait, id: i64) -> Result<StockRack, CoreErro
 }
 
 /// Точка есть и не в архиве.
-async fn point_is_live(conn: &impl ConnectionTrait, id: i64) -> Result<bool, CoreError> {
+pub(super) async fn point_is_live(conn: &impl ConnectionTrait, id: i64) -> Result<bool, CoreError> {
     Ok(service_point::Entity::find_by_id(id)
         .one(conn)
         .await?
@@ -398,6 +416,58 @@ impl Core {
         Ok(rack)
     }
 
+    /// Одна версия и одна запись в истории позиции, даже если она лежит на нескольких полках.
+    async fn relocate_rack(
+        &self,
+        conn: &impl ConnectionTrait,
+        actor: &Actor,
+        rack: &stock_rack::Model,
+        target: Option<i64>,
+        confirmed: bool,
+    ) -> Result<(), CoreError> {
+        let mut totals = HashMap::<i64, i64>::new();
+        for p in stock_place::Entity::find()
+            .filter(stock_place::Column::RackId.eq(rack.id))
+            .all(conn)
+            .await?
+        {
+            *totals.entry(p.stock_item_id).or_default() += p.quantity;
+        }
+        if totals.is_empty() {
+            return Ok(());
+        }
+        if !confirmed {
+            return Err(super::places::invalid("move_contents", "required"));
+        }
+        let from = super::balances::point_label(conn, rack.service_point_id).await?;
+        let to = super::balances::point_label(conn, target).await?;
+        let now = self.now();
+        let totals: Vec<_> = totals.into_iter().collect();
+        for batch in totals.chunks(100) {
+            let entries = batch
+                .iter()
+                .map(|&(item_id, quantity)| NewAuditEntry {
+                    action: "stock.transferred",
+                    order_id: None,
+                    client_id: None,
+                    stock_item_id: Some(item_id),
+                    summary: format!(
+                        "Вместе со шкафом {} перемещено {quantity} шт. — «{from}» → «{to}»",
+                        rack.code
+                    ),
+                    details: Some(json!({
+                        "from": rack.service_point_id,
+                        "to": target,
+                        "quantity": quantity,
+                        "rack_id": rack.id
+                    })),
+                })
+                .collect();
+            super::balances::record_transfers(conn, now, actor, entries).await?;
+        }
+        Ok(())
+    }
+
     /// Правка шкафа (право `stock_edit`). Ячейки, которых нет в новой сетке, должны быть пусты.
     pub async fn update_stock_rack(
         &self,
@@ -462,6 +532,16 @@ impl Core {
         }
         if m == current {
             return one(&tx, id).await;
+        }
+        if m.service_point_id != current.service_point_id {
+            self.relocate_rack(
+                &tx,
+                actor,
+                &current,
+                m.service_point_id,
+                patch.move_contents.unwrap_or(false),
+            )
+            .await?;
         }
         if grid_touched {
             check_devices(&tx, &current, Some(grid(&m))).await?;

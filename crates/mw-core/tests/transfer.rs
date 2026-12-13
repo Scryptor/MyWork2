@@ -166,6 +166,7 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
         // Различающиеся регистром ключи должны переноситься даже при разной локали СУБД.
         let request = |key: &str| mw_core::NewOrderPart {
             stock_item_id: 1,
+            service_point_id: Some(0),
             quantity: 1,
             request_key: key.to_owned(),
         };

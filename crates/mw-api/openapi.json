@@ -8392,6 +8392,16 @@
         "operationId": "list_stock",
         "parameters": [
           {
+            "name": "service_point_id",
+            "in": "query",
+            "description": "Номер точки, 0 — без точки. По умолчанию весь склад.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "category_id",
             "in": "query",
             "description": "Ветка склада вместе с подкатегориями.",
@@ -8413,7 +8423,7 @@
           {
             "name": "unplaced_only",
             "in": "query",
-            "description": "Есть остаток, но не указана ни одна ячейка.",
+            "description": "Хотя бы одна штука без ячейки.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -8586,6 +8596,45 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/assign-point": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Назначить точку неразложенным остаткам без точки, до 500 позиций.",
+        "operationId": "assign_stock_point",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockPointAssignment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Точка назначена"
           },
           "default": {
             "description": "Ошибка",
@@ -8886,6 +8935,16 @@
         "summary": "Шкафы с картой ячеек (право `stock_view`); ячейки с подходящей позицией помечены `found`.",
         "operationId": "list_stock_racks",
         "parameters": [
+          {
+            "name": "service_point_id",
+            "in": "query",
+            "description": "Номер точки, 0 — без точки. По умолчанию весь склад.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "category_id",
             "in": "query",
@@ -9632,6 +9691,64 @@
         ]
       }
     },
+    "/api/v1/stock/{id}/balance": {
+      "put": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Установить фактический остаток и порог на одной точке.",
+        "operationId": "save_stock_balance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockBalanceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Позиция после изменения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/{id}/history": {
       "get": {
         "tags": [
@@ -10093,6 +10210,64 @@
         "responses": {
           "200": {
             "description": "Восстановленная позиция",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/{id}/transfer": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Переместить количество между точками, включая остаток без точки.",
+        "operationId": "transfer_stock",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockTransfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Позиция после перемещения",
             "content": {
               "application/json": {
                 "schema": {
@@ -14132,6 +14307,14 @@
             "type": "string",
             "description": "Ключ повтора запроса: от 1 до 64 латинских букв, цифр и дефисов. Повтор с тем же ключом и\nтем же содержимым возвращает запчасти заказа без нового списания."
           },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Источник списания. Если не передан, используется точка заказа. Ноль — без точки."
+          },
           "stock_item_id": {
             "type": "integer",
             "format": "int64",
@@ -14332,6 +14515,15 @@
             "format": "int64",
             "description": "«Докупить при»: 0…1 000 000; 0 — не напоминать.",
             "default": 0
+          },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Точка свободного остатка. 0 — явно без точки.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -15084,6 +15276,7 @@
         "required": [
           "id",
           "stock_item_id",
+          "service_point_id",
           "item_exists",
           "name",
           "price",
@@ -15127,7 +15320,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Коды ячеек, где сейчас лежит живая позиция; пусто без права `stock_view` или без позиции."
+            "description": "Текущие ячейки позиции в точке списания. Пусто без права `stock_view` или без позиции."
           },
           "price": {
             "$ref": "#/components/schemas/Money",
@@ -15137,6 +15330,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Сколько штук списано."
+          },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Откуда списали запчасть. Без права просмотра склада точка скрыта."
           },
           "stock_item_id": {
             "type": [
@@ -16564,6 +16765,78 @@
         },
         "additionalProperties": false
       },
+      "StockBalance": {
+        "type": "object",
+        "description": "Остаток позиции на одной точке.",
+        "required": [
+          "service_point_id",
+          "quantity",
+          "unplaced",
+          "restock_threshold"
+        ],
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Всего, включая ячейки."
+          },
+          "restock_threshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Местный порог «Докупить при». null — наследовать из карточки, 0 — отключить."
+          },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Номер точки. Если неизвестна — null."
+          },
+          "unplaced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Без ячейки."
+          }
+        }
+      },
+      "StockBalanceUpdate": {
+        "type": "object",
+        "description": "Установить фактическое количество на точке и местный порог.",
+        "required": [
+          "version",
+          "service_point_id",
+          "quantity",
+          "restock_threshold"
+        ],
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "restock_threshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "null — порог из карточки."
+          },
+          "service_point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Номер точки или 0 для остатка без точки."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "StockCategories": {
         "type": "object",
         "description": "Категории и счётчики всего склада, независимо от текущей страницы и поиска.",
@@ -16889,9 +17162,17 @@
           "updated_at",
           "version",
           "places",
+          "balances",
           "unplaced"
         ],
         "properties": {
+          "balances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockBalance"
+            },
+            "description": "Остаток каждой точки с учётом ячеек. Строка без точки включает только нераспределённое."
+          },
           "brand": {
             "type": "string",
             "description": "Бренд."
@@ -17125,6 +17406,7 @@
         "type": "object",
         "description": "Место позиции: сколько штук лежит в ячейке шкафа.",
         "required": [
+          "service_point_id",
           "rack_id",
           "shelf",
           "cell",
@@ -17151,12 +17433,41 @@
             "format": "int64",
             "description": "Номер шкафа."
           },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Точка шкафа."
+          },
           "shelf": {
             "type": "integer",
             "format": "int32",
             "description": "Номер полки, с 1."
           }
         }
+      },
+      "StockPointAssignment": {
+        "type": "object",
+        "description": "Назначить одну точку свободным остаткам выбранных позиций без точки.",
+        "required": [
+          "service_point_id",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionedId"
+            }
+          },
+          "service_point_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "StockPut": {
         "type": "object",
@@ -17174,6 +17485,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Сколько штук положить: не больше, чем «Не разложено»."
+          },
+          "service_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Точка свободного остатка. 0 — явно без точки."
           }
         },
         "additionalProperties": false
@@ -17254,6 +17573,10 @@
             "type": "string",
             "description": "Подпись."
           },
+          "move_contents": {
+            "type": "boolean",
+            "description": "При смене точки заполненного шкафа переместить его содержимое вместе с ним."
+          },
           "service_point_id": {
             "type": [
               "integer",
@@ -17294,6 +17617,35 @@
             "minimum": 0
           }
         }
+      },
+      "StockTransfer": {
+        "type": "object",
+        "description": "Переместить количество между точками одной позиции. 0 — без точки.",
+        "required": [
+          "version",
+          "from",
+          "to",
+          "quantity"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "Template": {
         "type": "object",

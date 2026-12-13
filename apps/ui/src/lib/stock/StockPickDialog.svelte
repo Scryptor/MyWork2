@@ -7,6 +7,7 @@
 	import type { StockItem } from '$api/StockItem';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { getStockItem } from '#lib/api/stock.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -14,12 +15,17 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
-	import { placeCodes } from './places.js';
+	import { balanceRows, placeCodes, pointName } from './places.js';
 	import { createStockList } from './list.svelte.js';
 
-	let { open = $bindable(false), parts }: { open: boolean; parts: OrderPartsState } = $props();
+	let {
+		open = $bindable(false),
+		parts,
+		pointId
+	}: { open: boolean; parts: OrderPartsState; pointId: number | null } = $props();
 
 	const t = ru.orderParts.pick;
 	const list = createStockList();
@@ -28,6 +34,8 @@
 	let chosenId = $state<number | null>(null);
 	let remembered = $state.raw<StockItem | null>(null);
 	let quantity = $state(1);
+	// Ноль — целенаправленное списание из группы без точки.
+	let source = $state(0);
 	let problem = $state<string | null>(null);
 	let attempt = 0;
 
@@ -35,6 +43,45 @@
 		chosenId === null ? null : (list.rows.find((r) => r.id === chosenId) ?? remembered)
 	);
 	const busy = $derived(parts.adding);
+	const available = $derived(chosen ? remaining(chosen, source) : 0);
+	const options = $derived(chosen ? sources(chosen) : []);
+	const defaultPoint = $derived.by(() => {
+		if (pointId !== null) return pointId;
+		const active = app.points.filter((p) => !p.archived);
+		return active.length === 1 ? active[0]!.id : 0;
+	});
+
+	function remaining(item: StockItem, id: number) {
+		return balanceRows(item).find((b) => (b.service_point_id ?? 0) === id)?.quantity ?? 0;
+	}
+
+	// Точка заказа остаётся первой даже при нулевом остатке. Если деталь есть только
+	// в другом филиале, мастер явно выбирает его перед списанием.
+	function sources(item: StockItem) {
+		const option = (id: number, n: number) => ({
+			value: id,
+			label: ru.stock.places.line(pointName(app.points, id), n),
+			disabled: n === 0
+		});
+		const local = defaultPoint;
+		const locations = [option(local, remaining(item, local))];
+		for (const b of balanceRows(item)) {
+			const id = b.service_point_id ?? 0;
+			if (b.quantity > 0 && id !== local) locations.push(option(id, b.quantity));
+		}
+		// После отказа не теряем выбранную точку, где только что закончились запчасти.
+		if (chosenId === item.id && !locations.some((p) => p.value === source)) {
+			locations.push(option(source, 0));
+		}
+		return locations;
+	}
+
+	function selectSource(item: StockItem, id: number) {
+		attempt += 1;
+		source = id;
+		quantity = Math.max(1, Math.min(quantity, remaining(item, id)));
+		problem = null;
+	}
 
 	// Every opening starts from an empty search.
 	$effect(() => {
@@ -81,11 +128,10 @@
 	});
 
 	function choose(item: StockItem) {
-		attempt += 1;
 		chosenId = item.id;
 		remembered = item;
-		quantity = Math.min(Math.max(quantity, 1), item.quantity);
-		problem = null;
+		const hasPoint = balanceRows(item).some((b) => b.service_point_id !== null && b.quantity > 0);
+		selectSource(item, hasPoint ? defaultPoint : 0);
 	}
 
 	/** Проверяем актуальный остаток, даже если позиция ушла со страницы выдачи. */
@@ -100,11 +146,11 @@
 
 	async function submit() {
 		const item = chosen;
-		if (busy || !item || item.quantity === 0) return;
+		if (busy || !item || quantity > available) return;
 		const mine = ++attempt;
 		problem = null;
 		try {
-			await parts.add(item.id, quantity);
+			await parts.add(item.id, quantity, item.balances ? source : undefined);
 			if (mine === attempt) open = false;
 		} catch (e) {
 			if (mine === attempt) await explain(e, item, mine);
@@ -132,8 +178,11 @@
 				list.update(fresh.id, (row) => (row.version <= fresh.version ? fresh : undefined));
 				remembered = fresh;
 				list.refresh();
-				quantity = Math.min(Math.max(quantity, 1), Math.max(fresh.quantity, 1));
-				problem = t.notEnough(fresh.quantity);
+				const left = remaining(fresh, source);
+				quantity = Math.max(1, Math.min(quantity, left));
+				problem = source
+					? `${pointName(app.points, source)} · осталось ${ru.stock.pieces(left)}`
+					: t.notEnough(left);
 			} catch (again) {
 				if (mine === attempt) {
 					list.refresh();
@@ -188,8 +237,17 @@
 							<span class="num">{ru.stock.pieces(item.quantity)}</span>
 							<span class="num price">{formatMoney(item.price)}</span>
 							{#if item.quantity === 0}<span class="muted">{t.outOfStock}</span>{/if}
-							{#if item.places.length > 0}<span class="muted places">{placeCodes(item.places)}</span
-								>{/if}
+							{#if item.quantity > 0}
+								{#each sources(item) as location (location.value)}
+									{@const cells = item.places.filter(
+										(p) => (p.service_point_id ?? 0) === location.value
+									)}
+									<span class="muted places"
+										>{location.label}{#if cells.length}
+											· {placeCodes(cells)}{/if}</span
+									>
+								{/each}
+							{/if}
 						</button>
 					</li>
 				{/each}
@@ -202,7 +260,25 @@
 		{/if}
 
 		{#if chosen && chosen.quantity > 0}
-			<QuantityInput label={t.quantity} min={1} max={chosen.quantity} bind:value={quantity} />
+			{@const item = chosen}
+			{#if options.length > 1}
+				<Select
+					label="Откуда списать"
+					items={options}
+					disabled={busy}
+					bind:value={() => source, (id) => id !== null && selectSource(item, id)}
+					hint={available === 0 ? 'Выберите точку с остатком' : undefined}
+				/>
+			{/if}
+			{#if available > 0}
+				<QuantityInput
+					label={t.quantity}
+					min={1}
+					max={available}
+					disabled={busy}
+					bind:value={quantity}
+				/>
+			{/if}
 		{/if}
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 	</div>
@@ -211,7 +287,7 @@
 		<Button
 			variant="primary"
 			{busy}
-			disabled={!chosen || chosen.quantity === 0}
+			disabled={!chosen || quantity > available}
 			onclick={() => void submit()}>{t.submit}</Button
 		>
 	{/snippet}

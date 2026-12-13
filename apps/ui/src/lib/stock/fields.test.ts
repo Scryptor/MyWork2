@@ -22,6 +22,8 @@ describe('stock item fields', () => {
 		expect(stockFieldMessage('note', 'too_long')).toBe('Примечание — не длиннее 2000 знаков');
 		expect(stockFieldMessage('name', 'required')).toMatch(/наименование/i);
 		expect(stockFieldMessage('id', 'deleted')).toBe('Позиция удалена');
+		expect(stockFieldMessage('quantity', 'point_required')).toContain('Где лежит');
+		expect(stockFieldMessage('service_point_id', 'invalid')).toBe('Выберите действующую точку');
 		expect(stockFieldMessage('category_id', 'invalid')).toBe(
 			'Категория склада не найдена. Выберите другую категорию'
 		);

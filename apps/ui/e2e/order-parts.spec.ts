@@ -6,6 +6,8 @@ import {
 	type Browser,
 	type Page
 } from '@playwright/test';
+import type { ServicePoint } from '$api/ServicePoint';
+import type { StockItem } from '$api/StockItem';
 import {
 	E2E_ADMIN_LOGIN,
 	E2E_ADMIN_PASSWORD,
@@ -120,6 +122,53 @@ test('a part is written off and given back', async ({ page }) => {
 	await expect(panel).not.toContainText('Себестоимость');
 	expect(await itemQuantity(request, item.id)).toBe(2);
 	await expect(panel).toContainText(`Возвращено на склад: P-${id}`);
+	await request.dispose();
+});
+
+test('запчасть без ячейки из другой точки списывают явно и возвращают в ту же точку', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	const request = await api(page);
+	const point = async (name: string): Promise<ServicePoint> => {
+		const result = await request.post('/api/v1/service-points', { data: { name: uniq(name) } });
+		expect(result.ok(), await result.text()).toBe(true);
+		return result.json();
+	};
+	const local = await point('Центр');
+	const remote = await point('Север');
+	const model = uniq('Заказ');
+	const order = await createOrder(request, { model, service_point_id: local.id });
+	const made = await request.post('/api/v1/stock', {
+		data: { name: uniq('Шлейф'), service_point_id: remote.id, quantity: 2 }
+	});
+	expect(made.ok(), await made.text()).toBe(true);
+	const item: StockItem = await made.json();
+	const panel = await openPanel(page, model, order.id);
+	const block = panel.getByRole('region', { name: 'Запчасти', exact: true });
+	await block.getByRole('button', { name: 'Запчасти', expanded: false }).click();
+	await block.getByRole('button', { name: 'Добавить со склада' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Запчасть со склада' });
+	await dialog.getByRole('searchbox', { name: 'Поиск по складу' }).fill(item.name);
+	await dialog.getByRole('button', { name: new RegExp(item.name) }).click();
+	const source = dialog.getByRole('combobox', { name: 'Откуда списать' });
+	await expect(source).toContainText(local.name);
+	const send = dialog.getByRole('button', { name: 'Списать', exact: true });
+	await expect(send).toBeDisabled();
+	await source.click();
+	await page.getByRole('option', { name: new RegExp(remote.name) }).click();
+	await send.click();
+	await expect(block.getByRole('listitem')).toContainText(remote.name);
+	expect(await itemQuantity(request, item.id)).toBe(1);
+	await block.getByRole('button', { name: /Вернуть на склад/ }).click();
+	const confirm = page.getByRole('alertdialog', { name: 'Вернуть на склад?' });
+	await expect(confirm).toContainText(remote.name);
+	await confirm.getByRole('button', { name: 'Вернуть', exact: true }).click();
+	await expect(block.getByRole('listitem')).toHaveCount(0);
+	const restored: StockItem = await (await request.get(`/api/v1/stock/${item.id}`)).json();
+	expect(restored.balances).toMatchObject([
+		{ service_point_id: remote.id, quantity: 2, unplaced: 2 }
+	]);
 	await request.dispose();
 });
 

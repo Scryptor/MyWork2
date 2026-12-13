@@ -12,6 +12,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
 	import Select from '#lib/ui/Select.svelte';
@@ -22,6 +23,7 @@
 		open = $bindable(false),
 		rack,
 		points,
+		preferredPoint,
 		onsaved
 	}: {
 		open: boolean;
@@ -29,6 +31,8 @@
 		rack?: StockRack;
 		/** Полный справочник нужен для подписи текущей точки, если она в архиве. */
 		points: ServicePoint[];
+		/** Новому шкафу предлагаем текущую точку карты. */
+		preferredPoint?: number;
 		onsaved: (rack: StockRack) => void;
 	} = $props();
 
@@ -41,6 +45,8 @@
 	let perShelf = $state(1);
 	let point = $state<string | null>(NO_POINT);
 	let busy = $state(false);
+	let contentsFound = $state(false);
+	let confirmed = $state(false);
 	let errors = $state<Record<string, string>>({});
 	let problem = $state<string | undefined>();
 
@@ -54,7 +60,9 @@
 			label = rack?.label ?? '';
 			shelves = rack?.shelves ?? 1;
 			perShelf = rack?.cells_per_shelf ?? 1;
-			point = pointValue(rack?.service_point_id);
+			point = pointValue(rack ? rack.service_point_id : preferredPoint);
+			contentsFound = !!rack?.cells.some((c) => c.positions > 0);
+			confirmed = false;
 			errors = {};
 			problem = undefined;
 		});
@@ -81,6 +89,9 @@
 	const warn = $derived(
 		rack !== undefined && codesWillChange(rack, { code, shelves, cells_per_shelf: perShelf })
 	);
+	const moveContents = $derived(
+		rack !== undefined && contentsFound && pointValue(rack.service_point_id) !== (point ?? NO_POINT)
+	);
 
 	/** The fields that differ from the rack; for a new rack — all of them. */
 	function changes(): StockRackPatch {
@@ -91,11 +102,12 @@
 		if (!rack || shelves !== rack.shelves) out.shelves = shelves;
 		if (!rack || perShelf !== rack.cells_per_shelf) out.cells_per_shelf = perShelf;
 		if (!rack || next !== rack.service_point_id) out.service_point_id = next;
+		if (moveContents && confirmed) out.move_contents = true;
 		return out;
 	}
 
 	async function submit() {
-		if (busy) return;
+		if (busy || (moveContents && !confirmed)) return;
 		errors = {};
 		problem = undefined;
 		const patch = changes();
@@ -120,6 +132,12 @@
 	function explain(e: unknown) {
 		if (e instanceof ApiError && e.code === 'validation') {
 			const fields = e.body?.fields ?? [];
+			if (fields.some((f) => f.field === 'move_contents' && f.code === 'required')) {
+				// После открытия окна коллега мог положить деталь в пустой шкаф.
+				contentsFound = true;
+				confirmed = false;
+				return;
+			}
 			if (fields.length > 0) {
 				errors = Object.fromEntries(fields.map((f) => [f.field, t.errors[f.code] ?? f.message]));
 				return;
@@ -169,12 +187,38 @@
 				bind:value={perShelf}
 			/>
 		</div>
-		<Select label={t.point} items={pointItems} error={errors.service_point_id} bind:value={point} />
+		<Select
+			label={t.point}
+			items={pointItems}
+			error={errors.service_point_id}
+			disabled={busy}
+			bind:value={
+				() => point,
+				(v) => {
+					point = v;
+					confirmed = false;
+				}
+			}
+		/>
+		{#if moveContents}
+			<Callout tone="warning">
+				{#if point && point !== NO_POINT}
+					Все запчасти в шкафу перейдут на точку «{pointItems.find((p) => p.value === point)
+						?.label}».
+				{:else}
+					У всех запчастей в шкафу исчезнет привязка к точке.
+				{/if}
+				Остатки за пределами шкафа сохранятся.
+			</Callout>
+			<Checkbox label="Перенести содержимое шкафа" bind:checked={confirmed} disabled={busy} />
+		{/if}
 		{#if warn}<Callout tone="warning">{t.codesChange}</Callout>{/if}
 		{#if problem}<Callout tone="danger">{problem}</Callout>{/if}
 		<div class="actions">
 			<Button onclick={() => (open = false)} disabled={busy}>{ru.common.cancel}</Button>
-			<Button type="submit" variant="primary" {busy}>{rack ? t.save : t.add}</Button>
+			<Button type="submit" variant="primary" {busy} disabled={moveContents && !confirmed}
+				>{rack ? t.save : t.add}</Button
+			>
 		</div>
 	</form>
 </Dialog>

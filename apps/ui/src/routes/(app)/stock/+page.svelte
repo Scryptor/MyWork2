@@ -35,9 +35,10 @@
 	import LegacyStockNotice from '#lib/stock/LegacyStockNotice.svelte';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { createStockList } from '#lib/stock/list.svelte.js';
-	import { cellParam } from '#lib/stock/map/racks.js';
+	import { cellParam, NO_POINT } from '#lib/stock/map/racks.js';
 	import StockMap from '#lib/stock/map/StockMap.svelte';
-	import { placeCodes } from '#lib/stock/places.js';
+	import { pointFilterText, stockInView } from '#lib/stock/stock-points.js';
+	import StockPointAssignmentDialog from '#lib/stock/StockPointAssignmentDialog.svelte';
 	import StockAddDialog from '#lib/stock/StockAddDialog.svelte';
 	import StockPanel from '#lib/stock/StockPanel.svelte';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
@@ -64,6 +65,7 @@
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import InfiniteList from '#lib/ui/InfiniteList.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
 	import ListCard from '#lib/ui/ListCard.svelte';
 	import DataTable from '#lib/ui/table/DataTable.svelte';
@@ -88,6 +90,26 @@
 	let collapsed = $state(readStorage(collapseKey) === '1');
 	let categorySheet = $state(false);
 	let distributing = $state(false);
+	let assigning = $state(false);
+	const pointOptions = $derived([
+		{ value: 'all', label: pointFilterText.all },
+		...app.points.map((p) => ({
+			value: String(p.id),
+			label: p.archived ? ru.order.pointArchived(p.name) : p.name
+		})),
+		{ value: NO_POINT, label: t.map.noPoint }
+	]);
+	const preferredPoint = $derived(
+		view.point === NO_POINT ? null : app.activePoints.find((p) => p.id === view.point)?.id
+	);
+	const canAssign = $derived(
+		canEdit &&
+			!view.map &&
+			!view.deleted &&
+			view.point === NO_POINT &&
+			view.availability !== 'empty' &&
+			app.activePoints.length > 0
+	);
 	let tree = $state.raw<StockCategories | null>(null);
 	let treeFailed = $state(false);
 	let mapRevision = $state(0);
@@ -96,6 +118,7 @@
 	const docked = $derived(wide && !collapsed && !view.deleted && tree !== null);
 	$effect(() => {
 		if (wide || view.deleted) categorySheet = false;
+		if (!canAssign) assigning = false;
 	});
 	const categories = $derived(tree?.categories ?? []);
 	const selectedPath = $derived(
@@ -154,6 +177,10 @@
 		filter.cancel();
 		navigate({ ...view, query: filter.text, category }, null, false, null);
 	}
+	function selectPoint(point: StockView['point']) {
+		filter.cancel();
+		navigate({ ...view, query: filter.text, point }, null, false, null);
+	}
 	function refreshCategories() {
 		void loadTree();
 		if (view.map) mapRevision++;
@@ -163,7 +190,7 @@
 		const previous = list.rows.find((row) => row.id === item.id);
 		list.update(item.id, () => item);
 		if (previous?.category_id !== item.category_id) refreshCategories();
-		else if (view.availability || view.restock) list.refresh();
+		else if (view.availability || view.restock || view.point !== null) list.refresh();
 	}
 	const openCell = $derived.by(() => {
 		const c = openStockCell(page.url.searchParams);
@@ -238,7 +265,11 @@
 		}
 	});
 	const filtered = $derived(
-		view.query.trim() !== '' || view.restock || view.category !== null || view.availability !== null
+		view.query.trim() !== '' ||
+			view.restock ||
+			view.category !== null ||
+			view.availability !== null ||
+			(!view.deleted && view.point !== null)
 	);
 
 	// The stock of MyWork 2 that a past import kept as it was: asked once here and after a position is added.
@@ -314,6 +345,19 @@
 	const mapQuery = $derived(stockMapQuery(view));
 
 	const itemId = (s: StockItem) => s.id;
+	// У строки одна разбивка для трёх столбцов, но вычисляем её только в видимой части списка.
+	const rowInfo = $derived.by(() => {
+		const point = view.deleted ? null : view.point;
+		const points = app.points;
+		const cache = new WeakMap<StockItem, ReturnType<typeof stockInView>>();
+		return (item: StockItem) => {
+			const cached = cache.get(item);
+			if (cached) return cached;
+			const value = stockInView(item, point, points);
+			cache.set(item, value);
+			return value;
+		};
+	});
 	const COLUMNS = $derived(
 		stockColumns({
 			withCategories: docked,
@@ -338,15 +382,22 @@
 {#snippet idCell(s: StockItem)}<span class="num">{s.id}</span>{/snippet}
 {#snippet nameCell(s: StockItem)}<span class="strong">{s.display_name}</span>{/snippet}
 {#snippet quantityCell(s: StockItem)}
-	<span class="quantity">
-		<span class="num">{s.quantity}</span>
-		{#if s.needs_restock}<Badge tone="warning">{t.restockBadge}</Badge>{/if}
+	{@const info = rowInfo(s)}
+	<span class="quantity" title={info.details || undefined}>
+		<span class="num"
+			>{info.elsewhere ? pointFilterText.ofTotal(info.quantity, s.quantity) : info.quantity}</span
+		>
+		{#if info.restock}<Badge tone="warning">{t.restockBadge}</Badge>{/if}
 	</span>
 {/snippet}
-{#snippet placeCell(s: StockItem)}<span class="num">{dash(placeCodes(s.places))}</span>{/snippet}
+{#snippet placeCell(s: StockItem)}
+	{@const info = rowInfo(s)}
+	<span class="num" title={info.details || undefined}>{dash(info.place)}</span>
+{/snippet}
 {#snippet priceCell(s: StockItem)}<span class="num">{formatMoney(s.price)}</span>{/snippet}
 {#snippet restockCell(s: StockItem)}
-	<span class="num">{s.restock_threshold > 0 ? s.restock_threshold : '—'}</span>
+	{@const threshold = rowInfo(s).threshold}
+	<span class="num">{threshold > 0 ? threshold : '—'}</span>
 {/snippet}
 {#snippet partTypeCell(s: StockItem)}{dash(s.part_type)}{/snippet}
 {#snippet deviceTypeCell(s: StockItem)}{dash(s.device_type)}{/snippet}
@@ -363,7 +414,7 @@
 		</EmptyState>
 	{:else if view.restock && view.query.trim() === '' && view.category === null && !view.availability}
 		<EmptyState title={t.noRestock} description={t.noRestockHint} />
-	{:else if view.category !== null && !view.restock && !view.availability && !view.query.trim()}
+	{:else if view.category !== null && view.point === null && !view.restock && !view.availability && !view.query.trim()}
 		<EmptyState
 			title={view.category === 0 && tree?.total ? t.noneLeft : t.emptyCategory}
 			description={canCreate && view.category ? t.emptyHint : undefined}
@@ -457,7 +508,29 @@
 {:else}
 	<div class="stock" class:phone={display.phone}>
 		<h1 class="title">{t.title}</h1>
-		{@render tabs()}
+		<div class="views">
+			<div class="tab-list">{@render tabs()}</div>
+			{#if !view.deleted && (app.points.length || view.point !== null)}
+				<div class="point-filter">
+					<div class="point-field">
+						<Select
+							ariaLabel={t.map.points}
+							items={pointOptions}
+							bind:value={
+								() => String(view.point ?? 'all'),
+								(id) =>
+									selectPoint(
+										id === null || id === 'all' ? null : id === NO_POINT ? NO_POINT : Number(id)
+									)
+							}
+						/>
+					</div>
+					{#if canAssign}
+						<Button onclick={() => (assigning = true)}>{pointFilterText.assign}</Button>
+					{/if}
+				</div>
+			{/if}
+		</div>
 		{#if treeFailed}
 			<Callout tone="warning"
 				>{t.loadCategoriesFailed}
@@ -550,7 +623,7 @@
 							point={view.point}
 							cell={openStockCell(page.url.searchParams)}
 							canEdit={app.can('stock_edit')}
-							onpoint={(point) => change((v) => ({ ...v, point }))}
+							onpoint={selectPoint}
 							oncell={(code) => navigate({ ...view, query: filter.text }, null, true, code)}
 							onopenitem={openFromMap}
 							onavailability={(availability) =>
@@ -566,12 +639,15 @@
 						{empty}
 					>
 						{#snippet item(s)}
+							{@const info = rowInfo(s)}
 							<ListCard
 								number={s.display_name}
-								title={t.pieces(s.quantity)}
+								title={info.elsewhere
+									? pointFilterText.ofTotal(t.pieces(info.quantity), s.quantity)
+									: t.pieces(info.quantity)}
 								subtitle={formatMoney(s.price)}
-								meta={placeCodes(s.places) || undefined}
-								status={s.needs_restock ? { name: t.restockBadge, color: 'orange' } : undefined}
+								meta={info.place || undefined}
+								status={info.restock ? { name: t.restockBadge, color: 'orange' } : undefined}
 								active={openId === s.id}
 								onclick={() => selectItem(s)}
 							/>
@@ -603,7 +679,12 @@
 		{categories}
 		oncategorymap={(id) => {
 			filter.cancel();
-			navigate({ ...defaultStockView(), category: id ?? 0, map: true }, null, false, null);
+			navigate(
+				{ ...defaultStockView(), category: id ?? 0, point: view.point, map: true },
+				null,
+				false,
+				null
+			);
 		}}
 		itemId={tab === 'list' ? openId : null}
 		onclose={() => openItem(null)}
@@ -613,6 +694,20 @@
 			void loadTree();
 		}}
 	/>
+	{#if canAssign && assigning}
+		<StockPointAssignmentDialog
+			points={app.points}
+			query={filter.text === view.query
+				? query
+				: stockViewToQuery(withStockQuery(view, filter.text))}
+			onclose={() => (assigning = false)}
+			onsaved={() => {
+				assigning = false;
+				list.refresh();
+				toast.show({ message: pointFilterText.saved, tone: 'success' });
+			}}
+		/>
+	{/if}
 	{#if canEdit && distributing}
 		<StockDistributionDialog
 			{categories}
@@ -644,6 +739,7 @@
 	{#if canCreate}
 		<StockAddDialog
 			{categories}
+			{preferredPoint}
 			categoryId={view.category || null}
 			bind:open={adding}
 			legacyPending={legacy.pending}
@@ -653,6 +749,34 @@
 {/if}
 
 <style>
+	.views,
+	.point-filter {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-width: 0;
+		flex-wrap: wrap;
+	}
+	.tab-list {
+		flex: 1 1 17rem;
+		min-width: 0;
+	}
+	.point-filter {
+		gap: var(--space-2);
+		flex-wrap: nowrap;
+		max-width: 100%;
+	}
+	.point-field {
+		width: 14rem;
+		min-width: 0;
+	}
+	.phone .point-filter,
+	.phone .tab-list {
+		flex-basis: 100%;
+	}
+	.phone .point-field {
+		flex: 1;
+	}
 	.empty-actions {
 		display: flex;
 		gap: var(--space-2);

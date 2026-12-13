@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
-use mw_domain::stock_place::{Grid, cell_code, compare_places, take_in_order};
+use mw_domain::stock_place::{Grid, cell_code, compare_places};
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
@@ -17,10 +17,10 @@ use sea_orm::{
 };
 use serde_json::json;
 
-use super::{ENTITY, StockCellRef, StockItem, StockMove, StockPlace, StockPut, stock_item as item};
+use super::{ENTITY, StockCellRef, StockItem, StockMove, StockPlace, StockPut, balances};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
-fn invalid(field: &str, code: &str) -> CoreError {
+pub(super) fn invalid(field: &str, code: &str) -> CoreError {
     CoreError::Validation(vec![FieldError::new(field, code)])
 }
 
@@ -58,6 +58,7 @@ pub(crate) async fn load_places(
             r.stock_item_id,
             rack.code.clone(),
             StockPlace {
+                service_point_id: rack.service_point_id,
                 rack_id: r.rack_id,
                 shelf: r.shelf,
                 cell: r.cell,
@@ -80,35 +81,39 @@ fn grid(m: &stock_rack::Model) -> Grid {
     }
 }
 
-/// Снимает с мест позиции лишнее над новым остатком: по порядку кодов, пустые строки удаляются.
+/// При удалении позиции освобождает ячейки, сохраняя количество на исходных точках.
 /// Возвращает снятое: код ячейки и сколько штук.
-pub(crate) async fn reduce_places(
+pub(super) async fn release_places(
     conn: &impl ConnectionTrait,
     item_id: i64,
-    quantity: i64,
 ) -> Result<Vec<(String, i64)>, CoreError> {
     let places = load_places(conn, &[item_id])
         .await?
         .remove(&item_id)
         .unwrap_or_default();
-    let amounts: Vec<i64> = places
-        .iter()
-        .map(|p| std::cmp::max(p.quantity, 0))
-        .collect();
-    let takes = take_in_order(&amounts, std::cmp::max(quantity, 0));
-    let mut taken = Vec::new();
-    for (place, take) in places.iter().zip(takes) {
-        if take <= 0 {
-            continue;
+    if places.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_point = HashMap::new();
+    let mut taken = Vec::with_capacity(places.len());
+    for place in places {
+        if let Some(point) = place.service_point_id {
+            *by_point.entry(point).or_insert(0) += place.quantity;
         }
-        set_amount(conn, item_id, place, place.quantity - take).await?;
-        taken.push((place.code.clone(), take));
+        taken.push((place.code, place.quantity));
+    }
+    stock_place::Entity::delete_many()
+        .filter(stock_place::Column::StockItemId.eq(item_id))
+        .exec(conn)
+        .await?;
+    for (point, quantity) in by_point {
+        balances::credit(conn, item_id, Some(point), quantity).await?;
     }
     Ok(taken)
 }
 
 /// Задаёт количество в месте; ноль удаляет строку.
-async fn set_amount(
+pub(super) async fn set_amount(
     conn: &impl ConnectionTrait,
     item_id: i64,
     at: &StockPlace,
@@ -222,7 +227,10 @@ pub(crate) async fn add_to_cell(
 }
 
 /// Живая позиция; удалённой и несуществующей нет.
-async fn live_item(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model, CoreError> {
+pub(super) async fn live_item(
+    conn: &impl ConnectionTrait,
+    id: i64,
+) -> Result<stock_item::Model, CoreError> {
     stock_item::Entity::find_by_id(id)
         .one(conn)
         .await?
@@ -239,11 +247,22 @@ pub(crate) async fn item_with_places(
         .one(conn)
         .await?
         .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-    let places = load_places(conn, &[id])
-        .await?
-        .remove(&id)
-        .unwrap_or_default();
-    Ok(item(m, places))
+    balances::read(conn, &m).await
+}
+
+async fn point_route(
+    conn: &impl ConnectionTrait,
+    from: Option<i64>,
+    to: Option<i64>,
+) -> Result<String, CoreError> {
+    if from == to {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        " («{}» → «{}»)",
+        balances::point_label(conn, from).await?,
+        balances::point_label(conn, to).await?
+    ))
 }
 
 fn check_quantity(quantity: i64) -> Result<(), CoreError> {
@@ -255,7 +274,7 @@ fn check_quantity(quantity: i64) -> Result<(), CoreError> {
 
 impl Core {
     /// Версия позиции растёт, время правки обновляется.
-    async fn touch_item(
+    pub(super) async fn touch_item(
         &self,
         conn: &impl ConnectionTrait,
         id: i64,
@@ -287,16 +306,10 @@ impl Core {
         let code = resolve_cell(&tx, put.place)
             .await?
             .ok_or_else(|| invalid("place", "no_such_place"))?;
-        let placed: i64 = stock_place::Entity::find()
-            .filter(stock_place::Column::StockItemId.eq(id))
-            .all(&tx)
-            .await?
-            .iter()
-            .map(|p| p.quantity)
-            .sum();
-        if put.quantity > current.quantity - placed {
-            return Err(invalid("quantity", "places_exceed"));
-        }
+        let target = balances::rack_point(&tx, put.place.rack_id).await?;
+        balances::check_target(&tx, target).await?;
+        let source = balances::put_from(&tx, &current, put.service_point_id, put.quantity).await?;
+        let route = point_route(&tx, source, target).await?;
         add_to_cell(&tx, id, put.place, put.quantity).await?;
         let now = self.touch_item(&tx, id).await?;
         write_audit(
@@ -308,7 +321,7 @@ impl Core {
                 order_id: None,
                 client_id: None,
                 stock_item_id: Some(id),
-                summary: format!("Положено в {code}: {} шт.", put.quantity),
+                summary: format!("Положено в {code}: {} шт.{route}", put.quantity),
                 details: Some(json!({ "place": code, "quantity": put.quantity })),
             },
         )
@@ -343,7 +356,12 @@ impl Core {
         if mv.quantity > have {
             return Err(invalid("quantity", "places_exceed"));
         }
+        let source_point = balances::rack_point(&tx, mv.from.rack_id).await?;
+        let target = balances::rack_point(&tx, mv.to.rack_id).await?;
+        balances::check_target(&tx, target).await?;
+        let route = point_route(&tx, source_point, target).await?;
         let source = StockPlace {
+            service_point_id: source_point,
             rack_id: mv.from.rack_id,
             shelf: mv.from.shelf,
             cell: mv.from.cell,
@@ -362,7 +380,7 @@ impl Core {
                 order_id: None,
                 client_id: None,
                 stock_item_id: Some(id),
-                summary: format!("Переложено из {from} в {to}: {} шт.", mv.quantity),
+                summary: format!("Переложено из {from} в {to}: {} шт.{route}", mv.quantity),
                 details: Some(json!({ "from": from, "to": to, "quantity": mv.quantity })),
             },
         )
@@ -391,6 +409,7 @@ impl Core {
             return item_with_places(&tx, id).await;
         }
         let source = StockPlace {
+            service_point_id: balances::rack_point(&tx, at.rack_id).await?,
             rack_id: at.rack_id,
             shelf: at.shelf,
             cell: at.cell,
@@ -398,6 +417,7 @@ impl Core {
             quantity: have,
         };
         set_amount(&tx, id, &source, 0).await?;
+        balances::credit(&tx, id, source.service_point_id, have).await?;
         let now = self.touch_item(&tx, id).await?;
         write_audit(
             &tx,

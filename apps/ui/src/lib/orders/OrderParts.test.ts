@@ -6,7 +6,9 @@ import { ApiError } from '#lib/api/client.js';
 
 const toast = vi.hoisted(() => ({ show: vi.fn() }));
 vi.mock('#lib/ui/toast/toast.svelte.js', () => ({ toast }));
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => true } }));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: { can: () => true, points: [{ id: 2, name: 'Север', archived: true }] }
+}));
 vi.mock('#lib/api/stock.js', () => ({ listStock: vi.fn(), getStockItem: vi.fn() }));
 
 import OrderParts from './OrderParts.svelte';
@@ -15,6 +17,7 @@ import type { OrderPartsState } from './parts.svelte.js';
 const part: OrderPart = {
 	id: 3,
 	stock_item_id: 5,
+	service_point_id: null,
 	item_exists: true,
 	name: 'Дисплей',
 	price: 100_000,
@@ -28,6 +31,25 @@ const part: OrderPart = {
 
 beforeEach(() => vi.clearAllMocks());
 
+it('показывает исходную точку списания перед возвратом даже после её архивации', async () => {
+	const parts: OrderPartsState = {
+		parts: [{ ...part, service_point_id: 2 }],
+		total: part.sum,
+		loading: false,
+		error: null,
+		adding: false,
+		revision: 0,
+		isReturning: () => false,
+		load: vi.fn(),
+		add: vi.fn(),
+		giveBack: vi.fn(),
+		detach: vi.fn()
+	};
+	render(OrderParts, { parts, pointId: 1 });
+	expect(screen.getByRole('listitem')).toHaveTextContent('Север (в архиве)');
+	await userEvent.click(screen.getByRole('button', { name: /Вернуть на склад/ }));
+	expect(await screen.findByRole('alertdialog')).toHaveTextContent('Север (в архиве)');
+});
 it('в панели пустой раздел запчастей раскрывается с клавиатуры, списание и ошибка видны сразу', async () => {
 	const parts: OrderPartsState = {
 		parts: [],

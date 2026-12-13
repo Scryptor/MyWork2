@@ -4,6 +4,7 @@ import {
 	DEFAULT_STOCK_SORT,
 	openStockCell,
 	openStockItemId,
+	stockMapQuery,
 	stockItemHref,
 	stockSearch,
 	stockViewFromSearch,
@@ -124,6 +125,23 @@ describe('stock view in the address', () => {
 				sort: { columnId: 'quantity', descending: true }
 			})
 		).toEqual({ query: 'экран', sort: 'quantity', descending: true });
+	});
+});
+
+describe('Фильтр по точке', () => {
+	it('передаёт одну точку в запросы списка и карты вместе с категорией и поиском', () => {
+		const view = fromSearch('point=2&category=4&restock=1&q=AUO');
+		const expected = { service_point_id: 2, category_id: 4, restock: true, query: 'AUO' };
+		expect(stockViewToQuery(view)).toMatchObject(expected);
+		expect(stockMapQuery({ ...view, map: true })).toMatchObject(expected);
+	});
+
+	it('отличает общий склад, без точки и без ячейки, не фильтрует архив по точке', () => {
+		const view = fromSearch('point=none&availability=unplaced');
+		expect(stockViewToQuery(view)).toMatchObject({ service_point_id: 0, unplaced_only: true });
+		expect(stockMapQuery({ ...view, map: true })).toMatchObject({ service_point_id: 0 });
+		expect(stockViewToQuery(plain).service_point_id).toBeUndefined();
+		expect(stockViewToQuery(fromSearch('point=3&view=deleted')).service_point_id).toBeUndefined();
 	});
 });
 

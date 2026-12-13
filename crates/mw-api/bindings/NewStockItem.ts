@@ -7,6 +7,10 @@ import type { StockCellRef } from "./StockCellRef";
  */
 export type NewStockItem = { 
 /**
+ * Точка свободного остатка. 0 — явно без точки.
+ */
+service_point_id?: number, 
+/**
  * Категория. Если не выбрана, позиция появится в разделе «Без категории».
  */
 category_id: number | null, 

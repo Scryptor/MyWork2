@@ -41,7 +41,7 @@ describe('Коды этикеток', () => {
 		const to = { rack_id: 2, shelf: 2, cell: 4 };
 		const from = place('B-2-1', 1, 2, 2, 1);
 		expect(moveSources(stockItem({ unplaced: 2, places: [place('B-2-4', 2), from] }), to)).toEqual([
-			{ from: null, available: 2 },
+			{ from: null, point: 0, available: 2 },
 			{ from, available: 1 }
 		]);
 		expect(moveSources(stockItem({ quantity: 0, unplaced: 0 }), to)).toEqual([]);

@@ -18,6 +18,7 @@
 
 	let {
 		target,
+		servicePointId,
 		restock = false,
 		category = null,
 		racks,
@@ -28,6 +29,7 @@
 	}: {
 		/** The cell open (from the address); none — the panel is closed. */
 		target: { ref: StockCellRef; code: string } | null;
+		servicePointId?: number;
 		restock?: boolean;
 		/** null — весь склад, 0 — позиции без категории. */
 		category?: number | null;
@@ -54,6 +56,7 @@
 	$effect(() => {
 		void code;
 		void category;
+		void servicePointId;
 		void restock;
 		showAll = false;
 	});
@@ -70,6 +73,7 @@
 		if (!code) return;
 		const query = {
 			place: code,
+			service_point_id: servicePointId,
 			restock: restockOnly || undefined,
 			category_id: filtered && category ? category : undefined,
 			uncategorized: filtered && category === 0 ? true : undefined,
@@ -89,8 +93,8 @@
 		void load();
 	});
 
-	async function put(id: number, ref: StockCellRef, quantity: number) {
-		await putStock(id, { place: ref, quantity });
+	async function put(id: number, ref: StockCellRef, quantity: number, service_point_id?: number) {
+		await putStock(id, { place: ref, quantity, service_point_id });
 		if (target) await load();
 		onchanged();
 	}

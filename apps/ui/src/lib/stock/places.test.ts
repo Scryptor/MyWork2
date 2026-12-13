@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import type { StockItem } from '$api/StockItem';
-import { place, rack } from './places.test-helper.js';
-import { cellOptions, exceedText, placeCodes } from './places.js';
+import { POINTS } from '#lib/app/fixtures.test-helper.js';
+import { place, rack, stockItem } from './places.test-helper.js';
+import { cellOptions, exceedText, placeCodes, pointName, unplacedSources } from './places.js';
+
+it('передаёт явный источник без точки, даже если на других точках нет свободных деталей', () => {
+	const item = stockItem({
+		places: [{ ...place('B-2-4', 3), service_point_id: 1 }],
+		unplaced: 2,
+		balances: [
+			{ service_point_id: 1, quantity: 3, unplaced: 0, restock_threshold: null },
+			{ service_point_id: null, quantity: 2, unplaced: 2, restock_threshold: null }
+		]
+	});
+	expect(unplacedSources(item)).toEqual([{ point: 0, available: 2 }]);
+});
+
+it('отличает остатки без точки от архивной и ещё не загруженной точки', () => {
+	expect(pointName(POINTS, null)).toBe('Точка не указана');
+	expect(pointName(POINTS, 0)).toBe('Точка не указана');
+	expect(pointName(POINTS, 1)).toBe('Центр');
+	expect(pointName(POINTS, 2)).toBe('Склад (в архиве)');
+	expect(pointName(POINTS, 77)).toBe('№ 77');
+});
 
 describe('placeCodes', () => {
 	it('joins the codes of the places', () => {

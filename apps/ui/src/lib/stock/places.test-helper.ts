@@ -32,6 +32,7 @@ export const place = (
 	shelf = 2,
 	cell = 4
 ): StockPlace => ({
+	service_point_id: null,
 	rack_id,
 	shelf,
 	cell,
@@ -58,6 +59,7 @@ export const stockItem = (over: Partial<StockItem> = {}): StockItem => ({
 	updated_at: '2026-11-24T10:00:00',
 	version: 1,
 	places: [],
+	balances: [],
 	unplaced: 5,
 	...over
 });
