@@ -118,6 +118,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::OrderPart::export_all(&cfg)?;
     mw_core::OrderParts::export_all(&cfg)?;
     mw_core::NewOrderPayment::export_all(&cfg)?;
+    mw_core::PaymentStatusRequest::export_all(&cfg)?;
+    mw_core::PaymentStatus::export_all(&cfg)?;
     mw_core::OrderPayment::export_all(&cfg)?;
     mw_core::OrderPayments::export_all(&cfg)?;
     SetPasswordRequest::export_all(&cfg)?;

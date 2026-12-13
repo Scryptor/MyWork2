@@ -15,6 +15,7 @@ pub mod print;
 mod recovery;
 pub mod system;
 mod updates;
+mod vps;
 
 pub use admin::create_import_admin;
 use mw_server::LogGuard;
@@ -87,25 +88,33 @@ fn installation_data_dir() -> Result<PathBuf, String> {
         })
 }
 
+// Перед восстановлением и открытием базы всегда захватываем замок её папки.
+// Подтверждённый возврат может переключить запуск на новую проверенную копию.
+fn startup_directory(dir: Result<PathBuf, String>) -> (Start, Option<DataDirLock>) {
+    let mut data_dir = match dir {
+        Ok(dir) => dir,
+        Err(e) => return (Start::Failed(e, None), None),
+    };
+    loop {
+        let lock = match lock::acquire(&data_dir) {
+            Ok(lock) => lock,
+            Err(LockError::Busy { dir, .. }) => return (Start::Busy(dir), None),
+            Err(e) => return (Start::Failed(e.to_string(), None), None),
+        };
+        let recovery = tauri::async_runtime::block_on(vps::recover(&data_dir))
+            .and_then(|_| vps::resolve(&data_dir));
+        match recovery {
+            Ok(dir) if dir!=data_dir => data_dir=dir,
+            Ok(_)=>return (Start::Ready{log_dir:data_dir.join("logs"),data_dir},Some(lock)),
+            Err(_)=>return (Start::Failed("Не удалось завершить возврат базы с VPS. Проверьте интернет, доступ к серверу и хранилищу паролей, затем снова запустите MyWork. Исходная копия сохранена.".into(),None),None),
+        }
+    }
+}
+
 /// Запускает программу; возвращается только если окно не удалось создать.
 pub fn run() {
     let _ = MAIN_THREAD.set(std::thread::current().id());
-    let data_dir = installation_data_dir();
-    // Замок — до журнала в файл и до сервера: вторая копия не пишет в общий журнал и не открывает базу.
-    let (start, lock) = match data_dir {
-        Ok(data_dir) => match lock::acquire(&data_dir) {
-            Ok(lock) => (
-                Start::Ready {
-                    log_dir: data_dir.join("logs"),
-                    data_dir,
-                },
-                Some(lock),
-            ),
-            Err(LockError::Busy { dir, .. }) => (Start::Busy(dir), None),
-            Err(e) => (Start::Failed(e.to_string(), None), None),
-        },
-        Err(e) => (Start::Failed(e, None), None),
-    };
+    let (start, lock) = startup_directory(installation_data_dir());
     let log_dir = match &start {
         Start::Ready { log_dir, .. } => Some(log_dir.clone()),
         _ => None,
@@ -137,6 +146,7 @@ pub fn run() {
                 .pubkey(updates::KEY.trim())
                 .build(),
         )
+        .manage(std::sync::Arc::new(vps::Controller::default()))
         .manage(updates::Updates::new(previous))
         .invoke_handler(tauri::generate_handler![
             print::list_printers,
@@ -165,7 +175,28 @@ pub fn run() {
             network::inspect_workshop,
             network::forget_workshop,
             network::use_workshop,
-            network::leave_workshop
+            network::leave_workshop,
+            vps::vps_probe,
+            vps::vps_choose_key,
+            vps::vps_keys,
+            vps::vps_check,
+            vps::vps_install,
+            vps::vps_status,
+            vps::vps_resume,
+            vps::vps_cancel,
+            vps::vps_connect,
+            vps::vps_forget,
+            vps::vps_publish,
+            vps::vps_backup,
+            vps::vps_restart,
+            vps::vps_recheck,
+            vps::vps_export_certificate,
+            vps::vps_verify_backup,
+            vps::vps_download_backup,
+            vps::vps_upgrade,
+            vps::vps_unlock,
+            vps::vps_return_local,
+            vps::vps_maintain
         ])
         .manage(desktop)
         .setup(move |app| {
@@ -598,7 +629,28 @@ mod tests {
                 "allow-inspect-workshop",
                 "allow-forget-workshop",
                 "allow-use-workshop",
-                "allow-leave-workshop"
+                "allow-leave-workshop",
+                "allow-vps-probe",
+                "allow-vps-choose-key",
+                "allow-vps-keys",
+                "allow-vps-check",
+                "allow-vps-install",
+                "allow-vps-status",
+                "allow-vps-resume",
+                "allow-vps-cancel",
+                "allow-vps-connect",
+                "allow-vps-forget",
+                "allow-vps-publish",
+                "allow-vps-backup",
+                "allow-vps-restart",
+                "allow-vps-recheck",
+                "allow-vps-export-certificate",
+                "allow-vps-verify-backup",
+                "allow-vps-download-backup",
+                "allow-vps-upgrade",
+                "allow-vps-unlock",
+                "allow-vps-return-local",
+                "allow-vps-maintain"
             ])
         );
         let urls = capability["remote"]["urls"].as_array().unwrap();

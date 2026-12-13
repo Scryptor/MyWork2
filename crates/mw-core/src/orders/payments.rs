@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use mw_db::entity::{order, order_payment, status};
+use mw_db::entity::{order, order_payment, payment_request, status};
 use mw_domain::money::Money;
 use mw_domain::payment::{MAX_RECEIVED_BY_CHARS, PaymentMethod, PaymentStage, amount_in_range};
 use mw_domain::permission::Permission;
@@ -100,6 +100,24 @@ pub struct NewOrderPayment {
     /// Ключ повтора запроса: от 1 до 64 латинских букв, цифр и дефисов. Повтор с тем же ключом и
     /// тем же содержимым возвращает платежи без нового платежа.
     pub request_key: String,
+}
+
+/// Сверка после потери ответа. Ключ передаётся только в теле запроса.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentStatusRequest {
+    pub request_key: String,
+}
+
+/// Результат попытки приёма платежа текущим сотрудником.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentStatus {
+    Recorded,
+    Removed,
+    Unknown,
 }
 
 /// Строка платежа для вставки.
@@ -341,6 +359,30 @@ async fn live_order(tx: &DatabaseTransaction, id: i64) -> Result<order::Model, C
 }
 
 impl Core {
+    /// Другой сотрудник не отличит незнакомый ключ от чужого.
+    pub async fn order_payment_status(
+        &self,
+        actor: &Actor,
+        order_id: i64,
+        request: PaymentStatusRequest,
+    ) -> Result<PaymentStatus, CoreError> {
+        actor.require(Permission::Cash)?;
+        if !valid_key(&request.request_key) {
+            return Err(validation("request_key", "invalid"));
+        }
+        load(&self.db, order_id).await?;
+        let attempt = payment_request::Entity::find_by_id((order_id, request.request_key))
+            .one(&self.db)
+            .await?;
+        Ok(
+            match attempt.filter(|row| row.added_by_id == actor.user_id()) {
+                Some(row) if row.payment_id.is_some() => PaymentStatus::Recorded,
+                Some(_) => PaymentStatus::Removed,
+                None => PaymentStatus::Unknown,
+            },
+        )
+    }
+
     /// Платежи заказа. Права — как у самого заказа (достаточно войти); удалённый заказ читается.
     pub async fn list_order_payments(
         &self,
@@ -377,13 +419,25 @@ impl Core {
 
         let tx = self.begin_write().await?;
         let order = live_order(&tx, order_id).await?;
-        if let Some(row) = order_payment::Entity::find()
-            .filter(order_payment::Column::OrderId.eq(order_id))
-            .filter(order_payment::Column::RequestKey.eq(&new.request_key))
-            .one(&tx)
-            .await?
+        if let Some(attempt) =
+            payment_request::Entity::find_by_id((order_id, new.request_key.clone()))
+                .one(&tx)
+                .await?
         {
-            if row.day != new.day
+            // Удалённый платёж нельзя создать заново даже после переноса или восстановления.
+            let Some(payment_id) = attempt.payment_id else {
+                return Err(validation("request_key", "duplicate"));
+            };
+            let row = order_payment::Entity::find_by_id(payment_id)
+                .one(&tx)
+                .await?
+                .ok_or(CoreError::Unavailable(
+                    "Не найден платёж с указанным ключом",
+                ))?;
+            if attempt.added_by_id != actor.user_id()
+                || row.order_id != order_id
+                || row.request_key.as_deref() != Some(&new.request_key)
+                || row.day != new.day
                 || row.payment_method.as_deref() != new.payment_method.map(PaymentMethod::as_str)
                 || row.payment_time != new.payment_time
                 || row.amount != new.amount.kopecks()
@@ -423,9 +477,17 @@ impl Core {
                 received_by,
                 stage,
                 legacy: false,
-                request_key: Some(new.request_key),
+                request_key: Some(new.request_key.clone()),
             },
         )
+        .await?;
+        payment_request::Entity::insert(payment_request::ActiveModel {
+            order_id: Set(order_id),
+            request_key: Set(new.request_key),
+            added_by_id: Set(actor.user_id()),
+            payment_id: Set(Some(row.id)),
+        })
+        .exec(&tx)
         .await?;
         recount_prepayment(&tx, order_id).await?;
         write_audit(

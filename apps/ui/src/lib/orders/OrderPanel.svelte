@@ -41,7 +41,7 @@
 	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
-	import { createOrderPayments, type OrderPaymentsState } from './payments.svelte.js';
+	import { createOrderPayments, paymentScope, type OrderPaymentsState } from './payments.svelte.js';
 	import OrderParts from './OrderParts.svelte';
 	import OrderPhotos from './OrderPhotos.svelte';
 	import { createOrderParts, type OrderPartsState } from './parts.svelte.js';
@@ -186,7 +186,7 @@
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
 		payments?.detach();
-		payments = next ? createOrderPayments(next.order.id) : null;
+		payments = next ? createOrderPayments(next.order.id, paymentScope) : null;
 		void payments?.load();
 		// The guard saved it; what was typed while the next order was loading is saved now.
 		if (old) closeEditor(old);

@@ -46,7 +46,14 @@ export type NetworkStatus =
 			phone?: PhoneStatus | null;
 			phone_problem?: string | null;
 	  }
-	| { mode: 'client'; address: string; code: string };
+	| {
+			mode: 'client';
+			address: string;
+			code: string;
+			vps_private?: boolean;
+			vps_owner?: boolean;
+			vps_archived?: boolean;
+	  };
 
 export const status = () => desktopCommand<NetworkStatus>('network_status');
 export const setHost = (port: number | null, options?: { http: LanHttp } | { phone: PhoneHttps }) =>

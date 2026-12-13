@@ -124,6 +124,7 @@ async fn photo_port_accepts_only_camera_exchange_and_upload_and_keeps_https_aliv
             .token;
         let mut host = Host::start(&core, dir.path(), &ui, 0, true).await.unwrap();
         let peer = Peer {
+            vps: None,
             address: format!("127.0.0.1:{}", host.port),
             pin: host.pin.clone(),
         };

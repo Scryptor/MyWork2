@@ -16,6 +16,7 @@
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Section from '#lib/ui/Section.svelte';
@@ -95,6 +96,9 @@
 			<div class="muted">{t.includingPrepayment(formatMoney(payments.prepayment))}</div>
 		{/if}
 	</div>
+	{#if payments?.notice}
+		<Callout tone="info">{payments.notice}</Callout>
+	{/if}
 	{#if payments?.error}
 		<p class="error" role="alert">{payments.error}</p>
 		<div>
@@ -139,6 +143,11 @@
 		{order}
 		{masters}
 		{balance}
+		verifying={payments.verifying}
+		onverify={async () => {
+			await current.load();
+			return current.error;
+		}}
 		onaccept={(input) => current.add(input)}
 	/>
 	<ConfirmDialog

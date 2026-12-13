@@ -19,7 +19,9 @@ pub use history::OrderWarrantyCase;
 pub use list::{IssuedFilter, OrderFilter, OrderListItem, OrderSort, OrderSortField};
 pub(crate) use master::{available_master, master_unavailable};
 pub(crate) use payments::restage_payments_for_status;
-pub use payments::{NewOrderPayment, OrderPayment, OrderPayments};
+pub use payments::{
+    NewOrderPayment, OrderPayment, OrderPayments, PaymentStatus, PaymentStatusRequest,
+};
 pub(crate) use payments::{PaymentSums, payment_sums_by_order};
 pub(crate) use public_status::new_status_token;
 pub use summary::{OrderSummary, OrderValueField, StatusCount};

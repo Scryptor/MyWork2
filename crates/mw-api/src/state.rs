@@ -15,6 +15,7 @@ use crate::limiter::LoginLimiter;
 /// Настройки HTTP-слоя.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
+    pub(crate) vps_id: Option<String>,
     /// Сервер слушает только loopback-адрес: включает проверку `Host` и режим без входа.
     loopback: bool,
     pub(crate) trusted_proxies: Vec<IpAddr>,
@@ -27,10 +28,17 @@ pub struct ApiConfig {
 }
 
 impl ApiConfig {
+    /// Идентификатор установки VPS. Никогда не заменяет проверку сессии.
+    pub fn with_vps_id(mut self, id: String) -> Self {
+        self.vps_id = Some(id);
+        self
+    }
+
     /// Настройки по фактическому адресу, на котором сервер слушает.
     pub fn for_listen_addr(addr: SocketAddr) -> ApiConfig {
         ApiConfig {
             loopback: addr.ip().is_loopback(),
+            vps_id: None,
             trusted_proxies: vec![],
             disconnect: Default::default(),
             limits: Arc::new(Limits::new()),

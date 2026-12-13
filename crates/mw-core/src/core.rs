@@ -38,6 +38,7 @@ pub(crate) enum CodeRenderer {
 #[derive(Clone)]
 pub struct Core {
     pub(crate) db: DatabaseConnection,
+    pub(crate) restart_check: Option<Arc<crate::health::RestartCheck>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) settings: Arc<RwLock<AppSettings>>,
     /// Вычисления Argon2: каждое занимает ЦП и ~19 МиБ памяти.
@@ -90,6 +91,7 @@ impl Core {
         crate::search_index::ensure_index(&db).await?;
         Ok(Core {
             db,
+            restart_check: None,
             clock,
             settings: Arc::new(RwLock::new(loaded)),
             hash_gate: BlockingGate::new(
@@ -243,7 +245,7 @@ impl Core {
     /// Открывает транзакцию для изменения данных. ВСЕ записи в БД обязаны идти через неё
     /// (или через `begin_write_on`, когда `Core` ещё не создан).
     pub(crate) async fn begin_write(&self) -> Result<DatabaseTransaction, CoreError> {
-        begin_write_on(&self.db).await
+        begin_write_checked(&self.db, self.restart_check.as_deref()).await
     }
 }
 
@@ -260,6 +262,13 @@ const WRITE_LOCK_KEY: i64 = 0x6D77_0001;
 pub(crate) async fn begin_write_on(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, CoreError> {
+    begin_write_checked(db, None).await
+}
+
+async fn begin_write_checked(
+    db: &DatabaseConnection,
+    restart_check: Option<&crate::health::RestartCheck>,
+) -> Result<DatabaseTransaction, CoreError> {
     let tx = match db.get_database_backend() {
         DatabaseBackend::Sqlite => {
             db.begin_with_options(TransactionOptions {
@@ -274,8 +283,12 @@ pub(crate) async fn begin_write_on(
             let tx = db
                 .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
                 .await?;
-            tx.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({WRITE_LOCK_KEY})"))
-                .await?;
+            if let Some(check) = restart_check {
+                check.lock(&tx, WRITE_LOCK_KEY).await?;
+            } else {
+                tx.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({WRITE_LOCK_KEY})"))
+                    .await?;
+            }
             tx
         }
         _ => db.begin().await?,

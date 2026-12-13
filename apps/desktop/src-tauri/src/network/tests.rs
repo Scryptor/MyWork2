@@ -8,6 +8,7 @@ async fn update_on_client_needs_no_server_and_cannot_switch_mode_while_installin
     let data = tempfile::tempdir().unwrap();
     let settings = Settings {
         peer: Some(Peer {
+            vps: None,
             address: "127.0.0.1:1".into(),
             pin: "a".repeat(64),
         }),
@@ -329,6 +330,7 @@ async fn host_needs_an_account_and_the_same_database_always_requires_sign_in_ove
             .await
             .unwrap();
         let peer = Peer {
+            vps: None,
             address: format!("127.0.0.1:{}", host.port),
             pin: host.pin.clone(),
         };
@@ -489,6 +491,7 @@ async fn workstation_persists_its_own_origin_and_serves_the_installed_ui_offline
     std::fs::write(ui.join("index.html"), "Локальный интерфейс").unwrap();
     std::fs::write(data.join("local.json"), r#"{"port":20666}"#).unwrap();
     let peer = Peer {
+        vps: None,
         address: "127.0.0.1:8443".into(),
         pin: "A".repeat(64),
     };
@@ -526,10 +529,12 @@ async fn workstation_persists_its_own_origin_and_serves_the_installed_ui_offline
 #[test]
 fn an_inactive_workshop_requires_forgetting_its_old_pin_before_a_new_verification() {
     let a = Peer {
+        vps: None,
         address: "192.168.10.2:8443".into(),
         pin: "A".repeat(64),
     };
     let b = Peer {
+        vps: None,
         address: "192.168.10.3:8443".into(),
         pin: "B".repeat(64),
     };
@@ -719,6 +724,7 @@ async fn work_folders_require_a_local_session_and_a_known_target() {
         assert!(net.work_folder(&editor, id, "").await.is_err());
         drop(switching);
         net.state.lock().await.settings.peer = Some(Peer {
+            vps: None,
             address: "127.0.0.1:1".into(),
             pin: "a".repeat(64),
         });
@@ -727,4 +733,99 @@ async fn work_folders_require_a_local_session_and_a_known_target() {
     let data = tempfile::tempdir().unwrap();
     let remote = Network::start(data.path(), data.path(), None, Settings::default()).await;
     assert_eq!(remote.work_folder("", 1, "").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn vps_transfer_requires_a_session_and_rechecks_before_locking() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into());
+        let net = Network::start(
+            data.path(),
+            data.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        assert!(net.vps_local(None, false).await.is_ok());
+        assert!(net.vps_local(None, true).await.is_err());
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        assert!(net.vps_local(None, false).await.is_err());
+        let denied = login_for_update(&core, "roles", &[Permission::UsersManage]).await;
+        assert!(net.vps_local(Some(&denied), true).await.is_err());
+        let admin = core
+            .login("admin", "тестовый-пароль", "настройка")
+            .await
+            .unwrap()
+            .token;
+        net.vps_local(Some(&admin), true).await.unwrap();
+        let _hold = net.reserve_vps(Some(&admin), true).await.unwrap();
+        assert!(core.try_hold_api_access().is_err());
+        assert!(net.change_mode().is_err());
+    }
+}
+
+#[tokio::test]
+async fn vps_rechecks_root_and_ip_for_every_new_tls_channel() {
+    use crate::vps::identity::Authority;
+    use std::net::Ipv4Addr;
+    use tokio_rustls::{
+        TlsAcceptor,
+        rustls::{
+            ServerConfig,
+            pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime},
+        },
+    };
+    let now = UnixTime::now().as_secs() as i64;
+    let ca = Authority::generate(now).unwrap();
+    let root = ca.der().unwrap();
+    let pin = fingerprint(&root);
+    for ip in [
+        Ipv4Addr::LOCALHOST,
+        Ipv4Addr::LOCALHOST,
+        Ipv4Addr::new(192, 0, 2, 7),
+    ] {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let csr = rcgen::CertificateParams::default()
+            .serialize_request(&key)
+            .unwrap();
+        let cert = ca.issue(ip, now, csr.der()).unwrap();
+        let config = ServerConfig::builder_with_provider(Arc::new(
+            tokio_rustls::rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![
+                CertificateDer::from(cert.der),
+                CertificateDer::from(root.clone()),
+            ],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move {
+            let tls = TlsAcceptor::from(Arc::new(config));
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let _ = tls.accept(stream).await;
+            }
+        });
+        let (leaf, observed) = tls::probe_chain(&address).await.unwrap();
+        assert_eq!(observed.as_ref(), Some(&root));
+        assert_ne!(leaf, pin);
+        assert!(tls::connect_root(&address, &root, &leaf).await.is_err());
+        assert_eq!(
+            tls::connect_root(&address, &root, &pin).await.is_ok(),
+            ip.is_loopback()
+        );
+        task.await.unwrap();
+    }
 }

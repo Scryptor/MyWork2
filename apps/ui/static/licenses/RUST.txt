@@ -1,4 +1,4 @@
-MyWork 0.1.1 — компоненты Rust
+MyWork 0.1.6 — компоненты Rust
 
 Указаны обычные зависимости программы для компьютера и сервера.
 Для каждого пакета приведены целевые системы, где он входит в дерево
@@ -15,6 +15,10 @@ MyWork 0.1.1 — компоненты Rust
 Пакет@версия | Лицензия | Программа для компьютера | Сервер | Тексты
 
 adler2@2.0.1 | 0BSD OR MIT OR Apache-2.0 | все | все | T029, T030, T031
+aead@0.6.1 | MIT OR Apache-2.0 | все | — | T042, T526
+aes@0.8.4 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T527
+aes@0.9.4 | MIT OR Apache-2.0 | все | — | T042, T528
+aes-gcm@0.11.1 | Apache-2.0 OR MIT | все | — | T042, T087
 aho-corasick@1.1.5 | Unlicense OR MIT | все | все | T032, T033, T034
 aliasable@0.1.3 | MIT | все | все | T035
 alloc-no-stdlib@3.0.0 | BSD-3-Clause | все | — | T036
@@ -32,6 +36,7 @@ approx@0.5.1 | Apache-2.0 | все | все | T040, T041
 argon2@0.6.0 | MIT OR Apache-2.0 | все | все | T042, T043
 arrayref@0.3.9 | BSD-2-Clause | все | все | T045
 arrayvec@0.7.8 | MIT OR Apache-2.0 | все | все | T046, T047, T048
+asn1-rs@0.7.2 | MIT OR Apache-2.0 | все | — | T046, T529
 async-stream@0.3.6 | MIT | все | все | T049
 atk@0.18.2 | MIT | L64 LA64 | — | T051, T050
 atk-sys@0.18.2 | MIT | L64 LA64 | — | T050
@@ -41,9 +46,11 @@ axum@0.8.9 | MIT | все | все | T056
 axum-core@0.5.6 | MIT | все | все | T054
 axum-extra@0.12.6 | MIT | все | все | T055
 az@1.3.0 | MIT/Apache-2.0 | все | все | T046, T057, T058
+base16ct@1.0.0 | Apache-2.0 OR MIT | все | — | T042, T530
 base64@0.22.1 | MIT OR Apache-2.0 | все | все | T046, T059
 base64@0.23.1 | MIT OR Apache-2.0 | все | все | T046, T060
 base64ct@1.8.3 | Apache-2.0 OR MIT | все | все | T042, T061, T062
+bcrypt-pbkdf@0.11.0 | MIT OR Apache-2.0 | все | — | T046, T531
 biblatex@0.12.0 | MIT OR Apache-2.0 | все | все | T063, T031
 bincode@1.3.3 | MIT | все | все | T064, T065
 bit-set@0.8.0 | Apache-2.0 OR MIT | все | все | T066, T067, T068
@@ -53,9 +60,12 @@ bitflags@2.13.2 | MIT OR Apache-2.0 | все | все | T046, T070, T071
 blake2@0.11.0 | MIT OR Apache-2.0 | все | все | T042, T073
 block-buffer@0.10.4 | MIT OR Apache-2.0 | все | все | T042, T074
 block-buffer@0.12.1 | MIT OR Apache-2.0 | все | все | T042, T075
+block-padding@0.3.3 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T074
+block-padding@0.4.2 | MIT OR Apache-2.0 | все | — | T042, T075
 block2@0.6.2 | MIT | M64 MA64 | — | T008
   Авторы по данным пакета — Mads Marquart
   Проект — https://github.com/madsmtm/objc2
+blowfish@0.10.0 | MIT OR Apache-2.0 | все | — | T042, T532
 brotli@9.1.3 | BSD-3-Clause AND MIT | все | — | T036, T077, T078
 brotli-decompressor@6.3.2 | BSD-3-Clause/MIT | все | — | T036, T076
 bumpalo@3.20.3 | MIT OR Apache-2.0 | все | все | T046, T079, T080
@@ -65,6 +75,8 @@ byteorder-lite@0.1.0 | Unlicense OR MIT | все | все | T033, T034
 bytes@1.12.1 | MIT | все | все | T084
 cairo-rs@0.18.5 | MIT | L64 LA64 | — | T051, T050
 cairo-sys-rs@0.18.2 | MIT | L64 LA64 | — | T050
+cbc@0.1.2 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T533
+cbc@0.2.1 | MIT OR Apache-2.0 | все | — | T042, T533
 cfb@0.14.0 | MIT | все | — | T085
 cfg-if@1.0.5 | MIT OR Apache-2.0 | все | все | T046, T086
 chacha20@0.10.2 | MIT OR Apache-2.0 | все | все | T042, T087
@@ -75,6 +87,8 @@ chrono-tz@0.10.4 | MIT OR Apache-2.0 | все | все | T089, T090
 ciborium@0.2.2 | Apache-2.0 | все | все | T040
 ciborium-io@0.2.2 | Apache-2.0 | все | все | T040
 ciborium-ll@0.2.2 | Apache-2.0 | все | все | T040
+cipher@0.4.4 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T534
+cipher@0.5.2 | MIT OR Apache-2.0 | все | — | T042, T535
 citationberg@0.7.0 | MIT OR Apache-2.0 | все | все | T092, T031, T093
 clap@4.6.7 | MIT OR Apache-2.0 | все | все | T094, T039
 clap_builder@4.6.7 | MIT OR Apache-2.0 | все | все | T094, T039
@@ -95,6 +109,7 @@ core-graphics@0.25.0 | MIT OR Apache-2.0 | M64 MA64 | — | T110, T046, T106, T1
 core-graphics-types@0.2.0 | MIT OR Apache-2.0 | M64 MA64 | — | T046, T106, T109
 core_detect@1.0.0 | MIT/Apache-2.0 | W64 M64 L64 | W64 M64 L64 | T046, T112
 core_maths@0.1.1 | MIT | все | все | T113
+cpubits@0.1.1 | MIT OR Apache-2.0 | все | — | T042, T536, T537
 cpufeatures@0.2.17 | MIT OR Apache-2.0 | все | все | T042, T114
 cpufeatures@0.3.1 | MIT OR Apache-2.0 | все | все | T042, T100
 crc@3.4.0 | MIT OR Apache-2.0 | все | все | T118, T119
@@ -105,15 +120,23 @@ crossbeam-deque@0.8.8 | MIT OR Apache-2.0 | все | все | T046, T120
 crossbeam-epoch@0.9.21 | MIT OR Apache-2.0 | все | все | T046, T120
 crossbeam-queue@0.3.14 | MIT OR Apache-2.0 | все | все | T046, T120
 crossbeam-utils@0.8.23 | MIT OR Apache-2.0 | все | все | T046, T120
+crypto-bigint@0.7.12 | Apache-2.0 OR MIT | все | — | T042, T043, T538
 crypto-common@0.1.6 | MIT OR Apache-2.0 | все | все | T042, T122
 crypto-common@0.2.2 | MIT OR Apache-2.0 | все | все | T042, T123
+crypto-primes@0.7.2 | Apache-2.0 OR MIT | все | — | T040, T539, T540
 csv@1.4.0 | Unlicense/MIT | все | все | T032, T033, T034
 csv-core@0.1.13 | Unlicense/MIT | все | все | T032, T033, T034
 ctor@1.0.14 | Apache-2.0 OR MIT | все | — | T124, T125
+ctr@0.10.1 | MIT OR Apache-2.0 | все | — | T042, T533
 ctutils@0.4.8 | Apache-2.0 OR MIT | все | все | T040, T126
+curve25519-dalek@5.1.0 | BSD-3-Clause | все | — | T541, T542, T543
+dashmap@6.2.1 | MIT | все | — | T544
 data-encoding@2.11.1 | MIT | все | все | T127
 data-url@0.3.2 | MIT OR Apache-2.0 | все | все | T046, T128
 dbus@0.9.12 | Apache-2.0/MIT | L64 LA64 | — | T129, T130
+dbus-secret-service@4.2.1 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T545, T546
+der@0.8.3 | Apache-2.0 OR MIT | все | — | T042, T100, T547
+der-parser@10.0.0 | MIT OR Apache-2.0 | все | — | T046, T529
 deranged@0.5.9 | MIT OR Apache-2.0 | все | все | T133, T134
 derive_more@2.1.1 | MIT | все | все | T135
 digest@0.10.7 | MIT OR Apache-2.0 | все | все | T042, T138
@@ -129,8 +152,12 @@ dlopen2@0.8.2 | MIT | L64 LA64 | — | T008
 dotenvy@0.15.7 | MIT | все | все | T143
 dpi@0.1.2 | Apache-2.0 AND MIT | все | — | T124, T144, T145
 dunce@1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | все | — | T101
+ecdsa@0.17.1 | Apache-2.0 OR MIT | все | — | T548, T549
 ecow@0.2.6 | MIT OR Apache-2.0 | все | все | T037, T008
+ed25519@3.0.0 | Apache-2.0 OR MIT | все | — | T548, T549
+ed25519-dalek@3.0.0 | BSD-3-Clause | все | — | T550, T551
 either@1.19.0 | MIT OR Apache-2.0 | все | все | T046, T149
+elliptic-curve@0.14.3 | Apache-2.0 OR MIT | все | — | T042, T304
 embed_plist@1.2.2 | MIT OR Apache-2.0 | M64 MA64 | — | T040, T150
 encoding_rs@0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | все | все | T151, T040, T152, T153
 enum-ordinalize@4.4.2 | MIT | все | все | T154
@@ -145,6 +172,7 @@ fastrand@2.5.0 | Apache-2.0 OR MIT | все | все | T046, T031
 fdeflate@0.3.7 | MIT OR Apache-2.0 | все | все | T018, T164
 fearless_simd@0.4.1 | Apache-2.0 OR MIT | все | все | T018, T166, T167
 fearless_simd@1.2.0 | Apache-2.0 OR MIT | все | все | T018, T166, T168
+ff@0.14.0 | MIT/Apache-2.0 | все | — | T046, T552
 field-offset@0.3.6 | MIT OR Apache-2.0 | L64 LA64 | — | T018, T169
 filetime@0.2.30 | MIT/Apache-2.0 | M64 MA64 | — | T046, T086
 flate2@1.1.11 | MIT OR Apache-2.0 | все | все | T046, T170, T171
@@ -158,6 +186,7 @@ fontdb@0.23.0 | MIT | все | все | T180
 foreign-types@0.5.0 | MIT/Apache-2.0 | M64 MA64 | — | T038, T181
 foreign-types-shared@0.3.1 | MIT/Apache-2.0 | M64 MA64 | — | T038, T181
 form_urlencoded@1.2.2 | MIT OR Apache-2.0 | все | все | T046, T182, T183
+futures@0.3.34 | MIT OR Apache-2.0 | все | — | T186, T187
 futures-channel@0.3.34 | MIT OR Apache-2.0 | все | все | T186, T187, T188
 futures-core@0.3.34 | MIT OR Apache-2.0 | все | все | T186, T187
 futures-executor@0.3.34 | MIT OR Apache-2.0 | все | все | T186, T187
@@ -177,6 +206,7 @@ generic-array@0.14.9 | MIT | все | все | T191
 getrandom@0.2.17 | MIT OR Apache-2.0 | все | все | T192, T193
 getrandom@0.3.4 | MIT OR Apache-2.0 | все | все | T192, T194
 getrandom@0.4.3 | MIT OR Apache-2.0 | все | все | T192, T195
+ghash@0.6.0 | Apache-2.0 OR MIT | все | — | T042, T087
 gif@0.14.2 | MIT OR Apache-2.0 | все | все | T046, T196
 gio@0.18.4 | MIT | L64 LA64 | — | T051, T050
 gio-sys@0.18.1 | MIT | L64 LA64 | — | T050
@@ -187,10 +217,12 @@ glidesort@0.1.2 | MIT OR Apache-2.0 | все | все | T008, T037
   Проект — https://github.com/orlp/glidesort
 glob@0.3.4 | MIT OR Apache-2.0 | все | — | T046, T070, T071
 gobject-sys@0.18.0 | MIT | L64 LA64 | — | T050
+group@0.14.0 | MIT/Apache-2.0 | все | — | T553, T046, T031
 gtk@0.18.2 | MIT | L64 LA64 | — | T051, T050
 gtk-sys@0.18.2 | MIT | L64 LA64 | — | T050
 guillotiere@0.7.0 | MIT/Apache-2.0 | все | все | T198, T199
 half@2.7.1 | MIT OR Apache-2.0 | все | все | T018, T008
+hashbrown@0.14.5 | MIT OR Apache-2.0 | все | — | T046, T200
 hashbrown@0.16.1 | MIT OR Apache-2.0 | все | все | T046, T200
 hashbrown@0.17.1 | MIT OR Apache-2.0 | все | все | T046, T200
 hashlink@0.11.1 | MIT OR Apache-2.0 | все | все | T066, T201
@@ -207,7 +239,10 @@ hayro-svg@0.7.0 | Apache-2.0 OR MIT | все | все | T018, T204
 hayro-syntax@0.7.2 | Apache-2.0 OR MIT | все | все | T018, T204, T208
 hayro-write@0.7.0 | Apache-2.0 OR MIT | все | все | T018, T204
 hex@0.4.3 | MIT OR Apache-2.0 | все | все | T038, T209, T210
+hex-literal@1.1.0 | MIT OR Apache-2.0 | все | — | T042, T554
+hkdf@0.12.4 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T211
 hkdf@0.13.0 | MIT OR Apache-2.0 | все | все | T042, T211
+hmac@0.12.1 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T138
 hmac@0.13.0 | MIT OR Apache-2.0 | все | все | T042, T138
 http@1.5.0 | MIT OR Apache-2.0 | все | все | T214, T215
 http-body@1.1.0 | MIT | все | все | T212
@@ -246,6 +281,8 @@ imagesize@0.14.0 | MIT | все | все | T231
 indexmap@2.14.2 | Apache-2.0 OR MIT | все | все | T046, T232
 infer@0.19.0 | MIT | все | все | T233
 infer@0.22.0 | MIT | все | — | T233
+inout@0.1.4 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T555
+inout@0.2.6 | MIT OR Apache-2.0 | все | — | T042, T556
 ipnet@2.12.2 | MIT OR Apache-2.0 | все | — | T235, T236
 is-docker@0.2.0 | MIT | L64 LA64 | — | T237
 is-wsl@0.4.0 | MIT | L64 LA64 | — | T237, T238
@@ -254,10 +291,13 @@ itertools@0.14.0 | MIT OR Apache-2.0 | все | все | T046, T149
 itoa@1.0.19 | MIT OR Apache-2.0 | все | все | T037, T031
 javascriptcore-rs@1.1.2 | MIT | L64 LA64 | — | T240
 javascriptcore-rs-sys@1.1.1 | MIT | L64 LA64 | — | T239
+jiff@1.1.1 | Unlicense OR MIT | все | — | T032, T033, T034
+jiff-core@1.1.1 | Unlicense OR MIT | все | — | T032, T033, T034
 json-patch@4.2.0 | MIT/Apache-2.0 | все | — | T038, T241
 jsonptr@0.7.1 | MIT OR Apache-2.0 | все | — | T242, T243
 kamadak-exif@0.6.2 | BSD-2-Clause | все | все | T244, T245
 keyboard-types@0.8.3 | MIT OR Apache-2.0 | все | — | T046, T246
+keyring@3.6.3 | MIT OR Apache-2.0 | все | — | T557, T558
 krilla@0.8.2 | MIT OR Apache-2.0 | все | все | T206, T008, T037
   Авторы по данным пакета — Laurenz Stampfl
   Проект — https://github.com/LaurenzV/krilla
@@ -280,11 +320,13 @@ log@0.4.35 | MIT OR Apache-2.0 | все | все | T046, T070, T262
 matchers@0.2.0 | MIT | все | все | T266
 matchit@0.8.4 | MIT AND BSD-3-Clause | все | все | T267, T268
 md-5@0.11.0 | MIT OR Apache-2.0 | все | все | T042, T269
+md5@0.8.1 | Apache-2.0 OR MIT | все | — | T559, T037
 memchr@2.8.3 | Unlicense OR MIT | все | все | T032, T033, T034
 memmap2@0.9.12 | MIT OR Apache-2.0 | все | все | T270, T271
 memoffset@0.9.1 | MIT | L64 LA64 | — | T272, T273
 mime@0.3.18 | MIT OR Apache-2.0 | все | все | T046, T274
 mime_guess@2.0.5 | MIT | все | все | T275
+minimal-lexical@0.2.1 | MIT/Apache-2.0 | все | — | T066, T031, T560, T561
 minisign-verify@0.3.2 | MIT | все | — | T276, T277
 miniz_oxide@0.8.9 | MIT OR Zlib OR Apache-2.0 | все | все | T278, T018, T279, T280
 miniz_oxide@0.9.1 | MIT OR Zlib OR Apache-2.0 | все | все | T278, T018, T279, T280
@@ -292,19 +334,24 @@ mio@1.2.4 | MIT | все | все | T281
 moxcms@0.8.1 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283
 muda@0.20.0 | Apache-2.0 OR MIT | все | — | T046, T285, T286, T287
 mutate_once@0.1.2 | BSD-2-Clause | все | все | T288, T289
-mw-api@0.1.1 | MIT | все | все | LICENSE.txt
-mw-core@0.1.1 | MIT | все | все | LICENSE.txt
-mw-db@0.1.1 | MIT | все | все | LICENSE.txt
-mw-desktop@0.1.1 | MIT | все | — | LICENSE.txt
-mw-docs@0.1.1 | MIT | все | все | LICENSE.txt
-mw-domain@0.1.1 | MIT | все | все | LICENSE.txt
-mw-legacy@0.1.1 | MIT | все | все | LICENSE.txt
-mw-server@0.1.1 | MIT | все | все | LICENSE.txt
-nix@0.31.3 | MIT | M64 MA64 | M64 MA64 | T291
+mw-api@0.1.6 | MIT | все | все | LICENSE.txt
+mw-core@0.1.6 | MIT | все | все | LICENSE.txt
+mw-db@0.1.6 | MIT | все | все | LICENSE.txt
+mw-desktop@0.1.6 | MIT | все | — | LICENSE.txt
+mw-docs@0.1.6 | MIT | все | все | LICENSE.txt
+mw-domain@0.1.6 | MIT | все | все | LICENSE.txt
+mw-legacy@0.1.6 | MIT | все | все | LICENSE.txt
+mw-server@0.1.6 | MIT | все | все | LICENSE.txt
+nix@0.31.3 | MIT | M64 MA64 L64 LA64 | M64 MA64 | T291
+nom@7.1.3 | MIT | все | — | T562
 nu-ansi-term@0.50.3 | MIT | все | все | T292
+num@0.4.3 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T563
 num-bigint@0.4.8 | MIT OR Apache-2.0 | все | все | T046, T070, T293
+num-complex@0.4.6 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T171
 num-conv@0.2.2 | MIT OR Apache-2.0 | все | все | T018, T294
 num-integer@0.1.47 | MIT OR Apache-2.0 | все | все | T046, T070, T293
+num-iter@0.1.46 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T293
+num-rational@0.4.2 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T293
 num-traits@0.2.19 | MIT OR Apache-2.0 | все | все | T046, T070, T293
 objc2@0.6.5 | MIT | M64 MA64 | — | T008
   Авторы по данным пакета — Mads Marquart
@@ -327,6 +374,7 @@ objc2-quartz-core@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T14
   Проект — https://github.com/madsmtm/objc2
 objc2-web-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
+oid-registry@0.8.1 | MIT OR Apache-2.0 | все | — | T046, T529
 once_cell@1.21.4 | MIT OR Apache-2.0 | все | все | T046, T031
 once_cell_polyfill@1.70.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T038, T039
 open@5.4.5 | MIT | все | — | T296
@@ -335,6 +383,12 @@ option-ext@0.2.0 | MIT | все | — | LICENSE.txt
 ordered-float@4.6.0 | MIT | все | все | T297
 osakit@0.3.1 | MIT OR Apache-2.0 | M64 MA64 | — | T037, T298
 ouroboros@0.18.5 | MIT OR Apache-2.0 | все | все | T299, T300
+p256@0.14.0 | Apache-2.0 OR MIT | все | — | T042, T304
+p384@0.14.0 | Apache-2.0 OR MIT | все | — | T042, T564, T565
+p521@0.14.1 | Apache-2.0 OR MIT | все | — | T042, T304, T565
+pageant@0.2.5 | Apache-2.0 | W64 WA64 | — | T037
+  Авторы по данным пакета — Eugene
+  Проект — https://github.com/warp-tech/russh
 palette@0.7.7 | MIT OR Apache-2.0 | все | все | T046, T301
 palette_math@0.7.7 | MIT OR Apache-2.0 | все | все | T046, T301
 pango@0.18.3 | MIT | L64 LA64 | — | T051, T050
@@ -343,7 +397,9 @@ parking@2.2.1 | Apache-2.0 OR MIT | все | все | T046, T031, T302
 parking_lot@0.12.5 | MIT OR Apache-2.0 | все | все | T046, T260, T303
 parking_lot_core@0.9.12 | MIT OR Apache-2.0 | все | все | T046, T260, T303
 password-hash@0.6.1 | MIT OR Apache-2.0 | все | все | T042, T304
+pbkdf2@0.13.0 | MIT OR Apache-2.0 | все | — | T042, T566
 pdf-writer@0.15.0 | MIT OR Apache-2.0 | все | все | T037, T008
+pem-rfc7468@1.0.0 | Apache-2.0 OR MIT | все | — | T042, T567
 peniko@0.6.1 | Apache-2.0 OR MIT | все | все | T040, T166, T305
 percent-encoding@2.3.2 | MIT OR Apache-2.0 | все | все | T046, T128, T183
 phc@0.6.1 | Apache-2.0 OR MIT | все | все | T042, T043
@@ -355,14 +411,21 @@ pic-scale@0.7.14 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283, T3
 pico-args@0.5.0 | MIT | все | все | T308
 pin-project-lite@0.2.17 | Apache-2.0 OR MIT | все | все | T018, T031
 pixglyph@0.6.1 | Apache-2.0 | все | все | T037, T311
+pkcs1@0.8.0 | Apache-2.0 OR MIT | все | — | T042, T043
+pkcs5@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
+pkcs8@0.11.0 | Apache-2.0 OR MIT | все | — | T042, T100
 plist@1.10.4 | MIT | все | все | T312
 png@0.18.1 | MIT OR Apache-2.0 | все | все | T046, T313
+poly1305@0.9.1 | Apache-2.0 OR MIT | все | — | T042, T568
 polycool@0.4.0 | MIT OR Apache-2.0 | все | все | T040, T166, T314
+polyval@0.7.3 | Apache-2.0 OR MIT | все | — | T042, T087, T569
 portable-atomic@1.15.0 | Apache-2.0 OR MIT | все | все | T018, T031
 postcard@1.2.0 | MIT OR Apache-2.0 | все | все | T046, T315
 potential_utf@0.1.6 | Unicode-3.0 | все | все | T225
 powerfmt@0.2.1 | MIT OR Apache-2.0 | все | все | T317, T318
 ppv-lite86@0.2.21 | MIT OR Apache-2.0 | все | все | T319, T320
+primefield@0.14.0 | Apache-2.0 OR MIT | все | — | T042, T570
+primeorder@0.14.0 | Apache-2.0 OR MIT | все | — | T042, T571
 psm@0.1.32 | MIT OR Apache-2.0 | все | все | T321, T322
 pxfm@0.1.30 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283
 qrcode@0.15.0 | MIT OR Apache-2.0 | все | все | T040, T324
@@ -387,6 +450,7 @@ regex-automata@0.4.18 | MIT OR Apache-2.0 | все | все | T046, T070
 regex-syntax@0.8.11 | MIT OR Apache-2.0 | все | все | T046, T070, T342
 reqwest@0.13.5 | MIT OR Apache-2.0 | все | — | T343, T344
 resvg@0.47.0 | Apache-2.0 OR MIT | все | все | T018, T345, T346
+rfc6979@0.6.0 | Apache-2.0 OR MIT | все | — | T548, T549
 rfd@0.17.2 | MIT | все | — | T347, T348
 rgb@0.8.53 | MIT | все | все | T349
 ring@0.17.14 | Apache-2.0 AND ISC | все | все | T350, T351, T352, T353, T046, T354, T355
@@ -396,10 +460,21 @@ roman-numerals-rs@3.1.0 | 0BSD OR CC0-1.0 | все | все | T357, T101
 roxmltree@0.20.0 | MIT OR Apache-2.0 | L64 LA64 | L64 LA64 | T046, T358
 roxmltree@0.21.2 | MIT OR Apache-2.0 | все | все | T046, T358
 rpassword@7.5.5 | Apache-2.0 | все | все | T018
+rsa@0.10.0 | MIT OR Apache-2.0 | все | — | T046, T031
 rtoolbox@0.0.6 | Apache-2.0 | все | все | T018, T359
+russh@0.66.1 | Apache-2.0 | все | — | T037, T572
+  Авторы по данным пакета — Pierre-Étienne Meunier
+  Проект — https://github.com/warp-tech/russh
+russh-cryptovec@0.66.0 | Apache-2.0 | все | — | T037, T572
+  Авторы по данным пакета — Pierre-Étienne Meunier, Eugeny <e@ajenti.org
+  Проект — https://github.com/warp-tech/russh
+russh-sftp@4.0.0 | Apache-2.0 | все | — | T040
+russh-util@0.66.0 | Apache-2.0 | все | — | T037
+  Проект — https://github.com/warp-tech/russh
 rust_decimal@1.43.0 | MIT | все | все | T361
 rust_xlsxwriter@0.102.0 | MIT OR Apache-2.0 | все | все | T362, T363, T364
 rustc-hash@2.1.3 | Apache-2.0 OR MIT | все | все | T037, T031
+rusticata-macros@4.1.0 | MIT/Apache-2.0 | все | — | T046, T529
 rustix@1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | M64 MA64 L64 LA64 | M64 MA64 L64 LA64 | T365, T046, T258, T031
 rustls@0.23.46 | Apache-2.0 OR ISC OR MIT | все | все | T046, T219, T220
 rustls-native-certs@0.8.5 | Apache-2.0 OR ISC OR MIT | все | все | T366, T046, T219, T220
@@ -408,9 +483,11 @@ rustls-platform-verifier@0.7.1 | MIT OR Apache-2.0 | все | — | T040, T369
 rustls-webpki@0.103.16 | ISC | все | все | T370, T371
 rustybuzz@0.20.1 | MIT | все | все | T372
 ryu@1.0.23 | Apache-2.0 OR BSL-1.0 | все | все | T037, T373, T374
+salsa20@0.11.0 | MIT OR Apache-2.0 | все | — | T042, T573
 same-file@1.0.6 | Unlicense/MIT | все | все | T032, T375, T034
 schannel@0.1.30 | MIT | W64 WA64 | W64 WA64 | T376
 scopeguard@1.2.0 | MIT OR Apache-2.0 | все | все | T046, T377
+scrypt@0.12.0 | MIT OR Apache-2.0 | все | — | T042, T043
 sea-orm@2.0.4 | MIT OR Apache-2.0 | все | все | T046, T378, T379
 sea-orm-migration@2.0.4 | MIT OR Apache-2.0 | все | все | T046, T378
   Авторы по данным пакета — Billy Chan
@@ -420,11 +497,13 @@ sea-query-sqlx@0.9.1 | MIT OR Apache-2.0 | все | все | T046, T380
   Авторы по данным пакета — Valentin Tolmer, Ivan Krivosheev
   Проект — https://github.com/SeaQL/sea-query
 sea-schema@0.18.1 | MIT OR Apache-2.0 | все | все | T046, T380
+sec1@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
 security-framework@3.7.0 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T381, T382
 security-framework-sys@2.17.0 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T381
 semver@1.0.28 | MIT OR Apache-2.0 | все | все | T037, T031
 serde@1.0.229 | MIT OR Apache-2.0 | все | все | T037, T031
 serde-untagged@0.1.9 | MIT OR Apache-2.0 | все | — | T037, T031
+serde_bytes@0.11.19 | MIT OR Apache-2.0 | все | — | T037, T031
 serde_core@1.0.229 | MIT OR Apache-2.0 | все | все | T037, T031
 serde_html_form@0.2.8 | MIT | все | все | T031
 serde_json@1.0.154 | MIT OR Apache-2.0 | все | все | T037, T031
@@ -441,6 +520,7 @@ sha2@0.10.9 | MIT OR Apache-2.0 | все | все | T042, T385
 sha2@0.11.1 | MIT OR Apache-2.0 | все | все | T042, T269
 sharded-slab@0.1.7 | MIT | все | все | T386
 signal-hook-registry@1.4.8 | MIT OR Apache-2.0 | M64 MA64 L64 LA64 | M64 MA64 L64 LA64 | T046, T387
+signature@3.0.0 | Apache-2.0 OR MIT | все | — | T042, T549
 simd-adler32@0.3.10 | MIT | все | все | T388
 simdutf8@0.1.5 | MIT OR Apache-2.0 | все | все | T018, T008
 simplecss@0.2.2 | Apache-2.0 OR MIT | все | все | T389, T046, T390, T391
@@ -454,6 +534,7 @@ softbuffer@0.4.8 | MIT OR Apache-2.0 | W64 WA64 | — | T398, T399
 soup3@0.5.0 | MIT | L64 LA64 | — | T239
 soup3-sys@0.5.0 | MIT | L64 LA64 | — | T239
 spin@0.9.9 | MIT | все | все | T402, T071
+spki@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
 sqlx@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
 sqlx-core@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
   Авторы по данным пакета — Ryan Leckey, Austin Bonander, Chloe Ross, Daniel Akhterov
@@ -464,6 +545,9 @@ sqlx-postgres@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
 sqlx-sqlite@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
   Авторы по данным пакета — Ryan Leckey, Austin Bonander, Chloe Ross, Daniel Akhterov
   Проект — https://github.com/launchbadge/sqlx
+ssh-cipher@0.4.0-rc.0 | Apache-2.0 OR MIT | все | — | T042, T536
+ssh-encoding@0.4.0-rc.2 | Apache-2.0 OR MIT | все | — | T042, T043
+ssh-key@0.7.0-rc.13 | Apache-2.0 OR MIT | все | — | T042, T043
 stable_deref_trait@1.2.1 | MIT OR Apache-2.0 | все | все | T046, T405, T406
 stacker@0.1.25 | MIT OR Apache-2.0 | все | все | T046, T086
 static_assertions@1.1.0 | MIT OR Apache-2.0 | все | все | T040, T407
@@ -585,6 +669,7 @@ unicode-properties@0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | все | все
 unicode-script@0.5.9 | MIT OR Apache-2.0 | все | все | T470, T471, T472
 unicode-segmentation@1.13.3 | MIT OR Apache-2.0 | все | все | T467, T046, T256, T473
 unicode-vo@0.1.0 | MIT/Apache-2.0 | все | все | T046, T390
+universal-hash@0.6.1 | MIT OR Apache-2.0 | все | — | T042, T574
 unsafe-libyaml@0.2.11 | MIT | все | все | T031
 unscanny@0.1.0 | MIT OR Apache-2.0 | все | все | T037, T008
 untrusted@0.9.0 | ISC | все | все | T474, T475
@@ -638,21 +723,27 @@ windows-result@0.4.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-strings@0.5.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-sys@0.52.0 | MIT OR Apache-2.0 | WA64 | WA64 | T502, T023
 windows-sys@0.59.0 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
+windows-sys@0.60.2 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-sys@0.61.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-targets@0.52.6 | MIT OR Apache-2.0 | W64 WA64 | WA64 | T502, T023
+windows-targets@0.53.5 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-threading@0.2.1 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-version@0.1.7 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows_aarch64_msvc@0.52.6 | MIT OR Apache-2.0 | WA64 | WA64 | T502, T023
+windows_aarch64_msvc@0.53.1 | MIT OR Apache-2.0 | WA64 | — | T502, T023
 windows_x86_64_msvc@0.52.6 | MIT OR Apache-2.0 | W64 | — | T502, T023
+windows_x86_64_msvc@0.53.1 | MIT OR Apache-2.0 | W64 | — | T502, T023
 winnow@0.5.40 | MIT | все | — | T503
 winnow@0.7.15 | MIT | — | все | T503
 winnow@1.0.5 | MIT | все | — | T503
+wnaf@0.14.1 | Apache-2.0 OR MIT | все | — | T042, T575
 write-fonts@0.48.1 | MIT OR Apache-2.0 | все | все | T177, T178
 write16@1.0.0 | Apache-2.0 OR MIT | все | все | T483, T040, T152
 writeable@0.6.4 | Unicode-3.0 | все | все | T225
 wry@0.57.3 | Apache-2.0 OR MIT | все | — | T046, T504, T505, T506
 x11@2.21.0 | MIT | L64 LA64 | — | T031
 x11-dl@2.21.0 | MIT | L64 LA64 | — | T031
+x509-parser@0.18.1 | MIT OR Apache-2.0 | все | — | T046, T529
 xattr@1.7.0 | MIT OR Apache-2.0 | M64 MA64 | — | T046, T431
 xmlwriter@0.1.0 | MIT | все | все | T507
 xmp-writer@0.3.3 | MIT OR Apache-2.0 | все | все | T037, T008

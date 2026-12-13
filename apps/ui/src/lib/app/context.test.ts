@@ -6,6 +6,7 @@ import { POINTS, STATUSES, user } from './fixtures.test-helper.js';
 import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js';
 
 const SERVER: ServerInfo = {
+	vps_id: null,
 	app: 'mw',
 	version: '0.1.0',
 	api_version: 1,

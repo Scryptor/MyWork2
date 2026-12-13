@@ -128,6 +128,7 @@ fn file_routes() -> OpenApiRouter<AppState> {
 fn meta_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(meta::server_info))
+        .routes(routes!(meta::vps_access))
         .routes(routes!(meta::openapi_json))
         .routes(routes!(meta::about))
         .routes(routes!(setup::run_setup))
@@ -305,6 +306,7 @@ fn order_payment_routes() -> OpenApiRouter<AppState> {
             order_payments::add_order_payment
         ))
         .routes(routes!(order_payments::remove_order_payment))
+        .routes(routes!(order_payments::order_payment_status))
 }
 
 /// Отчёты.

@@ -101,3 +101,26 @@ it('передаёт часы и минуты поступления и выбр
 		expect.objectContaining({ payment_time: '12:37:00', payment_method: 'transfer' })
 	);
 });
+
+it.each(['online', 'shortcut'])(
+	'после обрыва сверки повторяет только проверку при %s',
+	async (trigger) => {
+		const onaccept = vi.fn().mockRejectedValue(new ApiError(0, 'network', 'Нет связи', null));
+		const onverify = vi.fn().mockResolvedValue(null);
+		render(PaymentDialog, {
+			open: true,
+			order: order(7),
+			masters: [],
+			balance: 150_000,
+			onaccept,
+			onverify
+		});
+		await userEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(await screen.findByRole('button', { name: /Проверить платёж/ })).toBeVisible();
+		expect(screen.getByRole('textbox', { name: /Сумма/ })).toBeDisabled();
+		if (trigger === 'online') window.dispatchEvent(new Event('online'));
+		else await userEvent.keyboard('{Control>}{Enter}{/Control}');
+		await waitFor(() => expect(onverify).toHaveBeenCalledOnce());
+		expect(onaccept).toHaveBeenCalledOnce();
+	}
+);

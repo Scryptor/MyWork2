@@ -1,4 +1,6 @@
 import type { OrderWarrantyCase } from '$api/OrderWarrantyCase';
+import type { PaymentStatus } from '$api/PaymentStatus';
+import type { PaymentStatusRequest } from '$api/PaymentStatusRequest';
 import type { OrderPayments } from '$api/OrderPayments';
 import type { NewOrderPayment } from '$api/NewOrderPayment';
 import type { AuditPage } from '$api/AuditPage';
@@ -89,6 +91,11 @@ export const addOrderComment = (id: number, body: NewOrderComment) =>
 
 export const listOrderPayments = (id: number) =>
 	request<OrderPayments>('GET', `/orders/${id}/payments`);
+
+export const orderPaymentStatus = (id: number, requestKey: string) =>
+	request<PaymentStatus>('POST', `/orders/${id}/payments/status`, {
+		body: { request_key: requestKey } satisfies PaymentStatusRequest
+	});
 
 export const addOrderPayment = (id: number, body: NewOrderPayment) =>
 	request<OrderPayments>('POST', `/orders/${id}/payments`, { body });

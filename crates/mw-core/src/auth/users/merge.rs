@@ -5,7 +5,7 @@ use std::fmt;
 
 use mw_db::entity::{
     assignment, assignment_assignee, audit_log, legacy_row, order, order_comment, order_part,
-    order_payment, returned_part_request, session, setting, user,
+    order_payment, payment_request, returned_part_request, session, setting, user,
 };
 use mw_domain::{permission::Permission, search::normalize_search, validation::FieldError};
 use sea_orm::sea_query::{Expr, OnConflict, Query};
@@ -208,6 +208,7 @@ impl Core {
         // повторной отправки платежа, комментария или списания с тем же ключом.
         move_links(&tx, order_comment::Column::AuthorId, &ids, target.id).await?;
         move_links(&tx, order_payment::Column::AddedById, &ids, target.id).await?;
+        move_links(&tx, payment_request::Column::AddedById, &ids, target.id).await?;
         move_links(&tx, order_part::Column::AddedById, &ids, target.id).await?;
         move_links(
             &tx,

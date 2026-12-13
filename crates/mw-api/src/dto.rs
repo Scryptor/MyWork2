@@ -13,6 +13,10 @@ use utoipa::{IntoParams, ToSchema};
 /// Сведения о сервере; доступны без входа.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
 pub struct ServerInfo {
+    /// Постоянный идентификатор установки из мастера VPS.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub vps_id: Option<String>,
     /// Всегда `mw`.
     pub app: String,
     /// Версия сервера.

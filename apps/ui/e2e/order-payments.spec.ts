@@ -478,7 +478,7 @@ test.describe('Платежи с входом', () => {
 	});
 });
 
-test('an open-mode payment keeps an empty receiver and a lost reply can be retried', async ({
+test('платёж без входа сохраняет пустое имя и сверяется по ключу после обрыва', async ({
 	page,
 	request
 }) => {
@@ -498,12 +498,47 @@ test('an open-mode payment keeps an empty receiver and a lost reply can be retri
 		},
 		{ times: 1 }
 	);
-	await dialog.getByRole('textbox', { name: /^Сумма/ }).fill('100');
-	await dialog.getByRole('button', { name: /^Принять/ }).click();
-	await expect(dialog).toContainText('Нет связи с сервером');
 	await takePayment(dialog, '100');
+	await expect(money).toContainText('Платёж сохранён');
 	await expect(paymentRows(money)).toContainText(/100\s₽/);
 	expect((await fetchPayments(request, id)).payments).toMatchObject([
 		{ amount: 10_000, received_by: '' }
 	]);
+});
+
+test('платёж, отменённый на другом компьютере до восстановления связи, не вносится повторно', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Модель');
+	const { id } = await createOrder(request, { model });
+	const panel = await openPanel(page, id, model);
+	const money = moneyOf(panel);
+	const dialog = await prepaymentDialog(page, money, id);
+	let writes = 0;
+	// При первой сверке связь ещё не восстановилась.
+	await page.route(`**/api/v1/orders/${id}/payments/status`, (route) => route.abort(), {
+		times: 1
+	});
+	await page.route(`**/api/v1/orders/${id}/payments`, async (route) => {
+		if (route.request().method() !== 'POST') return route.fallback();
+		writes++;
+		const saved = await route.fetch();
+		expect(saved.ok()).toBe(true);
+		const { payments } = await fetchPayments(request, id);
+		expect(payments).toHaveLength(1);
+		const removed = await request.delete(`/api/v1/orders/${id}/payments/${payments[0]!.id}`, {
+			data: {}
+		});
+		expect(removed.ok()).toBe(true);
+		await route.abort();
+	});
+	await dialog.getByRole('textbox', { name: /^Сумма/ }).fill('100');
+	await dialog.getByRole('button', { name: /^Принять/ }).click();
+	await expect(dialog.getByRole('button', { name: /Проверить платёж/ })).toBeVisible();
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	await expect(dialog).toBeHidden();
+	await expect(money).toContainText('Платёж отменён');
+	expect(writes).toBe(1);
+	expect((await fetchPayments(request, id)).payments).toHaveLength(0);
 });

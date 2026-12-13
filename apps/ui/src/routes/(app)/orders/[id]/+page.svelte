@@ -49,7 +49,11 @@
 	import OrderDates from '#lib/orders/OrderDates.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
 	import WorkFolder from '#lib/orders/WorkFolder.svelte';
-	import { createOrderPayments, type OrderPaymentsState } from '#lib/orders/payments.svelte.js';
+	import {
+		createOrderPayments,
+		paymentScope,
+		type OrderPaymentsState
+	} from '#lib/orders/payments.svelte.js';
 	import OrderParts from '#lib/orders/OrderParts.svelte';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
 	import { createOrderParts, type OrderPartsState } from '#lib/orders/parts.svelte.js';
@@ -220,7 +224,7 @@
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
 		payments?.detach();
-		payments = next ? createOrderPayments(next.order.id) : null;
+		payments = next ? createOrderPayments(next.order.id, paymentScope) : null;
 		void payments?.load();
 		// Another order or the screen left: what is typed is still saved.
 		if (old) closeEditor(old);

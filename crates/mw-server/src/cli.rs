@@ -90,9 +90,19 @@ pub enum Command {
         replace: bool,
     },
     /// Перенести подготовленную копию в новую базу PostgreSQL с проверкой файлов.
-    TransferFromSqlite { source: PathBuf },
+    TransferFromSqlite {
+        source: PathBuf,
+        /// Напечатать только один объект JSON для сверки при переносе.
+        #[arg(long)]
+        json: bool,
+    },
     /// Выгрузить мастерскую в новую папку с mywork.db и вложениями. Остановите сервер.
-    ExportSqlite { folder: PathBuf },
+    ExportSqlite {
+        folder: PathBuf,
+        /// Напечатать только один объект JSON для сверки при переносе.
+        #[arg(long)]
+        json: bool,
+    },
     /// Сохранить резервную копию данных; программа при этом может работать.
     Backup {
         /// Включить папки клиентов и заказов в эту копию.
@@ -267,15 +277,13 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             }
             Ok(())
         }
-        Some(Command::TransferFromSqlite { source }) => {
+        Some(Command::TransferFromSqlite { source, json }) => {
             let report = crate::transfer::from_sqlite(&config, &source).await?;
-            crate::transfer::print_report(&report);
-            Ok(())
+            crate::transfer::print_report(&report, json)
         }
-        Some(Command::ExportSqlite { folder }) => {
+        Some(Command::ExportSqlite { folder, json }) => {
             let report = crate::transfer::export(&config, &folder).await?;
-            crate::transfer::print_report(&report);
-            Ok(())
+            crate::transfer::print_report(&report, json)
         }
         Some(Command::Backup { include_workfiles }) => run_backup(&config, include_workfiles).await,
         Some(Command::PgBackup {

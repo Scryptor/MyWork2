@@ -46,7 +46,7 @@ pub(super) fn accept_redirect(url: &Url) -> bool {
         )
 }
 
-pub(super) fn client() -> Result<Client, String> {
+pub(crate) fn client() -> Result<Client, String> {
     // reqwest без автоматического выбора TLS-провайдера. Сетевой режим MyWork отдельно
     // настраивает доверие к мастерской, здесь нужны только системные корни.
     let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
@@ -101,7 +101,7 @@ async fn get(
     Ok(data)
 }
 
-async fn json(client: &Client, url: &str, limit: u64) -> Result<Value, String> {
+pub(crate) async fn json(client: &Client, url: &str, limit: u64) -> Result<Value, String> {
     let bytes = get(client, url, limit, Duration::from_secs(30), |_| {}).await?;
     serde_json::from_slice(&bytes).map_err(|_| BAD.into())
 }

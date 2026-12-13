@@ -1,0 +1,64 @@
+# Данные и секреты лежат вне каталога выпуска. Пустая папка при ошибке пути не создаётся.
+services:
+  db:
+    image: ${MW_POSTGRES:?}
+    pull_policy: never
+    restart: unless-stopped
+    # После первой инициализации утрата PGDATA не должна создать пустую базу.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -e /run/mywork-guard/initialized ]; then
+          test -s /var/lib/postgresql/data/PG_VERSION
+        fi
+        exec /usr/local/bin/docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password, app_password]
+    volumes:
+      - type: bind
+        source: ${MW_DATA:?}/postgres
+        target: /var/lib/postgresql/data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MW_GUARD:?}
+        target: /run/mywork-guard
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./create-db.sh
+        target: /docker-entrypoint-initdb.d/10-mywork.sh
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mywork", "-d", "mywork"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  server:
+    image: ${MW_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MW_VPS_ID: ${MW_VPS_ID:?}
+      MW_TIMEZONE: ${MW_TIMEZONE:?}
+    command: ["--trusted-proxy", "${MW_GATEWAY:?}", "serve"]
+    ports: ["127.0.0.1:${MW_API_PORT:?}:8080"]
+    volumes:
+      - type: bind
+        source: ${MW_DATA:?}/files
+        target: /var/lib/mywork
+        bind: {create_host_path: false}
+    secrets: [app_password]
+
+secrets:
+  db_password:
+    file: ${MW_ROOT:?}/secrets/db_password
+  app_password:
+    file: ${MW_ROOT:?}/secrets/app_password

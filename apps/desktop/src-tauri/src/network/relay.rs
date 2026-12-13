@@ -13,12 +13,12 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::{Peer, tls};
+use super::{Peer, Transport, tls};
 
 // Хост присылает ping каждые 30 с. Два пропущенных сигнала и запас на задержку сети.
 const HOST_SILENCE: Duration = Duration::from_secs(75);
 const ERROR: &str = "Нет ответа от мастерской. Проверьте соединение и включён ли хост";
-const INVALID: &str =
+pub(super) const INVALID: &str =
     "Нужен сервер MyWork с обязательным входом. Проверьте адрес и учётные записи на хосте";
 
 fn copy(headers: &HeaderMap, names: &[&'static str]) -> HeaderMap {
@@ -104,8 +104,28 @@ pub(super) async fn bridge(
     }
 }
 
-pub(super) async fn send(peer: &Peer, mut req: Request) -> Result<Response, String> {
-    let socket = tls::connect(&peer.address, &peer.pin).await?;
+pub(super) async fn send(peer: &Peer, req: Request) -> Result<Response, String> {
+    match &peer.vps {
+        Some(Transport::Private { install_id, tunnel }) => {
+            send_stream(peer, req, tunnel.open(install_id).await?).await
+        }
+        Some(Transport::Public { root, .. }) => {
+            send_stream(
+                peer,
+                req,
+                tls::connect_root(&peer.address, root, &peer.pin).await?,
+            )
+            .await
+        }
+        None => send_stream(peer, req, tls::connect(&peer.address, &peer.pin).await?).await,
+    }
+}
+
+async fn send_stream(
+    peer: &Peer,
+    mut req: Request,
+    socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+) -> Result<Response, String> {
     let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
         .await
         .map_err(|_| ERROR)?;
@@ -168,7 +188,13 @@ pub(super) async fn send(peer: &Peer, mut req: Request) -> Result<Response, Stri
 
 /// Проверяется после закрепления и при каждом открытии интерфейса. Запрещён автоматический
 /// переход к базе без входа, в том числе если её восстановили из копии.
-async fn check_info(response: Response) -> Result<Response, String> {
+async fn check_info(peer: &Peer, response: Response) -> Result<Response, String> {
+    if matches!(
+        response.status(),
+        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE
+    ) {
+        return Err(ERROR.into());
+    }
     if response.status() != StatusCode::OK {
         return Err(INVALID.into());
     }
@@ -178,7 +204,11 @@ async fn check_info(response: Response) -> Result<Response, String> {
         .map_err(|_| ERROR)?
         .map_err(|_| INVALID)?;
     let info: mw_api::ServerInfo = serde_json::from_slice(&data).map_err(|_| INVALID)?;
-    if info.app != "mw"
+    if peer
+        .vps
+        .as_ref()
+        .is_some_and(|v| info.vps_id.as_deref() != Some(v.id()))
+        || info.app != "mw"
         || info.api_version != mw_api::API_VERSION
         || !info.auth_required
         || !info.has_users
@@ -192,7 +222,7 @@ pub(super) async fn verify(peer: &Peer) -> Result<(), String> {
     let request = Request::get("/api/v1/server-info")
         .body(Body::empty())
         .map_err(|_| INVALID)?;
-    check_info(send(peer, request).await?).await?;
+    check_info(peer, send(peer, request).await?).await?;
     Ok(())
 }
 
@@ -201,7 +231,7 @@ async fn forward(peer: Peer, req: Request) -> Response {
     match async {
         let response = send(&peer, req).await?;
         if info {
-            check_info(response).await
+            check_info(&peer, response).await
         } else {
             Ok(response)
         }
@@ -245,4 +275,30 @@ pub(crate) async fn serve(
         context: "Не удалось запустить рабочее место".into(),
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn offline_gateway_is_recoverable_but_refused_access_and_another_id_are_not() {
+        let peer = Peer {
+            address: "192.0.2.3:8443".into(),
+            pin: "AA".repeat(32),
+            vps: Some(Transport::Public {
+                install_id: "ab".repeat(16),
+                root: vec![],
+            }),
+        };
+        for code in [502, 503, 504, 401, 403, 200] {
+            let Ok(response)=Response::builder().status(code).body(Body::from(serde_json::json!({
+                "app":"mw","version":"0.1.6","api_version":1,"auth_required":true,"setup_required":false,
+                "server_time":"2026-11-11T09:00:00","has_users":true,"vps_id":"cd".repeat(16)
+            }).to_string())) else {panic!("не удалось собрать ответ")};
+            let Err(error) = check_info(&peer, response).await else {
+                panic!("сервер не должен пройти проверку")
+            };
+            assert_eq!(crate::network::identity_error(&error), code < 500);
+        }
+    }
 }

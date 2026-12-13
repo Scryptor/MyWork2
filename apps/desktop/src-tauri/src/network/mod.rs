@@ -9,6 +9,10 @@ pub(crate) mod relay;
 #[cfg(test)]
 mod tests;
 mod tls;
+mod vps;
+use crate::vps::Transport;
+pub(crate) use tls::{code, fingerprint};
+pub(crate) use vps::VpsHold;
 
 use host::{Host, PreparedPhone};
 use lan::{LanHttp, PhoneHttps, PhoneStatus};
@@ -25,6 +29,10 @@ use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWrite
 const CHANGED: &str = "Сертификат мастерской изменился. Подключение заблокировано. Проверьте адрес и свяжитесь с администратором.";
 const INVALID: &str = "Укажите адрес и порт мастерской, например 192.168.1.10:8443";
 const FILE: &str = "network.json";
+
+pub(crate) fn identity_error(error: &str) -> bool {
+    matches!(error, INVALID | CHANGED | relay::INVALID)
+}
 
 fn endpoint(raw: &str) -> Result<String, String> {
     let value = raw.trim();
@@ -60,13 +68,19 @@ fn endpoint(raw: &str) -> Result<String, String> {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Peer {
-    address: String,
-    pin: String,
+    pub(crate) address: String,
+    pub(crate) pin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) vps: Option<Transport>,
 }
 
 impl Peer {
     pub fn profile(&self) -> [u8; 16] {
-        let hash = Sha256::digest(format!("{}|{}", self.address, self.pin).as_bytes());
+        let key = match &self.vps {
+            None => format!("{}|{}", self.address, self.pin),
+            Some(vps) => format!("vps|{}|{}", vps.id(), self.pin),
+        };
+        let hash = Sha256::digest(key.as_bytes());
         let mut id = [0; 16];
         id.copy_from_slice(&hash[..16]);
         id
@@ -81,6 +95,8 @@ pub(crate) struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     phone: Option<PhoneHttps>,
     pub peer: Option<Peer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<String>,
     pins: BTreeMap<String, String>,
     ports: BTreeMap<String, u16>,
 }
@@ -103,12 +119,27 @@ impl Settings {
                 });
             }
         };
-        if settings.host == Some(0)
+        let archived=crate::vps::archived_installation(data).map_err(|_|mw_server::ServerError::Config(
+            "Не удалось проверить сохранённые сведения о переносе. Восстановите файл vps.json из копии этой установки.".into()
+        ))?;
+        if archived.is_some() && archived != settings.archived {
+            return Err(mw_server::ServerError::Config(
+                "База перенесена на VPS. Для подключения восстановите network.json с этого компьютера. Исходная база сохранена и закрыта для записи.".into()
+            ));
+        }
+        if settings.archived.as_ref().is_some_and(|id| {
+            settings
+                .peer
+                .as_ref()
+                .and_then(|p| p.vps.as_ref())
+                .is_none_or(|v| v.id() != id)
+        }) || settings.host == Some(0)
             || (settings.phone.is_some() && settings.host.is_none())
             || settings.peer.as_ref().is_some_and(|p| {
                 settings.host.is_some()
                     || endpoint(&p.address).as_ref() != Ok(&p.address)
                     || settings.pins.get(&p.address) != Some(&p.pin)
+                    || p.vps.as_ref().is_some_and(|v| !v.valid(&p.address, &p.pin))
                     || p.pin.len() != 64
                     || !p.pin.bytes().all(|c| c.is_ascii_hexdigit())
             })
@@ -123,10 +154,19 @@ impl Settings {
     fn save(&self, data: &Path) -> Result<(), String> {
         let raw =
             serde_json::to_vec_pretty(self).map_err(|_| "Не удалось запомнить настройки сети")?;
-        let temp = data.join("network.json.tmp");
-        std::fs::write(&temp, raw)
-            .and_then(|()| std::fs::rename(temp, data.join(FILE)))
-            .map_err(|e| format!("Не удалось сохранить настройки сети: {e}"))
+        use std::io::Write;
+        let problem = |e: std::io::Error| format!("Не удалось сохранить настройки сети: {e}");
+        let mut temp = tempfile::NamedTempFile::new_in(data).map_err(problem)?;
+        temp.write_all(&raw)
+            .and_then(|_| temp.as_file().sync_all())
+            .map_err(problem)?;
+        temp.persist(data.join(FILE))
+            .map_err(|e| problem(e.error))?;
+        #[cfg(unix)]
+        std::fs::File::open(data)
+            .and_then(|f| f.sync_all())
+            .map_err(problem)?;
+        Ok(())
     }
 
     pub async fn client_listener(
@@ -203,7 +243,7 @@ async fn local_actor(core: &Core, token: &str) -> Result<mw_core::Actor, String>
 }
 
 impl Network {
-    fn change_mode(&self) -> Result<OwnedMutexGuard<()>, String> {
+    pub(crate) fn change_mode(&self) -> Result<OwnedMutexGuard<()>, String> {
         self.mode_change
             .clone()
             .try_lock_owned()
@@ -388,6 +428,9 @@ pub(crate) enum Status {
         phone_problem: Option<String>,
     },
     Client {
+        vps_private: bool,
+        vps_owner: bool,
+        vps_archived: bool,
         address: String,
         code: String,
     },
@@ -411,6 +454,9 @@ impl Session {
             }
         } else if let Some(peer) = &self.settings.peer {
             Status::Client {
+                vps_owner: false,
+                vps_private: matches!(peer.vps, Some(Transport::Private { .. })),
+                vps_archived: self.settings.archived.is_some(),
                 address: peer.address.clone(),
                 code: tls::code(&peer.pin),
             }
@@ -428,7 +474,14 @@ impl Session {
 
 #[tauri::command]
 pub(crate) async fn network_status(net: State<'_, Arc<Network>>) -> Result<Status, String> {
-    Ok(net.state.lock().await.status())
+    let session = net.state.lock().await;
+    let mut status = session.status();
+    if let Status::Client { vps_owner, .. } = &mut status
+        && let Some(peer) = &session.settings.peer
+    {
+        *vps_owner = crate::vps::owner(net.vps_dir(), peer);
+    }
+    Ok(status)
 }
 
 impl Network {
@@ -681,9 +734,8 @@ pub(crate) async fn inspect_workshop(
     net: State<'_, Arc<Network>>,
     address: String,
 ) -> Result<Candidate, String> {
-    let address = endpoint(&address)?;
-    let pin = tls::probe(&address).await?;
-    net.state.lock().await.inspect(Peer { address, pin })
+    let peer = vps::inspect(address.trim()).await?;
+    net.state.lock().await.inspect(peer)
 }
 
 #[tauri::command]
@@ -707,12 +759,15 @@ pub(crate) async fn use_workshop(
     if state.host.is_some() {
         return Err("Сначала отключите режим хоста".into());
     }
-    let peer = state
+    if state.settings.archived.is_some() {
+        return Err("Сначала завершите возврат мастерской с VPS.".into());
+    }
+    let mut peer = state
         .pending
         .take()
         .filter(|p| p.address == address && tls::code(&p.pin) == code)
         .ok_or("Заново проверьте адрес и код мастерской")?;
-    relay::verify(&peer).await?;
+    peer.finish_inspection().await?;
     let mut settings = state.settings.clone();
     settings.pins.insert(address, peer.pin.clone());
     settings.peer = Some(peer);
@@ -734,6 +789,9 @@ pub(crate) async fn leave_workshop(
     let _mode = net.change_mode()?;
     let mut state = net.state.lock().await;
     let mut settings = state.settings.clone();
+    if settings.archived.is_some() {
+        return Err("Локальная копия устарела. Для перехода нужны последние данные с VPS.".into());
+    }
     let peer = settings
         .peer
         .take()

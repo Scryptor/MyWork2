@@ -63,6 +63,7 @@
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { prefs, type ThemePref } from '#lib/design/prefs.svelte.js';
 	import { installScanner, type ScanResult } from '#lib/design/scanner.js';
+	import { maintainVps } from '#lib/platform/vps-maintenance.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { interruptedImportNotice, reportRoute } from '#lib/import/report.js';
 	import { autoSize, stepSize } from '#lib/settings/size.js';
@@ -93,6 +94,11 @@
 	let { children }: LayoutProps = $props();
 
 	const canIntake = $derived(app.can('orders_create'));
+	$effect(() => {
+		if (app.server.vps_id && app.can('settings_manage') && app.can('users_manage')) {
+			return maintainVps(() => toast.show({ message: ru.vps.expiring, tone: 'danger' }));
+		}
+	});
 	const here = () => page.url.pathname + page.url.search;
 
 	// A session that ends while the program is open (expired, closed elsewhere): sign in again here.

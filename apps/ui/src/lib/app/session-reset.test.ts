@@ -94,6 +94,7 @@ describe('resetSession', () => {
 	it('every singleton of the session goes back to its start', () => {
 		app.set({
 			server: {
+				vps_id: null,
 				app: 'mw',
 				version: '0.1.0',
 				api_version: 1,

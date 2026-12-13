@@ -108,3 +108,9 @@ it('строит квадрат с четырьмя свободными мод�
 	for (const row of [...rows.slice(0, 4), ...rows.slice(-4)]) expect(row).not.toContain('1');
 	expect(rows[4]?.slice(4, 11)).toBe('1111111');
 });
+
+it('не создаёт адрес QR из закрытого VPS даже при публичном IP', () => {
+	expect(
+		addresses({ mode: 'client', address: '203.0.113.44', code: '', vps_private: true })
+	).toEqual([]);
+});

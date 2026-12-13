@@ -6,12 +6,71 @@ import type { ServicePoint } from '$api/ServicePoint';
 import { uniq } from './support/api';
 import { freshOrigin } from './support/fresh';
 
-// The first run (spec 6.9) on a new base of its own (`--fresh`, one per engine): the first test sets it up,
-// the second finds it set up. They go in this order.
+// Свежая база для каждого движка. Сначала отменяем установку на VPS, затем настраиваем местную базу.
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(freshOrigin('setup', browserName))
 });
 test.describe.configure({ mode: 'serial' });
+
+test('до настройки местной базы настольный мастер проверяет VPS и позволяет отменить установку', async ({
+	page,
+	request
+}) => {
+	const ip = '203.0.113.42';
+	const user = uniq('test');
+	await page.addInitScript(
+		({ ip }) => {
+			Object.defineProperty(window, '__TAURI_INTERNALS__', {
+				value: {
+					async invoke(
+						name: string,
+						args?: {
+							token?: string | null;
+							target?: { ip?: string };
+							operationId?: string;
+							transfer?: boolean;
+							credential?: { method: string };
+						}
+					) {
+						if (name === 'vps_status') return null;
+						if (
+							name === 'vps_probe' &&
+							args?.token === null &&
+							args.target?.ip === ip &&
+							!args.transfer &&
+							!args.credential
+						)
+							return { operation_id: 'test', known: false, fingerprint: 'SHA256:synthetic' };
+						if (
+							name === 'vps_check' &&
+							args?.operationId === 'test' &&
+							args.credential?.method === 'password' &&
+							args.token === null
+						)
+							return { system: 'Ubuntu 24.04', free_bytes: 4096, remembered: true };
+						if (name === 'vps_cancel' && args?.operationId === 'test') return null;
+						throw new Error('Неожиданный вызов Tauri ' + name);
+					}
+				}
+			});
+		},
+		{ ip }
+	);
+	await page.goto('/setup');
+	await page.getByRole('button', { name: 'Начать на VPS' }).click();
+	await page.getByLabel('IP сервера').fill(ip);
+	await page.getByLabel('Логин SSH').fill('test-user');
+	await page.getByLabel('Пароль SSH').fill(user);
+	await page.getByRole('button', { name: 'Проверить сервер' }).click();
+	await expect(page.getByText('SHA256:synthetic')).toBeVisible();
+	await page.getByRole('button', { name: 'Отпечаток совпадает' }).click();
+	await expect(page.getByLabel('Логин владельца MyWork')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Установить' })).toBeDisabled();
+	await page.getByRole('button', { name: 'Отмена' }).click();
+	await expect(page.getByRole('button', { name: 'Начать с пустой базы' })).toBeVisible();
+	const info = (await (await request.get('/api/v1/server-info')).json()) as ServerInfo;
+	expect(info.setup_required).toBe(true);
+});
 
 test('a new base opens the first run; «Начать с пустой базы» sets it up and opens the orders', async ({
 	page,
@@ -23,6 +82,7 @@ test('a new base opens the first run; «Начать с пустой базы» 
 	await page.goto('/orders');
 	await expect(page).toHaveURL(/\/setup$/);
 	await expect(page.getByRole('heading', { name: 'Первый запуск' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Начать на VPS' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /Перенести из MyWork 2/ })).toBeVisible();
 	await page.getByRole('button', { name: /Начать с пустой базы/ }).click();
 

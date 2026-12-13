@@ -80,6 +80,7 @@ async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
             .await
             .unwrap();
         core.login("Ирина", "1234", "test").await.unwrap();
+        assert_eq!(core.workshop_estimate(&admin()).await.unwrap(), 10);
         let report = core.export_workshop(&admin(), &copy).await.unwrap();
         assert_eq!((report.orders, report.clients, report.files), (3, 2, 2));
         assert_eq!(fs::read(copy.join(board)).unwrap(), b"board");
@@ -179,9 +180,29 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
                 .await
                 .unwrap();
         }
+        let payment = |key: &str| mw_core::NewOrderPayment {
+            day: core.now().date(),
+            amount: mw_domain::money::Money::from_rubles(10),
+            payment_time: None,
+            payment_method: None,
+            received_by: String::new(),
+            request_key: key.to_owned(),
+        };
+        let removed = core
+            .add_order_payment(&admin(), 10, payment("removed"))
+            .await
+            .unwrap();
+        let payment_id = removed.payments.last().unwrap().id;
+        core.remove_order_payment(&admin(), 10, payment_id)
+            .await
+            .unwrap();
+        let recorded = core
+            .add_order_payment(&admin(), 10, payment("recorded"))
+            .await
+            .unwrap();
         fs::create_dir_all(&server).unwrap();
         let package = root.path().join("package");
-        core.export_workshop(&admin(), &package).await.unwrap();
+        let source_report = core.export_workshop(&admin(), &package).await.unwrap();
         let verified = Core::verify_transfer_package(&package).await.unwrap();
         let db_path = package.join("mywork.db");
         verified.verify_database(&db_path).await.unwrap();
@@ -206,6 +227,7 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .transfer_verified_workshop(&admin(), &target, &server, verified.clone())
             .await
             .unwrap();
+        assert_eq!(source_report, result, "{backend}");
         assert_eq!(
             (result.orders, result.clients, result.files),
             (3, 2, 2),
@@ -240,6 +262,19 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .await
             .unwrap();
         let restored = Core::open(copy.clone(), t.clock, "UTC").await.unwrap();
+        assert_eq!(
+            restored
+                .add_order_payment(&admin(), 10, payment("recorded"))
+                .await
+                .unwrap(),
+            recorded
+        );
+        assert_validation(
+            restored
+                .add_order_payment(&admin(), 10, payment("removed"))
+                .await,
+            &[("request_key", "duplicate")],
+        );
         for key in ["B", "a"] {
             let replay = restored
                 .add_order_part(&admin(), 10, request(key))

@@ -23,6 +23,7 @@ pub(super) async fn server_info(
 ) -> Result<Json<ServerInfo>, ApiError> {
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
+        vps_id: state.config.vps_id.clone(),
         app: "mw".into(),
         version: mw_domain::product_version().into(),
         api_version: crate::API_VERSION,
@@ -68,4 +69,24 @@ pub(super) async fn about(
         orders,
         clients,
     }))
+}
+
+/// Проверка права управлять выделенным сервером. Не выполняет команд на самом сервере.
+#[utoipa::path(
+    get,
+    path = "/api/v1/vps/access",
+    tag = "Сервер",
+    security(("bearer" = [])),
+    responses(
+        (status = 204, description = "Управление разрешено"),
+        (status = 401, description = "Нужен вход"),
+        (status = 403, description = "Недостаточно прав")
+    )
+)]
+pub(super) async fn vps_access(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<axum::http::StatusCode, ApiError> {
+    state.core.check_vps_management(&actor)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }

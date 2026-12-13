@@ -7,7 +7,13 @@ import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { Status } from '$api/Status';
 import { ApiError, errorMessage } from '#lib/api/client.js';
-import { acceptWarrantyCase, changeStatus, issueOrder, updateOrder } from '#lib/api/orders.js';
+import {
+	acceptWarrantyCase,
+	changeStatus,
+	getOrder,
+	issueOrder,
+	updateOrder
+} from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
 import { isConflict } from '#lib/app/entity-editor.svelte.js';
 import { undo } from '#lib/app/undo.svelte.js';
@@ -28,6 +34,7 @@ import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './ed
 import { paymentsReady, type OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues, RepairValues } from './IssueDialog.svelte';
 import { sameValue } from './merge.js';
+import { uncertainWrite, writeContext } from './write-context.js';
 import { issueWarranty } from './view.js';
 
 const t = ru.order;
@@ -225,14 +232,17 @@ export class OrderActions {
 		if (!ed || this.issuedNotice) return;
 		const id = ed.order.id;
 		const paid = this.paid;
+		const context = writeContext(() => this.editor === ed && this.canEdit);
 		const target = this.issueTo;
 		const shown = this.#issueOrder ?? ed.current;
 		if (!(await ed.flush())) {
 			throw new ApiError(422, 'validation', unsavedText(ed), null);
 		}
+		if (!context.active()) throw new ApiError(409, 'conflict', t.issueChanged, null);
 		const before = { status: ed.order.status_id, issuedAt: ed.order.issued_at };
 		let expectedVersion = shown.version;
 		let replayed = false;
+		let submitted = false;
 		let o: Order;
 		try {
 			// Пока шло автосохранение, могла прийти новая цена или работа от другого сотрудника.
@@ -260,9 +270,11 @@ export class OrderActions {
 			}
 			o = await ed.run(
 				async (v) => {
+					if (!context.active()) throw new ApiError(409, 'conflict', t.issueChanged, null);
 					if (paid === null || this.paid !== paid) {
 						throw new ApiError(422, 'validation', t.payments.changed, null);
 					}
+					submitted = true;
 					const result = await issueOrder(id, v, {
 						...(values.without_repair && { without_repair: values.without_repair }),
 						...(target === null ? {} : { status_id: target }),
@@ -281,6 +293,19 @@ export class OrderActions {
 				{ expectedVersion }
 			);
 		} catch (e) {
+			if (submitted && uncertainWrite(e) && context.active()) {
+				// После обрыва выдачи можно только сверить итог. Заказ мог выдать и другой сотрудник.
+				const fresh = await getOrder(id);
+				if (!context.active() || fresh.id !== id) throw e;
+				ed.receive(fresh);
+				await this.#reloadPayments(id);
+				if (!context.active() || !this.issued) throw e;
+				this.finishReview();
+				this.issueOpen = false;
+				await tick();
+				toast.show({ message: t.issueConfirmed(id), tone: 'neutral' });
+				return;
+			}
 			if (!isConflict(e)) throw e;
 			if (ed.order.version === expectedVersion) {
 				throw new ApiError(0, 'network', t.issueReloadFailed, null);

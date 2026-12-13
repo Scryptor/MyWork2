@@ -195,9 +195,52 @@ jobs:
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage*
           if-no-files-found: error
 
+  server-packages:
+    needs: notes
+    if: inputs.mode == 'draft'
+    uses: ./.github/workflows/server-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+
+  vps-sign:
+    name: Подписать описание проверенного образа VPS
+    needs: server-packages
+    environment: desktop-updates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: apps/desktop
+      - uses: actions/download-artifact@v6
+        with:
+          name: mywork-server-docker-amd64
+          path: ${{ runner.temp }}/packages/mywork-vps
+      - name: Подписать описание отдельным шагом
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          export POSTGRES_IMAGE="$(cat "$RUNNER_TEMP/packages/mywork-vps/postgres-image.txt")"
+          node apps/desktop/scripts/update-release.mjs vps
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mywork-vps
+          path: ${{ runner.temp }}/packages/mywork-vps/
+          compression-level: 0
+          if-no-files-found: error
+
   draft:
     name: Прикрепить проверенные пакеты к черновику
-    needs: [notes, bundle]
+    needs: [notes, bundle, vps-sign]
     if: inputs.mode == 'draft' && github.repository == 'Scryptor/MyWork2' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: desktop-updates
@@ -214,7 +257,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v6
         with:
-          pattern: mywork-*
+          pattern: 'mywork-*'
           path: ${{ runner.temp }}/packages
       - name: Сверить подписи и загрузить файлы без публикации
         env:

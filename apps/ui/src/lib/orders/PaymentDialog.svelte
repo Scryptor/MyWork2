@@ -16,6 +16,7 @@
 	import DateInput from '#lib/ui/DateInput.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
+	import { uncertainWrite } from './write-context.js';
 	import type { MasterList } from './masters.js';
 
 	let {
@@ -24,6 +25,8 @@
 		prepayment = false,
 		balance,
 		masters,
+		verifying = false,
+		onverify,
 		onaccept
 	}: {
 		open: boolean;
@@ -31,6 +34,8 @@
 		prepayment?: boolean;
 		balance: number | null;
 		masters: MasterList;
+		verifying?: boolean;
+		onverify?: () => Promise<string | null>;
 		onaccept: (payment: Omit<NewOrderPayment, 'request_key'>) => Promise<void>;
 	} = $props();
 
@@ -52,6 +57,7 @@
 	let invalidDay = $state(false);
 	let invalidAmount = $state(false);
 	let busy = $state(false);
+	let checkOnly = $state(false);
 	type Field = 'day' | 'amount' | 'received_by' | 'payment_time';
 	let errors = $state<Partial<Record<Field, string>>>({});
 	let failure = $state('');
@@ -70,14 +76,34 @@
 			invalidAmount = false;
 			errors = {};
 			failure = '';
+			checkOnly = false;
 		});
 	});
 	$effect(() => {
 		if (open) return submitShortcut(() => void submit());
 	});
 
+	$effect(() => {
+		if (!open || !checkOnly) return;
+		const verify = () => void submit();
+		window.addEventListener('online', verify);
+		return () => window.removeEventListener('online', verify);
+	});
+
 	async function submit() {
 		if (busy) return;
+		if (checkOnly && onverify) {
+			busy = true;
+			try {
+				failure = (await onverify()) ?? '';
+				if (!failure) open = false;
+			} catch (e) {
+				failure = errorMessage(e);
+			} finally {
+				busy = false;
+			}
+			return;
+		}
 		errors = {};
 		failure = '';
 		if (!day || invalidDay)
@@ -102,6 +128,7 @@
 			});
 			open = false;
 		} catch (e) {
+			checkOnly = !!onverify && uncertainWrite(e);
 			const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
 			for (const { field, message } of fields) {
 				if (
@@ -128,6 +155,9 @@
 	dismissible={!busy}
 >
 	<div class="form">
+		{#if verifying || checkOnly}<Callout tone="info"
+				>{verifying || busy ? t.verifying : t.verifyHint}</Callout
+			>{/if}
 		{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
 		<DateInput
 			id={uid + '-day'}
@@ -135,7 +165,7 @@
 			{min}
 			{max}
 			required
-			disabled={busy}
+			disabled={busy || checkOnly}
 			bind:value={
 				() => day,
 				(v) => {
@@ -150,7 +180,7 @@
 			id={uid + '-amount'}
 			label={t.amount}
 			required
-			disabled={busy}
+			disabled={busy || checkOnly}
 			bind:value={
 				() => amount,
 				(v) => {
@@ -171,14 +201,14 @@
 					errors.payment_time = undefined;
 				}
 			}
-			disabled={busy}
+			disabled={busy || checkOnly}
 			error={errors.payment_time}
 		/>
 		<Combobox
 			id={uid + '-received_by'}
 			label={t.receivedBy}
 			{items}
-			disabled={busy}
+			disabled={busy || checkOnly}
 			bind:value={
 				() => receivedBy,
 				(v) => {
@@ -192,7 +222,7 @@
 	{#snippet footer()}
 		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
 		<Button variant="primary" shortcut="Mod+Enter" {busy} onclick={() => void submit()}
-			>{t.accept}</Button
+			>{checkOnly ? t.verify : t.accept}</Button
 		>
 	{/snippet}
 </Dialog>

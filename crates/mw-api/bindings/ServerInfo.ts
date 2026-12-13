@@ -5,6 +5,10 @@
  */
 export type ServerInfo = { 
 /**
+ * Постоянный идентификатор установки из мастера VPS.
+ */
+vps_id: string | null, 
+/**
  * Всегда `mw`.
  */
 app: string, 

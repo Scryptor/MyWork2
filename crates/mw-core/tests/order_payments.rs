@@ -1289,3 +1289,30 @@ async fn without_repair_cannot_replace_the_result_of_an_already_issued_order()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn removed_payment_request_never_creates_a_second_payment() -> Result<(), CoreError> {
+    for t in cores().await {
+        let o = order(&t).await;
+        let actor = cashier(&t).await;
+        let input = pay(o.received_at.date(), 300, "Иванов", "lost-reply");
+        let taken = t
+            .core
+            .add_order_payment(&actor, o.id, input.clone())
+            .await?;
+        t.core
+            .remove_order_payment(&admin(), o.id, taken.payments[0].id)
+            .await?;
+        assert_validation(
+            t.core.add_order_payment(&actor, o.id, input).await,
+            &[("request_key", "duplicate")],
+        );
+        assert_eq!(rows(&t).await, 0, "{}", t.label);
+        assert_eq!(count_audit(&t.core, "order.payment_added").await, 1);
+        assert_eq!(
+            t.core.list_order_payments(&actor, o.id).await?.paid,
+            Money::ZERO
+        );
+    }
+    Ok(())
+}

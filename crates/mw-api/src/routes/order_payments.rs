@@ -1,7 +1,7 @@
 //! Платежи по заказу.
 
 use axum::extract::State;
-use mw_core::{NewOrderPayment, OrderPayments};
+use mw_core::{NewOrderPayment, OrderPayments, PaymentStatus, PaymentStatusRequest};
 
 use crate::auth::CurrentActor;
 use crate::error::ApiError;
@@ -27,7 +27,8 @@ pub(super) async fn order_payments(
 
 /// Приём платежа (право `cash`). День вне отрезка «приём заказа — сегодня» — 422, поле
 /// `day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет
-/// платёж; с другим — 422, поле `request_key`, код `duplicate`. Версия заказа не меняется.
+/// платёж. После удаления или при другом содержимом — 422, поле `request_key`, код `duplicate`.
+/// Версия заказа не меняется.
 #[utoipa::path(
     post,
     path = "/api/v1/orders/{id}/payments",
@@ -44,6 +45,27 @@ pub(super) async fn add_order_payment(
     Json(new): Json<NewOrderPayment>,
 ) -> Result<Json<OrderPayments>, ApiError> {
     Ok(Json(state.core.add_order_payment(&actor, id, new).await?))
+}
+
+/// Итог попытки приёма платежа (право `cash`). Для чужого ключа возвращается `unknown`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/orders/{id}/payments/status",
+    tag = "Заказы",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер заказа")),
+    request_body = PaymentStatusRequest,
+    responses((status = 200, description = "Платёж принят, удалён или не найден", body = PaymentStatus))
+)]
+pub(super) async fn order_payment_status(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+    Json(request): Json<PaymentStatusRequest>,
+) -> Result<Json<PaymentStatus>, ApiError> {
+    Ok(Json(
+        state.core.order_payment_status(&actor, id, request).await?,
+    ))
 }
 
 /// Удаление платежа (право `cash`). Платёж другого заказа или уже удалённый — 404.

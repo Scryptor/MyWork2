@@ -3,7 +3,9 @@
      reloaded, another tab started it) shows its progress at once. -->
 <script lang="ts">
 	import Network from '@lucide/svelte/icons/network';
+	import Server from '@lucide/svelte/icons/server';
 	import { isTauri } from '#lib/platform/tauri.js';
+	import { vps, type VpsStatus } from '#lib/platform/vps.js';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import { onMount } from 'svelte';
@@ -12,6 +14,8 @@
 	import type { ImportJob } from '$api/ImportJob';
 	import { currentLegacyImport } from '#lib/api/import.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import VpsWizard from '#lib/settings/vps/Wizard.svelte';
+	import VpsServer from '#lib/settings/vps/Server.svelte';
 	import ImportWizard from '#lib/setup/ImportWizard.svelte';
 	import { jobState } from '#lib/setup/progress.js';
 	import SetupForm from '#lib/setup/SetupForm.svelte';
@@ -19,12 +23,30 @@
 	import OptionCard from '#lib/ui/OptionCard.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
+	let { data }: { data: { canStartVps: boolean } } = $props();
 	const t = ru.setup;
-	let step = $state<'choose' | 'empty' | 'import'>('choose');
+	let step = $state<'choose' | 'empty' | 'import' | 'vps'>('choose');
 	let resume = $state.raw<ImportJob | null>(null);
+	let server = $state.raw<VpsStatus | null>(null);
+
+	function closeVps() {
+		server = null;
+		step = 'choose';
+	}
 
 	onMount(() => {
 		let gone = false;
+		if (isTauri() && data.canStartVps)
+			void vps(true)
+				.status()
+				.then(
+					(result) => {
+						if (gone || !result || step !== 'choose') return;
+						server = result;
+						step = 'vps';
+					},
+					() => {}
+				);
 		currentLegacyImport().then(
 			(job) => {
 				if (gone || job === null || jobState(job).kind !== 'running') return;
@@ -40,7 +62,13 @@
 	});
 
 	const title = $derived(
-		step === 'empty' ? t.empty : step === 'import' ? ru.legacy.title : t.title
+		step === 'empty'
+			? t.empty
+			: step === 'import'
+				? ru.legacy.title
+				: step === 'vps'
+					? ru.vps.start
+					: t.title
 	);
 </script>
 
@@ -68,6 +96,14 @@
 					onclick={() => (step = 'import')}
 				/>
 				{#if isTauri()}
+					{#if data.canStartVps}
+						<OptionCard
+							icon={Server}
+							title={ru.vps.start}
+							description={ru.vps.startHint}
+							onclick={() => (step = 'vps')}
+						/>
+					{/if}
 					<OptionCard
 						icon={Network}
 						title={ru.network.connect}
@@ -76,6 +112,12 @@
 					/>
 				{/if}
 			</div>
+		{:else if step === 'vps'}
+			{#if server}
+				<VpsServer status={server} firstRun connecting oncancel={closeVps} />
+			{:else}
+				<VpsWizard firstRun oncancel={closeVps} />
+			{/if}
 		{:else if step === 'empty'}
 			<SetupForm
 				ondone={() => void goto(resolve('orders'))}

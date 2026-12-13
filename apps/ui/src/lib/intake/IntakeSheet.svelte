@@ -630,7 +630,7 @@
 			action: { label: t.open, run: () => void orderPanel.open(id) }
 		});
 		// The switches «Акт приёма» and «Наклейка»: the order is saved, a failure to print is only told.
-		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen));
+		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen), replayed);
 		if (printing !== null)
 			void printDocuments(intakeDocuments(printSettings.onIntake), { orderId: id }, printing);
 	}

@@ -23,11 +23,11 @@ pub(super) struct Identity {
     pub pin: String,
 }
 
-fn fingerprint(cert: &[u8]) -> String {
+pub(crate) fn fingerprint(cert: &[u8]) -> String {
     hex::encode_upper(Sha256::digest(cert))
 }
 
-pub(super) fn code(pin: &str) -> String {
+pub(crate) fn code(pin: &str) -> String {
     pin.as_bytes()
         .chunks(4)
         .take(4)
@@ -92,17 +92,24 @@ pub(super) fn identity(dir: &Path) -> Result<Identity, String> {
 struct Verifier {
     expected: Option<String>,
     observed: OnceLock<String>,
+    root: OnceLock<Vec<u8>>,
 }
 
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
         cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
+        chain: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         _: &[u8],
         _: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
+        if self.expected.is_none()
+            && let [root] = chain
+            && workshop_root(root)
+        {
+            let _ = self.root.set(root.to_vec());
+        }
         let pin = self.observed.get_or_init(|| fingerprint(cert.as_ref()));
         if self.expected.as_ref() == Some(pin) {
             Ok(ServerCertVerified::assertion())
@@ -172,10 +179,12 @@ async fn handshake(address: &str, verifier: Arc<Verifier>) -> Result<TlsStream<T
     .map_err(|_| "Не удалось подключиться по HTTPS. Проверьте адрес и включён ли хост".into())
 }
 
+#[cfg(test)]
 pub(super) async fn probe(address: &str) -> Result<String, String> {
     let verifier = Arc::new(Verifier {
         expected: None,
         observed: OnceLock::new(),
+        root: OnceLock::new(),
     });
     let result = handshake(address, verifier.clone()).await;
     verifier.observed.get().cloned().ok_or_else(|| {
@@ -189,10 +198,84 @@ pub(super) async fn connect(address: &str, pin: &str) -> Result<TlsStream<TcpStr
     let verifier = Arc::new(Verifier {
         expected: Some(pin.into()),
         observed: OnceLock::new(),
+        root: OnceLock::new(),
     });
     let result = handshake(address, verifier.clone()).await;
     if verifier.observed.get().is_some_and(|got| got != pin) {
         return Err(super::CHANGED.into());
     }
     result
+}
+
+/// Берём открытый корень только для сверки с приглашением или экраном владельца.
+/// Сертификат подтверждаем отдельным рукопожатием с обычной проверкой rustls.
+pub(super) async fn probe_chain(address: &str) -> Result<(String, Option<Vec<u8>>), String> {
+    let verifier = Arc::new(Verifier {
+        expected: None,
+        observed: OnceLock::new(),
+        root: OnceLock::new(),
+    });
+    let result = handshake(address, verifier.clone()).await;
+    verifier
+        .observed
+        .get()
+        .cloned()
+        .map(|pin| (pin, verifier.root.get().cloned()))
+        .ok_or_else(|| {
+            result
+                .err()
+                .unwrap_or_else(|| "Нет сертификата мастерской".into())
+        })
+}
+
+fn workshop_root(bytes: &[u8]) -> bool {
+    use x509_parser::prelude::*;
+    if bytes.len() > 8192 {
+        return false;
+    }
+    let Ok(([], cert)) = X509Certificate::from_der(bytes) else {
+        return false;
+    };
+    cert.is_ca()
+        && cert.subject() == cert.issuer()
+        && cert.validity().is_valid()
+        && cert
+            .subject()
+            .iter_common_name()
+            .next()
+            .and_then(|v| v.as_str().ok())
+            .is_some_and(|s| s.starts_with("MyWork VPS "))
+}
+
+pub(super) async fn connect_root(
+    address: &str,
+    root: &[u8],
+    pin: &str,
+) -> Result<TlsStream<TcpStream>, String> {
+    if fingerprint(root) != pin || !workshop_root(root) {
+        return Err(super::CHANGED.into());
+    }
+    let mut store = tokio_rustls::rustls::RootCertStore::empty();
+    store
+        .add(CertificateDer::from(root))
+        .map_err(|_| super::CHANGED)?;
+    let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| super::INVALID)?
+        .with_root_certificates(store)
+        .with_no_client_auth();
+    let address = address
+        .parse::<std::net::SocketAddrV4>()
+        .map_err(|_| super::INVALID)?;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let tcp = TcpStream::connect(address)
+            .await
+            .map_err(|_| "Мастерская не отвечает. Проверяем подключение.")?;
+        TlsConnector::from(Arc::new(config))
+            .connect(ServerName::from(*address.ip()), tcp)
+            .await
+            .map_err(|_| super::CHANGED.to_owned())
+    })
+    .await
+    .map_err(|_| "Проверьте соединение с мастерской")?
 }

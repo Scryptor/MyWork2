@@ -546,6 +546,19 @@ describe('payments at issue', () => {
 		}
 	);
 
+	it('после обрыва выдачи перечитывает заказ и платежи без повторной печати или выдачи', async () => {
+		const { actions, ed, load } = setup();
+		actions.openIssue();
+		load.mockClear();
+		orders.issueOrder.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+		await actions.issue({ ...values, printAct: true });
+		expect(orders.issueOrder).toHaveBeenCalledOnce();
+		expect(ed.order).toEqual(issued);
+		expect(load).toHaveBeenCalledOnce();
+		expect(actions.issueOpen).toBe(false);
+		expect(print.printDocument).not.toHaveBeenCalled();
+	});
+
 	it('sends payment to /issue and reads payments again', async () => {
 		const { actions, load } = setup();
 		expect(actions.paid).toBe(50_000);

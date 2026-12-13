@@ -18,6 +18,8 @@ export function addresses(
 	connection: NetworkStatus | string,
 	kind: MobileTarget['kind'] = 'login'
 ): string[] {
+	if (typeof connection !== 'string' && connection.mode === 'client' && connection.vps_private)
+		return [];
 	const candidates =
 		typeof connection === 'string'
 			? [connection]

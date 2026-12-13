@@ -1,4 +1,4 @@
-//! Журнал сервера: всегда в стандартный вывод, а при заданной папке — ещё и в файл
+//! Журнал сервера: в стандартный вывод, а при заданной папке — ещё и в файл
 //! `mywork.<дата>.log` со сменой раз в сутки (хранятся 14 последних файлов).
 
 use std::path::Path;
@@ -19,11 +19,23 @@ pub struct LogGuard {
     _file: Option<WorkerGuard>,
 }
 
+fn log_filter() -> EnvFilter {
+    EnvFilter::try_from_env("MW_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn"))
+}
+
+/// В режиме переноса с --json stdout занят единственным объектом отчёта.
+pub fn init_transfer_logging() -> LogGuard {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(log_filter())
+        .with_writer(std::io::stderr)
+        .try_init();
+    LogGuard { _file: None }
+}
+
 /// Подключает журнал. Фильтр — из `MW_LOG`, по умолчанию `info,sqlx=warn`. Повторный вызов в том же
 /// процессе не меняет уже подключённый журнал.
 pub fn init_logging(log_dir: Option<&Path>) -> Result<LogGuard, ServerError> {
-    let filter =
-        EnvFilter::try_from_env("MW_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn"));
+    let filter = log_filter();
     let Some(dir) = log_dir else {
         let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
         return Ok(LogGuard { _file: None });

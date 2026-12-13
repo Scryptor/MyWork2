@@ -36,6 +36,27 @@
 		"allow-inspect-workshop",
 		"allow-forget-workshop",
 		"allow-use-workshop",
-		"allow-leave-workshop"
+		"allow-leave-workshop",
+		"allow-vps-probe",
+		"allow-vps-choose-key",
+		"allow-vps-keys",
+		"allow-vps-check",
+		"allow-vps-install",
+		"allow-vps-status",
+		"allow-vps-resume",
+		"allow-vps-cancel",
+		"allow-vps-connect",
+		"allow-vps-forget",
+		"allow-vps-publish",
+		"allow-vps-backup",
+		"allow-vps-restart",
+		"allow-vps-recheck",
+		"allow-vps-export-certificate",
+		"allow-vps-verify-backup",
+		"allow-vps-download-backup",
+		"allow-vps-upgrade",
+		"allow-vps-unlock",
+		"allow-vps-return-local",
+		"allow-vps-maintain"
 	]
 }

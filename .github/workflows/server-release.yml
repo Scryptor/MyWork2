@@ -1,6 +1,11 @@
 name: Сборка выделенного сервера
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -200,9 +205,14 @@ jobs:
           archive="$RUNNER_TEMP/MyWork-Server_${VERSION}_docker_amd64.tar.gz"
           docker image save "$image" | gzip > "$archive"
           gzip -t "$archive"
+          docker pull postgres:17-bookworm
+          postgres=$(docker image inspect postgres:17-bookworm --format '{{index .RepoDigests 0}}')
+          echo "postgres:17-bookworm@${postgres#*@}" > "$RUNNER_TEMP/postgres-image.txt"
       - uses: actions/upload-artifact@v5
         with:
           name: mywork-server-docker-amd64
-          path: ${{ runner.temp }}/MyWork-Server_${{ needs.verify.outputs.version }}_docker_amd64.tar.gz
+          path: |
+            ${{ runner.temp }}/MyWork-Server_${{ needs.verify.outputs.version }}_docker_amd64.tar.gz
+            ${{ runner.temp }}/postgres-image.txt
           compression-level: 0
           if-no-files-found: error

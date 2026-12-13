@@ -106,9 +106,16 @@ pub(crate) async fn export(config: &Config, folder: &Path) -> Result<TransferRep
     result
 }
 
-pub(crate) fn print_report(report: &TransferReport) {
+pub(crate) fn print_report(report: &TransferReport, json: bool) -> Result<(), ServerError> {
+    if json {
+        let line = serde_json::to_string(report)
+            .map_err(|_| ServerError::Config("Не удалось записать отчёт о переносе".into()))?;
+        println!("{line}");
+        return Ok(());
+    }
     println!(
         "Перенос завершён. Проверено записей — {}, заказов — {}, клиентов — {}, вложений — {}, файлов — {} ({} байт).",
         report.rows, report.orders, report.clients, report.attachments, report.files, report.bytes
     );
+    Ok(())
 }

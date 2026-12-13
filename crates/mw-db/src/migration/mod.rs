@@ -42,6 +42,7 @@ mod m20261212_000010_order_handoffs;
 mod m20261213_000001_order_master_assign;
 mod m20261213_000002_stock_categories;
 mod m20261213_000003_stock_balances;
+mod m20261214_000001_payment_requests;
 
 pub struct Migrator;
 
@@ -87,6 +88,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261213_000001_order_master_assign::Migration),
             Box::new(m20261213_000002_stock_categories::Migration),
             Box::new(m20261213_000003_stock_balances::Migration),
+            Box::new(m20261214_000001_payment_requests::Migration),
         ]
     }
 }

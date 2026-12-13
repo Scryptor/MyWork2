@@ -1,5 +1,5 @@
 //! Обновление установленного приложения. Окно не задаёт путь установки, адрес загрузки или ключ.
-mod github;
+pub(crate) mod github;
 mod history;
 #[cfg(target_os = "macos")]
 mod mac_relaunch;

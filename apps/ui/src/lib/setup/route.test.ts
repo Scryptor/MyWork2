@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ImportJob } from '$api/ImportJob';
 import type { ServerInfo } from '$api/ServerInfo';
 import { ApiError } from '#lib/api/client.js';
-import { appGate, setupGate } from './route.js';
+import { appGate, setupGate, canStartVps } from './route.js';
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
+	vps_id: null,
 	app: 'mw',
 	version: '0.1.0',
 	api_version: 1,
@@ -47,6 +48,14 @@ describe('appGate: where a screen of the program sends the user first', () => {
 });
 
 describe('setupGate: whether the first run shows itself', () => {
+	it('не предлагает новую установку после создания пользователя или подключения к VPS', () => {
+		const fresh = info({ setup_required: true });
+		expect(canStartVps(fresh)).toBe(true);
+		expect(canStartVps({ ...fresh, has_users: true })).toBe(false);
+		expect(canStartVps({ ...fresh, auth_required: true })).toBe(false);
+		expect(canStartVps({ ...fresh, vps_id: 'test-server' })).toBe(false);
+		expect(canStartVps(info())).toBe(false);
+	});
 	it('a new base: it shows, and asks nothing of the import', async () => {
 		const current = vi.fn(async () => null);
 		expect(await setupGate(info({ setup_required: true }), false, current)).toBeNull();

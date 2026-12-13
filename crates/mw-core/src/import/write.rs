@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use mw_db::entity::{
     assignment, assignment_notice, attachment, audit_log, client, client_phone, dictionary_item,
     legacy_import, legacy_row, order, order_comment, order_handoff, order_part, order_payment,
-    order_tracking, returned_part_request, role, service_point, session, setting, status,
-    stock_balance, stock_category, stock_item, stock_place, stock_rack, user,
+    order_tracking, payment_request, returned_part_request, role, service_point, session, setting,
+    status, stock_balance, stock_category, stock_item, stock_place, stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
@@ -318,6 +318,7 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     returned_part_request::Entity::delete_many()
         .exec(conn)
         .await?;
+    payment_request::Entity::delete_many().exec(conn).await?;
     order_payment::Entity::delete_many().exec(conn).await?;
     stock_balance::Entity::delete_many().exec(conn).await?;
     stock_place::Entity::delete_many().exec(conn).await?;

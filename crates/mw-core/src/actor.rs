@@ -65,3 +65,14 @@ impl Actor {
         }
     }
 }
+
+impl crate::Core {
+    /// Даже в локальной базе установкой VPS управляет вошедший пользователь.
+    pub fn check_vps_management(&self, actor: &Actor) -> Result<(), CoreError> {
+        if actor.user_id().is_none() {
+            return Err(CoreError::Unauthenticated);
+        }
+        actor.require(Permission::SettingsManage)?;
+        actor.require(Permission::UsersManage)
+    }
+}

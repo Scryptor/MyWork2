@@ -17,6 +17,7 @@ name = "mw-server"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = { workspace = true }
 mw-api = { path = "../mw-api" }
 mw-core = { path = "../mw-core" }
 mw-db = { path = "../mw-db" }
@@ -43,6 +44,5 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 mw-core = { path = "../mw-core", features = ["testing"] }
 mw-docs = { path = "../mw-docs", features = ["testing"] }
 mw-legacy = { path = "../mw-legacy", features = ["fixtures", "testing"] }
-serde_json = { workspace = true }
 mw-db = { path = "../mw-db" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }

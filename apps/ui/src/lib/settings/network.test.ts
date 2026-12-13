@@ -1,3 +1,6 @@
+import { mockIPC } from '@tauri-apps/api/mocks';
+import { clearToken, setToken } from '#lib/api/session.js';
+import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -129,9 +132,7 @@ it('prepares the local workshop and requires checking the result before connecti
 		{ orders: 14, clients: 9, files: 3 }
 	]);
 	render(Network, { manage: true, settings: true });
-	await userEvent.click(
-		await screen.findByRole('button', { name: 'Перейти на выделенный сервер' })
-	);
+	await userEvent.click(await screen.findByRole('button', { name: 'Перенести вручную' }));
 	await userEvent.click(screen.getByRole('button', { name: 'Подготовить копию' }));
 	expect(await screen.findByText('/copy/mywork-transfer')).toBeVisible();
 	expect(screen.getByText(/Заказы — 14/)).toBeVisible();
@@ -147,7 +148,7 @@ it('prepares the local workshop and requires checking the result before connecti
 it('does not offer a database copy outside the local administrator settings', async () => {
 	render(Network, { manage: false, settings: true });
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
-	expect(screen.queryByRole('button', { name: 'Перейти на выделенный сервер' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Перенести вручную' })).toBeNull();
 });
 
 it('вошедший сотрудник может подключить свой телефон, до нажатия QR не создаётся', async () => {
@@ -447,3 +448,111 @@ it('не даёт отключить не запустившийся хост б
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.queryByRole('button', { name: 'Отключить режим хоста' })).toBeNull();
 });
+
+it.each(['host', 'local'])(
+	'в %s администратор открывает перенос текущей мастерской без выбора файлов',
+	async (mode) => {
+		bridge.status.mockResolvedValue(mode === 'host' ? host : { mode: 'local' });
+		render(Network, { manage: true, settings: true });
+		const placement = await screen.findByRole('region', { name: 'Мастерская на своём сервере' });
+		expect(!!within(placement).queryByRole('button', { name: 'Перенести вручную' })).toBe(
+			mode === 'local'
+		);
+		await userEvent.click(within(placement).getByRole('button', { name: 'Перейти на VPS' }));
+		expect(screen.getByLabelText('IP сервера')).toBeVisible();
+		expect(screen.getByRole('button', { name: 'Проверить сервер' })).toBeDisabled();
+		expect(bridge.prepareTransfer).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+		expect(await screen.findByRole('button', { name: 'Перейти на VPS' })).toBeVisible();
+	}
+);
+
+it.each([
+	{ manage: true, settings: false },
+	{ manage: false, settings: true },
+	{ manage: true, settings: true, openMode: true }
+])('не предлагает перенос без прав, до входа и в открытом режиме %s', async (props) => {
+	render(Network, props);
+	await screen.findByRole('textbox', { name: 'Адрес сервера' });
+	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+});
+
+it('в браузере не печатает форму SSH и не обращается к Tauri', () => {
+	vi.mocked(isTauri).mockReturnValue(false);
+	render(Network, { manage: true, settings: true });
+	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+	expect(bridge.status).not.toHaveBeenCalled();
+});
+
+it('передаёт приглашение в проверку, в форме после проверки оставляет адрес', async () => {
+	const candidate = { address: '203.0.113.44:8443', known: true, code: 'ABCD' };
+	bridge.inspectWorkshop.mockResolvedValue(candidate);
+	render(Network, { settings: true });
+	const input = await screen.findByRole('textbox', { name: 'Адрес сервера' });
+	expect(screen.getByText(/вставьте приглашение/i)).toBeVisible();
+	await userEvent.type(input, 'MW1.test');
+	await userEvent.click(screen.getByRole('button', { name: 'Проверить адрес' }));
+	await waitFor(() => expect(input).toHaveValue(candidate.address));
+	expect(bridge.inspectWorkshop).toHaveBeenCalledWith('MW1.test');
+	await userEvent.click(screen.getByRole('button', { name: 'Подключиться' }));
+	expect(bridge.useWorkshop).toHaveBeenCalledWith(candidate.address, candidate.code);
+});
+
+it('в закрытом режиме VPS не предлагает QR и исключает возврат в устаревшую локальную базу', async () => {
+	bridge.status.mockResolvedValue({
+		mode: 'client',
+		address: '203.0.113.44',
+		code: '',
+		vps_archived: true,
+		vps_private: true
+	});
+	render(Network, { settings: true, manage: true });
+	expect(await screen.findByText(/исходная копия/i)).toBeVisible();
+	expect(screen.queryByRole('textbox', { name: 'Адрес сервера' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Вернуться к локальной базе' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+});
+
+it.each([true, false])(
+	'владелец видит код один раз, переход в другую мастерскую зависит от архива %s',
+	async (archived) => {
+		const network = {
+			mode: 'client',
+			address: '203.0.113.44:8443',
+			code: 'ABCD',
+			vps_archived: archived
+		};
+		bridge.status.mockResolvedValue(network);
+		setToken('test-session', false, 1);
+		mockIPC(() => ({
+			...network,
+			ip: '203.0.113.44',
+			operation_id: 'test',
+			stage: 'ready',
+			remembered: true,
+			published: true
+		}));
+		try {
+			render(Network, { settings: true, manage: true });
+			expect(await screen.findByText('Мой сервер')).toBeVisible();
+			expect(screen.getAllByText('ABCD')).toHaveLength(1);
+			expect(screen.getByRole('button', { name: 'Подключить телефон' })).toBeVisible();
+			expect(screen.queryByRole('textbox', { name: 'Адрес сервера' })).toBeNull();
+			const switchButton = screen.queryByRole('button', {
+				name: 'Подключиться к другой мастерской'
+			});
+			if (archived) expect(switchButton).toBeNull();
+			else {
+				await userEvent.click(switchButton!);
+				expect(screen.getByRole('textbox', { name: 'Адрес сервера' })).toBeVisible();
+			}
+			expect(screen.queryByRole('button', { name: 'Вернуться к локальной базе' })).toBeNull();
+			await userEvent.click(screen.getByRole('button', { name: 'Управление сервером' }));
+			if (archived) expect(screen.getByText(/исходная копия/i)).toBeVisible();
+		} finally {
+			clearToken();
+			leaveDesktop();
+		}
+	}
+);

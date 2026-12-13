@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod cli;
 pub mod config;
+mod health;
 pub mod import;
 pub mod lock;
 pub mod logging;

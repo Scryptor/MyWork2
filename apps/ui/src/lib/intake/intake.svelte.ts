@@ -154,8 +154,12 @@ export function intakeDocuments(on: PrintSettings['onIntake']): DocumentKind[] {
  * to a printer, never a preview over the form (without a printer: a notice). A sheet that stays with
  * changes the order lacks (`acceptedAnswer` is `keep`) prints nothing: the paper would lack them.
  */
-export function intakePrintOptions(sheet: 'close' | 'other'): PrintOptions | null {
-	if (sheet === 'close') return {};
+export function intakePrintOptions(
+	sheet: 'close' | 'other',
+	replayed = false
+): PrintOptions | null {
+	if (replayed) return null;
+	if (sheet !== 'other') return {};
 	return canPrintDirectly() ? { noPreview: true } : null;
 }
 

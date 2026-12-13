@@ -146,6 +146,30 @@ impl Core {
         Ok(report)
     }
 
+    /// Предварительная оценка без копирования и остановки сотрудников. Окончательный
+    /// размер известен только после выгрузки под блокировкой.
+    pub async fn workshop_estimate(&self, actor: &Actor) -> Result<u64, CoreError> {
+        authorize(actor)?;
+        let data = self.data_dir()?.to_owned();
+        tokio::task::spawn_blocking(move || {
+            use attachments::tree::{Scope, count};
+            let (_, files) = count(&data.join("attachments"), Scope::live(true));
+            ["mywork.db", "mywork.db-wal"]
+                .iter()
+                .fold(files, |size, name| {
+                    size.saturating_add(
+                        data.join(name)
+                            .symlink_metadata()
+                            .ok()
+                            .filter(|m| m.is_file())
+                            .map_or(0, |m| m.len()),
+                    )
+                })
+        })
+        .await
+        .map_err(|_| CoreError::Unavailable("Не удалось оценить объём переноса"))
+    }
+
     /// Обратный перенос в новую папку. Публикуем только проверенную копию.
     pub async fn export_workshop(
         &self,

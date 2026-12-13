@@ -9,6 +9,11 @@ import { jobState } from './progress.js';
 
 export const SETUP_PATH = '/setup';
 
+/** После создания администратора на VPS предстоит обычная настройка новой мастерской. */
+export function canStartVps(server: ServerInfo): boolean {
+	return server.setup_required && !server.auth_required && !server.has_users && !server.vps_id;
+}
+
 /**
  * A screen of the program (the `(app)` layout): the first run comes before anything else (it asks to sign
  * in itself when it must); then the sign-in, which brings the user back `here` (the path with the query).

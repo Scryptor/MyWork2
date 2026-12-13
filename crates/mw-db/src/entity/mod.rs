@@ -17,6 +17,7 @@ pub mod order_handoff;
 pub mod order_part;
 pub mod order_payment;
 pub mod order_tracking;
+pub mod payment_request;
 pub mod returned_part_request;
 pub mod role;
 pub mod service_point;

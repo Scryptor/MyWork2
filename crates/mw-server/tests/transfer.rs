@@ -169,3 +169,11 @@ async fn commands_move_more_than_a_page_and_the_files_to_an_isolated_workshop() 
         db.close().await.unwrap();
     }
 }
+
+#[test]
+fn transfer_accepts_json_report_without_changing_normal_export() {
+    for command in ["transfer-from-sqlite", "export-sqlite"] {
+        Cli::try_parse_from(["mw-server", command, "copy", "--json"]).unwrap();
+        Cli::try_parse_from(["mw-server", command, "copy"]).unwrap();
+    }
+}

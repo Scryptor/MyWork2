@@ -242,3 +242,38 @@ async fn cash_permission_preserves_payment_access_without_extending_create_only_
         }
     }
 }
+
+#[tokio::test]
+async fn old_request_keys_survive_migration_and_payment_removal() {
+    use sea_orm::{ConnectionTrait, Statement};
+    for (label, db) in all_backends_up_to(38).await {
+        let client = insert_client(&db).await;
+        let order = insert_order(&db, client, at(2026, 11, 11, 10, 0), 0, None, None).await;
+        let payment = insert_payment(&db, order, 100, Some("existing"))
+            .await
+            .unwrap();
+        insert_payment(&db, order, 200, None).await.unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let requests = Statement::from_string(
+            db.get_database_backend(),
+            "SELECT order_id, request_key, payment_id FROM payment_requests",
+        );
+        let rows = db.query_all_raw(requests.clone()).await.unwrap();
+        assert_eq!(rows.len(), 1, "{label}");
+        assert_eq!(rows[0].try_get_by_index::<i64>(0).unwrap(), order);
+        assert_eq!(rows[0].try_get_by_index::<String>(1).unwrap(), "existing");
+        assert_eq!(rows[0].try_get_by_index::<i64>(2).unwrap(), payment);
+        order_payment::Entity::delete_by_id(payment)
+            .exec(&db)
+            .await
+            .unwrap();
+        let rows = db.query_all_raw(requests).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]
+                .try_get_by_index::<Option<i64>>(2)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

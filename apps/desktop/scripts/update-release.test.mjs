@@ -258,3 +258,24 @@ test('не допускает дубликаты пакетов и небезо�
 	renameSync(file, file + ' #.dmg');
 	try { await assert.rejects(prepare()); } finally { renameSync(file + ' #.dmg', file); }
 });
+
+test('комплект VPS подписан с точным тегом, именем, размером и содержимым образа', async () => {
+    const { signVps, verifyVps } = await import('./update-release.mjs');
+    const folder = mkdtempSync(join(dir, 'vps-'));
+    const image = join(folder, 'MyWork-Server_' + version + '_docker_amd64.tar.gz');
+    writeFileSync(image, 'Синтетический образ');
+    const pg = 'postgres:17-bookworm@sha256:' + 'd'.repeat(64);
+    const signed = await signVps({ image, version, postgres: pg, publicKey, env: signingEnv });
+    const data = await verifyVps({ image, version, publicKey, signed });
+    assert.equal(data.tag, tag);
+    assert.equal(data.name, '13-' + basename(image));
+    assert.equal(data.size, readFileSync(image).length);
+    assert.equal(data.postgres, pg);
+    assert.equal(data.sha256, createHash('sha256').update(readFileSync(image)).digest('hex'));
+    for (const bad of [{...signed, signature:''}, {...signed, payload:signed.payload+'x'}]) {
+        await assert.rejects(verifyVps({ image, version, publicKey, signed:bad }));
+    }
+    await assert.rejects(verifyVps({ image, version:'0.1.2', publicKey, signed }));
+    writeFileSync(image, 'Синтетический обраЗ');
+    await assert.rejects(verifyVps({ image, version, publicKey, signed }));
+});

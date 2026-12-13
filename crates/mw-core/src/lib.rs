@@ -18,6 +18,7 @@ pub mod documents;
 mod error;
 mod export;
 mod gate;
+pub mod health;
 mod import;
 mod legacy_templates;
 mod mobile;
@@ -85,7 +86,8 @@ pub use orders::{
     ClientRef, HandoffActor, HandoffKind, HandoffPerson, HandoffStamp, IssueRequest, IssuedFilter,
     NewOrder, NewOrderComment, NewOrderPayment, NewWarrantyCase, Order, OrderComment, OrderFilter,
     OrderListItem, OrderPatch, OrderPayment, OrderPayments, OrderSort, OrderSortField,
-    OrderSummary, OrderValueField, OrderWarrantyCase, StatusChange, StatusCount, WithoutRepair,
+    OrderSummary, OrderValueField, OrderWarrantyCase, PaymentStatus, PaymentStatusRequest,
+    StatusChange, StatusCount, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

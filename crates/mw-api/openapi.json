@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.5"
+    "version": "0.1.6"
   },
   "paths": {
     "/api/v1/about": {
@@ -6402,7 +6402,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Приём платежа (право `cash`). День вне отрезка «приём заказа — сегодня» — 422, поле\n`day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет\nплатёж; с другим — 422, поле `request_key`, код `duplicate`. Версия заказа не меняется.",
+        "summary": "Приём платежа (право `cash`). День вне отрезка «приём заказа — сегодня» — 422, поле\n`day`, код `payment_day`. Повтор с тем же `request_key` и тем же содержимым не добавляет\nплатёж. После удаления или при другом содержимом — 422, поле `request_key`, код `duplicate`.\nВерсия заказа не меняется.",
         "operationId": "add_order_payment",
         "parameters": [
           {
@@ -6433,6 +6433,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrderPayments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/payments/status": {
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Итог попытки приёма платежа (право `cash`). Для чужого ключа возвращается `unknown`.",
+        "operationId": "order_payment_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Платёж принят, удалён или не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentStatus"
                 }
               }
             }
@@ -10543,6 +10601,41 @@
         "responses": {
           "204": {
             "description": "Пароль задан"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/vps/access": {
+      "get": {
+        "tags": [
+          "Сервер"
+        ],
+        "summary": "Проверка права управлять выделенным сервером. Не выполняет команд на самом сервере.",
+        "operationId": "vps_access",
+        "responses": {
+          "204": {
+            "description": "Управление разрешено"
+          },
+          "401": {
+            "description": "Нужен вход"
+          },
+          "403": {
+            "description": "Недостаточно прав"
           },
           "default": {
             "description": "Ошибка",
@@ -16011,6 +16104,28 @@
           "after_issue"
         ]
       },
+      "PaymentStatus": {
+        "type": "string",
+        "description": "Результат попытки приёма платежа текущим сотрудником.",
+        "enum": [
+          "recorded",
+          "removed",
+          "unknown"
+        ]
+      },
+      "PaymentStatusRequest": {
+        "type": "object",
+        "description": "Сверка после потери ответа. Ключ передаётся только в теле запроса.",
+        "required": [
+          "request_key"
+        ],
+        "properties": {
+          "request_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Permission": {
         "type": "string",
         "enum": [
@@ -16478,6 +16593,7 @@
         "type": "object",
         "description": "Сведения о сервере; доступны без входа.",
         "required": [
+          "vps_id",
           "app",
           "version",
           "api_version",
@@ -16516,6 +16632,13 @@
           "version": {
             "type": "string",
             "description": "Версия сервера."
+          },
+          "vps_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Постоянный идентификатор установки из мастера VPS."
           }
         }
       },

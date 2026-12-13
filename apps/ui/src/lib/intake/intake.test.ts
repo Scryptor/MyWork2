@@ -254,6 +254,11 @@ describe('how the documents of an accepted order print', () => {
 });
 
 describe('the sheet an answer prints over', () => {
+	it('при повторном ответе о том же заказе не печатает второй акт', () => {
+		platform.canPrintDirectly.mockReturnValue(true);
+		expect(intakePrintOptions('close', true)).toBeNull();
+		expect(intakePrintOptions('other', true)).toBeNull();
+	});
 	it('an answer in time keeps the sheet as it decided', () => {
 		expect(printSheet(true, 'close', false)).toBe('close');
 		expect(printSheet(true, 'other', true)).toBe('other');

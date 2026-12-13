@@ -111,3 +111,83 @@ async fn payment_rights() {
         assert_eq!(t.get(&url, Some(&weak)).await.status, 200);
     }
 }
+
+#[tokio::test]
+async fn only_the_original_cashier_can_reconcile_a_lost_reply() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let other = t.token_with("other", &[Permission::Cash]).await;
+        let weak = t.token_with("weak", &[Permission::OrdersCreate]).await;
+        let o = create_order(&t, &token, new_order("Анна", "", "Samsung", "A52")).await;
+        let path = format!("/api/v1/orders/{}/payments", o["id"]);
+        let status = format!("{path}/status");
+        let lookup = async |who: &str| {
+            t.send(
+                Method::POST,
+                &status,
+                Some(who),
+                Some(json!({"request_key":"attempt-1"})),
+            )
+            .await
+        };
+        let request =
+            json!({"day":"2026-11-11","amount":4500,"received_by":"","request_key":"attempt-1"});
+        let first = lookup(&token).await;
+        assert_eq!(first.status, 200, "{}: {}", t.label, first.body);
+        assert_eq!(first.body, "unknown");
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &status,
+                None,
+                Some(json!({"request_key":"x"}))
+            )
+            .await
+            .status,
+            401
+        );
+        assert_eq!(lookup(&weak).await.status, 403);
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &status,
+                Some(&token),
+                Some(json!({"request_key":"x","extra":1}))
+            )
+            .await
+            .status,
+            400
+        );
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &status,
+                Some(&token),
+                Some(json!({"request_key":""}))
+            )
+            .await
+            .status,
+            422
+        );
+        let done = t
+            .send(Method::POST, &path, Some(&token), Some(request.clone()))
+            .await;
+        assert_eq!(done.status, 200);
+        assert_eq!(lookup(&token).await.body, "recorded");
+        assert_eq!(lookup(&other).await.body, "unknown");
+        let pid = done.body["payments"][0]["id"].as_i64().unwrap();
+        assert_eq!(
+            t.send(Method::DELETE, &format!("{path}/{pid}"), Some(&other), None)
+                .await
+                .status,
+            200
+        );
+        assert_eq!(lookup(&token).await.body, "removed");
+        assert_eq!(lookup(&other).await.body, "unknown");
+        let retry = t
+            .send(Method::POST, &path, Some(&token), Some(request))
+            .await;
+        assert_eq!(retry.status, 422);
+        assert_eq!(t.get(&path, Some(&token)).await.body["paid"], 0);
+    }
+}

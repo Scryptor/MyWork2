@@ -5,7 +5,7 @@ import {
 	appendFileSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync,
 	readdirSync, statSync, writeFileSync
 } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repository = 'Scryptor/MyWork2';
@@ -190,13 +190,54 @@ export function checkNotesFile(path, notesHash) {
 	check(sha256(readFileSync(path)) === notesHash, 'Содержимое файла заметок изменилось перед сборкой');
 }
 
-export async function prepareDraft({ root, version, publicKey, notesHash, readDraft, upload }) {
+// Проверенный образ и подпись связываются с той же версией, что и настольная программа.
+// Сам закрытый ключ не поступает в задание сборки Docker.
+async function describeVps(image, version, postgres) {
+	const name = 'MyWork-Server_' + version + '_docker_amd64.tar.gz';
+	check(semver.test(version) && basename(image) === name, 'Неверное имя образа VPS');
+	check(/^postgres:17-bookworm@sha256:[a-f0-9]{64}$/.test(postgres), 'Не закреплён образ PostgreSQL');
+	const size = packageSize(image);
+	return {
+		format: 1, api: 1, platform: 'linux/amd64', tag: 'v' + version, name: '13-' + name, size,
+		sha256: (await fileHash(image, 'sha256')).toString('hex'), postgres
+	};
+}
+
+export async function signVps({ image, version, postgres, publicKey, env = process.env }) {
+	const payload = JSON.stringify(await describeVps(image, version, postgres));
+	const path = join(dirname(image), 'mywork-vps.json');
+	writeFileSync(path, payload, { flag: 'wx' });
+	const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
+	execFileSync(process.execPath, [tauri, 'signer', 'sign', '--app-version', version, path],
+		{ env, stdio: 'ignore' });
+	const signature = await checkedSignature(path, version, readPublicKey(publicKey));
+	return { payload, signature };
+}
+
+export async function verifyVps({ image, version, publicKey, signed }) {
+	const data = JSON.parse(signed.payload);
+	const expected = await describeVps(image, version, data.postgres);
+	check(signed.payload === JSON.stringify(expected), 'Описание не соответствует образу VPS');
+	check(typeof signed.signature === 'string' && signed.signature.length <= 8192, 'Нет подписи VPS');
+	const path = join(dirname(image), 'mywork-vps.json');
+	check(readFileSync(path, 'utf8') === signed.payload, 'Описание VPS изменилось');
+	check(await checkedSignature(path, version, readPublicKey(publicKey)) === signed.signature,
+		'Подпись комплекта VPS не совпадает');
+	return expected;
+}
+
+export async function prepareDraft({ root, version, publicKey, notesHash, readDraft, upload, vps }) {
 	const draft = await readDraft();
 	const { id } = draft;
 	const body = draftNotes(draft, version);
 	check(sha256(body) === notesHash, 'Текст заметок не совпадает с версией внутри приложения');
 	const { platforms, files } = await packages(root, version, publicKey);
-	const json = JSON.stringify({ version, notes: body, pub_date: new Date().toISOString(), platforms }, null, 2);
+	if (vps) {
+		const data = await verifyVps({ ...vps, version, publicKey });
+		files.push({ path: vps.image, name: data.name, label: '13 · Образ сервера MyWork для Docker на Linux x64' });
+		files.sort((a, b) => a.name.localeCompare(b.name));
+	}
+	const json = JSON.stringify({ version, notes: body, pub_date: new Date().toISOString(), platforms, vps: vps?.signed }, null, 2);
 	check(Buffer.byteLength(json) <= mib, 'Манифест больше 1 МиБ');
 	const manifest = join(root, 'latest.json');
 	writeFileSync(manifest, json, { flag: 'wx' });
@@ -232,6 +273,12 @@ async function main() {
 	const publicKey = env.MW_UPDATER_PUBLIC_KEY;
 	const config = releaseConfig({ repository: env.GITHUB_REPOSITORY, ref: env.GITHUB_REF, sha: env.GITHUB_SHA,
 		tagSha, version, tag, publicKey });
+	const image = join(env.RUNNER_TEMP, 'packages/mywork-vps', 'MyWork-Server_' + version + '_docker_amd64.tar.gz');
+	if (process.argv[2] === 'vps') {
+		const signed = await signVps({ image, version, publicKey, postgres: env.POSTGRES_IMAGE });
+		writeFileSync(join(dirname(image), 'signed.json'), JSON.stringify(signed), { flag: 'wx' });
+		return;
+	}
 	if (process.argv[2] === 'config') {
 		checkNotesFile(env.MW_RELEASE_NOTES_FILE, env.RELEASE_NOTES_SHA256);
 		writeFileSync(join(env.RUNNER_TEMP, 'updater.json'), JSON.stringify(config), { flag: 'wx' });
@@ -264,6 +311,7 @@ async function main() {
 	check(Number.isSafeInteger(id) && id > 0, 'Неизвестен номер черновика');
 	await prepareDraft({
 		version, publicKey, notesHash: env.RELEASE_NOTES_SHA256, root: join(env.RUNNER_TEMP, 'packages'),
+		vps: { image, signed: JSON.parse(readFileSync(join(dirname(image), 'signed.json'), 'utf8')) },
 		readDraft: () => github(base + '/' + id),
 		upload: async (release, file, { name, label }) => {
 			const size = statSync(file).size;

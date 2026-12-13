@@ -24,7 +24,8 @@ const RANDOM_TRIES: usize = 8;
 
 /// Папка данных программы этой сборки: см. `data_dir_for`.
 pub fn data_dir(exe_dir: &Path) -> Result<PathBuf, ServerError> {
-    data_dir_for(exe_dir, os_data_dir(), cfg!(debug_assertions))
+    let data = data_dir_for(exe_dir, os_data_dir(), cfg!(debug_assertions))?;
+    crate::vps::resolve(&data).map_err(|_|ServerError::Config("Не удалось проверить папку возвращённой базы. Проверьте доступ к диску и восстановите недостающие файлы из копии.".into()))
 }
 
 /// Папка данных: `data` рядом с программой при `portable.txt` (кроме пакета macOS, см.
@@ -88,6 +89,11 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
             source,
         })?;
         let network = Network::start(data_dir, ui_dir, None, settings).await;
+        if peer.vps.is_some() && crate::vps::resume_owner(&network).await.is_err() {
+            tracing::warn!(
+                "Возобновить подключение к VPS не удалось, доступно повторное подключение"
+            );
+        }
         let ui = ui_dir.to_owned();
         let (stop, stopped) = oneshot::channel::<()>();
         let serving =

@@ -4,6 +4,7 @@ pub mod backfill;
 pub mod backup;
 pub mod connect;
 pub mod entity;
+pub mod health;
 pub mod ids;
 pub mod masters;
 pub mod migration;

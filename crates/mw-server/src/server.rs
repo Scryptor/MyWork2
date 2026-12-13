@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 /// Запущенный, но ещё не обслуживающий запросы сервер: база подключена и мигрирована, порт занят.
 pub struct Server {
     core: Core,
+    health: crate::health::Run,
     db: DatabaseConnection,
     listener: TcpListener,
     router: Router,
@@ -28,6 +29,12 @@ pub struct Server {
 pub(crate) async fn connect_and_migrate(
     config: &Config,
 ) -> Result<DatabaseConnection, ServerError> {
+    let db = connect(config).await?;
+    migrate(&db, Some(&config.database_url())).await?;
+    Ok(db)
+}
+
+async fn connect(config: &Config) -> Result<DatabaseConnection, ServerError> {
     if config.database_url.is_none() {
         mw_core::backups::check_restore_before_open(&config.data_dir)
             .map_err(|e| ServerError::Config(core_message(&e)))?;
@@ -47,7 +54,6 @@ pub(crate) async fn connect_and_migrate(
             scrub_url(&e.to_string(), &url)
         ))
     })?;
-    migrate(&db, Some(&url)).await?;
     Ok(db)
 }
 
@@ -101,14 +107,21 @@ impl Server {
         }
         // Ждущее восстановление идёт до подключения базы: подключение создало бы пустую базу.
         let restored = apply_restore_on_start(config).await?;
-        let db = connect_and_migrate(config).await?;
+        let health = crate::health::Run::begin(config, false).await?;
+        let db = match connect(config).await {
+            Ok(db) => db,
+            Err(error) => {
+                health.record("Unavailable", false)?;
+                return Err(error);
+            }
+        };
         // Запасные шрифты нужны только настоящему серверу и программе (оба стартуют здесь); тесты на
         // `start_with_db` остаются на встроенных шрифтах.
         mw_docs::configure_fonts(mw_docs::FontSources {
             dirs: vec![config.data_dir.join("fonts")],
             system: true,
         });
-        let server = Server::start_with_restore(config, db, restored, proxies).await?;
+        let server = Server::start_with_restore(config, db, restored, proxies, health).await?;
         // Книга шрифтов собирается в фоне, чтобы первый документ не ждал её.
         tokio::task::spawn_blocking(mw_docs::warm_fonts);
         Ok(server)
@@ -119,7 +132,8 @@ impl Server {
         config: &Config,
         db: DatabaseConnection,
     ) -> Result<Server, ServerError> {
-        Server::start_with_restore(config, db, None, vec![]).await
+        let health = crate::health::Run::begin(config, true).await?;
+        Server::start_with_restore(config, db, None, vec![], health).await
     }
 
     async fn start_with_restore(
@@ -127,6 +141,7 @@ impl Server {
         db: DatabaseConnection,
         restored: Option<BackupRestoreResult>,
         proxies: Vec<std::net::IpAddr>,
+        health: crate::health::Run,
     ) -> Result<Server, ServerError> {
         if let Some(name) = &config.timezone {
             validate_timezone(name)?;
@@ -134,10 +149,17 @@ impl Server {
         if let Some(dir) = &config.ui_dir {
             validate_ui_dir(dir)?;
         }
-        migrate(&db, None).await?;
+        health.schema(&db, false).await?;
+        migrate(&db, Some(&config.database_url())).await?;
+        health.schema(&db, true).await?;
         let mut core = Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config))
             .await?
-            .with_attachments_dir(config.data_dir.clone());
+            .with_attachments_dir(config.data_dir.clone())
+            .with_restart_check()
+            .await?;
+        // Файлы уже записанного импорта могут ещё лежать во временной папке.
+        let interrupted = finish_interrupted_imports(&core, config).await;
+        health.verify(&db).await?;
         if let Err(error) = core.cleanup_order_uploads() {
             tracing::warn!(%error, "не удалось удалить остатки прерванных загрузок");
         }
@@ -164,7 +186,6 @@ impl Server {
         if let Some(pool) = &render_pool {
             core = core.with_render_pool(pool.clone());
         }
-        let interrupted = finish_interrupted_imports(&core, config).await;
         log_timezone(&core, config.timezone.as_deref());
         let listener =
             TcpListener::bind(config.listen)
@@ -180,6 +201,14 @@ impl Server {
         let mut api = ApiConfig::for_listen_addr(local_addr)
             .with_trusted_proxies(proxies)
             .with_ui_dir(config.ui_dir.clone());
+        if config.database_url.is_some()
+            && let Ok(id) = std::env::var("MW_VPS_ID")
+        {
+            if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(ServerError::Config("Некорректный идентификатор VPS".into()));
+            }
+            api = api.with_vps_id(id);
+        }
         if let Some((id, placed)) = interrupted {
             api = api.with_interrupted_import(id, placed);
         }
@@ -190,8 +219,10 @@ impl Server {
             // шрифтов системы собирается до минуты).
             tokio::task::spawn_blocking(move || pool.warm());
         }
+        health.record("Ready", false)?;
         Ok(Server {
             core,
+            health,
             db,
             listener,
             router,
@@ -228,6 +259,7 @@ impl Server {
     ) -> Result<(), ServerError> {
         let Server {
             core,
+            health,
             db,
             listener,
             router,
@@ -271,10 +303,12 @@ impl Server {
         // Импорт до начала записи в базу отменяется; срок `BACKGROUND_WAIT` действует только на это.
         // Начатую запись импорта остановка дожидается и после срока: `db.close()` ждёт, пока
         // соединение её транзакции вернётся, то есть фиксации.
-        core.wait_background(BACKGROUND_WAIT).await;
+        let finished = core.wait_background(BACKGROUND_WAIT).await;
         drop(core);
         if let Err(e) = db.close().await {
             tracing::warn!("не удалось закрыть соединения с базой: {e}");
+        } else if finished && result.is_ok() {
+            health.record("Ready", true)?;
         }
         tracing::info!("сервер остановлен");
         result
