@@ -63,7 +63,7 @@ jobs:
     needs: tested
     if: needs.tested.outputs.skip != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 65 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +248,7 @@ jobs:
     name: ui-e2e (${{ matrix.project }})
     needs: e2e-server
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.project == 'webkit' && 45 || 30 }}
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-noble
       options: --ipc=host

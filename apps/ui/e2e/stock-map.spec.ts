@@ -207,7 +207,8 @@ test('a wide rack wraps with its neighbour and scrolls inside its card', async (
 	const point = await request.post('/api/v1/service-points', { data: { name: uniq('Склад') } });
 	expect(point.ok(), await point.text()).toBe(true);
 	const { id } = (await point.json()) as { id: number };
-	const suffix = uniq().slice(-5).toUpperCase();
+	// Случайные широкие буквы меняют ширину сразу десяти столбцов и порог переноса.
+	const suffix = String(id).padStart(5, '0');
 	const wide = `W${suffix}`;
 	const small = `S${suffix}`;
 	const created: number[] = [];

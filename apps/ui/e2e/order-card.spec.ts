@@ -110,11 +110,16 @@ test.describe('Низкий экран', () => {
 		});
 		await openCard(page, order.id);
 		const card = cardOf(page);
+		// Телефон и строка загрузки платежей меняют высоту карточки над полем комментария.
+		await expect(regionOf(page, 'Клиент').getByRole('link', { name: /^\+7/ })).toBeVisible();
+		await expect(card.getByRole('button', { name: /Внести предоплату/ })).toBeEnabled();
+		await page.evaluate(() => document.fonts.ready);
 		for (const name of [/^Выдать/, /^Печать$/, /^Статус:/, /^Открыть папку заказа$/]) {
 			await expect(card.getByRole('button', { name })).toBeInViewport({ ratio: 0.99 });
 		}
 		const draft = card.getByRole('textbox', { name: 'Новая запись' });
 		await draft.focus();
+		await expect(draft).toBeFocused();
 		await expect(draft).toBeInViewport({ ratio: 0.99 });
 		await expect(card.getByRole('button', { name: /^Выдать/ })).toBeInViewport({ ratio: 0.99 });
 	});
