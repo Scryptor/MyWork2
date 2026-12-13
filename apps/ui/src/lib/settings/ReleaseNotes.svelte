@@ -2,25 +2,18 @@
 	 HTML, адреса и картинки из заметок никогда не загружаются. -->
 <script lang="ts">
 	import { ru } from '#lib/i18n/ru.js';
-	let { notes }: { notes: string } = $props();
+	import { releasePage } from '#lib/platform/updates.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import { releaseNotes, type Block } from './releaseNotes.js';
 
-	type Line = { type: 'heading' | 'paragraph'; text: string } | { type: 'list'; items: string[] };
-	function lines(text: string): Line[] {
-		const result: Line[] = [];
-		for (const source of text.split('\n')) {
-			const line = source.trim();
-			if (!line) continue;
-			const heading = /^#{1,6}\s+(.+)$/.exec(line);
-			const bullet = /^[-*+]\s+(.+)$/.exec(line);
-			if (heading) result.push({ type: 'heading', text: heading[1]! });
-			else if (bullet) {
-				const last = result.at(-1);
-				if (last?.type === 'list') last.items.push(bullet[1]!);
-				else result.push({ type: 'list', items: [bullet[1]!] });
-			} else result.push({ type: 'paragraph', text: line });
-		}
-		return result;
-	}
+	let {
+		notes,
+		compact = false,
+		fallbackUrl
+	}: { notes: string; compact?: boolean; fallbackUrl?: string } = $props();
+	const content = $derived(releaseNotes(notes, compact));
+	let expanded = $state(false);
 </script>
 
 {#snippet inline(text: string)}
@@ -30,28 +23,56 @@
 	{/each}
 {/snippet}
 
-<div class="notes">
-	{#each lines(notes) as line, index (index)}
+{#snippet sections(lines: Block[])}
+	{#each lines as line, index (index)}
 		{#if line.type === 'list'}
 			<ul>
 				{#each line.items as item, i (i)}<li>{@render inline(item)}</li>{/each}
 			</ul>
 		{:else if line.type === 'heading'}
 			<h3>{@render inline(line.text)}</h3>
+		{:else if line.type === 'warning'}
+			<Callout tone="warning">{@render inline(line.text)}</Callout>
 		{:else}
 			<p>{@render inline(line.text)}</p>
 		{/if}
 	{:else}
-		<p>{ru.updates.noNotes}</p>
+		{#if fallbackUrl}
+			<div><Button href={releasePage(fallbackUrl)}>{ru.updates.page}</Button></div>
+		{:else}
+			<p>{ru.updates.noNotes}</p>
+		{/if}
 	{/each}
+{/snippet}
+
+<div class="notes">
+	{@render sections(!expanded && content.preview ? content.preview : content.main)}
+	{#if content.more.length || content.preview}
+		<details bind:open={expanded}>
+			<summary>{ru.updates.allChanges}</summary>
+			{#if expanded && content.more.length}
+				<div class="notes">{@render sections(content.more)}</div>
+			{/if}
+		</details>
+	{/if}
 </div>
 
 <style>
 	.notes {
 		display: grid;
-		gap: var(--space-2);
+		gap: var(--space-3);
 		overflow-wrap: anywhere;
 		font-size: var(--text-md);
+	}
+	summary {
+		width: fit-content;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		color: var(--accent-text);
+		font-weight: 500;
+	}
+	details .notes {
+		padding-top: var(--space-3);
 	}
 	h3,
 	p,
@@ -67,6 +88,9 @@
 	}
 	ul {
 		padding-inline-start: var(--space-5);
+	}
+	li + li {
+		margin-top: var(--space-1-5);
 	}
 	code {
 		background: var(--surface-3);

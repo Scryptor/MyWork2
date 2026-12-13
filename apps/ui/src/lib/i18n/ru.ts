@@ -2183,6 +2183,9 @@ export const ru = {
 			]
 		},
 		page: 'Открыть страницу выпуска',
+		history: 'История обновлений',
+		version: (version: string) => `MyWork ${version}`,
+		allChanges: 'Все изменения',
 		installed: (version: string) => `MyWork обновлён до ${version}`,
 		interrupted: 'Установка не завершена',
 		retry: 'Повторите установку вручную в разделе «Настройки → О программе».',

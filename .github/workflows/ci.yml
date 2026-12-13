@@ -1,11 +1,12 @@
 name: CI
 
-# Документацию и заметки (`docs/`, `*.md`) не читают ни код, ни тесты: такие коммиты CI не запускают.
+# Настольная программа встраивает заметки из docs/releases/<версия>.md.
+# Остальная документация не требует сборки. Те же условия действуют при сравнении тега ниже.
 on:
   push:
-    paths-ignore: ['docs/**', '**/*.md']
+    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md']
   pull_request:
-    paths-ignore: ['docs/**', '**/*.md']
+    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md']
 
 # Новый пуш в ту же ветку отменяет незаконченный прогон: он проверял уже устаревший код.
 concurrency:
@@ -49,7 +50,8 @@ jobs:
                  docs=$(gh api "repos/$REPO/compare/$base...$SHA" --jq '
                    .status == "ahead" and (.files | length > 0 and length < 300) and
                    all(.files[] | .filename, (.previous_filename // empty);
-                     startswith("docs/") or endswith(".md"))') && [[ "$docs" == true ]]; then
+                     (startswith("docs/") or endswith(".md")) and
+                     (test("^docs/releases/[0-9][^/]*[.]md$") | not))') && [[ "$docs" == true ]]; then
                 skip=true
               fi
             fi

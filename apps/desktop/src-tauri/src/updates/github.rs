@@ -134,21 +134,17 @@ pub(super) fn select(
             {
                 return None;
             }
-            Some((version, r))
+            Some(version)
         })
-        .max_by(|a, b| a.0.cmp(&b.0));
-    let Some((version, r)) = choice else {
+        .max();
+    let Some(version) = choice else {
         return Ok(None);
     };
     let version = version.to_string();
-    let notes = r["body"].as_str().unwrap_or_default();
-    if notes.len() > MAX_NOTES {
-        return Err(BAD.into());
-    }
     Ok(Some(Release {
         url: page(&version),
         version,
-        notes: notes.into(),
+        notes: String::new(),
         size: None,
     }))
 }
@@ -180,14 +176,13 @@ pub(super) fn package(pick: &Release, manifest: Value, target: &str) -> Result<P
     {
         return Err(BAD.into());
     }
-    let mut release = pick.clone();
-    if release.notes.trim().is_empty() {
-        let notes = manifest["notes"].as_str().unwrap_or_default();
-        if notes.len() > MAX_NOTES {
-            return Err(BAD.into());
-        }
-        release.notes = notes.to_owned();
+    // В описании GitHub есть таблицы установщиков. Заметки для программы лежат в манифесте.
+    let notes = manifest["notes"].as_str().unwrap_or_default();
+    if notes.len() > MAX_NOTES {
+        return Err(BAD.into());
     }
+    let mut release = pick.clone();
+    release.notes = notes.to_owned();
     release.size = Some(size);
     Ok(Package {
         release,

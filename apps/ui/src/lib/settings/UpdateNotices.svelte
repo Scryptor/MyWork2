@@ -39,9 +39,9 @@
 
 {#if installed}
 	<Dialog bind:open={() => true, updates.dismissInstalled} title={t.installed(installed.version)}>
-		<ReleaseNotes notes={installed.notes} />
+		<ReleaseNotes notes={installed.notes} compact />
 		{#snippet footer()}
-			<Button href={releasePage(installed.url)}>{t.page}</Button>
+			<Button variant="ghost" href={releasePage(installed.url)}>{t.page}</Button>
 			<Button variant="primary" onclick={updates.dismissInstalled}>{t.understood}</Button>
 		{/snippet}
 	</Dialog>

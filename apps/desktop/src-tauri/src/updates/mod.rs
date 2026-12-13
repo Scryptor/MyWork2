@@ -1,5 +1,6 @@
 //! Обновление установленного приложения. Окно не задаёт путь установки, адрес загрузки или ключ.
 mod github;
+mod history;
 mod receipt;
 #[cfg(test)]
 mod tests;
@@ -151,6 +152,7 @@ pub(crate) struct Status {
     manual: Option<&'static str>,
     installed: Option<Release>,
     interrupted: Option<String>,
+    history: Vec<Release>,
 }
 
 fn manual_reason(has_key: bool, portable: bool, installed: bool) -> Option<&'static str> {
@@ -218,22 +220,12 @@ pub(crate) async fn update_status(
     updates: State<'_, Updates>,
 ) -> Result<Status, String> {
     let current = mw_server::product_version();
+    let notes = include_str!(concat!(env!("OUT_DIR"), "/release-notes.md"));
     let (installed, interrupted) = if updates.block_exit() {
         (None, None)
     } else {
         let path = receipt_path(&app)?;
-        let (installed, interrupted) = receipt::take(&path, current);
-        let notes = include_str!(concat!(env!("OUT_DIR"), "/release-notes.md"));
-        let bundled = receipt::bundled(
-            &path.with_file_name("release-seen.txt"),
-            updates.previous,
-            current,
-            notes,
-        );
-        (
-            installed.or(bundled.filter(|_| interrupted.is_none())),
-            interrupted,
-        )
+        receipt::status(&path, updates.previous, current, notes)
     };
     Ok(Status {
         current,
@@ -242,6 +234,7 @@ pub(crate) async fn update_status(
         manual: manual(&app),
         installed,
         interrupted,
+        history: history::releases(current, notes),
     })
 }
 

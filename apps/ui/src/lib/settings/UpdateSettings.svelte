@@ -32,6 +32,7 @@
 	const busy = $derived(model.busy !== null);
 	let confirm = $state(false);
 	let manualOpen = $state(false);
+	let historyVersion = $state<string | null>(null);
 	// Путь к копии не должен пережить уход из настроек или смену пользователя.
 	let prepared = $state<string | null | undefined>();
 
@@ -135,7 +136,9 @@
 							{#if release.size}<span>{formatBytes(release.size)}</span>{/if}
 						</div>
 					{/if}
-					<ReleaseNotes notes={release.notes} />
+					{#key release.version}
+						<ReleaseNotes notes={release.notes} compact fallbackUrl={release.url} />
+					{/key}
 				</div>
 			{/if}
 			{#if model.error}<Callout tone="danger">{model.error}</Callout>{/if}
@@ -171,6 +174,25 @@
 						<p class="hint">{t.protect}</p>
 						<Button href={releasePage(release?.url)}>{t.page}</Button>
 					</div>
+				</details>
+			{/if}
+			{#if info?.history?.length}
+				<details class="history">
+					<summary>{t.history}</summary>
+					{#each info.history as entry (entry.version)}
+						<details
+							name="release-history"
+							ontoggle={(event) => {
+								if (event.currentTarget.open) historyVersion = entry.version;
+								else if (historyVersion === entry.version) historyVersion = null;
+							}}
+						>
+							<summary>{t.version(entry.version)}</summary>
+							{#if historyVersion === entry.version}
+								<ReleaseNotes notes={entry.notes} />
+							{/if}
+						</details>
+					{/each}
 				</details>
 			{/if}
 		{/if}
@@ -246,6 +268,14 @@
 	summary {
 		font-weight: 500;
 		cursor: pointer;
+	}
+	.history details {
+		margin-top: var(--space-3);
+		margin-inline-start: var(--space-3);
+	}
+	.history details[open] summary {
+		color: var(--accent-text);
+		margin-bottom: var(--space-3);
 	}
 	.manual {
 		margin-top: var(--space-3);

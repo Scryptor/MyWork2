@@ -18,6 +18,7 @@ function desktop(over: Partial<UpdateStatus> = {}) {
 		current: '0.1.0',
 		installed: null,
 		interrupted: null,
+		history: [],
 		manual: null,
 		platform: 'linux',
 		mode: 'local',

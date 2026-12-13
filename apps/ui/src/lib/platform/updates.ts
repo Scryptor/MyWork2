@@ -15,6 +15,7 @@ export interface UpdateStatus {
 	manual: string | null;
 	installed: Release | null;
 	interrupted: string | null;
+	history: Release[];
 }
 
 export interface UpdateProgress {

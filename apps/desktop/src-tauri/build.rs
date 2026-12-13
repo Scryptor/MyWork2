@@ -25,6 +25,42 @@ const COMMANDS: &[&str] = &[
     "leave_workshop",
 ];
 
+// Заметки остаются текстом. Первая строка записи — версия, нулевой байт разделяет записи.
+fn release_history() -> std::io::Result<String> {
+    let dir = "../../../docs/releases";
+    println!("cargo:rerun-if-changed={dir}");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    let mut history = String::new();
+    for path in files {
+        let Some(version) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".md"))
+        else {
+            continue;
+        };
+        if !version.starts_with(|c: char| c.is_ascii_digit())
+            || !version
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+        {
+            continue;
+        }
+        let notes = std::fs::read_to_string(&path)?;
+        if !notes.contains('\0') {
+            history.push_str(&format!("{version}\n{notes}\0"));
+        }
+    }
+    Ok(history)
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=MW_UPDATER_PUBLIC_KEY");
     // Заметки вшиты в подписываемое приложение. Не передаём разметку через
@@ -38,6 +74,13 @@ fn main() {
     let out = std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("Cargo не передал OUT_DIR"));
     std::fs::write(std::path::Path::new(&out).join("release-notes.md"), notes)
         .unwrap_or_else(|e| panic!("Не удалось сохранить описание выпуска: {e}"));
+    let history =
+        release_history().unwrap_or_else(|e| panic!("Не удалось прочитать историю выпусков: {e}"));
+    std::fs::write(
+        std::path::Path::new(&out).join("release-history.txt"),
+        history,
+    )
+    .unwrap_or_else(|e| panic!("Не удалось сохранить историю выпусков: {e}"));
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
     let mut attributes = tauri_build::Attributes::new().app_manifest(manifest);
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

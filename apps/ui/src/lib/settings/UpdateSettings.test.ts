@@ -11,7 +11,12 @@ afterEach(() => {
 	localStorage.clear();
 });
 
-function desktop(mode: string, manual: string | null = null, platform = 'macos') {
+function desktop(
+	mode: string,
+	manual: string | null = null,
+	platform = 'macos',
+	notes = '## Изменения'
+) {
 	const install = vi.fn();
 	mockIPC((cmd) => {
 		if (cmd === 'update_status')
@@ -19,7 +24,7 @@ function desktop(mode: string, manual: string | null = null, platform = 'macos')
 		if (cmd === 'check_update')
 			return {
 				version: '0.1.1',
-				notes: '## Изменения',
+				notes,
 				size: 2048,
 				url: 'https://github.com/Scryptor/MyWork2/releases/tag/v0.1.1'
 			};
@@ -37,6 +42,37 @@ it('в браузере объясняет обновление сервера',
 	expect(screen.queryByRole('button')).toBeNull();
 });
 
+it('доступна история прошлых выпусков, даже если проверка обновлений не удалась', async () => {
+	mockIPC((cmd) => {
+		if (cmd === 'update_status')
+			return {
+				mode: 'client',
+				manual: null,
+				platform: 'macos',
+				current: '0.1.2',
+				installed: null,
+				interrupted: null,
+				history: [
+					{ version: '0.1.2', notes: '# MyWork 0.1.2\nПапки заказов.' },
+					{
+						version: '0.1.1',
+						notes: '# MyWork 0.1.1\nПриём и выдача.\n## Отчёты\nВыберите период.'
+					}
+				]
+			};
+		throw new Error('Нет сети');
+	});
+	render(UpdateSettings, { manage: false, model: createUpdates() });
+	await screen.findByText('Нет сети');
+	expect(screen.queryByText('Выберите период.')).toBeNull();
+	await userEvent.click(screen.getByText('История обновлений'));
+	expect(screen.getByText('MyWork 0.1.2')).toBeVisible();
+	await userEvent.click(screen.getByText('MyWork 0.1.1'));
+	expect(await screen.findByText('Выберите период.')).toBeVisible();
+	expect(screen.queryByText('Папки заказов.')).toBeNull();
+	expect(screen.queryByText('Все изменения')).toBeNull();
+});
+
 it('для хоста даёт ссылку на настройки сети вместо кнопки установки', async () => {
 	desktop('host');
 	render(UpdateSettings, { manage: true, model: createUpdates() });
@@ -46,6 +82,15 @@ it('для хоста даёт ссылку на настройки сети в�
 		'/settings/network'
 	);
 	expect(screen.queryByRole('button', { name: 'Установить обновление' })).toBeNull();
+});
+
+it('при пустом описании хост может открыть страницу выпуска без доступа к установке', async () => {
+	desktop('host', null, 'macos', '');
+	render(UpdateSettings, { manage: false, model: createUpdates() });
+	expect(await screen.findByRole('link', { name: 'Открыть страницу выпуска' })).toHaveAttribute(
+		'href',
+		'https://github.com/Scryptor/MyWork2/releases/tag/v0.1.1'
+	);
 });
 
 it('для локальной базы без права на настройки предлагает обратиться к сотруднику с правом', async () => {

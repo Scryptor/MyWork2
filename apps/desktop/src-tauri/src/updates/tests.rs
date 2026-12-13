@@ -75,14 +75,40 @@ fn manifest() -> serde_json::Value {
 }
 
 #[test]
-fn keep_release_notes_and_reject_mismatched_metadata() {
+fn offer_uses_only_manifest_notes() {
     let pick = github::select(&json!([entry("v0.1.0", false)]), "0.0.8+6", false)
         .unwrap()
         .unwrap();
     let check = |m| github::package(&pick, m, "windows-x86_64");
-    let found = check(manifest()).unwrap();
-    assert_eq!(found.release.notes, "## Что нового\n- Печать");
-    assert_eq!(found.release.size, Some(128));
+    assert_eq!(
+        check(manifest()).unwrap().release.notes,
+        "## Изменения\n- Исправления"
+    );
+    let mut missing = manifest();
+    missing.as_object_mut().unwrap().remove("notes");
+    assert!(check(missing).unwrap().release.notes.is_empty());
+    let mut oversized = manifest();
+    oversized["notes"] = json!("я".repeat(128 * 1024 + 1));
+    assert!(check(oversized).is_err());
+}
+
+#[test]
+fn release_description_does_not_limit_the_update_offer() {
+    let mut description = entry("v0.1.0", false);
+    description["body"] = json!("я".repeat(128 * 1024 + 1));
+    let pick = github::select(&json!([description]), "0.0.8+6", false)
+        .unwrap()
+        .unwrap();
+    assert!(pick.notes.is_empty());
+}
+
+#[test]
+fn reject_mismatched_metadata() {
+    let pick = github::select(&json!([entry("v0.1.0", false)]), "0.0.8+6", false)
+        .unwrap()
+        .unwrap();
+    let check = |m| github::package(&pick, m, "windows-x86_64");
+    assert_eq!(check(manifest()).unwrap().release.size, Some(128));
     for (key, value) in [
         ("signature", json!("")),
         ("size", json!(0)),
@@ -141,20 +167,53 @@ fn signed_bytes_are_bound_to_the_announced_version() {
 fn installation_receipt_announces_only_a_real_transition_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("attempt.json");
-    let r = github::select(&json!([entry("v0.1.2", false)]), "0.1.1", false)
+    let mut r = github::select(&json!([entry("v0.1.2", false)]), "0.1.1", false)
         .unwrap()
         .unwrap();
+    r.notes = "## Изменения из манифеста".into();
     receipt::save(&path, "0.1.1", &r).unwrap();
-    let (installed, interrupted) = receipt::take(&path, "0.1.1");
+    let status = |current| receipt::status(&path, true, current, "");
+    let (installed, interrupted) = status("0.1.1");
     assert!(installed.is_none());
     assert!(interrupted.is_some());
     receipt::save(&path, "0.1.1", &r).unwrap();
-    let (installed, interrupted) = receipt::take(&path, "0.1.2");
+    let (installed, interrupted) = status("0.1.2");
     assert!(interrupted.is_none());
     assert_eq!(installed.unwrap().notes, r.notes);
-    assert!(receipt::take(&path, "0.1.2").0.is_none());
+    assert!(status("0.1.2").0.is_none());
     receipt::save(&path, "0.1.1", &r).unwrap();
-    assert!(receipt::take(&path, "0.1.3").0.is_none());
+    assert!(status("0.1.3").0.is_none());
+}
+
+#[test]
+fn upgraded_app_prefers_bundled_notes_to_legacy_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attempt.json");
+    let mut release = github::select(&json!([entry("v0.1.3", false)]), "0.1.2", false)
+        .unwrap()
+        .unwrap();
+    release.notes = "# Скачать MyWork\n<details>Серверы</details>".into();
+    let notes = "## Что нового\n- Папки заказов";
+    receipt::save(&path, "0.1.2", &release).unwrap();
+    let (installed, interrupted) = receipt::status(&path, true, "0.1.3", notes);
+    assert!(interrupted.is_none());
+    assert_eq!(installed.unwrap().notes, notes);
+    assert!(receipt::status(&path, true, "0.1.3", notes).0.is_none());
+}
+
+#[test]
+fn an_interrupted_update_does_not_announce_bundled_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attempt.json");
+    let r = github::select(&json!([entry("v0.1.3", false)]), "0.1.2", false)
+        .unwrap()
+        .unwrap();
+    receipt::save(&path, "0.1.2", &r).unwrap();
+    let status = || receipt::status(&path, true, "0.1.2", "## Изменения");
+    let (installed, interrupted) = status();
+    assert!(installed.is_none() && interrupted.is_some());
+    let (installed, interrupted) = status();
+    assert!(installed.is_none() && interrupted.is_none());
 }
 
 #[test]
@@ -222,7 +281,7 @@ fn preparing_a_manual_copy_does_not_claim_a_failed_installation() {
         .unwrap()
         .unwrap();
     receipt::save(&path, "", &r).unwrap();
-    let (installed, interrupted) = receipt::take(&path, "0.1.1");
+    let (installed, interrupted) = receipt::status(&path, true, "0.1.1", "");
     assert!(installed.is_none() && interrupted.is_none());
 }
 
