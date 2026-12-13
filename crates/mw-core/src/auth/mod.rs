@@ -9,7 +9,7 @@ pub use password::{PasswordScheme, hash_password, legacy_sha1_hex, verify_passwo
 pub(crate) use roles::parse_permissions;
 pub use roles::{NewRole, Role, RolePatch};
 pub use sessions::{LAST_SEEN_THROTTLE_SECS, SESSION_IDLE_DAYS, Session};
-pub use users::{MasterUser, NewUser, User, UserPatch};
+pub use users::{MasterUser, MergeUsers, NewUser, User, UserPatch};
 pub(crate) use users::{is_open_mode_on, shown_name, signs_in_condition};
 
 /// Минимальная длина пароля в символах (не в байтах).

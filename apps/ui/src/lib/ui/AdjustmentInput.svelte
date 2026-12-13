@@ -49,9 +49,7 @@
 	}
 	const converted = $derived(invalid ? null : convertAdjustment(value, price ?? null, urgency));
 	const hint = $derived.by(() => {
-		if (invalid) return;
-		if (price === undefined)
-			return converted ? t.clientDiscountHint : `${t.clientDiscountHint} ${t.clearToSwitch}`;
+		if (invalid || price === undefined) return;
 		if (!converted) return price ? `${t.conversionLimit} ${t.clearToSwitch}` : t.priceToSwitch;
 		if ('amount' in converted)
 			return price === null ? t.pendingAmount : formatMoney(converted.amount);
@@ -76,7 +74,7 @@
 		{error}
 		nullable={false}
 		bind:invalid={() => invalid, validate}
-		help={price === undefined ? undefined : t.percentHint}
+		help={price === undefined ? [t.clientDiscountHint, t.clearToSwitch] : t.percentHint}
 		max={percent ? maxAdjustmentBps(urgency) : undefined}
 		rangeError={percent && !urgency ? t.percentRange : undefined}
 		bind:value={() => ('amount' in shown ? shown.amount : shown.percent_bps), enter}

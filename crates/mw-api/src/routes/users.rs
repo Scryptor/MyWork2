@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use mw_core::{MasterUser, NewRole, NewUser, Role, RolePatch, User, UserPatch};
+use mw_core::{MasterUser, MergeUsers, NewRole, NewUser, Role, RolePatch, User, UserPatch};
 
 use crate::auth::CurrentActor;
 use crate::dto::{SetPasswordRequest, VersionParam};
@@ -44,6 +44,30 @@ pub(super) async fn create_user(
         StatusCode::CREATED,
         Json(state.core.create_user(&actor, new).await?),
     ))
+}
+
+/// Объединение пользователей (право `users_manage`). У выбранной записи остаются имя, логин
+/// и настройки входа. Если роли различаются, нужно выбрать одну из них.
+/// Отметка «Мастер» сохраняется, если была хотя бы у одного пользователя.
+/// Если у кого-то был пароль, администратор задаёт новый. Все сеансы выбранных пользователей закрываются.
+#[utoipa::path(
+    post,
+    path = "/api/v1/users/merge",
+    tag = "Пользователи и роли",
+    security(("bearer" = [])),
+    request_body = MergeUsers,
+    responses(
+        (status = 200, description = "Пользователь после объединения", body = User),
+        (status = 409, description = "Версия пользователя или выбранной роли устарела", body = crate::ErrorBody),
+        (status = 422, description = "Нельзя объединить пользователей с такими данными", body = crate::ErrorBody)
+    )
+)]
+pub(super) async fn merge_users(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Json(m): Json<MergeUsers>,
+) -> Result<Json<User>, ApiError> {
+    Ok(Json(state.core.merge_users(&actor, m).await?))
 }
 
 /// Изменение пользователя по версии записи (право `users_manage`). Правка без различий

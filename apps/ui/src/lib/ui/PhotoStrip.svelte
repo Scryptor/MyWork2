@@ -12,6 +12,7 @@
 		max = 10,
 		label = ru.media.photos,
 		hideLabel = false,
+		showAddLabel = false,
 		pending = [],
 		image,
 		addItems,
@@ -24,6 +25,8 @@
 		max?: number | null;
 		label?: string;
 		hideLabel?: boolean;
+		/** В пустом альбоме вместо плитки показываем кнопку с подписью. */
+		showAddLabel?: boolean;
 		/** Tiles of pictures still on their way up. */
 		pending?: { id: string; name: string }[];
 		/** Draws a picture itself (e.g. one that needs loading) in place of `<img src>`. */
@@ -81,18 +84,20 @@
 			</li>
 		{/each}
 		{#if (onadd || addItems) && (max === null || photos.length < max)}
-			<li class="tile">
+			<li class="tile" class:empty={showAddLabel}>
 				{#if addItems}
 					<DropdownMenu items={addItems} label={ru.media.addPhoto}>
 						{#snippet trigger(props)}
 							<button {...props} type="button" class="add" aria-label={ru.media.addPhoto}>
 								<Plus size={20} aria-hidden="true" />
+								{#if showAddLabel}{ru.media.addPhoto}{/if}
 							</button>
 						{/snippet}
 					</DropdownMenu>
 				{:else}
 					<button type="button" class="add" aria-label={ru.media.addPhoto} onclick={onadd}>
 						<Plus size={20} aria-hidden="true" />
+						{#if showAddLabel}{ru.media.addPhoto}{/if}
 					</button>
 				{/if}
 			</li>
@@ -129,6 +134,16 @@
 		position: relative;
 		width: 4.5rem;
 		height: 4.5rem;
+	}
+	.tile.empty {
+		width: 100%;
+		height: var(--card-min-height);
+	}
+	.empty .add {
+		gap: var(--space-2);
+		background: var(--surface-2);
+		font: inherit;
+		font-weight: 500;
 	}
 	.thumb {
 		display: block;

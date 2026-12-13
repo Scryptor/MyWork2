@@ -5,6 +5,8 @@
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	import { adjustmentText } from '#lib/format/money.js';
 	import type { PriceAdjustment } from '$api/PriceAdjustment';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, type Snippet } from 'svelte';
 	import type { Client } from '$api/Client';
@@ -14,8 +16,10 @@
 	import type { Autosave } from '#lib/orders/autosave.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
+	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import PhoneInput from '#lib/ui/PhoneInput.svelte';
 	import Section from '#lib/ui/Section.svelte';
@@ -179,7 +183,6 @@
 			bind:value={() => shown('full_name'), (v) => autosave.edit('full_name', v)}
 		/>
 	{/snippet}
-	{@render flashable('full_name', name)}
 
 	{#snippet list()}
 		{#each rows as p, i (i)}
@@ -213,17 +216,7 @@
 			</div>
 		{/each}
 		{#if errors.phones}<p class="error" role="alert">{errors.phones}</p>{/if}
-		{#if !phonesLocked}
-			<div>
-				<Button id="client-add-phone" size="sm" variant="ghost" onclick={addPhone}
-					>{t.addPhone}</Button
-				>
-			</div>
-		{/if}
 	{/snippet}
-	<Section title={t.phones} help={ru.help.clients.phones}>
-		{@render flashable('phones', list)}
-	</Section>
 
 	{#snippet address()}
 		<TextInput
@@ -234,7 +227,6 @@
 			bind:value={() => shown('address'), (v) => autosave.edit('address', v)}
 		/>
 	{/snippet}
-	{@render flashable('address', address)}
 
 	{#snippet source()}
 		<Combobox
@@ -246,7 +238,6 @@
 			onselect={(v) => autosave.commit('source', v)}
 		/>
 	{/snippet}
-	{@render flashable('source', source)}
 
 	{#snippet note()}
 		<Textarea
@@ -258,7 +249,6 @@
 			bind:value={() => shown('note'), (v) => autosave.edit('note', v)}
 		/>
 	{/snippet}
-	{@render flashable('note', note)}
 
 	{#snippet discount()}
 		<AdjustmentInput
@@ -269,7 +259,6 @@
 			bind:value={() => shown('discount_rule'), (v) => autosave.edit('discount_rule', v)}
 		/>
 	{/snippet}
-	{@render flashable('discount_rule', discount)}
 
 	{#snippet blacklisted()}
 		<Switch
@@ -279,15 +268,50 @@
 			bind:checked={() => shown('blacklisted'), (v) => autosave.commit('blacklisted', v)}
 		/>
 	{/snippet}
-	{@render flashable('blacklisted', blacklisted)}
+
+	<Card padding="sm">
+		<Section title={t.contacts} icon={UserRound} region>
+			{#snippet actions()}
+				<HelpHint title={t.phones} text={ru.help.clients.phones} />
+				{#if !phonesLocked}
+					<Button id="client-add-phone" size="sm" onclick={addPhone}>{t.addPhone}</Button>
+				{/if}
+			{/snippet}
+			{@render flashable('full_name', name)}
+			{@render flashable('phones', list)}
+			{@render flashable('address', address)}
+		</Section>
+	</Card>
+
+	<Card padding="sm">
+		<Section title={o.service} icon={NotebookPen} region>
+			<div class="pair">
+				{@render flashable('source', source)}
+				{@render flashable('discount_rule', discount)}
+			</div>
+			{@render flashable('note', note)}
+			<div class="flag">{@render flashable('blacklisted', blacklisted)}</div>
+		</Section>
+	</Card>
 </div>
 
 <style>
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
 	}
+	.fields :global(.mw-box) {
+		background: var(--surface-2);
+	}
+	.fields :global(.mw-box.multiline) {
+		padding-block: var(--space-1-5);
+	}
+	.flag {
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-2);
+	}
+	.pair,
 	.phone {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -329,7 +353,12 @@
 			box-shadow: 0 0 0 var(--space-1) var(--warning-soft);
 		}
 	}
+	:global([data-width='xs']) .pair,
 	:global([data-width='xs']) .phone {
 		grid-template-columns: minmax(0, 1fr);
+	}
+	:global([data-width='xs']) .phone + .phone {
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-2);
 	}
 </style>

@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.3"
+    "version": "0.1.4"
   },
   "paths": {
     "/api/v1/about": {
@@ -10377,6 +10377,72 @@
         ]
       }
     },
+    "/api/v1/users/merge": {
+      "post": {
+        "tags": [
+          "Пользователи и роли"
+        ],
+        "summary": "Объединение пользователей (право `users_manage`). У выбранной записи остаются имя, логин\nи настройки входа. Если роли различаются, нужно выбрать одну из них.\nОтметка «Мастер» сохраняется, если была хотя бы у одного пользователя.\nЕсли у кого-то был пароль, администратор задаёт новый. Все сеансы выбранных пользователей закрываются.",
+        "operationId": "merge_users",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeUsers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Пользователь после объединения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Версия пользователя или выбранной роли устарела",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Нельзя объединить пользователей с такими данными",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/users/{id}": {
       "patch": {
         "tags": [
@@ -13747,6 +13813,43 @@
             "type": "integer",
             "format": "int64",
             "description": "Версия клиента, который остаётся."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MergeUsers": {
+        "type": "object",
+        "description": "Объединение нескольких пользователей в одного.",
+        "required": [
+          "target_id",
+          "target_version",
+          "sources"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Новый пароль. Обязателен, если у кого-то из выбранных уже был пароль."
+          },
+          "role": {
+            "$ref": "#/components/schemas/VersionedId",
+            "description": "Одна из ролей выбранных пользователей и её версия. При разных ролях выбор обязателен."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionedId"
+            },
+            "description": "Остальные записи с версиями, без повторов и без оставляемой записи."
+          },
+          "target_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Пользователь, чьи имя, логин и настройки входа останутся."
+          },
+          "target_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Версия оставляемой записи."
           }
         },
         "additionalProperties": false

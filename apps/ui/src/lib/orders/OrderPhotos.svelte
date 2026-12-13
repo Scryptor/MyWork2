@@ -22,11 +22,13 @@
 	let {
 		media,
 		panel = false,
+		card = false,
 		readonly = false,
 		max = null
 	}: {
 		media: OrderMedia;
 		panel?: boolean;
+		card?: boolean;
 		readonly?: boolean;
 		/** The most photos there may be (a stock position has three); null: no limit. */
 		max?: number | null;
@@ -88,7 +90,8 @@
 		photos={expanded ? strip : strip.slice(0, previewCount)}
 		{max}
 		label={ru.media.photoSection}
-		hideLabel={panel}
+		hideLabel={panel || card}
+		showAddLabel={card && !count}
 		{pending}
 		image={picture}
 		addItems={readonly ? undefined : items}
@@ -109,6 +112,8 @@
 			{@render strips()}
 			{@render extras()}
 		</Disclosure>
+	{:else if card && readonly && !count && !media.error}
+		<p class="empty">{media.loading ? ru.common.loading : ru.media.noPhotos}</p>
 	{:else}
 		{@render strips()}
 	{/if}
@@ -121,7 +126,7 @@
 		bind:this={drop}
 		accept="image/*"
 		label={ru.media.photoZone}
-		frameless={panel}
+		frameless={panel || card}
 		showChoose={false}
 		onfiles={addFiles}
 	>
@@ -172,6 +177,11 @@
 />
 
 <style>
+	.empty {
+		margin: 0;
+		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
 	.error {
 		display: flex;
 		flex-wrap: wrap;

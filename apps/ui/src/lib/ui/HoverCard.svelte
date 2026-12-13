@@ -9,21 +9,33 @@
 	let {
 		trigger,
 		children,
+		disabled = false,
 		openDelay = 400,
 		side = 'right'
 	}: {
 		/** Spread the props onto the trigger element: `<button {...props}>`. */
 		trigger: Snippet<[Record<string, unknown>]>;
 		children: Snippet;
+		/** Сведения уже раскрыты в самой строке. Фокус должен остаться на ней. */
+		disabled?: boolean;
 		/** Milliseconds the pointer rests on the trigger before the card opens. */
 		openDelay?: number;
 		side?: 'top' | 'right' | 'bottom' | 'left';
 	} = $props();
+
+	// При нажатии до истечения задержки LinkPreview ещё может прислать открытие.
+	let open = $state(false);
+	$effect(() => {
+		if (disabled) open = false;
+	});
 </script>
 
-<!-- A press opens what the trigger opens (an order's panel); the panel covers the trigger, the pointer
-     leaves it, and a card still waiting for its pause does not come (e2e: clients.spec.ts). -->
-<LinkPreview.Root {openDelay} closeDelay={150}>
+<LinkPreview.Root
+	{openDelay}
+	closeDelay={150}
+	{disabled}
+	bind:open={() => open, (v) => (open = !disabled && v)}
+>
 	<LinkPreview.Trigger>
 		{#snippet child({ props })}{@render trigger(props)}{/snippet}
 	</LinkPreview.Trigger>

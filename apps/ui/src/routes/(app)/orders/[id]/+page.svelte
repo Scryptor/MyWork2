@@ -5,7 +5,14 @@
 	import { latestCommentId } from '#lib/orders/comment-drafts.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import History from '@lucide/svelte/icons/history';
+	import Images from '@lucide/svelte/icons/images';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { tick, untrack } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -53,6 +60,7 @@
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -199,6 +207,9 @@
 	}
 
 	function swap(next: OrderEditor | null) {
+		tab = 'order';
+		editingDatesInHeader = null;
+		allStatuses = false;
 		orderActions.finishReview();
 		orderActions.warrantyOpen = false;
 		const old = editor;
@@ -232,6 +243,9 @@
 
 	// The history follows every new version: a status picked here is in «Статусы и сроки» at once.
 	const journal = createCardHistory();
+	let journalHeight = $state(0);
+	let journalContentHeight = $state(0);
+	const journalOverflows = $derived(journalContentHeight > journalHeight);
 	const version = $derived(order?.version);
 	// A part written off or given back does not change the version, but it is an entry of the journal.
 	const partsRevision = $derived(parts?.revision ?? 0);
@@ -251,6 +265,9 @@
 		if (order) void journal.refresh(order.id);
 	}
 	const timeline = $derived(statusTimeline(journal.timeline));
+	const statusPreview = 3;
+	let allStatuses = $state(false);
+	const padding = $derived(display.phone ? 'sm' : 'md');
 	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
 
 	let orderFields = $state<ReturnType<typeof OrderFields> | null>(null);
@@ -304,6 +321,20 @@
 	$effect(() => orderActions.printShortcut(() => orderPanel.id === null));
 
 	let tab = $state('order');
+	let scrollArea = $state<HTMLElement | null>(null);
+	// Перенос строки дат между шапкой и вкладкой пересоздаёт OrderDates.
+	// Пока открыт диалог, сохраняем его положение и введённые значения.
+	let editingDatesInHeader = $state<boolean | null>(null);
+	const datesInHeader = $derived(editingDatesInHeader ?? display.cardColumns);
+	const saveFailed = $derived(
+		editor?.lost || editor?.saveState === 'error' || editor?.saveState === 'conflict'
+	);
+
+	function selectTab(value: string) {
+		if (value === tab) return;
+		tab = value;
+		if (scrollArea) scrollArea.scrollTop = 0;
+	}
 	let warrantyTarget = $state<number | null>(null);
 	let warrantySection = $state<HTMLElement | null>(null);
 
@@ -338,6 +369,18 @@
 
 <svelte:head><title>{docTitle}</title></svelte:head>
 
+{#snippet partsCard(ed: OrderEditor)}
+	{#if parts && !orderActions.reviewParts}
+		<Card {padding}>
+			<OrderParts
+				{parts}
+				pointId={ed.order.service_point_id}
+				orderDeleted={ed.order.deleted_at !== null}
+			/>
+		</Card>
+	{/if}
+{/snippet}
+
 {#snippet fields(ed: OrderEditor)}
 	{#key ed}
 		{#if parts && orderActions.reviewParts}
@@ -365,19 +408,15 @@
 			onkeep={(f) => ed.keep(f)}
 			ontake={(f) => ed.take(f)}
 			onflashend={(f) => ed.endFlash(f)}
-		/>
-		<OrderComments
-			orderId={ed.order.id}
-			canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}
-		/>
-		<!-- One column (narrow): «Запчасти» sit in the main tab, by the «Расходы» they explain. -->
-		{#if parts && !orderActions.reviewParts && !display.cardColumns}
-			<OrderParts
-				{parts}
-				pointId={ed.order.service_point_id}
-				orderDeleted={ed.order.deleted_at !== null}
-			/>
-		{/if}
+		>
+			{#snippet comments()}
+				<OrderComments
+					orderId={ed.order.id}
+					canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}
+				/>
+			{/snippet}
+		</OrderFields>
+		{#if !display.cardColumns}{@render partsCard(ed)}{/if}
 	{/key}
 {/snippet}
 
@@ -387,101 +426,140 @@
 	{/if}
 {/snippet}
 
-{#snippet side()}
+{#snippet side(ed: OrderEditor)}
 	<div class="side">
 		<TabPane value="history" bare={display.cardColumns}>
 			<div class="group">
-				<div class="s1">
-					<Section title={c.statuses} region>
-						{#if journal.failed}
-							<p class="muted">{t.historyFailed}</p>
-						{:else}
-							<Timeline items={timeline} now={serverClock.now()} emptyText={t.historyEmpty} />
-							{#if journal.timelineFailed}
-								<p class="muted">{c.timelineFailed}</p>
-								<div>
-									<Button size="sm" onclick={retryTimeline}>{ru.common.retry}</Button>
-								</div>
+				<div class="statuses">
+					<Card {padding}>
+						<Section title={c.statuses} icon={CalendarClock} region>
+							{#if journal.failed}
+								<p class="muted">{t.historyFailed}</p>
+							{:else}
+								<Timeline
+									items={allStatuses ? timeline : timeline.slice(0, statusPreview)}
+									now={serverClock.now()}
+									emptyText={t.historyEmpty}
+								/>
+								{#if timeline.length > statusPreview}
+									<div>
+										<Button
+											size="sm"
+											variant="ghost"
+											icon={allStatuses ? ChevronUp : ChevronDown}
+											aria-expanded={allStatuses}
+											onclick={() => (allStatuses = !allStatuses)}
+										>
+											{allStatuses ? c.foldStatuses : c.allStatuses(timeline.length)}
+										</Button>
+									</div>
+								{/if}
+								{#if journal.timelineFailed}
+									<p class="muted">{c.timelineFailed}</p>
+									<div>
+										<Button size="sm" onclick={retryTimeline}>{ru.common.retry}</Button>
+									</div>
+								{/if}
+								{@render cut()}
 							{/if}
-							{@render cut()}
-						{/if}
-					</Section>
+						</Section>
+					</Card>
 				</div>
-				<div class="s5" id="warranty-cases" tabindex="-1" bind:this={warrantySection}>
-					<Section title={c.warrantyCases} help={ru.help.order.warrantyCases} region>
-						{#if warrantyCases.failed}
-							<p class="muted">{t.warrantyLoadFailed}</p>
-							<div>
-								<Button size="sm" aria-label={t.retryWarrantyCases} onclick={warrantyCases.retry}
-									>{ru.common.retry}</Button
-								>
-							</div>
-						{:else if !warrantyCases.items}
-							<p class="muted">{ru.common.loading}</p>
-						{:else if warrantyCases.items.length === 0}
-							<p class="muted">{c.noWarrantyCases}</p>
-						{:else}
-							<ul class="cases">
-								{#each warrantyCases.items as w (w.id)}
-									<li>
-										<time class="num muted" datetime={w.at}>{formatDate(w.at)}</time>
-										<span>{w.complaint}</span>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</Section>
-				</div>
-				<div class="s6">
-					<Section title={c.changes} region>
-						{#if journal.failed}
-							<p class="muted">{t.historyFailed}</p>
-						{:else}
-							<Timeline
-								items={historyItems(journal.entries)}
-								now={serverClock.now()}
-								emptyText={t.historyEmpty}
-							/>
-							{#if journal.moreFailed}
-								<p class="muted">{c.moreFailed}</p>
-							{/if}
-							{#if journal.hasMore}
+				<div class="warranty" id="warranty-cases" tabindex="-1" bind:this={warrantySection}>
+					<Card {padding}>
+						<Section
+							title={c.warrantyCases}
+							icon={ShieldCheck}
+							help={ru.help.order.warrantyCases}
+							region
+						>
+							{#if warrantyCases.failed}
+								<p class="muted">{t.warrantyLoadFailed}</p>
 								<div>
-									<Button size="sm" busy={journal.loadingMore} onclick={() => void journal.more()}
-										>{journal.moreFailed ? ru.common.retry : c.showMore}</Button
+									<Button size="sm" aria-label={t.retryWarrantyCases} onclick={warrantyCases.retry}
+										>{ru.common.retry}</Button
 									>
 								</div>
+							{:else if !warrantyCases.items}
+								<p class="muted">{ru.common.loading}</p>
+							{:else if warrantyCases.items.length === 0}
+								<p class="muted">{c.noWarrantyCases}</p>
+							{:else}
+								<ul class="cases">
+									{#each warrantyCases.items as w (w.id)}
+										<li>
+											<time class="num muted" datetime={w.at}>{formatDate(w.at)}</time>
+											<span>{w.complaint}</span>
+										</li>
+									{/each}
+								</ul>
 							{/if}
-						{/if}
-					</Section>
+						</Section>
+					</Card>
+				</div>
+				<div class="journal">
+					<Card {padding}>
+						<Section title={c.changes} icon={History} region>
+							{#if journal.failed}
+								<p class="muted">{t.historyFailed}</p>
+							{:else}
+								<!-- Только длинный журнал получает фокус для прокрутки клавишами. -->
+								<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+								<div
+									class="journal-scroll"
+									role="group"
+									aria-label={c.changes}
+									tabindex={journalOverflows ? 0 : undefined}
+									bind:clientHeight={journalHeight}
+								>
+									<div class="journal-content" bind:offsetHeight={journalContentHeight}>
+										<Timeline
+											items={historyItems(journal.entries)}
+											now={serverClock.now()}
+											emptyText={t.historyEmpty}
+										/>
+										{#if journal.moreFailed}
+											<p class="muted">{c.moreFailed}</p>
+										{/if}
+										{#if journal.hasMore}
+											<div>
+												<Button
+													size="sm"
+													busy={journal.loadingMore}
+													onclick={() => void journal.more()}
+													>{journal.moreFailed ? ru.common.retry : c.showMore}</Button
+												>
+											</div>
+										{/if}
+									</div>
+								</div>
+							{/if}
+						</Section>
+					</Card>
 				</div>
 			</div>
 		</TabPane>
 		<TabPane value="files" bare={display.cardColumns}>
 			<div class="group">
-				{#if parts && order && !orderActions.reviewParts && display.cardColumns}
-					<div class="s2">
-						<OrderParts
-							{parts}
-							pointId={order.service_point_id}
-							orderDeleted={order.deleted_at !== null}
-						/>
-					</div>
+				{#if parts && !orderActions.reviewParts && display.cardColumns}
+					<div class="parts">{@render partsCard(ed)}</div>
 				{/if}
 				{#if media}
-					<div class="s3">
-						<Section title={c.photos} region>
-							<OrderPhotos {media} readonly={!canEdit} />
-						</Section>
+					<div class="photos">
+						<Card {padding}>
+							<Section title={c.photos} icon={Images} region>
+								<OrderPhotos card {media} readonly={!canEdit} />
+							</Section>
+						</Card>
 					</div>
-					<div class="s4">
-						<Section title={c.files} region>
-							{#if order}
-								{#key order.id}
-									<OrderFiles orderId={order.id} {media} readonly={!canEdit} />
+					<div class="files">
+						<Card {padding}>
+							<Section title={c.files} icon={FolderOpen} region>
+								{#key ed.order.id}
+									<OrderFiles orderId={ed.order.id} {media} readonly={!canEdit} />
 								{/key}
-							{/if}
-						</Section>
+							</Section>
+						</Card>
 					</div>
 				{/if}
 			</div>
@@ -489,108 +567,148 @@
 	</div>
 {/snippet}
 
-<div class="card">
+{#snippet dates(ed: OrderEditor)}
+	<div class="meta num">
+		{#if issued && canEdit && !ed.order.deleted_at}
+			<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}>
+				{t.warrantyCase}
+			</Button>
+		{/if}
+		{#key ed}
+			<OrderDates
+				editor={ed}
+				{issued}
+				editable={canEdit && app.can('order_dates_edit') && !ed.order.deleted_at}
+				bind:open={
+					() => editingDatesInHeader !== null,
+					(open) => (editingDatesInHeader = open ? display.cardColumns : null)
+				}
+			/>
+		{/key}
+		{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
+	</div>
+{/snippet}
+
+{#snippet picker()}
+	<StatusPicker
+		compact
+		statuses={orderActions.pickable}
+		value={orderActions.statusValue}
+		disabled={issued || !canEdit}
+		onchange={(next, previous) => void orderActions.pickStatus(next, previous)}
+	/>
+{/snippet}
+
+<div class="order-page">
 	<header class="head">
-		<div class="title">
-			<div class="identity">
-				<IconButton label={ru.common.back} icon={ArrowLeft} onclick={back} />
-				<h1 class="num">{t.title(order?.id ?? id ?? 0)}</h1>
-				{#if order}<span class="device">{deviceOf(order)}</span>{/if}
-			</div>
-			{#if order}
-				{#if media}
-					{#key order.id}
-						<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} full />
-					{/key}
-				{/if}
-				<div class="actions">
-					{#if !issued}
-						<Button
-							variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
-							shortcut={display.phone ? undefined : 'Mod+Enter'}
-							disabled={!canEdit}
-							onclick={() => orderActions.openIssue()}>{t.issue}</Button
-						>
-					{/if}
-					<PrintMenu
-						{issued}
-						wasIssued={order.issued_at !== null}
-						compact={display.phone}
-						onprint={(kind) => void orderActions.print(kind)}
-						onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
-					/>
-					{#if orderActions.menuItems.length > 0}
-						<DropdownMenu items={orderActions.menuItems} label={t.moreActions}>
-							{#snippet trigger(props)}
-								<IconButton {...props} label={t.moreActions} icon={Ellipsis} variant="secondary" />
-							{/snippet}
-						</DropdownMenu>
+		<div class="frame toolbar">
+			<div class="title">
+				<div class="identity">
+					<IconButton label={ru.common.back} icon={ArrowLeft} onclick={back} />
+					<h1 class="num">{t.title(order?.id ?? id ?? 0)}</h1>
+					{#if order}<span class="device" title={deviceOf(order)}>{deviceOf(order)}</span>{/if}
+					{#if editor && !saveFailed}
+						<div class="save-state"><SaveIndicator {editor} /></div>
 					{/if}
 				</div>
+				{#if order}
+					{#if media}
+						{#key order.id}
+							<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} full />
+						{/key}
+					{/if}
+					<div class="actions">
+						{#if display.phone}<div class="mobile-status">{@render picker()}</div>{/if}
+						{#if !issued}
+							<Button
+								variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
+								shortcut={display.phone ? undefined : 'Mod+Enter'}
+								disabled={!canEdit}
+								onclick={() => orderActions.openIssue()}>{t.issue}</Button
+							>
+						{/if}
+						<PrintMenu
+							{issued}
+							wasIssued={order.issued_at !== null}
+							compact={display.phone}
+							onprint={(kind) => void orderActions.print(kind)}
+							onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
+						/>
+						{#if orderActions.menuItems.length > 0}
+							<DropdownMenu items={orderActions.menuItems} label={t.moreActions}>
+								{#snippet trigger(props)}
+									<IconButton
+										{...props}
+										label={t.moreActions}
+										icon={Ellipsis}
+										variant="secondary"
+									/>
+								{/snippet}
+							</DropdownMenu>
+						{/if}
+					</div>
+				{/if}
+			</div>
+			{#if order && editor}
+				{#if saveFailed}<div class="meta"><SaveIndicator {editor} /></div>{/if}
+				{#if datesInHeader}{@render dates(editor)}{/if}
+				{#if !display.phone}{@render picker()}{/if}
 			{/if}
 		</div>
-		{#if order && editor}
-			<p class="meta num">
-				{#if issued && canEdit && !order.deleted_at}
-					<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
-						>{t.warrantyCase}</Button
-					>
-				{/if}
-				{#key editor}
-					<OrderDates
-						{editor}
-						{issued}
-						editable={canEdit && app.can('order_dates_edit') && !order.deleted_at}
-					/>
-				{/key}
-				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
-				<SaveIndicator {editor} />
-			</p>
-			<StatusPicker
-				statuses={orderActions.pickable}
-				value={orderActions.statusValue}
-				disabled={issued || !canEdit}
-				onchange={(next, previous) => void orderActions.pickStatus(next, previous)}
-			/>
-		{/if}
 	</header>
 
 	{#if editor}
 		<!-- One markup for any width: the card is not rebuilt (nor the focus lost) when the window
 		     crosses 1024px; only the tab list and the tab semantics of the panes change. -->
-		<Tabs bind:value={tab} items={TABS} hideList={display.cardColumns}>
-			<div class="layout" class:columns={display.cardColumns}>
-				<TabPane value="order" bare={display.cardColumns}>
-					<div class="fields">{@render fields(editor)}</div>
-				</TabPane>
-				<div
-					class="aside"
-					role={display.cardColumns ? 'complementary' : undefined}
-					aria-label={display.cardColumns ? c.history : undefined}
-				>
-					{@render side()}
+		<Tabs
+			bind:value={() => tab, selectTab}
+			items={TABS}
+			hideList={display.cardColumns}
+			class="order-tabs"
+		>
+			<div class="scroll" bind:this={scrollArea}>
+				<div class="frame body">
+					<div class="layout" class:columns={display.cardColumns}>
+						<TabPane value="order" bare={display.cardColumns}>
+							<div class="fields">
+								{#if !datesInHeader}{@render dates(editor)}{/if}
+								{@render fields(editor)}
+							</div>
+						</TabPane>
+						<div
+							class="aside"
+							role={display.cardColumns ? 'complementary' : undefined}
+							aria-label={display.cardColumns ? c.history : undefined}
+						>
+							{@render side(editor)}
+						</div>
+					</div>
 				</div>
 			</div>
 		</Tabs>
-	{:else if notFound}
-		<EmptyState title={c.notFound(param)} description={c.notFoundHint}>
-			{#snippet actions()}
-				<Button size="sm" href={resolve('orders')}>{ru.app.toOrders}</Button>
-			{/snippet}
-		</EmptyState>
-	{:else if loadError}
-		<Callout tone="danger" title={t.loadFailed}>
-			{loadError}
-			{#snippet actions()}
-				<Button size="sm" onclick={() => void load(id)}>{ru.common.retry}</Button>
-			{/snippet}
-		</Callout>
 	{:else}
-		<div class="loading" aria-busy="true">
-			<Skeleton height="1.25rem" width="40%" />
-			<Skeleton height="4rem" />
-			<Skeleton height="4rem" />
-			<Skeleton height="2.5rem" width="70%" />
+		<div class="frame body scroll">
+			{#if notFound}
+				<EmptyState title={c.notFound(param)} description={c.notFoundHint}>
+					{#snippet actions()}
+						<Button size="sm" href={resolve('orders')}>{ru.app.toOrders}</Button>
+					{/snippet}
+				</EmptyState>
+			{:else if loadError}
+				<Callout tone="danger" title={t.loadFailed}>
+					{loadError}
+					{#snippet actions()}
+						<Button size="sm" onclick={() => void load(id)}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
+			{:else}
+				<div class="loading" aria-busy="true">
+					<Skeleton height="1.25rem" width="40%" />
+					<Skeleton height="4rem" />
+					<Skeleton height="4rem" />
+					<Skeleton height="2.5rem" width="70%" />
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -598,19 +716,56 @@
 <OrderDialogs actions={orderActions} {dictionaries} />
 
 <style>
-	.card {
-		box-sizing: border-box;
+	/* Шапка и вкладки занимают свою высоту. Поля прокручиваются ниже них,
+	   в том числе при фокусе с клавиатуры и переходе к гарантийному случаю. */
+	.order-page,
+	.order-page :global(.order-tabs) {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
+		min-height: 0;
+	}
+	.order-page {
+		container: order-page / size;
+		height: 100%;
+		--gutter: var(--space-4);
+		--edge: var(--space-6);
+	}
+	.order-page :global(.order-tabs),
+	.scroll {
+		flex: 1;
+		min-height: 0;
+	}
+	.scroll {
+		overflow: auto;
+		scroll-padding-block: var(--gutter);
+	}
+	.frame {
+		box-sizing: border-box;
+		width: 100%;
 		max-width: 80rem;
 		margin: 0 auto;
-		padding: var(--space-4) var(--space-6) var(--space-10);
+		padding-inline: var(--edge);
+	}
+	.body {
+		padding-block: var(--gutter) var(--space-8);
 	}
 	.head {
+		flex: none;
+		max-height: 50%;
+		overflow: auto;
+		background: var(--surface);
+		border-bottom: 1px solid var(--border);
+	}
+	.toolbar {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-1-5);
+		padding-block: var(--space-3);
+	}
+	.order-page :global(.mw-tabs-list) {
+		flex: none;
+		background: var(--surface);
+		padding-inline: var(--edge);
 	}
 	.title,
 	.identity,
@@ -640,50 +795,88 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.meta {
+	.meta,
+	.save-state {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-1-5);
+		gap: var(--space-1) var(--space-3);
+		overflow-wrap: anywhere;
 		margin: 0;
 		color: var(--text-3);
 		font-size: var(--text-sm);
 	}
+	.save-state {
+		min-width: 0;
+		white-space: nowrap;
+	}
+	.save-state :global(.save > span) {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.save-state:not(:has(:global(.save > *))),
+	.save-state :global(.save > [aria-hidden]) {
+		display: none;
+	}
 	.layout.columns {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+		grid-template-columns: minmax(0, 1.9fr) minmax(23rem, 1fr);
 		align-items: start;
-		gap: var(--space-8);
+		gap: var(--gutter);
 	}
 	.fields,
 	.side,
 	.group {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
+		gap: var(--gutter);
+		min-width: 0;
+	}
+	.aside {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	/* Wide: the groups of the tabs melt into one column in the order of the sections. */
 	.columns .group {
 		display: contents;
 	}
-	.s1 {
+	.statuses {
 		order: 1;
 	}
-	.s2 {
+	.parts {
 		order: 2;
 	}
-	.s3 {
+	.photos {
 		order: 3;
 	}
-	.s4 {
+	.files {
 		order: 4;
 	}
-	.s5 {
+	.warranty {
 		order: 5;
-		scroll-margin-block-start: var(--space-4);
+		border-radius: var(--radius-lg);
 	}
-	.s6 {
+	.journal {
 		order: 6;
+	}
+	.journal-scroll {
+		max-height: min(50cqh, 26rem);
+		overflow-y: auto;
+		scrollbar-gutter: stable;
+		scroll-padding-block: var(--space-2);
+		border-radius: var(--radius-xs);
+	}
+	.columns .journal-scroll[tabindex='0'] {
+		overscroll-behavior-y: contain;
+	}
+	.journal-content {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-inline-end: var(--space-2);
+	}
+	.journal-content > div {
+		padding: var(--space-1);
 	}
 	.cases {
 		display: flex;
@@ -712,15 +905,90 @@
 		flex-direction: column;
 		gap: var(--space-3);
 	}
-	:global([data-width='xs']) .card {
-		padding: var(--space-3) var(--space-3) var(--space-8);
+	:global([data-width='xs']) .order-page {
+		--edge: var(--space-2);
+		--gutter: var(--space-3);
+	}
+	:global([data-width='xs']) .toolbar {
+		padding-block: var(--space-2);
+	}
+	:global([data-width='xs']) h1 {
+		font-size: var(--text-xl);
+	}
+	:global([data-width='xs']) .order-page :global(.mw-tab) {
+		flex: 1;
+		justify-content: center;
+		padding-inline: var(--space-1);
 	}
 	:global([data-width='xs']) .title {
 		flex-wrap: wrap;
 	}
 	:global([data-width='xs']) .actions {
 		flex-basis: 100%;
-		justify-content: flex-end;
 		flex-wrap: wrap;
+		gap: var(--space-1-5);
+	}
+	.mobile-status {
+		flex: 1 1 9rem;
+		min-width: 0;
+	}
+	:global([data-width='xs']) .identity:has(:global(.save > *)) .device {
+		display: none;
+	}
+	:global([data-width='xs']) .meta {
+		padding-inline: var(--space-2);
+	}
+
+	/* В низком окне вкладки прокручиваются вместе с полями. Действия остаются на месте. */
+	@container order-page (max-height: 20rem) {
+		.order-page :global(.order-tabs) {
+			overflow: auto;
+		}
+		:global(.order-tabs) .scroll {
+			overflow: visible;
+			flex: none;
+		}
+		:global([data-width='xs']) .toolbar {
+			padding-block: var(--space-0-5);
+		}
+		:global([data-width='xs']) .title,
+		:global([data-width='xs']) .actions {
+			gap: var(--space-1);
+		}
+		:global([data-width='xs']) .identity {
+			flex: 0 0 auto;
+		}
+		:global([data-width='xs']) .save-state {
+			max-width: var(--space-5);
+		}
+		.save-state :global(.saved) {
+			text-overflow: clip;
+		}
+		:global([data-width='xs']) .device {
+			display: none;
+		}
+		:global([data-width='xs']) .actions {
+			flex: 1 1 13rem;
+			flex-wrap: nowrap;
+		}
+		.mobile-status :global(.trigger) {
+			gap: var(--space-1);
+			padding-inline: 0 var(--space-1);
+			border-radius: var(--radius-md);
+		}
+		.mobile-status :global(.badge) {
+			padding-inline: var(--space-1);
+			border-radius: var(--radius-md);
+		}
+		.mobile-status :global(.dot) {
+			display: none;
+		}
+		.mobile-status :global(.badge span:last-child) {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			overflow: hidden;
+		}
 	}
 </style>

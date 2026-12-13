@@ -55,15 +55,17 @@
 <style>
 	.box {
 		position: relative;
-		display: inline-flex;
-		flex: none;
-		width: 1.125rem;
-		height: 1.125rem;
+		display: grid;
+		place-items: center;
+		flex: 1;
+		align-self: stretch;
 	}
-	/* The hit area is larger than the box; the table cell clips it. */
+	/* В WebKit одного inset недостаточно — без явных размеров поле остаётся в углу ячейки. */
 	input {
 		position: absolute;
-		inset: calc(-1 * var(--space-2));
+		inset: 0;
+		width: 100%;
+		height: 100%;
 		margin: 0;
 		opacity: 0;
 		cursor: pointer;
@@ -72,8 +74,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 100%;
-		height: 100%;
+		width: 1.125rem;
+		height: 1.125rem;
 		box-sizing: border-box;
 		border: 1px solid var(--border-strong);
 		border-radius: var(--radius-xs);

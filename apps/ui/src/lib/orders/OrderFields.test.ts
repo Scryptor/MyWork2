@@ -1,11 +1,13 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
+import { createRawSnippet, type ComponentProps } from 'svelte';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import type { Order } from '$api/Order';
+import type { ServicePoint } from '$api/ServicePoint';
 import { listStockRacks } from '#lib/api/stock.js';
-import { order } from '#lib/app/fixtures.test-helper.js';
+import { client, order, POINTS } from '#lib/app/fixtures.test-helper.js';
 import { rack } from '#lib/stock/places.test-helper.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createAutosave } from './autosave.js';
@@ -13,6 +15,7 @@ import type { Conflict, OrderField, OrderValues } from './editor.svelte.js';
 import OrderFields from './OrderFields.svelte';
 
 const permissions = vi.hoisted(() => new Set(['orders_edit']));
+const points = vi.hoisted(() => [] as ServicePoint[]);
 vi.mock('#lib/api/stock.js', async (original) => ({
 	...(await original<typeof import('#lib/api/stock.js')>()),
 	listStockRacks: vi.fn()
@@ -21,8 +24,10 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		can: (p: string) => permissions.has(p),
 		me: { user_id: 3 },
-		points: [],
-		activePoints: [],
+		points,
+		get activePoints() {
+			return points.filter((p) => !p.archived);
+		},
 		statusById: () => undefined
 	}
 }));
@@ -36,13 +41,18 @@ beforeAll(() => {
 afterEach(() => {
 	toast.clear();
 	permissions.delete('stock_view');
+	permissions.delete('clients_view');
+	points.length = 0;
 });
 
 function show(
 	masterId: number | null,
 	master: string,
 	conflict = false,
-	values: Partial<Order> = {}
+	values: Partial<Order> = {},
+	options: Partial<
+		Pick<ComponentProps<typeof OrderFields>, 'editDevice' | 'comments' | 'client'>
+	> = {}
 ) {
 	const pending = Promise.withResolvers<void>();
 	const save = vi.fn(() => pending.promise);
@@ -64,6 +74,7 @@ function show(
 			dictionaries: { masters, warranty: [] },
 			payments: null,
 			client: null,
+			...options,
 			warrantyCases: { items: [], active: undefined, failed: false, retry: vi.fn() },
 			onwarranty: vi.fn(),
 			conflicts,
@@ -79,6 +90,60 @@ function show(
 		autosave
 	};
 }
+
+it('полная карточка разделяет контакт, ремонт, деньги, редактируемое устройство и записи сервиса', () => {
+	permissions.add('clients_view');
+	const comments = createRawSnippet(() => ({ render: () => '<div>Записи мастеров</div>' }));
+	show(null, '', false, { serial: 'TEST-7' }, { editDevice: true, client: client(1007), comments });
+	const names = ['Клиент', 'Ремонт', 'Деньги', 'Устройство', 'Для сервиса'];
+	expect(
+		screen
+			.getAllByRole('region')
+			.map((region) => within(region).getByRole('heading').textContent?.trim())
+	).toEqual(names);
+	const contact = within(screen.getByRole('region', { name: 'Клиент' }));
+	expect(contact.getByRole('link', { name: /^\+7/ })).toHaveAttribute('href', 'tel:+79007654321');
+	expect(contact.getByRole('link', { name: 'открыть' })).toBeVisible();
+	const device = within(screen.getByRole('region', { name: 'Устройство' }));
+	expect(device.getByRole('textbox', { name: 'IMEI/серийный' })).toHaveValue('TEST-7');
+	expect(device.getByRole('combobox', { name: 'Комплектность' })).toBeEnabled();
+	const service = within(screen.getByRole('region', { name: 'Для сервиса' }));
+	expect(service.getByRole('switch', { name: 'Позвонить' })).toBeEnabled();
+	expect(service.getByRole('textbox', { name: /только для сервиса/ })).toBeEnabled();
+	expect(service.getByText('Записи мастеров')).toBeVisible();
+});
+
+it('в полной карточке все три списка идут над работами, гарантия под ними, названия видны полностью', async () => {
+	permissions.add('stock_view');
+	points.push(...POINTS);
+	vi.mocked(listStockRacks).mockResolvedValue([
+		{ ...rack(9, 'B', 2, 4), label: 'Мониторы', service_point_id: 1 }
+	]);
+	show(
+		8,
+		'Прежний мастер',
+		false,
+		{ service_point_id: 1, storage_cell: { rack_id: 9, shelf: 2, cell: 4 } },
+		{ editDevice: true }
+	);
+	await screen.findByRole('combobox', { name: 'Место устройства' });
+	const repair = within(screen.getByRole('region', { name: 'Ремонт' }));
+	const fields = [
+		repair.getByRole('textbox', { name: 'Неисправность' }),
+		repair.getByRole('combobox', { name: 'Мастер' }),
+		repair.getByRole('combobox', { name: 'Точка' }),
+		repair.getByRole('combobox', { name: 'Место устройства' }),
+		repair.getByRole('textbox', { name: 'Выполненные работы' }),
+		repair.getByRole('combobox', { name: 'Срок гарантии' })
+	];
+	for (const [i, field] of fields.slice(1).entries()) {
+		expect(
+			fields[i]!.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+	}
+	expect(fields[1]).toHaveTextContent('Прежний мастер (отключён)');
+	expect(fields[3]).toHaveTextContent('B-2-4 · Мониторы · Центр');
+});
 
 it('в сводке видны устройство и номер, после сворачивания пароль опять скрыт', async () => {
 	show(null, '', false, { device_password: 'пример', serial: 'TEST-7', completeness: 'Кабель' });

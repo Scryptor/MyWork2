@@ -107,6 +107,71 @@ async fn users_and_roles() {
 }
 
 #[tokio::test]
+async fn merge_users_requires_management_and_replaces_the_password() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let user = t
+            .create_user_with("clerk", &[Permission::OrdersCreate])
+            .await;
+        let clerk = t.login(&user.login).await;
+        let master = t.create_master("Мастер").await;
+        let master_role = role_by_name(&t.core, "Мастер").await;
+        let path = "/api/v1/users/merge";
+        let mut body = json!({
+            "target_id": user.id, "target_version": user.version,
+            "sources": [{ "id": master, "version": 1 }]
+        });
+        let denied = t
+            .send(Method::POST, path, Some(&clerk), Some(body.clone()))
+            .await;
+        assert_eq!(
+            (denied.status, &denied.body["permission"]),
+            (403, &json!("users_manage")),
+            "{}",
+            t.label
+        );
+        let mut with_password = body.clone();
+        with_password["password"] = json!("новый-пароль");
+        let no_role = t
+            .send(
+                Method::POST,
+                path,
+                Some(&admin),
+                Some(with_password.clone()),
+            )
+            .await;
+        assert_eq!(no_role.status, 422, "{}: {}", t.label, no_role.body);
+        assert_eq!(no_role.body["fields"][0]["field"], "role");
+        body["role"] = json!({ "id": master_role.id, "version": master_role.version });
+        let missing = t.send(Method::POST, path, Some(&admin), Some(body)).await;
+        assert_eq!(missing.status, 422, "{}: {}", t.label, missing.body);
+        assert_eq!(missing.body["fields"][0]["field"], "password");
+        with_password["role"] = json!({ "id": master_role.id, "version": master_role.version });
+        let merged = t
+            .send(Method::POST, path, Some(&admin), Some(with_password))
+            .await;
+        assert_eq!(merged.status, 200, "{}: {}", t.label, merged.body);
+        assert_eq!(merged.body["id"], user.id);
+        assert_eq!(merged.body["role_id"], master_role.id);
+        assert_eq!(merged.body["is_master"], true);
+        assert!(merged.body.get("password").is_none());
+        assert!(merged.body.get("password_hash").is_none());
+        assert_eq!(t.get("/api/v1/auth/me", Some(&clerk)).await.status, 401);
+        let login = t
+            .send(
+                Method::POST,
+                "/api/v1/auth/login",
+                None,
+                Some(json!({
+                    "login": user.login, "password": "новый-пароль", "device_label": "тест"
+                })),
+            )
+            .await;
+        assert_eq!(login.status, 200, "{}", t.label);
+    }
+}
+
+#[tokio::test]
 async fn last_admin_is_protected_over_http() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

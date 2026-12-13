@@ -357,6 +357,7 @@ fn document_routes() -> OpenApiRouter<AppState> {
 fn user_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(users::list_users, users::create_user))
+        .routes(routes!(users::merge_users))
         .routes(routes!(users::update_user))
         .routes(routes!(users::set_user_password))
         .routes(routes!(users::list_roles, users::create_role))

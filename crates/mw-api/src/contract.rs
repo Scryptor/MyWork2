@@ -127,6 +127,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::OrderCommentQuery::export_all(&cfg)?;
     mw_core::NewOrderComment::export_all(&cfg)?;
     mw_core::NewUser::export_all(&cfg)?;
+    mw_core::MergeUsers::export_all(&cfg)?;
     mw_core::UserPatch::export_all(&cfg)?;
     mw_core::User::export_all(&cfg)?;
     mw_core::MasterUser::export_all(&cfg)?;

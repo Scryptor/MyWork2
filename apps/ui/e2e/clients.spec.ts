@@ -1,5 +1,13 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createClient, createOrder, fetchClient, patchOrder, uniq, uniqPhone } from './support/api';
+import {
+	createClient,
+	createOrder,
+	fetchClient,
+	patchClient,
+	patchOrder,
+	uniq,
+	uniqPhone
+} from './support/api';
 
 // «Клиенты» on the server of 4173 (open mode: every right). The database is shared by every test and
 // both browsers: each test names its clients with a unique marker and narrows the list to it.
@@ -47,6 +55,104 @@ async function openPanel(page: Page, id: number, name: string) {
 	await expect(panelOf(page, name).getByRole('textbox', { name: 'ФИО' })).toHaveValue(name);
 	return panelOf(page, name);
 }
+
+for (const width of [1366, 390]) {
+	test(`панель клиента сохраняет действия на месте при прокрутке, ширина ${width}`, async ({
+		page,
+		request
+	}) => {
+		await page.setViewportSize({ width, height: 620 });
+		const name = clientName();
+		const phone = uniqPhone();
+		const client = await createClient(request, {
+			full_name: name,
+			phones: [phone, uniqPhone(), uniqPhone()].map((phone) => ({ phone, note: '' }))
+		});
+		const order = await createOrder(request, {
+			client: { existing: client.id },
+			model: uniq('Планшет')
+		});
+		const panel = await openPanel(page, client.id, name);
+		const contacts = panel.getByRole('region', { name: 'Контакты' });
+		await expect(contacts.getByRole('textbox', { name: 'Телефон' })).toBeVisible();
+		const service = panel.getByRole('region', { name: 'Для сервиса' });
+		const source = service.getByRole('combobox', { name: 'Откуда узнали' });
+		const discount = service.getByRole('textbox', { name: 'Персональная скидка' });
+		await expect(discount).toBeVisible();
+		const last = panel
+			.getByRole('region', { name: 'Заказы клиента' })
+			.getByRole('button', { name: new RegExp(`^№ ${order.id}\\b`) });
+		await expect(last).toBeVisible();
+		await panel.evaluate(async (el) => {
+			await Promise.all(el.getAnimations().map((a) => a.finished));
+			await document.fonts.ready;
+		});
+		const buttons = [
+			panel.getByRole('button', { name: 'Открыть папку клиента' }),
+			panel.getByRole('button', { name: 'Объединить с…' }),
+			panel.getByRole('button', { name: 'Новый заказ' })
+		];
+		if (width === 390) {
+			const call = panel.getByRole('link', { name: 'Позвонить' });
+			await expect(call).toHaveAttribute('href', `tel:${phone}`);
+			buttons.push(call);
+		} else {
+			expect(
+				Math.abs((await source.boundingBox())!.y - (await discount.boundingBox())!.y)
+			).toBeLessThan(1);
+		}
+		const positions = await Promise.all(
+			buttons.map(async (button) => (await button.boundingBox())!.y)
+		);
+		await last.focus();
+		await expect(last).toBeInViewport({ ratio: 0.99 });
+		await expect(contacts.getByRole('textbox', { name: 'ФИО' })).not.toBeInViewport();
+		for (const [i, button] of buttons.entries()) {
+			await expect(button).toBeInViewport({ ratio: 0.99 });
+			expect(Math.abs((await button.boundingBox())!.y - positions[i]!)).toBeLessThan(1);
+		}
+	});
+}
+
+test('сведения о скидке доступны по кнопке справки', async ({ page, request }) => {
+	const name = clientName();
+	const c = await createClient(request, { full_name: name });
+	await patchClient(request, c.id, { discount_rule: { percent_bps: 1000 } });
+	const panel = await openPanel(page, c.id, name);
+	await expect(panel.getByText(/Подставляется в новые заказы/)).toBeHidden();
+	await panel.getByRole('button', { name: 'Что такое «Персональная скидка»' }).click();
+	const help = page.getByRole('dialog', { name: 'Персональная скидка' });
+	await expect(help).toContainText('Подставляется в новые заказы');
+	await expect(help).toContainText('Чтобы сменить единицу, очистите поле');
+});
+
+test.describe('Карточка клиента на маленьком телефоне', () => {
+	test.use({ hasTouch: true, viewport: { width: 320, height: 740 } });
+	test('при масштабе 150 % основные действия в одной строке, несколько совпадений свёрнуты', async ({
+		page,
+		request
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+		);
+		const phones = [{ phone: uniqPhone(), note: '' }];
+		const c = await createClient(request, { full_name: clientName(), phones });
+		await createClient(request, { full_name: clientName(), phones });
+		await createClient(request, { full_name: clientName(), phones });
+		const panel = await openPanel(page, c.id, c.full_name);
+		const call = panel.getByRole('link', { name: 'Позвонить' });
+		const intake = panel.getByRole('button', { name: 'Новый заказ' });
+		const merge = panel.getByRole('button', { name: 'Объединить с…' });
+		for (const item of [call, merge, intake]) await expect(item).toBeInViewport({ ratio: 0.99 });
+		const y = (await call.boundingBox())!.y;
+		for (const item of [merge, intake])
+			expect(Math.abs((await item.boundingBox())!.y - y)).toBeLessThan(1);
+		const matches = panel.getByRole('button', { name: 'Похожие клиенты: 2' });
+		await expect(matches).toHaveAttribute('aria-expanded', 'false');
+		await matches.tap();
+		await expect(panel.getByRole('button', { name: 'Объединить с этим' })).toHaveCount(2);
+	});
+});
 
 test('the list finds a client by a phone number', async ({ page, request }) => {
 	const name = clientName();
@@ -143,7 +249,10 @@ test('«Сделать основным» puts the second number first', async (
 		]
 	});
 	const panel = await openPanel(page, c.id, name);
+	const call = panel.getByRole('link', { name: /^\+7/ });
+	await expect(call).toHaveAttribute('href', `tel:${first}`);
 	await panel.getByRole('button', { name: 'Сделать основным' }).click();
+	await expect(call).toHaveAttribute('href', `tel:${second}`);
 	await expect
 		.poll(async () => (await fetchClient(request, c.id)).phones.map((p) => p.phone))
 		.toEqual([second, first].map((p) => p.replace(/\D/g, '')));
@@ -232,6 +341,14 @@ test('leaving the client by the menu waits for the save; a failed one keeps the 
 	expect((await fetchClient(request, c.id)).full_name).toBe(`${name} Петровна`);
 });
 
+async function openListedOrder(panel: Locator, id: number) {
+	const list = panel.getByRole('list', { name: 'Заказы клиента' });
+	const row = list.getByRole('button', { name: new RegExp(`^№ ${id}(?!\\d)`) });
+	if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+	await expect(row).toHaveAttribute('aria-expanded', 'true');
+	await list.getByRole('button', { name: 'Открыть заказ' }).click();
+}
+
 test('an order of the client opens its panel with «← к клиенту», and that leads back', async ({
 	page,
 	request
@@ -239,8 +356,7 @@ test('an order of the client opens its panel with «← к клиенту», and
 	const name = clientName();
 	const o = await createOrder(request, { clientName: name, model: uniq('M') });
 	const panel = await openPanel(page, o.client_id, name);
-	const orders = panel.getByRole('list', { name: 'Заказы клиента' });
-	await orders.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) }).click();
+	await openListedOrder(panel, o.id);
 	const order = orderPanelOf(page, o.id);
 	// Ссылка появляется ещё при загрузке, когда панель выезжает поверх клиента.
 	await expect(order.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
@@ -266,10 +382,6 @@ test('earlier orders open from the client panel reached by Ctrl F and by «от�
 		client: { existing: older.client_id },
 		model: uniq('M')
 	});
-	const orderIn = (id: number) =>
-		panelOf(page, name)
-			.getByRole('list', { name: 'Заказы клиента' })
-			.getByRole('button', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 
 	// Ctrl F: the client, then the older order of their list.
 	await page.goto('/orders?chips=all');
@@ -279,7 +391,7 @@ test('earlier orders open from the client panel reached by Ctrl F and by «от�
 	await palette.getByRole('combobox').fill(name);
 	await palette.getByRole('option', { name: new RegExp(`^${name}`) }).click();
 	await expect(panelOf(page, name)).toBeVisible();
-	await orderIn(older.id).click();
+	await openListedOrder(panelOf(page, name), older.id);
 	await expect(orderPanelOf(page, older.id)).toBeVisible();
 	await expectOnTop(orderPanelOf(page, older.id));
 
@@ -287,44 +399,84 @@ test('earlier orders open from the client panel reached by Ctrl F and by «от�
 	await orderPanelOf(page, older.id).getByRole('link', { name: 'открыть' }).click();
 	await expect(orderPanelOf(page, older.id)).toBeHidden();
 	await expect(panelOf(page, name)).toBeVisible();
-	await orderIn(newer.id).click();
+	await openListedOrder(panelOf(page, name), newer.id);
 	await expect(orderPanelOf(page, newer.id)).toBeVisible();
 	await expectOnTop(orderPanelOf(page, newer.id));
 
 	// «← к клиенту», and the older one opens once more.
 	await orderPanelOf(page, newer.id).getByRole('link', { name: '← к клиенту' }).click();
 	await expect(orderPanelOf(page, newer.id)).toBeHidden();
-	await orderIn(older.id).click();
+	await openListedOrder(panelOf(page, name), older.id);
 	await expect(orderPanelOf(page, older.id)).toBeVisible();
 	await expectOnTop(orderPanelOf(page, older.id));
 });
 
-test('hovering an earlier order shows its brief', async ({ page, request }) => {
+test('при наведении видна сводка, клик убирает её и раскрывает заказ в списке', async ({
+	page,
+	request
+}) => {
 	const name = clientName();
 	const o = await createOrder(request, { clientName: name, model: uniq('M') });
 	await patchOrder(request, o.id, { final_price: 250000, discount: 20000 });
 	const panel = await openPanel(page, o.client_id, name);
-	const row = panel
-		.getByRole('list', { name: 'Заказы клиента' })
-		.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
-	const total = page.getByText('Итог: 2 300 ₽', { exact: true });
-	// With hover the row has no second line: the card tells it.
-	await expect(row.getByText('2 300 ₽', { exact: true })).toBeHidden();
+	const row = panel.getByRole('button', { name: new RegExp(`^№ ${o.id}\\b`) });
+	const preview = page.getByRole('group', { name: `Сводка заказа № ${o.id}` });
 	await row.hover();
-	await expect(total).toBeVisible();
-	await expect(page.getByText('Скидка: 200 ₽', { exact: true })).toBeVisible();
-	await expect(page.getByText('Не включается', { exact: true })).toBeVisible();
-
-	await page.mouse.move(0, 0);
-	await expect(total).toBeHidden();
-
-	// A click at once, before the pause is over, opens the order; the brief does not come later over
-	// the order's panel.
+	await expect(preview).toBeVisible();
+	await expect(preview).toContainText(o.model);
+	await expect(preview).toContainText(o.malfunction);
+	await expect(preview.getByText('200 ₽', { exact: true })).toBeVisible();
+	await expect(preview.getByText('2 300 ₽', { exact: true })).toBeVisible();
+	await expect(row).toHaveAttribute('aria-expanded', 'false');
 	await row.click();
-	await expect(orderPanelOf(page, o.id)).toBeVisible();
+	await expect(preview).toBeHidden();
+	await expect(row).toHaveAttribute('aria-expanded', 'true');
+	await expect(panel.getByRole('button', { name: 'Открыть заказ' })).toBeVisible();
+	await row.click();
+	await page.mouse.move(0, 0);
+	await row.hover();
+	await expect(preview).toBeVisible();
+	await page.mouse.move(0, 0);
+	await expect(preview).toBeHidden();
+});
+
+test('строка заказа раскрывает работы и суммы без перехода и сворачивается повторным нажатием', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const done = uniq('Замена разъёма');
+	const o = await createOrder(request, {
+		clientName: name,
+		model: uniq('M'),
+		malfunction: 'Не включается\nНе заряжается'
+	});
+	await patchOrder(request, o.id, {
+		final_price: 250000,
+		discount: 20000,
+		work_done: done,
+		warranty: '60 дней'
+	});
+	const panel = await openPanel(page, o.client_id, name);
+	const list = panel.getByRole('list', { name: 'Заказы клиента' });
+	const row = list.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
+	await expect(row).toHaveAttribute('aria-expanded', 'false');
+	await row.click();
+	await expect(orderPanelOf(page, o.id)).toBeHidden();
+	await expect(row).toHaveAttribute('aria-expanded', 'true');
+	await expect(list.getByText(done)).toBeVisible();
+	await expect(list.getByText('60 дней')).toBeVisible();
+	await expect(list.getByText('Не включается Не заряжается')).toBeVisible();
+	await expect(list.getByText('200 ₽', { exact: true })).toBeVisible();
+	await expect(list.getByText('2 300 ₽', { exact: true })).toBeVisible();
+	await expect(list.getByRole('button', { name: 'Открыть заказ' })).toBeInViewport();
+	// После быстрого нажатия не должна всплыть подсказка, у которой ещё шла задержка.
 	await page.waitForTimeout(600);
-	await expect(total).toBeHidden();
-	await expectOnTop(orderPanelOf(page, o.id));
+	await expect(page.getByRole('group', { name: `Сводка заказа № ${o.id}` })).toBeHidden();
+	await expect(page).toHaveURL(new RegExp(`/clients\\?client=${o.client_id}$`));
+	await row.click();
+	await expect(row).toHaveAttribute('aria-expanded', 'false');
+	await expect(list.getByText(done)).toBeHidden();
 });
 
 test('«Новый заказ» opens the intake with this client', async ({ page, request }) => {
@@ -485,7 +637,7 @@ test.describe('on a phone', () => {
 		await expect(page).toHaveURL(new RegExp(`client=${o.client_id}`));
 	});
 
-	test('an earlier order shows its total under the device instead of a brief', async ({
+	test('на телефоне видна сумма, по нажатию доступны скидка и подробности заказа', async ({
 		page,
 		request
 	}) => {
@@ -497,9 +649,11 @@ test.describe('on a phone', () => {
 			.getByRole('list', { name: 'Заказы клиента' })
 			.getByRole('button', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
 		await expect(row.getByText('2 300 ₽', { exact: true })).toBeVisible();
-		await row.hover();
-		await page.waitForTimeout(600);
-		await expect(page.getByText('Скидка: 200 ₽', { exact: true })).toHaveCount(0);
+		await row.click();
+		await expect(row).toHaveAttribute('aria-expanded', 'true');
+		await expect(panel.getByText('200 ₽', { exact: true })).toBeVisible();
+		await expect(panel.getByRole('button', { name: 'Открыть заказ' })).toBeInViewport();
+		await expect(orderPanelOf(page, o.id)).toBeHidden();
 	});
 
 	test('an earlier order opens from the client on the whole screen, and «← к клиенту» returns', async ({
@@ -518,10 +672,7 @@ test.describe('on a phone', () => {
 		await filterOf(page).fill(name);
 		await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
 		await expect(panelOf(page, name)).toBeVisible();
-		await panelOf(page, name)
-			.getByRole('list', { name: 'Заказы клиента' })
-			.getByRole('button', { name: new RegExp(`^№ ${older.id}(?!\\d)`) })
-			.click();
+		await openListedOrder(panelOf(page, name), older.id);
 		await expect(orderPanelOf(page, older.id)).toBeVisible();
 		await expectOnTop(orderPanelOf(page, older.id));
 		await orderPanelOf(page, older.id).getByRole('link', { name: '← к клиенту' }).click();

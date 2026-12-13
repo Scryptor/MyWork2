@@ -1,3 +1,4 @@
+import type { MergeUsers } from '$api/MergeUsers';
 import type { NewUser } from '$api/NewUser';
 import type { NewRole } from '$api/NewRole';
 import type { Role } from '$api/Role';
@@ -14,6 +15,8 @@ export const listUsers = (opts?: Pick<RequestOptions, 'quietUnauthenticated'>) =
 	request<User[]>('GET', '/users', opts);
 
 export const createUser = (body: NewUser) => request<User>('POST', '/users', { body });
+
+export const mergeUsers = (body: MergeUsers) => request<User>('POST', '/users/merge', { body });
 
 export const updateUser = (id: number, version: number, patch: UserPatch) =>
 	request<User>('PATCH', `/users/${id}`, { query: { version }, body: patch });

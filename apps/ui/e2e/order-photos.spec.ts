@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { CurrentUser } from '$api/CurrentUser';
 import type { Attachment } from '$api/Attachment';
 import { createOrder, TINY_PDF, tinyPng, uniq, uploadPhoto } from './support/api';
 
@@ -32,6 +33,22 @@ async function openCard(page: Page, id: number) {
 	await expect(cardOf(page).getByRole('heading', { name: `№ ${id}`, level: 1 })).toBeVisible();
 	await expect(cardOf(page).getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 }
+
+test('в карточке только для чтения видно, что фото нет', async ({ page, request }) => {
+	const order = await createOrder(request, { model: uniq('Просмотр') });
+	await page.route('**/api/v1/auth/me', async (route) => {
+		const response = await route.fetch();
+		const me: CurrentUser = await response.json();
+		await route.fulfill({
+			response,
+			json: { ...me, permissions: me.permissions.filter((p) => p !== 'orders_edit') }
+		});
+	});
+	await openCard(page, order.id);
+	const album = cardOf(page).getByRole('region', { name: 'Фото', exact: true });
+	await expect(album.getByText('Фотографий пока нет')).toBeVisible();
+	await expect(album.getByRole('button', { name: 'Добавить фото' })).toHaveCount(0);
+});
 
 const png = (name: string, seed: number) => ({
 	name,
@@ -263,7 +280,7 @@ test('repair fields precede device details and a large album can be folded', asy
 	for (let i = 0; i < 6; i++) await uploadPhoto(request, o.id, tinyPng(i + 1), `f${i}.png`);
 	await openCard(page, o.id);
 	const card = cardOf(page);
-	const work = card.getByRole('heading', { name: 'Неисправность и работа' });
+	const work = card.getByRole('heading', { name: 'Ремонт', exact: true });
 	const device = card.getByRole('heading', { name: 'Устройство', exact: true });
 	const workBox = await work.boundingBox();
 	const deviceBox = await device.boundingBox();

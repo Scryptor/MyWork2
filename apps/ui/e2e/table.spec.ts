@@ -96,6 +96,31 @@ test.describe('table', () => {
 		await expect(grid.locator('[role="row"][aria-selected="true"]')).toHaveCount(0);
 	});
 
+	test('щелчок по центру ячейки ставит и снимает галочку без открытия строки', async ({ page }) => {
+		const row = rowOf(page, NEWEST);
+		const check = row.getByRole('checkbox', { name: 'Выбрать строку' });
+		const cell = row.getByRole('gridcell').filter({ has: page.getByRole('checkbox') });
+		// Кликаем по видимому квадрату. Сам прозрачный input в WebKit мог быть смещён.
+		await cell.click();
+		await expect(check).toBeChecked();
+		await expect(sectionOf(page).getByText('Выбрано 1')).toBeVisible();
+		await expect(row).not.toHaveAttribute('aria-current');
+		await expect(gridOf(page)).toBeFocused();
+		await cell.click();
+		await expect(check).not.toBeChecked();
+		await expect(sectionOf(page).getByText('Выбрано 1')).toBeHidden();
+	});
+
+	test('галочка в заголовке работает по центру и у края ячейки', async ({ page }) => {
+		const header = gridOf(page)
+			.getByRole('columnheader')
+			.filter({ has: page.getByRole('checkbox') });
+		await header.click();
+		await expect(sectionOf(page).getByText('Выбрано 2 500')).toBeVisible();
+		await header.click({ position: { x: 3, y: 14 } });
+		await expect(sectionOf(page).getByText(/^Выбрано/)).toBeHidden();
+	});
+
 	test('Shift+click selects a range, the selection bar counts it and clears it', async ({
 		page
 	}) => {

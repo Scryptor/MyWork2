@@ -30,8 +30,9 @@
 	let {
 		editor,
 		issued,
-		editable = false
-	}: { editor: OrderEditor; issued: boolean; editable?: boolean } = $props();
+		editable = false,
+		open = $bindable(false)
+	}: { editor: OrderEditor; issued: boolean; editable?: boolean; open?: boolean } = $props();
 	const t = ru.order.dates;
 	let today = $state(isoDay(serverClock.now()));
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
@@ -40,7 +41,6 @@
 		editor.order.issued_at ? parseLocalDateTime(editor.order.issued_at) : null
 	);
 	const elapsed = $derived(issuedAt ? dayNumber(now) - dayNumber(issuedAt) : null);
-	let open = $state(false);
 	let busy = $state(false);
 	let error = $state('');
 	let base = $state.raw<Order | null>(null);

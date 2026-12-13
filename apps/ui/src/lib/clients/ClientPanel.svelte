@@ -2,10 +2,10 @@
      orders (each opens the order panel over this one, with «← к клиенту») and «Новый заказ». On a phone it
      fills the screen. Which client is open lives in the address of «Клиенты». -->
 <script lang="ts">
-	import { display } from '#lib/design/prefs.svelte.js';
 	import Merge from '@lucide/svelte/icons/merge';
 	import Phone from '@lucide/svelte/icons/phone';
 	import Plus from '@lucide/svelte/icons/plus';
+	import UsersRound from '@lucide/svelte/icons/users-round';
 	import { untrack } from 'svelte';
 	import type { Client } from '$api/Client';
 	import type { ClientListItem } from '$api/ClientListItem';
@@ -13,14 +13,19 @@
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { getClient, mergedClient, similarClients } from '#lib/api/clients.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { countLabel, dialNumber, displayName } from '#lib/format/index.js';
+	import { display } from '#lib/design/prefs.svelte.js';
+	import { countLabel, dialNumber, displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { intake } from '#lib/intake/intake.svelte.js';
 	import { orderPanel, type PanelOptions } from '#lib/orders/panel.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -72,6 +77,7 @@
 	let successor = $state.raw<Client | null>(null);
 	let sources = $state.raw<string[]>([]);
 	let similar = $state.raw<ClientListItem[]>([]);
+	let similarExpanded = $derived(similar.length === 1);
 
 	const client = $derived(editor?.client ?? null);
 	const canEdit = $derived(app.can('clients_edit') || app.can('orders_edit'));
@@ -80,6 +86,8 @@
 	let picking = $state(false);
 	const errors = $derived(clientFieldErrors(editor?.autosave.error ?? null));
 	const mainPhone = $derived(client?.phones[0]?.phone ?? '');
+	const canCall = $derived(display.phone && !!mainPhone);
+	const compact = $derived(display.phone && display.value.layoutWidth < 320);
 	const title = $derived(client ? clientTitle(client) : t.number(clientId ?? 0));
 
 	// «Откуда узнали», asked again at every opening: settings may have changed.
@@ -227,7 +235,50 @@
 	}
 </script>
 
-<SlideOver bind:open={() => clientId !== null, (v) => !v && void close()} {title}>
+{#snippet footer()}
+	<div class="actions" class:compact>
+		{#if canCall}
+			{#if compact}
+				<Button
+					class="call"
+					href="tel:{dialNumber(mainPhone)}"
+					icon={Phone}
+					aria-label={ru.order.call}
+				/>
+			{:else}
+				<Button size="sm" href="tel:{dialNumber(mainPhone)}" icon={Phone}>{ru.order.call}</Button>
+			{/if}
+		{/if}
+		{#if canMerge}
+			{#if display.phone}
+				<IconButton
+					label={t.mergeWith}
+					icon={Merge}
+					variant="secondary"
+					onclick={() => (picking = true)}
+				/>
+			{:else}
+				<Button icon={Merge} onclick={() => (picking = true)}>{t.mergeWith}</Button>
+			{/if}
+		{/if}
+		{#if client && canIntake}
+			<Button
+				class="new-order"
+				variant="primary"
+				size={display.phone ? 'sm' : 'md'}
+				icon={compact ? undefined : Plus}
+				onclick={() => intake.open({ clientId: client.id })}>{t.newOrder}</Button
+			>
+		{/if}
+	</div>
+{/snippet}
+
+<SlideOver
+	grouped
+	bind:open={() => clientId !== null, (v) => !v && void close()}
+	{title}
+	footer={client && (canCall || canMerge || canIntake) ? footer : undefined}
+>
 	{#snippet actions()}
 		{#if client && clientId === client.id && app.can('clients_view')}
 			{#key client.id}
@@ -239,6 +290,12 @@
 		{#if client && editor}
 			<p class="meta num">
 				<span>{t.number(client.id)}</span>
+				{#if mainPhone && !display.phone}
+					<a class="phone" href="tel:{dialNumber(mainPhone)}">
+						<Phone size={14} aria-hidden="true" />{formatPhone(mainPhone)}
+					</a>
+				{/if}
+				{#if client.blacklisted}<Badge tone="danger">{t.blacklisted}</Badge>{/if}
 				<SaveIndicator {editor} />
 			</p>
 		{/if}
@@ -249,31 +306,37 @@
 			{@const ed = editor}
 			{#key ed}
 				{#if similar.length > 0}
-					<Callout tone="info" title={t.similar(similar.length)}>
-						<p class="hint">{t.similarHint}</p>
-						<ul class="similar">
-							{#each similar as s (s.id)}
-								<li>
-									<button type="button" class="link" onclick={() => onopenclient(s.id)}>
-										<span>{displayName(s.full_name) || t.noName}</span>
-										<span class="muted num"
-											>{[phonesText(s.phones), countLabel(s.orders_count, ru.orders.forms)]
-												.filter(Boolean)
-												.join(' · ')}</span
-										>
-									</button>
-									{#if canMerge}
-										<Button
-											size="sm"
-											variant="ghost"
-											onclick={() => onmerge?.([client.id, s.id], { [s.id]: s.orders_count })}
-											>{t.mergeWithThis}</Button
-										>
-									{/if}
-								</li>
-							{/each}
-						</ul>
-					</Callout>
+					<Card padding="none">
+						<Disclosure
+							title={t.similar(similar.length)}
+							icon={UsersRound}
+							bind:expanded={similarExpanded}
+						>
+							<p class="hint">{t.similarHint}</p>
+							<ul class="similar">
+								{#each similar as s (s.id)}
+									<li>
+										<button type="button" class="link" onclick={() => onopenclient(s.id)}>
+											<span>{displayName(s.full_name) || t.noName}</span>
+											<span class="muted num"
+												>{[phonesText(s.phones), countLabel(s.orders_count, ru.orders.forms)]
+													.filter(Boolean)
+													.join(' · ')}</span
+											>
+										</button>
+										{#if canMerge}
+											<Button
+												size="sm"
+												variant="ghost"
+												onclick={() => onmerge?.([client.id, s.id], { [s.id]: s.orders_count })}
+												>{t.mergeWithThis}</Button
+											>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						</Disclosure>
+					</Card>
 				{/if}
 				<ClientFields
 					client={ed.client}
@@ -287,10 +350,10 @@
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
 				/>
+				<ClientOrders clientId={client.id} onopen={openOrder} />
 				{#if app.can('clients_view')}
 					<ClientFiles clientId={client.id} />
 				{/if}
-				<ClientOrders clientId={client.id} onopen={openOrder} />
 			{/key}
 		{:else if successor}
 			{@const next = successor}
@@ -317,21 +380,6 @@
 			</div>
 		{/if}
 	</div>
-
-	{#snippet footer()}
-		{#if display.phone && mainPhone}
-			<Button href="tel:{dialNumber(mainPhone)}" icon={Phone}>{ru.order.call}</Button>
-		{/if}
-		<span class="grow"></span>
-		{#if client && canMerge}
-			<Button icon={Merge} onclick={() => (picking = true)}>{t.mergeWith}</Button>
-		{/if}
-		{#if client && canIntake}
-			<Button variant="primary" icon={Plus} onclick={() => intake.open({ clientId: client.id })}
-				>{t.newOrder}</Button
-			>
-		{/if}
-	{/snippet}
 </SlideOver>
 
 {#if client && canMerge}
@@ -347,7 +395,8 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-1-5);
+		gap: var(--space-1) var(--space-2);
+		overflow-wrap: anywhere;
 		margin: 0;
 		color: var(--text-3);
 		font-size: var(--text-sm);
@@ -355,7 +404,17 @@
 	.content {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
+	}
+	.phone {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		color: var(--accent-text);
+		text-decoration: none;
+	}
+	.phone:hover {
+		text-decoration: underline;
 	}
 	.loading {
 		display: flex;
@@ -363,7 +422,7 @@
 		gap: var(--space-3);
 	}
 	.hint {
-		margin: 0 0 var(--space-1);
+		margin: 0;
 		color: var(--text-2);
 		font-size: var(--text-sm);
 	}
@@ -379,16 +438,23 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1);
+	}
+	.similar li + li {
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-1);
 	}
 	.link {
 		display: inline-flex;
-		flex-wrap: wrap;
-		column-gap: var(--space-2);
+		flex: 1 1 11rem;
+		flex-direction: column;
+		justify-content: center;
+		min-width: 0;
+		overflow-wrap: anywhere;
 		padding: 0;
 		border: 0;
 		background: transparent;
-		color: var(--accent);
+		color: var(--accent-text);
 		font: inherit;
 		text-align: left;
 		cursor: pointer;
@@ -399,11 +465,27 @@
 	.muted {
 		color: var(--text-3);
 	}
-	.grow {
-		flex: 1;
+	.actions {
+		display: flex;
+		align-items: center;
+		width: 100%;
+		min-width: 0;
+		gap: var(--space-2);
+	}
+	.compact {
+		gap: var(--space-1);
+	}
+	.actions :global(.call) {
+		width: var(--control-md);
+		padding-inline: 0;
+	}
+	.actions :global(.new-order) {
+		min-width: 0;
+		margin-inline-start: auto;
 	}
 	@media (pointer: coarse) {
-		.link {
+		.link,
+		.phone {
 			min-height: var(--control-md);
 		}
 	}

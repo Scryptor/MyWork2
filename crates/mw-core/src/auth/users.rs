@@ -1,3 +1,6 @@
+mod merge;
+pub use merge::MergeUsers;
+
 use std::collections::HashMap;
 use std::fmt;
 
@@ -276,7 +279,7 @@ fn accounts_after(
 /// может войти ([`signs_in`]), с правом `users_manage`, хотя до него либо такой был, либо система
 /// была в открытом режиме (никто не может войти), а после кто-то может. Уже нарушенное состояние
 /// (входящие пользователи без администратора) посторонние правки не блокирует.
-/// Единственная проверка для `create_user`, `update_user`, `set_password` и `update_role`.
+/// Единственная проверка для `create_user`, `update_user`, `set_password`, `merge_users` и `update_role`.
 pub(super) fn would_lock_out(
     before: (&[(bool, i64)], &HashMap<i64, PermissionSet>),
     after: (&[(bool, i64)], &HashMap<i64, PermissionSet>),

@@ -31,6 +31,39 @@ function recordingAutosave() {
 }
 
 describe('ClientFields', () => {
+	it('объединяет ФИО, номера и адрес в контактах, а условия обслуживания и заметку — в блоке сервиса', () => {
+		const { autosave } = recordingAutosave();
+		render(ClientFields, { client: client(5, { phones: PHONES }), autosave, sources: [] });
+		const contacts = within(screen.getByRole('region', { name: 'Контакты' }));
+		for (const name of ['ФИО', 'Телефон', 'Пометка', 'Номер 2', 'Пометка 2', 'Адрес']) {
+			expect(contacts.getByRole('textbox', { name })).toBeVisible();
+		}
+		expect(contacts.getByRole('button', { name: '＋ номер' })).toBeVisible();
+		const service = within(screen.getByRole('region', { name: 'Для сервиса' }));
+		expect(service.getByRole('combobox', { name: 'Откуда узнали' })).toBeVisible();
+		expect(service.getByRole('textbox', { name: 'Персональная скидка' })).toBeVisible();
+		expect(service.getByRole('textbox', { name: 'Заметка' })).toBeVisible();
+		expect(service.getByRole('switch', { name: 'Чёрный список' })).toBeVisible();
+		autosave.dispose();
+	});
+
+	it('без права редактирования контакты остаются видны и нельзя менять номера', () => {
+		const { autosave } = recordingAutosave();
+		render(ClientFields, {
+			client: client(5, { phones: PHONES }),
+			autosave,
+			sources: [],
+			readonly: true
+		});
+		const contacts = within(screen.getByRole('region', { name: 'Контакты' }));
+		expect(contacts.getByRole('textbox', { name: 'Номер 2' })).toBeDisabled();
+		expect(contacts.queryByRole('button', { name: '＋ номер' })).toBeNull();
+		expect(contacts.queryByRole('button', { name: 'Сделать основным' })).toBeNull();
+		expect(contacts.queryByRole('button', { name: /^Убрать номер/ })).toBeNull();
+		expect(screen.getByRole('switch', { name: 'Чёрный список' })).toBeDisabled();
+		autosave.dispose();
+	});
+
 	it('a number erased with Backspace is never sent in pieces; the old one stays', async () => {
 		const { autosave, saved, asked } = recordingAutosave();
 		render(ClientFields, { client: client(5, { phones: PHONES }), autosave, sources: [] });

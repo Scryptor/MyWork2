@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { parseDate } from '@internationalized/date';
+import type { ServicePoint } from '$api/ServicePoint';
 import {
 	createOrder,
 	deleteOrder,
@@ -35,6 +36,157 @@ async function openCard(page: Page, id: number) {
 	await expect(cardOf(page).getByRole('heading', { name: `№ ${id}`, level: 1 })).toBeVisible();
 	await expect(cardOf(page).getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 }
+
+for (const width of [1366, 390]) {
+	test(`при прокрутке карточки номер и действия остаются на месте, поля видны под ними при ширине ${width}`, async ({
+		page,
+		request
+	}) => {
+		await page.setViewportSize({ width, height: 720 });
+		const order = await createOrder(request, { model: uniq('Прокрутка') });
+		await openCard(page, order.id);
+		const card = cardOf(page);
+		const toolbar = [
+			card.getByRole('heading', { level: 1, name: `№ ${order.id}` }),
+			card.getByRole('button', { name: 'Назад', exact: true }),
+			card.getByRole('button', { name: 'Открыть папку заказа', exact: true }),
+			card.getByRole('button', { name: /^Выдать/ }),
+			card.getByRole('button', { name: 'Печать', exact: true }),
+			width === 390
+				? card.getByRole('button', { name: /^Статус:/ })
+				: card.getByRole('radio', { name: 'Диагностика' })
+		];
+		const draft = card.getByRole('textbox', { name: 'Новая запись' });
+		const fault = card.getByRole('textbox', { name: 'Неисправность' });
+		await expect(draft).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		await expect(draft).not.toBeInViewport();
+		for (const item of toolbar) await expect(item).toBeInViewport({ ratio: 0.99 });
+		const initial = await Promise.all(toolbar.map(async (item) => (await item.boundingBox())!));
+		const bottom = Math.max(...initial.map((box) => box.y + box.height));
+
+		await draft.click();
+		await expect(draft).toBeFocused();
+		await expect(draft).toBeInViewport({ ratio: 0.99 });
+		await expect(fault).not.toBeInViewport();
+		expect((await draft.boundingBox())!.y).toBeGreaterThanOrEqual(bottom);
+		for (const [i, item] of toolbar.entries()) {
+			await expect(item).toBeInViewport({ ratio: 0.99 });
+			expect(Math.abs((await item.boundingBox())!.y - initial[i]!.y)).toBeLessThan(1);
+		}
+
+		// Возврат к полю с клавиатуры не должен увести его под закреплённые кнопки.
+		await fault.focus();
+		await expect(fault).toBeFocused();
+		await expect(fault).toBeInViewport({ ratio: 0.99 });
+		expect((await fault.boundingBox())!.y).toBeGreaterThanOrEqual(bottom);
+		if (width === 390) {
+			const files = card.getByRole('tab', { name: 'Файлы' });
+			const tabY = (await files.boundingBox())!.y;
+			await fault.fill('Нет изображения');
+			await expect(card.getByText('✓ Сохранено')).toBeInViewport();
+			expect(Math.abs((await files.boundingBox())!.y - tabY)).toBeLessThan(1);
+
+			await draft.focus();
+			await expect(files).toBeInViewport();
+			await files.click();
+			await expect(regionOf(page, 'Фото')).toBeInViewport();
+			await card.getByRole('tab', { name: 'Заказ' }).click();
+			await expect(regionOf(page, 'Клиент')).toBeInViewport();
+		}
+	});
+}
+
+test.describe('Низкий экран', () => {
+	test.use({ hasTouch: true, viewport: { width: 640, height: 360 } });
+
+	test('в горизонтальном режиме при 150 % кнопки не обрезаются', async ({ page, request }) => {
+		await page.addInitScript(() =>
+			localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+		);
+		const order = await createOrder(request, {
+			model: uniq('Поворот'),
+			status_id: await statusId(request, 'Согласование с клиентом')
+		});
+		await openCard(page, order.id);
+		const card = cardOf(page);
+		for (const name of [/^Выдать/, /^Печать$/, /^Статус:/, /^Открыть папку заказа$/]) {
+			await expect(card.getByRole('button', { name })).toBeInViewport({ ratio: 0.99 });
+		}
+		const draft = card.getByRole('textbox', { name: 'Новая запись' });
+		await draft.focus();
+		await expect(draft).toBeInViewport({ ratio: 0.99 });
+		await expect(card.getByRole('button', { name: /^Выдать/ })).toBeInViewport({ ratio: 0.99 });
+	});
+});
+
+test('карточка разделена на блоки, три списка над работами и один заголовок фото', async ({
+	page,
+	request
+}) => {
+	await page.setViewportSize({ width: 1366, height: 768 });
+	const created = await request.post('/api/v1/service-points', { data: { name: uniq('Точка') } });
+	await expect(created).toBeOK();
+	const point: ServicePoint = await created.json();
+	const rack = await request.post('/api/v1/stock/racks', {
+		data: {
+			code: 'R' + uniq().slice(-6).toUpperCase(),
+			label: uniq('Стеллаж'),
+			shelves: 2,
+			cells_per_shelf: 2,
+			service_point_id: point.id
+		}
+	});
+	await expect(rack).toBeOK();
+	const order = await createOrder(request, { model: uniq('Блоки'), service_point_id: point.id });
+	await openCard(page, order.id);
+	const card = cardOf(page);
+	for (const name of ['Клиент', 'Ремонт', 'Деньги', 'Устройство', 'Для сервиса']) {
+		await expect(card.getByRole('region', { name, exact: true })).toBeVisible();
+	}
+	const side = card.getByRole('complementary');
+	await expect(side.getByText('Фото', { exact: true }).filter({ visible: true })).toHaveCount(1);
+	await expect(side.getByRole('button', { name: 'Добавить фото' })).toHaveText('Добавить фото');
+	const repair = regionOf(page, 'Ремонт');
+	const lists = ['Мастер', 'Точка', 'Место устройства'].map((name) =>
+		repair.getByRole('combobox', { name, exact: true })
+	);
+	for (const field of lists) await expect(field).toBeVisible();
+	await page.evaluate(() => document.fonts.ready);
+	const fault = (await repair.getByRole('textbox', { name: 'Неисправность' }).boundingBox())!;
+	const work = (await repair.getByRole('textbox', { name: 'Выполненные работы' }).boundingBox())!;
+	const boxes = await Promise.all(lists.map(async (field) => (await field.boundingBox())!));
+	for (const [i, box] of boxes.entries()) {
+		expect(box.y).toBeGreaterThan(fault.y + fault.height);
+		expect(Math.abs(box.y - boxes[0]!.y)).toBeLessThan(1);
+		if (i > 0) expect(box.x).toBeGreaterThan(boxes[i - 1]!.x + boxes[i - 1]!.width);
+		expect(box.y + box.height).toBeLessThan(work.y);
+	}
+	expect(Math.abs(work.x - fault.x)).toBeLessThan(1);
+	expect(Math.abs(work.width - fault.width)).toBeLessThan(1);
+});
+
+test('длинный список статусов в карточке можно развернуть и свернуть', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, {
+		model: uniq('Этапы'),
+		status_id: await statusId(request, 'Диагностика')
+	});
+	for (const name of ['Согласовано', 'Принят в работу', 'Ждёт запчасть']) {
+		await setStatus(request, order.id, await statusId(request, name));
+	}
+	await openCard(page, order.id);
+	const statuses = regionOf(page, 'Статусы и сроки');
+	await expect(statuses.getByRole('listitem')).toHaveCount(3);
+	await expect(statuses).toContainText('Ждёт запчасть');
+	await statuses.getByRole('button', { name: 'Все статусы (4)', expanded: false }).click();
+	await expect(statuses.getByRole('listitem')).toHaveCount(4);
+	await expect(statuses).toContainText(`Заказ № ${order.id} принят`);
+	await statuses.getByRole('button', { name: 'Свернуть статусы', expanded: true }).click();
+	await expect(statuses.getByRole('listitem')).toHaveCount(3);
+});
 
 test('full card opens from the panel and shows status history', async ({ page, request }) => {
 	const m = uniq('M');
@@ -392,17 +544,54 @@ test('closing the tab with unsaved text asks first', async ({ page, request }) =
 	expect(page.isClosed()).toBe(false);
 });
 
-test('the whole history comes by pages of 50', async ({ page, request }) => {
+test('короткая история занимает высоту записей и не добавляет остановку для Tab', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('История') });
+	await openCard(page, o.id);
+	const history = regionOf(page, 'История изменений');
+	const entries = history.getByRole('group', { name: 'История изменений' });
+	await expect(entries.getByRole('listitem')).toHaveCount(1);
+	await expect(entries).not.toHaveAttribute('tabindex', '0');
+	expect(await entries.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+	expect((await entries.boundingBox())!.height).toBeLessThanOrEqual(
+		(await entries.getByRole('list').boundingBox())!.height + 1
+	);
+});
+
+test('длинная история прокручивается под заголовком и догружается по 50 записей', async ({
+	page,
+	request
+}) => {
+	await page.setViewportSize({ width: 1366, height: 768 });
 	const o = await createOrder(request, { model: uniq('M') });
 	for (let i = 1; i <= 55; i++)
 		await patchOrder(request, o.id, { internal_comment: `Запись ${i}` });
 	await openCard(page, o.id);
 	const history = regionOf(page, 'История изменений');
-	await expect(history.getByRole('listitem')).toHaveCount(50);
-	await history.getByRole('button', { name: 'Показать ещё' }).click();
-	// 55 edits and the intake.
-	await expect(history.getByRole('listitem')).toHaveCount(56);
-	await expect(history.getByRole('button', { name: 'Показать ещё' })).toHaveCount(0);
+	const heading = history.getByRole('heading', { name: 'История изменений' });
+	const entries = history.getByRole('group', { name: 'История изменений' });
+	const more = entries.getByRole('button', { name: 'Показать ещё' });
+	await expect(entries.getByRole('listitem')).toHaveCount(50);
+	await expect(entries).toHaveAttribute('tabindex', '0');
+	await history.scrollIntoViewIfNeeded();
+	await entries.focus();
+	await expect(heading).toBeInViewport();
+	await expect(more).not.toBeInViewport();
+	const top = (await heading.boundingBox())!.y;
+	const height = (await history.boundingBox())!.height;
+	await entries.press('End');
+	await expect(more).toBeInViewport({ ratio: 0.99 });
+	expect(Math.abs((await heading.boundingBox())!.y - top)).toBeLessThan(1);
+	await more.click();
+	await expect(entries.getByRole('listitem')).toHaveCount(56);
+	await expect(more).toHaveCount(0);
+	expect(Math.abs((await history.boundingBox())!.height - height)).toBeLessThan(1);
+	await expect(entries.getByRole('listitem').first()).not.toBeInViewport();
+	await entries.press('End');
+	await expect(entries.getByRole('listitem').last()).toBeInViewport({ ratio: 0.99 });
+	await expect(heading).toBeInViewport();
 });
 
 test('crossing 1024px does not rebuild the card: the focus stays in the field', async ({
@@ -536,6 +725,10 @@ test('правка дат в карточке сохраняет день при
 	const d = page.getByRole('dialog', { name: 'Даты заказа' });
 	await d.getByRole('textbox', { name: 'Дата приёма' }).fill('02.03.2026');
 	await d.getByRole('textbox', { name: 'Дата выдачи' }).fill('06.03.2026');
+	// Переход на вкладки сохраняет открытый диалог и введённые даты.
+	await page.setViewportSize({ width: 820, height: 780 });
+	await expect(page.getByRole('tablist', { includeHidden: true })).toBeVisible();
+	await expect(d).toBeVisible();
 	await d.getByRole('button', { name: 'Сохранить' }).click();
 	await expect(d).toBeHidden();
 	const fresh = await fetchOrder(request, o.id);

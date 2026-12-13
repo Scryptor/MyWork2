@@ -2,6 +2,7 @@
      the last key or on leaving the field, choices and switches at once. A conflict with another computer
      marks the disputed fields with «Оставить моё» / «Взять новое». -->
 <script lang="ts">
+	import { display } from '#lib/design/prefs.svelte.js';
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -119,7 +120,7 @@
 		onflashend?: (field: OrderField) => void;
 		/** «открыть» at the client: the panel closes before «Клиенты» opens; without it a plain link. */
 		onopenclient?: (e: MouseEvent) => void;
-		/** В панели записи мастеров идут рядом с внутренней заметкой. */
+		/** Записи мастеров идут рядом с внутренней заметкой. */
 		comments?: Snippet;
 		warrantyCases: WarrantyCases;
 		onwarranty: (e: MouseEvent) => void;
@@ -130,6 +131,7 @@
 
 	const t = ru.order;
 	const panel = $derived(!editDevice);
+	const padding = $derived(panel || display.phone ? 'sm' : 'md');
 	const LABELS: Partial<Record<OrderField, string>> = {
 		device_type: t.deviceType,
 		brand: t.brand,
@@ -183,7 +185,6 @@
 	const HELP: Partial<Record<OrderField, readonly string[]>> = {
 		final_price: ru.help.order.finalPrice,
 		extra_costs: ru.help.order.extraCosts,
-		warranty: ru.help.order.warranty,
 		need_call: ru.help.order.needCall,
 		need_parts: ru.help.order.needParts
 	};
@@ -436,7 +437,7 @@
 	{/if}
 	{#if canOpenClient}
 		<a class="open-client" href={resolve(clientHref(order.client_id))} onclick={onopenclient}
-			>{ru.client.open}{#if panel}<ArrowUpRight size={14} aria-hidden="true" />{/if}</a
+			>{ru.client.open}<ArrowUpRight size={14} aria-hidden="true" /></a
 		>
 	{/if}
 {/snippet}
@@ -543,7 +544,7 @@
 		<Textarea
 			id={idOf('work_done')}
 			label={t.workDone}
-			placeholder={panel ? t.workHint : undefined}
+			placeholder={t.workHint}
 			focusShortcut={workspaceKeys.value.workDone}
 			disabled={readonly}
 			bind:value={() => shown('work_done'), (v) => autosave.edit('work_done', v)}
@@ -572,9 +573,6 @@
 				(v) => autosave.commit('master_user_id', masterOf(v))
 			}
 		/>
-		{#if editDevice}
-			{@render dispute('master_user_id')}
-		{/if}
 	</div>
 	{#if app.points.length > 0}
 		<div
@@ -592,9 +590,6 @@
 					(v) => autosave.commit('service_point_id', v === null || v === NO_POINT ? null : v)
 				}
 			/>
-			{#if editDevice}
-				{@render dispute('service_point_id')}
-			{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -628,9 +623,6 @@
 					(v) => autosave.commit('storage_cell', cells.find((c) => c.value === v)?.ref ?? null)
 				}
 			/>
-			{#if editDevice}
-				{@render dispute('storage_cell')}
-			{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -641,17 +633,13 @@
 		class:flash={flash(['warranty'])}
 		onanimationend={() => endFlash(['warranty'])}
 	>
-		<div class:term={panel}>
-			{#if panel}
-				<div class="term-label">
-					<label for={idOf('warranty')}>{t.warrantyTerm}</label>
-					<HelpHint title={t.warrantyTerm} text={ru.help.order.warranty} />
-				</div>
-			{/if}
+		<div class="term">
+			<div class="term-label">
+				<label for={idOf('warranty')}>{t.warrantyTerm}</label>
+				<HelpHint title={t.warrantyTerm} text={ru.help.order.warranty} />
+			</div>
 			<Combobox
 				id={idOf('warranty')}
-				label={editDevice ? t.warrantyTerm : undefined}
-				help={editDevice ? HELP.warranty : undefined}
 				items={warrantyItems}
 				disabled={readonly}
 				hint={isNoWarranty(order) && shown('warranty') === order.warranty
@@ -666,7 +654,7 @@
 {/snippet}
 
 {#snippet repair()}
-	<Section title={panel ? t.repair : t.work} icon={panel ? Wrench : undefined} region={panel}>
+	<Section title={t.repair} icon={Wrench} region>
 		{#if app.statusById(order.status_id)?.kind !== 'issued'}
 			{#if warrantyCases.failed}
 				<Callout tone="warning">
@@ -707,29 +695,21 @@
 			{@render dispute('malfunction')}
 		</div>
 
-		{#if editDevice}
-			<div class="pair">
-				{@render completed()}
-				<div class="side">{@render assignment()}</div>
-			</div>
-		{:else}
-			<div class="assignments">
-				{@render assignment()}
-				{@render locationField()}
-			</div>
-			{@render dispute('master_user_id')}
-			{@render dispute('service_point_id')}
-			{@render dispute('storage_cell')}
-			{@render storageFailure()}
-			{@render completed()}
-			{@render warrantyField()}
-		{/if}
+		<div class="assignments">
+			{@render assignment()}
+			{@render locationField()}
+		</div>
+		{@render dispute('master_user_id')}
+		{@render dispute('service_point_id')}
+		{@render dispute('storage_cell')}
+		{@render storageFailure()}
+		{@render completed()}
+		{@render warrantyField()}
 	</Section>
 {/snippet}
 
 {#snippet paymentsBlock()}
 	<OrderPayments
-		{panel}
 		{order}
 		{payments}
 		{total}
@@ -839,20 +819,20 @@
 		</div>
 	{/if}
 
-	{#if editDevice}
-		<Section title={t.client} actions={clientActions}>
-			{@render clientLines()}
-		</Section>
-	{:else}
-		<Card padding="sm">
+	<Card {padding}>
+		{#if editDevice}
+			<Section title={t.client} icon={UserRound} actions={clientActions} region>
+				<div class="client-data">{@render clientLines()}</div>
+			</Section>
+		{:else}
 			<section class="contact" aria-label={t.client}>
 				<UserRound size={16} aria-hidden="true" />
 				<div class="contact-lines">{@render clientLines()}</div>
 				<div class="contact-actions">{@render clientActions()}</div>
 			</section>
 			{@render deviceSummary()}
-		</Card>
-	{/if}
+		{/if}
+	</Card>
 	{#if order.client_part !== null}
 		<Callout tone="info"
 			>{t.fromClient}{#if order.client_part}
@@ -860,87 +840,78 @@
 		>
 	{/if}
 
+	<Card {padding}>{@render repair()}</Card>
+	<Card {padding}>{@render paymentsBlock()}</Card>
 	{#if editDevice}
-		{@render repair()}
-		{@render storageFailure()}
-		{@render locationField()}
-		{@render paymentsBlock()}
-		<Section title={t.device}>
-			<div class="device">
-				{#each DEVICE as f (f)}
-					<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
-						{#if isChoice(f)}
-							<Combobox
+		<Card {padding}>
+			<Section title={t.device} icon={Monitor} region>
+				<div class="device">
+					{#each DEVICE as f (f)}
+						<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
+							{#if isChoice(f)}
+								<Combobox
+									id={idOf(f)}
+									label={LABELS[f]}
+									items={choiceItems[f]}
+									disabled={readonly}
+									bind:value={() => shown(f), (v) => autosave.edit(f, v)}
+									onselect={(v) => autosave.commit(f, v)}
+								/>
+							{:else if f === 'device_pattern'}
+								<PatternField
+									id={idOf(f)}
+									label={t.devicePattern}
+									disabled={readonly}
+									value={shown(f)}
+									onchange={(v) => autosave.commit(f, v)}
+								/>
+							{:else}
+								<TextInput
+									id={idOf(f)}
+									label={LABELS[f]}
+									type={f === 'device_password' ? 'password' : 'text'}
+									revealable={f === 'device_password'}
+									autocomplete="off"
+									disabled={readonly}
+									bind:value={() => shown(f), (v) => autosave.edit(f, v)}
+								/>
+							{/if}
+							{@render dispute(f)}
+						</div>
+					{/each}
+					{#each DEVICE_NOTES as f (f)}
+						<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
+							<MultiCombobox
+								bind:this={notes[f]}
 								id={idOf(f)}
-								label={LABELS[f]}
-								items={choiceItems[f]}
+								label={LABELS[f] ?? f}
+								options={(f === 'completeness'
+									? dictionaries.completeness
+									: dictionaries.condition) ?? []}
+								allowCustom
+								commitOnBlur
+								placeholder={ru.intake.pickOrType}
 								disabled={readonly}
-								bind:value={() => shown(f), (v) => autosave.edit(f, v)}
-								onselect={(v) => autosave.commit(f, v)}
+								bind:selected={
+									() => splitChips(shown(f)), (values) => autosave.commit(f, joinChips(values))
+								}
 							/>
-						{:else if f === 'device_pattern'}
-							<PatternField
-								id={idOf(f)}
-								label={t.devicePattern}
-								disabled={readonly}
-								value={shown(f)}
-								onchange={(v) => autosave.commit(f, v)}
-							/>
-						{:else}
-							<TextInput
-								id={idOf(f)}
-								label={LABELS[f]}
-								type={f === 'device_password' ? 'password' : 'text'}
-								revealable={f === 'device_password'}
-								autocomplete="off"
-								disabled={readonly}
-								bind:value={() => shown(f), (v) => autosave.edit(f, v)}
-							/>
-						{/if}
-						{@render dispute(f)}
-					</div>
-				{/each}
-			</div>
-			<div class="notes">
-				{#each DEVICE_NOTES as f (f)}
-					<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
-						<MultiCombobox
-							bind:this={notes[f]}
-							id={idOf(f)}
-							label={LABELS[f] ?? f}
-							options={(f === 'completeness'
-								? dictionaries.completeness
-								: dictionaries.condition) ?? []}
-							allowCustom
-							commitOnBlur
-							placeholder={ru.intake.pickOrType}
-							disabled={readonly}
-							bind:selected={
-								() => splitChips(shown(f)), (values) => autosave.commit(f, joinChips(values))
-							}
-						/>
-						{@render dispute(f)}
-					</div>
-				{/each}
-			</div>
-		</Section>
-
-		<Section title={t.warranty}>{@render warrantyField()}</Section>
-		<Section title={t.marks}>{@render flags()}</Section>
-		{@render internalNote()}
-	{:else}
-		<Card padding="sm">{@render repair()}</Card>
-		<Card padding="sm">{@render paymentsBlock()}</Card>
-		<Card padding="sm">
-			<Section title={t.service} icon={NotebookPen} region>
-				{@render flags()}
-				{@render internalNote()}
-				{#if comments}
-					<div class="comments">{@render comments()}</div>
-				{/if}
+							{@render dispute(f)}
+						</div>
+					{/each}
+				</div>
 			</Section>
 		</Card>
 	{/if}
+	<Card {padding}>
+		<Section title={t.service} icon={NotebookPen} region>
+			{@render flags()}
+			{@render internalNote()}
+			{#if comments}
+				<div class="comments">{@render comments()}</div>
+			{/if}
+		</Section>
+	</Card>
 </div>
 
 {#if !editDevice && !readonly}
@@ -977,7 +948,7 @@
 	.fields.panel {
 		gap: var(--space-2);
 	}
-	.panel :global(.mw-box) {
+	.fields :global(.mw-box) {
 		background: var(--surface-2);
 	}
 	.panel :global(.mw-box.multiline) {
@@ -988,6 +959,13 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		align-items: start;
+	}
+	.client-data {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--space-2) var(--space-4);
+		overflow-wrap: anywhere;
 	}
 	.contact-lines {
 		flex: 1 1 8rem;
@@ -1007,7 +985,7 @@
 		font-weight: 400;
 	}
 	.contact-actions,
-	.contact .open-client,
+	.open-client,
 	.term-label {
 		display: flex;
 		align-items: center;
@@ -1017,11 +995,15 @@
 		align-self: center;
 		margin-inline-start: auto;
 	}
-	.contact a {
+	.contact a,
+	.client-data a,
+	.open-client {
 		color: var(--accent-text);
 		text-decoration: none;
 	}
-	.contact a:hover {
+	.contact a:hover,
+	.client-data a:hover,
+	.open-client:hover {
 		text-decoration: underline;
 	}
 	.overview,
@@ -1043,8 +1025,11 @@
 	}
 	.assignments {
 		display: flex;
-		gap: var(--space-2);
+		gap: var(--space-3);
 		align-items: flex-end;
+	}
+	.panel .assignments {
+		gap: var(--space-2);
 	}
 	.assignments > .flashable {
 		flex: 1;
@@ -1052,7 +1037,7 @@
 	.assignments > .storage {
 		flex-grow: 1.16;
 	}
-	.assignments :global(.mw-box.select) {
+	.panel .assignments :global(.mw-box.select) {
 		padding-inline: var(--space-2);
 		gap: var(--space-1);
 	}
@@ -1170,13 +1155,6 @@
 	.reveal:hover {
 		color: var(--text);
 	}
-	.pair {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 11rem);
-		align-items: start;
-		gap: var(--space-3);
-	}
-	.side,
 	.password-form {
 		display: flex;
 		flex-direction: column;
@@ -1185,15 +1163,16 @@
 	}
 	.device {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(6, minmax(0, 1fr));
 		align-items: start;
 		gap: var(--space-3);
 	}
-	.notes {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		align-items: start;
-		gap: var(--space-3);
+	.device > .flashable {
+		grid-column: span 3;
+	}
+	/* Тип, бренд и модель идут в первой строке. Остальные поля образуют пары. */
+	.device > .flashable:nth-child(-n + 3) {
+		grid-column: span 2;
 	}
 	.money {
 		display: grid;
@@ -1235,9 +1214,14 @@
 			min-height: var(--control-md);
 		}
 	}
-	:global([data-width='xs']) .pair,
-	:global([data-width='xs']) .device,
-	:global([data-width='xs']) .notes,
+	:global([data-width='xs']) .fields:not(.panel) {
+		gap: var(--space-3);
+	}
+	:global([data-width='xs']) .device {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+	}
 	:global([data-width='xs']) .money {
 		grid-template-columns: minmax(0, 1fr);
 	}

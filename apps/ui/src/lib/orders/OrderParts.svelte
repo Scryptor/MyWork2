@@ -148,7 +148,7 @@
 	</Disclosure>
 {:else}
 	<div class:review={!!onreviewed} bind:this={prompt}>
-		<Section title={onreviewed ? t.check : t.title} region actions={addButton}>
+		<Section title={onreviewed ? t.check : t.title} icon={Package} region actions={addButton}>
 			{@render list()}
 			{#if onreviewed}
 				<div><Button size="sm" variant="ghost" onclick={onreviewed}>{ru.common.close}</Button></div>
