@@ -95,7 +95,10 @@ test.describe('Платежи с входом', () => {
 
 		await page.goto(`/orders/${order.id}`);
 		const card = moneyOf(page.getByRole('main'));
+		await expect(card).toContainText('Предоплата 500 ₽');
+		await expect(paymentRows(card)).toHaveCount(1);
 		await card.getByRole('button', { name: 'Внести предоплату…' }).click();
+		await expect(dialog).toBeVisible();
 		await expect(dialog.getByRole('textbox', { name: /^Сумма/ })).toHaveValue('');
 		await takePayment(dialog, '700');
 		await expect(paymentRows(card)).toHaveCount(2);

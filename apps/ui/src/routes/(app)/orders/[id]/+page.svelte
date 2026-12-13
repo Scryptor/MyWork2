@@ -335,6 +335,18 @@
 		tab = value;
 		if (scrollArea) scrollArea.scrollTop = 0;
 	}
+
+	// В низком окне WebKit при фокусе показывает только первую строку поля.
+	// После штатной прокрутки доводим поле до ближайшего края видимой области.
+	function revealTextArea(event: FocusEvent) {
+		const field = event.target;
+		if (!(field instanceof HTMLTextAreaElement)) return;
+		requestAnimationFrame(() => {
+			if (document.activeElement !== field) return;
+			field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		});
+	}
+
 	let warrantyTarget = $state<number | null>(null);
 	let warrantySection = $state<HTMLElement | null>(null);
 
@@ -666,7 +678,7 @@
 			hideList={display.cardColumns}
 			class="order-tabs"
 		>
-			<div class="scroll" bind:this={scrollArea}>
+			<div class="scroll" bind:this={scrollArea} onfocusin={revealTextArea}>
 				<div class="frame body">
 					<div class="layout" class:columns={display.cardColumns}>
 						<TabPane value="order" bare={display.cardColumns}>
@@ -943,6 +955,7 @@
 	@container order-page (max-height: 20rem) {
 		.order-page :global(.order-tabs) {
 			overflow: auto;
+			scroll-padding-block: var(--gutter);
 		}
 		:global(.order-tabs) .scroll {
 			overflow: visible;
