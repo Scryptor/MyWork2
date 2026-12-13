@@ -312,6 +312,58 @@ test('папка заказа открывается при редактиров
 	).toBeVisible();
 });
 
+test('папка заказа показывает картинки, а браузер скачивает PDF и BRD без потери оригинала', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Просмотр') });
+	const base = `/api/v1/orders/${order.id}`;
+	const pdf = Buffer.from('%PDF-1.7');
+	const board = Buffer.from('board');
+	for (const [name, data] of [
+		['плата.png', tinyPng(5)],
+		['схема.PDF', pdf],
+		['плата.brd', board]
+	] as const) {
+		const result = await request.post(`${base}/files`, {
+			params: { name },
+			headers: { 'Content-Type': 'application/octet-stream' },
+			data
+		});
+		expect(result.ok()).toBe(true);
+	}
+
+	await openCard(page, order.id);
+	await page.getByRole('button', { name: 'Открыть папку заказа' }).click();
+	const folder = page.getByRole('dialog', { name: `Файлы заказа № ${order.id}` });
+	const button = (name: string) => folder.getByRole('button', { name, exact: true });
+	const downloads: string[] = [];
+	page.on('download', (file) => downloads.push(file.suggestedFilename()));
+	await button('плата.png').click();
+	const image = page.getByRole('dialog', { name: 'плата.png' });
+	await expect(image.getByRole('img', { name: 'плата.png' })).toHaveJSProperty('naturalWidth', 2);
+	const picture = image.getByRole('img', { name: 'плата.png' });
+	const width = await picture.evaluate((el) => el.clientWidth);
+	await image.getByRole('button', { name: 'Увеличить' }).click();
+	await expect.poll(() => picture.evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+	await page.keyboard.press('Escape');
+	await expect(image).toBeHidden();
+	expect(downloads).toEqual([]);
+
+	const { readFile } = await import('node:fs/promises');
+	for (const [label, expected] of [
+		['Скачать: плата.png', tinyPng(5)],
+		['схема.PDF', pdf],
+		['плата.brd', board]
+	] as const) {
+		const saving = page.waitForEvent('download');
+		await button(label).click();
+		const file = await saving;
+		expect((await readFile(await file.path())).equals(expected)).toBe(true);
+	}
+	expect(downloads).toEqual(['плата.png', 'схема.PDF', 'плата.brd']);
+});
+
 test('папка заказа сохраняет вложенный файл больше 25 МБ и выделяет исходный заказ', async ({
 	page,
 	request

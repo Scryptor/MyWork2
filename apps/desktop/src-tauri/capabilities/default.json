@@ -18,6 +18,8 @@
 		"allow-restart-app",
 		"allow-open-folder",
 		"allow-open-work-folder",
+		"allow-prepare-order-file",
+		"allow-finish-order-file",
 		"allow-update-status",
 		"allow-check-update",
 		"allow-download-update",

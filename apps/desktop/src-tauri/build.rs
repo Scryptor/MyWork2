@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "restart_app",
     "open_folder",
     "open_work_folder",
+    "prepare_order_file",
+    "finish_order_file",
     "update_status",
     "check_update",
     "download_update",

@@ -11,6 +11,7 @@
 		CameraDialog,
 		FileDrop,
 		FileList,
+		FilePreview,
 		FolderList,
 		PhotoStrip,
 		PhotoViewer,
@@ -64,6 +65,7 @@
 	]);
 	const folderFiles: OrderFile[] = [
 		{ name: 'Прошивки', size: 0, directory: true },
+		{ name: 'Экран.png', size: 120_000, directory: false },
 		{ name: 'Дамп.bin', size: 5 * 1024 ** 3, directory: false },
 		{ name: 'Схема.pdf', size: 12_345_678, directory: false }
 	];
@@ -85,6 +87,11 @@
 		return url;
 	}
 	let viewerOpen = $state(false);
+	let fileOpen = $state(false);
+	async function samplePicture() {
+		const data = demoPhoto('teal', 640).split(',')[1]!;
+		return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' });
+	}
 	let viewerIndex = $state(0);
 	let savedCaption = $state('');
 	let savedCount = 0;
@@ -174,11 +181,24 @@
 <CameraDialog bind:open={cameraOpen} max={MAX - shot} oncapture={() => (shot += 1)} />
 
 <h3>Папка заказа</h3>
+<p class="muted">
+	Нажмите «Экран.png», чтобы посмотреть изображение и изменить масштаб. Стрелка справа скачивает
+	файл.
+</p>
 <FolderList
 	files={folderFiles}
+	fileAction={(file) =>
+		file.name === 'Экран.png' ? { label: 'Просмотреть', run: () => (fileOpen = true) } : undefined}
 	onopen={(name) => (opened = name)}
 	ondownload={(name) => (downloaded = name)}
 	ondelete={() => {}}
+/>
+<FilePreview
+	bind:open={fileOpen}
+	name="Экран.png"
+	type="image/png"
+	load={samplePicture}
+	ondownload={() => (downloaded = 'Экран.png')}
 />
 <p class="muted">Открыто в папке заказа · {opened || 'ничего'}</p>
 <h3>Список файлов</h3>

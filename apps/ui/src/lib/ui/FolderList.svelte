@@ -12,15 +12,20 @@
 	import { formatBytes } from '#lib/format/bytes.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import IconButton from './IconButton.svelte';
+	import Spinner from './Spinner.svelte';
 
 	let {
 		files,
 		onopen,
+		fileAction,
 		ondownload,
 		ondelete
 	}: {
 		files: OrderFile[];
 		onopen: (path: string) => void;
+		fileAction?: (
+			file: OrderFile
+		) => { label: string; run: () => void; busy?: boolean } | undefined;
 		ondownload: (path: string) => void;
 		ondelete?: (file: OrderFile) => void;
 	} = $props();
@@ -73,10 +78,19 @@
 						<span>{name}</span>
 					</button>
 				{:else}
-					<span class="name" class:archive={Icon === FileArchive} class:binary={Icon === FileDigit}>
-						<Icon size={18} aria-hidden="true" />
+					{@const action = fileAction?.(file)}
+					<button
+						type="button"
+						class="name"
+						class:archive={Icon === FileArchive}
+						class:binary={Icon === FileDigit}
+						title={action?.label ?? ru.media.download}
+						disabled={action?.busy}
+						onclick={action?.run ?? (() => ondownload(file.name))}
+					>
+						{#if action?.busy}<Spinner size="sm" />{:else}<Icon size={18} aria-hidden="true" />{/if}
 						<span>{name}</span>
-					</span>
+					</button>
 					<span class="size num">{formatBytes(file.size)}</span>
 				{/if}
 				<div class="actions">
@@ -148,12 +162,13 @@
 		cursor: pointer;
 		text-align: left;
 	}
-	button:hover {
+	button:hover:enabled {
 		color: var(--accent-text);
 		text-decoration: underline;
 	}
 	.name {
 		gap: var(--space-2);
+		font-weight: inherit;
 		overflow-wrap: anywhere;
 	}
 	.name :global(svg) {

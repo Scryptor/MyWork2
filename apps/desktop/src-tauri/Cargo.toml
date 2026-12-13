@@ -49,7 +49,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tokio-util = "0.7"
 base64 = "0.22"
 chrono = "0.4"
-open = "5"
+# В Windows используем системную ассоциацию напрямую, без PowerShell.
+open = { version = "5", features = ["shellexecute-on-windows"] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"
@@ -57,7 +58,7 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
 semver = "1"
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros", "process", "fs"] }
 tracing = "0.1"
 serde_json = "1"
 url = "2"

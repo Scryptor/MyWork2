@@ -10,6 +10,7 @@ mod geometry;
 pub mod launch;
 pub mod navigation;
 mod network;
+mod order_file;
 pub mod print;
 mod recovery;
 pub mod system;
@@ -49,6 +50,7 @@ const CRASH_MARK: &str = "=== ";
 /// То, что живёт, пока работает программа; отпускается по порядку в `RunEvent::Exit`.
 struct Desktop {
     running: Mutex<Option<launch::Running>>,
+    file_previews: Mutex<Option<order_file::FilePreviews>>,
     lock: Mutex<Option<DataDirLock>>,
     log: Mutex<Option<LogGuard>>,
 }
@@ -121,6 +123,7 @@ pub fn run() {
 
     let desktop = Desktop {
         running: Mutex::new(None),
+        file_previews: Mutex::new(Some(order_file::FilePreviews::default())),
         lock: Mutex::new(lock),
         log: Mutex::new(log),
     };
@@ -144,6 +147,8 @@ pub fn run() {
             system::restart_app,
             system::open_folder,
             system::open_work_folder,
+            order_file::prepare_order_file,
+            order_file::finish_order_file,
             updates::update_status,
             updates::check_update,
             updates::download_update,
@@ -386,6 +391,7 @@ fn shut_down(app: &AppHandle) {
     }
     let desktop = app.state::<Desktop>();
     let running = locked(&desktop.running).take();
+    drop(locked(&desktop.file_previews).take());
     if let Some(running) = running {
         tracing::info!("программа закрывается: остановка сервера");
         if let Err(e) = tauri::async_runtime::block_on(running.shutdown()) {
@@ -571,6 +577,8 @@ mod tests {
                 "allow-restart-app",
                 "allow-open-folder",
                 "allow-open-work-folder",
+                "allow-prepare-order-file",
+                "allow-finish-order-file",
                 "allow-update-status",
                 "allow-check-update",
                 "allow-download-update",

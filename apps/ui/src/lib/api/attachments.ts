@@ -1,7 +1,7 @@
 import type { Attachment } from '$api/Attachment';
 import type { OrderFile } from '$api/OrderFile';
 import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
-import { apiUrl, request, requestBlob, upload } from './client.js';
+import { apiUrl, request, requestBlob, requestPreview, upload } from './client.js';
 
 export const listOrderAttachments = (orderId: number) =>
 	request<Attachment[]>('GET', `/orders/${orderId}/attachments`);
@@ -34,14 +34,26 @@ export const addOrderFile = (orderId: number, file: File, path = '', signal?: Ab
 export const deleteOrderFile = (orderId: number, name: string) =>
 	request<void>('DELETE', `/orders/${orderId}/files`, { query: { name } });
 
+const downloadPath = (orderId: number) => `/orders/${orderId}/download`;
+
+export async function orderFileTicket(orderId: number, name: string, signal?: AbortSignal) {
+	const epoch = sessionEpoch();
+	const ticket = await request<string>('POST', downloadPath(orderId), { query: { name }, signal });
+	return epoch === sessionEpoch() && !signal?.aborted ? ticket : null;
+}
+
+export async function previewOrderFile(orderId: number, name: string, signal: AbortSignal) {
+	const ticket = await orderFileTicket(orderId, name, signal);
+	if (!ticket) throw new DOMException('', 'AbortError');
+	return requestPreview(downloadPath(orderId), ticket, signal, MAX_ORIGINAL_BYTES);
+}
+
 /** Браузер пишет на диск сразу, многогигабайтный файл не собирается в памяти окна. */
 export async function downloadOrderFile(orderId: number, name: string): Promise<void> {
-	const epoch = sessionEpoch();
-	const path = `/orders/${orderId}/download`;
-	const ticket = await request<string>('POST', path, { query: { name } });
-	if (epoch !== sessionEpoch()) return;
+	const ticket = await orderFileTicket(orderId, name);
+	if (!ticket) return;
 	const link = document.createElement('a');
-	link.href = apiUrl(path, { ticket });
+	link.href = apiUrl(downloadPath(orderId), { ticket });
 	link.download = name.split('/').pop() ?? name;
 	document.body.append(link);
 	link.click();
@@ -112,7 +124,14 @@ function evict(variant: AttachmentVariant): void {
  * the least recently used go first and their addresses are revoked. Concurrent requests for one picture
  * share a single fetch; failures are not kept.
  */
-export function attachmentUrl(id: number, variant: AttachmentVariant): Promise<string> {
+export function attachmentUrl(id: number, variant: AttachmentVariant): Promise<string>;
+/** Оригинал из рабочей папки не кэшируем, адрес освобождает окно просмотра. */
+export function attachmentUrl(blob: Blob): string;
+export function attachmentUrl(
+	id: number | Blob,
+	variant: AttachmentVariant = 'file'
+): Promise<string> | string {
+	if (typeof id !== 'number') return URL.createObjectURL(id);
 	const key = `${id}:${variant}`;
 	const cache = caches[variant];
 	const hit = cache.get(key);
@@ -126,7 +145,7 @@ export function attachmentUrl(id: number, variant: AttachmentVariant): Promise<s
 	const mine = generation;
 	const promise = requestBlob(`/attachments/${id}/${variant}`)
 		.then((blob) => {
-			const url = URL.createObjectURL(blob);
+			const url = attachmentUrl(blob);
 			// Cleared meanwhile (signed out): the caller of that time gets it, nobody after.
 			if (mine !== generation) {
 				setTimeout(() => URL.revokeObjectURL(url), 0);

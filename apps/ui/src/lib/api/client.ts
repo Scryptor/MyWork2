@@ -267,3 +267,31 @@ export async function requestBlob(
 ): Promise<Blob> {
 	return (await requestFile(path, opts)).blob;
 }
+
+/** У одноразовой ссылки свой допуск. Просроченный билет не завершает сеанс.
+ * При передаче через рабочее место длина может быть неизвестна заранее. */
+export async function requestPreview(
+	path: string,
+	ticket: string,
+	signal: AbortSignal,
+	limit: number
+): Promise<Blob> {
+	const headers = new Headers();
+	const response = await send('GET', path, { ticket }, { headers, signal });
+	if (!response.ok) return fail(response, 'GET', path, headers, true);
+	const reader = response.body?.getReader();
+	if (!reader) throw new Error(ru.folders.previewFailed);
+	let size = 0;
+	const parts: BlobPart[] = [];
+	if (Number(response.headers.get('Content-Length')) <= limit) {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) return new Blob(parts);
+			size += value.byteLength;
+			if (size > limit) break;
+			parts.push(value);
+		}
+	}
+	await reader.cancel();
+	throw new ApiError(413, 'validation', ru.folders.previewLimit, null);
+}

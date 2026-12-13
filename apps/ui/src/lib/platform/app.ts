@@ -1,9 +1,10 @@
-// The program of this computer: restart it and open a folder in the file manager. The commands are the
-// desktop program's own (`apps/desktop/src-tauri/src/system.rs`); a browser has neither.
+// Команды настольной программы для перезапуска, открытия файлов и папок.
 
 import type { InvokeArgs } from '@tauri-apps/api/core';
+import { orderFileTicket } from '#lib/api/attachments.js';
 import { currentSessionToken } from '#lib/api/client.js';
 import { getToken } from '#lib/api/session.js';
+import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
 
@@ -26,6 +27,16 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 
 /** Restarts the program: the server stops and the data folder is released before the new copy starts. */
 export const restartProgram = () => desktopCommand('restart_app');
+
+/** Программе достаточно номера заказа и билета на одну временную копию. */
+export async function openOrderFile(id: number, name: string): Promise<void> {
+	const epoch = sessionEpoch();
+	const ticket = await orderFileTicket(id, name);
+	if (!ticket) return;
+	await desktopCommand('prepare_order_file', { id, ticket });
+	// Если за время передачи сотрудник вышел, удаляем копию без запуска просмотрщика.
+	await desktopCommand('finish_order_file', { ticket, open: epoch === sessionEpoch() });
+}
 
 /** Показывает текущую папку копий на компьютере мастерской. */
 export const openFolder = (path: string) =>

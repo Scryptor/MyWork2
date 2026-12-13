@@ -64,7 +64,7 @@ it('подключённое рабочее место не открывает �
 	expect(screen.queryByRole('button', { name: 'Открыть в файловом менеджере' })).toBeNull();
 });
 
-it('на рабочем месте в папке клиента видны подпапки заказов, в режиме чтения доступно только скачивание', async () => {
+it('на рабочем месте в папке клиента видны подпапки заказов, в режиме чтения нельзя менять файлы', async () => {
 	rights.edit = false;
 	mockIPC(() => false);
 	vi.stubGlobal(
@@ -225,4 +225,179 @@ it('создаёт подпапку и отправляет выбранный �
 		'/api/v1/orders/8/folders?name=BIOS',
 		'/api/v1/orders/8/files?name=BIOS%2Fdump.bin'
 	]);
+});
+
+async function openFiles(
+	names: string[],
+	download: (url: string, init: RequestInit) => Response | Promise<Response>
+) {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+		}
+	);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url: string, init: RequestInit) => {
+			if (url.includes('/download?')) return download(url, init);
+			return Response.json(
+				url.endsWith('/files') ? names.map((name) => ({ name, size: 12, directory: false })) : []
+			);
+		})
+	);
+	show('order', 42);
+	await userEvent.click(screen.getByRole('button', { name: 'Открыть папку заказа' }));
+	await screen.findByText(names[0]!);
+}
+
+it.each([
+	['local', 'PCB.BRD'],
+	['client', 'board.brd'],
+	['local', 'plan.pdf'],
+	['client', 'A4.PdF']
+] as const)(
+	'в режиме %s имя %s передаёт программе только билет, стрелка скачивает отдельно',
+	async (mode, file) => {
+		const calls: unknown[] = [];
+		mockIPC((cmd, args) => {
+			if (cmd === 'network_status') return { mode };
+			calls.push([cmd, args]);
+		});
+		const requests: string[] = [];
+		await openFiles([file, 'backup.brd.exe'], (url) => {
+			requests.push(url);
+			return Response.json('once-' + requests.length);
+		});
+		const saved: string[] = [];
+		const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+			this: HTMLAnchorElement
+		) {
+			saved.push(this.download);
+		});
+		try {
+			await userEvent.click(screen.getByText(file));
+			expect(calls).toEqual([
+				['prepare_order_file', { id: 42, ticket: 'once-1' }],
+				['finish_order_file', { ticket: 'once-1', open: true }]
+			]);
+			expect(saved).toEqual([]);
+			await userEvent.click(screen.getByRole('button', { name: 'Скачать: ' + file }));
+			await userEvent.click(screen.getByText('backup.brd.exe'));
+			expect(saved).toEqual([file, 'backup.brd.exe']);
+			expect(calls).toHaveLength(2);
+			expect(requests).toEqual([
+				'/api/v1/orders/42/download?name=' + file,
+				'/api/v1/orders/42/download?name=' + file,
+				'/api/v1/orders/42/download?name=backup.brd.exe'
+			]);
+		} finally {
+			spy.mockRestore();
+		}
+	}
+);
+
+it('при смене сеанса не передаёт программе запоздавший билет', async () => {
+	const calls: string[] = [];
+	rights.edit = false;
+	mockIPC((cmd) => {
+		calls.push(cmd);
+	});
+	const ticket = Promise.withResolvers<Response>();
+	const requested = vi.fn(() => ticket.promise);
+	await openFiles(['board.brd'], requested);
+	await userEvent.click(screen.getByText('board.brd'));
+	expect(requested).toHaveBeenCalledOnce();
+	resetSession();
+	ticket.resolve(Response.json('old'));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(calls).toEqual([]);
+});
+
+it('после выхода во время загрузки программа удаляет готовую копию без открытия', async () => {
+	rights.edit = false;
+	const pending = Promise.withResolvers<void>();
+	const calls: unknown[] = [];
+	mockIPC((cmd, args) => {
+		calls.push([cmd, args]);
+		if (cmd === 'prepare_order_file') return pending.promise;
+	});
+	await openFiles(['plan.pdf'], () => Response.json('once'));
+	await userEvent.click(screen.getByText('plan.pdf'));
+	expect(calls).toEqual([['prepare_order_file', { id: 42, ticket: 'once' }]]);
+	resetSession();
+	pending.resolve();
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1]).toEqual(['finish_order_file', { ticket: 'once', open: false }]);
+});
+
+it('открывает изображение в режиме чтения и освобождает его при закрытии', async () => {
+	rights.edit = false;
+	const requests: string[] = [];
+	const revoked: string[] = [];
+	URL.createObjectURL = (blob) => 'blob:' + (blob as Blob).type;
+	URL.revokeObjectURL = (url) => {
+		revoked.push(url);
+	};
+	await openFiles(['board #1.JpG'], (url, init) => {
+		requests.push(init.method + ' ' + url);
+		return init.method === 'POST' ? Response.json('view+1') : new Response('jpg');
+	});
+	await userEvent.click(screen.getByText('board #1.JpG'));
+	const viewer = within(screen.getByRole('dialog', { name: 'board #1.JpG' }));
+	expect(await viewer.findByRole('img', { name: 'board #1.JpG' })).toHaveAttribute(
+		'src',
+		'blob:image/jpeg'
+	);
+	expect(requests).toEqual([
+		'POST /api/v1/orders/42/download?name=board+%231.JpG',
+		'GET /api/v1/orders/42/download?ticket=view%2B1'
+	]);
+	await userEvent.keyboard('{Escape}');
+	await waitFor(() => expect(revoked).toEqual(['blob:image/jpeg']));
+	expect(screen.getByRole('dialog', { name: 'Файлы заказа № 42' })).toBeVisible();
+});
+
+it('при закрытии просмотра изображения отменяет загрузку, оставляя папку открытой', async () => {
+	let signal: AbortSignal | undefined;
+	const pending = Promise.withResolvers<Response>();
+	await openFiles(['plan.png'], (_, init) => {
+		if (init.method === 'POST') return Response.json('pdf');
+		signal = init.signal ?? undefined;
+		return pending.promise;
+	});
+	await userEvent.click(screen.getByText('plan.png'));
+	expect(signal?.aborted).toBe(false);
+	await userEvent.keyboard('{Escape}');
+	expect(signal?.aborted).toBe(true);
+	pending.resolve(new Response('late'));
+	expect(screen.getByRole('dialog', { name: 'Файлы заказа № 42' })).toBeVisible();
+});
+
+it('при смене файла на большой не читает всё содержимое и оставляет кнопку скачивания', async () => {
+	const cancel = vi.fn();
+	await openFiles(['large.png'], (_, init) => {
+		if (init.method === 'POST') return Response.json('once');
+		return new Response(new ReadableStream({ cancel }), {
+			headers: { 'Content-Length': String(5 * 1024 ** 3) }
+		});
+	});
+	await userEvent.click(screen.getByText('large.png'));
+	const viewer = within(screen.getByRole('dialog', { name: 'large.png' }));
+	expect(await viewer.findByRole('alert')).toHaveTextContent('100 МБ');
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(viewer.getByRole('button', { name: 'Скачать' })).toBeEnabled();
+});
+
+it('при ошибке открытия платы показывает подсказку и не начинает скачивание снова', async () => {
+	rights.edit = false;
+	mockIPC(() => {
+		throw new Error('Назначьте программу для BRD');
+	});
+	const requested = vi.fn(() => Response.json('once'));
+	await openFiles(['pcb.brd'], requested);
+	await userEvent.click(screen.getByText('pcb.brd'));
+	expect(toast.items.at(-1)?.message).toBe('Назначьте программу для BRD');
+	expect(requested).toHaveBeenCalledOnce();
 });
