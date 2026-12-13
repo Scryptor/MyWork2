@@ -1,17 +1,25 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import type { Order } from '$api/Order';
+import { listStockRacks } from '#lib/api/stock.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
+import { rack } from '#lib/stock/places.test-helper.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createAutosave } from './autosave.js';
 import type { Conflict, OrderField, OrderValues } from './editor.svelte.js';
 import OrderFields from './OrderFields.svelte';
 
+const permissions = vi.hoisted(() => new Set(['orders_edit']));
+vi.mock('#lib/api/stock.js', async (original) => ({
+	...(await original<typeof import('#lib/api/stock.js')>()),
+	listStockRacks: vi.fn()
+}));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
-		can: (p: string) => p === 'orders_edit',
+		can: (p: string) => permissions.has(p),
 		me: { user_id: 3 },
 		points: [],
 		activePoints: [],
@@ -25,15 +33,25 @@ beforeAll(() => {
 	Element.prototype.scrollIntoView ??= () => {};
 });
 
-afterEach(() => toast.clear());
+afterEach(() => {
+	toast.clear();
+	permissions.delete('stock_view');
+});
 
-function show(masterId: number | null, master: string, conflict = false) {
+function show(
+	masterId: number | null,
+	master: string,
+	conflict = false,
+	values: Partial<Order> = {}
+) {
 	const pending = Promise.withResolvers<void>();
 	const save = vi.fn(() => pending.promise);
 	const autosave = createAutosave<OrderValues>({ save, delayMs: 600 });
 	const ontake = vi.fn();
 	const conflicts = new Map<OrderField, Conflict>();
 	if (conflict) conflicts.set('master_user_id', { mine: 3, theirs: masterId });
+	if (conflict && values.device_password)
+		conflicts.set('device_password', { mine: values.device_password, theirs: 'новое' });
 	const masters = [
 		{ id: 3, display_name: 'Антон', active: true },
 		{ id: 5, display_name: 'Борис', active: true }
@@ -41,7 +59,7 @@ function show(masterId: number | null, master: string, conflict = false) {
 	render(
 		OrderFields,
 		{
-			order: order(7, { master_user_id: masterId, master }),
+			order: order(7, { master_user_id: masterId, master, ...values }),
 			autosave,
 			dictionaries: { masters, warranty: [] },
 			payments: null,
@@ -61,6 +79,64 @@ function show(masterId: number | null, master: string, conflict = false) {
 		autosave
 	};
 }
+
+it('в сводке видны устройство и номер, после сворачивания пароль опять скрыт', async () => {
+	show(null, '', false, { device_password: 'пример', serial: 'TEST-7', completeness: 'Кабель' });
+	const toggle = screen.getByRole('button', { name: 'Сведения об устройстве' });
+	expect(toggle).toHaveTextContent('Смартфон · Тест · Модель');
+	expect(toggle).toHaveTextContent('TEST-7');
+	expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(screen.queryByRole('button', { name: 'Показать пароль' })).toBeNull();
+	await userEvent.click(toggle);
+	expect(screen.getByText('Комплектность: Кабель')).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: 'Показать пароль' }));
+	expect(screen.getByText('Пароль пример')).toBeVisible();
+	await userEvent.click(toggle);
+	await userEvent.click(toggle);
+	expect(screen.getByText('Пароль ••••')).toBeVisible();
+	expect(screen.queryByText(/пример/)).toBeNull();
+});
+
+it('спор о пароле виден и разрешается при закрытых сведениях об устройстве', async () => {
+	const { ontake } = show(5, 'Борис', true, { device_password: 'пример' });
+	expect(screen.getByRole('button', { name: 'Сведения об устройстве' })).toHaveAttribute(
+		'aria-expanded',
+		'false'
+	);
+	const dispute = screen.getByRole('group', { name: /^Пароль:/ });
+	expect(dispute).toHaveTextContent('Там: ••••');
+	await userEvent.click(within(dispute).getByRole('button', { name: 'Взять новое' }));
+	expect(ontake).toHaveBeenCalledWith('device_password');
+});
+
+it('без точек и склада между неисправностью и работами остаётся только мастер', () => {
+	const { field } = show(8, 'Прежний мастер');
+	const repair = within(screen.getByRole('region', { name: 'Ремонт' }));
+	expect(repair.getByText('отключён')).toBeVisible();
+	expect(field).toHaveTextContent(/^Прежний мастер$/);
+	expect(field).toBeDisabled();
+	expect(repair.queryByRole('combobox', { name: 'Точка' })).toBeNull();
+	expect(repair.queryByRole('combobox', { name: 'Место устройства' })).toBeNull();
+	const fault = repair.getByRole('textbox', { name: 'Неисправность' });
+	const work = repair.getByRole('textbox', { name: 'Выполненные работы' });
+	expect(fault.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(field.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(repair.getByRole('combobox', { name: 'Срок гарантии' })).toBeEnabled();
+});
+
+it('краткий код в панели сохраняет полное название стеллажа в списке', async () => {
+	permissions.add('stock_view');
+	vi.mocked(listStockRacks).mockResolvedValue([{ ...rack(9, 'B', 2, 4), label: 'Мониторы' }]);
+	show(null, '', false, { storage_cell: { rack_id: 9, shelf: 2, cell: 4 } });
+	const place = await screen.findByRole('combobox', { name: 'Место устройства' });
+	expect(place).toHaveTextContent(/^B-2-4$/);
+	expect(place).toHaveAccessibleDescription('B-2-4 · Мониторы');
+	expect(within(place).getByTitle('B-2-4 · Мониторы')).toBeVisible();
+	place.focus();
+	await userEvent.keyboard('{Enter}');
+	const options = await screen.findAllByRole('option', { hidden: true });
+	expect(options.some((o) => o.textContent?.trim() === 'B-2-4 · Мониторы')).toBe(true);
+});
 
 it('если отметку мастера сняли, отказ не мешает сохранить выполненные работы', async () => {
 	const { field, save, pending, autosave } = show(null, '-');

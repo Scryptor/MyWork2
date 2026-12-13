@@ -1,12 +1,13 @@
-<!-- «История» of the panel: the three newest entries of the order's journal, «все» leads to the card. -->
+<!-- Три последние записи журнала в панели заказа, полная история открывается в карточке. -->
 <script lang="ts">
 	import { latestCommentId } from './comment-drafts.svelte.js';
 	import { resolve } from '$app/paths';
+	import History from '@lucide/svelte/icons/history';
 	import type { AuditEntry } from '$api/AuditEntry';
 	import { orderHistory } from '#lib/api/orders.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import Section from '#lib/ui/Section.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Timeline from '#lib/ui/Timeline.svelte';
 	import { historyItems } from './history.js';
 
@@ -23,7 +24,7 @@
 		version: number;
 		/** Another reason to ask again: a part written off or given back leaves the version as it is. */
 		refresh?: number;
-		/** «все»: the full card with the whole history. */
+		/** Переход в полную карточку заказа. */
 		onall: (e: MouseEvent) => void;
 	} = $props();
 
@@ -52,29 +53,26 @@
 	});
 </script>
 
-<Section title={ru.order.history}>
-	{#snippet actions()}
-		<a class="all" href={resolve(`orders/${orderId}`)} onclick={onall}>{ru.order.allHistory}</a>
-	{/snippet}
-	{#if failed}
-		<p class="muted">{ru.order.historyFailed}</p>
-	{:else if entries}
+<Disclosure
+	title={ru.order.history}
+	icon={History}
+	meta={failed ? ru.order.historyFailed : undefined}
+	expanded
+>
+	{#if entries}
 		<Timeline
 			items={historyItems(entries)}
 			now={serverClock.now()}
 			emptyText={ru.order.historyEmpty}
 		/>
 	{/if}
-</Section>
+	<a class="all" href={resolve(`orders/${orderId}`)} onclick={onall}>{ru.order.allHistory}</a>
+</Disclosure>
 
 <style>
 	.all {
+		align-self: flex-start;
 		color: var(--accent);
-		font-size: var(--text-sm);
-	}
-	.muted {
-		margin: 0;
-		color: var(--text-3);
 		font-size: var(--text-sm);
 	}
 </style>

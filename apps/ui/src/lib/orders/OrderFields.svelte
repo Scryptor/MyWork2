@@ -3,9 +3,15 @@
      marks the disputed fields with «Оставить моё» / «Взять новое». -->
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import { untrack } from 'svelte';
+	import KeyRound from '@lucide/svelte/icons/key-round';
+	import Monitor from '@lucide/svelte/icons/monitor';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import UserRound from '@lucide/svelte/icons/user-round';
+	import Wrench from '@lucide/svelte/icons/wrench';
+	import { untrack, type Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { Client } from '$api/Client';
 	import type { Order } from '$api/Order';
@@ -29,8 +35,11 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
+	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	import { adjustmentText } from '#lib/format/money.js';
@@ -77,6 +86,7 @@
 		ontake,
 		onflashend,
 		onopenclient,
+		comments,
 		warrantyCases,
 		onwarranty
 	}: {
@@ -109,6 +119,8 @@
 		onflashend?: (field: OrderField) => void;
 		/** «открыть» at the client: the panel closes before «Клиенты» opens; without it a plain link. */
 		onopenclient?: (e: MouseEvent) => void;
+		/** В панели записи мастеров идут рядом с внутренней заметкой. */
+		comments?: Snippet;
 		warrantyCases: WarrantyCases;
 		onwarranty: (e: MouseEvent) => void;
 	} = $props();
@@ -117,6 +129,7 @@
 	const canOpenClient = $derived(app.can('clients_view') || app.can('orders_create'));
 
 	const t = ru.order;
+	const panel = $derived(!editDevice);
 	const LABELS: Partial<Record<OrderField, string>> = {
 		device_type: t.deviceType,
 		brand: t.brand,
@@ -222,6 +235,13 @@
 
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
+	// У загружаемого списка тоже есть недоступный пункт. Пометка нужна только после загрузки.
+	const inactiveMaster = $derived.by(() => {
+		const id = shown('master_user_id');
+		if (!panel || id === null || !Array.isArray(dictionaries.masters)) return;
+		if (masterOptions.items.some((item) => item.value === id && item.disabled))
+			return masterName(dictionaries.masters, id, order.master);
+	});
 
 	const statusKind = $derived(app.statusById(order.status_id)?.kind);
 	const pickupOptions = $derived.by(() => {
@@ -316,6 +336,11 @@
 
 	/** The password and the pattern key are shown (one button for both). */
 	let revealed = $state(false);
+	let deviceOpen = $state(false);
+	function showDevice(open: boolean) {
+		deviceOpen = open;
+		if (!open) revealed = false;
+	}
 	let passwordOpen = $state(false);
 	let passwordDraft = $state('');
 	let patternDraft = $state('');
@@ -403,81 +428,245 @@
 	{/if}
 {/snippet}
 
-<div class="fields" onfocusout={leave}>
-	{#if conflicts.size > 0}
-		<Callout tone="warning" title={t.conflictTitle}>{t.conflictText}</Callout>
+{#snippet clientActions()}
+	{#if app.can('clients_view')}
+		{#key order.client_id}
+			<WorkFolder kind="client" id={order.client_id} {order} {client} small />
+		{/key}
 	{/if}
+	{#if canOpenClient}
+		<a class="open-client" href={resolve(clientHref(order.client_id))} onclick={onopenclient}
+			>{ru.client.open}{#if panel}<ArrowUpRight size={14} aria-hidden="true" />{/if}</a
+		>
+	{/if}
+{/snippet}
 
-	{#if (statusKind === 'ready' && app.activePoints.length > 0) || order.pickup_point_id != null || conflicts.has('pickup_point_id')}
+{#snippet clientLines()}
+	{#if client}
+		<p class="line">
+			<span class="strong">{displayName(client.full_name)}</span>
+			{#if client.blacklisted}<Badge tone="danger">{ru.flags.blacklisted}</Badge>{/if}
+		</p>
+		{#if mainPhone}
+			<p class="line num">
+				<a href="tel:{dialNumber(mainPhone.phone)}">{formatPhone(mainPhone.phone)}</a>
+				{#if mainPhone.note}<span class="muted">{mainPhone.note}</span>{/if}
+				{#if otherPhones.length > 0 && !allPhones}
+					<button type="button" class="link" onclick={() => (allPhones = true)}>
+						{t.morePhones}
+						{countLabel(otherPhones.length, t.phoneForms)}
+					</button>
+				{/if}
+			</p>
+		{/if}
+		{#if allPhones}
+			{#each otherPhones as p, i (i)}
+				<p class="line num">
+					<a href="tel:{dialNumber(p.phone)}">{formatPhone(p.phone)}</a>
+					{#if p.note}<span class="muted">{p.note}</span>{/if}
+				</p>
+			{/each}
+		{/if}
+	{:else}
+		<p class="line muted">{t.clientNumber(order.client_id)}</p>
+	{/if}
+{/snippet}
+
+{#snippet deviceSummary()}
+	<div
+		class="flashable overview"
+		class:flash={flash(DEVICE_ALL)}
+		onanimationend={() => endFlash(DEVICE_ALL)}
+	>
+		<Disclosure
+			title={t.deviceDetails}
+			icon={Monitor}
+			inset
+			bind:expanded={() => deviceOpen, showDevice}
+		>
+			{#snippet summary()}
+				<span class="device-line">
+					<span class="strong">{deviceLine || t.device}</span>
+					{#if order.serial}<span class="muted num">{t.serial} · {order.serial}</span>{/if}
+				</span>
+			{/snippet}
+			<div class="details">
+				{#each DEVICE_NOTES as f (f)}
+					{#if order[f]}<p class="line muted">{LABELS[f]}: {order[f]}</p>{/if}
+				{/each}
+				{#if order.device_password || order.device_pattern}
+					<span class="secrets">
+						{#if order.device_password}
+							<span>{t.password} {revealed ? order.device_password : '••••'}</span>
+						{/if}
+						{#if order.device_pattern}
+							<span>
+								{t.pattern}
+								{revealed ? patternText(order.device_pattern) : '••••'}
+							</span>
+						{/if}
+						<button
+							type="button"
+							class="reveal"
+							aria-pressed={revealed}
+							aria-label={revealLabel}
+							onclick={() => (revealed = !revealed)}
+						>
+							{#if revealed}
+								<EyeOff size={16} aria-hidden="true" />
+							{:else}
+								<Eye size={16} aria-hidden="true" />
+							{/if}
+						</button>
+					</span>
+				{/if}
+				{#if !readonly}
+					<Button size="sm" icon={KeyRound} onclick={editPassword}>
+						{order.device_password || order.device_pattern
+							? t.changeDevicePassword
+							: t.addDevicePassword}
+					</Button>
+				{/if}
+			</div>
+		</Disclosure>
+		{@render dispute('device_password')}
+		{@render dispute('device_pattern')}
+	</div>
+{/snippet}
+
+{#snippet completed()}
+	<div
+		class="flashable"
+		class:flash={flash(['work_done'])}
+		onanimationend={() => endFlash(['work_done'])}
+	>
+		<Textarea
+			id={idOf('work_done')}
+			label={t.workDone}
+			placeholder={panel ? t.workHint : undefined}
+			focusShortcut={workspaceKeys.value.workDone}
+			disabled={readonly}
+			bind:value={() => shown('work_done'), (v) => autosave.edit('work_done', v)}
+		/>
+		{@render dispute('work_done')}
+	</div>
+{/snippet}
+
+{#snippet assignment()}
+	<div
+		class="flashable"
+		class:flash={flash(['master_user_id'])}
+		onanimationend={() => endFlash(['master_user_id'])}
+	>
+		<Select
+			id={idOf('master_user_id')}
+			label={t.master}
+			labelNote={inactiveMaster ? t.inactiveMaster : undefined}
+			selectedLabel={inactiveMaster}
+			items={masterOptions.items}
+			disabled={readonly ||
+				masterOptions.disabled ||
+				(!canAssignMaster && autosave.pending.master_user_id !== undefined)}
+			bind:value={
+				() => masterValue(shown('master_user_id')),
+				(v) => autosave.commit('master_user_id', masterOf(v))
+			}
+		/>
+		{#if editDevice}
+			{@render dispute('master_user_id')}
+		{/if}
+	</div>
+	{#if app.points.length > 0}
 		<div
 			class="flashable"
-			class:flash={flash(['pickup_point_id'])}
-			onanimationend={() => endFlash(['pickup_point_id'])}
+			class:flash={flash(['service_point_id'])}
+			onanimationend={() => endFlash(['service_point_id'])}
 		>
 			<Select
-				id={idOf('pickup_point_id')}
-				label={t.pickup}
-				items={pickupOptions}
+				id={idOf('service_point_id')}
+				label={t.point}
+				items={pointOptions}
 				disabled={readonly}
 				bind:value={
-					() => shown('pickup_point_id') ?? NO_POINT,
-					(v) => autosave.commit('pickup_point_id', v === NO_POINT ? null : v)
+					() => shown('service_point_id') ?? NO_POINT,
+					(v) => autosave.commit('service_point_id', v === null || v === NO_POINT ? null : v)
 				}
 			/>
-			{@render dispute('pickup_point_id')}
+			{#if editDevice}
+				{@render dispute('service_point_id')}
+			{/if}
 		</div>
 	{/if}
+{/snippet}
 
-	<Section title={t.client}>
-		{#snippet actions()}
-			{#if app.can('clients_view')}
-				{#key order.client_id}
-					<WorkFolder kind="client" id={order.client_id} {order} {client} small />
-				{/key}
-			{/if}
-			{#if canOpenClient}
-				<a class="open-client" href={resolve(clientHref(order.client_id))} onclick={onopenclient}
-					>{ru.client.open}</a
-				>
-			{/if}
-		{/snippet}
-		{#if client}
-			<p class="line">
-				<span class="strong">{displayName(client.full_name)}</span>
-				{#if client.blacklisted}<Badge tone="danger">{ru.flags.blacklisted}</Badge>{/if}
-			</p>
-			{#if mainPhone}
-				<p class="line num">
-					<a href="tel:{dialNumber(mainPhone.phone)}">{formatPhone(mainPhone.phone)}</a>
-					{#if mainPhone.note}<span class="muted">{mainPhone.note}</span>{/if}
-					{#if otherPhones.length > 0 && !allPhones}
-						<button type="button" class="link" onclick={() => (allPhones = true)}>
-							{t.morePhones}
-							{countLabel(otherPhones.length, t.phoneForms)}
-						</button>
-					{/if}
-				</p>
-			{/if}
-			{#if allPhones}
-				{#each otherPhones as p, i (i)}
-					<p class="line num">
-						<a href="tel:{dialNumber(p.phone)}">{formatPhone(p.phone)}</a>
-						{#if p.note}<span class="muted">{p.note}</span>{/if}
-					</p>
-				{/each}
-			{/if}
-		{:else}
-			<p class="line muted">{t.clientNumber(order.client_id)}</p>
-		{/if}
-	</Section>
-
-	{#if order.client_part !== null}
-		<Callout tone="info"
-			>{t.fromClient}{#if order.client_part}
-				· <strong>{order.client_part}</strong>{/if}</Callout
-		>
+{#snippet storageFailure()}
+	{#if mayStore && rackFailure}
+		<Callout tone="warning"
+			>{t.storageFailed}
+			{#snippet actions()}<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button
+				>{/snippet}
+		</Callout>
 	{/if}
-	<Section title={t.work}>
+{/snippet}
+
+{#snippet locationField()}
+	{#if mayStore && !rackFailure && cells.length}
+		<div
+			class="flashable storage"
+			class:flash={flash(['storage_cell'])}
+			onanimationend={() => endFlash(['storage_cell'])}
+		>
+			<Select
+				id={idOf('storage_cell')}
+				label={t.storage}
+				selectedLabel={panel ? (codeOf(shown('storage_cell')) ?? undefined) : undefined}
+				items={storageOptions}
+				help={t.storageHelp}
+				disabled={readonly}
+				bind:value={
+					() => codeOf(shown('storage_cell')) ?? '-',
+					(v) => autosave.commit('storage_cell', cells.find((c) => c.value === v)?.ref ?? null)
+				}
+			/>
+			{#if editDevice}
+				{@render dispute('storage_cell')}
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet warrantyField()}
+	<div
+		class="flashable"
+		class:flash={flash(['warranty'])}
+		onanimationend={() => endFlash(['warranty'])}
+	>
+		<div class:term={panel}>
+			{#if panel}
+				<div class="term-label">
+					<label for={idOf('warranty')}>{t.warrantyTerm}</label>
+					<HelpHint title={t.warrantyTerm} text={ru.help.order.warranty} />
+				</div>
+			{/if}
+			<Combobox
+				id={idOf('warranty')}
+				label={editDevice ? t.warrantyTerm : undefined}
+				help={editDevice ? HELP.warranty : undefined}
+				items={warrantyItems}
+				disabled={readonly}
+				hint={isNoWarranty(order) && shown('warranty') === order.warranty
+					? t.noWarranty
+					: undefined}
+				bind:value={() => shown('warranty'), (v) => autosave.edit('warranty', v)}
+				onselect={(v) => autosave.commit('warranty', v)}
+			/>
+		</div>
+		{@render dispute('warranty')}
+	</div>
+{/snippet}
+
+{#snippet repair()}
+	<Section title={panel ? t.repair : t.work} icon={panel ? Wrench : undefined} region={panel}>
 		{#if app.statusById(order.status_id)?.kind !== 'issued'}
 			{#if warrantyCases.failed}
 				<Callout tone="warning">
@@ -510,98 +699,37 @@
 			<Textarea
 				id={idOf('malfunction')}
 				label={t.malfunction}
+				minRows={panel ? 1 : 2}
 				focusShortcut={workspaceKeys.value.malfunction}
 				disabled={readonly}
 				bind:value={() => shown('malfunction'), (v) => autosave.edit('malfunction', v)}
 			/>
 			{@render dispute('malfunction')}
 		</div>
-		<div class="pair">
-			<div
-				class="flashable"
-				class:flash={flash(['work_done'])}
-				onanimationend={() => endFlash(['work_done'])}
-			>
-				<Textarea
-					id={idOf('work_done')}
-					label={t.workDone}
-					focusShortcut={workspaceKeys.value.workDone}
-					disabled={readonly}
-					bind:value={() => shown('work_done'), (v) => autosave.edit('work_done', v)}
-				/>
-				{@render dispute('work_done')}
-			</div>
-			<div class="side">
-				<div
-					class="flashable"
-					class:flash={flash(['master_user_id'])}
-					onanimationend={() => endFlash(['master_user_id'])}
-				>
-					<Select
-						id={idOf('master_user_id')}
-						label={t.master}
-						items={masterOptions.items}
-						disabled={readonly ||
-							masterOptions.disabled ||
-							(!canAssignMaster && autosave.pending.master_user_id !== undefined)}
-						bind:value={
-							() => masterValue(shown('master_user_id')),
-							(v) => autosave.commit('master_user_id', masterOf(v))
-						}
-					/>
-					{@render dispute('master_user_id')}
-				</div>
-				{#if app.points.length > 0}
-					<div
-						class="flashable"
-						class:flash={flash(['service_point_id'])}
-						onanimationend={() => endFlash(['service_point_id'])}
-					>
-						<Select
-							id={idOf('service_point_id')}
-							label={t.point}
-							items={pointOptions}
-							disabled={readonly}
-							bind:value={
-								() => shown('service_point_id') ?? NO_POINT,
-								(v) => autosave.commit('service_point_id', v === null || v === NO_POINT ? null : v)
-							}
-						/>
-						{@render dispute('service_point_id')}
-					</div>
-				{/if}
-			</div>
-		</div>
-	</Section>
 
-	{#if mayStore && rackFailure}
-		<Callout tone="warning"
-			>{t.storageFailed}
-			{#snippet actions()}<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button
-				>{/snippet}
-		</Callout>
-	{:else if mayStore && cells.length}
-		<div
-			class="flashable"
-			class:flash={flash(['storage_cell'])}
-			onanimationend={() => endFlash(['storage_cell'])}
-		>
-			<Select
-				id={idOf('storage_cell')}
-				label={t.storage}
-				items={storageOptions}
-				help={t.storageHelp}
-				disabled={readonly}
-				bind:value={
-					() => codeOf(shown('storage_cell')) ?? '-',
-					(v) => autosave.commit('storage_cell', cells.find((c) => c.value === v)?.ref ?? null)
-				}
-			/>
+		{#if editDevice}
+			<div class="pair">
+				{@render completed()}
+				<div class="side">{@render assignment()}</div>
+			</div>
+		{:else}
+			<div class="assignments">
+				{@render assignment()}
+				{@render locationField()}
+			</div>
+			{@render dispute('master_user_id')}
+			{@render dispute('service_point_id')}
 			{@render dispute('storage_cell')}
-		</div>
-	{/if}
+			{@render storageFailure()}
+			{@render completed()}
+			{@render warrantyField()}
+		{/if}
+	</Section>
+{/snippet}
 
+{#snippet paymentsBlock()}
 	<OrderPayments
+		{panel}
 		{order}
 		{payments}
 		{total}
@@ -652,8 +780,91 @@
 			{/each}
 		</div>
 	</OrderPayments>
+{/snippet}
+
+{#snippet flags()}
+	<div class="marks">
+		{#each ['need_call', 'need_parts'] as const as f (f)}
+			<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
+				<Switch
+					label={LABELS[f] ?? f}
+					help={HELP[f]}
+					disabled={readonly}
+					bind:checked={() => shown(f), (v) => autosave.commit(f, v)}
+				/>
+				{@render dispute(f)}
+			</div>
+		{/each}
+	</div>
+{/snippet}
+
+{#snippet internalNote()}
+	<div
+		class="flashable"
+		class:flash={flash(['internal_comment'])}
+		onanimationend={() => endFlash(['internal_comment'])}
+	>
+		<Textarea
+			id={idOf('internal_comment')}
+			label={t.comment}
+			disabled={readonly}
+			bind:value={() => shown('internal_comment'), (v) => autosave.edit('internal_comment', v)}
+		/>
+		{@render dispute('internal_comment')}
+	</div>
+{/snippet}
+
+<div class="fields" class:panel onfocusout={leave}>
+	{#if conflicts.size > 0}
+		<Callout tone="warning" title={t.conflictTitle}>{t.conflictText}</Callout>
+	{/if}
+
+	{#if (statusKind === 'ready' && app.activePoints.length > 0) || order.pickup_point_id != null || conflicts.has('pickup_point_id')}
+		<div
+			class="flashable"
+			class:flash={flash(['pickup_point_id'])}
+			onanimationend={() => endFlash(['pickup_point_id'])}
+		>
+			<Select
+				id={idOf('pickup_point_id')}
+				label={t.pickup}
+				items={pickupOptions}
+				disabled={readonly}
+				bind:value={
+					() => shown('pickup_point_id') ?? NO_POINT,
+					(v) => autosave.commit('pickup_point_id', v === NO_POINT ? null : v)
+				}
+			/>
+			{@render dispute('pickup_point_id')}
+		</div>
+	{/if}
 
 	{#if editDevice}
+		<Section title={t.client} actions={clientActions}>
+			{@render clientLines()}
+		</Section>
+	{:else}
+		<Card padding="sm">
+			<section class="contact" aria-label={t.client}>
+				<UserRound size={16} aria-hidden="true" />
+				<div class="contact-lines">{@render clientLines()}</div>
+				<div class="contact-actions">{@render clientActions()}</div>
+			</section>
+			{@render deviceSummary()}
+		</Card>
+	{/if}
+	{#if order.client_part !== null}
+		<Callout tone="info"
+			>{t.fromClient}{#if order.client_part}
+				· <strong>{order.client_part}</strong>{/if}</Callout
+		>
+	{/if}
+
+	{#if editDevice}
+		{@render repair()}
+		{@render storageFailure()}
+		{@render locationField()}
+		{@render paymentsBlock()}
 		<Section title={t.device}>
 			<div class="device">
 				{#each DEVICE as f (f)}
@@ -713,114 +924,23 @@
 				{/each}
 			</div>
 		</Section>
+
+		<Section title={t.warranty}>{@render warrantyField()}</Section>
+		<Section title={t.marks}>{@render flags()}</Section>
+		{@render internalNote()}
 	{:else}
-		<div
-			class="flashable"
-			class:flash={flash(DEVICE_ALL)}
-			onanimationend={() => endFlash(DEVICE_ALL)}
-		>
-			<Section title={t.device}>
-				{#snippet actions()}
-					{#if !readonly}
-						<Button size="sm" onclick={editPassword}>
-							{order.device_password || order.device_pattern
-								? t.changeDevicePassword
-								: t.addDevicePassword}
-						</Button>
-					{/if}
-				{/snippet}
-				{#if deviceLine}<p class="line">{deviceLine}</p>{/if}
-				{#if order.serial || order.device_password || order.device_pattern}
-					<p class="line muted num">
-						{#if order.serial}<span>{t.serial} {order.serial}</span>{/if}
-						{#if order.device_password || order.device_pattern}
-							<span class="secrets">
-								{#if order.device_password}
-									<span>{t.password} {revealed ? order.device_password : '••••'}</span>
-								{/if}
-								{#if order.device_pattern}
-									<span>
-										{t.pattern}
-										{revealed ? patternText(order.device_pattern) : '••••'}
-									</span>
-								{/if}
-								<button
-									type="button"
-									class="reveal"
-									aria-pressed={revealed}
-									aria-label={revealLabel}
-									onclick={() => (revealed = !revealed)}
-								>
-									{#if revealed}
-										<EyeOff size={16} aria-hidden="true" />
-									{:else}
-										<Eye size={16} aria-hidden="true" />
-									{/if}
-								</button>
-							</span>
-						{/if}
-					</p>
+		<Card padding="sm">{@render repair()}</Card>
+		<Card padding="sm">{@render paymentsBlock()}</Card>
+		<Card padding="sm">
+			<Section title={t.service} icon={NotebookPen} region>
+				{@render flags()}
+				{@render internalNote()}
+				{#if comments}
+					<div class="comments">{@render comments()}</div>
 				{/if}
-				{@render dispute('device_password')}
-				{@render dispute('device_pattern')}
-				{#each DEVICE_NOTES as f (f)}
-					{#if order[f]}<p class="line muted">{LABELS[f]}: {order[f]}</p>{/if}
-				{/each}
 			</Section>
-		</div>
+		</Card>
 	{/if}
-
-	<Section title={t.warranty}>
-		<div
-			class="flashable"
-			class:flash={flash(['warranty'])}
-			onanimationend={() => endFlash(['warranty'])}
-		>
-			<Combobox
-				id={idOf('warranty')}
-				label={t.warrantyTerm}
-				help={HELP.warranty}
-				items={warrantyItems}
-				disabled={readonly}
-				hint={isNoWarranty(order) && shown('warranty') === order.warranty
-					? t.noWarranty
-					: undefined}
-				bind:value={() => shown('warranty'), (v) => autosave.edit('warranty', v)}
-				onselect={(v) => autosave.commit('warranty', v)}
-			/>
-			{@render dispute('warranty')}
-		</div>
-	</Section>
-
-	<Section title={t.marks}>
-		<div class="marks">
-			{#each ['need_call', 'need_parts'] as const as f (f)}
-				<div class="flashable" class:flash={flash([f])} onanimationend={() => endFlash([f])}>
-					<Switch
-						label={LABELS[f] ?? f}
-						help={HELP[f]}
-						disabled={readonly}
-						bind:checked={() => shown(f), (v) => autosave.commit(f, v)}
-					/>
-					{@render dispute(f)}
-				</div>
-			{/each}
-		</div>
-	</Section>
-
-	<div
-		class="flashable"
-		class:flash={flash(['internal_comment'])}
-		onanimationend={() => endFlash(['internal_comment'])}
-	>
-		<Textarea
-			id={idOf('internal_comment')}
-			label={t.comment}
-			disabled={readonly}
-			bind:value={() => shown('internal_comment'), (v) => autosave.edit('internal_comment', v)}
-		/>
-		{@render dispute('internal_comment')}
-	</div>
 </div>
 
 {#if !editDevice && !readonly}
@@ -854,6 +974,122 @@
 {/if}
 
 <style>
+	.fields.panel {
+		gap: var(--space-2);
+	}
+	.panel :global(.mw-box) {
+		background: var(--surface-2);
+	}
+	.panel :global(.mw-box.multiline) {
+		padding-block: var(--space-1-5);
+	}
+	.contact {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: start;
+	}
+	.contact-lines {
+		flex: 1 1 8rem;
+		min-width: 0;
+	}
+	.contact > :global(svg) {
+		margin-top: var(--space-0-5);
+		color: var(--accent-text);
+	}
+	.contact-lines,
+	.device-line,
+	.details {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-0-5);
+		overflow-wrap: anywhere;
+		font-weight: 400;
+	}
+	.contact-actions,
+	.contact .open-client,
+	.term-label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.contact-actions {
+		align-self: center;
+		margin-inline-start: auto;
+	}
+	.contact a {
+		color: var(--accent-text);
+		text-decoration: none;
+	}
+	.contact a:hover {
+		text-decoration: underline;
+	}
+	.overview,
+	.term,
+	.comments {
+		border-top: 1px solid var(--border);
+	}
+	.flashable.overview {
+		margin-top: var(--space-2);
+		border-radius: 0;
+	}
+	.details {
+		gap: var(--space-2);
+		align-items: flex-start;
+		padding: var(--space-2) 0 0 var(--space-6);
+	}
+	.details :global(.btn) {
+		max-width: 100%;
+	}
+	.assignments {
+		display: flex;
+		gap: var(--space-2);
+		align-items: flex-end;
+	}
+	.assignments > .flashable {
+		flex: 1;
+	}
+	.assignments > .storage {
+		flex-grow: 1.16;
+	}
+	.assignments :global(.mw-box.select) {
+		padding-inline: var(--space-2);
+		gap: var(--space-1);
+	}
+	.term,
+	.comments {
+		padding-top: var(--space-2);
+	}
+	.term {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		align-items: center;
+		gap: var(--space-3);
+	}
+	.term-label {
+		font-size: var(--text-sm);
+		color: var(--text-2);
+		font-weight: 500;
+	}
+	.panel .money {
+		row-gap: var(--space-2);
+	}
+	.panel .marks {
+		justify-content: space-between;
+	}
+	:global([data-width='xs']) .details {
+		padding-left: 0;
+	}
+	:global([data-width='xs']) .assignments {
+		flex-wrap: wrap;
+	}
+	:global([data-width='xs']) .assignments > .storage {
+		flex-basis: 100%;
+	}
+	:global([data-width='xs']) .term {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-1);
+	}
 	.fields {
 		display: flex;
 		flex-direction: column;

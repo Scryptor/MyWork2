@@ -2,6 +2,7 @@
      the order sees the list; writing off and giving back need «Изменение заказов» and «Просмотр склада». A
      deleted order only shows it. The panel and the full card both use this block. -->
 <script lang="ts">
+	import Package from '@lucide/svelte/icons/package';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import { onMount } from 'svelte';
@@ -17,16 +18,19 @@
 	import StockPickDialog from '#lib/stock/StockPickDialog.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { OrderPartsState } from './parts.svelte.js';
 
 	let {
 		parts,
+		panel = false,
 		orderDeleted = false,
 		onreviewed
 	}: {
 		parts: OrderPartsState;
+		panel?: boolean;
 		orderDeleted?: boolean;
 		onreviewed?: () => void;
 	} = $props();
@@ -41,6 +45,17 @@
 	const t = ru.orderParts;
 	const canView = $derived(app.can('stock_view'));
 	const canWrite = $derived(app.can('orders_edit') && canView && !orderDeleted);
+	const count = $derived(parts.parts.length);
+	let expanded = $derived(!!parts.error || count > 0);
+	const summary = $derived(
+		parts.error
+			? t.loadFailed
+			: count
+				? formatMoney(parts.total)
+				: parts.loading
+					? ru.common.loading
+					: t.empty
+	);
 
 	let picking = $state(false);
 	let giving = $state<OrderPart | null>(null);
@@ -58,60 +73,72 @@
 	}
 </script>
 
-<div class:review={!!onreviewed} bind:this={prompt}>
-	<Section title={onreviewed ? t.check : t.title} region>
-		{#snippet actions()}
-			{#if canWrite}
-				<Button size="sm" icon={Plus} onclick={() => (picking = true)}>{t.add}</Button>
-			{/if}
-		{/snippet}
-		{#if parts.error}
-			<p class="error" role="alert">{t.loadFailed}: {parts.error}</p>
-			<div>
-				<Button size="sm" busy={parts.loading} onclick={() => void parts.load()}
-					>{ru.common.retry}</Button
-				>
-			</div>
-		{:else if parts.parts.length > 0}
-			<ul>
-				{#each parts.parts as p (p.id)}
-					<li>
-						<div class="line">
-							<span class="text">
-								{#if canView && p.item_exists && p.stock_item_id !== null}
-									<a href={resolve(stockItemHref(p.stock_item_id))}>{p.name}</a>
-								{:else}
-									{p.name}
-								{/if}
-								× {p.quantity} — <span class="num">{formatMoney(p.sum)}</span>
-							</span>
-							{#if canWrite}
-								<Button
-									size="sm"
-									variant="ghost"
-									icon={Undo2}
-									aria-label="{t.giveBack}: {p.name}"
-									busy={parts.isReturning(p.id)}
-									onclick={() => (giving = p)}>{t.giveBack}</Button
-								>
+{#snippet addButton()}
+	{#if canWrite}
+		<Button size="sm" icon={Plus} onclick={() => (picking = true)}>{t.add}</Button>
+	{/if}
+{/snippet}
+
+{#snippet list()}
+	{#if parts.error}
+		<p class="error" role="alert">{t.loadFailed}: {parts.error}</p>
+		<div>
+			<Button size="sm" busy={parts.loading} onclick={() => void parts.load()}
+				>{ru.common.retry}</Button
+			>
+		</div>
+	{:else if parts.parts.length > 0}
+		<ul>
+			{#each parts.parts as p (p.id)}
+				<li>
+					<div class="line">
+						<span class="text">
+							{#if canView && p.item_exists && p.stock_item_id !== null}
+								<a href={resolve(stockItemHref(p.stock_item_id))}>{p.name}</a>
+							{:else}
+								{p.name}
 							{/if}
-						</div>
-						<p class="meta">
-							{meta(p)}{#if !p.item_exists}<span class="num"> · {t.noItem}</span>{/if}
-						</p>
-						{#if p.places.length > 0}<p class="meta">{p.places.join(', ')}</p>{/if}
-					</li>
-				{/each}
-			</ul>
-			<p class="total num">{t.total} <strong>{formatMoney(parts.total)}</strong></p>
-		{:else if !parts.loading}
-			<p class="meta">{t.empty}</p>
-		{/if}
-		{#if onreviewed}
-			<div><Button size="sm" variant="ghost" onclick={onreviewed}>{ru.common.close}</Button></div>
-		{/if}
-	</Section>
-</div>
+							× {p.quantity} — <span class="num">{formatMoney(p.sum)}</span>
+						</span>
+						{#if canWrite}
+							<Button
+								size="sm"
+								variant="ghost"
+								icon={Undo2}
+								aria-label="{t.giveBack}: {p.name}"
+								busy={parts.isReturning(p.id)}
+								onclick={() => (giving = p)}>{t.giveBack}</Button
+							>
+						{/if}
+					</div>
+					<p class="meta">
+						{meta(p)}{#if !p.item_exists}<span class="num"> · {t.noItem}</span>{/if}
+					</p>
+					{#if p.places.length > 0}<p class="meta">{p.places.join(', ')}</p>{/if}
+				</li>
+			{/each}
+		</ul>
+		<p class="total num">{t.total} <strong>{formatMoney(parts.total)}</strong></p>
+	{:else if !parts.loading && !panel}
+		<p class="meta">{t.empty}</p>
+	{/if}
+{/snippet}
+
+{#if panel}
+	<Disclosure title={t.title} icon={Package} meta={summary} bind:expanded>
+		{#if canWrite}<div>{@render addButton()}</div>{/if}
+		{@render list()}
+	</Disclosure>
+{:else}
+	<div class:review={!!onreviewed} bind:this={prompt}>
+		<Section title={onreviewed ? t.check : t.title} region actions={addButton}>
+			{@render list()}
+			{#if onreviewed}
+				<div><Button size="sm" variant="ghost" onclick={onreviewed}>{ru.common.close}</Button></div>
+			{/if}
+		</Section>
+	</div>
+{/if}
 
 {#if canWrite}
 	<StockPickDialog bind:open={picking} {parts} />

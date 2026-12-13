@@ -28,6 +28,36 @@ const part: OrderPart = {
 
 beforeEach(() => vi.clearAllMocks());
 
+it('в панели пустой раздел запчастей раскрывается с клавиатуры, списание и ошибка видны сразу', async () => {
+	const parts: OrderPartsState = {
+		parts: [],
+		total: 0,
+		loading: false,
+		error: null,
+		adding: false,
+		revision: 0,
+		isReturning: () => false,
+		load: vi.fn(),
+		add: vi.fn(),
+		giveBack: vi.fn(),
+		detach: vi.fn()
+	};
+	const { rerender } = render(OrderParts, { parts, panel: true });
+	const toggle = screen.getByRole('button', { name: 'Запчасти' });
+	expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(screen.queryByRole('button', { name: 'Добавить со склада' })).toBeNull();
+	toggle.focus();
+	await userEvent.keyboard('{Enter}');
+	expect(screen.getByRole('button', { name: 'Добавить со склада' })).toBeVisible();
+	await userEvent.click(toggle);
+	await rerender({ parts: { ...parts, parts: [part], total: part.sum } });
+	expect(screen.getByRole('listitem')).toHaveTextContent('Дисплей');
+	await userEvent.click(toggle);
+	expect(screen.queryByRole('listitem')).toBeNull();
+	await rerender({ parts: { ...parts, error: 'Нет связи' } });
+	expect(screen.getByRole('alert')).toHaveTextContent('Нет связи');
+});
+
 it.each([
 	[new ApiError(0, 'network', 'Нет связи', null), 'Нет связи'],
 	[

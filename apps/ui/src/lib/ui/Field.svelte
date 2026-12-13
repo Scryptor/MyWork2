@@ -6,6 +6,7 @@
 
 	let {
 		label,
+		labelNote,
 		shortcut,
 		hint,
 		help,
@@ -15,6 +16,7 @@
 		children
 	}: {
 		label?: string;
+		labelNote?: string;
 		shortcut?: string;
 		hint?: string;
 		/** «Что это?»: an icon right of the label that opens the explanation; needs a `label`. */
@@ -38,6 +40,7 @@
 			<label for={id}
 				>{label}{#if required}&nbsp;<span class="req">*</span>{/if}</label
 			>
+			{#if labelNote}<span class="note">{labelNote}</span>{/if}
 			{#if shortcut}<Kbd {shortcut} />{/if}
 			{#if help}<span class="help"><HelpHint title={label} text={help} /></span>{/if}
 		</div>
@@ -60,6 +63,9 @@
 		gap: var(--space-1);
 		min-width: 0;
 	}
+	.head:has(.note) {
+		flex-wrap: wrap;
+	}
 	/* The icon does not make the line of its label taller: fields side by side stay level, with a hint
 	   or without. On a touch screen the button is still 44px: it reaches over the gap above and below. */
 	.help {
@@ -73,6 +79,10 @@
 	}
 	.req {
 		color: var(--danger-text);
+	}
+	.note {
+		color: var(--warning-text);
+		font-size: var(--text-xs);
 	}
 	.hint {
 		font-size: var(--text-sm);

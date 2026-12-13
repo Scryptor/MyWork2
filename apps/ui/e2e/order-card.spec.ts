@@ -221,6 +221,11 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 	const panel = panelOf(page, o.id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 	await expect(panel.getByText(`Смартфон · Тест · ${m}-Pro · Синий`)).toBeVisible();
+	const details = panel.getByRole('button', { name: 'Сведения об устройстве' });
+	await expect(details).toHaveAttribute('aria-expanded', 'false');
+	await expect(panel.getByText('Комплектность: Зарядка, Чехол')).toBeHidden();
+	await details.click();
+	await expect(details).toHaveAttribute('aria-expanded', 'true');
 	await expect(panel.getByText('Комплектность: Зарядка, Чехол')).toBeVisible();
 	await expect(panel.getByText('Внешнее состояние: Царапины, скол угла')).toBeVisible();
 	await expect(panel.getByRole('textbox', { name: 'Модель' })).toHaveCount(0);

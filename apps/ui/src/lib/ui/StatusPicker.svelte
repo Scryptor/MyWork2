@@ -17,6 +17,7 @@
 		label = ru.status.label,
 		disabled = false,
 		max = 7,
+		compact = false,
 		onchange
 	}: {
 		statuses: { id: number; name: string; color: string }[];
@@ -25,6 +26,7 @@
 		disabled?: boolean;
 		/** Statuses shown as labels; the rest go to the «Ещё» menu. */
 		max?: number;
+		compact?: boolean;
 		onchange?: (id: number, previous: number) => void;
 	} = $props();
 
@@ -93,6 +95,7 @@
 	<button
 		type="button"
 		class="trigger"
+		class:compact
 		aria-haspopup="dialog"
 		aria-label="{label}: {current?.name ?? ''}"
 		{disabled}
@@ -108,6 +111,7 @@
 					<button
 						type="button"
 						class="choice"
+						class:compact
 						aria-current={s.id === value ? 'true' : undefined}
 						onclick={() => choose(s.id)}
 					>
@@ -119,7 +123,7 @@
 		</ul>
 	</Dialog>
 {:else}
-	<div class="picker" class:disabled>
+	<div class="picker" class:disabled class:compact>
 		<div
 			bind:this={group}
 			class="options"
@@ -181,6 +185,38 @@
 	}
 	.picker {
 		padding: var(--space-1);
+	}
+	.picker.compact {
+		padding: 0;
+		gap: var(--space-1-5);
+	}
+	.trigger.compact {
+		max-width: 100%;
+	}
+	.trigger.compact :global(.badge),
+	.choice.compact :global(.badge) {
+		min-width: 0;
+		height: auto;
+		min-height: var(--control-sm);
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.compact .options {
+		display: contents;
+	}
+	.compact .option {
+		padding-inline: var(--space-2);
+		white-space: normal;
+		height: auto;
+		min-height: var(--control-sm);
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
+	.compact .option.on {
+		box-shadow: none;
+	}
+	.compact .option:has(input:focus-visible) {
+		outline-offset: 1px;
 	}
 	.option {
 		position: relative;

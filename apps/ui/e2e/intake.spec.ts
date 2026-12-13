@@ -1320,6 +1320,7 @@ test('a pattern key from intake is kept on the order', async ({ page, request })
 
 	await toastsOf(page).getByRole('button', { name: 'Открыть' }).click();
 	const panel = panelOf(page, id);
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
 	await expect(panel.getByText('Ключ ••••')).toBeVisible();
 	await expect(panel.getByText('1 · 5 · 9 · 6')).toHaveCount(0);
 	await panel.getByRole('button', { name: 'Показать ключ' }).click();

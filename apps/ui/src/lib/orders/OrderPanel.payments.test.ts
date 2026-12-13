@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OrderWarrantyCase } from '$api/OrderWarrantyCase';
 import type { Order } from '$api/Order';
 import { client, order } from '#lib/app/fixtures.test-helper.js';
+import { prefs } from '#lib/design/prefs.svelte.js';
 import { onOrderPaid } from './events.js';
 import { orderPanel } from './panel.svelte.js';
 import { payment, sums } from './payments.test-helper.js';
@@ -124,12 +125,47 @@ it('a payment list arriving after leaving the app does not update the next sessi
 	}
 });
 
+it('на телефоне кнопка камеры отличается от раскрытия фотографий', async () => {
+	vi.stubGlobal('innerWidth', 390);
+	const stop = prefs.init();
+	try {
+		mockPanelReads(sums());
+		render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+		await orderPanel.open(7);
+		await screen.findByRole('button', { name: 'Фото', expanded: false });
+		expect(screen.getByRole('button', { name: 'Снять фото' })).toBeVisible();
+	} finally {
+		stop();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('для сервиса объединены отметки, общий комментарий и отдельная отправка записи мастера', async () => {
+	mockPanelReads(sums());
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	const service = within(await screen.findByRole('region', { name: 'Для сервиса' }));
+	expect(service.getByRole('switch', { name: 'Позвонить' })).toBeEnabled();
+	expect(service.getByRole('switch', { name: 'Заказать запчасть' })).toBeEnabled();
+	expect(service.getByRole('textbox', { name: /только для сервиса/ })).toBeEnabled();
+	const notes = within(service.getByRole('region', { name: 'Комментарии мастеров' }));
+	const send = notes.getByRole('button', { name: 'Добавить запись' });
+	expect(send).toBeDisabled();
+	const draft = notes.getByRole('textbox', { name: 'Новая запись' });
+	await userEvent.type(draft, 'Черновик');
+	await userEvent.tab();
+	expect(send).toBeEnabled();
+	expect(request.mock.calls.every(([method]) => method === 'GET')).toBe(true);
+	await userEvent.clear(draft);
+});
+
 it('после отмены пароля перечитывает отложенные изменения, включая оплату без смены версии', async () => {
 	mockPanelReads(sums());
 	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
 	await orderPanel.open(7);
 	const money = await screen.findByRole('region', { name: 'Деньги' });
 	await waitFor(() => expect(money).toHaveTextContent('Предоплата 0 ₽'));
+	await userEvent.click(screen.getByRole('button', { name: 'Сведения об устройстве' }));
 	await userEvent.click(screen.getByRole('button', { name: /Добавить пароль/ }));
 	const dialog = await screen.findByRole('dialog', { name: 'Пароль устройства' });
 	mockPanelReads(sums(payment));

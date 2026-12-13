@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import type { Attachment } from '$api/Attachment';
 import { display } from '#lib/design/prefs.svelte.js';
 import IntakePhotos from '#lib/intake/IntakePhotos.svelte';
 import {
@@ -36,6 +37,58 @@ function api(): MediaApi<number | string> {
 	return { list: vi.fn(async () => []), upload: vi.fn(), caption: vi.fn(), remove: vi.fn() };
 }
 const phone = 'Снять телефоном';
+
+it.each(['drop', 'paste'])(
+	'свёрнутый раздел фото принимает %s и показывает загрузку',
+	async (type) => {
+		const pending = Promise.withResolvers<Attachment>();
+		const media = createOrderMedia(22, { ...api(), upload: () => pending.promise });
+		await media.idle();
+		render(OrderPhotos, { media, panel: true }, { wrapper: Tooltip.Provider });
+		const toggle = screen.getByRole('button', { name: 'Фото' });
+		expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.queryByRole('button', { name: 'Добавить фото' })).toBeNull();
+		const file = new File(['x'], 'image.png', { type: 'image/png' });
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(event, type === 'drop' ? 'dataTransfer' : 'clipboardData', {
+			value: { files: [file], types: ['Files'] }
+		});
+		(type === 'drop' ? toggle : document.body).dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(true);
+		expect(await screen.findByRole('status')).toHaveTextContent('Загружаю…');
+		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		pending.resolve({
+			id: 123,
+			order_id: 22,
+			client_id: null,
+			stock_item_id: null,
+			kind: 'photo',
+			name: 'image.png',
+			caption: '',
+			content_type: 'image/png',
+			size: 1,
+			width: 1,
+			height: 1,
+			legacy: false,
+			missing: true,
+			created_at: '2026-11-17T10:00:00'
+		});
+		await media.idle();
+		expect(await screen.findByRole('button', { name: 'Открыть фото: image.png' })).toBeVisible();
+		await userEvent.click(toggle);
+		expect(screen.queryByRole('group', { name: 'Фото' })).toBeNull();
+		await userEvent.click(toggle);
+		expect(screen.getByRole('group', { name: 'Фото' })).toBeVisible();
+	}
+);
+
+it('ошибка чтения фото открывает раздел с повторной попыткой без права добавления', async () => {
+	const media = createOrderMedia(23, { ...api(), list: vi.fn().mockRejectedValue(new Error()) });
+	render(OrderPhotos, { media, panel: true, readonly: true }, { wrapper: Tooltip.Provider });
+	expect(await screen.findByRole('alert')).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Фото' })).toHaveAttribute('aria-expanded', 'true');
+	expect(screen.queryByRole('button', { name: 'Добавить фото' })).toBeNull();
+});
 
 async function menuItems() {
 	screen.getByRole('button', { name: 'Добавить фото' }).focus();

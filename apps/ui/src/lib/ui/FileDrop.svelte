@@ -15,6 +15,7 @@
 		paste = true,
 		label = ru.media.files,
 		showChoose = true,
+		frameless = false,
 		disabled = false,
 		onfiles,
 		children
@@ -27,6 +28,8 @@
 		label?: string;
 		/** The «Выбрать файлы» button of the zone itself; off when the parent calls `open()`. */
 		showChoose?: boolean;
+		/** Содержимое уже оформлено, подсвечиваем только при перетаскивании. */
+		frameless?: boolean;
 		/** Takes no files: no drop, no paste, the button is off. */
 		disabled?: boolean;
 		onfiles: (files: File[]) => void;
@@ -94,6 +97,7 @@
 <div
 	bind:this={zone}
 	class="drop"
+	class:frameless
 	class:over={depth > 0}
 	data-over={depth > 0 ? '' : undefined}
 	role="group"
@@ -140,6 +144,11 @@
 		transition:
 			background var(--duration-fast),
 			border-color var(--duration-fast);
+	}
+	.drop.frameless {
+		padding: 0;
+		border: 0;
+		background: transparent;
 	}
 	.drop.over {
 		border-style: solid;

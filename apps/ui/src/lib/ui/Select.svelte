@@ -16,6 +16,8 @@
 		items,
 		placeholder = ru.fields.select,
 		label,
+		labelNote,
+		selectedLabel,
 		ariaLabel,
 		hint,
 		help,
@@ -29,6 +31,9 @@
 		items: Item[] | Group[];
 		placeholder?: string;
 		label?: string;
+		labelNote?: string;
+		/** Короткая подпись в закрытом поле. В меню и подсказке остаётся полное название. */
+		selectedLabel?: string;
 		/** The name for assistive technology when the visible label is the same in many places. */
 		ariaLabel?: string;
 		hint?: string;
@@ -63,8 +68,10 @@
 	</Select.Item>
 {/snippet}
 
-<Field {label} {hint} {help} {error} {required} id={fid}>
+<Field {label} {labelNote} {hint} {help} {error} {required} id={fid}>
 	{#snippet children(f)}
+		{@const description = selectedLabel && current ? f.id + '-full' : undefined}
+		{#if description}<span id={description} hidden>{current?.label}</span>{/if}
 		<Select.Root
 			type="single"
 			{disabled}
@@ -79,13 +86,15 @@
 				id={f.id}
 				class="mw-box select"
 				aria-label={ariaLabel}
-				aria-describedby={f.describedBy}
+				aria-describedby={description
+					? [description, f.describedBy].filter(Boolean).join(' ')
+					: f.describedBy}
 				aria-invalid={f.invalid ? 'true' : undefined}
 				aria-required={required ? 'true' : undefined}
 			>
 				<!-- A long value (a time zone) is cut in a narrow field: whole in the title. -->
 				<span class="val" class:ph={!current} title={current?.label}
-					>{current ? current.label : placeholder}</span
+					>{current ? (selectedLabel ?? current.label) : placeholder}</span
 				>
 				<ChevronDown size={16} aria-hidden="true" class="chev" />
 			</Select.Trigger>

@@ -96,6 +96,7 @@ test('a part is written off and given back', async ({ page }) => {
 
 	const panel = await openPanel(page, model, order.id);
 	const block = panel.getByRole('region', { name: 'Запчасти', exact: true });
+	await block.getByRole('button', { name: 'Запчасти', expanded: false }).click();
 	await block.getByRole('button', { name: 'Добавить со склада' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Запчасть со склада' });
 	await dialog.getByRole('searchbox', { name: 'Поиск по складу' }).fill(`p-${id}`);
@@ -132,6 +133,7 @@ test('the last unit taken meanwhile is refused with the stock shown', async ({ p
 	const other = await createOrder(request);
 
 	const panel = await openPanel(page, model, order.id);
+	await panel.getByRole('button', { name: 'Запчасти', expanded: false }).click();
 	await panel.getByRole('button', { name: 'Добавить со склада' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Запчасть со склада' });
 	await dialog.getByRole('searchbox', { name: 'Поиск по складу' }).fill(`l-${id}`);

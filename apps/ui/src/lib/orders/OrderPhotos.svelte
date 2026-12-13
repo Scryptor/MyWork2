@@ -2,6 +2,7 @@
      paste on the block, the viewer for captions and deletion. -->
 <script lang="ts">
 	import Camera from '@lucide/svelte/icons/camera';
+	import Images from '@lucide/svelte/icons/images';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Upload from '@lucide/svelte/icons/upload';
 	import { untrack } from 'svelte';
@@ -11,6 +12,7 @@
 	import AttachmentImage from '#lib/ui/AttachmentImage.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import CameraDialog from '#lib/ui/CameraDialog.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import FileDrop from '#lib/ui/FileDrop.svelte';
 	import PhotoStrip from '#lib/ui/PhotoStrip.svelte';
@@ -19,10 +21,12 @@
 
 	let {
 		media,
+		panel = false,
 		readonly = false,
 		max = null
 	}: {
 		media: OrderMedia;
+		panel?: boolean;
 		readonly?: boolean;
 		/** The most photos there may be (a stock position has three); null: no limit. */
 		max?: number | null;
@@ -48,6 +52,12 @@
 	);
 
 	const previewCount = 4;
+	const pending = $derived(media.pending.filter((p) => p.photo));
+	const count = $derived(media.photos.length + pending.length);
+	let visible = $derived(!!media.error || count > 0);
+	const summary = $derived(
+		media.error ? ru.media.loadFailed : media.loading && !count ? ru.common.loading : String(count)
+	);
 	let expandedMedia = $state.raw<OrderMedia | null>(null);
 	const expanded = $derived(expandedMedia === media);
 	const strip = $derived(
@@ -78,7 +88,8 @@
 		photos={expanded ? strip : strip.slice(0, previewCount)}
 		{max}
 		label={ru.media.photoSection}
-		pending={media.pending.filter((p) => p.photo)}
+		hideLabel={panel}
+		{pending}
 		image={picture}
 		addItems={readonly ? undefined : items}
 		onopen={(id) => {
@@ -92,17 +103,29 @@
 	/>
 {/snippet}
 
+{#snippet gallery()}
+	{#if panel}
+		<Disclosure title={ru.media.photoSection} icon={Images} meta={summary} bind:expanded={visible}>
+			{@render strips()}
+			{@render extras()}
+		</Disclosure>
+	{:else}
+		{@render strips()}
+	{/if}
+{/snippet}
+
 {#if readonly}
-	{@render strips()}
+	{@render gallery()}
 {:else}
 	<FileDrop
 		bind:this={drop}
 		accept="image/*"
 		label={ru.media.photoZone}
+		frameless={panel}
 		showChoose={false}
 		onfiles={addFiles}
 	>
-		{@render strips()}
+		{@render gallery()}
 	</FileDrop>
 	<CameraDialog
 		bind:open={cameraOpen}
@@ -118,23 +141,26 @@
 		{/key}
 	{/if}
 {/if}
-{#if strip.length > previewCount}
-	<div>
-		<Button
-			size="sm"
-			aria-expanded={expanded}
-			onclick={() => (expandedMedia = expanded ? null : media)}
-		>
-			{expanded ? ru.media.foldPhotos : ru.media.allPhotos(strip.length)}
-		</Button>
-	</div>
-{/if}
-{#if media.error}
-	<p class="error" role="alert">
-		{ru.media.loadFailed}
-		<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
-	</p>
-{/if}
+{#snippet extras()}
+	{#if strip.length > previewCount}
+		<div>
+			<Button
+				size="sm"
+				aria-expanded={expanded}
+				onclick={() => (expandedMedia = expanded ? null : media)}
+			>
+				{expanded ? ru.media.foldPhotos : ru.media.allPhotos(strip.length)}
+			</Button>
+		</div>
+	{/if}
+	{#if media.error}
+		<p class="error" role="alert">
+			{ru.media.loadFailed}
+			<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
+		</p>
+	{/if}
+{/snippet}
+{#if !panel}{@render extras()}{/if}
 
 <PhotoViewer
 	photos={media.photos}

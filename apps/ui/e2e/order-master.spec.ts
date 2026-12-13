@@ -68,8 +68,11 @@ test('a disabled master stays in his order with a mark and is not offered', asyn
 	const o = await createOrder(request, { model: m, master: gone });
 	await disable(request, goneId);
 	await openPanel(page, m, o.id);
-	const field = panelOf(page, o.id).getByRole('combobox', { name: 'Мастер' });
-	await expect(field).toContainText(`${gone} (отключён)`);
+	const panel = panelOf(page, o.id);
+	const field = panel.getByRole('combobox', { name: 'Мастер' });
+	await expect(panel.getByText('отключён', { exact: true })).toBeVisible();
+	await expect(field).toHaveText(gone);
+	await expect(field.getByTitle(`${gone} (отключён)`)).toBeVisible();
 	await field.click();
 	await expect(page.getByRole('option', { name: other, exact: true })).toBeVisible();
 	await page.getByRole('option', { name: `${gone} (отключён)` }).click({ force: true });

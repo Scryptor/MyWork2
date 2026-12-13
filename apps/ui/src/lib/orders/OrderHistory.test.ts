@@ -23,6 +23,31 @@ const entry = (id: number, summary: string): AuditEntry => ({
 
 beforeEach(() => vi.clearAllMocks());
 
+it('ошибка первой загрузки видна, даже если историю уже свернули', async () => {
+	const read = Promise.withResolvers<never>();
+	api.orderHistory.mockReturnValueOnce(read.promise);
+	render(Harness);
+	await userEvent.click(screen.getByRole('button', { name: 'История' }));
+	read.reject(new Error());
+	expect(await screen.findByText('Историю не удалось загрузить')).toBeVisible();
+});
+
+it('история открыта сразу и обновляется даже в свёрнутом виде', async () => {
+	api.orderHistory.mockResolvedValueOnce({ items: [entry(7, 'Принят в работу')], total: 1 });
+	render(Harness);
+	const toggle = screen.getByRole('button', { name: 'История' });
+	expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	expect(await screen.findByText('Принят в работу')).toBeVisible();
+	await userEvent.click(toggle);
+	expect(screen.queryByRole('link', { name: 'Вся история' })).toBeNull();
+	api.orderHistory.mockResolvedValueOnce({ items: [entry(8, 'Списали дисплей')], total: 1 });
+	await userEvent.click(screen.getByRole('button', { name: 'part action' }));
+	expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await userEvent.click(toggle);
+	expect(await screen.findByText('Списали дисплей')).toBeVisible();
+	expect(screen.getByRole('link', { name: 'Вся история' })).toHaveAttribute('href', '/orders/7');
+});
+
 it('asks the journal again when a part action asks for it, though the version is the same', async () => {
 	api.orderHistory.mockResolvedValueOnce({ items: [], total: 0 });
 	render(Harness);

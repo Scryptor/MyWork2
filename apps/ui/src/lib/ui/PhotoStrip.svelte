@@ -11,6 +11,7 @@
 		photos,
 		max = 10,
 		label = ru.media.photos,
+		hideLabel = false,
 		pending = [],
 		image,
 		addItems,
@@ -22,6 +23,7 @@
 		/** The most photos; `null`: no limit and no counter. */
 		max?: number | null;
 		label?: string;
+		hideLabel?: boolean;
 		/** Tiles of pictures still on their way up. */
 		pending?: { id: string; name: string }[];
 		/** Draws a picture itself (e.g. one that needs loading) in place of `<img src>`. */
@@ -32,15 +34,15 @@
 		onremove?: (id: string) => void;
 		onopen?: (id: string) => void;
 	} = $props();
-
-	const labelId = $props.id();
 </script>
 
-<div class="strip" role="group" aria-labelledby={labelId}>
-	<div class="head">
-		<span class="label-caps" id={labelId}>{label}</span>
-		{#if max !== null}<span class="count num">{photos.length} {ru.media.of} {max}</span>{/if}
-	</div>
+<div class="strip" role="group" aria-label={label}>
+	{#if !hideLabel || max !== null}
+		<div class="head">
+			{#if !hideLabel}<span class="label-caps">{label}</span>{/if}
+			{#if max !== null}<span class="count num">{photos.length} {ru.media.of} {max}</span>{/if}
+		</div>
+	{/if}
 	<ul class="tiles">
 		{#each photos as photo (photo.id)}
 			<li class="tile">

@@ -12,6 +12,7 @@
 		Button,
 		Callout,
 		Card,
+		Disclosure,
 		Divider,
 		EmptyState,
 		FieldDispute,
@@ -114,6 +115,12 @@
 			]}
 		/>
 	</Section>
+</Card>
+<h3>Сворачиваемый раздел</h3>
+<Card padding="none">
+	<Disclosure title="Запчасти" icon={Warehouse} meta="1 500 ₽">
+		<span>Дисплей × 1 — 1 500 ₽</span>
+	</Disclosure>
 </Card>
 <Card padding="none">
 	<EmptyState icon={Inbox} title="Заказов нет" description="Создайте первый заказ">

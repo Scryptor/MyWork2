@@ -18,6 +18,7 @@ export { default as DateInput } from './DateInput.svelte';
 export { default as DateRangePicker } from './DateRangePicker.svelte';
 export { default as DateTimeInput } from './DateTimeInput.svelte';
 export { default as Dialog } from './Dialog.svelte';
+export { default as Disclosure } from './Disclosure.svelte';
 export { default as Divider } from './Divider.svelte';
 export { default as DropdownMenu, type MenuItem } from './DropdownMenu.svelte';
 export { default as EmptyState } from './EmptyState.svelte';

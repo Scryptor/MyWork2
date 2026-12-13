@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Wallet from '@lucide/svelte/icons/wallet';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import type { Order } from '$api/Order';
 	import type { OrderPayment } from '$api/OrderPayment';
@@ -30,6 +31,7 @@
 		canEdit,
 		prepayment,
 		total,
+		panel = false,
 		children
 	}: {
 		order: Order;
@@ -38,6 +40,7 @@
 		canEdit: boolean;
 		prepayment: boolean;
 		total: number | null;
+		panel?: boolean;
 		children?: Snippet;
 	} = $props();
 	const t = ru.order.payments;
@@ -61,7 +64,12 @@
 	}
 </script>
 
-<Section title={ru.order.money} help={ru.help.order.payments} region>
+<Section
+	title={ru.order.money}
+	icon={panel ? Wallet : undefined}
+	help={ru.help.order.payments}
+	region
+>
 	{#snippet actions()}
 		{#if editable && payments}
 			<Button size="sm" icon={Plus} disabled={paid === null} onclick={() => (accepting = true)}

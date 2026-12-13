@@ -47,6 +47,7 @@ test('photos are added in the panel, captioned in the viewer and deleted', async
 	const o = await createOrder(request, { model: m });
 	await openPanel(page, m, o.id);
 	const panel = panelOf(page, o.id);
+	await panel.getByRole('button', { name: 'Фото', exact: true, expanded: false }).click();
 	await panel.getByRole('button', { name: 'Добавить фото' }).click();
 	await expect(page.getByRole('menuitem', { name: 'Снять камерой' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Выбрать файлы' })).toBeVisible();
@@ -142,6 +143,7 @@ test('the camera adds a photo', async ({ page, request, browserName }) => {
 	const o = await createOrder(request, { model: m });
 	await openPanel(page, m, o.id);
 	const panel = panelOf(page, o.id);
+	await panel.getByRole('button', { name: 'Фото', exact: true, expanded: false }).click();
 	await panel.getByRole('button', { name: 'Добавить фото' }).click();
 	await page.getByRole('menuitem', { name: 'Снять камерой' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Камера' });

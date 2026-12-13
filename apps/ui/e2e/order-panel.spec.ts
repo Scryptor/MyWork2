@@ -42,6 +42,104 @@ async function openPanel(page: Page, marker: string, id: number) {
 const patchesOf = (id: number) => (url: URL) => url.pathname === `/api/v1/orders/${id}`;
 const isPatch = (route: Route) => route.request().method() === 'PATCH';
 
+test('три списка над работами занимают один ряд, на телефоне место переносится', async ({
+	page,
+	request
+}) => {
+	const shop = uniq('Точка приёма');
+	const created = await request.post('/api/v1/service-points', { data: { name: shop } });
+	await expect(created).toBeOK();
+	const point: ServicePoint = await created.json();
+	const code = 'R' + uniq().slice(-6).toUpperCase();
+	const label = uniq('Шкаф для мониторов');
+	const rack = await request.post('/api/v1/stock/racks', {
+		data: { code, label, shelves: 2, cells_per_shelf: 2, service_point_id: point.id }
+	});
+	await expect(rack).toBeOK();
+	const { id } = await rack.json();
+	const order = await createOrder(request, {
+		model: uniq('Ремонт'),
+		service_point_id: point.id,
+		master: uniq('Константин Соколов')
+	});
+	await openPanel(page, order.model, order.id);
+	const panel = panelOf(page, order.id);
+	const master = panel.getByRole('combobox', { name: 'Мастер', exact: true });
+	const branch = panel.getByRole('combobox', { name: 'Точка', exact: true });
+	const place = panel.getByRole('combobox', { name: 'Место устройства', exact: true });
+	const fault = panel.getByRole('textbox', { name: 'Неисправность' });
+	const work = panel.getByRole('textbox', { name: 'Выполненные работы' });
+	const cell = `${code}-1-2`;
+	await place.click();
+	await page.getByRole('option', { name: `${cell} · ${label} · ${shop}`, exact: true }).click();
+	await expect(place).toHaveText(cell);
+	await expect
+		.poll(async () => (await fetchOrder(request, order.id)).storage_cell)
+		.toEqual({ rack_id: id, shelf: 1, cell: 2 });
+	await expect(branch).toHaveText(shop);
+
+	async function checkLayout(phone: boolean) {
+		const masterBox = (await master.boundingBox())!;
+		const pointBox = (await branch.boundingBox())!;
+		const placeBox = (await place.boundingBox())!;
+		const faultBox = (await fault.boundingBox())!;
+		const workBox = (await work.boundingBox())!;
+		expect(faultBox.y + faultBox.height).toBeLessThan(masterBox.y);
+		expect(masterBox.x + masterBox.width).toBeLessThan(pointBox.x);
+		expect(Math.abs(masterBox.y - pointBox.y)).toBeLessThan(1);
+		if (phone) {
+			expect(pointBox.y + pointBox.height).toBeLessThan(placeBox.y);
+			expect(Math.abs(placeBox.x - masterBox.x)).toBeLessThan(1);
+			const rowWidth = pointBox.x + pointBox.width - masterBox.x;
+			expect(Math.abs(placeBox.width - rowWidth)).toBeLessThan(1);
+		} else {
+			expect(pointBox.x + pointBox.width).toBeLessThan(placeBox.x);
+			expect(Math.abs(pointBox.y - placeBox.y)).toBeLessThan(1);
+		}
+		expect(placeBox.y + placeBox.height).toBeLessThan(workBox.y);
+		expect(Math.abs(faultBox.x - workBox.x)).toBeLessThan(1);
+		expect(Math.abs(faultBox.width - workBox.width)).toBeLessThan(1);
+	}
+
+	await checkLayout(false);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(panel.getByRole('button', { name: 'Назад' })).toBeVisible();
+	await checkLayout(true);
+});
+
+test('крупный масштаб на узком экране сохраняет контакт, действия и статус в границах панели', async ({
+	page,
+	request
+}) => {
+	await page.addInitScript(() =>
+		localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+	);
+	const order = await createOrder(request, {
+		model: uniq('Масштаб'),
+		status_id: await statusId(request, 'Согласование с клиентом')
+	});
+	await openPanel(page, order.model, order.id);
+	const panel = panelOf(page, order.id);
+	await page.setViewportSize({ width: 320, height: 850 });
+	const status = panel.getByRole('button', { name: 'Статус: Согласование с клиентом' });
+	await expect(status).toBeVisible();
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
+	await expect(panel.getByRole('button', { name: 'Добавить пароль…' })).toBeVisible();
+	await page.evaluate(() => document.fonts.ready);
+	const phone = panel.getByRole('region', { name: 'Клиент' }).getByRole('link', { name: /^\+7/ });
+	await expect(phone).toBeVisible();
+	expect(
+		await phone.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+	).toBeLessThan(2);
+	for (const section of [
+		panel,
+		panel.getByRole('region', { name: 'Деньги' }),
+		panel.getByRole('region', { name: 'Сведения об устройстве' })
+	]) {
+		expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	}
+});
+
 test('a late device password can be added, cancelled and changed in the panel', async ({
 	page,
 	request
@@ -51,6 +149,7 @@ test('a late device password can be added, cancelled and changed in the panel', 
 	await openPanel(page, marker, o.id);
 	const panel = panelOf(page, o.id);
 	const dialog = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
 	await panel.getByRole('button', { name: 'Добавить пароль…' }).click();
 	const input = dialog.getByLabel('Новый пароль', { exact: true });
 	await input.fill('test-1234');
@@ -90,6 +189,7 @@ test('в панели можно задать графический ключ б
 	const save = dialog.getByRole('button', { name: /^Сохранить/ });
 	const edit = panel.getByRole('button', { name: 'Изменить пароль…' });
 
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
 	await panel.getByRole('button', { name: 'Добавить пароль…' }).click();
 	await expect(field).toHaveText('Не задан');
 	await field.click();
@@ -132,6 +232,7 @@ test('при конфликте графического ключа панель
 	const o = await createOrder(request, { model: uniq('M'), device_pattern: '1596' });
 	await openPanel(page, o.model, o.id);
 	const panel = panelOf(page, o.id);
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
 	await panel.getByRole('button', { name: 'Изменить пароль…' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
 	await dialog.getByRole('button', { name: 'Графический ключ', exact: true }).click();
@@ -164,6 +265,7 @@ test('a read-only panel keeps the device password masked and has no edit action'
 	});
 	await openPanel(page, marker, o.id);
 	const panel = panelOf(page, o.id);
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
 	await expect(panel.getByRole('button', { name: 'Показать пароль' })).toBeVisible();
 	await expect(panel.getByRole('button', { name: /(?:Добавить|Изменить) пароль/ })).toHaveCount(0);
 	await expect(panel.getByText('test-readonly', { exact: false })).toHaveCount(0);

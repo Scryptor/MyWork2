@@ -31,6 +31,7 @@
 		title,
 		actions,
 		header,
+		grouped = false,
 		children,
 		footer,
 		onclose,
@@ -43,6 +44,8 @@
 		/** Buttons in the top bar after the title, e.g. «⋯» on a phone (spec 6.12). */
 		actions?: Snippet;
 		header?: Snippet;
+		/** Отступы и фон для панелей с отдельными карточками внутри. */
+		grouped?: boolean;
 		children: Snippet;
 		footer?: Snippet;
 		onclose?: () => void;
@@ -139,6 +142,7 @@
 		<div
 			{@attach lifecycle}
 			class="slide-over"
+			class:grouped
 			class:phone={display.phone}
 			role="dialog"
 			aria-labelledby={titleId}
@@ -263,6 +267,18 @@
 		gap: var(--space-2);
 		padding: var(--space-3) var(--space-4);
 		border-top: 1px solid var(--border);
+	}
+	.grouped .body {
+		background: var(--bg);
+		padding: var(--space-2);
+	}
+	.grouped .head,
+	.grouped .foot {
+		padding-block: var(--space-2);
+	}
+	.grouped.phone .foot {
+		padding-inline: var(--space-2);
+		gap: var(--space-1-5);
 	}
 	@keyframes slide-in {
 		from {

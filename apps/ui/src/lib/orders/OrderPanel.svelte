@@ -23,6 +23,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -313,6 +314,7 @@
 
 {#snippet statusPicker()}
 	<StatusPicker
+		compact
 		statuses={orderActions.pickable}
 		value={orderActions.statusValue}
 		disabled={issued || !canEdit || !editor}
@@ -321,6 +323,7 @@
 {/snippet}
 
 <SlideOver
+	grouped
 	bind:open={() => orderPanel.id !== null, (v) => !v && void orderPanel.close()}
 	{title}
 	onprev={orderPanel.hasNext(-1) ? () => orderPanel.next(-1) : undefined}
@@ -383,22 +386,30 @@
 					onopenclient={openClient}
 					{warrantyCases}
 					onwarranty={(e) => void openCard(e, true)}
-				/>
-				<OrderComments
-					orderId={ed.order.id}
-					canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}
-				/>
-				{#if parts && !orderActions.reviewParts}<OrderParts
-						{parts}
-						orderDeleted={ed.order.deleted_at !== null}
-					/>{/if}
-				{#if media}<OrderPhotos {media} readonly={!canEdit} />{/if}
-				<OrderHistory
-					orderId={ed.order.id}
-					version={ed.order.version}
-					refresh={(parts?.revision ?? 0) + (payments?.revision ?? 0)}
-					onall={openCard}
-				/>
+				>
+					{#snippet comments()}
+						<OrderComments
+							orderId={ed.order.id}
+							canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}
+						/>
+					{/snippet}
+				</OrderFields>
+				<Card padding="none">
+					<div class="extras">
+						{#if parts && !orderActions.reviewParts}
+							<div><OrderParts panel {parts} orderDeleted={ed.order.deleted_at !== null} /></div>
+						{/if}
+						{#if media}<div><OrderPhotos panel {media} readonly={!canEdit} /></div>{/if}
+						<div>
+							<OrderHistory
+								orderId={ed.order.id}
+								version={ed.order.version}
+								refresh={(parts?.revision ?? 0) + (payments?.revision ?? 0)}
+								onall={openCard}
+							/>
+						</div>
+					</div>
+				</Card>
 			{/key}
 		{:else if loadError}
 			<Callout tone="danger" title={t.loadFailed}>
@@ -420,10 +431,15 @@
 	{#snippet footer()}
 		{#if display.phone}
 			{#if mainPhone}
-				<Button href="tel:{dialNumber(mainPhone)}" icon={Phone}>{t.call}</Button>
+				<Button size="sm" href="tel:{dialNumber(mainPhone)}" icon={Phone}>{t.call}</Button>
 			{/if}
 			{#if media && canEdit}
-				<Button icon={Camera} onclick={() => cameraInput?.click()}>{ru.media.photoButton}</Button>
+				<Button
+					size="sm"
+					icon={Camera}
+					aria-label={ru.mobilePhotos.take}
+					onclick={() => cameraInput?.click()}>{ru.media.photoButton}</Button
+				>
 				<input
 					bind:this={cameraInput}
 					type="file"
@@ -469,7 +485,10 @@
 	.content {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
+	}
+	.extras > div + div {
+		border-top: 1px solid var(--border);
 	}
 	.back {
 		align-self: flex-start;
