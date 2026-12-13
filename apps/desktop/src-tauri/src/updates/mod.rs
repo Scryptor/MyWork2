@@ -1,15 +1,15 @@
 //! Обновление установленного приложения. Окно не задаёт путь установки, адрес загрузки или ключ.
 mod github;
 mod history;
+#[cfg(target_os = "macos")]
+mod mac_relaunch;
 mod receipt;
 #[cfg(test)]
 mod tests;
 
 use crate::network::{Network, UpdateGuard};
 use serde::Serialize;
-#[cfg(any(test, target_os = "macos"))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -58,11 +58,10 @@ impl Offer {
 /// Допускаем и личную папку Applications. Запуск из DMG и App Translocation
 /// не должен пытаться подменить временную копию программы.
 #[cfg(any(test, target_os = "macos"))]
-fn mac_installed(path: &Path) -> bool {
-    let Some(bundle) = path.ancestors().nth(3) else {
-        return false;
-    };
-    path.parent() == Some(bundle.join("Contents/MacOS").as_path())
+fn mac_bundle(path: &Path) -> Option<&Path> {
+    let bundle = path.ancestors().nth(3)?;
+    (path.has_root()
+        && path.parent() == Some(bundle.join("Contents/MacOS").as_path())
         && bundle.extension().is_some_and(|ext| ext == "app")
         && !path.starts_with("/Volumes")
         && path
@@ -70,7 +69,8 @@ fn mac_installed(path: &Path) -> bool {
             .all(|p| p.file_name().is_none_or(|n| n != "AppTranslocation"))
         && bundle
             .ancestors()
-            .any(|p| p.file_name().is_some_and(|n| n == "Applications"))
+            .any(|p| p.file_name().is_some_and(|n| n == "Applications")))
+    .then_some(bundle)
 }
 
 fn build_update(
@@ -138,6 +138,19 @@ impl Updates {
     pub(crate) fn block_exit(&self) -> bool {
         self.installing.load(Ordering::Acquire)
     }
+    fn read_receipt(
+        &self,
+        path: &Path,
+        current: &str,
+        notes: &str,
+    ) -> (Option<Release>, Option<String>) {
+        // Пока старая версия закрывается, квитанция уже принадлежит следующему запуску.
+        if self.block_exit() || crate::locked(&self.committed).is_some() {
+            (None, None)
+        } else {
+            receipt::status(path, self.previous, current, notes)
+        }
+    }
     fn installing(&self) -> Installing<'_> {
         self.installing.store(true, Ordering::Release);
         Installing(&self.installing)
@@ -189,7 +202,7 @@ fn manual(app: &AppHandle) -> Option<&'static str> {
         .and_then(mw_server::portable_data_dir)
         .is_some();
     #[cfg(target_os = "macos")]
-    let installed = mac_installed(&exe);
+    let installed = mac_bundle(&exe).is_some();
     #[cfg(target_os = "windows")]
     let installed = matches!(
         tauri::utils::platform::bundle_type(),
@@ -221,12 +234,7 @@ pub(crate) async fn update_status(
 ) -> Result<Status, String> {
     let current = mw_server::product_version();
     let notes = include_str!(concat!(env!("OUT_DIR"), "/release-notes.md"));
-    let (installed, interrupted) = if updates.block_exit() {
-        (None, None)
-    } else {
-        let path = receipt_path(&app)?;
-        receipt::status(&path, updates.previous, current, notes)
-    };
+    let (installed, interrupted) = updates.read_receipt(&receipt_path(&app)?, current, notes);
     Ok(Status {
         current,
         platform: std::env::consts::OS,
@@ -379,6 +387,8 @@ pub(crate) async fn install_update(
     offer.matches(&version)?;
     offer.verified()?;
     let update = build_update(installer(&app), &offer.package, &target()?)?;
+    #[cfg(target_os = "macos")]
+    let relaunch = mac_relaunch::prepare(&app)?;
     let _busy = updates.installing();
     net.check_update(&token).await?;
     let path = receipt_path(&app)?;
@@ -397,6 +407,9 @@ pub(crate) async fn install_update(
     match result {
         Ok((_, Ok(()))) => {
             *crate::locked(&updates.committed) = Some(guard);
+            #[cfg(target_os = "macos")]
+            mac_relaunch::restart(app, relaunch, _busy);
+            #[cfg(not(target_os = "macos"))]
             app.request_restart();
             Ok(())
         }

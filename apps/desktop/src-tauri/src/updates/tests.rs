@@ -201,6 +201,36 @@ fn upgraded_app_prefers_bundled_notes_to_legacy_receipt() {
     assert!(receipt::status(&path, true, "0.1.3", notes).0.is_none());
 }
 
+#[tokio::test]
+async fn exiting_version_leaves_the_update_receipt_for_the_new_process() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("attempt.json");
+    // На рабочем месте обновляем только программу, без базы и сетевых запросов.
+    let settings = serde_json::from_value(json!({
+        "peer": {"address":"127.0.0.1:1", "pin":"a".repeat(64)}
+    }))
+    .unwrap();
+    let network = Network::start(dir, dir, None, settings).await;
+    let release = github::select(&json!([entry("v0.1.3", false)]), "0.1.2", false)
+        .unwrap()
+        .unwrap();
+    let old = Updates::new(true);
+    let busy = old.installing();
+    let guard = network.prepare_update("").await.unwrap();
+    receipt::save(&path, "0.1.2", &release).unwrap();
+    *crate::locked(&old.committed) = Some(guard);
+    drop(busy);
+    assert!(!old.block_exit());
+    let (installed, interrupted) = old.read_receipt(&path, "0.1.2", "");
+    assert!(installed.is_none() && interrupted.is_none());
+    let new = Updates::new(true);
+    assert_eq!(
+        new.read_receipt(&path, "0.1.3", "").0.unwrap().version,
+        "0.1.3"
+    );
+}
+
 #[test]
 fn an_interrupted_update_does_not_announce_bundled_notes() {
     let dir = tempfile::tempdir().unwrap();
@@ -218,7 +248,7 @@ fn an_interrupted_update_does_not_announce_bundled_notes() {
 
 #[test]
 fn do_not_update_a_mounted_or_translocated_mac_or_portable_folder() {
-    let ok = |path: &str| mac_installed(std::path::Path::new(path));
+    let ok = |path: &str| mac_bundle(Path::new(path)).is_some();
     assert!(ok("/Applications/MyWork.app/Contents/MacOS/mw-desktop"));
     assert!(ok(
         "/Users/test/Applications/MyWork.app/Contents/MacOS/mw-desktop"
@@ -228,6 +258,10 @@ fn do_not_update_a_mounted_or_translocated_mac_or_portable_folder() {
         "/private/var/folders/xx/AppTranslocation/123/d/MyWork.app/Contents/MacOS/mw-desktop"
     ));
     assert!(!ok("/tmp/mw-desktop"));
+    assert!(!ok("Applications/MyWork.app/Contents/MacOS/mw-desktop"));
+    assert!(!ok(
+        "/Applications/MyWork.app/Contents/Resources/mw-desktop"
+    ));
 }
 
 #[test]
@@ -332,6 +366,7 @@ fn signed_macos_archive_replaces_only_the_test_bundle_after_verification() {
     let app = updater_app(PUBLIC);
     let installer =
         build_update(app.updater_builder().executable_path(&file), &p, &target).unwrap();
+    assert_eq!(mac_bundle(&file), Some(bundle.as_path()));
     assert_eq!(
         tauri_plugin_updater::extract_path_from_executable(&file).unwrap(),
         bundle
