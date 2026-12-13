@@ -413,7 +413,7 @@ impl SshSession {
             if !attrs.file_type().is_dir() {
                 return Err(FILE_FAILED.into());
             }
-            let mut mkdir = std::fs::DirBuilder::new();
+            let mkdir = &mut std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
