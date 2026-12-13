@@ -3,8 +3,10 @@
      in the address of «Склад». -->
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { untrack } from 'svelte';
+	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockRack } from '$api/StockRack';
 	import { listDictionary } from '#lib/api/catalogs.js';
@@ -36,6 +38,8 @@
 		type StockEditor
 	} from './editor.svelte.js';
 	import { MAX_STOCK_PHOTOS, STOCK_FIELDS, stockFieldErrors } from './fields.js';
+	import { categoryPath } from './categories.js';
+	import { categoryText } from './category-text.js';
 	import StockFields from './StockFields.svelte';
 	import StockPlaces from './StockPlaces.svelte';
 	import StockHistory from './StockHistory.svelte';
@@ -44,12 +48,16 @@
 
 	let {
 		itemId,
+		categories = [],
+		oncategorymap,
 		onclose,
 		onchanged,
 		ondeleted
 	}: {
 		/** The position open (from the address); null: the panel is closed. */
 		itemId: number | null;
+		categories?: StockCategory[];
+		oncategorymap?: (categoryId: number | null) => void;
 		/** The panel asks to be closed; its edits are saved by then. */
 		onclose: () => void;
 		/** Every answer of the server about the position: the list catches up. */
@@ -184,6 +192,10 @@
 		if (await leave()) onclose();
 	}
 
+	async function showCategoryMap(ed: StockEditor) {
+		if ((await saved(ed)) && ed === editor) oncategorymap?.(ed.item.category_id);
+	}
+
 	// Any way out of this position waits for the save too and then goes on, as the client panel does. The
 	// list's own changes (filter, sort) keep this position open: nothing to wait.
 	leaveGuard<StockEditor>({
@@ -218,6 +230,7 @@
 	}
 
 	function fieldText(row: StockItem, field: StockEditField) {
+		if (field === 'category_id') return categoryPath(categories, row.category_id);
 		if (field === 'price') return formatMoney(row.price);
 		if (field === 'quantity') return t.pieces(row.quantity);
 		return String(row[field]) || '—';
@@ -288,6 +301,7 @@
 			{#key ed}
 				<StockFields
 					{item}
+					{categories}
 					autosave={ed.autosave}
 					{dictionaries}
 					readonly={!canEdit}
@@ -299,6 +313,18 @@
 					onflashend={(f) => ed.endFlash(f)}
 				/>
 				<StockPlaces editor={ed} {racks} {canEdit} />
+				{#if oncategorymap && (categories.length > 0 || item.category_id !== null)}
+					<div>
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={MapPin}
+							onclick={() => void showCategoryMap(ed)}
+						>
+							{categoryText.showOnMap}
+						</Button>
+					</div>
+				{/if}
 				{#if media}
 					<Section title={ru.media.photoSection}>
 						<OrderPhotos {media} max={MAX_STOCK_PHOTOS} readonly={!canEdit} />

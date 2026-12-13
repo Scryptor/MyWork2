@@ -28,6 +28,7 @@ mod orders;
 mod reports;
 mod setup;
 mod stock;
+mod stock_categories;
 mod stock_map;
 mod users;
 
@@ -47,6 +48,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(assignment_routes())
         .merge(client_routes())
         .merge(stock_routes())
+        .merge(stock_category_routes())
         .merge(stock_map_routes())
         .merge(order_routes())
         .merge(order_event_routes())
@@ -210,6 +212,24 @@ fn stock_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(stock::restore_stock_item))
         .routes(routes!(stock::stock_item_history))
         .routes(routes!(stock::list_stock_photos))
+}
+
+/// Категории склада и распределение позиций.
+#[inline(never)]
+fn stock_category_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            stock_categories::list_stock_categories,
+            stock_categories::create_stock_category
+        ))
+        .routes(routes!(
+            stock_categories::update_stock_category,
+            stock_categories::delete_stock_category
+        ))
+        .routes(routes!(
+            stock_categories::stock_distribution,
+            stock_categories::distribute_stock
+        ))
 }
 
 /// Карта склада: шкафы и места позиций.

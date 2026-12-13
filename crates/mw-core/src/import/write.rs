@@ -6,7 +6,7 @@ use mw_db::entity::{
     assignment, assignment_notice, attachment, audit_log, client, client_phone, dictionary_item,
     legacy_import, legacy_row, order, order_comment, order_handoff, order_part, order_payment,
     order_tracking, returned_part_request, role, service_point, session, setting, status,
-    stock_item, stock_place, stock_rack, user,
+    stock_category, stock_item, stock_place, stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
@@ -322,6 +322,7 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     stock_place::Entity::delete_many().exec(conn).await?;
     order::Entity::delete_many().exec(conn).await?;
     stock_item::Entity::delete_many().exec(conn).await?;
+    stock_category::Entity::delete_many().exec(conn).await?;
     client_phone::Entity::delete_many().exec(conn).await?;
     client::Entity::delete_many().exec(conn).await?;
     assignment::Entity::delete_many().exec(conn).await?;
@@ -698,6 +699,7 @@ pub(super) async fn write_stock(
         .map(|i| {
             let mut m = stock_item::Model {
                 id: i.id,
+                category_id: None,
                 name: i.name.clone(),
                 device_type: i.device_type.clone(),
                 part_type: i.part_type.clone(),

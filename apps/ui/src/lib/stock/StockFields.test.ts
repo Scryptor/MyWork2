@@ -2,11 +2,33 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
 import { createAutosave } from '#lib/orders/autosave.js';
-import type { StockValues } from './editor.svelte.js';
+import { stockItem } from './places.test-helper.js';
+import { category } from './categories.test-helper.js';
+import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
 import StockFields from './StockFieldsHarness.test-helper.svelte';
 
 const api = vi.hoisted(() => ({ stockOriginalText: vi.fn() }));
 vi.mock('#lib/api/stock.js', () => api);
+
+it('показывает путь категории при конфликте, включая снятие категории', async () => {
+	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
+	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
+	const props = {
+		item: stockItem({ category_id: 2 }),
+		autosave,
+		categories: [category(1, null, 'Телефоны'), category(2, 1, 'Дисплеи')],
+		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
+	};
+	const { rerender } = render(StockFields, {
+		...props,
+		conflicts: new Map<StockEditField, StockConflict>([['category_id', { mine: null, theirs: 2 }]])
+	});
+	const dispute = screen.getByRole('group', { name: /Категория/ });
+	expect(dispute).toHaveTextContent(/Телефоны.*Дисплеи/);
+	await rerender({ ...props, conflicts: new Map([['category_id', { mine: 2, theirs: null }]]) });
+	expect(dispute).toHaveTextContent('Без категории');
+	autosave.dispose();
+});
 
 it('lets the operator shorten a long name in several saves and read the original after correction', async () => {
 	const source = '🧩'.repeat(210);
@@ -15,6 +37,7 @@ it('lets the operator shorten a long name in several saves and read the original
 	const autosave = createAutosave<StockValues>({ save, delayMs: 600 });
 	const item: StockItem = {
 		id: 1,
+		category_id: null,
 		name: source,
 		display_name: source,
 		part_type: '',

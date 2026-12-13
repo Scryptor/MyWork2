@@ -2,6 +2,7 @@
      field, choices at once. A conflict marks the disputed fields with «Оставить моё» / «Взять новое». -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockOriginalText } from '$api/StockOriginalText';
 	import { stockOriginalText } from '#lib/api/stock.js';
@@ -17,10 +18,13 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, MAX_TEXT_CHARS, MAX_NOTE_CHARS } from './fields.js';
+	import { categoryPath } from './categories.js';
+	import StockCategoryPicker from './StockCategoryPicker.svelte';
 
 	let {
 		item,
 		autosave,
+		categories = [],
 		dictionaries,
 		readonly = false,
 		errors = {},
@@ -32,6 +36,7 @@
 	}: {
 		item: StockItem;
 		autosave: Autosave<StockValues>;
+		categories?: StockCategory[];
 		/** The dictionaries behind the choices: by the field they fill. */
 		dictionaries: Record<'part_type' | 'device_type' | 'brand' | 'color', string[]>;
 		/** No editing (no right to edit the stock). */
@@ -108,6 +113,7 @@
 	}
 
 	function asText(f: StockEditField, v: unknown): string {
+		if (f === 'category_id') return categoryPath(categories, v as number | null);
 		if (v === null || v === '') return o.empty;
 		return f === 'price' ? formatMoney(v as number) : String(v);
 	}
@@ -201,6 +207,16 @@
 		<Callout tone="warning">{t.originalFailed}</Callout>
 	{/if}
 	{@render text('name')}
+	{#snippet category()}
+		<StockCategoryPicker
+			id="stock-category_id"
+			{categories}
+			readonly={readonly || conflicts.has('category_id')}
+			error={errors.category_id}
+			bind:value={() => shown('category_id'), (v) => autosave.commit('category_id', v)}
+		/>
+	{/snippet}
+	{@render flashable('category_id', category)}
 	<div class="grid">
 		{@render choice('part_type')}
 		{@render choice('device_type')}

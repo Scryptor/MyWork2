@@ -12,6 +12,7 @@ use sea_orm::{
 };
 use serde_json::{Map, Value, json};
 
+use super::categories::{branch_ids, check_category};
 use super::places::{
     add_to_cell, item_with_places, load_places, reduce_places, reduced_json, reduced_tail,
     resolve_cell,
@@ -227,7 +228,7 @@ fn place_condition(scope: &PlaceScope) -> Condition {
     )
 }
 
-/// Условие списка: место (если узнано) и слова, затем «Докупить».
+/// Единый фильтр списка и подсветки на карте. Применяется до подсчёта и разбивки на страницы.
 pub(super) fn filter_condition(filter: &StockFilter, scope: Option<&PlaceScope>) -> Condition {
     let mut cond = Condition::all();
     match scope {
@@ -241,6 +242,25 @@ pub(super) fn filter_condition(filter: &StockFilter, scope: Option<&PlaceScope>)
     }
     if filter.restock {
         cond = cond.add(restock_condition());
+    }
+    if let Some(id) = filter.category_id {
+        cond = cond.add(stock_item::Column::CategoryId.in_subquery(branch_ids(id)));
+    }
+    if filter.uncategorized {
+        cond = cond.add(stock_item::Column::CategoryId.is_null());
+    }
+    if filter.out_of_stock {
+        cond = cond.add(stock_item::Column::Quantity.eq(0));
+    }
+    if filter.unplaced_only {
+        cond = cond.add(stock_item::Column::Quantity.gt(0)).add(
+            stock_item::Column::Id.not_in_subquery(
+                stock_place::Entity::find()
+                    .select_only()
+                    .column(stock_place::Column::StockItemId)
+                    .into_query(),
+            ),
+        );
     }
     cond
 }
@@ -433,6 +453,7 @@ impl Core {
         let now = self.now();
         let mut m = stock_item::Model {
             id: 0,
+            category_id: new.category_id,
             name: new.name.trim().to_owned(),
             device_type: new.device_type.trim().to_owned(),
             part_type: new.part_type.trim().to_owned(),
@@ -455,6 +476,7 @@ impl Core {
         // Наименование проверено непустым: выводимое не зависит от номера, которого ещё нет.
         set_stock_keys(&mut m);
         let tx = self.begin_write().await?;
+        check_category(&tx, m.category_id).await?;
         let placed = match place {
             Some(at) => {
                 let code = resolve_cell(&tx, at).await?.ok_or_else(|| {
@@ -466,6 +488,7 @@ impl Core {
         };
         let model = stock_item::ActiveModel {
             id: NotSet,
+            category_id: Set(m.category_id),
             name: Set(m.name),
             device_type: Set(m.device_type),
             part_type: Set(m.part_type),
@@ -486,13 +509,16 @@ impl Core {
         .insert(&tx)
         .await?;
         let item_id = model.id;
-        let details = match &placed {
+        let mut details = match &placed {
             Some((at, code)) => {
                 add_to_cell(&tx, item_id, *at, model.quantity).await?;
                 json!({ "id": item_id, "placed": { "code": code, "quantity": model.quantity } })
             }
             None => json!({ "id": item_id }),
         };
+        if let Some(category_id) = model.category_id {
+            details["category_id"] = json!(category_id);
+        }
         let item = item_with_places(&tx, item_id).await?;
         write_audit(
             &tx,
@@ -551,6 +577,7 @@ impl Core {
         }
         let mut m = current.clone();
         let mut d = Diff::default();
+        apply!(d, m, category_id, "категория", patch.category_id);
         apply!(d, m, name, "наименование", trimmed(patch.name));
         apply!(
             d,
@@ -590,10 +617,14 @@ impl Core {
         }
         // Пределы проверяются только у полей, которые правка меняет.
         validate(&m, Some(&current), |field| d.changes.contains_key(field))?;
+        if m.category_id != current.category_id {
+            check_category(tx, m.category_id).await?;
+        }
 
         let now = self.now();
         set_stock_keys(&mut m);
         let res = stock_item::Entity::update_many()
+            .col_expr(stock_item::Column::CategoryId, Expr::value(m.category_id))
             .col_expr(stock_item::Column::Name, Expr::value(m.name.clone()))
             .col_expr(
                 stock_item::Column::DeviceType,

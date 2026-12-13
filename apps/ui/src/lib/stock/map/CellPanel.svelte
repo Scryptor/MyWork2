@@ -19,6 +19,7 @@
 	let {
 		target,
 		restock = false,
+		category = null,
 		racks,
 		canEdit,
 		onclose,
@@ -28,6 +29,8 @@
 		/** The cell open (from the address); none — the panel is closed. */
 		target: { ref: StockCellRef; code: string } | null;
 		restock?: boolean;
+		/** null — весь склад, 0 — позиции без категории. */
+		category?: number | null;
 		racks: StockRack[];
 		canEdit: boolean;
 		onclose: () => void;
@@ -42,38 +45,53 @@
 	let items = $state.raw<StockItem[] | null>(null);
 	let failed = $state(false);
 	let putting = $state(false);
+	let showAll = $state(false);
+	const code = $derived(target?.code);
+	const filtered = $derived(category !== null && !showAll);
+	const restockOnly = $derived(restock && !showAll);
+
+	// Просмотр всей ячейки действует только до смены ячейки или её фильтра.
+	$effect(() => {
+		void code;
+		void category;
+		void restock;
+		showAll = false;
+	});
 
 	/** The units of the position lying in this cell. */
 	const quantityHere = (i: StockItem) =>
 		i.places.find((p) => p.code === target?.code)?.quantity ?? 0;
 
-	async function load(code: string, signal: { current: boolean }) {
+	let ask = 0;
+	async function load() {
+		const mine = ++ask;
+		items = null;
+		failed = false;
+		if (!code) return;
+		const query = {
+			place: code,
+			restock: restockOnly || undefined,
+			category_id: filtered && category ? category : undefined,
+			uncategorized: filtered && category === 0 ? true : undefined,
+			sort: 'name' as const,
+			limit: 200
+		};
 		try {
-			const page = await listStock({
-				place: code,
-				restock: restock || undefined,
-				sort: 'name',
-				limit: 200
-			});
-			if (signal.current) items = page.items;
+			const page = await untrack(() => listStock(query));
+			if (mine === ask) items = page.items;
 		} catch {
-			if (signal.current) failed = true;
+			if (mine === ask) failed = true;
 		}
 	}
 	$effect(() => {
-		const code = target?.code;
-		void restock;
-		items = null;
-		failed = false;
-		if (code === undefined) return;
-		const signal = { current: true };
-		untrack(() => void load(code, signal));
-		return () => (signal.current = false);
+		// В ответе карты могли измениться позиции, даже если код ячейки прежний.
+		void target;
+		void load();
 	});
 
 	async function put(id: number, ref: StockCellRef, quantity: number) {
 		await putStock(id, { place: ref, quantity });
-		if (target) await load(target.code, { current: true });
+		if (target) await load();
 		onchanged();
 	}
 
@@ -95,13 +113,20 @@
 			{/if}
 			<Button icon={Printer} onclick={print}>{t.printSticker}</Button>
 		</div>
-		<Section title={restock ? ru.stock.restock : t.cellItems}>
+		<Section title={restockOnly ? ru.stock.restock : filtered ? t.cellFiltered : t.cellItems}>
+			{#snippet actions()}
+				{#if category !== null}
+					<Button size="sm" onclick={() => (showAll = !showAll)}>
+						{showAll ? t.cellShowFiltered : t.cellShowAll}
+					</Button>
+				{/if}
+			{/snippet}
 			{#if failed}
 				<Callout tone="danger">{t.cellLoadFailed}</Callout>
 			{:else if items === null}
 				<Skeleton />
 			{:else if items.length === 0}
-				<p class="hint">{restock ? t.cellNoRestock : t.cellEmpty}</p>
+				<p class="hint">{filtered ? t.cellNoMatch : restockOnly ? t.cellNoRestock : t.cellEmpty}</p>
 			{:else}
 				<ul>
 					{#each items as i (i.id)}

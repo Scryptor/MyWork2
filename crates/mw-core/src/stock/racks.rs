@@ -211,7 +211,14 @@ async fn found_cells(
     filter: &StockFilter,
 ) -> Result<HashSet<(i64, i32, i32)>, CoreError> {
     let scope = place_scope(conn, filter).await?;
-    if scope.is_none() && filter.query.trim().is_empty() && !filter.restock {
+    if filter.unplaced_only
+        || filter.out_of_stock
+        || (scope.is_none()
+            && filter.query.trim().is_empty()
+            && !filter.restock
+            && filter.category_id.is_none()
+            && !filter.uncategorized)
+    {
         return Ok(HashSet::new());
     }
     let places = scope

@@ -6,6 +6,10 @@ import type { Money } from "./Money";
  */
 export type StockItemPatch = { 
 /**
+ * Категория позиции. Явный `null` снимает привязку.
+ */
+category_id?: number | null, 
+/**
  * Наименование; пустая строка — выводить из полей позиции.
  */
 name?: string, 

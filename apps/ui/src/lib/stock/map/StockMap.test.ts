@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
-import { rack } from '../places.test-helper.js';
+import { tick } from 'svelte';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { rack, stockItem } from '../places.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	deleteStockRack: vi.fn(),
@@ -33,6 +34,8 @@ const props = () => ({
 	oncell: vi.fn(),
 	onopenitem: vi.fn()
 });
+
+beforeEach(() => vi.clearAllMocks());
 
 it('по ссылке открывает нужную точку и показывает в ячейке только позиции ниже порога', async () => {
 	api.listStockRacks.mockResolvedValue([current, other]);
@@ -72,4 +75,107 @@ it('удаление последнего шкафа сбрасывает реж
 	expect(screen.queryByRole('switch', { name: 'Изменить расстановку' })).toBeNull();
 	await rerender({ query: {} });
 	expect(await screen.findByRole('switch', { name: 'Изменить расстановку' })).not.toBeChecked();
+});
+it('открывает ячейку с выбранной веткой и предлагает перейти к остаткам без места', async () => {
+	api.listStockRacks.mockResolvedValue([current, other]);
+	api.listStock.mockImplementation(async (q) => ({
+		items: [],
+		total: q.unplaced_only ? 2 : 0,
+		place: q.place
+	}));
+	const onavailability = vi.fn();
+	render(StockMap, { ...props(), query: { category_id: 17 }, onavailability });
+	await waitFor(() =>
+		expect(api.listStock).toHaveBeenCalledWith(
+			expect.objectContaining({ category_id: 17, place: 'B-2' })
+		)
+	);
+	await userEvent.click(await screen.findByRole('button', { name: /Без ячейки.*2/ }));
+	expect(onavailability).toHaveBeenCalledWith('unplaced');
+});
+
+it('считает ячейки на всех точках и позиции без остатка с учётом поиска и «Докупить»', async () => {
+	const matching = [current, other].map((r) => ({
+		...r,
+		cells: r.cells.map((c) => ({ ...c, found: c.cell === 1 }))
+	}));
+	api.listStockRacks.mockResolvedValue(matching);
+	api.listStock.mockImplementation(async (q) => ({ total: q.out_of_stock ? 3 : 0 }));
+	const query = { uncategorized: true, query: 'матрица', as_text: true, restock: true };
+	const onavailability = vi.fn();
+	const { rerender } = render(StockMap, { ...props(), cell: null, query, onavailability });
+	expect(await screen.findByText(/Найдено ячеек во всех точках.*2/)).toBeInTheDocument();
+	expect(api.listStock).toHaveBeenCalledWith({ ...query, unplaced_only: true, limit: 1 });
+	expect(api.listStock).toHaveBeenCalledWith({ ...query, out_of_stock: true, limit: 1 });
+	expect(screen.queryByRole('button', { name: /Без ячейки/ })).toBeNull();
+	await userEvent.click(await screen.findByRole('button', { name: /Нет в наличии.*3/ }));
+	expect(onavailability).toHaveBeenCalledWith('empty');
+	await rerender({ query: {} });
+	expect(screen.queryByText(/Найдено ячеек/)).toBeNull();
+	expect(screen.queryByRole('button', { name: /Нет в наличии/ })).toBeNull();
+	expect(api.listStock).toHaveBeenCalledTimes(2);
+});
+
+it('поздние ответы другой ветки не меняют счётчики и содержимое ячейки', async () => {
+	const late = Promise.withResolvers<void>();
+	api.listStockRacks.mockResolvedValue([other]);
+	api.listStock.mockImplementation(async (q) => {
+		if (q.category_id === 1) await late.promise;
+		return { items: q.category_id === 1 ? [stockItem()] : [], total: q.category_id };
+	});
+	const { rerender } = render(StockMap, {
+		...props(),
+		query: { category_id: 1 },
+		onavailability: vi.fn()
+	});
+	await waitFor(() =>
+		expect(api.listStock).toHaveBeenCalledWith(
+			expect.objectContaining({ place: 'B-2', category_id: 1 })
+		)
+	);
+	await rerender({ query: { category_id: 2 } });
+	expect(await screen.findByText('В ячейке нет подходящих позиций')).toBeInTheDocument();
+	expect(await screen.findByRole('button', { name: /Нет в наличии.*2/ })).toBeInTheDocument();
+	late.resolve();
+	await tick();
+	await tick();
+	expect(screen.getByRole('button', { name: /Без ячейки.*2/ })).toBeInTheDocument();
+	expect(screen.queryByText('Дисплей iPhone')).toBeNull();
+});
+
+it('сбой подсчёта остатков не скрывает карту и допускает повторную загрузку', async () => {
+	api.listStockRacks.mockResolvedValue([current]);
+	api.listStock.mockRejectedValueOnce(new Error()).mockResolvedValue({ total: 4 });
+	render(StockMap, { ...props(), query: { category_id: 1 }, cell: null, onavailability: vi.fn() });
+	expect(await screen.findByText('Не удалось загрузить остатки')).toBeInTheDocument();
+	expect(screen.getByRole('group', { name: 'Ячейки шкафа A' })).toBeInTheDocument();
+	await userEvent.click(screen.getByRole('button', { name: /Повторить/ }));
+	expect(await screen.findByRole('button', { name: /Нет в наличии.*4/ })).toBeInTheDocument();
+});
+
+it('показывает всю ячейку локально и восстанавливает фильтр при смене категории', async () => {
+	const ui = userEvent.setup();
+	api.listStockRacks.mockResolvedValue([other]);
+	api.listStock.mockImplementation(async (q) => {
+		const items = q.place && !q.uncategorized && !q.category_id && !q.restock ? [stockItem()] : [];
+		return { items, total: items.length };
+	});
+	const { rerender } = render(StockMap, {
+		...props(),
+		query: { uncategorized: true, restock: true }
+	});
+	expect(await screen.findByText('В ячейке нет подходящих позиций')).toBeInTheDocument();
+	expect(api.listStock).toHaveBeenCalledWith(
+		expect.objectContaining({ place: 'B-2', uncategorized: true, restock: true })
+	);
+	await ui.click(screen.getByRole('button', { name: 'Показать всё' }));
+	expect(await screen.findByText('Дисплей iPhone')).toBeInTheDocument();
+	await ui.click(screen.getByRole('button', { name: 'По фильтру' }));
+	expect(await screen.findByText('В ячейке нет подходящих позиций')).toBeInTheDocument();
+	await ui.click(screen.getByRole('button', { name: 'Показать всё' }));
+	await rerender({ query: { category_id: 7 } });
+	expect(await screen.findByText('В ячейке нет подходящих позиций')).toBeInTheDocument();
+	expect(api.listStock).toHaveBeenCalledWith(
+		expect.objectContaining({ place: 'B-2', category_id: 7 })
+	);
 });

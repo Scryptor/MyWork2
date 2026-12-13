@@ -63,12 +63,23 @@ const SPECS: Record<StockColumnId, Spec> = {
 
 export interface StockColumnsContext {
 	cells: Record<StockColumnId, Snippet<[StockItem]>>;
+	withCategories?: boolean;
 }
+
+// Штатные ширины с деревом. Изменённые пользователем ширины по-прежнему берёт DataTable.
+const NARROW: Partial<Record<StockColumnId, number>> = {
+	id: 56,
+	quantity: 118,
+	place: 116,
+	price: 88,
+	restock: 112
+};
 
 /** The columns in their default order; the table keeps the user's order, widths and hidden ones. */
 export function stockColumns(ctx: StockColumnsContext): Column<StockItem>[] {
 	return STOCK_COLUMN_IDS.map((id) => ({
 		...SPECS[id],
+		width: (ctx.withCategories && NARROW[id]) || SPECS[id].width,
 		sortable: Object.hasOwn(STOCK_SORT_FIELD, id),
 		cell: ctx.cells[id]
 	}));

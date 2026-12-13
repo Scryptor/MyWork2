@@ -477,6 +477,14 @@ pub struct AssignmentPage {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct StockListQuery {
+    /// Ветка склада вместе с подкатегориями.
+    pub category_id: Option<i64>,
+    /// Только позиции без категории.
+    pub uncategorized: Option<bool>,
+    /// Есть остаток, но не указана ни одна ячейка.
+    pub unplaced_only: Option<bool>,
+    /// Только нулевые остатки.
+    pub out_of_stock: Option<bool>,
     /// Слова поиска по наименованию и полям позиции (все должны найтись); без учёта регистра и
     /// «ё». Одно целое число находит ещё позицию с этим номером. Пусто — все позиции.
     pub query: Option<String>,
@@ -508,6 +516,10 @@ impl StockListQuery {
     /// Условия списка для ядра.
     pub fn filter(&self) -> mw_core::StockFilter {
         mw_core::StockFilter {
+            category_id: self.category_id,
+            uncategorized: self.uncategorized.unwrap_or(false),
+            unplaced_only: self.unplaced_only.unwrap_or(false),
+            out_of_stock: self.out_of_stock.unwrap_or(false),
             query: self.query.clone().unwrap_or_default(),
             deleted: self.deleted.unwrap_or(false),
             brand: self.brand.clone(),
@@ -529,6 +541,10 @@ impl StockListQuery {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct StockRackQuery {
+    /// Подсветить ячейки с позициями выбранной ветки и её подкатегорий.
+    pub category_id: Option<i64>,
+    /// Только позиции без категории.
+    pub uncategorized: Option<bool>,
     /// Слова поиска, как у списка склада; ячейки с подходящей позицией помечаются.
     pub query: Option<String>,
     /// Только «Докупить»; по умолчанию `false`.
@@ -541,6 +557,8 @@ impl StockRackQuery {
     /// Условия для ядра.
     pub fn filter(&self) -> mw_core::StockFilter {
         mw_core::StockFilter {
+            category_id: self.category_id,
+            uncategorized: self.uncategorized.unwrap_or(false),
             query: self.query.clone().unwrap_or_default(),
             restock: self.restock.unwrap_or(false),
             as_text: self.as_text.unwrap_or(false),

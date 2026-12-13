@@ -3,6 +3,12 @@ import type { AuditPage } from '$api/AuditPage';
 import type { HistoryQuery } from '$api/HistoryQuery';
 import type { NewOrderPart } from '$api/NewOrderPart';
 import type { NewStockItem } from '$api/NewStockItem';
+import type { NewStockCategory } from '$api/NewStockCategory';
+import type { StockCategories } from '$api/StockCategories';
+import type { StockCategory } from '$api/StockCategory';
+import type { StockCategoryPatch } from '$api/StockCategoryPatch';
+import type { StockDistribution } from '$api/StockDistribution';
+import type { StockDistributionRequest } from '$api/StockDistributionRequest';
 import type { NewStockRack } from '$api/NewStockRack';
 import type { OrderParts } from '$api/OrderParts';
 import type { StockCellRef } from '$api/StockCellRef';
@@ -18,6 +24,26 @@ import type { StockRackPatch } from '$api/StockRackPatch';
 import type { StockRackQuery } from '$api/StockRackQuery';
 import type { StockSummary } from '$api/StockSummary';
 import { request, upload } from './client.js';
+
+const categories = '/stock/categories';
+
+export const stockCategories = (signal?: AbortSignal) =>
+	request<StockCategories>('GET', categories, { signal });
+
+export const createStockCategory = (body: NewStockCategory) =>
+	request<StockCategory>('POST', categories, { body });
+
+export const updateStockCategory = (id: number, version: number, body: StockCategoryPatch) =>
+	request<StockCategory>('PATCH', `${categories}/${id}`, { query: { version }, body });
+
+export const deleteStockCategory = (id: number, version: number) =>
+	request<void>('DELETE', `${categories}/${id}`, { query: { version } });
+
+export const stockDistribution = (signal?: AbortSignal) =>
+	request<StockDistribution>('GET', `${categories}/distribution`, { signal });
+
+export const distributeStock = (body: StockDistributionRequest) =>
+	request<void>('POST', `${categories}/distribution`, { body });
 
 export const listStock = (q: StockListQuery, signal?: AbortSignal) =>
 	request<StockPage>('GET', '/stock', { query: q, signal });

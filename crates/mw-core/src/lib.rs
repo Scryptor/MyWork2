@@ -100,9 +100,12 @@ pub use settings::{AppSettings, SettingsPatch};
 pub use setup::SetupRequest;
 pub use statuses::{NewStatus, Status, StatusPatch};
 pub use stock::{
-    NewOrderPart, NewStockItem, NewStockRack, OrderPart, OrderParts, StockCell, StockCellRef,
-    StockFilter, StockItem, StockItemPatch, StockListing, StockMove, StockOriginalText, StockPlace,
-    StockPut, StockRack, StockRackPatch, StockSort, StockSortField, StockSummary,
+    NewOrderPart, NewStockCategory, NewStockItem, NewStockRack, OrderPart, OrderParts,
+    StockCategories, StockCategory, StockCategoryPatch, StockCell, StockCellRef, StockDistribution,
+    StockDistributionGroup, StockDistributionItem, StockDistributionRequest,
+    StockDistributionTarget, StockFilter, StockItem, StockItemPatch, StockListing, StockMove,
+    StockOriginalText, StockPlace, StockPut, StockRack, StockRackPatch, StockSort, StockSortField,
+    StockSummary,
 };
 pub use usage::CatalogUsage;
 

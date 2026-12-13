@@ -11,6 +11,7 @@ vi.mock('#lib/api/stock.js', () => api);
 import Harness from './StockPickDialogHarness.test-helper.svelte';
 
 const item = (over: Partial<StockItem> = {}): StockItem => ({
+	category_id: null,
 	id: 5,
 	name: 'Дисплей',
 	display_name: 'Дисплей',

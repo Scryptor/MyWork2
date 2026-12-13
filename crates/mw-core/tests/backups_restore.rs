@@ -283,7 +283,7 @@ async fn handoffs_survive_restore() -> Result<(), CoreError> {
 
 #[tokio::test]
 async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError> {
-    use mw_db::entity::audit_log;
+    use mw_db::entity::{audit_log, setting, stock_item};
     use mw_domain::status::StatusKind;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -295,6 +295,14 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
         // Старая программа сохранила выданный заказ и два события в журнале.
         let db = mw_db::connect(&mw_db::sqlite_url(&env.data.join("mywork.db"))).await?;
         mw_db::migrate_up_to(&db, 34).await?;
+        // У работавшей программы уже был индекс. При подготовке старой копии
+        // нельзя строить его заново по модели склада из более новой схемы.
+        setting::ActiveModel {
+            key: Set("search_index_version".into()),
+            value: Set(mw_core::SEARCH_INDEX_VERSION.to_string()),
+        }
+        .insert(&db)
+        .await?;
         let old = Core::open(db.clone(), clock(), "UTC")
             .await?
             .with_attachments_dir(env.data.clone())
@@ -309,6 +317,18 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
             )
             .await?;
         let now = old.now();
+        // В этой схеме ещё нет category_id. Возвращаем только номер вставки.
+        let part = stock_item::Entity::insert(stock_item::ActiveModel {
+            name: Set("Клавиатура".into()),
+            name_key: Set("клавиатура".into()),
+            search_text: Set("клавиатура".into()),
+            quantity: Set(7),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        })
+        .exec(&db)
+        .await?;
         let order = order::ActiveModel {
             client_id: Set(client.id),
             status_id: Set(status_id_by_kind(&old, StatusKind::Issued).await),
@@ -342,6 +362,12 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
         let restored = core.get_order(&admin(), order.id).await?;
         assert_eq!(restored.received_by.unwrap().at, now);
         assert_eq!(restored.issued_by, None);
+        let item = core.get_stock_item(&admin(), part.last_insert_id).await?;
+        assert_eq!(
+            (item.name.as_str(), item.quantity, item.category_id),
+            ("Клавиатура", 7, None)
+        );
+        assert_eq!(core.stock_categories(&admin()).await?.uncategorized, 1);
         close(core, db).await;
     }
     Ok(())

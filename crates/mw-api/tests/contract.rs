@@ -88,6 +88,23 @@ fn check_or_update_tree(committed: &Path, fresh: &Path) {
 }
 
 #[test]
+fn operation_ids_are_unique() {
+    let api: serde_json::Value =
+        serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
+    let mut ids = BTreeMap::new();
+    for (path, item) in api["paths"].as_object().unwrap() {
+        for operation in item.as_object().unwrap().values() {
+            if let Some(id) = operation["operationId"].as_str() {
+                assert!(
+                    ids.insert(id, path).is_none(),
+                    "Повтор operationId {id} в {path}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn openapi_json_is_up_to_date() {
     check_or_update_file(
         &manifest_dir().join("openapi.json"),
@@ -195,7 +212,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 167, "{ops:#?}");
+    assert_eq!(ops.len(), 173, "{ops:#?}");
     for expected in [
         "GET /api/v1/orders/handoff-people",
         "GET /api/v1/reports/handoffs",
@@ -276,6 +293,12 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/exports/clients",
         "POST /api/v1/stock",
         "GET /api/v1/stock/summary",
+        "GET /api/v1/stock/categories",
+        "POST /api/v1/stock/categories",
+        "PATCH /api/v1/stock/categories/{id}",
+        "DELETE /api/v1/stock/categories/{id}",
+        "GET /api/v1/stock/categories/distribution",
+        "POST /api/v1/stock/categories/distribution",
         "GET /api/v1/stock/racks",
         "POST /api/v1/stock/racks",
         "PATCH /api/v1/stock/racks/{id}",

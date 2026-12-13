@@ -13,6 +13,7 @@ const dict = vi.hoisted(() => ({ listDictionary: vi.fn() }));
 vi.mock('#lib/api/catalogs.js', () => dict);
 
 import { rack } from './places.test-helper.js';
+import { category } from './categories.test-helper.js';
 import Harness from './StockAddDialogHarness.test-helper.svelte';
 
 const validation = (field: string, code: string, message = 'x') =>
@@ -42,6 +43,24 @@ beforeEach(() => {
 });
 
 describe('StockAddDialog', () => {
+	it('подставляет открытую категорию и сохраняет ввод при обновлении дерева', async () => {
+		const ui = userEvent.setup();
+		const categories = [category(8, null, 'Ноутбуки'), category(9, 8, 'Матрицы')];
+		api.createStockItem.mockResolvedValue({ id: 5 });
+		const { rerender } = render(Harness, { categories, categoryId: 9 });
+		expect(screen.getByRole('button', { name: 'Категория' })).toHaveTextContent(
+			/Ноутбуки.*Матрицы/
+		);
+		await ui.type(screen.getByRole('textbox', { name: 'Модель' }), 'M-1');
+		await rerender({ categories: [...categories], categoryId: 8 });
+		await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
+		await waitFor(() =>
+			expect(api.createStockItem).toHaveBeenCalledWith(
+				expect.objectContaining({ category_id: 9, model: 'M-1', place: null })
+			)
+		);
+	});
+
 	it('a refusal of the server stays at its field and what was typed is kept', async () => {
 		const ui = userEvent.setup();
 		api.createStockItem.mockRejectedValue(validation('price', 'out_of_range'));
@@ -110,6 +129,7 @@ describe('StockAddDialog', () => {
 			await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
 			await waitFor(() => expect(api.createStockItem).toHaveBeenCalled());
 			expect(api.createStockItem.mock.calls[0]![0].place).toBeNull();
+			expect(api.createStockItem.mock.calls[0]![0].category_id).toBeNull();
 		});
 
 		it('tells no_such_place under the field', async () => {

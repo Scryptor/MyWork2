@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PAGE_SIZE, createStockList } from './list.svelte.js';
 
 const item = (id: number): StockItem => ({
+	category_id: null,
 	id,
 	name: '',
 	display_name: `Позиция №${id}`,

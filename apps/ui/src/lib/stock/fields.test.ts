@@ -5,6 +5,7 @@ import { STOCK_FIELDS, stockFieldErrors, stockFieldMessage } from './fields.js';
 describe('stock item fields', () => {
 	it('names every field of the position in Russian', () => {
 		expect(STOCK_FIELDS.name).toBe('Наименование');
+		expect(STOCK_FIELDS.category_id).toBe('Категория');
 		expect(STOCK_FIELDS.part_type).toBe('Тип запчасти');
 		expect(STOCK_FIELDS.restock_threshold).toBe('Докупить при');
 		expect(STOCK_FIELDS.quantity).toBe('Количество');
@@ -21,6 +22,9 @@ describe('stock item fields', () => {
 		expect(stockFieldMessage('note', 'too_long')).toBe('Примечание — не длиннее 2000 знаков');
 		expect(stockFieldMessage('name', 'required')).toMatch(/наименование/i);
 		expect(stockFieldMessage('id', 'deleted')).toBe('Позиция удалена');
+		expect(stockFieldMessage('category_id', 'invalid')).toBe(
+			'Категория склада не найдена. Выберите другую категорию'
+		);
 	});
 
 	it('a code it does not know still says something', () => {

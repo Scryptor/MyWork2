@@ -6,6 +6,10 @@
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
+	import { readStorage, writeStorage } from '#lib/design/storage.js';
+	import FolderTree from '@lucide/svelte/icons/folder-tree';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import X from '@lucide/svelte/icons/x';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
@@ -14,8 +18,13 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { StockItem } from '$api/StockItem';
+	import type { StockCategories } from '$api/StockCategories';
 	import { errorReason } from '#lib/api/client.js';
-	import { listStock, restoreStockItem } from '#lib/api/stock.js';
+	import { listStock, restoreStockItem, stockCategories } from '#lib/api/stock.js';
+	import { categoryPath } from '#lib/stock/categories.js';
+	import { categoryText } from '#lib/stock/category-text.js';
+	import StockCategoryTree from '#lib/stock/StockCategoryTree.svelte';
+	import StockDistributionDialog from '#lib/stock/StockDistributionDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, formatMoney } from '#lib/format/index.js';
@@ -38,6 +47,7 @@
 		openStockItemId,
 		shownStockChips,
 		stockSearch,
+		stockMapQuery,
 		stockViewFromSearch,
 		stockViewToQuery,
 		withStockChips,
@@ -46,6 +56,8 @@
 	} from '#lib/stock/view.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import FilterChips from '#lib/ui/FilterChips.svelte';
@@ -62,6 +74,7 @@
 	const t = ru.stock;
 
 	const canView = $derived(app.can('stock_view'));
+	const canEdit = $derived(app.can('stock_edit'));
 	const canCreate = $derived(app.can('stock_create'));
 	const canRestore = $derived(app.can('stock_delete'));
 	const canMigrate = $derived(app.can('settings_manage') && app.can('users_manage'));
@@ -71,6 +84,87 @@
 		return next;
 	});
 	const openId = $derived(openStockItemId(page.url.searchParams));
+	const collapseKey = 'mw.stock.categories.collapsed';
+	let collapsed = $state(readStorage(collapseKey) === '1');
+	let categorySheet = $state(false);
+	let distributing = $state(false);
+	let tree = $state.raw<StockCategories | null>(null);
+	let treeFailed = $state(false);
+	let mapRevision = $state(0);
+	let currentTree: AbortController | undefined;
+	const wide = $derived(display.value.band === 'xl');
+	const docked = $derived(wide && !collapsed && !view.deleted && tree !== null);
+	$effect(() => {
+		if (wide || view.deleted) categorySheet = false;
+	});
+	const categories = $derived(tree?.categories ?? []);
+	const selectedPath = $derived(
+		view.category === null ? categoryText.title : categoryPath(categories, view.category)
+	);
+	const placeholder = $derived(
+		view.category === 0
+			? t.noCategorySearch
+			: view.category === null
+				? t.filterPlaceholder
+				: t.inCategory(categories.find((c) => c.id === view.category)?.name ?? selectedPath)
+	);
+
+	function showTree(show: boolean) {
+		if (!wide) {
+			categorySheet = show;
+			return;
+		}
+		collapsed = !show;
+		writeStorage(collapseKey, collapsed ? '1' : '0');
+	}
+
+	async function loadTree() {
+		if (!canView) return;
+		currentTree?.abort();
+		const controller = new AbortController();
+		currentTree = controller;
+		try {
+			const next = await stockCategories(controller.signal);
+			if (controller.signal.aborted) return;
+			tree = next;
+			treeFailed = false;
+		} catch {
+			if (!controller.signal.aborted) treeFailed = true;
+		}
+	}
+	// В историю браузера можно вернуться и после удаления ветки.
+	$effect(() => {
+		const id = view.category;
+		if (id && tree && !treeFailed && !tree.categories.some((c) => c.id === id)) {
+			untrack(() => navigate({ ...view, category: null, query: filter.text }, openId, true));
+		}
+	});
+	$effect(() => {
+		if (!canView) return;
+		untrack(() => void loadTree());
+		const stop = watchListChanges('stock', () => void loadTree());
+		return () => {
+			stop();
+			currentTree?.abort();
+			tree = null;
+		};
+	});
+
+	function selectCategory(category: number | null) {
+		filter.cancel();
+		navigate({ ...view, query: filter.text, category }, null, false, null);
+	}
+	function refreshCategories() {
+		void loadTree();
+		if (view.map) mapRevision++;
+		else list.refresh();
+	}
+	function itemChanged(item: StockItem) {
+		const previous = list.rows.find((row) => row.id === item.id);
+		list.update(item.id, () => item);
+		if (previous?.category_id !== item.category_id) refreshCategories();
+		else if (view.availability || view.restock) list.refresh();
+	}
 	const openCell = $derived.by(() => {
 		const c = openStockCell(page.url.searchParams);
 		return c ? cellParam(c.rack_id, c.shelf, c.cell) : null;
@@ -143,7 +237,9 @@
 			});
 		}
 	});
-	const filtered = $derived(view.query.trim() !== '' || view.restock);
+	const filtered = $derived(
+		view.query.trim() !== '' || view.restock || view.category !== null || view.availability !== null
+	);
 
 	// The stock of MyWork 2 that a past import kept as it was: asked once here and after a position is added.
 	const legacy = createLegacyStock();
@@ -174,6 +270,7 @@
 		if (!item) return;
 		try {
 			await restoreStockItem(item.id, item.version);
+			void loadTree();
 			stockCount.refresh();
 			toast.show({ message: t.restored, tone: 'success' });
 		} catch (e) {
@@ -185,6 +282,7 @@
 	let adding = $state(false);
 	function created(item: StockItem) {
 		legacy.refresh();
+		void loadTree();
 		list.load(query);
 		filter.cancel();
 		navigate({ ...view, query: filter.text, map: false }, item.id, false);
@@ -213,15 +311,12 @@
 		filter.cancel();
 		navigate({ ...view, query: filter.text, map: false }, id, false);
 	}
-	const mapQuery = $derived({
-		query: view.query.trim() || undefined,
-		restock: view.restock ? true : undefined,
-		as_text: view.asText ? true : undefined
-	});
+	const mapQuery = $derived(stockMapQuery(view));
 
 	const itemId = (s: StockItem) => s.id;
 	const COLUMNS = $derived(
 		stockColumns({
+			withCategories: docked,
 			cells: {
 				id: idCell,
 				name: nameCell,
@@ -266,22 +361,32 @@
 				<Button size="sm" onclick={() => list.load(query)}>{ru.common.retry}</Button>
 			{/snippet}
 		</EmptyState>
-	{:else if view.restock && view.query.trim() === ''}
+	{:else if view.restock && view.query.trim() === '' && view.category === null && !view.availability}
 		<EmptyState title={t.noRestock} description={t.noRestockHint} />
+	{:else if view.category !== null && !view.restock && !view.availability && !view.query.trim()}
+		<EmptyState
+			title={view.category === 0 && tree?.total ? t.noneLeft : t.emptyCategory}
+			description={canCreate && view.category ? t.emptyHint : undefined}
+		/>
 	{:else if filtered}
 		<EmptyState title={t.nothingFound} description={t.nothingFoundHint}>
 			{#snippet actions()}
-				<Button
-					size="sm"
-					onclick={() => {
-						filter.text = '';
-						change(() => ({
-							...defaultStockView(),
-							deleted: view.deleted,
-							sort: { ...view.sort }
-						}));
-					}}>{t.resetFilter}</Button
-				>
+				<div class="empty-actions">
+					{#if view.category !== null}
+						<Button size="sm" onclick={() => selectCategory(null)}>{t.allCategories}</Button>
+					{/if}
+					<Button
+						size="sm"
+						onclick={() => {
+							filter.text = '';
+							change(() => ({
+								...defaultStockView(),
+								deleted: view.deleted,
+								sort: { ...view.sort }
+							}));
+						}}>{t.resetFilter}</Button
+					>
+				</div>
 			{/snippet}
 		</EmptyState>
 	{:else if view.deleted}
@@ -296,7 +401,7 @@
 		<TextInput
 			type="search"
 			ariaLabel={t.filter}
-			placeholder={t.filterPlaceholder}
+			{placeholder}
 			autocomplete="off"
 			bind:value={filter.text}
 			bind:ref={filter.ref}
@@ -336,7 +441,9 @@
 
 {#snippet addButton()}
 	{#if canCreate && tab === 'list'}
-		<Button variant="primary" icon={Plus} onclick={() => (adding = true)}>{t.add}</Button>
+		<Button variant="primary" aria-label={t.add} icon={Plus} onclick={() => (adding = true)}
+			>{display.phone ? t.addSubmit : t.add}</Button
+		>
 	{/if}
 {/snippet}
 
@@ -351,91 +458,172 @@
 	<div class="stock" class:phone={display.phone}>
 		<h1 class="title">{t.title}</h1>
 		{@render tabs()}
-		{#if display.phone}
-			<div class="toolbar">{@render filterField()}</div>
-			{#if !view.deleted}{@render chips()}{/if}
-			{#if tab === 'list'}<div class="toolbar">{@render addButton()}</div>{/if}
-		{:else}
-			<div class="toolbar">
-				{@render filterField()}
-				{#if !view.deleted}{@render chips()}{/if}
-				<span class="count num" aria-live="polite">
-					{#if !view.map && (!list.loading || list.rows.length > 0)}{countLabel(
-							list.total,
-							t.forms
-						)}{/if}
-				</span>
-				{@render addButton()}
-			</div>
+		{#if treeFailed}
+			<Callout tone="warning"
+				>{t.loadCategoriesFailed}
+				{#snippet actions()}<Button size="sm" onclick={() => void loadTree()}
+						>{ru.common.retry}</Button
+					>{/snippet}
+			</Callout>
 		{/if}
-		{#if view.deleted}
-			<p class="recognised">{t.archiveHint}</p>
-		{:else if !view.map && recognised !== null && !view.asText}
-			<p class="recognised">
-				<span>{t.places.placeLine(recognised)}</span>
-				<Button size="sm" variant="ghost" onclick={() => change((v) => ({ ...v, asText: true }))}
-					>{t.places.textSearch}</Button
-				>
-			</p>
-		{/if}
-		{#if legacy.pending}<LegacyStockNotice {canMigrate} />{/if}
-
-		{#if view.map}
-			<StockMap
-				query={mapQuery}
-				point={view.point}
-				cell={openStockCell(page.url.searchParams)}
-				canEdit={app.can('stock_edit')}
-				onpoint={(point) => change((v) => ({ ...v, point }))}
-				oncell={(code) => navigate({ ...view, query: filter.text }, null, true, code)}
-				onopenitem={openFromMap}
-			/>
-		{:else if display.phone}
-			<InfiniteList
-				items={list.rows}
-				key={itemId}
-				loading={list.loading}
-				onendreached={() => list.loadMore()}
-				{empty}
-			>
-				{#snippet item(s)}
-					<ListCard
-						number={s.display_name}
-						title={t.pieces(s.quantity)}
-						subtitle={formatMoney(s.price)}
-						meta={placeCodes(s.places) || undefined}
-						status={s.needs_restock ? { name: t.restockBadge, color: 'orange' } : undefined}
-						active={openId === s.id}
-						onclick={() => selectItem(s)}
-					/>
-				{/snippet}
-			</InfiniteList>
-		{:else}
-			<div class="table">
-				<DataTable
-					rows={list.rows}
-					columns={COLUMNS}
-					rowId={itemId}
-					storageKey="stock"
-					ariaLabel={t.title}
-					sort={view.sort}
-					onsortchange={(sort) => change((v) => ({ ...v, sort }))}
-					bind:activeId
-					onopen={selectItem}
-					loading={list.loading}
-					onendreached={() => list.loadMore()}
-					{empty}
+		<div class="split">
+			{#if !view.deleted && tree && (docked || (!wide && categorySheet))}
+				<StockCategoryTree
+					data={tree}
+					selected={view.category}
+					compact={!wide}
+					{canEdit}
+					onselect={selectCategory}
+					oncollapse={() => showTree(false)}
+					onchange={refreshCategories}
+					ondistribute={() => {
+						categorySheet = false;
+						distributing = true;
+					}}
 				/>
+			{/if}
+			<div class="results">
+				{#if !view.deleted && !docked}
+					<div class="path">
+						<Button
+							icon={FolderTree}
+							iconEnd={ChevronDown}
+							disabled={!tree}
+							aria-label={categoryText.title}
+							title={selectedPath}
+							onclick={() => showTree(true)}>{selectedPath}</Button
+						>
+						{#if view.category !== null}<IconButton
+								label={categoryText.all}
+								icon={X}
+								onclick={() => selectCategory(null)}
+							/>{/if}
+					</div>
+				{/if}
+				{#if display.phone}
+					<div class="toolbar">{@render filterField()}</div>
+					{#if !view.deleted}<div class="toolbar mobile-actions">
+							{@render chips()}{@render addButton()}
+						</div>{/if}
+				{:else}
+					<div class="toolbar">
+						{@render filterField()}
+						{#if !view.deleted}{@render chips()}{/if}
+						<span class="count num" aria-live="polite">
+							{#if !view.map && (!list.loading || list.rows.length > 0)}{countLabel(
+									list.total,
+									t.forms
+								)}{/if}
+						</span>
+						{@render addButton()}
+					</div>
+				{/if}
+				{#if view.deleted}
+					<p class="recognised">{t.archiveHint}</p>
+				{:else if !view.map && recognised !== null && !view.asText}
+					<p class="recognised">
+						<span>{t.places.placeLine(recognised)}</span>
+						<Button
+							size="sm"
+							variant="ghost"
+							onclick={() => change((v) => ({ ...v, asText: true }))}>{t.places.textSearch}</Button
+						>
+					</p>
+				{/if}
+				{#if legacy.pending}<LegacyStockNotice {canMigrate} />{/if}
+				{#if view.availability}
+					<div class="recognised">
+						{view.availability === 'unplaced' ? t.map.unplaced : t.map.outOfStock}
+						<IconButton
+							icon={X}
+							size="sm"
+							label={t.resetFilter}
+							onclick={() => change((v) => ({ ...v, availability: null }))}
+						/>
+					</div>
+				{/if}
+
+				{#if view.map}
+					{#key mapRevision}
+						<StockMap
+							query={mapQuery}
+							point={view.point}
+							cell={openStockCell(page.url.searchParams)}
+							canEdit={app.can('stock_edit')}
+							onpoint={(point) => change((v) => ({ ...v, point }))}
+							oncell={(code) => navigate({ ...view, query: filter.text }, null, true, code)}
+							onopenitem={openFromMap}
+							onavailability={(availability) =>
+								navigate({ ...view, map: false, availability, query: filter.text }, null, false)}
+						/>
+					{/key}
+				{:else if display.phone}
+					<InfiniteList
+						items={list.rows}
+						key={itemId}
+						loading={list.loading}
+						onendreached={() => list.loadMore()}
+						{empty}
+					>
+						{#snippet item(s)}
+							<ListCard
+								number={s.display_name}
+								title={t.pieces(s.quantity)}
+								subtitle={formatMoney(s.price)}
+								meta={placeCodes(s.places) || undefined}
+								status={s.needs_restock ? { name: t.restockBadge, color: 'orange' } : undefined}
+								active={openId === s.id}
+								onclick={() => selectItem(s)}
+							/>
+						{/snippet}
+					</InfiniteList>
+				{:else}
+					<div class="table">
+						<DataTable
+							rows={list.rows}
+							columns={COLUMNS}
+							rowId={itemId}
+							storageKey="stock"
+							ariaLabel={t.title}
+							sort={view.sort}
+							onsortchange={(sort) => change((v) => ({ ...v, sort }))}
+							bind:activeId
+							onopen={selectItem}
+							loading={list.loading}
+							onendreached={() => list.loadMore()}
+							{empty}
+						/>
+					</div>
+				{/if}
 			</div>
-		{/if}
+		</div>
 	</div>
 
 	<StockPanel
+		{categories}
+		oncategorymap={(id) => {
+			filter.cancel();
+			navigate({ ...defaultStockView(), category: id ?? 0, map: true }, null, false, null);
+		}}
 		itemId={tab === 'list' ? openId : null}
 		onclose={() => openItem(null)}
-		onchanged={(item) => list.update(item.id, () => item)}
-		ondeleted={() => list.load(query)}
+		onchanged={itemChanged}
+		ondeleted={() => {
+			list.load(query);
+			void loadTree();
+		}}
 	/>
+	{#if canEdit && distributing}
+		<StockDistributionDialog
+			{categories}
+			onclose={() => (distributing = false)}
+			onsaved={() => {
+				distributing = false;
+				refreshCategories();
+				toast.show({ message: t.distribution.saved, tone: 'success' });
+			}}
+		/>
+	{/if}
 	{#if view.deleted}
 		<ConfirmDialog
 			bind:open={() => restoring !== null, (v) => !v && (restoring = null)}
@@ -454,11 +642,73 @@
 		/>
 	{/if}
 	{#if canCreate}
-		<StockAddDialog bind:open={adding} legacyPending={legacy.pending} oncreated={created} />
+		<StockAddDialog
+			{categories}
+			categoryId={view.category || null}
+			bind:open={adding}
+			legacyPending={legacy.pending}
+			oncreated={created}
+		/>
 	{/if}
 {/if}
 
 <style>
+	.empty-actions {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+	.split,
+	.results {
+		display: flex;
+		gap: var(--space-3);
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+	.results {
+		flex-direction: column;
+	}
+	.phone .split,
+	.phone .results {
+		display: contents;
+	}
+	.path {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+	.path :global(.btn) {
+		max-width: 100%;
+		min-width: 0;
+		color: var(--accent-text);
+	}
+	.path :global(.inner),
+	.path :global(.text) {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.path :global(svg) {
+		flex: none;
+	}
+	.phone .path :global(.btn) {
+		flex: 1;
+	}
+	.mobile-actions {
+		justify-content: space-between;
+		flex-wrap: wrap;
+	}
+	:global([data-width='sm']) .toolbar {
+		flex-wrap: wrap;
+	}
+	:global([data-width='sm']) .toolbar .filter {
+		flex-basis: 100%;
+		max-width: none;
+	}
 	.stock {
 		box-sizing: border-box;
 		display: flex;

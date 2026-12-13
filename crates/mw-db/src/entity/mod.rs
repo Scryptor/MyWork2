@@ -23,6 +23,7 @@ pub mod service_point;
 pub mod session;
 pub mod setting;
 pub mod status;
+pub mod stock_category;
 pub mod stock_item;
 pub mod stock_place;
 pub mod stock_rack;

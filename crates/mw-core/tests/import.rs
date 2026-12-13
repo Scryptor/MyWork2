@@ -672,14 +672,6 @@ async fn file_sqlite_core(path: &std::path::Path) -> Core {
     Core::open(db, clock, "UTC").await.unwrap()
 }
 
-async fn order_count_in_file(path: &std::path::Path) -> u64 {
-    let db = mw_db::connect(&mw_db::sqlite_url(path)).await.unwrap();
-    mw_db::entity::order::Entity::find()
-        .count(&db)
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn import_target_counts_workshop_assignments_and_only_pinned_notices() {
     for t in cores().await {
@@ -736,6 +728,31 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         core.create_order(&admin(), sample_new_order())
             .await
             .unwrap();
+        let mut parent_id = None;
+        for name in ["Ноутбуки", "Матрицы"] {
+            let category = core
+                .create_stock_category(
+                    &admin(),
+                    mw_core::NewStockCategory {
+                        parent_id,
+                        name: name.into(),
+                    },
+                )
+                .await
+                .unwrap();
+            parent_id = Some(category.id);
+        }
+        core.create_stock_item(
+            &admin(),
+            mw_core::NewStockItem {
+                name: "Панель".into(),
+                category_id: parent_id,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let original_tree = core.stock_categories(&admin()).await.unwrap();
         let write_off = mw_core::NewOrderPart {
             stock_item_id: 1,
             quantity: 1,
@@ -760,7 +777,15 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         )
         .await
         .unwrap();
-        assert_eq!(order_count_in_file(&backup.join("mywork.db")).await, 4);
+        let snapshot = file_sqlite_core(&backup.join("mywork.db")).await;
+        assert_eq!(snapshot.import_target_state().await.unwrap().orders, 4);
+        assert_eq!(
+            snapshot.stock_categories(&admin()).await.unwrap(),
+            original_tree
+        );
+        let tree = core.stock_categories(&admin()).await.unwrap();
+        assert!(tree.categories.is_empty(), "{}", t.label);
+        assert_eq!((tree.total, tree.uncategorized), (1, 1));
         assert!(backup.join("mywork-backup.json").is_file());
         let restored = core.import_target_state().await.unwrap();
         assert_eq!((restored.assignments, restored.assignment_notices), (0, 0));

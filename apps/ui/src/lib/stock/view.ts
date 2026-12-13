@@ -1,12 +1,16 @@
 // The view of the stock list (decision 18): the filter text, the sort, «Докупить». It lives in the
 // address like the clients' view; beside it `item` names the position open in the panel.
 import type { StockListQuery } from '$api/StockListQuery';
+import type { StockRackQuery } from '$api/StockRackQuery';
 import type { SortState } from '#lib/ui/table/types.js';
 import type { StockCellRef } from '$api/StockCellRef';
 import { STOCK_SORT_FIELD } from './columns.js';
 import { NO_POINT, parseCellParam } from './map/racks.js';
 
 export interface StockView {
+	/** null — весь склад, 0 — без категории, иначе номер ветки с потомками. */
+	category: number | null;
+	availability: 'unplaced' | 'empty' | null;
 	query: string;
 	sort: SortState;
 	/** «Докупить»: only the positions whose quantity is below their threshold. */
@@ -26,6 +30,8 @@ export const DEFAULT_STOCK_SORT: SortState = { columnId: 'name', descending: fal
 
 export function defaultStockView(): StockView {
 	return {
+		category: null,
+		availability: null,
 		query: '',
 		sort: { ...DEFAULT_STOCK_SORT },
 		restock: false,
@@ -51,6 +57,13 @@ export function stockViewFromSearch(p: Pick<URLSearchParams, 'get'>): StockView 
 	v.asText = p.get('text') === '1';
 	v.map = p.get('view') === 'map';
 	v.deleted = p.get('view') === 'deleted';
+	if (!v.deleted) {
+		const category = p.get('category');
+		v.category = category === 'none' ? 0 : positive(category);
+		const availability = p.get('availability');
+		if (!v.map && (availability === 'unplaced' || availability === 'empty'))
+			v.availability = availability;
+	}
 	if (v.deleted) v.restock = false;
 	const point = p.get('point');
 	v.point = point === NO_POINT ? NO_POINT : positive(point);
@@ -69,6 +82,9 @@ export function stockViewToSearch(v: StockView): string {
 		out.push(['sort', s.columnId], ['desc', s.descending ? '1' : '0']);
 	}
 	if (v.restock) out.push(['restock', '1']);
+	if (!v.deleted && v.category !== null)
+		out.push(['category', v.category === 0 ? 'none' : String(v.category)]);
+	if (!v.deleted && !v.map && v.availability) out.push(['availability', v.availability]);
 	if (v.asText) out.push(['text', '1']);
 	if (v.map) out.push(['view', 'map']);
 	else if (v.deleted) out.push(['view', 'deleted']);
@@ -109,11 +125,21 @@ export function withStockQuery(v: StockView, query: string): StockView {
 }
 
 /** The server's query of a view; paging is added by the list. */
-export function stockViewToQuery(v: StockView): StockListQuery {
+export function stockMapQuery(v: StockView): StockRackQuery {
 	return {
 		query: v.query.trim() || undefined,
 		restock: v.restock ? true : undefined,
 		as_text: v.asText || v.deleted ? true : undefined,
+		category_id: !v.deleted && v.category ? v.category : undefined,
+		uncategorized: !v.deleted && v.category === 0 ? true : undefined
+	};
+}
+
+export function stockViewToQuery(v: StockView): StockListQuery {
+	return {
+		...stockMapQuery(v),
+		unplaced_only: v.availability === 'unplaced' ? true : undefined,
+		out_of_stock: v.availability === 'empty' ? true : undefined,
 		deleted: v.deleted ? true : undefined,
 		sort: sortable(v.sort.columnId) ? STOCK_SORT_FIELD[v.sort.columnId] : 'name',
 		descending: v.sort.descending

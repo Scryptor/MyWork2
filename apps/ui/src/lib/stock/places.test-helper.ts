@@ -41,6 +41,7 @@ export const place = (
 
 export const stockItem = (over: Partial<StockItem> = {}): StockItem => ({
 	id: 7,
+	category_id: null,
 	name: '',
 	display_name: 'Дисплей iPhone',
 	device_type: 'Телефон',

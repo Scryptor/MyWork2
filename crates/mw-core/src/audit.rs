@@ -192,7 +192,29 @@ pub(crate) async fn write_audit_id(
     actor: &Actor,
     e: NewAuditEntry,
 ) -> Result<i64, CoreError> {
-    let inserted = audit_log::Entity::insert(audit_log::ActiveModel {
+    let inserted = audit_log::Entity::insert(audit_row(at, actor, e))
+        .exec(conn)
+        .await?;
+    Ok(inserted.last_insert_id)
+}
+
+/// Пакет записей одного действия в той же транзакции. Как и в одиночной
+/// записи, у каждой карточки остаётся своя строка в журнале.
+pub(crate) async fn write_audit_batch(
+    conn: &impl ConnectionTrait,
+    at: NaiveDateTime,
+    actor: &Actor,
+    entries: impl IntoIterator<Item = NewAuditEntry>,
+) -> Result<(), CoreError> {
+    let rows = entries.into_iter().map(|e| audit_row(at, actor, e));
+    audit_log::Entity::insert_many(rows)
+        .exec_without_returning(conn)
+        .await?;
+    Ok(())
+}
+
+fn audit_row(at: NaiveDateTime, actor: &Actor, e: NewAuditEntry) -> audit_log::ActiveModel {
+    audit_log::ActiveModel {
         id: NotSet,
         at: Set(at),
         user_id: Set(actor.user_id),
@@ -203,8 +225,5 @@ pub(crate) async fn write_audit_id(
         summary: Set(e.summary),
         details: Set(e.details.map(|d| d.to_string())),
         stock_item_id: Set(e.stock_item_id),
-    })
-    .exec(conn)
-    .await?;
-    Ok(inserted.last_insert_id)
+    }
 }

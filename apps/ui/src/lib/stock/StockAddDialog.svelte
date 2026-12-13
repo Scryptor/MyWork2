@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { NewStockItem } from '$api/NewStockItem';
+	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import { listDictionary } from '#lib/api/catalogs.js';
 	import { errorMessage } from '#lib/api/client.js';
@@ -23,16 +24,26 @@
 	import { cellOptions } from './places.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import { stockCount } from './summary.svelte.js';
+	import StockCategoryPicker from './StockCategoryPicker.svelte';
 
 	let {
 		open = $bindable(false),
 		legacyPending = false,
+		categories = [],
+		categoryId = null,
 		oncreated
-	}: { open: boolean; legacyPending?: boolean; oncreated: (item: StockItem) => void } = $props();
+	}: {
+		open: boolean;
+		legacyPending?: boolean;
+		categories?: StockCategory[];
+		categoryId?: number | null;
+		oncreated: (item: StockItem) => void;
+	} = $props();
 
 	const t = ru.stock;
-	const empty = () => ({
+	const empty = (categoryId: number | null = null) => ({
 		name: '',
+		category_id: categoryId,
 		part_type: '',
 		device_type: '',
 		brand: '',
@@ -63,7 +74,7 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
-			form = empty();
+			form = empty(categoryId);
 			errors = {};
 			priceInvalid = false;
 			cellText = '';
@@ -108,6 +119,7 @@
 			const text = (v: string) => v.trim();
 			const body: NewStockItem = {
 				name: text(form.name),
+				category_id: form.category_id,
 				part_type: text(form.part_type),
 				device_type: text(form.device_type),
 				brand: text(form.brand),
@@ -152,6 +164,12 @@
 			maxlength={200}
 			error={errors.name}
 			bind:value={form.name}
+		/>
+		<StockCategoryPicker
+			{categories}
+			bind:value={form.category_id}
+			readonly={busy}
+			error={errors.category_id}
 		/>
 		<div class="grid">
 			<Combobox

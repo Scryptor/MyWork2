@@ -18,6 +18,7 @@ const t = ru.stock;
 /** The fields of the position panel. */
 export const STOCK_EDIT_FIELDS = [
 	'name',
+	'category_id',
 	'part_type',
 	'device_type',
 	'brand',

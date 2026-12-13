@@ -10,7 +10,7 @@
 	import type { StockRackQuery } from '$api/StockRackQuery';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { errorMessage } from '#lib/api/client.js';
-	import { deleteStockRack, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
+	import { deleteStockRack, listStock, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
@@ -34,7 +34,8 @@
 		canEdit,
 		onpoint,
 		oncell,
-		onopenitem
+		onopenitem,
+		onavailability
 	}: {
 		/** The filter of the list: the cells with a matching position are marked. */
 		query: StockRackQuery;
@@ -46,12 +47,18 @@
 		onpoint: (value: number | typeof NO_POINT) => void;
 		oncell: (code: string | null) => void;
 		onopenitem: (id: number) => void;
+		onavailability?: (value: 'unplaced' | 'empty') => void;
 	} = $props();
 
 	const t = ru.stock.map;
+	const queryKey = $derived(JSON.stringify(query));
+	const category = $derived(query.uncategorized ? 0 : (query.category_id ?? null));
 
 	let racks = $state.raw<StockRack[]>([]);
-	let loaded = $state(false);
+	let loadedKey = $state<string | null>(null);
+	const loaded = $derived(loadedKey === queryKey);
+	let availability = $state.raw<{ unplaced: number; empty: number } | null>(null);
+	let countFailed = $state(false);
 	let failed = $state<string | null>(null);
 	let editing = $state(false);
 	let rackDialog = $state<{ open: boolean; rack?: StockRack }>({ open: false });
@@ -59,9 +66,26 @@
 	let confirming = $state(false);
 
 	let ask = 0;
+	// Сбой подсчёта позиций вне карты не должен скрыть сами шкафы.
+	async function countAvailability(mine: number) {
+		try {
+			const [unplaced, empty] = await Promise.all([
+				listStock({ ...query, unplaced_only: true, limit: 1 }),
+				listStock({ ...query, out_of_stock: true, limit: 1 })
+			]);
+			if (mine !== ask) return;
+			availability = { unplaced: unplaced.total, empty: empty.total };
+			countFailed = false;
+		} catch {
+			if (mine === ask) countFailed = true;
+		}
+	}
+
 	/** The racks as the server has them now; a slower older answer never replaces a newer one. */
 	async function load() {
 		const mine = ++ask;
+		const key = queryKey;
+		if (category !== null && onavailability) void countAvailability(mine);
 		try {
 			const next = await listStockRacks(query);
 			if (mine !== ask) return;
@@ -72,17 +96,19 @@
 			if (mine !== ask) return;
 			failed = errorMessage(e);
 		} finally {
-			if (mine === ask) loaded = true;
+			if (mine === ask) loadedKey = key;
 		}
 	}
 	$effect(() => watchListChanges('stock', () => void load()));
-	const queryKey = $derived(JSON.stringify(query));
 	$effect(() => {
 		void queryKey;
+		availability = null;
+		countFailed = false;
 		untrack(() => void load());
 	});
 
 	const options = $derived(pointOptions(racks, app.points));
+	const found = $derived(racks.reduce((sum, r) => sum + r.cells.filter((c) => c.found).length, 0));
 	const chosen = $derived.by(() => {
 		if (target) return String(target.point);
 		const firstMatch = racks.find((r) => r.cells.some((c) => c.found));
@@ -140,6 +166,30 @@
 </script>
 
 <div class="map">
+	{#if category !== null && loaded && !failed}
+		<div class="bar">
+			<span class="matches">{options.length > 1 ? t.foundCellsAll : t.foundCells} · {found}</span>
+			{#if countFailed}
+				<Callout tone="warning">
+					{t.countFailed}
+					{#snippet actions()}
+						<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
+			{:else if availability && onavailability}
+				{#if availability.unplaced > 0}
+					<Button size="sm" onclick={() => onavailability?.('unplaced')}>
+						{t.unplaced} · {availability.unplaced}
+					</Button>
+				{/if}
+				{#if availability.empty > 0}
+					<Button size="sm" onclick={() => onavailability?.('empty')}>
+						{t.outOfStock} · {availability.empty}
+					</Button>
+				{/if}
+			{/if}
+		</div>
+	{/if}
 	{#if canEdit && racks.length > 0}
 		<div class="bar">
 			<Switch label={t.editMode} bind:checked={editing} />
@@ -152,7 +202,7 @@
 		<SegmentedControl
 			label={t.points}
 			{options}
-			hint={racks.some((r) => r.cells.some((c) => c.found)) ? t.foundHint : undefined}
+			hint={found ? t.foundHint : undefined}
 			bind:value={() => pointValue, (v) => onpoint(v === NO_POINT ? NO_POINT : Number(v))}
 		/>
 	{/if}
@@ -210,6 +260,7 @@
 <CellPanel
 	{target}
 	restock={query.restock}
+	{category}
 	{racks}
 	{canEdit}
 	onclose={() => oncell(null)}
@@ -244,8 +295,13 @@
 	}
 	.bar {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-4);
+		gap: var(--space-2) var(--space-3);
+	}
+	.matches {
+		color: var(--text-2);
+		font-weight: 500;
 	}
 	.racks {
 		display: flex;

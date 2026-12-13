@@ -582,6 +582,7 @@ async fn edit_journals_every_changed_field_with_its_label() -> Result<(), CoreEr
                 it.id,
                 it.version,
                 StockItemPatch {
+                    category_id: None,
                     name: Some(" Экран ".into()),
                     device_type: Some("Телефон".into()),
                     part_type: Some("Дисплей".into()),

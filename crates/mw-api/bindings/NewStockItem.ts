@@ -7,6 +7,10 @@ import type { StockCellRef } from "./StockCellRef";
  */
 export type NewStockItem = { 
 /**
+ * Категория. Если не выбрана, позиция появится в разделе «Без категории».
+ */
+category_id: number | null, 
+/**
  * Наименование; пусто — выводится из полей позиции.
  */
 name: string, 

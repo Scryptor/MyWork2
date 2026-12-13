@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
+    pub category_id: Option<i64>,
     /// Наименование, как его ввёл человек; пусто — выводится из полей позиции.
     pub name: String,
     pub device_type: String,

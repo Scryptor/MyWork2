@@ -68,3 +68,9 @@ describe('stockColumns', () => {
 		expect(sortable.map((c) => c.id)).toEqual(['id', 'name', 'quantity', 'price']);
 	});
 });
+it('при закреплённом дереве сохраняет шесть столбцов и оставляет место маркировке', () => {
+	const columns = stockColumns({ cells, withCategories: true }).filter((c) => !c.hiddenByDefault);
+	expect(columns).toHaveLength(6);
+	const fixed = columns.filter((c) => !c.flex).reduce((sum, c) => sum + c.width, 0);
+	expect(802 - 36 - fixed).toBeGreaterThanOrEqual(275);
+});

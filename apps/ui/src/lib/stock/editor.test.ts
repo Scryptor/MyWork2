@@ -19,6 +19,7 @@ const conflict = () =>
 function item(over: Partial<StockItem> = {}): StockItem {
 	return {
 		id: 7,
+		category_id: null,
 		name: '',
 		display_name: 'Дисплей iPhone',
 		device_type: 'Телефон',
@@ -75,6 +76,21 @@ afterEach(() => {
 });
 
 describe('createStockEditor', () => {
+	it('не сбрасывает чужую правку категории до явного выбора и передаёт null при снятии', async () => {
+		const server = fakeServer(item({ category_id: 4 }));
+		const ed = createStockEditor(server.current, { api: server.api });
+		server.elsewhere({ category_id: 9 });
+		ed.autosave.commit('category_id', null);
+		await expect(ed.flush()).resolves.toBe(false);
+		expect(ed.conflicts.get('category_id')).toEqual({ mine: null, theirs: 9 });
+		expect(server.current.category_id).toBe(9);
+		ed.keep('category_id');
+		await ed.flush();
+		expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 2, { category_id: null });
+		expect(server.current.category_id).toBeNull();
+		ed.dispose();
+	});
+
 	it('saves the price 600 ms after the last key, as one PATCH with the current version', async () => {
 		const server = fakeServer(item());
 		const emit = vi.fn();

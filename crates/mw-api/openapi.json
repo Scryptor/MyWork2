@@ -8392,6 +8392,43 @@
         "operationId": "list_stock",
         "parameters": [
           {
+            "name": "category_id",
+            "in": "query",
+            "description": "Ветка склада вместе с подкатегориями.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "uncategorized",
+            "in": "query",
+            "description": "Только позиции без категории.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "unplaced_only",
+            "in": "query",
+            "description": "Есть остаток, но не указана ни одна ячейка.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "out_of_stock",
+            "in": "query",
+            "description": "Только нулевые остатки.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "query",
             "in": "query",
             "description": "Слова поиска по наименованию и полям позиции (все должны найтись); без учёта регистра и\n«ё». Одно целое число находит ещё позицию с этим номером. Пусто — все позиции.",
@@ -8568,6 +8605,279 @@
         ]
       }
     },
+    "/api/v1/stock/categories": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Дерево с количеством активных позиций в каждой ветке (право `stock_view`).",
+        "operationId": "list_stock_categories",
+        "responses": {
+          "200": {
+            "description": "Категории склада",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockCategories"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Создать категорию (права `stock_view` и `stock_edit`).",
+        "operationId": "create_stock_category",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStockCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Категория создана",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockCategory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/categories/distribution": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Проверить группы перед распределением (права `stock_view` и `stock_edit`).",
+        "operationId": "stock_distribution",
+        "responses": {
+          "200": {
+            "description": "Позиции без категории по типам устройств и запчастей",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockDistribution"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Распределить выбранные группы из проверенного списка (права `stock_view` и `stock_edit`).",
+        "operationId": "distribute_stock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockDistributionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Категории назначены"
+          },
+          "422": {
+            "description": "Список устарел или содержит неверную группу"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/categories/{id}": {
+      "delete": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Удалить пустую категорию (права `stock_view` и `stock_edit`).",
+        "operationId": "delete_stock_category",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер категории",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Категория удалена"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Переименовать или перенести ветку (права `stock_view` и `stock_edit`).",
+        "operationId": "update_stock_category",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер категории",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockCategoryPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Категория после правки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockCategory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/racks": {
       "get": {
         "tags": [
@@ -8576,6 +8886,25 @@
         "summary": "Шкафы с картой ячеек (право `stock_view`); ячейки с подходящей позицией помечены `found`.",
         "operationId": "list_stock_racks",
         "parameters": [
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Подсветить ячейки с позициями выбранной ветки и её подкатегорий.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "uncategorized",
+            "in": "query",
+            "description": "Только позиции без категории.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "name": "query",
             "in": "query",
@@ -13906,6 +14235,27 @@
         },
         "additionalProperties": false
       },
+      "NewStockCategory": {
+        "type": "object",
+        "description": "Новая категория. Названия внутри одного уровня должны различаться.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "От 1 до 100 знаков."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewStockItem": {
         "type": "object",
         "description": "Новая позиция склада. Не переданное поле — пустое (ноль).",
@@ -13914,6 +14264,15 @@
             "type": "string",
             "description": "Бренд.",
             "default": ""
+          },
+          "category_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Категория. Если не выбрана, позиция появится в разделе «Без категории».",
+            "default": null
           },
           "color": {
             "type": "string",
@@ -16205,6 +16564,89 @@
         },
         "additionalProperties": false
       },
+      "StockCategories": {
+        "type": "object",
+        "description": "Категории и счётчики всего склада, независимо от текущей страницы и поиска.",
+        "required": [
+          "categories",
+          "total",
+          "uncategorized"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCategory"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "uncategorized": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StockCategory": {
+        "type": "object",
+        "description": "Категория склада. Вложенность задаётся ссылкой на родителя.",
+        "required": [
+          "id",
+          "parent_id",
+          "name",
+          "version",
+          "positions"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Для верхнего уровня — `null`."
+          },
+          "positions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Число неудалённых позиций, включая все подкатегории, независимо от остатка.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StockCategoryPatch": {
+        "type": "object",
+        "description": "Правка названия и положения категории без изменения карточек и мест хранения.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Явный `null` переносит ветку на верхний уровень."
+          }
+        },
+        "additionalProperties": false
+      },
       "StockCell": {
         "type": "object",
         "description": "Ячейка шкафа на карте.",
@@ -16268,6 +16710,128 @@
         },
         "additionalProperties": false
       },
+      "StockDistribution": {
+        "type": "object",
+        "required": [
+          "token",
+          "uncategorized",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockDistributionGroup"
+            }
+          },
+          "token": {
+            "type": "string"
+          },
+          "uncategorized": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StockDistributionGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "device_type",
+          "part_type",
+          "category_id",
+          "items"
+        ],
+        "properties": {
+          "category_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Уже существующая ветка по обоим полям, если есть."
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Номер первой позиции группы в этом просмотре."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockDistributionItem"
+            }
+          },
+          "part_type": {
+            "type": "string"
+          }
+        }
+      },
+      "StockDistributionItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StockDistributionRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockDistributionTarget"
+            }
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockDistributionTarget": {
+        "type": "object",
+        "required": [
+          "group_id"
+        ],
+        "properties": {
+          "category_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Указанная вручную категория. При отсутствии — предложенный путь."
+          },
+          "group_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "StockImportSummary": {
         "type": "object",
         "description": "Итог переноса склада из прошлого импорта.",
@@ -16308,6 +16872,7 @@
         "description": "Позиция склада.",
         "required": [
           "id",
+          "category_id",
           "name",
           "display_name",
           "device_type",
@@ -16330,6 +16895,14 @@
           "brand": {
             "type": "string",
             "description": "Бренд."
+          },
+          "category_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Категория позиции. Не зависит от мест хранения и полей подбора запчасти."
           },
           "color": {
             "type": "string",
@@ -16420,6 +16993,14 @@
           "brand": {
             "type": "string",
             "description": "Бренд."
+          },
+          "category_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Категория позиции. Явный `null` снимает привязку."
           },
           "color": {
             "type": "string",

@@ -14,6 +14,8 @@ import {
 
 const fromSearch = (s: string) => stockViewFromSearch(new URLSearchParams(s));
 const plain: StockView = {
+	category: null,
+	availability: null,
 	query: '',
 	sort: { ...DEFAULT_STOCK_SORT },
 	restock: false,
@@ -54,6 +56,8 @@ describe('stock view in the address', () => {
 			})
 		).toBe('q=%D0%B4%D0%B8%D1%81%D0%BF%D0%BB%D0%B5%D0%B9&sort=price&desc=1&restock=1');
 		expect(fromSearch('restock=1&q=дисплей&sort=price&desc=1')).toEqual({
+			category: null,
+			availability: null,
 			asText: false,
 			query: 'дисплей',
 			sort: { columnId: 'price', descending: true },
@@ -156,5 +160,27 @@ describe('the map in the address', () => {
 		expect(stockSearch(map, null, '3.2.4')).toBe('view=map&cell=3.2.4');
 		expect(stockSearch(map, 7, '3.2.4')).toBe('view=map&item=7&cell=3.2.4');
 		expect(stockSearch(plain, null, '3.2.4')).toBe('cell=3.2.4');
+	});
+});
+describe('категория и наличие в адресе склада', () => {
+	it('повторяет фильтр с потомками и поиском на карте и в списке', () => {
+		const view = fromSearch('category=29&view=map&q=BOE&restock=1');
+		expect(view.category).toBe(29);
+		expect(fromSearch(stockViewToSearch(view))).toEqual(view);
+		expect(stockViewToQuery(view)).toMatchObject({ category_id: 29, query: 'BOE', restock: true });
+	});
+	it('отделяет свободные позиции от всех и от отсутствия ячейки', () => {
+		const view = fromSearch('category=none&availability=unplaced');
+		expect(view.category).toBe(0);
+		expect(stockViewToQuery(view)).toMatchObject({ uncategorized: true, unplaced_only: true });
+		expect(stockViewToQuery(fromSearch('availability=empty'))).toMatchObject({
+			out_of_stock: true
+		});
+		expect(fromSearch(stockViewToSearch(view))).toEqual(view);
+		expect(fromSearch('category=-1&availability=any')).toEqual(plain);
+		expect(fromSearch('view=deleted&category=29&availability=empty')).toEqual({
+			...plain,
+			deleted: true
+		});
 	});
 });

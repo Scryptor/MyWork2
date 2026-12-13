@@ -43,6 +43,7 @@ fn tables() -> Vec<Table> {
         table(dictionary_item::Entity),
         table(client::Entity),
         table(client_phone::Entity),
+        table(stock_category::Entity),
         table(stock_item::Entity),
         table(stock_rack::Entity),
         table(stock_place::Entity),

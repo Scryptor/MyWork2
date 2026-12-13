@@ -1,6 +1,8 @@
 //! Склад: позиции (`items`) — типы API, проверки и выводимое наименование; фото позиций
 //! (`photos`); запчасти заказа — списание и возврат (`parts`).
 
+mod categories;
+mod distribution;
 mod items;
 mod parts;
 mod photos;
@@ -8,6 +10,11 @@ mod places;
 pub(crate) use places::resolve_cell;
 pub(crate) mod racks;
 
+pub use categories::{NewStockCategory, StockCategories, StockCategory, StockCategoryPatch};
+pub use distribution::{
+    StockDistribution, StockDistributionGroup, StockDistributionItem, StockDistributionRequest,
+    StockDistributionTarget,
+};
 pub use parts::{NewOrderPart, OrderPart, OrderParts};
 pub use racks::{NewStockRack, StockCell, StockRack, StockRackPatch};
 
@@ -42,6 +49,10 @@ pub struct StockOriginalText {
 pub struct StockItem {
     /// Номер позиции («Арт.»).
     pub id: i64,
+    /// Категория позиции. Не зависит от мест хранения и полей подбора запчасти.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub category_id: Option<i64>,
     /// Наименование, как его ввели; пусто — выводится из полей позиции.
     pub name: String,
     /// Наименование для показа: введённое, иначе «тип запчасти, тип устройства, бренд, модель,
@@ -143,6 +154,7 @@ pub(crate) fn stock_item(m: stock_item::Model, places: Vec<StockPlace>) -> Stock
         unplaced: (m.quantity - placed).max(0),
         places,
         id: m.id,
+        category_id: m.category_id,
         name: m.name,
         device_type: m.device_type,
         part_type: m.part_type,
@@ -165,6 +177,8 @@ pub(crate) fn stock_item(m: stock_item::Model, places: Vec<StockPlace>) -> Stock
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct NewStockItem {
+    /// Категория. Если не выбрана, позиция появится в разделе «Без категории».
+    pub category_id: Option<i64>,
     /// Наименование; пусто — выводится из полей позиции.
     pub name: String,
     /// Тип устройства.
@@ -194,6 +208,9 @@ pub struct NewStockItem {
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct StockItemPatch {
+    /// Категория позиции. Явный `null` снимает привязку.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub category_id: Option<Option<i64>>,
     /// Наименование; пустая строка — выводить из полей позиции.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -263,6 +280,14 @@ pub struct StockSort {
 /// Условия списка склада.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StockFilter {
+    /// Только указанная категория и все её подкатегории.
+    pub category_id: Option<i64>,
+    /// Только позиции без категории.
+    pub uncategorized: bool,
+    /// Есть остаток, но вся позиция пока без ячейки.
+    pub unplaced_only: bool,
+    /// Нулевой остаток.
+    pub out_of_stock: bool,
     /// Слова поиска (все должны найтись); одно целое число находит ещё позицию с этим номером.
     /// Пусто — все позиции.
     pub query: String,

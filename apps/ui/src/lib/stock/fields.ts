@@ -3,10 +3,12 @@
 import { ApiError } from '#lib/api/client.js';
 import { currencySymbol } from '#lib/format/currency.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
+import { categoryText } from './category-text.js';
 
 /** The keys of `NewStockItem` / `StockItemPatch` and what they are called on screen. */
 export const STOCK_FIELDS = {
 	name: 'Наименование',
+	category_id: categoryText.field,
 	part_type: 'Тип запчасти',
 	device_type: 'Тип устройства',
 	brand: 'Бренд',
@@ -34,6 +36,7 @@ const label = (field: string): string =>
 /** What a refusal of the server (`required`, `too_long`, `out_of_range`, `deleted`) says about a field. */
 export function stockFieldMessage(field: string, code: string): string {
 	const t = ru.stock.errors;
+	if (field === 'category_id' && code === 'invalid') return categoryText.invalidCategory;
 	switch (code) {
 		case 'required':
 			return t.nameRequired;
