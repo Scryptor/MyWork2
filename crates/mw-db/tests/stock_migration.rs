@@ -84,6 +84,7 @@ async fn insert_part(
     order_part::ActiveModel {
         id: NotSet,
         order_id: Set(order_id),
+        service_point_id: Set(None),
         stock_item_id: Set(stock_item_id),
         name: Set("Дисплей Телефон A52".to_owned()),
         price: Set(250_000),

@@ -4,6 +4,9 @@ import type { HistoryQuery } from '$api/HistoryQuery';
 import type { NewOrderPart } from '$api/NewOrderPart';
 import type { NewStockItem } from '$api/NewStockItem';
 import type { NewStockCategory } from '$api/NewStockCategory';
+import type { StockBalanceUpdate } from '$api/StockBalanceUpdate';
+import type { StockTransfer } from '$api/StockTransfer';
+import type { StockPointAssignment } from '$api/StockPointAssignment';
 import type { StockCategories } from '$api/StockCategories';
 import type { StockCategory } from '$api/StockCategory';
 import type { StockCategoryPatch } from '$api/StockCategoryPatch';
@@ -121,3 +124,12 @@ export const reorderStockRacks = (orderedIds: number[], seenIds?: number[]) =>
 	request<void>('PUT', '/stock/racks/order', {
 		body: { ordered_ids: orderedIds, seen_ids: seenIds }
 	});
+
+export const saveStockBalance = (id: number, body: StockBalanceUpdate) =>
+	request<StockItem>('PUT', `/stock/${id}/balance`, { body });
+
+export const transferStock = (id: number, body: StockTransfer) =>
+	request<StockItem>('POST', `/stock/${id}/transfer`, { body });
+
+export const assignStockPoint = (body: StockPointAssignment) =>
+	request<void>('POST', '/stock/assign-point', { body });

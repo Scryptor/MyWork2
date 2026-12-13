@@ -6,6 +6,10 @@ import type { StockSortField } from "./StockSortField";
  */
 export type StockListQuery = { 
 /**
+ * Номер точки, 0 — без точки. По умолчанию весь склад.
+ */
+service_point_id?: number, 
+/**
  * Ветка склада вместе с подкатегориями.
  */
 category_id?: number, 
@@ -14,7 +18,7 @@ category_id?: number,
  */
 uncategorized?: boolean, 
 /**
- * Есть остаток, но не указана ни одна ячейка.
+ * Хотя бы одна штука без ячейки.
  */
 unplaced_only?: boolean, 
 /**

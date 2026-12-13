@@ -1,10 +1,45 @@
 // «Где лежит» (plan 8.6): the words and lists the place blocks share — codes of places, the cells to choose
 // from, and what a refused quantity says.
+import type { ServicePoint } from '$api/ServicePoint';
+import type { StockBalance } from '$api/StockBalance';
 import type { StockCellRef } from '$api/StockCellRef';
 import type { StockItem } from '$api/StockItem';
 import type { StockPlace } from '$api/StockPlace';
 import type { StockRack } from '$api/StockRack';
 import { ru } from '#lib/i18n/ru.js';
+
+/** У старого остатка и у шкафа без привязки нет точки. В командах её обозначает ноль. */
+export function pointName(points: readonly ServicePoint[], id: number | null | undefined): string {
+	if (!id) return 'Точка не указана';
+	const point = points.find((p) => p.id === id);
+	if (!point) return `№ ${id}`;
+	return point.archived ? ru.order.pointArchived(point.name) : point.name;
+}
+
+/** На прежнем сервере остаток без ячейки не был разбит по точкам. */
+export function balanceRows(item: StockItem): StockBalance[] {
+	if (item.balances?.length) return item.balances;
+	if (item.quantity === 0) return [];
+	return [
+		{
+			service_point_id: null,
+			quantity: item.quantity,
+			unplaced: item.unplaced,
+			restock_threshold: null
+		}
+	];
+}
+
+export function unplacedSources(item: StockItem) {
+	const rows = balanceRows(item);
+	return rows
+		.filter((row) => row.unplaced > 0)
+		.map((row) => ({
+			// Даже единственный остаток мог перейти на другую точку после открытия карточки.
+			point: row.service_point_id ?? (item.balances ? 0 : undefined),
+			available: row.unplaced
+		}));
+}
 
 /** The codes of the places, as the list and the pick dialog show them: «B-2-4, A-1». */
 export const placeCodes = (places: readonly Pick<StockPlace, 'code'>[]): string =>
@@ -14,12 +49,26 @@ export interface CellOption {
 	/** The code of the cell: what the field shows and the user types. */
 	value: string;
 	ref: StockCellRef;
+	pointId?: number;
+	hint?: string;
 }
 
 /** Every cell of every rack, in the order of the racks: what «Ячейка» offers. */
-export function cellOptions(racks: readonly StockRack[]): CellOption[] {
+export function cellOptions(
+	racks: readonly StockRack[],
+	points?: readonly ServicePoint[]
+): CellOption[] {
 	return racks.flatMap((r) =>
-		r.cells.map((c) => ({ value: c.code, ref: { rack_id: r.id, shelf: c.shelf, cell: c.cell } }))
+		r.cells.map((c) => ({
+			value: c.code,
+			ref: { rack_id: r.id, shelf: c.shelf, cell: c.cell },
+			...(r.service_point_id
+				? {
+						pointId: r.service_point_id,
+						hint: points ? pointName(points, r.service_point_id) : undefined
+					}
+				: {})
+		}))
 	);
 }
 

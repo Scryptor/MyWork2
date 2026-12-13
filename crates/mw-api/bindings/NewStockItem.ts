@@ -7,6 +7,10 @@ import type { StockCellRef } from "./StockCellRef";
  */
 export type NewStockItem = { 
 /**
+ * Без ячейки по умолчанию 0 (без точки). При выборе ячейки пропустите поле или укажите точку шкафа.
+ */
+service_point_id?: number, 
+/**
  * Категория. Если не выбрана, позиция появится в разделе «Без категории».
  */
 category_id: number | null, 

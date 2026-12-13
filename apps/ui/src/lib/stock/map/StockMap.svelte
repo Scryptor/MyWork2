@@ -53,6 +53,9 @@
 	const t = ru.stock.map;
 	const queryKey = $derived(JSON.stringify(query));
 	const category = $derived(query.uncategorized ? 0 : (query.category_id ?? null));
+	const scoped = $derived(query.service_point_id !== undefined);
+	const showAvailability = $derived(category !== null || scoped);
+	const preferredPoint = $derived(app.points.find((p) => p.id === point && !p.archived)?.id);
 
 	let racks = $state.raw<StockRack[]>([]);
 	let loadedKey = $state<string | null>(null);
@@ -85,12 +88,12 @@
 	async function load() {
 		const mine = ++ask;
 		const key = queryKey;
-		if (category !== null && onavailability) void countAvailability(mine);
+		if (showAvailability && onavailability) void countAvailability(mine);
 		try {
 			const next = await listStockRacks(query);
 			if (mine !== ask) return;
 			racks = next;
-			if (next.length === 0) editing = false;
+			if (shown.length === 0) editing = false;
 			failed = null;
 		} catch (e) {
 			if (mine !== ask) return;
@@ -107,11 +110,16 @@
 		untrack(() => void load());
 	});
 
-	const options = $derived(pointOptions(racks, app.points));
-	const found = $derived(racks.reduce((sum, r) => sum + r.cells.filter((c) => c.found).length, 0));
+	// На конкретной точке без шкафов может быть товар. Шкафы других точек
+	// остаются доступны для перемещения, но в этой раскладке не показываются.
+	const visible = $derived(scoped && point !== null ? racksOfPoint(racks, String(point)) : racks);
+	const options = $derived(pointOptions(visible, app.points));
+	const found = $derived(
+		visible.reduce((sum, r) => sum + r.cells.filter((c) => c.found).length, 0)
+	);
 	const chosen = $derived.by(() => {
 		if (target) return String(target.point);
-		const firstMatch = racks.find((r) => r.cells.some((c) => c.found));
+		const firstMatch = visible.find((r) => r.cells.some((c) => c.found));
 		const wanted = [
 			point,
 			firstMatch ? (firstMatch.service_point_id ?? NO_POINT) : null,
@@ -120,14 +128,14 @@
 		return wanted.find((w) => options.some((o) => o.value === w)) ?? options[0]?.value ?? null;
 	});
 	const shown = $derived(
-		options.length > 1 && chosen !== null ? racksOfPoint(racks, chosen) : racks
+		options.length > 1 && chosen !== null ? racksOfPoint(visible, chosen) : visible
 	);
 	/** The point is offered in `SegmentedControl` as text; the address keeps a number or `none`. */
 	const pointValue = $derived(chosen ?? '');
 
 	const target = $derived.by(() => {
 		if (!cell) return null;
-		const rack = racks.find((r) => r.id === cell.rack_id);
+		const rack = visible.find((r) => r.id === cell.rack_id);
 		const found = rack?.cells.find((c) => c.shelf === cell.shelf && c.cell === cell.cell);
 		return found
 			? { ref: cell, code: found.code, point: rack?.service_point_id ?? NO_POINT }
@@ -166,9 +174,11 @@
 </script>
 
 <div class="map">
-	{#if category !== null && loaded && !failed}
+	{#if showAvailability && loaded && !failed}
 		<div class="bar">
-			<span class="matches">{options.length > 1 ? t.foundCellsAll : t.foundCells} · {found}</span>
+			{#if category !== null}
+				<span class="matches">{options.length > 1 ? t.foundCellsAll : t.foundCells} · {found}</span>
+			{/if}
 			{#if countFailed}
 				<Callout tone="warning">
 					{t.countFailed}
@@ -190,7 +200,7 @@
 			{/if}
 		</div>
 	{/if}
-	{#if canEdit && racks.length > 0}
+	{#if canEdit && shown.length > 0}
 		<div class="bar">
 			<Switch label={t.editMode} bind:checked={editing} />
 			{#if editing}
@@ -223,8 +233,12 @@
 				<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
 			{/snippet}
 		</EmptyState>
-	{:else if racks.length === 0}
-		<EmptyState icon={Warehouse} title={t.empty} description={canEdit ? t.emptyHint : undefined}>
+	{:else if shown.length === 0}
+		<EmptyState
+			icon={Warehouse}
+			title={scoped ? t.nothingOnPoint : t.empty}
+			description={canEdit ? t.emptyHint : undefined}
+		>
 			{#snippet actions()}
 				{#if canEdit}
 					<Button variant="primary" icon={Plus} onclick={addRack}>{t.addRack}</Button>
@@ -259,6 +273,7 @@
 
 <CellPanel
 	{target}
+	servicePointId={query.service_point_id}
 	restock={query.restock}
 	{category}
 	{racks}
@@ -271,6 +286,7 @@
 {#if canEdit}
 	<RackDialog
 		bind:open={rackDialog.open}
+		{preferredPoint}
 		rack={rackDialog.rack}
 		points={app.points}
 		onsaved={() => void load()}

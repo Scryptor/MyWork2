@@ -80,6 +80,41 @@ impl From<audit_log::Model> for AuditEntry {
     }
 }
 
+impl AuditEntry {
+    /// История клиента и заказа доступна без прав на склад. Адрес хранения
+    /// дополняет запись только у тех, кто видит склад или полный журнал.
+    pub(crate) fn for_reader(row: audit_log::Model, actor: &Actor) -> Self {
+        let mut entry = Self::from(row);
+        if matches!(
+            entry.action.as_str(),
+            "order.part_added" | "order.part_returned"
+        ) && let Some(details) = entry
+            .details
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            let location = details.remove("stock_location");
+            if actor.permissions().contains(Permission::StockView)
+                || actor.permissions().contains(Permission::AuditView)
+            {
+                if let Some(serde_json::Value::String(text)) = location {
+                    entry.summary.push_str(&text);
+                }
+            } else {
+                details.remove("service_point_id");
+                // В прежних версиях коды ячеек входили в саму сводку.
+                if details.remove("places_reduced").is_some()
+                    && location.is_none()
+                    && let Some((brief, _)) = entry.summary.rsplit_once(" (из ячеек: ")
+                {
+                    entry.summary.truncate(brief.len());
+                }
+            }
+        }
+        entry
+    }
+}
+
 impl Core {
     /// Журнал: новые сверху. С `order_id` или `client_id` доступен любому (история в карточке),
     /// с `stock_item_id` — с правом `stock_view` (история позиции склада), иначе нужно право
@@ -141,7 +176,7 @@ impl Core {
             .all(&self.db)
             .await?
             .into_iter()
-            .map(AuditEntry::from)
+            .map(|row| AuditEntry::for_reader(row, actor))
             .collect();
         Ok(Page { items, total })
     }

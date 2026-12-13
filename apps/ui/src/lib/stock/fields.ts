@@ -4,6 +4,7 @@ import { ApiError } from '#lib/api/client.js';
 import { currencySymbol } from '#lib/format/currency.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
 import { categoryText } from './category-text.js';
+import { balanceText } from './balance-text.js';
 
 /** The keys of `NewStockItem` / `StockItemPatch` and what they are called on screen. */
 export const STOCK_FIELDS = {
@@ -37,6 +38,8 @@ const label = (field: string): string =>
 export function stockFieldMessage(field: string, code: string): string {
 	const t = ru.stock.errors;
 	if (field === 'category_id' && code === 'invalid') return categoryText.invalidCategory;
+	if (field === 'quantity' && code === 'point_required') return balanceText.totalHint;
+	if (field === 'service_point_id') return 'Выберите действующую точку';
 	switch (code) {
 		case 'required':
 			return t.nameRequired;

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { POINTS } from '#lib/app/fixtures.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	createStockItem: vi.fn(),
@@ -11,6 +12,8 @@ const api = vi.hoisted(() => ({
 vi.mock('#lib/api/stock.js', () => api);
 const dict = vi.hoisted(() => ({ listDictionary: vi.fn() }));
 vi.mock('#lib/api/catalogs.js', () => dict);
+const context = vi.hoisted(() => ({ point: null as number | null, points: [] as typeof POINTS }));
+vi.mock('#lib/app/context.svelte.js', () => ({ app: context }));
 
 import { rack } from './places.test-helper.js';
 import { category } from './categories.test-helper.js';
@@ -37,12 +40,75 @@ const option = () =>
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	context.point = null;
+	context.points = [...POINTS, { ...POINTS[0]!, id: 3, name: 'Север' }];
 	dict.listDictionary.mockResolvedValue([]);
 	api.stockSummary.mockResolvedValue({ restock: 0 });
 	api.listStockRacks.mockResolvedValue([]);
 });
 
 describe('StockAddDialog', () => {
+	it('для остатка без ячейки берёт точку списка раньше точки компьютера', async () => {
+		context.point = 1;
+		const ui = userEvent.setup();
+		api.createStockItem.mockResolvedValue({ id: 9 });
+		render(Harness, { preferredPoint: 3 });
+		expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Север');
+		await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '7');
+		await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
+		expect(api.createStockItem).toHaveBeenCalledWith(
+			expect.objectContaining({ service_point_id: 3, quantity: 7, place: null })
+		);
+	});
+
+	it('автоматически выбирает единственную действующую точку и учитывает явное «без точки»', () => {
+		context.points = [...POINTS];
+		const { unmount } = render(Harness);
+		expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
+		unmount();
+		render(Harness, { preferredPoint: null });
+		expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Точка не указана');
+	});
+
+	it('выбор ячейки указывает её точку, ручная смена точки очищает ячейку', async () => {
+		const ui = userEvent.setup();
+		context.point = 1;
+		api.listStockRacks.mockResolvedValue([{ ...rack(1, 'A', 1, 2), service_point_id: 3 }]);
+		api.createStockItem.mockResolvedValue({ id: 9 });
+		render(Harness);
+		const point = screen.getByRole('combobox', { name: 'Точка' });
+		expect(point).toHaveTextContent('Центр');
+		const cell = await screen.findByRole('combobox', { name: 'Ячейка' });
+		await ui.type(cell, 'A-1');
+		await ui.click(await option());
+		expect(point).toHaveTextContent('Север');
+		point.focus();
+		await ui.keyboard('{Enter}');
+		await ui.click(await screen.findByText('Центр', { selector: '[role="option"]' }));
+		expect(cell).toHaveValue('');
+		await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
+		expect(api.createStockItem).toHaveBeenCalledWith(
+			expect.objectContaining({ service_point_id: 1, place: null })
+		);
+	});
+
+	it('позволяет убрать ячейку, сохранив её точку', async () => {
+		const ui = userEvent.setup();
+		api.listStockRacks.mockResolvedValue([{ ...rack(1, 'A', 1, 2), service_point_id: 3 }]);
+		api.createStockItem.mockResolvedValue({ id: 9 });
+		render(Harness);
+		await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '4');
+		const cell = await screen.findByRole('combobox', { name: 'Ячейка' });
+		await ui.type(cell, 'A-1');
+		await ui.click(await option());
+		await ui.click(screen.getByRole('button', { name: 'Без ячейки' }));
+		expect(cell).toHaveValue('');
+		await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
+		expect(api.createStockItem).toHaveBeenCalledWith(
+			expect.objectContaining({ service_point_id: 3, quantity: 4, place: null })
+		);
+	});
+
 	it('подставляет открытую категорию и сохраняет ввод при обновлении дерева', async () => {
 		const ui = userEvent.setup();
 		const categories = [category(8, null, 'Ноутбуки'), category(9, 8, 'Матрицы')];
@@ -102,22 +168,31 @@ describe('StockAddDialog', () => {
 	});
 
 	describe('the cell', () => {
-		it('sends the chosen cell', async () => {
-			const ui = userEvent.setup();
-			api.listStockRacks.mockResolvedValue([rack(1, 'A', 1, 2), rack(2, 'B', 2, 4)]);
-			api.createStockItem.mockResolvedValue({ id: 5 });
-			render(Harness);
-			await ui.type(screen.getByRole('textbox', { name: 'Модель' }), 'M-1');
-			await ui.type(await screen.findByRole('combobox', { name: 'Ячейка' }), 'B-2-4');
-			await ui.click(await option());
-			await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
-			await waitFor(() => expect(api.createStockItem).toHaveBeenCalled());
-			expect(api.createStockItem.mock.calls[0]![0].place).toEqual({
-				rack_id: 2,
-				shelf: 2,
-				cell: 4
-			});
-		});
+		it.each([null, 3])(
+			'передаёт точку шкафа вместе с ячейкой для проверки привязки (%s)',
+			async (point) => {
+				const ui = userEvent.setup();
+				context.point = 1;
+				api.listStockRacks.mockResolvedValue([
+					rack(1, 'A', 1, 2),
+					{ ...rack(2, 'B', 2, 4), service_point_id: point }
+				]);
+				api.createStockItem.mockResolvedValue({ id: 5 });
+				render(Harness);
+				await ui.type(screen.getByRole('textbox', { name: 'Модель' }), 'M-1');
+				await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '3');
+				await ui.type(await screen.findByRole('combobox', { name: 'Ячейка' }), 'B-2-4');
+				await ui.click(await option());
+				await ui.click(screen.getByRole('button', { name: /^Добавить$/ }));
+				await waitFor(() => expect(api.createStockItem).toHaveBeenCalled());
+				expect(api.createStockItem.mock.calls[0]![0].service_point_id).toBe(point ?? 0);
+				expect(api.createStockItem.mock.calls[0]![0].place).toEqual({
+					rack_id: 2,
+					shelf: 2,
+					cell: 4
+				});
+			}
+		);
 
 		it('has no field and no cell without racks', async () => {
 			const ui = userEvent.setup();

@@ -3,7 +3,7 @@ import type { StockItem } from '$api/StockItem';
 import type { StockPlace } from '$api/StockPlace';
 import type { StockRack } from '$api/StockRack';
 import { classifyScan, type ScanResult } from '#lib/design/scanner.js';
-import { cellOptions, sameCell, type CellOption } from '#lib/stock/places.js';
+import { cellOptions, sameCell, unplacedSources, type CellOption } from '#lib/stock/places.js';
 
 /** У старого заказа в Code 128 может быть произвольный код. В режиме «Заказ» ищем его точно. */
 export function orderCode(text: string): ScanResult {
@@ -25,12 +25,13 @@ export function destination(racks: StockRack[], text: string): CellOption | null
 
 export interface MoveSource {
 	from: StockPlace | null;
+	point?: number;
 	available: number;
 }
 
 export function moveSources(item: StockItem, to: StockCellRef): MoveSource[] {
 	const sources: MoveSource[] = [];
-	if (item.unplaced > 0) sources.push({ from: null, available: item.unplaced });
+	for (const source of unplacedSources(item)) sources.push({ from: null, ...source });
 	for (const from of item.places) {
 		if (from.quantity > 0 && !sameCell(from, to)) sources.push({ from, available: from.quantity });
 	}

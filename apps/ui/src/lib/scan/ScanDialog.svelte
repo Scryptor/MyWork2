@@ -5,10 +5,12 @@
 	import type { StockItem } from '$api/StockItem';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { getStockItem, listStockRacks, moveStock, putStock } from '#lib/api/stock.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import type { ScanResult } from '#lib/design/scanner.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { cellOf, sameCell, type CellOption } from '#lib/stock/places.js';
+	import { balanceText } from '#lib/stock/balance-text.js';
+	import { cellOf, pointName, sameCell, type CellOption } from '#lib/stock/places.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
@@ -124,7 +126,10 @@
 			if (cellStep) {
 				target = destination(await listStockRacks({}), code);
 				if (!target) problem = t.invalidCell;
-				else {
+				else if (target.pointId && app.points.some((p) => p.id === target?.pointId && p.archived)) {
+					target = null;
+					problem = balanceText.archivedCell;
+				} else {
 					text = '';
 					camera = scanned;
 				}
@@ -155,7 +160,7 @@
 	async function reload(previous: StockItem, cell: CellOption) {
 		const [fresh, racks] = await Promise.all([getStockItem(previous.id), listStockRacks({})]);
 		const current = destination(racks, cell.value);
-		if (!current || !sameCell(current.ref, cell.ref)) {
+		if (!current || !sameCell(current.ref, cell.ref) || current.pointId !== cell.pointId) {
 			target = null;
 			showItem(null);
 			problem = t.cellChanged;
@@ -165,6 +170,7 @@
 			fresh.version !== previous.version ||
 			fresh.display_name !== previous.display_name ||
 			fresh.unplaced !== previous.unplaced ||
+			JSON.stringify(fresh.balances) !== JSON.stringify(previous.balances) ||
 			JSON.stringify(fresh.places) !== JSON.stringify(previous.places)
 		) {
 			showItem(fresh);
@@ -188,7 +194,7 @@
 			return;
 		const previous = item;
 		const cell = target;
-		const { from } = source;
+		const { from, point } = source;
 		problem = '';
 		busy = true;
 		try {
@@ -196,7 +202,7 @@
 			try {
 				const result = from
 					? await moveStock(previous.id, { from: cellOf(from), to: cell.ref, quantity })
-					: await putStock(previous.id, { place: cell.ref, quantity });
+					: await putStock(previous.id, { place: cell.ref, quantity, service_point_id: point });
 				const placed = result.places.find((p) => sameCell(p, cell.ref));
 				if (!placed) {
 					showItem(result);
@@ -237,7 +243,10 @@
 		{/if}
 		{#if target}
 			<div class="destination">
-				<strong class="num">{t.to(target.value)}</strong>
+				<strong class="num"
+					>{t.to(target.value)}{#if target.pointId}
+						· {pointName(app.points, target.pointId)}{/if}</strong
+				>
 				<Button variant="ghost" disabled={busy} onclick={() => restart('move')}
 					>{t.changeCell}</Button
 				>
@@ -252,9 +261,14 @@
 				<Select
 					label={t.from}
 					disabled={busy}
-					items={sources.map(({ from, available }, i) => ({
+					items={sources.map(({ from, point, available }, i) => ({
 						value: i,
-						label: ru.stock.places.line(from?.code ?? t.unplaced, available)
+						label: ru.stock.places.line(
+							from?.service_point_id || point !== undefined
+								? `${pointName(app.points, from?.service_point_id ?? point)} · ${from?.code ?? t.unplaced}`
+								: (from?.code ?? t.unplaced),
+							available
+						)
 					}))}
 					bind:value={
 						() => selected,

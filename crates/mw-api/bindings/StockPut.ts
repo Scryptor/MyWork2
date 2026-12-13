@@ -6,6 +6,10 @@ import type { StockCellRef } from "./StockCellRef";
  */
 export type StockPut = { 
 /**
+ * Точка свободного остатка. 0 — явно без точки.
+ */
+service_point_id?: number, 
+/**
  * Ячейка.
  */
 place: StockCellRef, 

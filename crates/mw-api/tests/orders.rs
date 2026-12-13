@@ -1003,6 +1003,7 @@ async fn order_parts_write_off_and_return() {
             json!({
                 "parts": [{
                     "id": part_id, "stock_item_id": item_id, "item_exists": true, "places": [],
+                    "service_point_id": null,
                     "name": "Дисплей", "price": 250_000, "quantity": 2, "sum": 500_000,
                     "added_by_name": "master", "added_at": order["received_at"], "legacy": false
                 }],
@@ -1083,5 +1084,39 @@ async fn order_parts_write_off_and_return() {
             )
             .await;
         assert_eq!(again.status, 404, "{}", t.label);
+        // Выбор источника независим от точки заказа. Сотрудник без stock_view
+        // может прочитать строку, но не расположение детали.
+        let point = t
+            .send(
+                Method::POST,
+                "/api/v1/service-points",
+                Some(&admin),
+                Some(json!({ "name": "Север" })),
+            )
+            .await
+            .body["id"]
+            .as_i64()
+            .unwrap();
+        let local = t
+            .send(
+                Method::POST,
+                "/api/v1/stock",
+                Some(&admin),
+                Some(json!({ "name": "Батарея", "quantity": 1, "service_point_id": point })),
+            )
+            .await
+            .body["id"]
+            .as_i64()
+            .unwrap();
+        let request = json!({
+            "stock_item_id": local, "quantity": 1, "request_key": "north", "service_point_id": point
+        });
+        let r = post(&master, request).await;
+        assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+        assert_eq!(r.body["parts"][0]["service_point_id"], point);
+        let hidden = t.get(&url, Some(&reader)).await;
+        assert_eq!(hidden.status, 200);
+        assert_eq!(hidden.body["parts"][0]["name"], "Батарея");
+        assert!(hidden.body["parts"][0]["service_point_id"].is_null());
     }
 }

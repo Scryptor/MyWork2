@@ -341,7 +341,11 @@
 {#snippet fields(ed: OrderEditor)}
 	{#key ed}
 		{#if parts && orderActions.reviewParts}
-			<OrderParts {parts} onreviewed={() => orderActions.finishReview()} />
+			<OrderParts
+				{parts}
+				pointId={ed.order.service_point_id}
+				onreviewed={() => orderActions.finishReview()}
+			/>
 		{/if}
 		<OrderFields
 			bind:this={orderFields}
@@ -368,7 +372,11 @@
 		/>
 		<!-- One column (narrow): «Запчасти» sit in the main tab, by the «Расходы» they explain. -->
 		{#if parts && !orderActions.reviewParts && !display.cardColumns}
-			<OrderParts {parts} orderDeleted={ed.order.deleted_at !== null} />
+			<OrderParts
+				{parts}
+				pointId={ed.order.service_point_id}
+				orderDeleted={ed.order.deleted_at !== null}
+			/>
 		{/if}
 	{/key}
 {/snippet}
@@ -453,7 +461,11 @@
 			<div class="group">
 				{#if parts && order && !orderActions.reviewParts && display.cardColumns}
 					<div class="s2">
-						<OrderParts {parts} orderDeleted={order.deleted_at !== null} />
+						<OrderParts
+							{parts}
+							pointId={order.service_point_id}
+							orderDeleted={order.deleted_at !== null}
+						/>
 					</div>
 				{/if}
 				{#if media}

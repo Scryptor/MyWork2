@@ -14,6 +14,7 @@
 	import { formatRelative } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { pointName } from '#lib/stock/places.js';
 	import { stockItemHref } from '#lib/stock/view.js';
 	import StockPickDialog from '#lib/stock/StockPickDialog.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -25,11 +26,13 @@
 
 	let {
 		parts,
+		pointId = null,
 		panel = false,
 		orderDeleted = false,
 		onreviewed
 	}: {
 		parts: OrderPartsState;
+		pointId?: number | null;
 		panel?: boolean;
 		orderDeleted?: boolean;
 		onreviewed?: () => void;
@@ -63,6 +66,12 @@
 	/** The line of a row: «имя × n — сумма». */
 	const meta = (p: OrderPart) =>
 		p.legacy ? t.legacy : t.by(p.added_by_name, formatRelative(p.added_at, serverClock.now()));
+
+	function returnText(p: OrderPart) {
+		if (!p.item_exists) return t.giveBackNoItem(p.name, p.quantity);
+		if (p.service_point_id == null) return t.giveBackText(p.name, p.quantity);
+		return `Вернуть «${p.name}» × ${p.quantity} на точку «${pointName(app.points, p.service_point_id)}» без ячейки?`;
+	}
 
 	async function giveBack(p: OrderPart) {
 		try {
@@ -114,7 +123,15 @@
 					<p class="meta">
 						{meta(p)}{#if !p.item_exists}<span class="num"> · {t.noItem}</span>{/if}
 					</p>
-					{#if p.places.length > 0}<p class="meta">{p.places.join(', ')}</p>{/if}
+					{#if canView && (p.service_point_id != null || p.places.length > 0)}
+						<p class="meta">
+							{#if p.service_point_id != null}{pointName(app.points, p.service_point_id)}{/if}
+							{#if p.service_point_id != null && p.places.length > 0}
+								·
+							{/if}
+							{p.places.join(', ')}
+						</p>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -141,16 +158,12 @@
 {/if}
 
 {#if canWrite}
-	<StockPickDialog bind:open={picking} {parts} />
+	<StockPickDialog bind:open={picking} {parts} {pointId} />
 {/if}
 <ConfirmDialog
 	bind:open={() => giving !== null, (v) => !v && (giving = null)}
 	title={t.giveBackTitle}
-	description={giving === null
-		? ''
-		: giving.item_exists
-			? t.giveBackText(giving.name, giving.quantity)
-			: t.giveBackNoItem(giving.name, giving.quantity)}
+	description={giving === null ? '' : returnText(giving)}
 	confirmLabel={t.giveBackConfirm}
 	tone="primary"
 	onconfirm={() => (giving ? giveBack(giving) : undefined)}

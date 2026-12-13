@@ -167,6 +167,7 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 a.id,
                 NewOrderPart {
                     stock_item_id: item.id,
+                    service_point_id: None,
                     quantity: 2,
                     request_key: "report-a".into(),
                 },

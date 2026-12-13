@@ -22,7 +22,8 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::places::{load_places, reduce_places, reduced_json, reduced_tail};
+use super::balances::{consume, credit, point_label};
+use super::places::{load_places, reduced_json, reduced_tail};
 use super::{ENTITY, deleted_error, display_name};
 use crate::attachments::valid_key;
 use crate::money_text::MoneyText;
@@ -41,6 +42,10 @@ pub struct OrderPart {
     /// Позиция склада; пусто — позиции не было уже в MyWork 2.
     #[schema(required = true)]
     pub stock_item_id: Option<i64>,
+    /// Откуда списали запчасть. Без права просмотра склада точка скрыта.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub service_point_id: Option<i64>,
     /// Позиция есть на складе (не удалена).
     pub item_exists: bool,
     /// Наименование позиции на момент списания.
@@ -57,7 +62,7 @@ pub struct OrderPart {
     pub added_at: NaiveDateTime,
     /// Перенесена из MyWork 2.
     pub legacy: bool,
-    /// Коды ячеек, где сейчас лежит живая позиция; пусто без права `stock_view` или без позиции.
+    /// Текущие ячейки позиции в точке списания. Пусто без права `stock_view` или без позиции.
     pub places: Vec<String>,
 }
 
@@ -76,6 +81,15 @@ pub struct OrderParts {
 pub struct NewOrderPart {
     /// Номер позиции склада.
     pub stock_item_id: i64,
+    /// Источник списания. Если не передан, используется точка заказа. Ноль — без точки.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub service_point_id: Option<i64>,
     /// Сколько штук списать: 1…1 000 000.
     pub quantity: i64,
     /// Ключ повтора запроса: от 1 до 64 латинских букв, цифр и дефисов. Повтор с тем же ключом и
@@ -158,6 +172,11 @@ async fn order_parts(
             id: r.id,
             item_exists: r.stock_item_id.is_some_and(|id| live.contains(&id)),
             stock_item_id: r.stock_item_id,
+            service_point_id: if show_places {
+                r.service_point_id
+            } else {
+                None
+            },
             name: r.name,
             price,
             quantity: r.quantity,
@@ -168,7 +187,12 @@ async fn order_parts(
             places: r
                 .stock_item_id
                 .and_then(|id| places.get(&id))
-                .map(|list| list.iter().map(|p| p.code.clone()).collect())
+                .map(|list| {
+                    list.iter()
+                        .filter(|p| p.service_point_id == r.service_point_id)
+                        .map(|p| p.code.clone())
+                        .collect()
+                })
                 .unwrap_or_default(),
         });
     }
@@ -207,6 +231,9 @@ impl Core {
         if !valid_key(&new.request_key) {
             errors.push(FieldError::new("request_key", "invalid"));
         }
+        if new.service_point_id.is_some_and(|id| id < 0) {
+            errors.push(FieldError::new("service_point_id", "out_of_range"));
+        }
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
         }
@@ -221,15 +248,34 @@ impl Core {
             .one(&tx)
             .await?
         {
-            Some((row.stock_item_id, row.quantity, row.added_by_id))
+            Some((
+                row.stock_item_id,
+                row.quantity,
+                row.added_by_id,
+                row.service_point_id,
+            ))
         } else {
             returned_part_request::Entity::find_by_id((order_id, new.request_key.clone()))
                 .one(&tx)
                 .await?
-                .map(|r| (Some(r.stock_item_id), r.quantity, r.added_by_id))
+                .map(|r| {
+                    (
+                        Some(r.stock_item_id),
+                        r.quantity,
+                        r.added_by_id,
+                        r.service_point_id,
+                    )
+                })
         };
-        if let Some(saved) = previous {
-            if saved != (Some(new.stock_item_id), new.quantity, actor.user_id()) {
+        if let Some((item_id, quantity, author, source)) = previous {
+            // Заказ за это время могли переместить. При повторе без явного выбора
+            // не пересчитываем точку исходного запроса по текущей карточке заказа.
+            if (item_id, quantity, author)
+                != (Some(new.stock_item_id), new.quantity, actor.user_id())
+                || new
+                    .service_point_id
+                    .is_some_and(|id| id != source.unwrap_or(0))
+            {
                 return Err(validation("request_key", "duplicate"));
             }
             let parts = order_parts(&tx, order_id, true).await?;
@@ -268,13 +314,18 @@ impl Core {
             return Err(validation("quantity", "not_enough_stock"));
         }
 
-        let reduced = reduce_places(&tx, item.id, item.quantity - new.quantity).await?;
+        let source = new
+            .service_point_id
+            .or(order.service_point_id)
+            .filter(|id| *id != 0);
+        let reduced = consume(&tx, &item, source, new.quantity).await?;
         let name = display_name(&item);
         let sum = part_sum(Money::from_kopecks(item.price), new.quantity).ok_or_else(overflow)?;
         let row = order_part::ActiveModel {
             id: NotSet,
             order_id: Set(order_id),
             stock_item_id: Set(Some(item.id)),
+            service_point_id: Set(source),
             name: Set(name.clone()),
             price: Set(item.price),
             quantity: Set(new.quantity),
@@ -286,7 +337,7 @@ impl Core {
         }
         .insert(&tx)
         .await?;
-        let mut summary = format!(
+        let summary = format!(
             "Списано со склада: {name} × {} — {}",
             new.quantity,
             self.money_text(sum, MoneyText::Short)
@@ -295,10 +346,18 @@ impl Core {
             "part_id": row.id,
             "quantity": new.quantity,
             "price": item.price,
+            "service_point_id": source,
         });
+        let mut location = String::new();
+        if source.is_some() {
+            location = format!(" · {}", point_label(&tx, source).await?);
+        }
         if !reduced.is_empty() {
-            summary.push_str(&reduced_tail(&reduced));
+            location.push_str(&reduced_tail(&reduced));
             details["places_reduced"] = reduced_json(&reduced);
+        }
+        if !location.is_empty() {
+            details["stock_location"] = json!(location);
         }
         write_audit(
             &tx,
@@ -374,6 +433,9 @@ impl Core {
                         "После возврата на складе будет больше 1 000 000 шт. Запчасть осталась в заказе.",
                     )]));
                 }
+                if updated.rows_affected > 0 {
+                    credit(&tx, item_id, row.service_point_id, row.quantity).await?;
+                }
                 updated.rows_affected > 0
             }
             _ => false,
@@ -385,6 +447,7 @@ impl Core {
                 order_id: Set(order_id),
                 request_key: Set(key),
                 stock_item_id: Set(stock_item_id),
+                service_point_id: Set(row.service_point_id),
                 quantity: Set(row.quantity),
                 added_by_id: Set(row.added_by_id),
             })
@@ -407,6 +470,19 @@ impl Core {
         } else {
             format!("Снято с заказа, позиции на складе нет: {what}")
         };
+        let mut details = json!({
+            "part_id": row.id,
+            "quantity": row.quantity,
+            "price": row.price,
+            "restocked": restocked,
+            "service_point_id": row.service_point_id,
+        });
+        if restocked && row.service_point_id.is_some() {
+            details["stock_location"] = json!(format!(
+                " · {}",
+                point_label(&tx, row.service_point_id).await?
+            ));
+        }
         write_audit(
             &tx,
             now,
@@ -417,12 +493,7 @@ impl Core {
                 client_id: Some(order.client_id),
                 stock_item_id: row.stock_item_id,
                 summary,
-                details: Some(json!({
-                    "part_id": row.id,
-                    "quantity": row.quantity,
-                    "price": row.price,
-                    "restocked": restocked,
-                })),
+                details: Some(details),
             },
         )
         .await?;

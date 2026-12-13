@@ -179,3 +179,44 @@ it('показывает всю ячейку локально и восстан�
 		expect.objectContaining({ place: 'B-2', category_id: 7 })
 	);
 });
+
+it('у точки без шкафов показывает переход в её список без ячеек вместо чужих шкафов', async () => {
+	api.listStockRacks.mockResolvedValue([other]);
+	api.listStock.mockImplementation(async (q) => ({ total: q.unplaced_only ? 3 : 0 }));
+	const onavailability = vi.fn();
+	render(StockMap, {
+		...props(),
+		cell: null,
+		query: { service_point_id: 1 },
+		onavailability,
+		canEdit: true
+	});
+	expect(await screen.findByText('На этой точке шкафов нет')).toBeInTheDocument();
+	expect(screen.queryByRole('group', { name: 'Ячейки шкафа B' })).toBeNull();
+	await userEvent.click(await screen.findByRole('button', { name: /Без ячейки.*3/ }));
+	expect(onavailability).toHaveBeenCalledWith('unplaced');
+	expect(api.listStock).toHaveBeenCalledWith(
+		expect.objectContaining({ service_point_id: 1, unplaced_only: true })
+	);
+	await userEvent.click(screen.getByRole('button', { name: 'Добавить шкаф' }));
+	expect(await screen.findByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
+});
+
+it('сравнивает запасы в ячейке с порогом выбранной точки', async () => {
+	api.listStockRacks.mockResolvedValue([current]);
+	api.listStock.mockResolvedValue({ items: [], total: 0 });
+	render(StockMap, {
+		...props(),
+		cell: { rack_id: 1, shelf: 1, cell: 1 },
+		query: { service_point_id: 1, restock: true }
+	});
+	await waitFor(() =>
+		expect(api.listStock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				place: 'A-1',
+				restock: true,
+				service_point_id: 1
+			})
+		)
+	);
+});

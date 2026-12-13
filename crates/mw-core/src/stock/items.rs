@@ -12,9 +12,10 @@ use sea_orm::{
 };
 use serde_json::{Map, Value, json};
 
+use super::balances;
 use super::categories::{branch_ids, check_category};
 use super::places::{
-    add_to_cell, item_with_places, load_places, reduce_places, reduced_json, reduced_tail,
+    add_to_cell, item_with_places, load_places, reduced_json, reduced_tail, release_places,
     resolve_cell,
 };
 use super::{
@@ -217,10 +218,24 @@ pub(super) fn place_rows(scope: &PlaceScope) -> Select<stock_place::Entity> {
 }
 
 /// Позиции с остатком в месте.
-fn place_condition(scope: &PlaceScope) -> Condition {
+fn place_condition(scope: &PlaceScope, point: Option<i64>) -> Condition {
+    let mut places = place_rows(scope);
+    if let Some(id) = point {
+        // Совпадение должно быть в том же шкафу и на той же точке.
+        let point_col = stock_rack::Column::ServicePointId;
+        let racks = stock_rack::Entity::find()
+            .select_only()
+            .column(stock_rack::Column::Id)
+            .filter(if id == 0 {
+                point_col.is_null()
+            } else {
+                point_col.eq(id)
+            });
+        places = places.filter(stock_place::Column::RackId.in_subquery(racks.into_query()));
+    }
     Condition::all().add(
         stock_item::Column::Id.in_subquery(
-            place_rows(scope)
+            places
                 .select_only()
                 .column(stock_place::Column::StockItemId)
                 .into_query(),
@@ -233,36 +248,21 @@ pub(super) fn filter_condition(filter: &StockFilter, scope: Option<&PlaceScope>)
     let mut cond = Condition::all();
     match scope {
         Some(s) => {
-            cond = cond.add(place_condition(s));
+            cond = cond.add(place_condition(s, filter.service_point_id));
             if s.with_words {
                 cond = cond.add(search_condition(&filter.query));
             }
         }
         None => cond = cond.add(search_condition(&filter.query)),
     }
-    if filter.restock {
-        cond = cond.add(restock_condition());
-    }
+
     if let Some(id) = filter.category_id {
         cond = cond.add(stock_item::Column::CategoryId.in_subquery(branch_ids(id)));
     }
     if filter.uncategorized {
         cond = cond.add(stock_item::Column::CategoryId.is_null());
     }
-    if filter.out_of_stock {
-        cond = cond.add(stock_item::Column::Quantity.eq(0));
-    }
-    if filter.unplaced_only {
-        cond = cond.add(stock_item::Column::Quantity.gt(0)).add(
-            stock_item::Column::Id.not_in_subquery(
-                stock_place::Entity::find()
-                    .select_only()
-                    .column(stock_place::Column::StockItemId)
-                    .into_query(),
-            ),
-        );
-    }
-    cond
+    cond.add(super::balance_filter::condition(filter))
 }
 
 /// Накопитель различий: поле, русское название, было, стало.
@@ -351,7 +351,10 @@ impl Core {
         let select = match filter.sort.field {
             StockSortField::Id => select.order_by(stock_item::Column::Id, dir),
             StockSortField::Name => select.order_by(name_key(), dir),
-            StockSortField::Quantity => select.order_by(stock_item::Column::Quantity, dir),
+            StockSortField::Quantity => select.order_by(
+                super::balance_filter::quantity(filter.service_point_id),
+                dir,
+            ),
             StockSortField::Price => select.order_by(stock_item::Column::Price, dir),
         };
         let select = select
@@ -366,11 +369,13 @@ impl Core {
         let rows = select.all(&self.db).await?;
         let ids: Vec<i64> = rows.iter().map(|m| m.id).collect();
         let mut places = load_places(&self.db, &ids).await?;
+        let mut balances = balances::load(&self.db, &ids).await?;
         let items = rows
             .into_iter()
             .map(|m| {
                 let own = places.remove(&m.id).unwrap_or_default();
-                to_item(m, own)
+                let loose = balances.remove(&m.id).unwrap_or_default();
+                to_item(m, own, loose)
             })
             .collect();
         Ok(StockListing {
@@ -436,11 +441,7 @@ impl Core {
             .one(&self.db)
             .await?
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-        let places = load_places(&self.db, &[id])
-            .await?
-            .remove(&id)
-            .unwrap_or_default();
-        Ok(to_item(model, places))
+        balances::read(&self.db, &model).await
     }
 
     /// Новая позиция склада (право `stock_create`).
@@ -486,6 +487,19 @@ impl Core {
             }
             None => None,
         };
+        let point = match place {
+            Some(at) => {
+                let rack = balances::rack_point(&tx, at.rack_id).await?;
+                if let Some(id) = new.service_point_id
+                    && balances::point(id)? != rack
+                {
+                    return Err(super::places::invalid("service_point_id", "invalid"));
+                }
+                rack
+            }
+            None => balances::point(new.service_point_id.unwrap_or(0))?,
+        };
+        balances::check_target(&tx, point).await?;
         let model = stock_item::ActiveModel {
             id: NotSet,
             category_id: Set(m.category_id),
@@ -516,6 +530,16 @@ impl Core {
             }
             None => json!({ "id": item_id }),
         };
+        if let Some(id) = point {
+            balances::credit(
+                &tx,
+                item_id,
+                point,
+                if placed.is_some() { 0 } else { model.quantity },
+            )
+            .await?;
+            details["service_point_id"] = json!(id);
+        }
         if let Some(category_id) = model.category_id {
             details["category_id"] = json!(category_id);
         }
@@ -602,11 +626,7 @@ impl Core {
         );
 
         if d.changes.is_empty() {
-            let places = load_places(tx, &[id])
-                .await?
-                .remove(&id)
-                .unwrap_or_default();
-            return Ok((to_item(current, places), false));
+            return Ok((balances::read(tx, &current).await?, false));
         }
         if current.version != expected_version {
             return Err(CoreError::Conflict {
@@ -661,7 +681,7 @@ impl Core {
             .await?;
         check_affected(tx, res.rows_affected, id).await?;
         let reduced = if d.changes.contains_key("quantity") {
-            reduce_places(tx, id, m.quantity).await?
+            balances::change_total(tx, &current, m.quantity).await?
         } else {
             Vec::new()
         };
@@ -728,7 +748,7 @@ impl Core {
             .await?;
         check_affected(&tx, res.rows_affected, id).await?;
         // Удалённая позиция не занимает ячейки: места снимаются все, в журнале остаётся, где лежала.
-        let freed = reduce_places(&tx, id, 0).await?;
+        let freed = release_places(&tx, id).await?;
         let details =
             (!freed.is_empty()).then(|| json!({ "places_reduced": reduced_json(&freed) }));
         write_audit(

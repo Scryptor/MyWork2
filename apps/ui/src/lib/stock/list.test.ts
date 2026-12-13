@@ -23,6 +23,7 @@ const item = (id: number): StockItem => ({
 	updated_at: '2026-11-24T10:00:00',
 	version: 1,
 	places: [],
+	balances: [],
 	unplaced: 3
 });
 const flush = () => new Promise((r) => setTimeout(r, 0));

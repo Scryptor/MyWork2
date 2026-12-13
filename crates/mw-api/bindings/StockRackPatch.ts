@@ -5,6 +5,10 @@
  */
 export type StockRackPatch = { 
 /**
+ * При смене точки заполненного шкафа переместить его содержимое вместе с ним.
+ */
+move_contents?: boolean, 
+/**
  * Код шкафа.
  */
 code?: string, 

@@ -57,6 +57,7 @@ fn at(rack_id: i64, shelf: i32, cell: i32) -> StockCellRef {
 
 fn put(rack_id: i64, shelf: i32, cell: i32, quantity: i64) -> StockPut {
     StockPut {
+        service_point_id: None,
         place: at(rack_id, shelf, cell),
         quantity,
     }
@@ -76,6 +77,7 @@ fn pl(list: &[(&str, i64)]) -> Vec<(String, i64)> {
 fn part(stock_item_id: i64, quantity: i64, key: &str) -> NewOrderPart {
     NewOrderPart {
         stock_item_id,
+        service_point_id: None,
         quantity,
         request_key: key.into(),
     }

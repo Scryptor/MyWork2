@@ -6,10 +6,12 @@
 
 	let {
 		legacyPending = false,
+		preferredPoint,
 		categories = [],
 		categoryId = null
 	}: {
 		legacyPending?: boolean;
+		preferredPoint?: number | null;
 		categories?: StockCategory[];
 		categoryId?: number | null;
 	} = $props();
@@ -21,6 +23,7 @@
 	<StockAddDialog
 		bind:open
 		{legacyPending}
+		{preferredPoint}
 		{categories}
 		{categoryId}
 		oncreated={(item) => (created = String(item.id))}

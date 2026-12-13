@@ -5,6 +5,10 @@
  */
 export type StockPlace = { 
 /**
+ * Точка шкафа.
+ */
+service_point_id: number | null, 
+/**
  * Номер шкафа.
  */
 rack_id: number, 

@@ -477,11 +477,13 @@ pub struct AssignmentPage {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct StockListQuery {
+    /// Номер точки, 0 — без точки. По умолчанию весь склад.
+    pub service_point_id: Option<i64>,
     /// Ветка склада вместе с подкатегориями.
     pub category_id: Option<i64>,
     /// Только позиции без категории.
     pub uncategorized: Option<bool>,
-    /// Есть остаток, но не указана ни одна ячейка.
+    /// Хотя бы одна штука без ячейки.
     pub unplaced_only: Option<bool>,
     /// Только нулевые остатки.
     pub out_of_stock: Option<bool>,
@@ -516,6 +518,7 @@ impl StockListQuery {
     /// Условия списка для ядра.
     pub fn filter(&self) -> mw_core::StockFilter {
         mw_core::StockFilter {
+            service_point_id: self.service_point_id,
             category_id: self.category_id,
             uncategorized: self.uncategorized.unwrap_or(false),
             unplaced_only: self.unplaced_only.unwrap_or(false),
@@ -541,6 +544,8 @@ impl StockListQuery {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct StockRackQuery {
+    /// Номер точки, 0 — без точки. По умолчанию весь склад.
+    pub service_point_id: Option<i64>,
     /// Подсветить ячейки с позициями выбранной ветки и её подкатегорий.
     pub category_id: Option<i64>,
     /// Только позиции без категории.
@@ -557,6 +562,7 @@ impl StockRackQuery {
     /// Условия для ядра.
     pub fn filter(&self) -> mw_core::StockFilter {
         mw_core::StockFilter {
+            service_point_id: self.service_point_id,
             category_id: self.category_id,
             uncategorized: self.uncategorized.unwrap_or(false),
             query: self.query.clone().unwrap_or_default(),

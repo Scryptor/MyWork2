@@ -122,7 +122,7 @@ impl Core {
     /// часов). `total` — всех записей заказа.
     pub async fn order_history_before(
         &self,
-        _actor: &Actor,
+        actor: &Actor,
         id: i64,
         page: PageRequest,
         before: Option<(NaiveDateTime, i64)>,
@@ -155,7 +155,7 @@ impl Core {
             .all(&self.db)
             .await?
             .into_iter()
-            .map(AuditEntry::from)
+            .map(|row| AuditEntry::for_reader(row, actor))
             .collect();
         Ok(Page { items, total })
     }

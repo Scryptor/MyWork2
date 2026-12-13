@@ -14,6 +14,8 @@ pub struct Model {
     /// Цена за штуку на момент списания, копейки.
     pub price: i64,
     pub quantity: i64,
+    /// Точка, с которой списана запчасть. У старых строк неизвестна.
+    pub service_point_id: Option<i64>,
     pub added_by_id: Option<i64>,
     pub added_by_name: String,
     pub added_at: DateTime,

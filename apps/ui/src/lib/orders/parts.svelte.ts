@@ -35,7 +35,7 @@ export interface OrderPartsState {
 	 * repeat after a lost connection carries the same key, so the server writes off once. Throws the error
 	 * of the server (the dialog shows it at its field).
 	 */
-	add(itemId: number, quantity: number): Promise<void>;
+	add(itemId: number, quantity: number, pointId?: number): Promise<void>;
 	/** Gives the row back to the stock. A row already gone (404) counts as done: the list is read again. */
 	giveBack(partId: number): Promise<void>;
 	/** The order is left: an answer that comes later is ignored. */
@@ -53,7 +53,7 @@ export function createOrderParts(orderId: number): OrderPartsState {
 	let seq = 0;
 	/** The write-off on its way, and the key of the last one that was lost to the network. */
 	let sending: Promise<void> | null = null;
-	let lost: { itemId: number; quantity: number; key: string } | null = null;
+	let lost: { itemId: number; quantity: number; pointId?: number; key: string } | null = null;
 	/** The rows being given back, with their requests: pressed again, a row is the same request. */
 	const giving = new SvelteMap<number, Promise<void>>();
 
@@ -82,16 +82,19 @@ export function createOrderParts(orderId: number): OrderPartsState {
 		}
 	}
 
-	function add(itemId: number, quantity: number): Promise<void> {
+	function add(itemId: number, quantity: number, pointId?: number): Promise<void> {
 		if (sending) return sending;
 		const key =
-			lost && lost.itemId === itemId && lost.quantity === quantity ? lost.key : crypto.randomUUID();
+			lost && lost.itemId === itemId && lost.quantity === quantity && lost.pointId === pointId
+				? lost.key
+				: crypto.randomUUID();
 		lost = null;
 		adding = true;
 		const run = (async () => {
 			try {
 				const answer = await addOrderPart(orderId, {
 					stock_item_id: itemId,
+					service_point_id: pointId,
 					quantity,
 					request_key: key
 				});
@@ -104,7 +107,7 @@ export function createOrderParts(orderId: number): OrderPartsState {
 			} catch (e) {
 				// The answer may have been lost after the write-off: the repeat asks with the same key.
 				if (!(e instanceof ApiError) || !e.status || e.status === 408 || e.status >= 500) {
-					lost = { itemId, quantity, key };
+					lost = { itemId, quantity, pointId, key };
 				}
 				throw e;
 			} finally {

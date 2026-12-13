@@ -44,9 +44,295 @@ async fn order(t: &TestCore) -> Order {
 fn part(stock_item_id: i64, quantity: i64, key: &str) -> NewOrderPart {
     NewOrderPart {
         stock_item_id,
+        service_point_id: None,
         quantity,
         request_key: key.into(),
     }
+}
+
+#[tokio::test]
+async fn write_off_uses_order_point_and_returns_there_after_relocation() -> Result<(), CoreError> {
+    for t in cores().await {
+        let a = t.core.create_service_point(&admin(), "Центр").await?.id;
+        let b = t.core.create_service_point(&admin(), "Север").await?.id;
+        let o = common::create_order_with(&t, |n| n.service_point_id = Some(a)).await;
+        let it = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    name: "Дисплей".into(),
+                    quantity: 3,
+                    service_point_id: Some(a),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let request = part(it.id, 2, "local");
+        let added = t
+            .core
+            .add_order_part(&admin(), o.id, request.clone())
+            .await?;
+        let row = &added.parts[0];
+        assert_eq!(row.service_point_id, Some(a));
+        assert_eq!(t.core.get_stock_item(&admin(), it.id).await?.quantity, 1);
+        assert!(
+            item_journal(&t, it.id, "order.part_added").await[0]
+                .summary
+                .contains("Центр")
+        );
+        let hidden = t.core.list_order_parts(&actor_with(&[]), o.id).await?;
+        assert_eq!(hidden.parts[0].service_point_id, None);
+        t.core
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                OrderPatch {
+                    service_point_id: Some(Some(b)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            t.core
+                .add_order_part(&admin(), o.id, request.clone())
+                .await?,
+            added
+        );
+        let wrong_point = NewOrderPart {
+            service_point_id: Some(b),
+            ..request.clone()
+        };
+        assert_validation(
+            t.core
+                .add_order_part(&admin(), o.id, wrong_point.clone())
+                .await,
+            &[("request_key", "duplicate")],
+        );
+        t.core.return_order_part(&admin(), o.id, row.id).await?;
+        let returned = t.core.get_stock_item(&admin(), it.id).await?;
+        assert_eq!(returned.quantity, 3);
+        let local = returned
+            .balances
+            .iter()
+            .find(|p| p.service_point_id == Some(a))
+            .unwrap();
+        assert_eq!((local.quantity, local.unplaced), (3, 3));
+        assert!(
+            item_journal(&t, it.id, "order.part_returned").await[0]
+                .summary
+                .contains("Центр")
+        );
+        assert_validation(
+            t.core.add_order_part(&admin(), o.id, wrong_point).await,
+            &[("request_key", "duplicate")],
+        );
+        assert!(
+            t.core
+                .add_order_part(&admin(), o.id, request)
+                .await?
+                .parts
+                .is_empty()
+        );
+        assert_eq!(t.core.get_stock_item(&admin(), it.id).await?, returned);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_point_and_unassigned_stock_require_an_explicit_source() -> Result<(), CoreError> {
+    for t in cores().await {
+        let a = t.core.create_service_point(&admin(), "Центр").await?.id;
+        let b = t.core.create_service_point(&admin(), "Север").await?.id;
+        let o = common::create_order_with(&t, |n| n.service_point_id = Some(a)).await;
+        let remote = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    name: "Дисплей".into(),
+                    quantity: 2,
+                    service_point_id: Some(b),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let unassigned = item(&t, "Стекло", 2, 100).await;
+        for (it, source, key) in [(remote, b, "remote"), (unassigned, 0, "unknown")] {
+            let request = part(it.id, 1, key);
+            assert_validation(
+                t.core.add_order_part(&admin(), o.id, request.clone()).await,
+                &[("quantity", "not_enough_stock")],
+            );
+            assert_eq!(t.core.get_stock_item(&admin(), it.id).await?, it);
+            assert!(item_journal(&t, it.id, "order.part_added").await.is_empty());
+            let added = t
+                .core
+                .add_order_part(
+                    &admin(),
+                    o.id,
+                    NewOrderPart {
+                        service_point_id: Some(source),
+                        ..request
+                    },
+                )
+                .await?;
+            let row = added
+                .parts
+                .iter()
+                .find(|p| p.stock_item_id == Some(it.id))
+                .unwrap();
+            assert_eq!(row.service_point_id, (source != 0).then_some(source));
+            assert_eq!(t.core.get_stock_item(&admin(), it.id).await?.quantity, 1);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn write_off_only_uses_the_selected_points_cells() -> Result<(), CoreError> {
+    use mw_core::{NewStockRack, StockCellRef, StockPut, StockTransfer};
+
+    for t in cores().await {
+        let a = t.core.create_service_point(&admin(), "Центр").await?.id;
+        let b = t.core.create_service_point(&admin(), "Север").await?.id;
+        let order = common::create_order_with(&t, |n| n.service_point_id = Some(b)).await;
+        let it = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    name: "Дисплей".into(),
+                    service_point_id: Some(a),
+                    quantity: 6,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        t.core
+            .transfer_stock(
+                &admin(),
+                it.id,
+                StockTransfer {
+                    from: a,
+                    to: b,
+                    quantity: 3,
+                    version: it.version,
+                },
+            )
+            .await?;
+        for (code, id) in [("A", a), ("B", b)] {
+            let rack = t
+                .core
+                .create_stock_rack(
+                    &admin(),
+                    NewStockRack {
+                        code: code.into(),
+                        label: String::new(),
+                        service_point_id: Some(id),
+                        shelves: 1,
+                        cells_per_shelf: 1,
+                    },
+                )
+                .await?;
+            t.core
+                .put_stock(
+                    &admin(),
+                    it.id,
+                    StockPut {
+                        service_point_id: Some(id),
+                        place: StockCellRef {
+                            rack_id: rack.id,
+                            shelf: 1,
+                            cell: 1,
+                        },
+                        quantity: 2,
+                    },
+                )
+                .await?;
+        }
+        assert_validation(
+            t.core
+                .add_order_part(&admin(), order.id, part(it.id, 4, "over"))
+                .await,
+            &[("quantity", "not_enough_stock")],
+        );
+        let added = t
+            .core
+            .add_order_part(&admin(), order.id, part(it.id, 2, "two"))
+            .await?;
+        let after = t.core.get_stock_item(&admin(), it.id).await?;
+        assert_eq!((after.quantity, after.unplaced), (4, 1));
+        assert_eq!(
+            after
+                .places
+                .iter()
+                .map(|p| (p.service_point_id, p.quantity))
+                .collect::<Vec<_>>(),
+            [(Some(a), 2), (Some(b), 1)]
+        );
+        assert_eq!(added.parts[0].places, [after.places[1].code.clone()]);
+        t.core
+            .return_order_part(&admin(), order.id, added.parts[0].id)
+            .await?;
+        let returned = t.core.get_stock_item(&admin(), it.id).await?;
+        assert_eq!(returned.places, after.places);
+        assert_eq!(
+            returned
+                .balances
+                .iter()
+                .find(|p| p.service_point_id == Some(b))
+                .unwrap()
+                .unplaced,
+            2
+        );
+        let reader = actor_with(&[Permission::OrdersEdit]);
+        let history = t
+            .core
+            .order_history(&reader, order.id, Default::default())
+            .await?;
+        let journal = t
+            .core
+            .list_audit(
+                &reader,
+                &AuditFilter {
+                    client_id: Some(order.client_id),
+                    ..Default::default()
+                },
+                50,
+                0,
+            )
+            .await?;
+        for entries in [history.items, journal.items] {
+            let movements: Vec<_> = entries
+                .iter()
+                .filter(|e| e.action.starts_with("order.part_"))
+                .collect();
+            assert_eq!(movements.len(), 2);
+            for entry in movements {
+                assert!(entry.summary.contains("Дисплей"));
+                assert!(!entry.summary.contains("Север") && !entry.summary.contains("из ячеек"));
+                let details = entry.details.as_ref().unwrap();
+                assert!(details.get("service_point_id").is_none());
+                assert!(details.get("places_reduced").is_none());
+                assert!(!details.to_string().contains("Север"));
+            }
+        }
+        let auditor = actor_with(&[Permission::AuditView]);
+        let history = t
+            .core
+            .order_history(&auditor, order.id, Default::default())
+            .await?;
+        let record = history
+            .items
+            .iter()
+            .find(|e| e.action == "order.part_added")
+            .unwrap();
+        assert!(record.summary.contains("Север") && record.summary.contains("из ячеек"));
+        assert_eq!(record.details.as_ref().unwrap()["service_point_id"], b);
+    }
+    Ok(())
 }
 
 /// Позиция прямо из БД — и удалённая тоже.

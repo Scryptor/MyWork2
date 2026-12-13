@@ -9,6 +9,10 @@ export type NewOrderPart = {
  */
 stock_item_id: number, 
 /**
+ * Источник списания. Если не передан, используется точка заказа. Ноль — без точки.
+ */
+service_point_id?: number, 
+/**
  * Сколько штук списать: 1…1 000 000.
  */
 quantity: number, 
