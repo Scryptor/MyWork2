@@ -142,7 +142,7 @@ mod tests {
         for path in [&key, &chain] {
             let bytes = std::fs::read(path).unwrap();
             std::fs::OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(path)
                 .unwrap()
                 .set_len(1024 * 1024 + 1)

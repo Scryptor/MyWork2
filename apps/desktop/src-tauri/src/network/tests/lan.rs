@@ -515,17 +515,23 @@ async fn dropped_host_stops_both_ports_even_if_mode_change_is_cancelled() {
         let http = start_http(&mut host, &core, true).await;
         let port = host.port;
         drop(host);
-        timeout(Duration::from_secs(2), async {
-            for port in [port, http.port] {
-                while TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-                    .await
-                    .is_ok()
-                {
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+        // На Windows отказ в соединении с закрытым портом может занять несколько
+        // секунд. Проверяем, что оба порта можно снова занять после остановки.
+        let rebind = |port| async move {
+            loop {
+                match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                    Ok(listener) => return listener,
+                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(e) => panic!("Не удалось занять порт {port}: {e}"),
                 }
             }
+        };
+        let (_desktop, _phone) = timeout(Duration::from_secs(2), async {
+            tokio::join!(rebind(port), rebind(http.port))
         })
         .await
-        .unwrap();
+        .expect("Порты хоста не освободились");
     }
 }
