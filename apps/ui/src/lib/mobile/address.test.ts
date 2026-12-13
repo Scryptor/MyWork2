@@ -19,7 +19,15 @@ it('берёт адрес сетевого слушателя, а не адре�
 	]);
 	expect(addresses('https://shop.example:8000')).toEqual(['https://shop.example:8000']);
 	for (const bad of [
-		'http://10.0.0.3',
+		'http://workshop.example',
+		'http://127.0.0.1',
+		'http://169.254.0.1',
+		'http://192.0.2.1:8080',
+		'http://192.168.10.2:0',
+		'http://user@192.168.10.2',
+		'http://192.168.10.2/orders',
+		'http://192.168.10.2?secret=123',
+		'http://192.168.10.2/#code',
 		'https://localhost:5000',
 		'https://127.1:5000',
 		'https://[::1]:5000',
@@ -30,6 +38,57 @@ it('берёт адрес сетевого слушателя, а не адре�
 		'https://0.0.0.0'
 	])
 		expect(addresses(bad)).toEqual([]);
+});
+
+it('в браузере оставляет HTTP только для адреса локальной сети', () => {
+	expect(addresses('http://10.0.0.3:80')).toEqual(['http://10.0.0.3']);
+	expect(addresses('http://172.31.0.8:8080')).toEqual(['http://172.31.0.8:8080']);
+});
+
+it('выбирает HTTPS телефона для входа и съёмки, пока адрес доступен', () => {
+	const host = {
+		mode: 'host' as const,
+		port: 8443,
+		addresses: ['10.0.0.4:8443', '192.168.10.2:8443'],
+		code: 'ABCD',
+		discoverable: true,
+		phone: {
+			ip: '192.168.10.2',
+			hostname: '192.168.10.2',
+			port: 9443,
+			fingerprint: 'AB'.repeat(32)
+		}
+	};
+	const https = ['https://10.0.0.4:8443', 'https://192.168.10.2:8443'];
+	for (const kind of ['login', 'draft', 'order'] as const) {
+		expect(addresses(host, kind)).toEqual(['https://192.168.10.2:9443', ...https]);
+	}
+	host.phone.port = 443;
+	expect(addresses(host, 'login')[0]).toBe('https://192.168.10.2');
+	const custom = { ...host, phone: { ...host.phone, hostname: 'shop.example', fingerprint: null } };
+	expect(addresses(custom, 'order')).toEqual(['https://shop.example', ...https]);
+	host.addresses.pop();
+	expect(addresses(host, 'login')).toEqual([https[0]]);
+	expect(addresses(custom, 'order')).toEqual([https[0]]);
+});
+
+it('для QR снимков выбирает включённый HTTP, для входа требует отдельного разрешения', () => {
+	const host = {
+		mode: 'host' as const,
+		port: 8443,
+		addresses: ['10.0.0.4:8443', '192.168.10.2:8443'],
+		code: 'ABCD',
+		discoverable: true,
+		http: { ip: '192.168.10.2', port: 80, photos_only: true }
+	};
+	const https = ['https://10.0.0.4:8443', 'https://192.168.10.2:8443'];
+	expect(addresses(host, 'draft')).toEqual(['http://192.168.10.2', ...https]);
+	expect(addresses(host, 'order')).toEqual(['http://192.168.10.2', ...https]);
+	expect(addresses(host, 'login')).toEqual(https);
+	host.http = { ...host.http, photos_only: false, port: 88 };
+	expect(addresses(host, 'login')).toEqual(['http://192.168.10.2:88', ...https]);
+	host.addresses.pop();
+	expect(addresses(host, 'order')).toEqual([https[0]]);
 });
 it('код находится только во фрагменте ссылки, отдельно от PIN и адреса заказа', () => {
 	expect(mobileLink('https://shop.example', { kind: 'login' }, key)).toBe(

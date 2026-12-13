@@ -49,6 +49,7 @@ async fn exchange<T>(
 ) -> Result<T, ApiError> {
     let key = super::auth::ip_key(client.0);
     let mut slot = state
+        .config
         .limits
         .ips
         .begin(&key, state.core.now_utc())

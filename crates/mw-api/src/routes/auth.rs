@@ -38,9 +38,9 @@ fn begin_attempt<'a>(
 ) -> Result<Attempt<'a>, ApiError> {
     let now = state.core.now_utc();
     let account = account_key
-        .map(|key| state.limits.accounts.begin(key, now))
+        .map(|key| state.config.limits.accounts.begin(key, now))
         .transpose();
-    let ip = state.limits.ips.begin(ip_key, now);
+    let ip = state.config.limits.ips.begin(ip_key, now);
     match (account, ip) {
         (Ok(account), Ok(ip)) => Ok(Attempt { account, ip }),
         (account, ip) => {

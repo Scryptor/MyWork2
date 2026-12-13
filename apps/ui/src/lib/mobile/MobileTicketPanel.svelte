@@ -50,23 +50,18 @@
 		busy = true;
 		problem = '';
 		try {
-			if (!origins.length) {
-				const network = isTauri() ? await status() : window.location.origin;
-				origins = addresses(network);
-				if (!origins.length) {
-					hint =
-						typeof network === 'string'
-							? t.https
-							: network.mode === 'local'
-								? t.local
-								: t.noAddress;
-					return;
-				}
-				origin = origins[0]!;
-			}
 			if (ticket) {
 				await ticket.revoke();
 				ticket = undefined;
+			}
+			// До перевыпуска кода хост мог отключить HTTP или сменить адрес.
+			const network = isTauri() ? await status() : window.location.origin;
+			origins = addresses(network, target.kind);
+			if (!origin || !origins.includes(origin)) origin = origins[0] ?? null;
+			if (!origin) {
+				hint =
+					typeof network === 'string' ? t.https : network.mode === 'local' ? t.local : t.noAddress;
+				return;
 			}
 			if (closed) return;
 			const start = Date.now();
@@ -140,6 +135,9 @@
 		{:else if busy || closed}
 			<p role="status">{ru.common.loading}</p>
 		{:else if rows.length}
+			{#if origin?.startsWith('http://')}
+				<Callout tone="warning">{t.httpWarning}</Callout>
+			{/if}
 			<p>{login ? t.scan : t.photo}</p>
 			<svg
 				role="img"

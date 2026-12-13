@@ -5,7 +5,7 @@
 	import { nowLocal } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from './Button.svelte';
-	import { cameraErrorText, cameraFileName } from './camera.js';
+	import { cameraErrorText, cameraFileName, canStreamVideo } from './camera.js';
 	import Dialog from './Dialog.svelte';
 	import Select from './Select.svelte';
 
@@ -20,6 +20,8 @@
 		oncapture: (file: File) => void;
 	} = $props();
 
+	const live = canStreamVideo();
+	let input = $state<HTMLInputElement | null>(null);
 	let video = $state<HTMLVideoElement | null>(null);
 	let stream = $state.raw<MediaStream | null>(null);
 	let devices = $state.raw<MediaDeviceInfo[]>([]);
@@ -30,6 +32,12 @@
 	const selected = $derived(
 		deviceId || stream?.getVideoTracks()[0]?.getSettings().deviceId || devices[0]?.deviceId
 	);
+
+	/** Системный выбор запускаем в обработчике нажатия, пока браузер разрешает это действие. */
+	export function show() {
+		if (live) open = true;
+		else input?.click();
+	}
 
 	function stop() {
 		stream?.getTracks().forEach((t) => t.stop());
@@ -122,6 +130,23 @@
 </script>
 
 <svelte:window {onkeydown} />
+
+{#if !live}
+	<input
+		bind:this={input}
+		type="file"
+		hidden
+		aria-label={ru.camera.snapshot}
+		accept="image/*"
+		capture="environment"
+		disabled={max <= 0}
+		onchange={(event) => {
+			const file = event.currentTarget.files?.[0];
+			event.currentTarget.value = '';
+			if (file && max > 0) oncapture(file);
+		}}
+	/>
+{/if}
 
 <Dialog bind:open title={ru.camera.title} size="lg">
 	<div class="camera">

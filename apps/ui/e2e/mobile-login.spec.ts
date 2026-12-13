@@ -1,60 +1,55 @@
-import { expect, test as base, type Locator } from '@playwright/test';
-import {
-	BinaryBitmap,
-	DecodeHintType,
-	HybridBinarizer,
-	QRCodeReader,
-	RGBLuminanceSource
-} from '@zxing/library';
+import { expect, test as base, type Page } from '@playwright/test';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken } from './support/api';
 import { adminOrigin } from './support/fresh';
-import { emulateHost } from './support/mobile';
+import { emulateHost, readLink, withLanPhone, type LanOptions } from './support/mobile';
 
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('mobile', browserName))
 });
 
-// Телефон видит только изображение на экране. Читаем QR из снимка, включая реальные цвета и поля.
-async function readLink(qr: Locator) {
-	const image = await qr.screenshot({ animations: 'disabled' });
-	const { pixels, width, height } = await qr.page().evaluate(async (png) => {
-		const img = new Image();
-		img.src = 'data:image/png;base64,' + png;
-		await img.decode();
-		const canvas = document.createElement('canvas');
-		const width = (canvas.width = img.width);
-		const height = (canvas.height = img.height);
-		const ctx = canvas.getContext('2d')!;
-		ctx.drawImage(img, 0, 0);
-		const data = ctx.getImageData(0, 0, width, height).data;
-		const pixels = Array.from({ length: width * height }, (_, i) => data[i * 4 + 1]!);
-		return { pixels, width, height };
-	}, image.toString('base64'));
-	const source = new RGBLuminanceSource(Uint8ClampedArray.from(pixels), width, height);
-	// Снимок уже вырезан по границам самого QR. Поиск кода в произвольной сцене
-	// иногда принимает элементы рисунка за дополнительные угловые метки.
-	const hints = new Map([[DecodeHintType.PURE_BARCODE, true]]);
-	const bitmap = new BinaryBitmap(new HybridBinarizer(source));
-	return new URL(new QRCodeReader().decode(bitmap, hints).getText());
-}
-
-test('Вход по QR с телефона одноразовый, сеансы телефона и компьютера независимы', async ({
-	page,
-	browser,
-	baseURL
-}) => {
+async function invite(page: Page, http?: LanOptions) {
 	await page.goto('/settings/network');
 	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
 	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
 	await page.getByRole('button', { name: 'Войти' }).click();
 	const connect = page.getByRole('button', { name: 'Подключить телефон' });
 	await expect(connect).toBeVisible();
-	await emulateHost(page);
+	await emulateHost(page, http);
 	await connect.click();
 	const dialog = page.getByRole('dialog');
 	const link = await readLink(dialog.getByRole('img', { name: 'QR-код для входа' }));
-	expect(link.href).toMatch(/^https:\/\/192\.0\.2\.1:8443\/pair#[a-f0-9]{64}$/);
 	const pin = await dialog.getByText(/^\d{6}$/).innerText();
+	return { link, pin, connect };
+}
+
+test('QR для входа по HTTP сохраняет порт и открывает сеанс только во вкладке', async ({
+	page,
+	browser
+}) => {
+	const { link, pin } = await invite(page, { port: 8080, photos_only: false });
+	expect(link.href).toMatch(/^http:\/\/192\.168\.10\.2:8080\/pair#[a-f0-9]{64}$/);
+	await withLanPhone(browser, page, link, async (phone) => {
+		await expect(phone).toHaveURL(link.origin + '/pair');
+		await expect(phone.getByText(/без шифрования/)).toBeVisible();
+		await expect(
+			phone.getByRole('checkbox', { name: 'Запомнить на этом устройстве' })
+		).not.toBeChecked();
+		await phone.getByLabel('Код с компьютера').fill(pin);
+		await phone.getByRole('button', { name: 'Войти', exact: true }).tap();
+		await expect(phone).toHaveURL(link.origin + '/orders');
+		await expect(phone.getByRole('button', { name: 'Ещё', exact: true })).toBeVisible();
+		expect(await sessionToken(phone)).toBeTruthy();
+		expect(await phone.evaluate(() => localStorage.getItem('mw.session'))).toBeNull();
+	});
+});
+
+test('Вход по QR с телефона одноразовый, сеансы телефона и компьютера независимы', async ({
+	page,
+	browser,
+	baseURL
+}) => {
+	const { link, pin, connect } = await invite(page);
+	expect(link.href).toMatch(/^https:\/\/192\.0\.2\.1:8443\/pair#[a-f0-9]{64}$/);
 	const context = await browser.newContext({
 		baseURL,
 		viewport: { width: 360, height: 720 },

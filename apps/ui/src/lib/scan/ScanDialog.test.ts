@@ -49,6 +49,14 @@ function open(canViewStock = true, canEditStock = true) {
 const confirm = () => screen.getByRole('button', { name: 'Переместить' });
 const to = { rack_id: 2, shelf: 2, cell: 4 };
 
+it('без доступа к видеопотоку сразу предлагает ручной поиск без неработающей кнопки камеры', async () => {
+	const { enter, onorder } = open();
+	expect(await screen.findByText(/Камера недоступна/)).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Включить камеру' })).toBeNull();
+	await enter('Штрихкод или номер заказа', '143');
+	expect(onorder).toHaveBeenCalledWith({ kind: 'order', id: 143 });
+});
+
 it('показывает каждую точку без ячейки отдельно и передаёт выбранный источник', async () => {
 	const item = stockItem({
 		balances: [

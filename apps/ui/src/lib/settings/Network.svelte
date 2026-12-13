@@ -3,6 +3,8 @@
 	import QrCode from '@lucide/svelte/icons/qr-code';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MobileTicketPanel from '#lib/mobile/MobileTicketPanel.svelte';
+	import { lanIps } from '#lib/mobile/address.js';
+	import { plainNetwork } from '#lib/mobile/transport.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Search from '@lucide/svelte/icons/search';
 	import Server from '@lucide/svelte/icons/server';
@@ -35,6 +37,7 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import OptionCard from '#lib/ui/OptionCard.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import PhoneAccess from './PhoneAccess.svelte';
 	import UserAddDialog from './UserAddDialog.svelte';
 
 	let {
@@ -49,8 +52,13 @@
 
 	const t = ru.network;
 	const desktop = isTauri();
+	const plain = !desktop && plainNetwork();
 	let connection = $state.raw<NetworkStatus>();
-	let port = $state('8443');
+	const phoneLogin = $derived(
+		connection?.mode === 'host' &&
+			(connection.phone ?? (connection.http?.photos_only ? null : connection.http))
+	);
+	let phoneError = $state('');
 	let address = $state('');
 	let forget = $state(false);
 	let confirmForget = $state(false);
@@ -92,10 +100,13 @@
 		if (busy) return;
 		busy = action;
 		error = '';
+		phoneError = '';
 		try {
 			await operation();
 		} catch (e) {
-			error = e instanceof Error ? e.message : ru.platform.failed;
+			const message = e instanceof Error ? e.message : ru.platform.failed;
+			if (action === 'phone') phoneError = message;
+			else error = message;
 		} finally {
 			busy = '';
 		}
@@ -119,13 +130,20 @@
 		});
 	}
 
-	function configure(enable: boolean) {
+	function stopHost() {
 		void run('host', async () => {
-			if (enable && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
-				throw new Error(t.badPort);
-			}
-			connection = await setHost(enable ? Number(port) : null);
+			connection = await setHost(null);
 			candidate = undefined;
+		});
+	}
+
+	function phoneAction(operation: () => Promise<NetworkStatus | void>) {
+		void run('phone', async () => {
+			const updated = await operation();
+			if (updated) {
+				connection = updated;
+				candidate = undefined;
+			}
 		});
 	}
 
@@ -183,7 +201,7 @@
 				{@render code(connection.code)}
 				{#if connection.addresses.length}
 					<p>{t.addresses}</p>
-					{#each connection.addresses as host (host)}
+					{#each [...new Set(connection.addresses)] as host (host)}
 						<strong class="address">{host}</strong>
 					{/each}
 				{:else}
@@ -194,13 +212,18 @@
 				{/if}
 				{#if manage}
 					<div>
-						<Button busy={busy === 'host'} onclick={() => configure(false)}>{t.stop}</Button>
+						<Button busy={busy === 'host'} disabled={!!busy} onclick={stopHost}>{t.stop}</Button>
 					</div>
 				{:else}
 					<p>{t.permissions}</p>
 				{/if}
 			</div>
 		</Card>
+		{#if settings && !openMode && (manage || connection.http || connection.phone)}
+			<Card>
+				<PhoneAccess {connection} {manage} {busy} bind:error={phoneError} onaction={phoneAction} />
+			</Card>
+		{/if}
 	{:else}
 		{#if connection.mode === 'client'}
 			<Card>
@@ -220,28 +243,19 @@
 					<p>{t.hostHint}</p>
 					{#if connection.problem}
 						<Callout tone="warning">{connection.problem}</Callout>
-						<div><Button disabled={!!busy} onclick={() => configure(false)}>{t.stop}</Button></div>
+						<div><Button disabled={!!busy} onclick={stopHost}>{t.stop}</Button></div>
 					{/if}
 					{#if openMode}
 						<Callout tone="info">{t.first}</Callout>
 						<div><Button disabled={!!busy} onclick={createAdmin}>{t.admin}</Button></div>
 					{:else}
-						<div class="row">
-							<TextInput
-								label={t.port}
-								inputmode="numeric"
-								maxlength={5}
-								bind:value={port}
-								disabled={!!busy}
-							/>
-							<Button
-								variant="primary"
-								icon={Server}
-								busy={busy === 'host'}
-								disabled={!!busy}
-								onclick={() => configure(true)}>{t.start}</Button
-							>
-						</div>
+						<PhoneAccess
+							{connection}
+							{manage}
+							{busy}
+							bind:error={phoneError}
+							onaction={phoneAction}
+						/>
 					{/if}
 				</div>
 			</Card>
@@ -367,11 +381,18 @@
 		<div class="group">
 			<h2>{ru.mobile.title}</h2>
 			{#if !desktop && display.phone}
-				<p>{ru.mobile.install}</p>
+				<p>{plain ? ru.mobile.httpPhone : ru.mobile.install}</p>
 			{:else}
 				<p>{ru.mobile.intro}</p>
+				{#if plain}
+					<Callout tone="warning">{ru.mobile.httpWarning}</Callout>
+				{:else if connection?.mode === 'host' && (!phoneLogin || !lanIps(connection.addresses).includes(phoneLogin.ip))}
+					<p>{ru.mobile.httpsLogin}</p>
+				{/if}
 				<div>
-					<Button icon={QrCode} onclick={() => (pairing = true)}>{ru.mobile.connect}</Button>
+					<Button icon={QrCode} disabled={!!busy} onclick={() => (pairing = true)}
+						>{ru.mobile.connect}</Button
+					>
 				</div>
 			{/if}
 		</div>

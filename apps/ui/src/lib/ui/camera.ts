@@ -1,6 +1,13 @@
 import type { LocalDateTime } from '#lib/format/date.js';
 import { ru } from '#lib/i18n/ru.js';
 
+/** На сетевом HTTP браузер не предоставляет видеопоток даже при наличии камеры. */
+export function canStreamVideo(): boolean {
+	return (
+		typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
+	);
+}
+
 /** What to tell a person whose camera did not start. */
 export function cameraErrorText(e: unknown): string {
 	const name = typeof e === 'object' && e !== null && 'name' in e ? String(e.name) : '';

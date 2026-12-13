@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
@@ -37,6 +37,22 @@ function api(): MediaApi<number | string> {
 	return { list: vi.fn(async () => []), upload: vi.fn(), caption: vi.fn(), remove: vi.fn() };
 }
 const phone = 'Снять телефоном';
+const shot: Attachment = {
+	id: 123,
+	order_id: 22,
+	client_id: null,
+	stock_item_id: null,
+	kind: 'photo',
+	name: 'image.png',
+	caption: '',
+	content_type: 'image/png',
+	size: 1,
+	width: 1,
+	height: 1,
+	legacy: false,
+	missing: true,
+	created_at: '2026-11-17T10:00:00'
+};
 
 it.each(['drop', 'paste'])(
 	'свёрнутый раздел фото принимает %s и показывает загрузку',
@@ -57,22 +73,7 @@ it.each(['drop', 'paste'])(
 		expect(event.defaultPrevented).toBe(true);
 		expect(await screen.findByRole('status')).toHaveTextContent('Загружаю…');
 		expect(toggle).toHaveAttribute('aria-expanded', 'true');
-		pending.resolve({
-			id: 123,
-			order_id: 22,
-			client_id: null,
-			stock_item_id: null,
-			kind: 'photo',
-			name: 'image.png',
-			caption: '',
-			content_type: 'image/png',
-			size: 1,
-			width: 1,
-			height: 1,
-			legacy: false,
-			missing: true,
-			created_at: '2026-11-17T10:00:00'
-		});
+		pending.resolve(shot);
 		await media.idle();
 		expect(await screen.findByRole('button', { name: 'Открыть фото: image.png' })).toBeVisible();
 		await userEvent.click(toggle);
@@ -95,6 +96,44 @@ async function menuItems() {
 	await userEvent.keyboard('{Enter}');
 	return screen.findAllByRole('menuitem', { hidden: true });
 }
+
+it('приём без видеопотока открывает системную камеру и проверяет блокировку после съёмки', async () => {
+	const upload = vi.fn(async () => ({ ...shot, order_id: null }));
+	const media = createDraftMedia('draft-key', { ...api(), upload });
+	const { rerender } = render(IntakePhotos, { media }, { wrapper: Tooltip.Provider });
+	const input = screen.getByLabelText('Снимок с камеры');
+	const opened = vi.fn();
+	input.addEventListener('click', opened);
+	const take = screen.getByRole('button', { name: 'Снять камерой' });
+	await userEvent.click(take);
+	expect(opened).toHaveBeenCalledOnce();
+	const photo = new File(['x'], 'image.png', { type: 'image/png' });
+	await fireEvent.change(input, { target: { files: [photo] } });
+	expect(await screen.findByRole('button', { name: 'Открыть фото: image.png' })).toBeVisible();
+	expect(upload).toHaveBeenCalledWith('draft-key', photo);
+	await userEvent.click(take);
+	await rerender({ media, locked: true });
+	await fireEvent.change(input, { target: { files: [photo] } });
+	await media.idle();
+	expect(upload).toHaveBeenCalledOnce();
+});
+
+it('в заказе без видеопотока открывает системную камеру из меню и добавляет снимок', async () => {
+	const upload = vi.fn(async () => shot);
+	const media = createOrderMedia(22, { ...api(), upload });
+	render(OrderPhotos, { media }, { wrapper: Tooltip.Provider });
+	const input = screen.getByLabelText('Снимок с камеры');
+	const opened = vi.fn();
+	input.addEventListener('click', opened);
+	const item = (await menuItems()).find((item) => item.textContent?.trim() === 'Снять камерой');
+	item!.focus();
+	await userEvent.keyboard('{Enter}');
+	expect(opened).toHaveBeenCalledOnce();
+	const photo = new File(['x'], 'image.png', { type: 'image/png' });
+	await fireEvent.change(input, { target: { files: [photo] } });
+	expect(await screen.findByRole('button', { name: 'Открыть фото: image.png' })).toBeVisible();
+	expect(upload).toHaveBeenCalledWith(22, photo);
+});
 
 it('черновик запоминается сразу при открытии QR, после закрытия перечитываются его фото', async () => {
 	const files = api();

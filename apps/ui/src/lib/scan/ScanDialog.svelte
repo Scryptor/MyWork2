@@ -12,6 +12,7 @@
 	import { balanceText } from '#lib/stock/balance-text.js';
 	import { cellOf, pointName, sameCell, type CellOption } from '#lib/stock/places.js';
 	import Button from '#lib/ui/Button.svelte';
+	import { canStreamVideo } from '#lib/ui/camera.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
@@ -49,8 +50,9 @@
 	let text = $state('');
 	let problem = $state('');
 	let video = $state<HTMLVideoElement>();
-	let camera = $state(true);
-	let unavailable = $state('');
+	const live = canStreamVideo();
+	let camera = $state(live);
+	let unavailable = $state(live ? '' : t.noCamera);
 	let target = $state.raw<CellOption | null>(null);
 	let item = $state.raw<StockItem | null>(null);
 	let selected = $state<number | null>(null);
@@ -297,16 +299,18 @@
 			{:else if unavailable}
 				<p role="status" class="secondary">{unavailable}</p>
 			{/if}
-			<Button
-				icon={camera ? CameraOff : Camera}
-				disabled={busy}
-				onclick={() => {
-					if (camera) camera = false;
-					else startCamera();
-				}}
-			>
-				{camera ? t.stop : t.start}
-			</Button>
+			{#if live}
+				<Button
+					icon={camera ? CameraOff : Camera}
+					disabled={busy}
+					onclick={() => {
+						if (camera) camera = false;
+						else startCamera();
+					}}
+				>
+					{camera ? t.stop : t.start}
+				</Button>
+			{/if}
 			<TextInput
 				{label}
 				bind:value={text}

@@ -20,6 +20,61 @@ beforeEach(() => {
 	api.revokeTicket.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
+
+it('в начале выбирает адрес с сертификатом телефона и сохраняет порт в QR', async () => {
+	net.status.mockResolvedValue({
+		mode: 'host',
+		port: 8443,
+		addresses: ['192.168.10.2:8443'],
+		phone: {
+			ip: '192.168.10.2',
+			hostname: '192.168.10.2',
+			port: 9443,
+			fingerprint: 'AB'.repeat(32)
+		}
+	});
+	render(Panel, { props: { target: { kind: 'login' } } });
+	await screen.findByRole('img', { name: 'QR-код для входа' });
+	expect(screen.getByRole('combobox', { name: 'Адрес мастерской для телефона' })).toHaveTextContent(
+		'https://192.168.10.2:9443'
+	);
+	expect(screen.queryByText(/без шифрования/)).toBeNull();
+});
+
+it('показывает предупреждение у QR по HTTP и обновляет адрес при отключении HTTP', async () => {
+	const host = { mode: 'host', addresses: ['192.168.10.2:8443'], port: 8443 };
+	net.status
+		.mockResolvedValueOnce({
+			...host,
+			http: { ip: '192.168.10.2', port: 80, photos_only: true }
+		})
+		.mockResolvedValue(host);
+	render(Panel, { props: { target: { kind: 'draft', draft_key: 'test' } } });
+	await screen.findByRole('img', { name: 'QR-код для съёмки' });
+	expect(screen.getByRole('combobox', { name: 'Адрес мастерской для телефона' })).toHaveTextContent(
+		'http://192.168.10.2'
+	);
+	expect(screen.getByText(/без шифрования/)).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: 'Новый QR-код' }));
+	expect(await screen.findByText('https://192.168.10.2:8443')).toBeVisible();
+	expect(screen.queryByText(/без шифрования/)).toBeNull();
+	expect(screen.getByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
+	expect(api.revokeTicket).toHaveBeenCalledWith(code);
+});
+
+it('если хост остановлен, обновление отзывает прежний код и не выдаёт новый', async () => {
+	net.status
+		.mockResolvedValueOnce({ mode: 'host', addresses: ['192.168.10.2:8443'] })
+		.mockResolvedValue({ mode: 'local', problem: null });
+	render(Panel, { props: { target: { kind: 'login' } } });
+	await screen.findByRole('img', { name: 'QR-код для входа' });
+	await userEvent.click(screen.getByRole('button', { name: 'Новый QR-код' }));
+	expect(await screen.findByText(/включите режим хоста/)).toBeVisible();
+	expect(screen.queryByRole('img')).toBeNull();
+	expect(api.revokeTicket).toHaveBeenCalledWith(code);
+	expect(api.createTicket).toHaveBeenCalledOnce();
+});
+
 it('не создаёт приглашение в режиме без сети', async () => {
 	net.status.mockResolvedValue({ mode: 'local', problem: null });
 	render(Panel, { props: { target: { kind: 'login' } } });

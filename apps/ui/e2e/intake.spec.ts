@@ -1134,7 +1134,8 @@ test('«Снять телефоном» объясняет, почему тел�
 	await openIntake(page);
 	await sheetOf(page).getByRole('button', { name: 'Снять телефоном' }).click();
 	const hint = page.getByRole('dialog', { name: 'Снять телефоном' });
-	await expect(hint).toContainText('Откройте мастерскую по её сетевому адресу HTTPS');
+	await expect(hint).toContainText('по адресу HTTPS или по частному IP-адресу в локальной сети');
+	await expect(hint).toContainText('Текущий адрес не подходит для телефона');
 	await expect(hint.getByRole('img', { name: 'QR-код для съёмки' })).toHaveCount(0);
 	await hint.getByRole('button', { name: 'Готово' }).click();
 	await expect(hint).toBeHidden();

@@ -1,5 +1,4 @@
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
-import type { MobileTicket } from '$api/MobileTicket';
 import type { Order } from '$api/Order';
 import {
 	E2E_ADMIN_LOGIN,
@@ -10,7 +9,7 @@ import {
 	uniqPhone
 } from './support/api';
 import { adminOrigin } from './support/fresh';
-import { emulateHost } from './support/mobile';
+import { emulateHost, readLink, withLanPhone, type LanOptions } from './support/mobile';
 
 const test = base.extend<{ phoneWindow: BrowserContext }>({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('mobile', browserName)),
@@ -41,25 +40,62 @@ test.beforeEach(async ({ page }) => {
 	await form.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
 });
 
-async function pair(pc: Page, context: BrowserContext, kind: 'order' | 'draft') {
-	await emulateHost(pc);
-	const issued = pc.waitForResponse('**/api/v1/mobile/tickets');
+async function invite(pc: Page, kind: 'order' | 'draft', http?: LanOptions) {
+	await emulateHost(pc, http);
 	if (kind === 'draft') {
 		await intake(pc).getByRole('button', { name: 'Снять телефоном' }).click();
 	} else {
 		await pc.getByRole('button', { name: 'Добавить фото' }).click();
 		await pc.getByRole('menuitem', { name: 'Снять телефоном' }).click();
 	}
-	await expect(connection(pc).getByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
-	const ticket: MobileTicket = await (await issued).json();
+	return readLink(connection(pc).getByRole('img', { name: 'QR-код для съёмки' }));
+}
+
+async function pair(pc: Page, context: BrowserContext, kind: 'order' | 'draft') {
+	const link = await invite(pc, kind);
+	expect(link.href).toMatch(/^https:\/\/192\.0\.2\.1:8443\/capture#[a-f0-9]{64}$/);
 	const phone = await context.newPage();
-	await phone.goto('/capture#' + ticket.code);
+	await phone.goto(link.pathname + link.hash);
 	await expect(phone.getByRole('button', { name: 'Снять фото' })).toBeVisible();
 	await expect(phone).toHaveURL(/\/capture$/);
 	expect(await sessionToken(phone)).toBeNull();
 	expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	return phone;
 }
+
+test('по HTTP на порту 80 после отмены и повторной съёмки оба снимка попадают в заказ', async ({
+	page,
+	browser
+}) => {
+	const link = await invite(page, 'draft', { port: 80, photos_only: true });
+	expect(link.href).toMatch(/^http:\/\/192\.168\.10\.2\/capture#[a-f0-9]{64}$/);
+	await withLanPhone(browser, page, link, async (phone) => {
+		await expect(phone).toHaveURL(link.origin + '/capture');
+		expect(await sessionToken(phone)).toBeNull();
+		await expect(phone.getByText(/без шифрования/)).toBeVisible();
+		async function camera(name: string) {
+			const picker = phone.waitForEvent('filechooser');
+			await phone.getByRole('button', { name, exact: true }).click();
+			const chooser = await picker;
+			expect(await chooser.element().getAttribute('capture')).toBe('environment');
+			expect(await chooser.element().getAttribute('accept')).toBe('image/*');
+			return chooser;
+		}
+		await (await camera('Снять фото')).setFiles([]);
+		await expect(phone.getByText('Отправлено фото: 0 из 10')).toBeVisible();
+		const photo = { name: uniq('phone') + '.png', mimeType: 'image/png', buffer: tinyPng(6) };
+		await (await camera('Снять фото')).setFiles(photo);
+		await expect(phone.getByText('Отправлено фото: 1 из 10')).toBeVisible();
+		await expect(connection(page).getByText('Фото в форме: 1')).toBeVisible();
+		await (await camera('Снять ещё')).setFiles(photo);
+		await expect(phone.getByText('Отправлено фото: 2 из 10')).toBeVisible();
+		await expect(connection(page).getByText('Фото в форме: 2')).toBeVisible();
+	});
+	await disconnect(page);
+	const id = await accept(page);
+	await page.goto('/orders/' + id);
+	await expect(tiles(page)).toHaveCount(2);
+});
 
 async function choose(phone: Page, seed: number) {
 	await phone.getByLabel('Файл снимка').setInputFiles({

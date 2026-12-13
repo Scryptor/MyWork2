@@ -5,6 +5,7 @@ import type { OrderPart } from '$api/OrderPart';
 import type { OrderParts } from '$api/OrderParts';
 import { ApiError, errorMessage } from '#lib/api/client.js';
 import { addOrderPart, listOrderParts, returnOrderPart } from '#lib/api/stock.js';
+import { newDraftKey } from '#lib/intake/draft.js';
 import { ru } from '#lib/i18n/ru.js';
 import { stockCount } from '#lib/stock/summary.svelte.js';
 
@@ -87,7 +88,7 @@ export function createOrderParts(orderId: number): OrderPartsState {
 		const key =
 			lost && lost.itemId === itemId && lost.quantity === quantity && lost.pointId === pointId
 				? lost.key
-				: crypto.randomUUID();
+				: newDraftKey();
 		lost = null;
 		adding = true;
 		const run = (async () => {

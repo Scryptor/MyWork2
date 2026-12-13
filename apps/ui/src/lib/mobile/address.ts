@@ -1,9 +1,23 @@
 import type { MobileTarget } from '$api/MobileTarget';
-import type { NetworkStatus } from '#lib/platform/network.js';
+import type { LanHttp, NetworkStatus, PhoneStatus } from '#lib/platform/network.js';
+import { privateIPv4 } from './transport.js';
 import qrcode from 'qrcode-generator';
 
+export function lanIps(addresses: string[]): string[] {
+	return [...new Set(addresses.map((address) => address.split(':')[0]!).filter(privateIPv4))];
+}
+
+export function phoneOrigin(endpoint: LanHttp | PhoneStatus): string {
+	if ('photos_only' in endpoint)
+		return 'http://' + endpoint.ip + (endpoint.port === 80 ? '' : ':' + endpoint.port);
+	return 'https://' + endpoint.hostname + (endpoint.port === 443 ? '' : ':' + endpoint.port);
+}
+
 // У окна Tauri адрес локальный даже при подключении к серверу. На телефоне нужен сетевой адрес.
-export function addresses(connection: NetworkStatus | string): string[] {
+export function addresses(
+	connection: NetworkStatus | string,
+	kind: MobileTarget['kind'] = 'login'
+): string[] {
 	const candidates =
 		typeof connection === 'string'
 			? [connection]
@@ -12,13 +26,21 @@ export function addresses(connection: NetworkStatus | string): string[] {
 				: (connection.mode === 'host' ? connection.addresses : [connection.address]).map(
 						(host) => 'https://' + host
 					);
+	if (typeof connection !== 'string' && connection.mode === 'host') {
+		const http = kind === 'login' && connection.http?.photos_only ? null : connection.http;
+		const endpoint = connection.phone ?? http;
+		if (endpoint && lanIps(connection.addresses).includes(endpoint.ip)) {
+			candidates.unshift(phoneOrigin(endpoint));
+		}
+	}
 	const valid = new Set<string>();
 	for (const candidate of candidates) {
 		try {
 			const url = new URL(candidate);
 			const host = url.hostname.replace(/\.$/, '');
 			if (
-				url.protocol !== 'https:' ||
+				(url.protocol !== 'https:' && !(url.protocol === 'http:' && privateIPv4(host))) ||
+				url.port === '0' ||
 				url.username ||
 				url.password ||
 				url.pathname !== '/' ||

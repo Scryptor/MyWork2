@@ -37,6 +37,7 @@
 	let drop = $state<{ open: () => void } | null>(null);
 	let viewerOpen = $state(false);
 	let viewerIndex = $state(0);
+	let camera = $state<CameraDialog | null>(null);
 	let cameraOpen = $state(false);
 	let phone = $state<PhotoTicketDialog | null>(null);
 	/** Pictures taken since the camera was opened: it stops at the limit of one adding. */
@@ -66,7 +67,7 @@
 		media.photos.map((a) => ({ id: String(a.id), src: '', alt: a.caption || a.name }))
 	);
 	const items: MenuItem[] = $derived([
-		{ label: ru.media.takeWithCamera, icon: Camera, onselect: () => (cameraOpen = true) },
+		{ label: ru.media.takeWithCamera, icon: Camera, onselect: () => camera?.show() },
 		...(!display.phone && media.mobileTarget
 			? [{ label: ru.intake.takeWithPhone, icon: Smartphone, onselect: () => phone?.show() }]
 			: []),
@@ -132,14 +133,17 @@
 	>
 		{@render gallery()}
 	</FileDrop>
-	<CameraDialog
-		bind:open={cameraOpen}
-		max={Math.max(0, Math.min(MAX_PHOTOS_PER_ADD - shots, room))}
-		oncapture={(file) => {
-			shots += 1;
-			void media.add([file]);
-		}}
-	/>
+	{#key media}
+		<CameraDialog
+			bind:this={camera}
+			bind:open={cameraOpen}
+			max={Math.max(0, Math.min(MAX_PHOTOS_PER_ADD - shots, room))}
+			oncapture={(file) => {
+				if (cameraOpen) shots += 1;
+				void media.add([file]);
+			}}
+		/>
+	{/key}
 	{#if media.mobileTarget}
 		{#key media}
 			<PhotoTicketDialog bind:this={phone} {media} />

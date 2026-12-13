@@ -1,3 +1,4 @@
+import * as transport from '#lib/mobile/transport.js';
 import { render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queueLoginNotice } from '#lib/app/login-notice.js';
@@ -36,4 +37,15 @@ describe('login page', () => {
 		render(LoginPage);
 		expect(toast.items).toEqual([]);
 	});
+});
+
+it('в локальной сети без TLS предупреждает до ввода пароля и не запоминает вход по умолчанию', () => {
+	const plain = vi.spyOn(transport, 'plainNetwork').mockReturnValue(true);
+	try {
+		const form = render(LoginPage);
+		expect(form.getByRole('checkbox')).not.toBeChecked();
+		expect(form.getByText(/без шифрования/)).toBeVisible();
+	} finally {
+		plain.mockRestore();
+	}
 });

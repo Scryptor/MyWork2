@@ -8,6 +8,7 @@
 	import '#lib/app/page-card.css';
 	import { ru } from '#lib/i18n/ru.js';
 	import { takeCode } from '#lib/mobile/fragment.js';
+	import { plainNetwork } from '#lib/mobile/transport.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import CameraDialog from '#lib/ui/CameraDialog.svelte';
@@ -19,6 +20,7 @@
 	let deadline = 0;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let input = $state<HTMLInputElement | null>(null);
+	let camera = $state<CameraDialog | null>(null);
 	let cameraOpen = $state(false);
 	let connecting = $state(true);
 	let sending = $state(false);
@@ -93,7 +95,7 @@
 
 <svelte:head>
 	<title>{t.title} · MyWork</title>
-	<meta name="referrer" content="no-referrer" />
+	<meta name="referrer" content="same-origin" />
 	<meta name="robots" content="noindex, nofollow" />
 </svelte:head>
 <svelte:document onvisibilitychange={checkTime} />
@@ -114,6 +116,7 @@
 			{#if ended}
 				<Callout tone={sent === limit ? 'success' : 'info'}>{ended}</Callout>
 			{:else}
+				{#if plainNetwork()}<Callout tone="warning">{t.plain}</Callout>{/if}
 				{#if sending}
 					<p role="status">{t.sending}</p>
 				{:else if error}
@@ -132,7 +135,7 @@
 						size="lg"
 						icon={Camera}
 						disabled={sending}
-						onclick={() => (cameraOpen = true)}>{sent ? t.again : t.take}</Button
+						onclick={() => camera?.show()}>{sent ? t.again : t.take}</Button
 					>
 					<Button size="lg" icon={Images} disabled={sending} onclick={() => input?.click()}>
 						{t.choose}
@@ -152,7 +155,12 @@
 					/>
 				</div>
 				<p class="remaining num">{ru.mobile.left(remaining)}</p>
-				<CameraDialog bind:open={cameraOpen} max={1} oncapture={send} />
+				<CameraDialog
+					bind:this={camera}
+					bind:open={cameraOpen}
+					max={sending ? 0 : 1}
+					oncapture={send}
+				/>
 			{/if}
 		{/if}
 	</section>

@@ -19,6 +19,8 @@ pub struct ApiConfig {
     loopback: bool,
     pub(crate) trusted_proxies: Vec<IpAddr>,
     pub(crate) disconnect: tokio_util::sync::CancellationToken,
+    /// Копии конфигурации одного хоста разделяют попытки входа даже при смене порта.
+    pub(crate) limits: Arc<Limits>,
     /// Папка собранного интерфейса; пусто — интерфейс не раздаётся.
     ui_dir: Option<PathBuf>,
     pub(crate) interrupted_import: Option<ImportJob>,
@@ -31,6 +33,7 @@ impl ApiConfig {
             loopback: addr.ip().is_loopback(),
             trusted_proxies: vec![],
             disconnect: Default::default(),
+            limits: Arc::new(Limits::new()),
             ui_dir: None,
             interrupted_import: None,
         }
@@ -84,8 +87,6 @@ pub(crate) struct AppState {
     pub(crate) config: ApiConfig,
     /// Готовый документ OpenAPI (JSON), чтобы не собирать его на каждый запрос.
     pub(crate) openapi_json: Bytes,
-    /// Ограничители неудачных попыток входа и смены пароля.
-    pub(crate) limits: Arc<Limits>,
     pub(crate) downloads: Arc<crate::routes::folders::Downloads>,
     pub(crate) order_tickets: Arc<crate::routes::order_events::Tickets>,
     /// Импорт из MyWork 2, запущенный из интерфейса.
@@ -149,6 +150,13 @@ impl ImportJobs {
 pub(crate) struct Limits {
     pub(crate) accounts: LoginLimiter,
     pub(crate) ips: LoginLimiter,
+}
+
+// Ключи ограничителей содержат имена пользователей и сетевые адреса.
+impl std::fmt::Debug for Limits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Limits").finish_non_exhaustive()
+    }
 }
 
 impl Limits {

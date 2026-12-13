@@ -100,6 +100,24 @@ describe('createOrderParts', () => {
 		expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
 	});
 
+	it('без randomUUID повторяет списание с тем же ключом и принимает результат', async () => {
+		vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+		try {
+			const p = createOrderParts(7);
+			api.addOrderPart.mockRejectedValueOnce(network()).mockResolvedValueOnce(parts(1));
+			await expect(p.add(5, 2)).rejects.toMatchObject({ code: 'network' });
+			await p.add(5, 2);
+			const [first, retry] = api.addOrderPart.mock.calls.map((c) => c[1].request_key);
+			expect(first).toMatch(
+				/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+			);
+			expect(retry).toBe(first);
+			expect(p.parts).toHaveLength(1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('повтор после обрыва сохраняет ключ только для той же точки', async () => {
 		api.addOrderPart
 			.mockRejectedValueOnce(network())

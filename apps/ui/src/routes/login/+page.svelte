@@ -1,5 +1,6 @@
 <!-- Sign-in (spec 6.11): only when the program has users; afterwards back where the user was. -->
 <script lang="ts">
+	import { plainNetwork } from '#lib/mobile/transport.js';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -16,6 +17,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -51,7 +53,8 @@
 	}
 	let name = $state('');
 	let password = $state('');
-	let remember = $state(true);
+	const plain = plainNetwork();
+	let remember = $state(!plain);
 	let busy = $state(false);
 	let nameError = $state<string | undefined>();
 	let passwordError = $state<string | undefined>();
@@ -91,6 +94,7 @@
 <main class="mw-page-center" tabindex="-1">
 	<form class="mw-page-card" novalidate onsubmit={submit}>
 		<h1>{ru.auth.title}</h1>
+		{#if plain}<Callout tone="warning">{ru.auth.httpLogin}</Callout>{/if}
 		<TextInput
 			label={ru.auth.login}
 			bind:value={name}

@@ -1,3 +1,4 @@
+import * as transport from '#lib/mobile/transport.js';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -66,4 +67,22 @@ it('при замене сохранённого входа на временн�
 	clearToken();
 	expect(localStorage.getItem('mw.session')).toBeNull();
 	expect(sessionStorage.getItem('mw.session')).toBeNull();
+});
+
+it('на сетевом HTTP отдельный вход по коду по умолчанию живёт только во вкладке', async () => {
+	const plain = vi.spyOn(transport, 'plainNetwork').mockReturnValue(true);
+	try {
+		history.replaceState(null, '', '/pair#' + key);
+		api.redeemLogin.mockResolvedValue({ token: 'lan', user: { login: 'test', id: 10 } });
+		render(Pair);
+		await userEvent.type(await screen.findByLabelText('Код с компьютера'), '012345');
+		expect(screen.getByText(/без шифрования/)).toBeVisible();
+		expect(screen.getByRole('checkbox')).not.toBeChecked();
+		await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
+		await waitFor(() => expect(getToken()).toBe('lan'));
+		expect(localStorage.getItem('mw.session')).toBeNull();
+		expect(JSON.parse(sessionStorage.getItem('mw.session')!).token).toBe('lan');
+	} finally {
+		plain.mockRestore();
+	}
 });

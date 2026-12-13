@@ -158,6 +158,9 @@ pub fn run() {
             network::network_status,
             network::prepare_transfer,
             network::set_host,
+            network::set_lan_http,
+            network::set_phone_https,
+            network::export_phone_ca,
             network::find_workshops,
             network::inspect_workshop,
             network::forget_workshop,
@@ -588,6 +591,9 @@ mod tests {
                 "allow-network-status",
                 "allow-prepare-transfer",
                 "allow-set-host",
+                "allow-set-lan-http",
+                "allow-set-phone-https",
+                "allow-export-phone-ca",
                 "allow-find-workshops",
                 "allow-inspect-workshop",
                 "allow-forget-workshop",
@@ -609,6 +615,8 @@ mod tests {
         assert!(!allowed("http://localhost:50946/"));
         assert!(!allowed("http://127.0.0.2:50946/"));
         assert!(!allowed("https://127.0.0.1:50946/"));
+        assert!(!allowed("http://192.168.10.2/capture"));
+        assert!(!allowed("https://192.168.10.2:9443/pair"));
         assert!(!allowed("http://example.com/"));
     }
 }

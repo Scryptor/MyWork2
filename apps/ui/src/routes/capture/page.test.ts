@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { getToken, setToken, clearToken } from '#lib/api/session.js';
+import * as transport from '#lib/mobile/transport.js';
 import Page from './+page.svelte';
 
 const { openCamera, upload } = vi.hoisted(() => ({ openCamera: vi.fn(), upload: vi.fn() }));
@@ -57,6 +59,52 @@ it('без кода не запрашивает камеру и предлага
 	await screen.findByText(/Отсканируйте новый QR-код/);
 	expect(openCamera).not.toHaveBeenCalled();
 	expect(screen.queryByRole('button', { name: 'Снять фото' })).toBeNull();
+});
+
+it('при съёмке по HTTP предупреждает о передаче снимков без шифрования', async () => {
+	const plain = vi.spyOn(transport, 'plainNetwork').mockReturnValue(true);
+	try {
+		render(Page, {}, { wrapper: Tooltip.Provider });
+		await screen.findByRole('button', { name: 'Снять фото' });
+		expect(screen.getByText(/снимки передаются без шифрования/)).toBeVisible();
+	} finally {
+		plain.mockRestore();
+	}
+});
+
+it('без видеопотока открывает системную камеру и отправляет даже повторный выбор того же снимка', async () => {
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	const camera = screen.getByLabelText('Снимок с камеры') as HTMLInputElement;
+	expect(camera).toHaveAttribute('accept', 'image/*');
+	expect(camera).toHaveAttribute('capture', 'environment');
+	expect(screen.getByLabelText('Файл снимка')).not.toHaveAttribute('capture');
+	const opened = vi.fn();
+	camera.addEventListener('click', opened);
+	await fireEvent.click(cameraButton());
+	expect(opened).toHaveBeenCalledOnce();
+	expect(screen.queryByRole('dialog')).toBeNull();
+	await fireEvent.change(camera);
+	expect(upload).not.toHaveBeenCalled();
+	for (const n of [1, 2]) {
+		await fireEvent.click(cameraButton());
+		await userEvent.upload(camera, photo);
+		await screen.findByText(`Отправлено фото: ${n} из 10`);
+		expect(upload).toHaveBeenNthCalledWith(n, 'camera', photo);
+		expect(camera.value).toBe('');
+	}
+});
+
+it('не отправляет снимок, если срок доступа истёк в системной камере', async () => {
+	vi.useFakeTimers();
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(0);
+	await fireEvent.click(cameraButton());
+	const camera = screen.getByLabelText('Снимок с камеры');
+	vi.setSystemTime(Date.now() + 601_000);
+	await fireEvent.change(camera, { target: { files: [photo] } });
+	expect(upload).not.toHaveBeenCalled();
+	expect(screen.getByText(/Отсканируйте новый QR-код/)).toBeVisible();
 });
 
 it('предлагает заднюю камеру без микрофона и позволяет выбрать файл при отказе', async () => {

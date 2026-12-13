@@ -530,3 +530,46 @@ async fn open_mode_rejects_proxied_requests_even_with_a_local_host() {
         assert_eq!(t.request(req).await.status, 401);
     }
 }
+
+#[tokio::test]
+async fn network_listeners_of_one_host_share_login_limits_even_after_reopening_http() {
+    for mut t in apis(Listen::Network).await {
+        t.create_admin_user("Ирина").await;
+        let config = mw_api::ApiConfig::for_listen_addr(([0, 0, 0, 0], 8443).into());
+        let https = mw_api::router(t.core.clone(), config.clone());
+        let http = mw_api::router(
+            t.core.clone(),
+            config.clone().with_disconnect(Default::default()),
+        );
+        for attempt in 0..mw_api::ACCOUNT_FAILURE_LIMIT {
+            t.router = if attempt % 2 == 0 {
+                https.clone()
+            } else {
+                http.clone()
+            };
+            let r = t
+                .send(
+                    Method::POST,
+                    "/api/v1/auth/login",
+                    None,
+                    Some(json!({
+                        "login": "ирина", "password": "ошибка", "device_label": ""
+                    })),
+                )
+                .await;
+            assert_eq!(r.status, 401);
+        }
+        t.router = mw_api::router(t.core.clone(), config.with_disconnect(Default::default()));
+        let r = t
+            .send(
+                Method::POST,
+                "/api/v1/auth/login",
+                None,
+                Some(json!({
+                    "login": "ирина", "password": TEST_PASSWORD, "device_label": ""
+                })),
+            )
+            .await;
+        assert_eq!(r.status, 429);
+    }
+}

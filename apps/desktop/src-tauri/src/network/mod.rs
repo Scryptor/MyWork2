@@ -1,13 +1,17 @@
 //! Настройки этого компьютера. Права на управление хостом проверяются по локальной сессии.
 //! Режим рабочего места меняется с перезапуском, чтобы разделить хранилища и сессии.
+mod custom_tls;
 mod discovery;
 mod host;
+mod lan;
+mod phone_tls;
 pub(crate) mod relay;
 #[cfg(test)]
 mod tests;
 mod tls;
 
-use host::Host;
+use host::{Host, PreparedPhone};
+use lan::{LanHttp, PhoneHttps, PhoneStatus};
 use mw_core::Core;
 use mw_domain::permission::Permission;
 use serde::{Deserialize, Serialize};
@@ -16,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockWriteGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
 
 const CHANGED: &str = "Сертификат мастерской изменился. Подключение заблокировано. Проверьте адрес и свяжитесь с администратором.";
 const INVALID: &str = "Укажите адрес и порт мастерской, например 192.168.1.10:8443";
@@ -73,6 +77,9 @@ impl Peer {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     host: Option<u16>,
+    // HTTP не сохраняется даже после штатного выхода.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone: Option<PhoneHttps>,
     pub peer: Option<Peer>,
     pins: BTreeMap<String, String>,
     ports: BTreeMap<String, u16>,
@@ -97,6 +104,7 @@ impl Settings {
             }
         };
         if settings.host == Some(0)
+            || (settings.phone.is_some() && settings.host.is_none())
             || settings.peer.as_ref().is_some_and(|p| {
                 settings.host.is_some()
                     || endpoint(&p.address).as_ref() != Ok(&p.address)
@@ -252,7 +260,15 @@ impl Network {
         };
         if let (Some(core), Some(port)) = (&core, state.settings.host) {
             match Host::start(core, data, ui, port, false).await {
-                Ok(host) => state.host = Some(host),
+                Ok(mut host) => {
+                    if let Some(phone) = &state.settings.phone {
+                        match PreparedPhone::https(port, core, data, phone).await {
+                            Ok(ready) => host.attach(core, ready),
+                            Err(problem) => host.phone_problem = Some(problem),
+                        }
+                    }
+                    state.host = Some(host);
+                }
                 Err(message) => {
                     tracing::warn!("Хост не запущен: {message}");
                     state.problem = Some(message);
@@ -359,6 +375,7 @@ impl Network {
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub(crate) enum Status {
     Local {
+        addresses: Vec<String>,
         problem: Option<String>,
     },
     Host {
@@ -366,6 +383,9 @@ pub(crate) enum Status {
         addresses: Vec<String>,
         code: String,
         discoverable: bool,
+        http: Option<LanHttp>,
+        phone: Option<PhoneStatus>,
+        phone_problem: Option<String>,
     },
     Client {
         address: String,
@@ -385,6 +405,9 @@ impl Session {
                     .collect(),
                 code: tls::code(&host.pin),
                 discoverable: host.discoverable,
+                http: host.http_config(),
+                phone: host.https_status().cloned(),
+                phone_problem: host.phone_problem.clone(),
             }
         } else if let Some(peer) = &self.settings.peer {
             Status::Client {
@@ -393,6 +416,10 @@ impl Session {
             }
         } else {
             Status::Local {
+                addresses: discovery::addresses()
+                    .iter()
+                    .map(|nic| format!("{}:8443", nic.ip))
+                    .collect(),
                 problem: self.problem.clone(),
             }
         }
@@ -404,50 +431,175 @@ pub(crate) async fn network_status(net: State<'_, Arc<Network>>) -> Result<Statu
     Ok(net.state.lock().await.status())
 }
 
+impl Network {
+    async fn manager(&self, token: &str) -> Result<(&Core, OwnedRwLockReadGuard<()>), String> {
+        let core = self
+            .core
+            .as_ref()
+            .ok_or("Сначала вернитесь к локальной базе")?;
+        let access = core.try_hold_api_access().map_err(|e| e.to_string())?;
+        let actor = core
+            .authenticate(token)
+            .await
+            .map_err(|_| "Войдите в программу как администратор")?;
+        actor
+            .require(Permission::SettingsManage)
+            .and_then(|()| actor.require(Permission::UsersManage))
+            .map_err(
+                |_| "Для управления хостом нужны права «Настройки» и «Пользователи и права»",
+            )?;
+        Ok((core, access))
+    }
+
+    async fn configure_host(
+        &self,
+        token: &str,
+        port: Option<u16>,
+        http: Option<LanHttp>,
+        phone: Option<PhoneHttps>,
+    ) -> Result<Status, String> {
+        let _mode = self.change_mode()?;
+        let mut state = self.state.lock().await;
+        let (core, _access) = self.manager(token).await?;
+        if (http.is_some() && phone.is_some())
+            || (port.is_none() && (http.is_some() || phone.is_some()))
+        {
+            return Err("Выберите один способ подключения телефона к хосту".into());
+        }
+        let mut settings = state.settings.clone();
+        settings.host = port;
+        settings.phone = phone;
+        if let Some(port) = port {
+            if port == 0 {
+                return Err("Укажите порт от 1 до 65535".into());
+            }
+            if state.host.is_some() {
+                return Err("Сначала отключите режим хоста".into());
+            }
+            if state.settings.peer.is_some() {
+                return Err("Дождитесь перезапуска программы".into());
+            }
+            let ready = if let Some(http) = http {
+                Some(PreparedPhone::http(port, http).await?)
+            } else if let Some(phone) = &settings.phone {
+                Some(PreparedPhone::https(port, core, &self.data, phone).await?)
+            } else {
+                None
+            };
+            let mut host = Host::start(core, &self.data, &self.ui, port, false).await?;
+            if let Err(e) = settings.save(&self.data) {
+                host.stop().await;
+                return Err(e);
+            }
+            if let Some(ready) = ready {
+                host.attach(core, ready);
+            }
+            state.host = Some(host);
+        } else {
+            settings.save(&self.data)?;
+            if let Some(host) = state.host.take() {
+                host.stop().await;
+            }
+        }
+        state.settings = settings;
+        state.problem = None;
+        Ok(state.status())
+    }
+
+    async fn configure_http(&self, token: &str, config: Option<LanHttp>) -> Result<Status, String> {
+        let _mode = self.change_mode()?;
+        let mut state = self.state.lock().await;
+        let (core, _access) = self.manager(token).await?;
+        if state.settings.phone.is_some() {
+            return Err("Сначала отключите HTTPS для телефона".into());
+        }
+        let host = state.host.as_mut().ok_or("Сначала включите режим хоста")?;
+        if let Some(config) = config {
+            host.ensure_free()?;
+            let ready = PreparedPhone::http(host.port, config).await?;
+            host.attach(core, ready);
+        } else if host.http_config().is_some() {
+            host.stop_phone().await;
+        }
+        Ok(state.status())
+    }
+
+    async fn configure_https(
+        &self,
+        token: &str,
+        config: Option<PhoneHttps>,
+    ) -> Result<Status, String> {
+        let _mode = self.change_mode()?;
+        let mut state = self.state.lock().await;
+        let (core, _access) = self.manager(token).await?;
+        let mut settings = state.settings.clone();
+        settings.phone = config;
+        let host = state.host.as_mut().ok_or("Сначала включите режим хоста")?;
+        if host.http_config().is_some() {
+            return Err("Сначала отключите HTTP для телефона".into());
+        }
+        if let Some(phone) = &settings.phone {
+            host.ensure_free()?;
+            let ready = PreparedPhone::https(host.port, core, &self.data, phone).await?;
+            settings.save(&self.data)?;
+            host.attach(core, ready);
+        } else {
+            settings.save(&self.data)?;
+            host.stop_phone().await;
+        }
+        state.settings = settings;
+        Ok(state.status())
+    }
+
+    async fn export_phone_ca(&self, token: &str, parent: &Path) -> Result<String, String> {
+        let _mode = self.change_mode()?;
+        let state = self.state.lock().await;
+        let (_, _access) = self.manager(token).await?;
+        let der = state
+            .host
+            .as_ref()
+            .and_then(Host::public_certificate)
+            .ok_or("Сначала создайте сертификат для телефона")?;
+        lan::export(parent, der)
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn set_host(
     net: State<'_, Arc<Network>>,
     token: String,
     port: Option<u16>,
+    http: Option<LanHttp>,
+    phone: Option<PhoneHttps>,
 ) -> Result<Status, String> {
-    let _mode = net.change_mode()?;
-    let core = net
-        .core
-        .as_ref()
-        .ok_or("Сначала вернитесь к локальной базе")?;
-    let mut state = net.state.lock().await;
-    let actor = core
-        .authenticate(&token)
-        .await
-        .map_err(|_| "Войдите в программу как администратор")?;
-    actor
-        .require(Permission::SettingsManage)
-        .and_then(|()| actor.require(Permission::UsersManage))
-        .map_err(|_| "Для управления хостом нужны права «Настройки» и «Пользователи и права»")?;
-    let mut settings = state.settings.clone();
-    settings.host = port;
-    if let Some(port) = port {
-        if port == 0 {
-            return Err("Укажите порт от 1 до 65535".into());
-        }
-        if state.host.is_some() {
-            return Err("Сначала отключите режим хоста".into());
-        }
-        let host = Host::start(core, &net.data, &net.ui, port, false).await?;
-        if let Err(e) = settings.save(&net.data) {
-            host.stop().await;
-            return Err(e);
-        }
-        state.host = Some(host);
-    } else {
-        settings.save(&net.data)?;
-        if let Some(host) = state.host.take() {
-            host.stop().await;
-        }
-    }
-    state.settings = settings;
-    state.problem = None;
-    Ok(state.status())
+    net.configure_host(&token, port, http, phone).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_lan_http(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    config: Option<LanHttp>,
+) -> Result<Status, String> {
+    net.configure_http(&token, config).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_phone_https(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    config: Option<PhoneHttps>,
+) -> Result<Status, String> {
+    net.configure_https(&token, config).await
+}
+
+#[tauri::command]
+pub(crate) async fn export_phone_ca(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    parent: PathBuf,
+) -> Result<String, String> {
+    net.export_phone_ca(&token, &parent).await
 }
 
 #[tauri::command]
@@ -565,6 +717,7 @@ pub(crate) async fn use_workshop(
     settings.pins.insert(address, peer.pin.clone());
     settings.peer = Some(peer);
     settings.host = None;
+    settings.phone = None;
     settings.save(&net.data)?;
     state.settings = settings;
     drop(state);

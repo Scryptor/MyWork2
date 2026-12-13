@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { plainNetwork } from '#lib/mobile/transport.js';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -20,7 +21,8 @@
 	const existing = getToken() !== null;
 	let code = $state<string | null>(null);
 	let pin = $state('');
-	let remember = $state(!existing);
+	const plain = plainNetwork();
+	let remember = $state(!plain && !existing);
 	let busy = $state(false);
 	let error = $state('');
 	onMount(() => {
@@ -51,7 +53,7 @@
 	}
 </script>
 
-<svelte:head><title>{t.title}</title><meta name="referrer" content="no-referrer" /></svelte:head>
+<svelte:head><title>{t.title}</title><meta name="referrer" content="same-origin" /></svelte:head>
 <main class="mw-page-center" tabindex="-1">
 	<form class="mw-page-card" novalidate onsubmit={submit}>
 		<h1>{t.title}</h1>
@@ -59,6 +61,7 @@
 			<Callout tone="danger">{error}</Callout>
 		{:else if code}
 			<p>{t.prompt}</p>
+			{#if plain}<Callout tone="warning">{ru.auth.httpPair}</Callout>{/if}
 			{#if existing}<Callout tone="warning">{t.existing}</Callout>{/if}
 			<TextInput
 				label={t.pin}

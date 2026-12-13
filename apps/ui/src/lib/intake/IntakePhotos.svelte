@@ -43,6 +43,7 @@
 	const t = ru.intake;
 
 	let drop = $state<{ open: () => void } | null>(null);
+	let camera = $state<CameraDialog | null>(null);
 	let cameraOpen = $state(false);
 	let phone = $state<PhotoTicketDialog | null>(null);
 	let viewerOpen = $state(false);
@@ -102,11 +103,8 @@
 			onremove={locked ? undefined : (id) => void media.remove(Number(id))}
 		/>
 		<div class="actions">
-			<Button
-				size="sm"
-				icon={Camera}
-				disabled={locked || room === 0}
-				onclick={() => (cameraOpen = true)}>{ru.media.takeWithCamera}</Button
+			<Button size="sm" icon={Camera} disabled={locked || room === 0} onclick={() => camera?.show()}
+				>{ru.media.takeWithCamera}</Button
 			>
 			<Button size="sm" icon={Upload} disabled={locked || room === 0} onclick={() => drop?.open()}
 				>{ru.media.chooseFiles}</Button
@@ -140,7 +138,14 @@
 	{/if}
 </Section>
 
-<CameraDialog bind:open={cameraOpen} max={room} oncapture={(file) => add([file])} />
+{#key media}
+	<CameraDialog
+		bind:this={camera}
+		bind:open={cameraOpen}
+		max={room}
+		oncapture={(file) => add([file])}
+	/>
+{/key}
 
 <PhotoViewer
 	photos={media.photos}

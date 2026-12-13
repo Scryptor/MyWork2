@@ -50,7 +50,7 @@ use middleware::{
     method_not_allowed_fallback, not_found_fallback, request_log, require_json_content_type,
     require_local_host, security_headers, with_timeout,
 };
-use state::{AppState, ImportJobs, Limits};
+use state::{AppState, ImportJobs};
 
 /// Версия API (путь `/api/v1`).
 pub const API_VERSION: u32 = 1;
@@ -245,7 +245,6 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
             core,
             config,
             openapi_json,
-            limits: Arc::new(Limits::new()),
             downloads: Arc::default(),
             order_tickets: Arc::default(),
             import: Arc::new(ImportJobs::default()),
