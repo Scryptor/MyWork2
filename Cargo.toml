@@ -75,3 +75,14 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# Лист A4 при 600 dpi содержит почти 35 млн пикселей. В отладочном режиме
+# растеризация и сжатие PNG на CI могут исчерпать 25 секунд на печать.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
