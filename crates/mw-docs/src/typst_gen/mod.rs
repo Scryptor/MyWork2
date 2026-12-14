@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use crate::barcode::{Shape, barcode_svg};
 use crate::fields::fields;
 use crate::fonts::{FontSet, shared};
-use crate::model::{Block, BlockBody, Template};
+use crate::model::{Block, BlockBody, Layout, Template};
 use crate::render::{DocsError, Rendered, compile};
 
 use blocks::Generator;
@@ -58,14 +58,36 @@ impl std::fmt::Debug for DocumentData {
     }
 }
 
+/// Экземпляры акта приёма для одного задания, независимо от числа копий у принтера.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IntakeCopies {
+    Client,
+    Both,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderOptions {
+    /// Без выбора печатается исходная раскладка шаблона.
+    #[serde(default)]
+    pub intake_copies: Option<IntakeCopies>,
     /// Label (width, height) in mm; replaces the template's page size (stickers, calibration).
     pub label_mm: Option<(f32, f32)>,
     /// Shift of the page content in mm: x to the right, y down.
     pub offset_mm: (f32, f32),
     /// Printer resolution: the barcode module becomes a whole number of printer dots. `None` — 0.33 mm.
     pub dpi: Option<u32>,
+}
+
+impl RenderOptions {
+    /// Сохраняем размер и ориентацию бумаги. У одиночного шаблона второй экземпляр
+    /// располагается на следующем листе, у двойного сохраняется выбранная раскладка.
+    pub fn layout(&self, template: &Template) -> Layout {
+        match (self.intake_copies, template.layout) {
+            (Some(IntakeCopies::Client), _) => Layout::OnePerPage,
+            (Some(IntakeCopies::Both), Layout::OnePerPage) => Layout::SheetPerCopy,
+            (_, layout) => layout,
+        }
+    }
 }
 
 /// Размер листа с тем же округлением до тысячных долей мм, что у `page::mm` в Typst.

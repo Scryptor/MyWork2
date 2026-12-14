@@ -11,6 +11,7 @@ import type { Status } from '$api/Status';
 import type { WarrantyTerm } from '$api/WarrantyTerm';
 import { parseLocalDateTime, paymentTime, type LocalDateTime } from '#lib/format/date.js';
 import { removeStorage } from '#lib/design/storage.js';
+import { correctPersonalName } from '#lib/format/name.js';
 import { phoneDigits, phoneKey } from '#lib/format/phone.js';
 import { normalizeSearch } from '#lib/format/search.js';
 import { isPattern } from '#lib/orders/pattern.js';
@@ -45,7 +46,9 @@ export interface IntakeDraft {
 	clientId: number | null;
 	/** «Новый клиент» was pressed although clients with this phone were found. */
 	newClient: boolean;
+	/** Храним исходное написание и выбор отдельно, чтобы отмена работала и в черновике. */
 	fullName: string;
+	nameCase: 'pending' | 'corrected' | 'original';
 	/** At least one: the first is the phone field the form starts with. Digits only. */
 	phones: ClientPhone[];
 	source: string;
@@ -130,6 +133,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		clientId: null,
 		newClient: false,
 		fullName: '',
+		nameCase: 'pending',
 		phones: [blankPhone()],
 		source: '',
 		address: '',
@@ -255,12 +259,16 @@ export function parseDraft(
 	// В старых черновиках выбранные фразы хранились отдельно от текста и шли перед ним.
 	const present = selectedMalfunctions(malfunction, malfunctionChips);
 	const missingChips = malfunctionChips.filter((chip) => !present.includes(chip));
+	// При повторе запроса из старой версии важно отправить то же написание ФИО.
+	const attempt = typeof o.attempt === 'string' ? o.attempt : null;
+	const nameCase = o.nameCase ?? (attempt !== null ? 'original' : 'pending');
 	return {
 		owner: positiveId(o.owner),
 		key,
 		clientId: positiveId(o.clientId),
 		newClient: o.newClient === true,
 		fullName: readText(o, 'fullName'),
+		nameCase: nameCase === 'original' || nameCase === 'corrected' ? nameCase : 'pending',
 		phones: readPhones(o),
 		source: readText(o, 'source'),
 		address: readText(o, 'address'),
@@ -288,7 +296,7 @@ export function parseDraft(
 		paymentTime: readText(o, 'paymentTime'),
 		warranty: readText(o, 'warranty', base.warranty),
 		comment: readText(o, 'comment'),
-		attempt: typeof o.attempt === 'string' ? o.attempt : null,
+		attempt,
 		acceptedAs: readMark(o.acceptedAs, key)
 	};
 }
@@ -478,6 +486,18 @@ export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
 	return missing;
 }
 
+/** При отправке прямо из поля событие потери фокуса может ещё не произойти. */
+export function newClientName(d: IntakeDraft): string {
+	return d.nameCase === 'original' ? d.fullName : correctPersonalName(d.fullName);
+}
+
+export function finishClientName(d: IntakeDraft): boolean {
+	if (d.clientId !== null || d.nameCase !== 'pending' || newClientName(d) === d.fullName)
+		return false;
+	d.nameCase = 'corrected';
+	return true;
+}
+
 /**
  * The order the draft becomes; text trimmed (except the password), money in kopecks. The key of the
  * draft is the key of the attempt, and the photos of the draft go with it when it has any.
@@ -492,7 +512,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 				? { existing: d.clientId }
 				: {
 						new: {
-							full_name: d.fullName.trim(),
+							full_name: newClientName(d).trim(),
 							phones,
 							address: d.address.trim(),
 							note: '',

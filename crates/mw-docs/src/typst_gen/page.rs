@@ -78,10 +78,16 @@ pub(super) fn body(
 ) {
     let page = &generator.page;
     let width = generator.area_mm.0;
-    match template.layout {
+    match generator.opts.layout(template) {
         Layout::OnePerPage => {
+            // Сохраняем роль клиента и для блоков с фильтром, и для переменной copy в Typst.
+            let role = if generator.opts.intake_copies == Some(super::IntakeCopies::Client) {
+                CopyRole::Client
+            } else {
+                CopyRole::Single
+            };
             out.push('#');
-            out.push_str(&generator.flow(&template.blocks, &[], CopyRole::Single, width, code));
+            out.push_str(&generator.flow(&template.blocks, &[], role, width, code));
             out.push('\n');
         }
         Layout::SheetPerCopy => {

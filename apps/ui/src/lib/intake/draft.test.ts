@@ -7,6 +7,7 @@ import {
 	attemptOf,
 	claimDraft,
 	emptyDraft,
+	finishClientName,
 	intakeStatuses,
 	joinChips,
 	lateAnswer,
@@ -132,6 +133,51 @@ describe('emptyDraft', () => {
 });
 
 describe('toNewOrder', () => {
+	it.each([
+		['Иванов иВАН иванович', 'Иванов Иван Иванович'],
+		[' сервис 24 ', 'сервис 24'],
+		[' ПЕТРОВа-сЁМИНА  анна-мАрия ', 'Петрова-Сёмина  Анна-Мария'],
+		['иВаНоВ и.и.', 'Иванов И.И.'],
+		['и. п. семёнов', 'И. П. Семёнов'],
+		['ООО ТехноСервис', 'ООО ТехноСервис'],
+		['ип ПЕТРОВ', 'ип ПЕТРОВ'],
+		['«Фирма и К°»', '«Фирма и К°»']
+	])('готовит ФИО «%s» даже при отправке прямо из поля', (fullName, expected) => {
+		const draft = filled({ fullName });
+		expect(toNewOrder(draft, null).client).toMatchObject({ new: { full_name: expected } });
+		expect(draft.fullName).toBe(fullName);
+	});
+
+	it('после отмены отправляет исходное ФИО из черновика и при повторной попытке', () => {
+		const fullName = 'Иванов иВАН иванович';
+		const draft = filled({ fullName, nameCase: 'original' });
+		draft.attempt = attemptOf(draft);
+		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+		expect(restored.nameCase).toBe('original');
+		expect(toNewOrder(restored, null).client).toMatchObject({ new: { full_name: fullName } });
+		expect(acceptedAnswer(restored)).toBe('close');
+	});
+
+	it('потеря фокуса после Ctrl+Enter не превращает отправленный черновик в изменённый', () => {
+		const draft = filled({ fullName: 'Иванов иВАН иванович' });
+		expect(finishClientName(draft)).toBe(true);
+		const sent = structuredClone(draft);
+		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+		expect(finishClientName(restored)).toBe(false);
+		expect(lateAnswer(restored, sent)).toBe('close');
+		expect(toNewOrder(restored, null).client).toMatchObject({
+			new: { full_name: 'Иванов Иван Иванович' }
+		});
+	});
+
+	it('повторяет незавершённый приём старой версии с тем же написанием ФИО', () => {
+		const draft = filled({ fullName: 'Иванов иВАН', nameCase: 'original' });
+		const raw = JSON.stringify({ ...draft, attempt: attemptOf(draft), nameCase: undefined });
+		const restored = parseDraft(raw, SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null).client).toMatchObject({ new: { full_name: 'Иванов иВАН' } });
+		expect(acceptedAnswer(restored)).toBe('close');
+	});
+
 	it('builds a new client order with kopecks and trimmed text', () => {
 		const d = {
 			...empty(),
@@ -188,7 +234,7 @@ describe('toNewOrder', () => {
 		expect(order).toEqual({
 			client: {
 				new: {
-					full_name: 'ПЕТРОВ ПЁТР',
+					full_name: 'Петров Пётр',
 					phones: [
 						{ phone: '89211234567', note: '' },
 						{ phone: '79210000001', note: 'жена' }

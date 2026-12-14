@@ -36,9 +36,9 @@ pub use dto::{
     DocumentFieldsQuery, DocumentFormat, DocumentPages, DocumentQuery, HandoffDetailsQuery,
     HandoffPage, HandoffReportQuery, HistoryQuery, IncludeArchived, LegacyImportCheck,
     LegacyImportStart, LoginRequest, LoginResponse, MovesReportQuery, NewServicePoint,
-    NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderExportQuery, OrderListQuery,
-    OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
-    ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
+    NextOrderNumber, OrderCommentPage, OrderCommentQuery, OrderDeleteQuery, OrderExportQuery,
+    OrderListQuery, OrderPage, OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery,
+    PhoneQuery, ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
     StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};

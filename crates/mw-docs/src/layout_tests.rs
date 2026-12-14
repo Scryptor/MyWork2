@@ -154,6 +154,7 @@ fn assert_covered_with(crop: &Crop, guard_modules: f64, what: &str) {
 
 fn sticker_options(label_mm: Option<(f32, f32)>, dpi: Option<u32>) -> RenderOptions {
     RenderOptions {
+        intake_copies: None,
         label_mm,
         offset_mm: (0.0, 0.0),
         dpi,
@@ -326,6 +327,7 @@ fn first_shape_and_text(doc: &Rendered) -> (Point, Point) {
 fn calibration_offset_moves_the_content_right_and_down() {
     let at = |offset_mm: (f32, f32)| {
         let opts = RenderOptions {
+            intake_copies: None,
             label_mm: Some((58.0, 40.0)),
             offset_mm,
             dpi: Some(203),
@@ -507,6 +509,47 @@ fn stretched_barcode_fills_the_column() {
     let doc = render(&stretched(true), &data, &sticker_options(None, None)).expect("renders");
     let free = &crops(&doc)[0];
     assert!((free.image_width - column).abs() < EPS_MM, "{free:?}");
+}
+
+#[test]
+fn intake_copies_keep_client_and_service_blocks_separate() {
+    let mut service = plain_text("Служебное");
+    service.copies = CopyFilter::Service;
+    let mut client = plain_text("Клиенту");
+    client.copies = CopyFilter::Client;
+    let mut t = template_of(
+        DocumentKind::IntakeAct,
+        page_of(PageSize::A4, 10.0),
+        Layout::OnePerPage,
+        vec![plain_text("Общее"), service, client],
+    );
+    for layout in [
+        Layout::OnePerPage,
+        Layout::SheetPerCopy,
+        Layout::TwoPerA4,
+        Layout::TwoAcross,
+    ] {
+        t.layout = layout;
+        t.page.landscape = layout == Layout::TwoAcross;
+        let texts = |intake_copies| {
+            let opts = RenderOptions {
+                intake_copies,
+                ..Default::default()
+            };
+            page_texts(&render(&t, &DocumentData::default(), &opts).expect("акт приёма"))
+        };
+        let original = texts(None);
+        let single = texts(Some(crate::IntakeCopies::Client));
+        assert_eq!(single, ["ОбщееКлиенту"], "{layout:?}");
+        let pair = texts(Some(crate::IntakeCopies::Both));
+        assert_eq!(pair.concat(), "ОбщееСлужебноеОбщееКлиенту", "{layout:?}");
+        if layout == Layout::OnePerPage {
+            assert_eq!(pair.len(), 2);
+            assert_eq!(original, ["Общее"]);
+        } else {
+            assert_eq!(pair, original);
+        }
+    }
 }
 
 #[test]

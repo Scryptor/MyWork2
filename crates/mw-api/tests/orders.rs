@@ -11,6 +11,57 @@ use mw_domain::permission::Permission;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn delete_checks_payment_and_parts_even_when_order_version_did_not_change() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let mut input = new_order("Тестов", "", "Телефон", "А");
+        input["prepayment"] = json!(50_000);
+        let order = create_order(&t, &token, input).await;
+        let base = format!("/api/v1/orders/{}", order["id"]);
+        let remove = async |query: &str| {
+            let url = format!("{base}?version={}&{query}", order["version"]);
+            t.send(Method::DELETE, &url, Some(&token), None).await
+        };
+        assert_eq!(remove("expected_paid=0").await.status, 409, "{}", t.label);
+        let item = t
+            .send(
+                Method::POST,
+                "/api/v1/stock",
+                Some(&token),
+                Some(json!({"name":"Шлейф","quantity":2,"price":30000})),
+            )
+            .await;
+        assert_eq!(item.status, 201);
+        let parts = t
+            .send(
+                Method::POST,
+                &format!("{base}/parts"),
+                Some(&token),
+                Some(json!({"stock_item_id":item.body["id"],"quantity":1,"request_key":"spare-a"})),
+            )
+            .await;
+        let id = parts.body["parts"][0]["id"].as_i64().unwrap();
+        assert_eq!(remove("expected_paid=50000").await.status, 409);
+        assert_eq!(
+            remove("expected_paid=50000&expected_part_ids=999999")
+                .await
+                .status,
+            409
+        );
+        let response = remove(&format!("expected_paid=50000&expected_part_ids={id}")).await;
+        assert_eq!(response.status, 204, "{}: {}", t.label, response.body);
+        let empty = create_order(&t, &token, new_order("Тестова", "", "Телефон", "Б")).await;
+        let url = format!("/api/v1/orders/{}?version=1&expected_paid=0", empty["id"]);
+        assert_eq!(
+            t.send(Method::DELETE, &url, Some(&token), None)
+                .await
+                .status,
+            204
+        );
+    }
+}
+
+#[tokio::test]
 async fn intake_and_read() {
     for t in apis(Listen::Network).await {
         let token = t.admin_token().await;

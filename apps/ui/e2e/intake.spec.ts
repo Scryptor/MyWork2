@@ -6,6 +6,7 @@ import {
 	createClient,
 	createOrder,
 	deleteOrder,
+	fetchClient,
 	fetchOrder,
 	masterId,
 	issueOnCredit,
@@ -171,6 +172,42 @@ test('N opens intake, a new client order appears in the list', async ({ page, re
 	await openIntake(page);
 	await expect(malfunctionOf(page)).toHaveValue('');
 	await expect(phoneOf(page)).toHaveValue('');
+});
+
+test('приём с клавиатуры прямо из поля ФИО исправляет имя нового клиента', async ({
+	page,
+	request
+}) => {
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await fillByHand(page, uniq('Перегрев'));
+	await nameOf(page).fill('Иванов иВАН иванович');
+	await nameOf(page).press(`${await mod(page)}+Enter`);
+	await expect(sheetOf(page)).toBeHidden();
+	const order = await fetchOrder(request, await acceptedNumber(page));
+	expect((await fetchClient(request, order.client_id)).full_name).toBe('Иванов Иван Иванович');
+});
+
+test('исправление ФИО можно отменить после открытия черновика и сохранить исходное имя', async ({
+	page,
+	request
+}) => {
+	const typed = 'Петрова-сЁМИНА аННА';
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await nameOf(page).fill(typed);
+	await fillByHand(page, uniq('Нет звука'));
+	await expect(nameOf(page)).toHaveValue('Петрова-Сёмина Анна');
+	await page.keyboard.press('Escape');
+	await expect(sheetOf(page)).toBeHidden();
+	await openIntake(page);
+	await expect(sheetOf(page).getByText(`Было «${typed}»`)).toBeVisible();
+	await sheetOf(page).getByRole('button', { name: 'Отменить', exact: true }).click();
+	await expect(nameOf(page)).toHaveValue(typed);
+	await acceptOrderOf(page).click();
+	await expect(sheetOf(page)).toBeHidden();
+	const order = await fetchOrder(request, await acceptedNumber(page));
+	expect((await fetchClient(request, order.client_id)).full_name).toBe(typed);
 });
 
 test('«Ещё устройство» принимает заказ и оставляет того же клиента для следующего', async ({

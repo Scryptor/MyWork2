@@ -662,6 +662,20 @@ pub struct VersionParam {
     pub version: i64,
 }
 
+/// Удаление после проверки предупреждений в карточке заказа.
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct OrderDeleteQuery {
+    /// Подтверждённая версия заказа.
+    pub version: i64,
+    /// Сумма оплаты в копейках, в том числе ноль. Включает сверку оплаты и списка списаний.
+    pub expected_paid: Option<mw_domain::money::Money>,
+    /// Номера строк списания (повторяемый параметр). При заданной сумме отсутствие означает пустой список.
+    pub expected_part_ids: Option<Vec<i64>>,
+}
+
 /// Страница клиентов.
 #[derive(Debug, Clone, Serialize, Deserialize, TS, ToSchema)]
 pub struct ClientPage {
@@ -1140,6 +1154,10 @@ pub enum DocumentFormat {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct DocumentQuery {
+    /// Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.
+    /// Без параметра действует раскладка сохранённого шаблона.
+    #[param(minimum = 1, maximum = 2)]
+    pub intake_copies: Option<u8>,
     /// `pdf` или `png`; по умолчанию `pdf`.
     pub format: Option<DocumentFormat>,
     /// Разрешение растра PNG, точек на дюйм (72–600); по умолчанию 110. Только для `png`.

@@ -99,6 +99,8 @@
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			if (change === 'created') list.orderCreated(o);
+			// После удаления меняются и счётчик, и дата последнего заказа, и порядок строк.
+			if (change === 'deleted') list.refresh();
 		})
 	);
 	const filtered = $derived(view.query.trim() !== '' || view.duplicates);

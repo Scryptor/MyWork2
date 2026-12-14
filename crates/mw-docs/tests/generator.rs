@@ -359,6 +359,7 @@ fn label_size_replaces_the_page_size() {
         &t,
         &data(&[("order.number", "5")]),
         &RenderOptions {
+            intake_copies: None,
             label_mm: Some((40.0, 30.0)),
             offset_mm: (1.0, -1.5),
             dpi: Some(203),
@@ -481,6 +482,7 @@ fn on_label(t: &Template, d: &DocumentData, width: f32, height: f32) -> Rendered
         t,
         d,
         &RenderOptions {
+            intake_copies: None,
             label_mm: Some((width, height)),
             offset_mm: (0.0, 0.0),
             dpi: Some(203),

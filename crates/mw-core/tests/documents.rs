@@ -524,6 +524,7 @@ async fn blank_act_and_calibration_print_without_an_order() -> Result<(), CoreEr
 
         let calibration = DocumentRequest {
             options: RenderOptions {
+                intake_copies: None,
                 label_mm: Some((40.0, 30.0)),
                 offset_mm: (0.0, 0.0),
                 dpi: Some(203),
@@ -743,6 +744,7 @@ async fn export_document_gives_a_pdf_or_png_pages() -> Result<(), CoreError> {
 
         let label = DocumentRequest {
             options: RenderOptions {
+                intake_copies: None,
                 label_mm: Some((58.0, 40.0)),
                 offset_mm: (0.0, 0.0),
                 dpi: Some(203),
@@ -898,6 +900,7 @@ async fn export_document_checks_label_offset_and_dpi_bounds() {
         }
         // Границы включены.
         let edge = with(RenderOptions {
+            intake_copies: None,
             label_mm: Some((15.0, 200.0)),
             offset_mm: (-10.0, 10.0),
             dpi: Some(600),

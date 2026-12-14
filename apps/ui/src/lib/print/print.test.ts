@@ -154,6 +154,29 @@ describe('the printer of a document', () => {
 		}
 	});
 
+	it('печатает ровно выбранные экземпляры акта, не умножает их и не меняет наклейку', async () => {
+		const target = { orderId: 7, intakeCopies: 1 } as const;
+		await printDocuments(['intake_act', 'sticker'], target);
+		expect(platform.printPdf.mock.calls.map(([job]) => job.copies)).toEqual([1, 3]);
+		expect(documents.documentPdf.mock.calls[0]?.[1]).toEqual(target);
+		expect(documents.documentPdf.mock.calls[1]?.[1]).toEqual({ orderId: 7 });
+		platform.printFormat.mockResolvedValue('png');
+		await printDocument('intake_act', { orderId: 7, intakeCopies: 2 });
+		expect(platform.printPages).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 1 }));
+		await printDocument('intake_act', { orderId: 7 });
+		expect(platform.printPages).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 2 }));
+	});
+
+	it('сохраняет выбор в предпросмотре без принтера, отличает два задания', async () => {
+		platform.listPrinters.mockResolvedValue([]);
+		for (const intakeCopies of [1, 2] as const) {
+			await printDocument('intake_act', { orderId: 19, intakeCopies });
+		}
+		expect(preview.current?.target.intakeCopies).toBe(1);
+		preview.close();
+		expect(preview.current?.target.intakeCopies).toBe(2);
+	});
+
 	it('использует разовое число копий в PDF и GDI и сохраняет настройку', async () => {
 		await printDocument('issue_act', { orderId: 7 }, { copies: 4 });
 		expect(platform.printPdf).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 4 }));

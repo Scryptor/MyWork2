@@ -36,6 +36,67 @@ const hidden = { hidden: true } as const;
 const field = (name: string) => screen.getByRole('combobox', { name });
 const payload = () => JSON.parse(screen.getByTestId('client').textContent!);
 
+it('исправляет ФИО при уходе из поля и сохраняет отмену до следующей правки', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const name = field('ФИО');
+	const typed = 'Иванов иВАН иванович';
+	const corrected = 'Иванов Иван Иванович';
+	await userEvent.type(name, typed);
+	expect(name).toHaveValue(typed);
+	expect(screen.queryByText(`Было «${typed}»`)).toBeNull();
+	await userEvent.tab();
+	expect(name).toHaveValue(corrected);
+	expect(payload().new.full_name).toBe(corrected);
+	expect(screen.getByText(`Было «${typed}»`)).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: 'Отменить' }));
+	expect(name).toHaveValue(typed);
+	expect(screen.queryByText(`Было «${typed}»`)).toBeNull();
+	await userEvent.click(name);
+	await userEvent.tab();
+	expect(name).toHaveValue(typed);
+	expect(payload().new.full_name).toBe(typed);
+	await userEvent.clear(name);
+	await userEvent.type(name, 'пЕТРОВ');
+	await userEvent.tab();
+	expect(name).toHaveValue('Петров');
+	expect(screen.getByText('Было «пЕТРОВ»')).toBeVisible();
+});
+
+it('оставляет название организации без исправления и подсказки', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const name = field('ФИО');
+	await userEvent.type(name, 'ООО ТехноСервис');
+	await userEvent.tab();
+	expect(name).toHaveValue('ООО ТехноСервис');
+	expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
+});
+
+it('при новой правке снимает старую подсказку и предлагает отменить только последнюю правку', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const name = field('ФИО');
+	await userEvent.type(name, 'пЕТРОВ');
+	await userEvent.tab();
+	expect(name).toHaveValue('Петров');
+	await userEvent.type(name, ' пЁТР');
+	expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
+	await userEvent.tab();
+	expect(name).toHaveValue('Петров Пётр');
+	await userEvent.click(screen.getByRole('button', { name: 'Отменить' }));
+	expect(name).toHaveValue('Петров пЁТР');
+});
+
+it('Ctrl+Enter из ФИО не подменяет нового клиента первым совпадением из справочника', async () => {
+	server('name', 'семен');
+	render(Harness);
+	await userEvent.type(field('ФИО'), 'семен');
+	await screen.findAllByRole('option', hidden);
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(payload().new.full_name).toBe('Семен');
+});
+
 it.each([
 	['+7 (900) 12', '790012'],
 	['8 900 12', '890012'],
@@ -64,6 +125,8 @@ it('ищет ФИО без учёта регистра и ё, показывае
 	expect(field('ФИО')).not.toHaveAttribute('aria-activedescendant', row.id);
 	await userEvent.keyboard('{ArrowUp}{Enter}');
 	expect(payload()).toEqual({ existing: 13 });
+	expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
+	expect(saved.full_name).toBe('ПЕТРОВ СЕМЁН');
 });
 
 it('позволяет оставить введённые данные для нового клиента', async () => {
@@ -74,7 +137,8 @@ it('позволяет оставить введённые данные для �
 	expect(rows[0]!.querySelector('mark')).toHaveTextContent('Семён');
 	await userEvent.click(rows.find((r) => r.textContent?.includes('Новый клиент'))!);
 	expect(screen.queryAllByRole('option', hidden)).toHaveLength(0);
-	expect(payload().new.full_name).toBe('семен');
+	await userEvent.tab();
+	expect(payload().new.full_name).toBe('Семен');
 });
 
 it('не отправляет пустой код страны, закрывает устаревшие подсказки при редактировании', async () => {

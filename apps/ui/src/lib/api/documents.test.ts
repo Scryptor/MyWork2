@@ -24,6 +24,16 @@ afterEach(() => {
 });
 
 describe('documentQuery', () => {
+	it('передаёт выбор экземпляра для предпросмотра и файла', async () => {
+		const target = { orderId: 7, intakeCopies: 1 } as const;
+		const png = stubFetch(() => Response.json({ pages: [] }));
+		await documentPages('intake_act', target);
+		expect(sent(png).params).toEqual({ format: 'png', intake_copies: '1' });
+		const pdf = stubFetch(() => new Response('%PDF'));
+		await documentPdf('intake_act', target, { pages: '1' });
+		expect(sent(pdf).params).toEqual({ format: 'pdf', intake_copies: '1', pages: '1' });
+	});
+
 	it('names every option as the API does', () => {
 		expect(
 			documentQuery('png', {

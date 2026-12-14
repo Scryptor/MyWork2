@@ -42,6 +42,7 @@
 	const MENU = $derived<MenuItem[]>([
 		{
 			label: 'Печать',
+			description: 'Акт приёма и наклейка',
 			icon: Printer,
 			shortcut: workspaceKeys.value.printAct,
 			onselect: () => (picked = 'Печать')

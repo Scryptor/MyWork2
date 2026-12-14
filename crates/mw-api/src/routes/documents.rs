@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use mw_core::CoreError;
 use mw_core::documents::{DocumentBatchRequest, DocumentBytes, DocumentOutput, DocumentRequest};
-use mw_docs::RenderOptions;
+use mw_docs::{IntakeCopies, RenderOptions};
 use mw_domain::documents::DocumentKind;
 use mw_domain::pages::PageSelection;
 use mw_domain::validation::FieldError;
@@ -142,7 +142,7 @@ async fn respond(
         pages,
         output,
         raster_dpi,
-    } = parse_query(&q)?;
+    } = parse_query(&q, order_id.map(|_| kind))?;
     let request = DocumentRequest {
         kind,
         order_id,
@@ -170,18 +170,34 @@ pub(super) struct ParsedQuery {
     pub(super) raster_dpi: u32,
 }
 
-pub(super) fn parse_query(q: &DocumentQuery) -> Result<ParsedQuery, ApiError> {
+pub(super) fn parse_query(
+    q: &DocumentQuery,
+    order_kind: Option<DocumentKind>,
+) -> Result<ParsedQuery, ApiError> {
     let format = q.format.unwrap_or_default();
     if format == DocumentFormat::Pdf && q.dpi.is_some() {
         return Err(ApiError::bad_request(
             "Параметр dpi задаёт разрешение растра и нужен только для формата png",
         ));
     }
-    let options = render_options(
+    let mut options = render_options(
         (q.label_w_mm, q.label_h_mm),
         (q.offset_x_mm, q.offset_y_mm),
         q.printer_dpi,
     )?;
+    options.intake_copies = match (order_kind, q.intake_copies) {
+        (_, None) => None,
+        (Some(DocumentKind::IntakeAct), Some(1)) => Some(IntakeCopies::Client),
+        (Some(DocumentKind::IntakeAct), Some(2)) => Some(IntakeCopies::Both),
+        _ => {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "intake_copies",
+                "invalid",
+                "Выберите 1 или 2 экземпляра только для акта приёма заказа",
+            )])
+            .into());
+        }
+    };
     let pages = q
         .pages
         .as_deref()
@@ -228,6 +244,7 @@ pub(super) fn render_options(
         }
     };
     Ok(RenderOptions {
+        intake_copies: None,
         label_mm,
         offset_mm: (offset_mm.0.unwrap_or(0.0), offset_mm.1.unwrap_or(0.0)),
         dpi: printer_dpi,

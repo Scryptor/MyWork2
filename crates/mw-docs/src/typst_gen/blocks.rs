@@ -34,7 +34,7 @@ pub(super) struct Generator {
     pub(super) page: Page,
     /// Width and height of the page area inside the margins.
     pub(super) area_mm: (f64, f64),
-    opts: RenderOptions,
+    pub(super) opts: RenderOptions,
     /// The barcode printed: its width in modules and guard bars.
     shape: Shape,
     /// Хотя бы один видимый блок штрихкода перешёл на текст из-за нехватки места.

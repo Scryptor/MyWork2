@@ -1,5 +1,5 @@
 use chrono::{NaiveDateTime, SubsecRound};
-use mw_db::entity::{audit_log, order, service_point, status};
+use mw_db::entity::{audit_log, order, order_part, service_point, status};
 use mw_domain::issue::{IssueRequirement, NoRepairOutcome};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::pattern::validate_pattern;
@@ -1026,6 +1026,19 @@ impl Core {
         id: i64,
         expected_version: i64,
     ) -> Result<(), CoreError> {
+        self.delete_order_checked(actor, id, expected_version, None)
+            .await
+    }
+
+    /// Старая версия клиента присылает только версию. Новая подтверждает также сумму
+    /// и строки списания. Их изменение не повышает версию, сверяем под блокировкой записи.
+    pub async fn delete_order_checked(
+        &self,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+        confirmed: Option<(Money, Vec<i64>)>,
+    ) -> Result<(), CoreError> {
         actor.require(Permission::OrdersDelete)?;
         let tx = self.begin_write().await?;
         let current = load(&tx, id).await?;
@@ -1033,12 +1046,27 @@ impl Core {
             return Err(deleted_error());
         }
         settlement::guard_buyout(&current)?;
+        let conflict = || CoreError::Conflict {
+            entity: ENTITY,
+            id,
+            current_version: current.version,
+        };
         if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
+            return Err(conflict());
+        }
+        if let Some((paid, mut parts)) = confirmed {
+            let actual = order_part::Entity::find()
+                .select_only()
+                .column(order_part::Column::Id)
+                .filter(order_part::Column::OrderId.eq(id))
+                .order_by_asc(order_part::Column::Id)
+                .into_tuple::<i64>()
+                .all(&tx)
+                .await?;
+            parts.sort_unstable();
+            if actual != parts || settlement::paid(&tx, id).await? != paid {
+                return Err(conflict());
+            }
         }
         let now = self.now();
         let res = order::Entity::update_many()

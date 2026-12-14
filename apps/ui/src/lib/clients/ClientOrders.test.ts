@@ -127,6 +127,16 @@ it('игнорирует запоздалый ответ другого зака
 	expect(screen.getByText('Замена экрана')).toBeVisible();
 });
 
+it('после удаления в панели перечитывает список заказов клиента', async () => {
+	vi.mocked(listOrders)
+		.mockResolvedValueOnce({ items: [item(7, { client_id: 9 })], total: 1 })
+		.mockResolvedValueOnce({ items: [], total: 0 });
+	render(ClientOrders, { clientId: 9, onopen: vi.fn() });
+	const row = await screen.findByRole('button', { name: /^№ 7/ });
+	emitOrderChanged(order(7, { client_id: 9 }), 'deleted');
+	await waitFor(() => expect(row).not.toBeInTheDocument());
+});
+
 it('после сохранения заказа обновляет работы и сохраняет последнюю предоплату', async () => {
 	const row = item(7, { client_id: 9, prepayment: 10_000, paid: 10_000 });
 	vi.mocked(listOrders).mockResolvedValueOnce({ items: [row], total: 1 });

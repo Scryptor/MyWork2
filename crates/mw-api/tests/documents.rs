@@ -8,6 +8,45 @@ use common::{Listen, apis, create_order, new_order};
 
 const STICKER_58X40: &str = "label_w_mm=58&label_h_mm=40";
 
+#[tokio::test]
+async fn intake_copies_belong_to_one_order_print_only() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let order = create_order(&t, &token, new_order("Иван", "", "A", "B")).await;
+        let base = format!("/api/v1/orders/{}/documents", order["id"]);
+        for (suffix, layout) in [
+            ("&intake_copies=1", "one_per_page"),
+            ("&intake_copies=2", "two_per_a4"),
+            ("", "two_per_a4"),
+        ] {
+            let r = t
+                .get(
+                    &format!("{base}/intake_act?format=png&dpi=72{suffix}"),
+                    Some(&token),
+                )
+                .await;
+            assert_eq!(r.status, 200, "{}: {suffix}", t.label);
+            assert_eq!(r.body["layout"], layout, "{}", t.label);
+        }
+        let (status, _, pdf) = t
+            .get_raw(&format!("{base}/intake_act?intake_copies=1"), &token)
+            .await;
+        assert_eq!(status, 200);
+        assert!(pdf.starts_with(b"%PDF-"));
+        for path in [
+            format!("{base}/intake_act?intake_copies=0"),
+            format!("{base}/intake_act?intake_copies=3"),
+            format!("{base}/sticker?intake_copies=1"),
+            format!("{base}/issue_act?intake_copies=2"),
+            "/api/v1/documents/intake_act?intake_copies=1".to_owned(),
+        ] {
+            let r = t.get(&path, Some(&token)).await;
+            assert_eq!(r.status, 422, "{path}");
+            assert_eq!(r.body["fields"][0]["field"], "intake_copies");
+        }
+    }
+}
+
 fn png_size(png: &[u8]) -> (u32, u32) {
     let be = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
     (be(16), be(20))

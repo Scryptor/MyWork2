@@ -2,6 +2,7 @@
      «Ещё устройство» принимает заказ и оставляет того же клиента в новой форме. -->
 <script lang="ts">
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { shortcutHint, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
@@ -36,6 +37,8 @@
 	import { createDraftMedia, type Media } from '#lib/orders/photos.svelte.js';
 	import { printDocuments } from '#lib/print/print.svelte.js';
 	import { printSettings } from '#lib/print/settings.svelte.js';
+	import { intakeCopyItems, type IntakeCopies } from '#lib/print/intake-copies.js';
+	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ChipGroup from '#lib/ui/ChipGroup.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -58,6 +61,7 @@
 		attemptOf,
 		emptyDraft,
 		claimDraft,
+		finishClientName,
 		INTAKE_DRAFT_KEY,
 		intakeStatuses,
 		lateAnswer,
@@ -82,6 +86,15 @@
 	import { loadDictionaries } from './ranking.js';
 
 	const t = ru.intake;
+	let intakeCopies = $state<IntakeCopies>();
+	const copiesLabel = $derived(
+		intakeCopies ? ru.print.intakeCopies[intakeCopies].label : ru.print.defaultCopies
+	);
+	const copyItems: MenuItem[] = [
+		...intakeCopyItems((copies) => (intakeCopies = copies)),
+		{ separator: true },
+		{ label: ru.print.defaultCopies, onselect: () => (intakeCopies = undefined) }
+	];
 	const NEXT_SHORTCUT = 'Mod+Shift+Enter';
 	const nextHint = shortcutHint(NEXT_SHORTCUT);
 	/** Pause after the last key before the draft is written and the suggestions are asked. */
@@ -225,6 +238,7 @@
 	}
 
 	function startDraft(next: IntakeDraft) {
+		intakeCopies = undefined;
 		next.owner = app.me.user_id;
 		// В черновике или настройках мог остаться другой мастер.
 		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
@@ -579,10 +593,14 @@
 		submitError = null;
 		serverErrors = {};
 		// What is sent is what this device keeps: Esc right now leaves the same draft.
-		flush();
+		if (finishClientName(draft)) keep();
+		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
 		const pointId = point;
+		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
+		const documents = intakeDocuments(printSettings.onIntake);
+		const copies = intakeCopies;
 		const photos = media;
 		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
 		// The form is inert until the answer (`intake.formLocked`): the field it was sent from loses focus.
@@ -649,7 +667,7 @@
 		// The switches «Акт приёма» and «Наклейка»: the order is saved, a failure to print is only told.
 		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen), replayed);
 		if (printing !== null)
-			void printDocuments(intakeDocuments(printSettings.onIntake), { orderId: id }, printing);
+			void printDocuments(documents, { orderId: id, intakeCopies: copies }, printing);
 	}
 
 	/** Focus lost while the form was inert goes back where it was, if the sheet is still open. */
@@ -953,6 +971,19 @@
 						() => printSettings.onIntake.act, (v) => printSettings.set({ onIntake: { act: v } })
 					}
 				/>
+				{#if printSettings.onIntake.act}
+					<DropdownMenu items={copyItems} label={ru.print.documents.intake_act}>
+						{#snippet trigger(props)}
+							<Button
+								{...props}
+								size="sm"
+								iconEnd={ChevronDown}
+								aria-label={ru.print.intakeCopiesLabel(copiesLabel)}
+								disabled={intake.formLocked}>{copiesLabel}</Button
+							>
+						{/snippet}
+					</DropdownMenu>
+				{/if}
 				<Switch
 					label={ru.print.documents.sticker}
 					bind:checked={

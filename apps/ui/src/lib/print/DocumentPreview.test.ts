@@ -259,6 +259,21 @@ describe('the preview', () => {
 		);
 	});
 
+	it('после выбора одного акта не предлагает умножить его на число копий', async () => {
+		const print = vi.fn();
+		const target = { orderId: 42, intakeCopies: 1 } as const;
+		render(DocumentPreview, {
+			request: request({ target }),
+			load: async () => ({ ...pages(1), layout: 'one_per_page' }),
+			print,
+			onclose: vi.fn()
+		});
+		expect(await screen.findByText('Листов 1 · экземпляров 1')).toBeInTheDocument();
+		expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Печать' }));
+		expect(print).toHaveBeenCalledWith('intake_act', target, { noPreview: true });
+	});
+
 	it('учитывает несколько страниц в одном экземпляре', async () => {
 		render(DocumentPreview, {
 			request: request({ copies: 2 }),

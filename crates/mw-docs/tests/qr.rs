@@ -167,6 +167,7 @@ fn caption_stays_in_its_column() {
         t.page.margins_mm = margins(2.0);
         t.font_size_pt = 8.0;
         let opts = RenderOptions {
+            intake_copies: None,
             label_mm: Some((60.0, 60.0)),
             offset_mm: (0.0, 0.0),
             dpi: Some(dpi),
@@ -333,6 +334,7 @@ fn narrow_column_shrinks_the_code() {
     t.page.margins_mm = margins(2.0);
     t.font_size_pt = 7.0;
     let opts = RenderOptions {
+        intake_copies: None,
         label_mm: Some((40.0, 30.0)),
         offset_mm: (0.0, 0.0),
         dpi: Some(203),

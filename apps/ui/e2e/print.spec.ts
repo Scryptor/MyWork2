@@ -83,6 +83,43 @@ async function watchBrowserPrinting(page: Page) {
 		});
 }
 
+test('выбор экземпляров акта приёма в панели и карточке сохраняется в PDF до закрытия', async ({
+	page,
+	request
+}) => {
+	const m = uniq('акт');
+	const o = await createOrder(request, { model: m });
+	for (const count of [1, 2]) {
+		if (count === 2) await page.goto(`/orders/${o.id}`);
+		const root = count === 1 ? await openPanel(page, m, o.id) : page.getByRole('main');
+		await root.getByRole('button', { name: 'Печать', exact: true }).click();
+		const group = page.getByRole('group', { name: 'Акт приёма', exact: true });
+		await group
+			.getByRole('menuitem', {
+				name: count === 1 ? /1 акт.*Только для клиента/ : /2 акта.*Для клиента и сервиса/
+			})
+			.click();
+		const preview = previewOf(page, `Акт приёма · № ${o.id}`);
+		await expectPage(preview);
+		await expect(preview.getByText(`Листов 1 · экземпляров ${count}`)).toBeVisible();
+		const pdf = page.waitForRequest(
+			(r) =>
+				r.url().includes('/documents/intake_act?') &&
+				new URL(r.url()).searchParams.get('format') === 'pdf'
+		);
+		const saving = page.waitForEvent('download');
+		await preview.getByRole('button', { name: 'Сохранить PDF' }).click();
+		expect(new URL((await pdf).url()).searchParams.get('intake_copies')).toBe(String(count));
+		await saving;
+		await page.keyboard.press('Escape');
+		await expect(preview).toBeHidden();
+		if (count === 1) {
+			await page.keyboard.press(`${await mod(page)}+KeyP`);
+			await expect(preview.getByText('Листов 1 · экземпляров 2')).toBeVisible();
+		}
+	}
+});
+
 test('«Печать ▾ → Предпросмотр…» shows the pages, «Сохранить PDF» saves the server’s file', async ({
 	page,
 	request
@@ -93,7 +130,8 @@ test('«Печать ▾ → Предпросмотр…» shows the pages, «С
 	await panel.getByRole('button', { name: 'Печать' }).click();
 	const menu = page.getByRole('menu', { name: 'Печать' });
 	await expect(menu.getByRole('menuitem')).toHaveText([
-		/^\s*Акт приёма(?! по)/,
+		/^\s*1 акт/,
+		/^\s*2 акта/,
 		'Акт выдачи',
 		'Наклейка',
 		'Предпросмотр…'
@@ -176,7 +214,8 @@ test('an issued order has the warranty acts too', async ({ page, request }) => {
 	await panel.getByRole('button', { name: 'Печать' }).click();
 	const menu = page.getByRole('menu', { name: 'Печать' });
 	await expect(menu.getByRole('menuitem')).toHaveText([
-		/^\s*Акт приёма(?! по)/,
+		/^\s*1 акт/,
+		/^\s*2 акта/,
 		'Акт выдачи',
 		'Наклейка',
 		'Акт приёма по гарантии',
@@ -262,7 +301,12 @@ test.describe('intake', () => {
 		const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
 		await actSwitch.focus();
 		await page.keyboard.press(tab);
+		const copies = switches.getByRole('button', { name: /Экземпляры акта приёма/ });
+		await expect(copies).toBeFocused();
+		await page.keyboard.press(tab);
 		await expect(sticker).toBeFocused();
+		await page.keyboard.press(`Shift+${tab}`);
+		await expect(copies).toBeFocused();
 		await page.keyboard.press(`Shift+${tab}`);
 		await expect(actSwitch).toBeFocused();
 		if (withSticker) {
@@ -280,6 +324,19 @@ test.describe('intake', () => {
 		await expect(accepted).toBeVisible();
 		return Number((await accepted.textContent())?.replace(/\D/g, ''));
 	}
+
+	test('один акт при приёме применяется только к этому устройству', async ({ page }) => {
+		const sheet = await fillIntake(page);
+		const copies = sheet.getByRole('button', { name: /Экземпляры акта приёма/ });
+		await copies.click();
+		await page.getByRole('menuitem', { name: /1 акт.*Только для клиента/ }).click();
+		await expect(copies).toHaveText('1 акт');
+		await sheet.getByRole('button', { name: 'Ещё устройство' }).click();
+		const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
+		await expect(preview.getByText('Листов 1 · экземпляров 1')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(copies).toHaveText('По настройкам');
+	});
 
 	test('«Ещё устройство» открывает акт принятого заказа и возвращает к следующему устройству', async ({
 		page

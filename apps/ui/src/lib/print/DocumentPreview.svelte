@@ -70,10 +70,13 @@
 	const kinds = $derived(request?.kinds ?? []);
 	const kindItems = $derived(kinds.map((k) => ({ value: k, label: documentName(k) })));
 
+	const exactIntake = $derived(kind === 'intake_act' && request?.target.intakeCopies !== undefined);
 	let copies = $derived(
-		request?.kind === kind && request.copies !== undefined
-			? request.copies
-			: printTarget(kind).copies
+		exactIntake
+			? 1
+			: request?.kind === kind && request.copies !== undefined
+				? request.copies
+				: printTarget(kind).copies
 	);
 	const act = $derived(!isLabel(kind));
 
@@ -187,7 +190,7 @@
 		const pages = selection;
 		const options: PrintOptions = { noPreview: true };
 		if (pages !== null) options.pages = pages;
-		if (act && copies !== printTarget(k).copies) options.copies = copies;
+		if (act && !exactIntake && copies !== printTarget(k).copies) options.copies = copies;
 		onclose();
 		print(k, r.target, options);
 	}
@@ -225,7 +228,7 @@
 			{@const count = print ? copies : 1}
 			{@const sheets = checked.filter(Boolean).length * count}
 			<div class="copies">
-				{#if print}
+				{#if print && !exactIntake}
 					<QuantityInput
 						label={t.actCopies}
 						help={t.oneJob}

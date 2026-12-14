@@ -51,9 +51,12 @@ function show(
 	master: string,
 	conflict = false,
 	values: Partial<Order> = {},
-	options: Partial<
-		Pick<ComponentProps<typeof OrderFields>, 'editDevice' | 'comments' | 'client'>
-	> = {}
+	{
+		works = [],
+		...options
+	}: Partial<
+		Pick<ComponentProps<typeof OrderFields>, 'editDevice' | 'comments' | 'client' | 'readonly'>
+	> & { works?: string[] } = {}
 ) {
 	const pending = Promise.withResolvers<void>();
 	const save = vi.fn(() => pending.promise);
@@ -72,7 +75,7 @@ function show(
 		{
 			order: order(7, { master_user_id: masterId, master, ...values }),
 			autosave,
-			dictionaries: { masters, warranty: [] },
+			dictionaries: { masters, warranty: [], work_done: works },
 			payments: null,
 			client: null,
 			...options,
@@ -91,6 +94,70 @@ function show(
 		autosave
 	};
 }
+
+it.each([true, false])(
+	'типовые работы дополняют свой текст до окончания сохранения, полная карточка — %s',
+	async (editDevice) => {
+		const works = ['Диагностика', 'Чистка разъёма', 'Замена шлейфа'];
+		const { autosave, pending, save } = show(null, '', false, {}, { editDevice, works });
+		const field = screen.getByRole('textbox', { name: 'Выполненные работы' });
+		expect(field).toHaveAttribute('aria-keyshortcuts', 'Alt+2');
+		await userEvent.type(field, 'Проверено{Enter}диагностика{Enter}');
+		await userEvent.click(screen.getByRole('button', { name: 'Типовые работы' }));
+		// В jsdom нет размеров окна, поэтому bits-ui скрывает содержимое всплывающего списка.
+		const popup = within(await screen.findByRole('dialog', { hidden: true }));
+		const search = popup.getByLabelText('Найти работу');
+		expect(popup.getByText('Диагностика')).toBeDisabled();
+		await userEvent.type(search, 'кабель');
+		expect(popup.getByText('Ничего не найдено')).toBeInTheDocument();
+		await userEvent.clear(search);
+		await userEvent.type(search, 'РАЗЪЕМ');
+		expect(popup.queryByText('Замена шлейфа')).toBeNull();
+		const cleaning = popup.getByText('Чистка разъёма');
+		await userEvent.click(cleaning);
+		expect(cleaning).toBeDisabled();
+		await userEvent.click(cleaning);
+		await userEvent.clear(search);
+		await userEvent.click(popup.getByText('Замена шлейфа'));
+		const work_done = 'Проверено\nдиагностика\nЧистка разъёма\nЗамена шлейфа';
+		expect(field).toHaveValue(work_done);
+		expect(autosave.pending.work_done).toBe(work_done);
+		pending.resolve();
+		await waitFor(() => expect(save).toHaveBeenLastCalledWith({ work_done }));
+	}
+);
+
+it('первый выбор сразу сохраняется без пустой строки, после правки отметки пересчитываются', async () => {
+	const { save, pending } = show(null, '', false, {}, { works: ['Чистка'] });
+	const button = screen.getByRole('button', { name: 'Типовые работы' });
+	await userEvent.click(button);
+	const popup = within(await screen.findByRole('dialog', { hidden: true }));
+	await userEvent.type(popup.getByLabelText('Найти работу'), 'чис');
+	await userEvent.click(popup.getByText('Чистка'));
+	expect(save).toHaveBeenCalledExactlyOnceWith({ work_done: 'Чистка' });
+	await userEvent.keyboard('{Escape}');
+	await userEvent.clear(screen.getByRole('textbox', { name: 'Выполненные работы' }));
+	await userEvent.click(button);
+	const next = within(await screen.findByRole('dialog', { hidden: true }));
+	expect(next.getByLabelText('Найти работу')).toHaveValue('');
+	expect(next.getByText('Чистка')).toBeEnabled();
+	pending.resolve();
+});
+
+it('в режиме чтения типовые работы недоступны', () => {
+	const { save } = show(null, '', false, {}, { readonly: true, works: ['Диагностика'] });
+	expect(screen.getByRole('textbox', { name: 'Выполненные работы' })).toBeDisabled();
+	expect(screen.queryByRole('button', { name: 'Типовые работы' })).toBeNull();
+	expect(save).not.toHaveBeenCalled();
+});
+
+it('с пустым справочником можно ввести работы вручную', async () => {
+	const { autosave } = show(null, '');
+	expect(screen.queryByRole('button', { name: 'Типовые работы' })).toBeNull();
+	await userEvent.type(screen.getByRole('textbox', { name: 'Выполненные работы' }), 'Чистка');
+	expect(autosave.pending.work_done).toBe('Чистка');
+	autosave.dispose();
+});
 
 it('полная карточка разделяет контакт, ремонт, деньги, редактируемое устройство и записи сервиса', () => {
 	permissions.add('clients_view');

@@ -33,6 +33,8 @@ export type PdfOptions = Omit<DocumentOptions, 'dpi'> & { dpi?: never };
  */
 export interface DocumentTarget {
 	orderId?: number;
+	/** Разовая раскладка акта приёма. Без выбора действует шаблон предприятия. */
+	intakeCopies?: 1 | 2;
 	rackId?: number;
 	shelf?: number;
 	cell?: number;
@@ -55,9 +57,14 @@ function path(kind: DocumentKind, target: DocumentTarget): string {
  * The parameters of the request; what is not given is not sent, a PDF never gets `dpi`. `pages` goes
  * with a single document only: a batch prints every page. No page checked throws: nothing is asked.
  */
-export function documentQuery(format: DocumentFormat, opts: DocumentOptions): DocumentQuery {
+export function documentQuery(
+	format: DocumentFormat,
+	opts: DocumentOptions,
+	intakeCopies?: DocumentTarget['intakeCopies']
+): DocumentQuery {
 	if (opts.pages === '') throw new Error(ru.print.noPagesChecked);
 	const q: DocumentQuery = { format };
+	if (intakeCopies !== undefined) q.intake_copies = intakeCopies;
 	if (format === 'png' && opts.dpi !== undefined) q.dpi = opts.dpi;
 	if (opts.printerDpi !== undefined) q.printer_dpi = opts.printerDpi;
 	if (opts.labelMm) [q.label_w_mm, q.label_h_mm] = opts.labelMm;
@@ -80,7 +87,9 @@ export async function documentPdf(
 	target: DocumentTarget,
 	opts: PdfOptions = {}
 ): Promise<DocumentPdf> {
-	const file = await requestFile(path(kind, target), { query: documentQuery('pdf', opts) });
+	const file = await requestFile(path(kind, target), {
+		query: documentQuery('pdf', opts, kind === 'intake_act' ? target.intakeCopies : undefined)
+	});
 	return { blob: file.blob, filename: file.filename ?? UNNAMED_PDF };
 }
 
@@ -95,7 +104,7 @@ export const documentPages = async (
 	signal?: AbortSignal
 ): Promise<DocumentPages> =>
 	request<DocumentPages>('GET', path(kind, target), {
-		query: documentQuery('png', opts),
+		query: documentQuery('png', opts, kind === 'intake_act' ? target.intakeCopies : undefined),
 		signal
 	});
 

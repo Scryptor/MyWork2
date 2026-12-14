@@ -349,6 +349,31 @@ async function openListedOrder(panel: Locator, id: number) {
 	await list.getByRole('button', { name: 'Открыть заказ' }).click();
 }
 
+test('после удаления заказа из клиента обновляются его история и счётчик в списке', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const order = await createOrder(request, { clientName: name });
+	await page.goto(`/clients?q=${encodeURIComponent(name)}`);
+	const row = rowsOf(page, name);
+	await expect(row.getByRole('gridcell', { name: '1', exact: true })).toBeVisible();
+	await row.getByText(name).click();
+	const client = panelOf(page, name);
+	await openListedOrder(client, order.id);
+	const panel = orderPanelOf(page, order.id);
+	await panel.getByRole('button', { name: 'Удалить', exact: true }).click();
+	const confirmation = page.getByRole('dialog', { name: `Удалить заказ № ${order.id}?` });
+	await confirmation.getByRole('button', { name: 'Удалить заказ' }).click();
+	await expect(panel).toBeHidden();
+	await expect(client.getByRole('region', { name: 'Заказы клиента' })).toContainText(
+		'Заказов пока нет'
+	);
+	await page.keyboard.press('Escape');
+	await expect(client).toBeHidden();
+	await expect(row.getByRole('gridcell', { name: '0', exact: true })).toBeVisible();
+});
+
 test('an order of the client opens its panel with «← к клиенту», and that leads back', async ({
 	page,
 	request

@@ -5,11 +5,16 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import KeyRound from '@lucide/svelte/icons/key-round';
+	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Search from '@lucide/svelte/icons/search';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import { untrack, type Snippet } from 'svelte';
@@ -28,7 +33,9 @@
 		displayName,
 		formatMoney,
 		formatPhone,
-		dialNumber
+		dialNumber,
+		matchesQuery,
+		normalizeSearch
 	} from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { joinChips, splitChips } from '#lib/intake/draft.js';
@@ -41,12 +48,14 @@
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import Kbd from '#lib/ui/Kbd.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	import { adjustmentText } from '#lib/format/money.js';
 	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import PatternField from '#lib/ui/PatternField.svelte';
+	import Popover from '#lib/ui/Popover.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
@@ -101,6 +110,7 @@
 			/** The masters: users marked «Мастер»; `null` until read, `'failed'` when not read. */
 			masters: MasterList;
 			warranty: string[];
+			work_done: string[];
 			device_type?: string[];
 			brand?: string[];
 			color?: string[];
@@ -238,6 +248,22 @@
 
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
+	let worksOpen = $state(false);
+	let workQuery = $state('');
+	const workMatches = $derived(
+		dictionaries.work_done.filter((work) => matchesQuery(work, workQuery))
+	);
+	const addedWorks = $derived(new Set(shown('work_done').split('\n').map(normalizeSearch)));
+	function showWorks(open: boolean) {
+		if (open) workQuery = '';
+		worksOpen = open;
+	}
+	function addWork(work: string) {
+		if (readonly || addedWorks.has(normalizeSearch(work))) return;
+		const current = shown('work_done').trimEnd();
+		autosave.commit('work_done', current ? current + '\n' + work : work);
+	}
+
 	// У загружаемого списка тоже есть недоступный пункт. Пометка нужна только после загрузки.
 	const inactiveMaster = $derived.by(() => {
 		const id = shown('master_user_id');
@@ -542,15 +568,66 @@
 	</div>
 {/snippet}
 
+{#snippet workPicker()}
+	<Popover
+		bind:open={() => worksOpen, showWorks}
+		label={t.typicalWork}
+		align="end"
+		width="calc(var(--panel-width) * 2 / 3)"
+	>
+		{#snippet trigger(props)}
+			<Button {...props} icon={ListPlus} iconEnd={ChevronDown} size="sm">{t.typicalWork}</Button>
+		{/snippet}
+		<div class="work-picker">
+			<TextInput
+				type="search"
+				ariaLabel={t.findWork}
+				placeholder={t.findWork}
+				autocomplete="off"
+				bind:value={workQuery}
+			>
+				{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
+			</TextInput>
+			<div class="work-list">
+				{#each workMatches as work (work)}
+					{@const added = addedWorks.has(normalizeSearch(work))}
+					<button
+						type="button"
+						class="mw-option"
+						disabled={added}
+						aria-pressed={added}
+						onclick={() => addWork(work)}
+					>
+						{#if added}
+							<Check size={16} aria-hidden="true" />
+						{:else}
+							<Plus size={16} aria-hidden="true" />
+						{/if}
+						{work}
+					</button>
+				{:else}
+					<div class="mw-empty" role="status">{ru.common.nothingFound}</div>
+				{/each}
+			</div>
+		</div>
+	</Popover>
+{/snippet}
+
 {#snippet completed()}
 	<div
 		class="flashable"
 		class:flash={flash(['work_done'])}
 		onanimationend={() => endFlash(['work_done'])}
 	>
+		<div class="work-head">
+			<div class="field-label">
+				<label for={idOf('work_done')}>{t.workDone}</label>
+				{#if !readonly}<Kbd shortcut={workspaceKeys.value.workDone} />{/if}
+			</div>
+			{#if !readonly && dictionaries.work_done.length > 0}{@render workPicker()}{/if}
+		</div>
 		<Textarea
 			id={idOf('work_done')}
-			label={t.workDone}
 			placeholder={t.workHint}
 			focusShortcut={workspaceKeys.value.workDone}
 			disabled={readonly}
@@ -652,7 +729,7 @@
 		onanimationend={() => endFlash(['warranty'])}
 	>
 		<div class="term">
-			<div class="term-label">
+			<div class="field-label">
 				<label for={idOf('warranty')}>{t.warrantyTerm}</label>
 				<HelpHint title={t.warrantyTerm} text={ru.help.order.warranty} />
 			</div>
@@ -1007,7 +1084,7 @@
 	}
 	.contact-actions,
 	.open-client,
-	.term-label {
+	.field-label {
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
@@ -1072,10 +1149,61 @@
 		align-items: center;
 		gap: var(--space-3);
 	}
-	.term-label {
+	.field-label {
 		font-size: var(--text-sm);
 		color: var(--text-2);
 		font-weight: 500;
+	}
+	.work-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-1);
+		margin-bottom: var(--space-1);
+	}
+	.work-head :global(.btn) {
+		max-width: 100%;
+	}
+	.work-head :global(.btn[aria-expanded='true']) {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	.work-picker {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		max-height: calc(var(--bits-popover-content-available-height, 100dvh) - var(--space-8));
+	}
+	.work-list {
+		overflow-y: auto;
+		max-height: var(--popup-max-height);
+	}
+	.work-list button {
+		justify-content: flex-start;
+		gap: var(--space-2);
+		width: 100%;
+		min-height: var(--control-md);
+		font: inherit;
+		text-align: left;
+		overflow-wrap: anywhere;
+		border: none;
+		background: none;
+		color: var(--text);
+		outline-offset: calc(-1 * var(--space-1));
+	}
+	.work-list :global(svg) {
+		flex: none;
+	}
+	.work-list button:hover:not(:disabled) {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	.work-list button:disabled {
+		color: var(--accent-text);
+		font-weight: 500;
+		cursor: default;
 	}
 	.panel .money {
 		row-gap: var(--space-2);

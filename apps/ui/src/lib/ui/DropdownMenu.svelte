@@ -4,6 +4,7 @@
 	export type MenuItem =
 		| {
 				label: string;
+				description?: string;
 				icon?: Component;
 				shortcut?: string;
 				onselect: () => void;
@@ -75,7 +76,9 @@
 		}}
 	>
 		{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
-		<span class="mw-menu-label">{item.label}</span>
+		<span class="mw-menu-label"
+			>{item.label}{#if item.description}<span class="mw-hint">{item.description}</span>{/if}</span
+		>
 		{#if item.shortcut}<Kbd shortcut={item.shortcut} />{/if}
 	</DropdownMenu.Item>
 {/snippet}
@@ -125,6 +128,20 @@
 	:global(.mw-menu-label) {
 		flex: 1;
 		min-width: 0;
+	}
+	:global(.mw-menu-label:has(.mw-hint)) {
+		padding-block: var(--space-1-5);
+		font-weight: 600;
+	}
+	:global(.mw-menu-label .mw-hint) {
+		display: block;
+	}
+	:global(.mw-menu-item[data-highlighted]:has(.mw-hint)) {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	:global(.mw-menu-item[data-highlighted] .mw-hint) {
+		color: inherit;
 	}
 	:global(.mw-menu-heading) {
 		padding: var(--space-1-5) var(--space-2) var(--space-1);

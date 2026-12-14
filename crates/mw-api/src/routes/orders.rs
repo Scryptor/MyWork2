@@ -11,7 +11,8 @@ use crate::DEFAULT_PAGE_LIMIT;
 use crate::auth::CurrentActor;
 use crate::dto::{
     AuditPage, BarcodeQuery, HistoryQuery, NextOrderNumber, OrderCommentPage, OrderCommentQuery,
-    OrderListQuery, OrderPage, OrderSummaryQuery, OrderValuesQuery, StatusChange, VersionParam,
+    OrderDeleteQuery, OrderListQuery, OrderPage, OrderSummaryQuery, OrderValuesQuery, StatusChange,
+    VersionParam,
 };
 use crate::error::ApiError;
 use crate::extract::{Json, Path, Query};
@@ -418,16 +419,28 @@ pub(super) async fn accept_warranty_case(
     path = "/api/v1/orders/{id}",
     tag = "Заказы",
     security(("bearer" = [])),
-    params(("id" = i64, Path, description = "Номер заказа"), VersionParam),
-    responses((status = 204, description = "Заказ удалён"))
+    params(("id" = i64, Path, description = "Номер заказа"), OrderDeleteQuery),
+    responses((status = 204, description = "Заказ удалён"),
+              (status = 409, description = "Изменился заказ, сумма оплаты или состав списаний"))
 )]
 pub(super) async fn delete_order(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
     Path(id): Path<i64>,
-    Query(v): Query<VersionParam>,
+    Query(v): Query<OrderDeleteQuery>,
 ) -> Result<StatusCode, ApiError> {
-    state.core.delete_order(&actor, id, v.version).await?;
+    if v.expected_paid.is_none() && v.expected_part_ids.is_some() {
+        return Err(ApiError::bad_request(
+            "Для сверки запчастей укажите также сумму оплаты",
+        ));
+    }
+    let confirmed = v
+        .expected_paid
+        .map(|paid| (paid, v.expected_part_ids.unwrap_or_default()));
+    state
+        .core
+        .delete_order_checked(&actor, id, v.version, confirmed)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

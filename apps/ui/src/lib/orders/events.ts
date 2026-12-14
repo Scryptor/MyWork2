@@ -1,8 +1,8 @@
 import type { OrderPayments } from '$api/OrderPayments';
 import type { Order } from '$api/Order';
 
-/** `created` — accepted just now (intake): a list may need it as a new row. */
-export type OrderChange = 'created' | 'updated';
+/** При удалении сервер отвечает без тела. Передаём заказ до удаления, чтобы списки перечитали состав. */
+export type OrderChange = 'created' | 'updated' | 'deleted';
 
 type Listener = (o: Order, change: OrderChange) => void;
 

@@ -4,6 +4,9 @@
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Eye from '@lucide/svelte/icons/eye';
+	import FileText from '@lucide/svelte/icons/file-text';
+	import Tag from '@lucide/svelte/icons/tag';
 	import Printer from '@lucide/svelte/icons/printer';
 	import type { DocumentKind } from '$api/DocumentKind';
 	import { ru } from '#lib/i18n/ru.js';
@@ -11,6 +14,7 @@
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import { canPrintDirectly } from './platform.js';
+	import { intakeCopyItems, type IntakeCopies } from './intake-copies.js';
 	import { documentName, menuDocuments, printTarget, shortcutKind } from './print.svelte.js';
 
 	let {
@@ -30,7 +34,7 @@
 		/** Only the icon (a phone). */
 		compact?: boolean;
 		variant?: 'ghost' | 'secondary';
-		onprint: (kind: DocumentKind) => void;
+		onprint: (kind: DocumentKind, copies?: IntakeCopies) => void;
 		/** «Предпросмотр…»: the act of Ctrl/⌘P, and the documents of the menu to switch to. */
 		onpreview: (kind: DocumentKind, kinds: readonly DocumentKind[]) => void;
 	} = $props();
@@ -41,6 +45,7 @@
 		const kinds = menuDocuments(wasIssued, boughtOut);
 		const main = shortcutKind(issued && !boughtOut);
 		const item = (kind: DocumentKind): MenuItem => ({
+			icon: kind === 'sticker' ? Tag : FileText,
 			label: canPrintDirectly()
 				? t.menuCopies(documentName(kind), printTarget(kind).copies)
 				: documentName(kind),
@@ -49,10 +54,13 @@
 		});
 		const warranty = kinds.filter((k) => k.startsWith('warranty_'));
 		return [
-			...kinds.filter((k) => !warranty.includes(k)).map(item),
+			{ heading: documentName('intake_act') },
+			...intakeCopyItems((copies) => onprint('intake_act', copies)),
+			{ separator: true },
+			...kinds.filter((k) => k !== 'intake_act' && !warranty.includes(k)).map(item),
 			{ separator: true },
 			...warranty.map(item),
-			{ label: t.previewItem, onselect: () => onpreview(main, kinds) }
+			{ label: t.previewItem, icon: Eye, onselect: () => onpreview(main, kinds) }
 		];
 	});
 </script>

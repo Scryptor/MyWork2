@@ -144,7 +144,7 @@
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			// A new order (intake) may belong to the view: the rows come again, the old ones stay meanwhile.
-			if (byHandoff) list.refresh();
+			if (byHandoff || change === 'deleted') list.refresh();
 			else if (change === 'created') list.load(query);
 			else list.replace(o, app.statusById(o.status_id)?.kind);
 			summary.refresh(app.point);

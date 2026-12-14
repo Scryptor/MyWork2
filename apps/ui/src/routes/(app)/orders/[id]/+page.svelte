@@ -39,6 +39,7 @@
 		type OrderEditor
 	} from '#lib/orders/editor.svelte.js';
 	import { dispute } from '#lib/orders/dispute.svelte.js';
+	import DeleteOrderButton from '#lib/orders/DeleteOrderButton.svelte';
 	import { onOrderChanged } from '#lib/orders/events.js';
 	import { createWarrantyCases } from '#lib/orders/warranty-cases.svelte.js';
 	import { historyItems, statusTimeline } from '#lib/orders/history.js';
@@ -119,6 +120,10 @@
 	const order = $derived(editor?.order ?? null);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
+	const menu = $derived([
+		...orderActions.menuItems,
+		...(display.narrow ? orderActions.deleteMenuItems : [])
+	]);
 	const shownClient = $derived(client && order && client.id === order.client_id ? client : null);
 	const pointName = $derived(
 		order?.service_point_id == null
@@ -217,6 +222,7 @@
 		allStatuses = false;
 		orderActions.finishReview();
 		orderActions.warrantyOpen = false;
+		orderActions.deleteOpen = false;
 		const old = editor;
 		editor = next;
 		media?.detach();
@@ -652,11 +658,12 @@
 							boughtOut={orderActions.boughtOut}
 							wasIssued={order.issued_at !== null}
 							compact={display.phone}
-							onprint={(kind) => void orderActions.print(kind)}
+							onprint={(kind, copies) => void orderActions.print(kind, copies)}
 							onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
 						/>
-						{#if orderActions.menuItems.length > 0}
-							<DropdownMenu items={orderActions.menuItems} label={t.moreActions}>
+						{#if !display.narrow}<DeleteOrderButton actions={orderActions} />{/if}
+						{#if menu.length > 0}
+							<DropdownMenu items={menu} label={t.moreActions}>
 								{#snippet trigger(props)}
 									<IconButton
 										{...props}
@@ -734,7 +741,13 @@
 	{/if}
 </div>
 
-<OrderDialogs actions={orderActions} {dictionaries} />
+<OrderDialogs
+	actions={orderActions}
+	{dictionaries}
+	{parts}
+	client={shownClient}
+	ondeleted={() => void back()}
+/>
 
 <style>
 	/* Шапка и вкладки занимают свою высоту. Поля прокручиваются ниже них,

@@ -38,6 +38,7 @@ fn sample(kind: DocumentKind) -> Rendered {
 
 fn label(width: f32, height: f32) -> RenderOptions {
     RenderOptions {
+        intake_copies: None,
         label_mm: Some((width, height)),
         offset_mm: (0.0, 0.0),
         dpi: Some(203),
@@ -314,6 +315,7 @@ fn calibration_label_shows_size_dpi_and_offset() {
     assert!(!out.contains("dpi"), "{out:?}");
 
     let opts = RenderOptions {
+        intake_copies: None,
         label_mm: Some((40.0, 30.0)),
         offset_mm: (1.0, -0.5),
         dpi: Some(203),

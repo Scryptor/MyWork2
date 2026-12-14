@@ -6,6 +6,11 @@ import type { DocumentFormat } from "./DocumentFormat";
  */
 export type DocumentQuery = { 
 /**
+ * Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.
+ * Без параметра действует раскладка сохранённого шаблона.
+ */
+intake_copies?: number, 
+/**
  * `pdf` или `png`; по умолчанию `pdf`.
  */
 format?: DocumentFormat, 

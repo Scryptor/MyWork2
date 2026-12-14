@@ -1,6 +1,7 @@
 // What the panel and the full card do with their open order (spec 6.2–6.4): the status with «Отменить»,
 // «Выдать», «Вернуть в работу», «Принять по гарантии». Every write goes through the order's editor.
 import { tick } from 'svelte';
+import Trash2 from '@lucide/svelte/icons/trash-2';
 import type { DocumentKind } from '$api/DocumentKind';
 import type { NewWarrantyCase } from '$api/NewWarrantyCase';
 import type { Order } from '$api/Order';
@@ -10,6 +11,7 @@ import { ApiError, errorMessage } from '#lib/api/client.js';
 import {
 	acceptWarrantyCase,
 	changeStatus,
+	deleteOrder,
 	getOrder,
 	issueOrder,
 	updateOrder
@@ -29,9 +31,12 @@ import {
 	shortcutKind
 } from '#lib/print/print.svelte.js';
 import { printSettings } from '#lib/print/settings.svelte.js';
+import type { IntakeCopies } from '#lib/print/intake-copies.js';
 import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
+import { emitOrderChanged } from './events.js';
+import type { OrderPartsState } from './parts.svelte.js';
 import { paymentsReady, type OrderPaymentsState } from './payments.svelte.js';
 import type { IssueValues, RepairValues } from './IssueDialog.svelte';
 import { sameValue } from './merge.js';
@@ -88,6 +93,7 @@ export class OrderActions {
 	issueTo = $state<number | null>(null);
 	returnOpen = $state(false);
 	warrantyOpen = $state(false);
+	deleteOpen = $state(false);
 	#review = $state.raw<OrderEditor | null>(null);
 
 	get reviewParts(): boolean {
@@ -140,6 +146,80 @@ export class OrderActions {
 	}
 	get canEdit(): boolean {
 		return app.can('orders_edit');
+	}
+	get canDelete(): boolean {
+		return this.editor?.order.deleted_at === null && !this.boughtOut && app.can('orders_delete');
+	}
+
+	get deleteMenuItems(): MenuItem[] {
+		if (!this.canDelete) return [];
+		return [
+			{
+				label: t.deletion.confirm,
+				icon: Trash2,
+				danger: true,
+				onselect: () => (this.deleteOpen = true)
+			}
+		];
+	}
+
+	/** Подтверждение относится к сохранённой версии и показанным платежам и списаниям. */
+	async prepareDelete(parts: OrderPartsState) {
+		const ed = this.editor;
+		const payments = this.payments;
+		const changed = () => new ApiError(409, 'conflict', t.deletion.changed, null);
+		if (!ed || !payments || !this.canDelete) throw changed();
+		const context = writeContext(() => this.editor === ed && this.deleteOpen && this.canDelete);
+		if (!(await ed.flush())) throw new ApiError(422, 'validation', unsavedText(ed), null);
+		const { id, version } = ed.order;
+		// Платежи и склад меняются независимо от версии заказа. Читаем их и при открытии,
+		// и перед отправкой DELETE. При ошибке не подменяем неизвестные суммы и позиции нулями.
+		const read = async () => {
+			if (!context.active()) throw changed();
+			await Promise.all([payments.load(), parts.load()]);
+			if (payments.error || parts.error)
+				throw new ApiError(0, 'network', payments.error || parts.error!, null);
+			if (
+				!context.active() ||
+				ed.order.version !== version ||
+				ed.unsaved ||
+				payments.orderVersion !== version ||
+				!paymentsReady(payments) ||
+				parts.loading ||
+				parts.adding ||
+				parts.parts.some((p) => parts.isReturning(p.id))
+			)
+				throw changed();
+			return {
+				paid: payments.paid,
+				prepayment: payments.prepayment,
+				payments: payments.payments,
+				parts: parts.parts
+			};
+		};
+		const shown = await read();
+		return {
+			...shown,
+			confirm: async () => {
+				await ed.run(
+					async (v) => {
+						if (!sameValue(shown, await read())) throw changed();
+						await deleteOrder(id, {
+							version: v,
+							expected_paid: shown.paid,
+							expected_part_ids: shown.parts.map((part) => part.id)
+						});
+						return ed.order;
+					},
+					{ expectedVersion: version }
+				);
+				emitOrderChanged(ed.order, 'deleted');
+				if (!context.active()) return false;
+				this.deleteOpen = false;
+				toast.show({ message: t.deletion.deleted(id) });
+				return true;
+			}
+		};
 	}
 	/** Statuses of the status control: not archived, and the order's own. */
 	get pickable(): Status[] {
@@ -418,7 +498,7 @@ export class OrderActions {
 	 * Prints a document of the order shown, once what is typed is saved: the server prints what it has.
 	 * When the save fails (or waits for a conflict to be decided) nothing is printed: a notice says why.
 	 */
-	async print(kind: DocumentKind): Promise<void> {
+	async print(kind: DocumentKind, intakeCopies?: IntakeCopies): Promise<void> {
 		const ed = this.editor;
 		if (!ed) return;
 		if (!(await ed.flush())) {
@@ -429,7 +509,7 @@ export class OrderActions {
 			return;
 		}
 		if (this.boughtOut && isIssueAct(kind)) return;
-		await printDocument(kind, { orderId: ed.order.id });
+		await printDocument(kind, { orderId: ed.order.id, intakeCopies });
 	}
 
 	/**

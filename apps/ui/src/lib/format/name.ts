@@ -26,6 +26,21 @@ function capitalize(word: string): string {
 		.join('-');
 }
 
+/** При приёме исправляем только похожие на ФИО слова и инициалы. Разделители сохраняем. */
+export function correctPersonalName(typed: string): string {
+	const parts = words(typed);
+	if (parts.length > 3) return typed;
+	for (const part of parts) {
+		if (ORG_FORMS.has(part.toUpperCase())) return typed;
+		if (
+			!/^\p{Script=Cyrillic}+(?:[-‐‑]\p{Script=Cyrillic}+)*$/u.test(part) &&
+			!/^(?:\p{Script=Cyrillic}\.){1,2}$/u.test(part)
+		)
+			return typed;
+	}
+	return typed.replace(/\p{Script=Cyrillic}+/gu, capitalize);
+}
+
 /** Old databases store names in capitals: show them in normal case. */
 export function displayName(stored: string): string {
 	const ws = words(stored);

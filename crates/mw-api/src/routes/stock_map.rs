@@ -241,7 +241,7 @@ async fn sticker_response(
         pages,
         output,
         raster_dpi,
-    } = parse_query(&q)?;
+    } = parse_query(&q, None)?;
     let request = CellStickerRequest {
         rack_id,
         cell,

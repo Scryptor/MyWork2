@@ -34,6 +34,7 @@
 	import { createOrderEditor, watchOpenOrder, type OrderEditor } from './editor.svelte.js';
 	import { onOrderChanged } from './events.js';
 	import { dispute } from './dispute.svelte.js';
+	import DeleteOrderButton from './DeleteOrderButton.svelte';
 	import type { MasterList } from './masters.js';
 	import OrderComments from './OrderComments.svelte';
 	import OrderDates from './OrderDates.svelte';
@@ -148,6 +149,7 @@
 
 	async function load(id: number | null) {
 		const mine = ++token;
+		orderActions.deleteOpen = false;
 		if (id === null) {
 			swap(null);
 			client = null;
@@ -297,7 +299,8 @@
 		...(!issued && display.phone && canEdit
 			? [{ label: t.issueMenu, onselect: () => orderActions.openIssue() }]
 			: []),
-		{ label: t.openCard, onselect: () => void openCard() }
+		{ label: t.openCard, onselect: () => void openCard() },
+		...(display.phone && order?.id === orderPanel.id ? orderActions.deleteMenuItems : [])
 	]);
 </script>
 
@@ -316,7 +319,7 @@
 		wasIssued={o.issued_at !== null}
 		{compact}
 		variant={compact ? 'ghost' : 'secondary'}
-		onprint={(kind) => void orderActions.print(kind)}
+		onprint={(kind, copies) => void orderActions.print(kind, copies)}
 		onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
 	/>
 {/snippet}
@@ -478,6 +481,7 @@
 		{:else}
 			{@render moreMenu('secondary')}
 			{#if order}{@render printMenu(order, false)}{/if}
+			{#if order?.id === orderPanel.id}<DeleteOrderButton actions={orderActions} />{/if}
 			<span class="grow"></span>
 			{#if order && !issued}
 				<Button
@@ -491,7 +495,13 @@
 	{/snippet}
 </SlideOver>
 
-<OrderDialogs actions={orderActions} {dictionaries} />
+<OrderDialogs
+	actions={orderActions}
+	{dictionaries}
+	{parts}
+	client={shownClient}
+	ondeleted={() => void orderPanel.close()}
+/>
 
 <style>
 	.meta {

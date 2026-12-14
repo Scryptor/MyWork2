@@ -32,6 +32,17 @@ const labels = (root: HTMLElement) =>
 	[...root.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent?.trim());
 
 describe('DropdownMenu headings', () => {
+	it('показывает пояснение под названием действия', async () => {
+		render(Harness, {
+			items: [{ label: '1 акт', description: 'Только для клиента', onselect: vi.fn() }]
+		});
+		screen.getByRole('button', { name: 'Ещё' }).focus();
+		await userEvent.keyboard('{Enter}');
+		expect(await screen.findByRole('menuitem', { hidden: true })).toHaveTextContent(
+			'Только для клиента'
+		);
+	});
+
 	it('a heading names the group of the items after it, up to a separator', async () => {
 		const menu = await open();
 		const groups = [...menu.querySelectorAll<HTMLElement>('[role="group"]')];

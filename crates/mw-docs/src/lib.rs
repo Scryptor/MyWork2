@@ -32,7 +32,9 @@ pub use pool::{RenderPool, WorkerLimits};
 pub use presets::{Preset, presets};
 pub use render::{DocsError, Rendered, merge};
 pub use standard::{sample_data, standard_template};
-pub use typst_gen::{DocumentData, RenderOptions, block_code, render, render_with_fonts, to_typst};
+pub use typst_gen::{
+    DocumentData, IntakeCopies, RenderOptions, block_code, render, render_with_fonts, to_typst,
+};
 pub use worker::{WORKER_ARG, serve, worker_main};
 
 /// Test hook: `error` sent by the render process in its `Failed` reply and read back the way the

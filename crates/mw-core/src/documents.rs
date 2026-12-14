@@ -687,7 +687,7 @@ impl Core {
 
     /// Задание рендера; его ошибка — ошибка ядра.
     async fn render_job(&self, job: Job, kind: DocumentKind) -> Result<DocumentFile, CoreError> {
-        let layout = job.template.layout;
+        let layout = job.options.layout(&job.template);
         self.build(job)
             .await
             .map(|result| DocumentFile::from_job(result, layout))
@@ -712,7 +712,7 @@ impl Core {
             template: standard_template(kind),
             ..job.clone()
         };
-        let layout = job.template.layout;
+        let layout = job.options.layout(&job.template);
         match self.build(job).await {
             Ok(result) => Ok(DocumentFile::from_job(result, layout)),
             Err(e) if e.is_code_refusal() => {

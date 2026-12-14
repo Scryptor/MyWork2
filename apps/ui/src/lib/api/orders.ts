@@ -12,6 +12,7 @@ import type { OrderCommentPage } from '$api/OrderCommentPage';
 import type { NewOrder } from '$api/NewOrder';
 import type { NewWarrantyCase } from '$api/NewWarrantyCase';
 import type { Order } from '$api/Order';
+import type { OrderDeleteQuery } from '$api/OrderDeleteQuery';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderPage } from '$api/OrderPage';
@@ -34,6 +35,9 @@ export const getOrder = (id: number, signal?: AbortSignal) =>
 
 export const updateOrder = (id: number, version: number, patch: OrderPatch) =>
 	request<Order>('PATCH', `/orders/${id}`, { query: { version }, body: patch });
+
+export const deleteOrder = (id: number, query: Required<OrderDeleteQuery>) =>
+	request<void>('DELETE', `/orders/${id}`, { query });
 
 export const changeStatus = (id: number, version: number, change: StatusChange) =>
 	request<Order>('POST', `/orders/${id}/status`, { query: { version }, body: change });

@@ -1,21 +1,34 @@
 <!-- The dialogs of the order's actions, shared by the panel and the full card: «Выдать», «Вернуть в
      работу», «Принять по гарантии». -->
 <script lang="ts">
+	import type { Client } from '$api/Client';
 	import type { MasterList } from './masters.js';
+	import type { OrderPartsState } from './parts.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import type { OrderActions } from './actions.svelte.js';
+	import DeleteOrderDialog from './DeleteOrderDialog.svelte';
 	import IssueDialog from './IssueDialog.svelte';
 	import ReturnToWorkDialog from './ReturnToWorkDialog.svelte';
 	import WarrantyCaseDialog from './WarrantyCaseDialog.svelte';
 
 	let {
 		actions,
+		parts,
+		client,
+		ondeleted,
 		dictionaries
 	}: {
 		actions: OrderActions;
+		parts: OrderPartsState | null;
+		client: Client | null;
+		ondeleted: () => void;
 		dictionaries: { masters: MasterList; warranty: string[]; work_done: string[] };
 	} = $props();
 </script>
+
+{#if actions.deleteOpen && actions.editor && parts}
+	<DeleteOrderDialog {actions} {parts} {client} {ondeleted} />
+{/if}
 
 <IssueDialog
 	bind:open={actions.issueOpen}

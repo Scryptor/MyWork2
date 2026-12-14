@@ -140,7 +140,7 @@
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			if (o.client_id !== clientId) return;
-			if (change === 'created') return void load(clientId);
+			if (change === 'created' || change === 'deleted') return void load(clientId);
 			syncOrder(o);
 		})
 	);

@@ -2897,6 +2897,18 @@
             }
           },
           {
+            "name": "intake_copies",
+            "in": "query",
+            "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1
+            }
+          },
+          {
             "name": "format",
             "in": "query",
             "description": "`pdf` или `png`; по умолчанию `pdf`.",
@@ -5257,17 +5269,42 @@
           {
             "name": "version",
             "in": "query",
-            "description": "Версия записи, которую правит клиент.",
+            "description": "Подтверждённая версия заказа.",
             "required": true,
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "expected_paid",
+            "in": "query",
+            "description": "Сумма оплаты в копейках, в том числе ноль. Включает сверку оплаты и списка списаний.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Money"
+            }
+          },
+          {
+            "name": "expected_part_ids",
+            "in": "query",
+            "description": "Номера строк списания (повторяемый параметр). При заданной сумме отсутствие означает пустой список.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int64"
+              }
             }
           }
         ],
         "responses": {
           "204": {
             "description": "Заказ удалён"
+          },
+          "409": {
+            "description": "Изменился заказ, сумма оплаты или состав списаний"
           },
           "default": {
             "description": "Ошибка",
@@ -5631,6 +5668,18 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/DocumentKind"
+            }
+          },
+          {
+            "name": "intake_copies",
+            "in": "query",
+            "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1
             }
           },
           {
@@ -9425,6 +9474,18 @@
             }
           },
           {
+            "name": "intake_copies",
+            "in": "query",
+            "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1
+            }
+          },
+          {
             "name": "format",
             "in": "query",
             "description": "`pdf` или `png`; по умолчанию `pdf`.",
@@ -9556,6 +9617,18 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "intake_copies",
+            "in": "query",
+            "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1
             }
           },
           {

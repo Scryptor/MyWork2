@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import type { Client } from '$api/Client';
@@ -29,7 +31,7 @@
 	import Section from '#lib/ui/Section.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { clientSuggestion } from './client-suggestions.js';
-	import type { IntakeDraft } from './draft.js';
+	import { finishClientName, newClientName, type IntakeDraft } from './draft.js';
 
 	let {
 		draft = $bindable(),
@@ -168,6 +170,11 @@
 		void focus(PHONE_ID);
 	}
 
+	function editName(value: string) {
+		draft.fullName = value;
+		draft.nameCase = 'pending';
+	}
+
 	function addPhone() {
 		draft.phones.push({ phone: '', note: '' });
 		void focus(`intake-phone-${draft.phones.length - 1}`);
@@ -261,19 +268,35 @@
 			<Button size="sm" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
 		</div>
 		<div class="grid two">
-			<LookupInput
-				id={NAME_ID}
-				label={t.fullName}
-				listLabel={t.found}
-				bind:value={draft.fullName}
-				error={errors.contact}
-				lookup={(q, signal) => suggestClients({ field: 'name', q }, signal)}
-				onpick={choose}
-				manualLabel={t.newClient}
-				bind:manual={draft.newClient}
-			>
-				{#snippet option(c, q)}{@render suggestion(c, 'name', q)}{/snippet}
-			</LookupInput>
+			<div onfocusout={() => finishClientName(draft)}>
+				<LookupInput
+					id={NAME_ID}
+					label={t.fullName}
+					listLabel={t.found}
+					bind:value={
+						() => (draft.nameCase === 'corrected' ? newClientName(draft) : draft.fullName), editName
+					}
+					error={errors.contact}
+					lookup={(q, signal) => suggestClients({ field: 'name', q }, signal)}
+					onpick={choose}
+					manualLabel={t.newClient}
+					bind:manual={draft.newClient}
+				>
+					{#snippet option(c, q)}{@render suggestion(c, 'name', q)}{/snippet}
+				</LookupInput>
+				{#if draft.nameCase === 'corrected'}
+					<div class="correction">
+						<WandSparkles size={14} aria-hidden="true" />
+						<span role="status">{t.wasName(draft.fullName)}</span>
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={Undo2}
+							onclick={() => (draft.nameCase = 'original')}>{ru.common.undo}</Button
+						>
+					</div>
+				{/if}
+			</div>
 			<Combobox
 				label={t.source}
 				items={sources.map((value) => ({ value }))}
@@ -380,6 +403,26 @@
 	}
 	.note-row > :global(:first-child) {
 		flex: 1 1 auto;
+	}
+	.correction {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+		padding: var(--space-0-5) 0 var(--space-0-5) var(--space-2);
+		border-radius: var(--radius-sm);
+		background: var(--accent-soft);
+		color: var(--accent-text);
+		font-size: var(--text-sm);
+	}
+	.correction span {
+		flex: 1;
+		color: var(--text-2);
+		overflow-wrap: anywhere;
+	}
+	.correction > :global(button) {
+		color: inherit;
+		font-size: inherit;
 	}
 	mark {
 		background: var(--accent-soft);

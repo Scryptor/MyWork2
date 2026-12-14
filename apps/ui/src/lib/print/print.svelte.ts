@@ -150,7 +150,8 @@ export interface PreviewRequest {
  * being sent tell their documents apart by it.
  */
 export function targetKey(t: DocumentTarget): string {
-	if (t.orderId !== undefined) return `o${t.orderId}`;
+	if (t.orderId !== undefined)
+		return t.intakeCopies ? `o${t.orderId}:intake${t.intakeCopies}` : `o${t.orderId}`;
 	if (t.rackId === undefined) return '';
 	return t.shelf !== undefined && t.cell !== undefined
 		? `r${t.rackId}.${t.shelf}.${t.cell}`
@@ -277,6 +278,8 @@ async function send(
 	selection?: string,
 	copies = printTarget(kind).copies
 ): Promise<void> {
+	// Экземпляры уже сформированы сервером, даже когда они занимают несколько листов.
+	if (kind === 'intake_act' && target.intakeCopies) copies = 1;
 	const { mediaMm } = printTarget(kind);
 	const opts = withPages(documentOptions(kind), selection);
 	if ((await printFormat()) === 'png') {
@@ -413,7 +416,9 @@ export async function printDocuments(
 ): Promise<void> {
 	const notices: string[] = [];
 	for (const kind of kinds) {
-		const notice = await printOne(kind, target, opts);
+		const document =
+			kind !== 'intake_act' && target.intakeCopies ? { orderId: target.orderId } : target;
+		const notice = await printOne(kind, document, opts);
 		if (notice !== null && !notices.includes(notice)) notices.push(notice);
 	}
 	for (const notice of notices) showNoPrinter(notice);

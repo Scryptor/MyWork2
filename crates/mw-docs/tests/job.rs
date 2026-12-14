@@ -320,6 +320,7 @@ fn qr_advice_requires_a_label_and_a_known_printer() {
 fn job_round_trips_as_json() {
     let mut job = job(sticker(), 2, JobOutput::Png { dpi: 203 });
     job.options = RenderOptions {
+        intake_copies: None,
         label_mm: Some((58.0, 40.0)),
         offset_mm: (0.5, -1.25),
         dpi: Some(203),
