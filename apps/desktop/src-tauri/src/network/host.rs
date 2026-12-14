@@ -1,6 +1,6 @@
 //! Основной HTTPS для рабочих мест и один необязательный порт для телефона.
 //! У каждого своя остановка подписок, у обоих одна база и общий лимит попыток входа.
-use super::{LanHttp, PhoneHttps, PhoneStatus, discovery, lan, phone_tls, tls};
+use super::{LanHttp, PhoneHttps, PhoneStatus, discovery, lan, pairing::Pairing, phone_tls, tls};
 use axum::{Router, extract::ConnectInfo};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct Host {
     pub port: u16,
     pub pin: String,
+    pub pairing: Pairing,
     pub discoverable: bool,
     pub phone_problem: Option<String>,
     config: ApiConfig,
@@ -152,7 +153,10 @@ impl Host {
         let config = ApiConfig::for_listen_addr((Ipv4Addr::UNSPECIFIED, port).into())
             .with_ui_dir(Some(ui.into()))
             .with_disconnect(shutdown.clone());
-        let router = mw_api::router(core.clone(), config.clone());
+        // Код рабочего места доступен только на основном HTTPS. В attach() для
+        // телефона строится другой экземпляр роутера без этой операции.
+        let pairing = Pairing::new(core, &identity.pin);
+        let router = pairing.route(mw_api::router(core.clone(), config.clone()));
         let discovery = if local_test {
             None
         } else {
@@ -164,6 +168,7 @@ impl Host {
         Ok(Self {
             port,
             pin: identity.pin,
+            pairing,
             discoverable: discovery.is_some(),
             phone_problem: None,
             config,

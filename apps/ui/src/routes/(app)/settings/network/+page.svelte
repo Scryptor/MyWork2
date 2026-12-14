@@ -7,6 +7,8 @@
 <h1>{ru.settings.network}</h1>
 <Network
 	settings
+	version={app.server.version}
+	username={app.me.name}
 	manage={app.can('settings_manage') && app.can('users_manage')}
 	openMode={app.me.open_mode}
 />

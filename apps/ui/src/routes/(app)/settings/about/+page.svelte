@@ -10,6 +10,8 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { isTauri } from '#lib/platform/tauri.js';
 	import UpdateSettings from '#lib/settings/UpdateSettings.svelte';
+	import { creatorTelegram, creatorVk } from '#lib/support/contacts.js';
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -83,14 +85,20 @@
 {/if}
 
 <Card>
+	<h2 class="subtitle">{ru.support.about}</h2>
+	<p class="hint">{ru.support.aboutHint}</p>
+	<SupportJournal version={about?.version ?? app.server.version} />
+</Card>
+
+<Card>
 	<h2 class="subtitle">{t.projectContacts}</h2>
 	<ul class="project-links">
 		<li><a href="https://github.com/Scryptor/MyWork2">{t.projectRepository}</a></li>
 		<li><a href="https://github.com/Scryptor/MyWork2/releases">{t.projectDownload}</a></li>
 		<li><a href="https://vk.ru/clubremontuchet">{t.communityVk}</a></li>
 		<li><a href="https://t.me/mywork2">{t.communityTelegram}</a></li>
-		<li><a href="https://vk.com/scrypto">{t.creatorVk}</a></li>
-		<li><a href="https://t.me/scrpto89">{t.creatorTelegram}</a></li>
+		<li><a href={creatorVk} rel="external noreferrer">{t.creatorVk}</a></li>
+		<li><a href={creatorTelegram} rel="external noreferrer">{t.creatorTelegram}</a></li>
 	</ul>
 </Card>
 
@@ -114,6 +122,10 @@
 		margin: 0 0 var(--space-2);
 		font-size: var(--text-lg);
 		font-weight: 600;
+	}
+	.hint {
+		margin: 0 0 var(--space-3);
+		color: var(--text-2);
 	}
 	.project-links {
 		display: grid;

@@ -7,6 +7,7 @@
 	import { isTauri } from '#lib/platform/tauri.js';
 	import '#lib/app/page-card.css';
 	import { ru } from '#lib/i18n/ru.js';
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import Button from '#lib/ui/Button.svelte';
 
 	const title = $derived(page.error?.message || ru.app.unexpected);
@@ -28,5 +29,6 @@
 		{#if isTauri()}
 			<Button href={resolve('connection')}>{ru.network.connection}</Button>
 		{/if}
+		<SupportJournal />
 	</div>
 </main>

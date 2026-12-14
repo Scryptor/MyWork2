@@ -4,3 +4,22 @@ test('the design system page opens', async ({ page }) => {
 	await page.goto('/design');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Дизайн-система');
 });
+
+test('браузер открывает значки вкладки и домашнего экрана', async ({ page }) => {
+	await page.goto('/orders');
+	const tab = page.locator('link[rel="icon"]');
+	const home = page.locator('link[rel="apple-touch-icon"]');
+	await expect(tab).toHaveAttribute('href', '/mywork-192.png');
+	await expect(home).toHaveAttribute('href', '/mywork-192.png');
+
+	// Для отсутствующего файла сервер может вернуть HTML со статусом 200.
+	for (const src of ['/favicon.ico', '/mywork-192.png', '/mywork-512.png']) {
+		const width = await page.evaluate(async (url) => {
+			const image = new Image();
+			image.src = url;
+			await image.decode();
+			return image.naturalWidth;
+		}, src);
+		expect(width, src).toBeGreaterThan(0);
+	}
+});

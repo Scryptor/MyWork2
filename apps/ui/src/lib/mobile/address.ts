@@ -13,6 +13,17 @@ export function phoneOrigin(endpoint: LanHttp | PhoneStatus): string {
 	return 'https://' + endpoint.hostname + (endpoint.port === 443 ? '' : ':' + endpoint.port);
 }
 
+export function configuredOrigin(
+	connection: NetworkStatus | string,
+	kind: MobileTarget['kind']
+): string | null {
+	if (typeof connection === 'string' || connection.mode !== 'host') return null;
+	const http = kind === 'login' && connection.http?.photos_only ? null : connection.http;
+	const endpoint = connection.phone ?? http;
+	if (!endpoint || !lanIps(connection.addresses).includes(endpoint.ip)) return null;
+	return phoneOrigin(endpoint).toLowerCase();
+}
+
 // У окна Tauri адрес локальный даже при подключении к серверу. На телефоне нужен сетевой адрес.
 export function addresses(
 	connection: NetworkStatus | string,
@@ -28,13 +39,8 @@ export function addresses(
 				: (connection.mode === 'host' ? connection.addresses : [connection.address]).map(
 						(host) => 'https://' + host
 					);
-	if (typeof connection !== 'string' && connection.mode === 'host') {
-		const http = kind === 'login' && connection.http?.photos_only ? null : connection.http;
-		const endpoint = connection.phone ?? http;
-		if (endpoint && lanIps(connection.addresses).includes(endpoint.ip)) {
-			candidates.unshift(phoneOrigin(endpoint));
-		}
-	}
+	const configured = configuredOrigin(connection, kind);
+	if (configured) candidates.unshift(configured);
 	const valid = new Set<string>();
 	for (const candidate of candidates) {
 		try {

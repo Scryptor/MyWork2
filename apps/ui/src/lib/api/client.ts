@@ -1,6 +1,7 @@
 import type { ErrorBody } from '$api/ErrorBody';
 import type { ErrorCode } from '$api/ErrorCode';
 import { ru } from '#lib/i18n/ru.js';
+import { beginSupport, type SupportEvent } from '#lib/support/journal.js';
 import { followStorage, getToken, loseSession } from './session.js';
 
 type Scalar = string | number | boolean;
@@ -100,16 +101,45 @@ export function currentSessionToken(): string | null {
 	return getToken();
 }
 
+// В журнал передаём только тип события из словаря и статус ответа.
+const supportRequests = new Map<string, SupportEvent>([
+	['/server-info', 'serverInfo'],
+	['/mobile/tickets', 'ticketRequest'],
+	['/mobile/status', 'ticketStatus'],
+	['/mobile/revoke', 'ticketRevoke'],
+	['/mobile/camera', 'cameraRequest'],
+	['/mobile/login', 'loginRequest'],
+	['/mobile/photos', 'photoRequest']
+]);
+
 async function send(
 	method: Method,
 	path: string,
 	query: Query | undefined,
 	init: { headers: Headers; body?: BodyInit; signal?: AbortSignal; keepalive?: boolean }
 ): Promise<Response> {
+	const finish = beginSupport();
+	const token = getToken();
+	const event = supportRequests.get(path);
+	function report(status: number) {
+		if (init.signal?.aborted || getToken() !== token || path === '/auth/logout') return;
+		// Панель может отзывать прежний билет, уже когда вошёл другой сотрудник.
+		if (
+			(event === 'ticketStatus' || event === 'ticketRevoke' || event === 'ticketRequest') &&
+			init.headers.get('Authorization') !== (token ? `Bearer ${token}` : null)
+		)
+			return;
+		// Частые успешные опросы вытеснили бы из журнала начало подключения.
+		if (status >= 200 && status < 300 && (!event || event === 'ticketStatus')) return;
+		finish(event ?? 'requestFailed', status);
+	}
 	try {
-		return await fetch(apiUrl(path, query), { method, ...init });
+		const response = await fetch(apiUrl(path, query), { method, ...init });
+		report(response.status);
+		return response;
 	} catch (error) {
 		if (error instanceof DOMException && error.name === 'AbortError') throw error;
+		report(0);
 		throw new ApiError(0, 'network', ru.api.offline, null);
 	}
 }

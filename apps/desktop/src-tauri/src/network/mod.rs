@@ -4,7 +4,9 @@ mod custom_tls;
 mod discovery;
 mod host;
 mod lan;
+mod pairing;
 mod phone_tls;
+pub(crate) mod ports;
 pub(crate) mod relay;
 #[cfg(test)]
 mod tests;
@@ -511,6 +513,10 @@ impl Network {
             .core
             .as_ref()
             .ok_or("Сначала вернитесь к локальной базе")?;
+        Ok((core, Self::manager_access(core, token).await?))
+    }
+
+    async fn manager_access(core: &Core, token: &str) -> Result<OwnedRwLockReadGuard<()>, String> {
         let access = core.try_hold_api_access().map_err(|e| e.to_string())?;
         let actor = core
             .authenticate(token)
@@ -522,7 +528,7 @@ impl Network {
             .map_err(
                 |_| "Для управления хостом нужны права «Настройки» и «Пользователи и права»",
             )?;
-        Ok((core, access))
+        Ok(access)
     }
 
     async fn configure_host(
@@ -676,6 +682,60 @@ pub(crate) async fn export_phone_ca(
     net.export_phone_ca(&token, &parent).await
 }
 
+impl Network {
+    async fn start_pairing(&self, token: &str) -> Result<pairing::Ticket, String> {
+        let _mode = self.change_mode()?;
+        let state = self.state.lock().await;
+        let (_, _access) = self.manager(token).await?;
+        let host = state.host.as_ref().ok_or("Сначала включите режим хоста")?;
+        host.pairing.issue(token).await
+    }
+
+    async fn cancel_pairing(&self, token: &str, id: &str) -> Result<(), String> {
+        let state = self.state.lock().await;
+        let (_, _access) = self.manager(token).await?;
+        if let Some(host) = &state.host {
+            host.pairing.cancel(id).await;
+        }
+        Ok(())
+    }
+
+    async fn pairing_active(&self, token: &str, id: &str) -> Result<bool, String> {
+        let state = self.state.lock().await;
+        let (_, _access) = self.manager(token).await?;
+        let Some(host) = &state.host else {
+            return Ok(false);
+        };
+        Ok(host.pairing.active(id, token).await)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn start_desktop_pairing(
+    net: State<'_, Arc<Network>>,
+    token: String,
+) -> Result<pairing::Ticket, String> {
+    net.start_pairing(&token).await
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_desktop_pairing(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    id: String,
+) -> Result<(), String> {
+    net.cancel_pairing(&token, &id).await
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_pairing_active(
+    net: State<'_, Arc<Network>>,
+    token: String,
+    id: String,
+) -> Result<bool, String> {
+    net.pairing_active(&token, &id).await
+}
+
 #[tauri::command]
 pub(crate) async fn find_workshops() -> Result<Vec<discovery::Workshop>, String> {
     discovery::discover()
@@ -689,6 +749,7 @@ pub(crate) struct Candidate {
     code: String,
     known: bool,
     changed: bool,
+    vps: bool,
 }
 
 impl Session {
@@ -717,6 +778,7 @@ impl Session {
                 code: tls::code(previous),
                 known: false,
                 changed: true,
+                vps: peer.vps.is_some(),
             });
         }
         let candidate = Candidate {
@@ -724,6 +786,7 @@ impl Session {
             code: tls::code(&peer.pin),
             known: old.is_some(),
             changed: false,
+            vps: peer.vps.is_some(),
         };
         self.pending = Some(peer);
         Ok(candidate)
@@ -774,31 +837,70 @@ pub(crate) async fn use_workshop(
     app: AppHandle,
     address: String,
     code: String,
+    pin: Option<String>,
+    manual: Option<bool>,
 ) -> Result<(), String> {
     let _mode = net.change_mode()?;
-    let mut state = net.state.lock().await;
-    if state.host.is_some() {
-        return Err("Сначала отключите режим хоста".into());
-    }
-    if state.settings.archived.is_some() {
-        return Err("Сначала завершите возврат мастерской с VPS.".into());
-    }
-    let mut peer = state
-        .pending
-        .take()
-        .filter(|p| p.address == address && tls::code(&p.pin) == code)
-        .ok_or("Заново проверьте адрес и код мастерской")?;
-    peer.finish_inspection().await?;
-    let mut settings = state.settings.clone();
-    settings.pins.insert(address, peer.pin.clone());
-    settings.peer = Some(peer);
-    settings.host = None;
-    settings.phone = None;
-    settings.save(&net.data)?;
-    state.settings = settings;
-    drop(state);
+    net.select_workshop(&address, &code, pin.as_deref(), manual.unwrap_or(false))
+        .await?;
     crate::system::restart_app(app);
     Ok(())
+}
+
+impl Network {
+    async fn select_workshop(
+        &self,
+        address: &str,
+        code: &str,
+        pin: Option<&str>,
+        manual: bool,
+    ) -> Result<(), String> {
+        let mut state = self.state.lock().await;
+        if state.host.is_some() {
+            return Err("Сначала отключите режим хоста".into());
+        }
+        if state.settings.archived.is_some() {
+            return Err("Сначала завершите возврат мастерской с VPS.".into());
+        }
+        // Держим тот же проверенный адрес и полный отпечаток до записи. При
+        // ошибке можно ввести новый код, не повторяя поиск в сети.
+        let mut peer = state
+            .pending
+            .as_ref()
+            .filter(|p| p.address == address && tls::code(&p.pin) == code)
+            .ok_or("Заново проверьте адрес и код мастерской")?
+            .clone();
+        let saved = state.settings.pins.get(address);
+        let verified = async {
+            if saved.is_some_and(|p| *p != peer.pin) {
+                return Err(CHANGED.into());
+            }
+            match (pin, manual) {
+                (Some(digits), false) => pairing::verify(&peer, digits).await?,
+                (None, true) => {}
+                (None, false) if saved.is_some() => {}
+                _ => return Err("Введите шесть цифр или выберите ручную сверку.".into()),
+            }
+            peer.finish_inspection().await
+        }
+        .await;
+        if let Err(reason) = verified {
+            if reason == CHANGED {
+                state.pending = None;
+                return Err("certificate_changed".into());
+            }
+            return Err(reason);
+        }
+        let mut settings = state.settings.clone();
+        settings.pins.insert(peer.address.clone(), peer.pin.clone());
+        settings.peer = Some(peer);
+        settings.host = None;
+        settings.phone = None;
+        settings.save(&self.data)?;
+        state.settings = settings;
+        state.pending = None;
+        Ok(())
+    }
 }
 
 #[tauri::command]

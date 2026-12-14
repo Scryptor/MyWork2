@@ -12,13 +12,20 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import { addresses, mobileLink, qrRows } from './address.js';
+	import { beginSupport, recordSupport } from '#lib/support/journal.js';
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
+	import { addresses, configuredOrigin, mobileLink } from './address.js';
+	import { formatPairingCode } from './pairing-code.js';
+	import TicketHelp from './TicketHelp.svelte';
+	import TicketQr from './TicketQr.svelte';
 
 	let { target, onclose }: { target: MobileTarget; onclose?: () => void } = $props();
 	const t = ru.mobile;
 	const login = $derived(target.kind === 'login');
 	let origins = $state.raw<string[]>([]);
 	let origin = $state<string | null>(null);
+	let chosen: string | null = null;
+	const choosing = $derived(!origin && origins.length > 1);
 	let ticket = $state.raw<Awaited<ReturnType<typeof createTicket>>>();
 	let busy = $state(true);
 	let problem = $state('');
@@ -32,24 +39,34 @@
 	let destroyed = false;
 	let closing: Promise<void> | undefined;
 	let pending: Promise<void> | undefined;
-	const rows = $derived(
-		!closed && ticket && origin && seconds > 0 && result.kind === 'pending'
-			? qrRows(mobileLink(origin, target, ticket.code))
-			: []
+	let slow = $state(false);
+	let pollProblem = $state('');
+	let showJournal = $state(false);
+	let openedCamera = $state(false);
+	let retryAt = 0;
+	let hintAt = 0;
+	const active = $derived(
+		!!ticket && !closed && !busy && !problem && seconds > 0 && result.kind === 'pending'
 	);
-	const path = $derived(
-		rows
-			.map((row, y) =>
-				Array.from(
-					row.matchAll(/1+/g),
-					(m) => 'M' + m.index + ' ' + y + 'h' + m[0].length + 'v1h-' + m[0].length + 'z'
-				).join('')
-			)
-			.join('')
-	);
+	const camera = $derived(result.kind === 'camera' && seconds > 0);
+	const helpStatus = $derived.by(() => {
+		if (hint || problem) return hint || problem;
+		if (busy || closed) return ru.common.loading;
+		if (choosing) return ru.network.selectNetwork;
+		if (result.kind === 'signed_in') return t.confirmed;
+		if (camera) return pollProblem || t.cameraReady;
+		if (openedCamera) return t.cameraEnded;
+		if (seconds <= 0) return login ? t.expired : t.cameraExpired;
+		if (result.kind === 'closed') return t.codeClosed;
+		return pollProblem || (login ? t.waiting : t.waitingCamera);
+	});
 
 	function updateTime() {
-		seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+		const now = Date.now();
+		const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
+		if (active && remaining === 0) recordSupport('qrExpired');
+		seconds = remaining;
+		slow = now >= hintAt;
 	}
 
 	function stopChecking() {
@@ -60,43 +77,77 @@
 
 	async function tick() {
 		updateTime();
-		if (!watching || checking || !ticket || document.hidden) return;
+		if (!watching || checking || !ticket || document.hidden || Date.now() < retryAt) return;
 		const request = new AbortController();
 		checking = request;
 		const started = Date.now();
-		const timeout = setTimeout(() => request.abort(), 5000);
+		const finish = beginSupport();
+
+		function failed(message: string, status?: number) {
+			if (!pollProblem) finish('qrPollingError', status);
+			pollProblem = message;
+			// Если связь восстановится, уже открытый предпросмотр останется доступен.
+			showJournal = true;
+		}
+		function release() {
+			if (checking !== request) return;
+			checking = undefined;
+			// Последняя проверка учитывает вход у самой границы срока QR.
+			if (result.kind === 'camera' || started >= deadline + 3000) watching = false;
+		}
+		const timeout = setTimeout(() => {
+			if (checking !== request) return;
+			request.abort();
+			failed(t.pollFailed);
+			release();
+		}, 5000);
 		try {
 			const next = await ticket.status(request.signal);
 			// Старый ответ может прийти уже после перевыпуска или закрытия окна.
-			if (request.signal.aborted || next.kind === 'pending') return;
+			if (request.signal.aborted) return;
+			pollProblem = '';
+			if (next.kind === 'pending') return;
 			watching = false;
+			if (next.kind !== result.kind) {
+				if (next.kind === 'signed_in') finish('signedIn');
+				else if (next.kind === 'camera') finish('cameraReady');
+				else if (seconds > 0) finish('qrClosed');
+			}
 			result = next;
 			if (next.kind === 'camera') {
+				openedCamera = true;
 				deadline = started + next.ttl_seconds * 1000;
 				updateTime();
 			}
 		} catch (error) {
 			if (request.signal.aborted) return;
-			// На сервере прежней версии остаётся обычный отсчёт. При обрыве
-			// связи повторяем проверку, не отзывая пригодный для входа код.
-			if (error instanceof ApiError && error.status === 404) watching = false;
-			if (error instanceof ApiError && error.status === 401) {
+			// На старом сервере остаётся обычный отсчёт. При обрыве связи
+			// повторяем проверку, не отзывая пригодный для входа код.
+			const status = error instanceof ApiError ? error.status : undefined;
+			if (status === 401) {
 				watching = false;
+				pollProblem = '';
 				result = { kind: 'closed' };
+				finish('qrClosed', status);
+			} else if (status === 404) {
+				watching = false;
+				failed(t.pollUnavailable, status);
+			} else if (error instanceof ApiError && status === 429) {
+				retryAt = Date.now() + 1000 * (error.body?.retry_after_secs ?? 60);
+				failed(t.pollLimit, status);
+			} else {
+				failed(t.pollFailed, status);
 			}
 		} finally {
 			clearTimeout(timeout);
-			if (checking === request) {
-				checking = undefined;
-				// Последняя проверка учитывает вход у самой границы срока QR.
-				if (result.kind === 'camera' || started >= deadline + 3000) watching = false;
-			}
+			release();
 		}
 	}
 
 	// После десятого фото сервер закрывает камеру досрочно. Проверяем по
 	// сигналу о снимке и при возвращении в окно, без опроса все десять минут.
 	function recheck() {
+		if (busy || closed) return;
 		if (!document.hidden && result.kind === 'camera') {
 			stopChecking();
 			watching = true;
@@ -106,31 +157,43 @@
 
 	async function issue() {
 		stopChecking();
-		result = { kind: 'pending' };
+		const finish = beginSupport();
 		busy = true;
 		problem = '';
+		pollProblem = '';
+		showJournal = false;
+		retryAt = 0;
+		hint = '';
 		try {
 			if (ticket) {
 				await ticket.revoke();
 				ticket = undefined;
+				result = { kind: 'pending' };
+				openedCamera = false;
 			}
 			// До перевыпуска кода хост мог отключить HTTP или сменить адрес.
 			const network = isTauri() ? await status() : window.location.origin;
 			origins = addresses(network, target.kind);
-			if (!origin || !origins.includes(origin)) origin = origins[0] ?? null;
-			if (!origin) {
+			if (chosen && !origins.includes(chosen)) chosen = null;
+			const preferred = configuredOrigin(network, target.kind);
+			origin = chosen ?? (origins.length === 1 || origins[0] === preferred ? origins[0]! : null);
+			if (!origins.length) {
 				hint =
 					typeof network === 'string' ? t.https : network.mode === 'local' ? t.local : t.noAddress;
+				finish('qrFailed');
 				return;
 			}
-			if (closed) return;
+			if (!origin || closed) return;
 			const start = Date.now();
 			ticket = await createTicket(target);
 			deadline = start + 1000 * ticket.ttl_seconds;
+			hintAt = start + 15_000;
 			updateTime();
 			watching = !closed;
-		} catch {
+			if (!closed) finish(seconds ? 'qrIssued' : 'qrExpired');
+		} catch (error) {
 			problem = ticket ? t.revokeFailed : t.failed;
+			finish('qrFailed', error instanceof ApiError ? error.status : undefined);
 		} finally {
 			busy = false;
 		}
@@ -141,11 +204,18 @@
 			pending = undefined;
 		});
 	}
+	function chooseOrigin(next: string | null) {
+		if (!next || busy || closed) return;
+		chosen = next;
+		origin = next;
+		if (!ticket) refresh();
+	}
 	function close() {
 		if (closed) return;
 		closed = true;
 		stopChecking();
 		result = { kind: 'pending' };
+		openedCamera = false;
 		closing = (async () => {
 			if (pending) await pending;
 			if (ticket) {
@@ -187,19 +257,21 @@
 		<Callout tone="info">{hint}</Callout>
 	{:else if result.kind === 'signed_in'}
 		<Callout tone="success" title={t.connected}>{t.signedIn}</Callout>
-	{:else if result.kind === 'camera' || (!login && result.kind === 'closed')}
-		{#if result.kind === 'camera' && seconds > 0}
+	{:else if openedCamera}
+		{#if camera}
 			<Callout tone="success" title={t.connected}>{t.cameraReady}</Callout>
 			<p class="notice">{t.replaceCamera}</p>
 		{:else}
 			<Callout tone="info">{t.cameraEnded}</Callout>
 		{/if}
+		{#if problem}<Callout tone="danger">{problem}</Callout>{/if}
 		{@render actions()}
 	{:else}
 		{#if origins.length > 1}
 			<Select
 				label={t.address}
-				bind:value={origin}
+				bind:value={() => origin, chooseOrigin}
+				disabled={busy || closed}
 				items={origins.map((value) => ({ value, label: value }))}
 			/>
 		{:else if origin}
@@ -209,21 +281,19 @@
 			<Callout tone="danger">{problem}</Callout>
 		{:else if busy || closed}
 			<p role="status">{ru.common.loading}</p>
-		{:else if rows.length}
+		{:else if choosing}
+			<p>{ru.network.selectNetwork}</p>
+		{:else if active && ticket && origin}
 			{#if origin?.startsWith('http://')}
 				<Callout tone="warning">{t.httpWarning}</Callout>
 			{/if}
 			<p>{login ? t.scan : t.photo}</p>
-			<svg
-				role="img"
-				aria-label={login ? t.qrLogin : t.qrCapture}
-				viewBox={'0 0 ' + rows.length + ' ' + rows.length}
-				shape-rendering="crispEdges"
-			>
-				<path d={path} />
-			</svg>
+			<TicketQr
+				link={mobileLink(origin, target, ticket.code)}
+				label={login ? t.qrLogin : t.qrCapture}
+			/>
 			{#if login && ticket?.pin}
-				<strong class="pin">{ticket.pin}</strong>
+				<strong class="pin">{formatPairingCode(ticket.pin)}</strong>
 				<p class="notice">{t.warning}</p>
 			{/if}
 		{:else if result.kind === 'closed' && seconds > 0}
@@ -231,8 +301,24 @@
 		{:else}
 			<Callout tone="info">{login ? t.expired : t.cameraExpired}</Callout>
 		{/if}
-		{@render actions()}
+		{#if !choosing || problem}{@render actions()}{/if}
 	{/if}
+	{#if pollProblem}
+		<p class="notice" role="status">{pollProblem}</p>
+	{:else if active && slow}
+		<p class="notice" role="status">{t.slow}</p>
+	{/if}
+	<div class="support">
+		<TicketHelp
+			{login}
+			{origin}
+			{active}
+			status={helpStatus}
+			seconds={active || camera ? seconds : 0}
+			warning={!!(pollProblem || problem)}
+		/>
+		{#if showJournal || problem || hint}<SupportJournal section="phone" />{/if}
+	</div>
 </div>
 
 {#snippet actions()}
@@ -262,14 +348,16 @@
 		margin: 0;
 		text-wrap: pretty;
 	}
-	svg {
-		display: block;
-		width: min(100%, var(--qr-width));
-		aspect-ratio: 1;
-		justify-self: center;
-		fill: var(--qr-ink);
-		background: var(--qr-background);
-		border-radius: var(--radius-md);
+	.support {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--border);
+	}
+	.support :global(.btn.ghost) {
+		color: var(--accent-text);
 	}
 	.pin {
 		font-size: var(--text-2xl);

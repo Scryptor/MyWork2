@@ -1,4 +1,6 @@
 mod lan;
+mod pairing;
+mod ports;
 use super::*;
 use axum::http::{HeaderMap, StatusCode};
 use tokio::net::TcpListener;

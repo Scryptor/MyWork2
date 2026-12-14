@@ -8,6 +8,8 @@
 // - a tab of its own (signed in without «remember», sessionStorage) is reset too when another user signs
 //   in to the shared storage: a shared computer must not keep the earlier employee open;
 // - a page without a session (the login page) takes a session that appears (`setSessionFoundHandler`).
+import { resetSupport } from '#lib/support/journal.js';
+
 const KEY = 'mw.session';
 
 /** Why a page's session is over: it expired (in another tab), or another tab signed out / in as someone else. */
@@ -85,6 +87,14 @@ let kept = held !== null;
 let onLost: (reason: LostReason, token: string) => void = () => {};
 let onFound: () => void = () => {};
 
+// Вход и смена токена в другой вкладке возможны без общего resetSession().
+// Журналу передаём только сам факт смены сеанса.
+function replaceSession(next: StoredSession | null) {
+	const changed = held?.token !== next?.token;
+	held = next;
+	if (changed) resetSupport();
+}
+
 /** The token of this page's session; null: nobody is signed in here. */
 export function getToken(): string | null {
 	return held?.token ?? null;
@@ -96,7 +106,7 @@ export function getToken(): string | null {
  */
 export function setToken(token: string, remember: boolean, userId: number | null): void {
 	const value = JSON.stringify({ token, user_id: userId });
-	held = { token, userId };
+	replaceSession({ token, userId });
 	try {
 		if (remember) {
 			// This tab's own copy (an earlier session without «remember») would be read first.
@@ -129,7 +139,7 @@ export function clearToken(): void {
 	const mine = held?.token;
 	for (const storage of STORAGES)
 		if (mine !== undefined && parse(read(storage))?.token === mine) remove(storage);
-	held = null;
+	replaceSession(null);
 }
 
 /**
@@ -172,7 +182,7 @@ export function followStorage(): boolean {
 		return false;
 	}
 	if (now !== null && now.userId !== null && now.userId === held.userId) {
-		held = now;
+		replaceSession(now);
 		return false;
 	}
 	return true;
@@ -192,7 +202,7 @@ export function loseSession(): void {
 	}
 	// A tab's own copy would be taken up again by the login page; the shared one is another tab's.
 	if (parse(read(() => sessionStorage))?.token === token) remove(() => sessionStorage);
-	held = null;
+	replaceSession(null);
 	onLost(reason, token);
 }
 
@@ -204,7 +214,7 @@ export function adoptStored(): StoredSession | null {
 	if (held !== null) return held;
 	const now = stored();
 	if (now === null) return null;
-	held = now;
+	replaceSession(now);
 	kept = true;
 	return now;
 }

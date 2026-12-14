@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test as base, type Page } from '@playwright/test';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken } from './support/api';
 import { adminOrigin } from './support/fresh';
@@ -18,7 +19,7 @@ async function invite(page: Page, http?: LanOptions) {
 	await connect.click();
 	const dialog = page.getByRole('dialog', { name: 'Подключить телефон' });
 	const qr = dialog.getByRole('img', { name: 'QR-код для входа' });
-	const digits = dialog.getByText(/^\d{6}$/);
+	const digits = dialog.getByText(/^\d{3}–\d{3}$/);
 	const timer = dialog.getByText(/^Осталось \d+:\d{2}$/);
 	const link = await readLink(qr);
 	const pin = await digits.innerText();
@@ -54,7 +55,7 @@ test('QR для входа по HTTP сохраняет порт и открыв
 			phone.getByRole('checkbox', { name: 'Запомнить на этом устройстве' })
 		).not.toBeChecked();
 		await expectPending();
-		await phone.getByLabel('Код с компьютера').fill(pin);
+		await phone.getByLabel('Код с компьютера').fill(pin.replace('–', ' '));
 		await phone.getByRole('button', { name: 'Войти', exact: true }).tap();
 		await expect(phone).toHaveURL(link.origin + '/orders');
 		await closeConnected();
@@ -122,7 +123,7 @@ test('после неверного PIN новый QR работает в той
 		const field = phone.getByLabel('Код с компьютера');
 		const enter = phone.getByRole('button', { name: 'Войти', exact: true });
 		await phone.goto(link.pathname + link.hash);
-		await field.fill(pin === '000000' ? '111111' : '000000');
+		await field.fill(pin === '000–000' ? '111–111' : '000–000');
 		await enter.click();
 		await expect(phone.getByText(/Не удалось войти/)).toBeVisible();
 		const dialog = page.getByRole('dialog', { name: 'Подключить телефон' });
@@ -134,11 +135,78 @@ test('после неверного PIN новый QR работает в той
 		await expect(phone).toHaveURL(/\/pair$/);
 		await expect(field).toHaveValue('');
 		await expectPending();
-		await field.fill(await dialog.getByText(/^\d{6}$/).innerText());
+		await field.fill(await dialog.getByText(/^\d{3}–\d{3}$/).innerText());
 		await enter.click();
 		await expect(phone).toHaveURL(/\/orders$/);
 		await closeConnected();
 	} finally {
 		await phone.close();
 	}
+});
+
+test('проверка с телефона и сохранение журнала не расходуют приглашение', async ({
+	page,
+	browser
+}) => {
+	const { link, pin, expectPending, closeConnected } = await invite(page, {
+		port: 8080,
+		photos_only: false
+	});
+	const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+	await click('Не получается подключиться?');
+	await click('Страница долго загружается');
+	await click('Проверить связь с телефона');
+	const check = await readLink(page.getByRole('img', { name: 'QR-код для проверки связи' }));
+	expect(check.href).toBe(link.origin + '/pair?check=1');
+	await withLanPhone(browser, page, check, async (phone) => {
+		await expect(phone.getByRole('heading', { name: 'Страница открылась' })).toBeVisible();
+		const requests: string[] = [];
+		phone.on('request', (req) => {
+			const path = new URL(req.url()).pathname;
+			if (path.startsWith('/api/')) requests.push(path);
+		});
+		await phone.reload();
+		await expect(phone.getByRole('heading', { name: 'Страница открылась' })).toBeVisible();
+		expect(requests).toEqual([]);
+		await expect(phone.getByLabel('Код с компьютера')).toHaveCount(0);
+		expect(await sessionToken(phone)).toBeNull();
+		await click('Страница открылась');
+		await expect(page.getByText('Телефон подключён', { exact: true })).toHaveCount(0);
+		await click('Журнал для поддержки');
+		const journal = page.getByRole('dialog', { name: 'Журнал для поддержки' });
+		const preview = await journal.getByLabel('Содержимое файла').inputValue();
+		const downloading = page.waitForEvent('download');
+		await click('Сохранить журнал (.txt)');
+		const download = await downloading;
+		expect(download.suggestedFilename()).toMatch(/\.txt$/);
+		const text = await readFile(await download.path(), 'utf8');
+		expect(text).toBe(preview);
+		expect(text).toContain('Пользователь подтвердил открытие проверочной страницы');
+		expect(text).toContain('Вход · HTTP · порт 8080');
+		expect(text).not.toContain('Подтверждён вход с телефона');
+		const session = await sessionToken(page);
+		expect(session).toBeTruthy();
+		for (const secret of [
+			session!,
+			link.hash.slice(1),
+			pin,
+			pin.replace('–', ''),
+			link.hostname,
+			E2E_ADMIN_LOGIN,
+			E2E_ADMIN_PASSWORD
+		]) {
+			expect(text).not.toContain(secret);
+		}
+		await journal.getByRole('button', { name: 'Закрыть', exact: true }).first().click();
+		await click('Вернуться к QR-коду');
+		await expectPending();
+		expect((await readLink(page.getByRole('img', { name: 'QR-код для входа' }))).href).toBe(
+			link.href
+		);
+		await phone.goto(link.href);
+		await phone.getByLabel('Код с компьютера').fill(pin);
+		await phone.getByRole('button', { name: 'Войти', exact: true }).tap();
+		await expect(phone).toHaveURL(link.origin + '/orders');
+		await closeConnected();
+	});
 });

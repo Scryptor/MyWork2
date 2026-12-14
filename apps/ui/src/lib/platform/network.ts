@@ -14,7 +14,33 @@ export interface Candidate {
 	code: string;
 	known: boolean;
 	changed: boolean;
+	vps: boolean;
 }
+
+export interface DesktopPairing {
+	id: string;
+	pin: string;
+	ttl_seconds: number;
+}
+
+export interface PortRequest {
+	host: number;
+	phone: (PhoneAddress & { secure: boolean }) | null;
+}
+
+export interface AvailablePorts {
+	host: number;
+	phone: number | null;
+}
+
+export const checkNetworkPorts = (request: PortRequest) =>
+	desktopCommand<AvailablePorts>('check_network_ports', { token: getToken() ?? '', request });
+export const startDesktopPairing = () =>
+	desktopCommand<DesktopPairing>('start_desktop_pairing', { token: getToken() ?? '' });
+export const desktopPairingActive = (id: string) =>
+	desktopCommand<boolean>('desktop_pairing_active', { token: getToken() ?? '', id });
+export const cancelDesktopPairing = (id: string) =>
+	desktopCommand('cancel_desktop_pairing', { token: getToken() ?? '', id });
 
 export interface PhoneAddress {
 	ip: string;
@@ -87,8 +113,9 @@ export const inspectWorkshop = (address: string) =>
 	desktopCommand<Candidate>('inspect_workshop', { address });
 export const forgetWorkshop = (address: string, code: string) =>
 	desktopCommand('forget_workshop', { address, code });
-export const useWorkshop = (address: string, code: string) =>
-	desktopCommand('use_workshop', { address, code });
+export type WorkshopProof = { pin: string } | { manual: true };
+export const useWorkshop = (address: string, code: string, proof?: WorkshopProof) =>
+	desktopCommand('use_workshop', { address, code, ...proof });
 export const leaveWorkshop = (forget: boolean) => desktopCommand('leave_workshop', { forget });
 
 export async function prepareTransfer(): Promise<[string, TransferReport] | null> {

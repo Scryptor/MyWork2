@@ -1,0 +1,171 @@
+import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { adoptStored, clearToken, setToken } from '#lib/api/session.js';
+import { resetSession } from '#lib/app/session-reset.js';
+import { beginSupport, recordSupport, supportReport } from './journal.js';
+import SupportJournal from './SupportJournal.svelte';
+
+afterEach(() => {
+	clearToken();
+	localStorage.clear();
+	resetSession();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+const button = (name: string) => screen.getByRole('button', { name });
+const preview = () =>
+	screen.getByRole('textbox', { name: 'Содержимое файла' }) as HTMLTextAreaElement;
+
+it.each(['вход', 'принятие сеанса', 'новый токен', 'выход', 'смена пользователя'])(
+	'%s закрывает журнал и сбрасывает события без общей очистки приложения',
+	async (change) => {
+		if (!['вход', 'принятие сеанса'].includes(change)) setToken('one', true, 1);
+		const finish = beginSupport();
+		recordSupport('qrIssued');
+		render(SupportJournal);
+		await userEvent.click(button('Журнал для поддержки'));
+		expect(preview().value).toContain('Показан QR-код');
+		if (change === 'вход') setToken('two', false, 2);
+		else {
+			if (change === 'выход') localStorage.removeItem('mw.session');
+			else
+				localStorage.setItem(
+					'mw.session',
+					JSON.stringify({
+						token: 'two',
+						user_id: change === 'новый токен' ? 1 : 2
+					})
+				);
+			if (change === 'принятие сеанса') adoptStored();
+			else window.dispatchEvent(new StorageEvent('storage', { key: 'mw.session' }));
+		}
+		finish('signedIn');
+		expect(supportReport().text).toContain('Нет событий');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	}
+);
+
+it('повторная запись того же токена оставляет события', () => {
+	setToken('one', true, 1);
+	recordSupport('phoneHelp');
+	setToken('one', true, 1);
+	expect(supportReport().text).toContain('Открыта помощь');
+});
+
+it('без связи скачивает и копирует точно просмотренный текст, предлагает только личные контакты автора', async () => {
+	const user = userEvent.setup();
+	const fetch = vi.fn().mockRejectedValue(new Error('offline'));
+	vi.stubGlobal('fetch', fetch);
+	const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+	let saved: Blob | undefined;
+	let name = '';
+	URL.createObjectURL = (blob) => {
+		if (blob instanceof Blob) saved = blob;
+		return 'blob:test';
+	};
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		name = this.download;
+	});
+
+	recordSupport('qrIssued');
+	recordSupport('hostStarted');
+	render(SupportJournal, { props: { section: 'phone', label: 'Помощь и журнал' } });
+	await user.click(button('Помощь и журнал'));
+	await screen.findByRole('dialog', { name: 'Журнал для поддержки' });
+	const shown = preview().value;
+	expect(preview()).toHaveAttribute('readonly');
+	expect(shown).toContain('Показан QR-код');
+	expect(shown).not.toContain('Включён доступ с других компьютеров');
+	recordSupport('qrExpired');
+	await user.click(button('Скопировать текст'));
+	expect(copy).toHaveBeenCalledExactlyOnceWith(shown);
+	await user.click(button('Сохранить журнал (.txt)'));
+	expect(name).toMatch(/^MyWork-\d{4}-\d{2}-\d{2}-\d{4}\.txt$/);
+	expect(saved?.type).toBe('text/plain;charset=utf-8');
+	expect(await saved?.text()).toBe(shown);
+	expect(screen.getByText(name)).toBeVisible();
+	expect(screen.getByText(/скрепк/)).toBeVisible();
+	const links = screen.getAllByRole('link');
+	expect(links.map((link) => link.getAttribute('href')).sort()).toEqual([
+		'https://t.me/scrpto89',
+		'https://vk.com/scrypto'
+	]);
+	for (const link of links)
+		expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'));
+	expect(fetch).not.toHaveBeenCalled();
+});
+
+it('ошибка скачивания оставляет возможность передать текст, в программе ссылки открывает система', async () => {
+	const user = userEvent.setup();
+	vi.stubGlobal('__TAURI_INTERNALS__', {});
+	vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+	URL.createObjectURL = () => {
+		throw new Error('secret');
+	};
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	await user.click(button('Сохранить журнал (.txt)'));
+	expect(await screen.findByText(/Не удалось начать загрузку/)).toBeVisible();
+	expect(screen.queryByText(/secret/)).toBeNull();
+	await user.click(button('Скопировать текст'));
+	expect(await screen.findByText(/Вставьте скопированный текст/)).toBeVisible();
+	for (const link of screen.getAllByRole('link')) {
+		expect(link).not.toHaveAttribute('target', '_blank');
+		expect(link).toHaveAttribute('rel', expect.stringContaining('external'));
+	}
+});
+
+it('при запрете копирования выделяет текст для ручного копирования и при выходе закрывает окно', async () => {
+	const user = userEvent.setup();
+	vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+	recordSupport('networkOpen');
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	await user.click(button('Скопировать текст'));
+	expect(await screen.findByText(/Скопируйте выделенный текст/)).toBeVisible();
+	expect(preview()).toHaveFocus();
+	expect(preview().selectionEnd - preview().selectionStart).toBe(preview().value.length);
+	resetSession();
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	await user.click(button('Журнал для поддержки'));
+	expect(preview().value).toContain('Нет событий');
+});
+
+it('показывает подсказку на узком экране и не заменяет её запоздалым ответом буфера обмена', async () => {
+	const user = userEvent.setup();
+	const pending = Promise.withResolvers<void>();
+	vi.spyOn(navigator.clipboard, 'writeText').mockReturnValue(pending.promise);
+	const scroll = vi.fn();
+	Element.prototype.scrollIntoView = scroll;
+	URL.createObjectURL = () => 'blob:test';
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	await user.click(button('Скопировать текст'));
+	await user.click(button('Сохранить журнал (.txt)'));
+	pending.resolve();
+	await pending.promise;
+	await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest' }));
+	expect(screen.getByText(/скрепк/)).toBeVisible();
+});
+
+it('при смене раздела обновляет предпросмотр и убирает сообщение от предыдущего файла', async () => {
+	const user = userEvent.setup();
+	vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+	recordSupport('networkOpen');
+	recordSupport('phoneHelp');
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	await user.click(button('Скопировать текст'));
+	expect(await screen.findByText('Текст скопирован')).toBeVisible();
+	Element.prototype.scrollIntoView ??= () => {};
+	screen.getByRole('combobox', { name: 'Раздел' }).focus();
+	await user.keyboard('{Enter}{ArrowDown}{Enter}');
+	expect(preview().value).not.toContain('Открыты настройки сети');
+	expect(preview().value).toContain('Открыта помощь');
+	expect(screen.queryByText('Текст скопирован')).toBeNull();
+});

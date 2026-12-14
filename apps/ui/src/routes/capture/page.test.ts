@@ -9,6 +9,13 @@ import * as transport from '#lib/mobile/transport.js';
 import Page from './+page.svelte';
 
 const { openCamera, upload } = vi.hoisted(() => ({ openCamera: vi.fn(), upload: vi.fn() }));
+vi.mock('$app/state', () => ({
+	page: {
+		get url() {
+			return new URL(location.href);
+		}
+	}
+}));
 vi.mock('#lib/api/mobile.js', () => ({ openCamera }));
 vi.mock('#lib/api/attachments.js', () => ({ uploadMobilePhoto: upload }));
 
@@ -98,7 +105,7 @@ it('без видеопотока открывает системную каме
 it('не отправляет снимок, если срок доступа истёк в системной камере', async () => {
 	vi.useFakeTimers();
 	render(Page, {}, { wrapper: Tooltip.Provider });
-	await vi.advanceTimersByTimeAsync(0);
+	await vi.waitFor(() => expect(cameraButton()).toBeEnabled());
 	await fireEvent.click(cameraButton());
 	const camera = screen.getByLabelText('Снимок с камеры');
 	vi.setSystemTime(Date.now() + 601_000);
@@ -147,8 +154,7 @@ it('разрешает повтор при сбое сети и закрывае
 it('возврат после истечения срока не продлевает разрешение', async () => {
 	vi.useFakeTimers();
 	render(Page, {}, { wrapper: Tooltip.Provider });
-	await vi.advanceTimersByTimeAsync(0);
-	expect(cameraButton()).toBeEnabled();
+	await vi.waitFor(() => expect(cameraButton()).toBeEnabled());
 	vi.setSystemTime(Date.now() + 601_000);
 	document.dispatchEvent(new Event('visibilitychange'));
 	await tick();
@@ -164,4 +170,70 @@ it('после десятого снимка не предлагает нову�
 	}
 	await screen.findByText('Отправлено фото: 10 из 10');
 	expect(screen.queryByLabelText('Файл снимка')).toBeNull();
+});
+
+it('на проверочной странице нет обмена QR, камеры, загрузки и данных сотрудника', async () => {
+	setToken('employee', true, 9);
+	history.replaceState(null, '', '/capture?check=1#' + code);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	expect(await screen.findByRole('heading', { name: 'Страница открылась' })).toBeVisible();
+	expect(location.hash).toBe('');
+	expect(openCamera).not.toHaveBeenCalled();
+	expect(upload).not.toHaveBeenCalled();
+	expect(screen.queryByLabelText('Файл снимка')).toBeNull();
+	expect(screen.queryByRole('button')).toBeNull();
+	expect(getToken()).toBe('employee');
+});
+
+it('объясняет ограничение попыток открытия камеры и даёт журнал', async () => {
+	openCamera.mockRejectedValueOnce(new ApiError(429, 'too_many_attempts', '', null));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	expect(await screen.findByText(/Слишком много попыток/)).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Журнал для поддержки' })).toBeEnabled();
+	expect(openCamera).toHaveBeenCalledOnce();
+});
+
+const nextCode = 'cd'.repeat(32);
+function scanNext() {
+	history.replaceState(null, '', '/capture#' + nextCode);
+	window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+it('при смене QR очищает фрагмент, счётчик и старую камеру до первого снимка в новой форме', async () => {
+	openCamera.mockResolvedValueOnce({ token: 'old', ttl_seconds: 600 });
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	const oldInput = screen.getByLabelText('Файл снимка');
+	await choose();
+	await screen.findByText('Отправлено фото: 1 из 10');
+	scanNext();
+	expect(location.hash).toBe('');
+	await waitFor(() => expect(openCamera).toHaveBeenLastCalledWith(nextCode));
+	expect(oldInput).not.toBeInTheDocument();
+	await fireEvent.change(oldInput, { target: { files: [photo] } });
+	expect(upload).toHaveBeenCalledOnce();
+	await screen.findByText('Отправлено фото: 0 из 10');
+	await choose();
+	expect(upload).toHaveBeenLastCalledWith('camera', photo);
+});
+
+it('запоздалое разрешение первой камеры не подменяет второе', async () => {
+	const first = Promise.withResolvers<{ token: string; ttl_seconds: number }>();
+	openCamera.mockReturnValueOnce(first.promise);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await waitFor(() => expect(openCamera).toHaveBeenCalledWith(code));
+	scanNext();
+	await screen.findByRole('button', { name: 'Снять фото' });
+	first.resolve({ token: 'old', ttl_seconds: 600 });
+	await first.promise;
+	await choose();
+	expect(upload).toHaveBeenCalledExactlyOnceWith('camera', photo);
+});
+
+it('если QR сменился во время загрузки модуля, открывает только последнюю камеру', async () => {
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	scanNext();
+	await screen.findByRole('button', { name: 'Снять фото' });
+	expect(location.hash).toBe('');
+	expect(openCamera).toHaveBeenCalledExactlyOnceWith(nextCode);
 });

@@ -27,12 +27,14 @@
 		firstRun = false,
 		connecting = false,
 		archived = false,
+		onbusy,
 		oncancel
 	}: {
 		status: VpsStatus;
 		firstRun?: boolean;
 		connecting?: boolean;
 		archived?: boolean;
+		onbusy?: (value: boolean) => void;
 		oncancel: () => void;
 	} = $props();
 
@@ -81,12 +83,17 @@
 	let auto = $state(true);
 	let alive = true;
 
+	$effect(() => {
+		onbusy?.(!!busy || connectingNow || editing);
+	});
+
 	function clear() {
 		denied = true;
 		alive = false;
 	}
 	const unsubscribe = onSessionReset(clear);
 	onDestroy(() => {
+		onbusy?.(false);
 		unsubscribe();
 		clear();
 	});

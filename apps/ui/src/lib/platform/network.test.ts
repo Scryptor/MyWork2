@@ -71,3 +71,35 @@ it('передаёт в программу настройки HTTP и дейст
 		['set_lan_http', { token: 'test-next', config: null }]
 	]);
 });
+
+it('проверяет порты и передаёт PIN отдельно от ручной сверки', async () => {
+	const commands: [string, unknown][] = [];
+	mockIPC((command, args) => {
+		commands.push([command, args]);
+		return null;
+	});
+	const {
+		startDesktopPairing,
+		cancelDesktopPairing,
+		desktopPairingActive,
+		checkNetworkPorts,
+		useWorkshop
+	} = await import('./network.js');
+	const request = { host: 8443, phone: { ip: '192.168.10.2', port: 9443, secure: true } };
+	const address = '192.168.10.2:8443';
+	setToken('test-session', false, 1);
+	await checkNetworkPorts(request);
+	await startDesktopPairing();
+	await desktopPairingActive('test-id');
+	await cancelDesktopPairing('test-id');
+	await useWorkshop(address, 'ABCD', { pin: '000015' });
+	await useWorkshop(address, 'ABCD', { manual: true });
+	expect(commands).toEqual([
+		['check_network_ports', { token: 'test-session', request }],
+		['start_desktop_pairing', { token: 'test-session' }],
+		['desktop_pairing_active', { token: 'test-session', id: 'test-id' }],
+		['cancel_desktop_pairing', { token: 'test-session', id: 'test-id' }],
+		['use_workshop', { address, code: 'ABCD', pin: '000015' }],
+		['use_workshop', { address, code: 'ABCD', manual: true }]
+	]);
+});

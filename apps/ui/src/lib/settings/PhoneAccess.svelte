@@ -1,11 +1,18 @@
 <!-- Одинаковые настройки при запуске хоста и при включении порта телефона отдельно. -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { getToken } from '#lib/api/session.js';
+	import { sessionEpoch } from '#lib/app/session-reset.js';
+	import { beginSupport } from '#lib/support/journal.js';
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import Server from '@lucide/svelte/icons/server';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { ru } from '#lib/i18n/ru.js';
 	import { lanIps, phoneOrigin } from '#lib/mobile/address.js';
 	import {
 		exportPhoneCa,
+		checkNetworkPorts,
+		type AvailablePorts,
 		pickPhonePem,
 		setHost,
 		setLanHttp,
@@ -24,12 +31,14 @@
 
 	let {
 		connection,
+		goal = 'computers',
 		manage,
 		busy,
 		error = $bindable(''),
 		onaction
 	}: {
 		connection: Exclude<NetworkStatus, { mode: 'client' }>;
+		goal?: 'computers' | 'login' | 'photo';
 		manage: boolean;
 		busy: string;
 		error: string;
@@ -42,12 +51,24 @@
 	const problem = $derived(host?.phone_problem);
 	const ips = $derived(lanIps(connection.addresses ?? []));
 	const choices = $derived([
-		...(!host ? [{ value: 'off', label: t.phoneNone }] : []),
 		...(!problem ? [{ value: 'http', label: t.phoneHttp }] : []),
 		{ value: 'create', label: t.phoneHttps },
 		{ value: 'custom', label: t.phoneOwn }
 	]);
-	let mode = $derived(choices[0]!.value);
+	let mode = $derived(
+		goal === 'computers' ? 'off' : goal === 'photo' && !problem ? 'http' : 'create'
+	);
+	let details = $state(false);
+	let suggestion = $state.raw<AvailablePorts>();
+	let checking = $state(false);
+	let active = true;
+	onDestroy(() => {
+		active = false;
+	});
+	function resetSuggestion() {
+		error = '';
+		suggestion = undefined;
+	}
 	let ip = $derived<string | null>(ips.length === 1 ? ips[0]! : null);
 	let hostPort = $state('8443');
 	let phonePort = $derived(mode === 'http' ? '80' : '9443');
@@ -57,12 +78,15 @@
 	let hostname = $state('');
 	let exported = $state<string | null>(null);
 	const incomplete = $derived(
-		mode !== 'off' && (!ip || (mode === 'custom' && (!chain || !keyFile)))
+		mode !== 'off' &&
+			(!ip ||
+				(mode === 'custom' && (!chain || !keyFile)) ||
+				(mode === 'http' && goal === 'login' && !allowLogin))
 	);
 
 	function choose(value: string) {
 		mode = value;
-		error = '';
+		resetSuggestion();
 		allowLogin = false;
 	}
 	function parsePort(value: string) {
@@ -72,12 +96,38 @@
 	}
 
 	function configure() {
+		if (incomplete) return;
 		onaction(async () => {
+			const epoch = sessionEpoch();
+			const token = getToken();
+			const record = beginSupport();
+			resetSuggestion();
 			const port = host?.port ?? parsePort(hostPort);
-			if (mode === 'off') return setHost(port);
-			if (!ip || !ips.includes(ip)) throw new Error(t.phoneNoAddress);
-			const value = parsePort(phonePort);
+			const value = mode === 'off' ? null : parsePort(phonePort);
+			if (value !== null && (!ip || !ips.includes(ip))) throw new Error(t.phoneNoAddress);
 			if (value === port) throw new Error(t.phonePortBusy);
+			checking = true;
+			let ports: AvailablePorts;
+			try {
+				ports = await checkNetworkPorts({
+					host: port,
+					phone: value !== null && ip ? { ip, port: value, secure: mode !== 'http' } : null
+				});
+			} catch (e) {
+				details = true;
+				throw e;
+			} finally {
+				checking = false;
+			}
+			if (!active || epoch !== sessionEpoch() || token !== getToken()) return;
+			if (ports.host !== port || ports.phone !== value) {
+				record('portsSuggested');
+				suggestion = ports;
+				return;
+			}
+			record('portsReady');
+			if (value === null) return setHost(port);
+			if (!ip) throw new Error(t.phoneNoAddress);
 			if (mode === 'http') {
 				const http = { ip, port: value, photos_only: !allowLogin };
 				return host ? setLanHttp(http) : setHost(port, { http });
@@ -86,6 +136,13 @@
 			if (mode === 'custom') phone.custom = { hostname: hostname.trim(), chain, key: keyFile };
 			return host ? setPhoneHttps(phone) : setHost(port, { phone });
 		});
+	}
+
+	function acceptPorts() {
+		if (!suggestion) return;
+		hostPort = String(suggestion.host);
+		if (suggestion.phone !== null) phonePort = String(suggestion.phone);
+		configure();
 	}
 
 	function stop() {
@@ -113,11 +170,13 @@
 	}
 </script>
 
-<div class="group" role="group" aria-label={t.phoneTitle}>
-	<div class="title">
-		{#if host}<h2>{t.phoneTitle}</h2>{:else}<strong>{t.phoneTitle}</strong>{/if}
-		<HelpHint title={t.phoneTitle} text={t.phoneHelp} />
-	</div>
+<div class="group" role="group" aria-label={goal === 'computers' ? t.host : t.phoneTitle}>
+	{#if goal !== 'computers'}
+		<div class="title">
+			{#if host}<h2>{t.phoneTitle}</h2>{:else}<strong>{t.phoneTitle}</strong>{/if}
+			<HelpHint title={t.phoneTitle} text={t.phoneHelp} />
+		</div>
+	{/if}
 	{#if endpoint}
 		{#if !ips.includes(endpoint.ip)}
 			<Callout tone="warning">{host?.http ? t.httpLost : t.phoneLost}</Callout>
@@ -158,49 +217,59 @@
 			</div>{/if}
 	{:else if manage}
 		{#if problem}<Callout tone="warning">{problem}</Callout>{/if}
-		<div>
-			<SegmentedControl
-				label={t.phoneMode}
-				options={choices}
-				bind:value={() => mode, choose}
-				disabled={!!busy}
-			/>
-		</div>
 		{#if mode !== 'off'}
+			{#if goal !== 'photo'}<div>
+					<SegmentedControl
+						label={t.phoneMode}
+						options={choices}
+						bind:value={() => mode, choose}
+						disabled={!!busy}
+					/>
+				</div>{/if}
 			<p>{mode === 'http' ? t.httpHint : mode === 'create' ? t.phoneHint : t.phoneCustom}</p>
 			{#if !ips.length}
 				<Callout tone="info">{t.phoneNoAddress}</Callout>
-			{/if}
-		{/if}
-		<div class="row">
-			{#if !host}
-				<TextInput
-					label={t.port}
-					inputmode="numeric"
-					maxlength={5}
-					bind:value={hostPort}
-					disabled={!!busy}
-					oninput={() => (error = '')}
-				/>
-			{/if}
-			{#if mode !== 'off' && ips.length}
+			{:else if ips.length > 1}
 				<Select
 					label={t.phoneIp}
-					bind:value={ip}
+					bind:value={
+						() => ip,
+						(next) => {
+							ip = next;
+							resetSuggestion();
+						}
+					}
 					items={ips.map((value) => ({ value, label: value }))}
-					disabled={!!busy || ips.length === 1}
-				/>
-				<TextInput
-					label={mode === 'http' ? t.httpPort : t.phonePort}
-					inputmode="numeric"
-					maxlength={5}
-					bind:value={phonePort}
 					disabled={!!busy}
-					oninput={() => (error = '')}
 				/>
+				<p>{t.selectNetwork}</p>
 			{/if}
-			{#if mode === 'off'}{@render start()}{/if}
-		</div>
+		{/if}
+		<Disclosure title={t.details} icon={Settings2} inset bind:expanded={details}>
+			<div class="row">
+				{#if !host}
+					<TextInput
+						label={t.port}
+						inputmode="numeric"
+						maxlength={5}
+						bind:value={hostPort}
+						disabled={!!busy}
+						oninput={resetSuggestion}
+					/>
+				{/if}
+				{#if mode !== 'off' && ips.length}
+					{#if ips.length === 1}<strong class="address">{ip}</strong>{/if}
+					<TextInput
+						label={mode === 'http' ? t.httpPort : t.phonePort}
+						inputmode="numeric"
+						maxlength={5}
+						bind:value={phonePort}
+						disabled={!!busy}
+						oninput={resetSuggestion}
+					/>
+				{/if}
+			</div>
+		</Disclosure>
 		{#if mode === 'custom' && ips.length}
 			<TextInput
 				label={t.phoneName}
@@ -218,12 +287,43 @@
 				{#if keyFile}<span class="address">{keyFile}</span>{/if}
 			</div>
 		{:else if mode === 'http' && ips.length}
-			<Checkbox label={t.httpLogin} bind:checked={allowLogin} disabled={!!busy} />
-			<Callout tone="warning">{allowLogin ? t.httpLoginWarning : t.httpPhotosWarning}</Callout>
+			{#if goal !== 'photo'}<Checkbox
+					label={t.httpLogin}
+					bind:checked={
+						() => allowLogin,
+						(next) => {
+							allowLogin = next;
+							resetSuggestion();
+						}
+					}
+					disabled={!!busy}
+				/>{/if}
+			<Callout tone="warning">{goal === 'login' ? t.httpLoginWarning : t.httpPhotosWarning}</Callout
+			>
 		{/if}
-		{#if mode !== 'off'}
+		{#if checking}<p role="status">{t.checkingPorts}</p>{/if}
+		{#if suggestion}
+			<Callout tone="warning">
+				{#if !host && suggestion.host !== Number(hostPort)}<p>
+						{t.portSuggestion(t.host, Number(hostPort), suggestion.host)}
+					</p>{/if}
+				{#if suggestion.phone !== null && suggestion.phone !== Number(phonePort)}<p>
+						{t.portSuggestion(t.phone, Number(phonePort), suggestion.phone)}
+					</p>{/if}
+			</Callout>
 			<div class="row">
-				{#if ips.length}{@render start()}{/if}
+				<Button variant="primary" disabled={!!busy} onclick={acceptPorts}>{t.acceptPorts}</Button>
+				<Button
+					disabled={!!busy}
+					onclick={() => {
+						resetSuggestion();
+						details = true;
+					}}>{t.changePorts}</Button
+				>
+			</div>
+		{:else}
+			<div class="row">
+				{#if mode === 'off' || ips.length}{@render start()}{/if}
 				{#if problem}<Button disabled={!!busy} onclick={stop}>{t.phoneStop}</Button>{/if}
 			</div>
 		{/if}

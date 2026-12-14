@@ -46,6 +46,8 @@ if-addrs = "0.14"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "x509-parser"] }
 x509-parser = "0.18"
 sha2 = "0.11"
+spake2 = "0.4"
+hmac = "0.13"
 getrandom = "0.4"
 minisign-verify = "0.3.2"
 time = "0.3"
