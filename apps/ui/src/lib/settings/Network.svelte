@@ -6,17 +6,18 @@
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import DesktopInvite from './DesktopInvite.svelte';
-	import PairingCode from '#lib/mobile/PairingCode.svelte';
+	import JoinWorkshop from './JoinWorkshop.svelte';
+	import WizardStep from '#lib/ui/WizardStep.svelte';
+	import Folder from '@lucide/svelte/icons/folder';
 	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import { beginSupport, recordSupport } from '#lib/support/journal.js';
 	import QrCode from '@lucide/svelte/icons/qr-code';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import MobileTicketPanel from '#lib/mobile/MobileTicketPanel.svelte';
-	import { lanIps } from '#lib/mobile/address.js';
+	import { configuredOrigin } from '#lib/mobile/address.js';
 	import { plainNetwork } from '#lib/mobile/transport.js';
 	import { display } from '#lib/design/prefs.svelte.js';
-	import Search from '@lucide/svelte/icons/search';
 	import Server from '@lucide/svelte/icons/server';
 	import { onMount, tick } from 'svelte';
 	import type { TransferReport } from '$api/TransferReport';
@@ -28,18 +29,11 @@
 	import { sessionEpoch, settleQueues } from '#lib/app/session-reset.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import {
-		findWorkshops,
 		prepareTransfer,
-		forgetWorkshop,
-		inspectWorkshop,
 		leaveWorkshop,
 		setHost,
 		status,
-		useWorkshop,
-		type Candidate,
-		type NetworkStatus,
-		type Workshop,
-		type WorkshopProof
+		type NetworkStatus
 	} from '#lib/platform/network.js';
 	import { isTauri } from '#lib/platform/tauri.js';
 	import { vps, type VpsStatus } from '#lib/platform/vps.js';
@@ -49,7 +43,6 @@
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import OptionCard from '#lib/ui/OptionCard.svelte';
-	import TextInput from '#lib/ui/TextInput.svelte';
 	import PhoneAccess from './PhoneAccess.svelte';
 	import UserAddDialog from './UserAddDialog.svelte';
 	import VpsWizard from './vps/Wizard.svelte';
@@ -77,9 +70,9 @@
 	type Stage = 'home' | 'share' | 'phone' | 'join' | 'server';
 	let stage = $state<Stage>('home');
 	let goal = $state<'login' | 'photo'>();
-	let manual = $state(false);
-	let pin = $state('');
-	let pinAttempt = $state(0);
+	let clientAction = $state<'connect' | 'leave'>();
+	let direct = $state(false);
+	let compare = $state(false);
 	let confirmStop = $state(false);
 	let step = $state<HTMLDivElement>();
 	let connection = $state.raw<NetworkStatus>();
@@ -88,48 +81,31 @@
 		connection?.mode === 'host' && (connection.phone || connection.http || connection.phone_problem)
 	);
 
-	function clearCandidate() {
-		candidate = undefined;
-		pin = '';
-		manual = false;
-	}
 	function selectStage(next: Stage) {
 		if (busy || serverBusy) return;
 		const reload = stage === 'server' && next === 'home';
 		stage = next;
-		error = phoneError = address = '';
-		results = undefined;
+		error = phoneError = '';
+		direct = false;
+		clientAction = undefined;
 		forget = false;
-		clearCandidate();
 		goal = undefined;
 		if (next === 'server') recordSupport('vpsOpen');
 		if (reload) loadStatus();
 		void tick().then(() => step?.focus());
 	}
 	const plain = !desktop && plainNetwork();
-	const phoneLogin = $derived(
-		connection?.mode === 'host' &&
-			(connection.phone ?? (connection.http?.photos_only ? null : connection.http))
-	);
 	const showLogin = $derived(
 		!desktop ||
 			(stage === 'phone' &&
-				(connection?.mode === 'host'
-					? goal !== 'photo' && (currentPhone || !manage || !goal)
-					: connection?.mode === 'client' && !connection.vps_private))
-	);
-	const mainAddress = $derived(
-		connection?.mode === 'host' &&
-			(!phoneLogin || !lanIps(connection.addresses).includes(phoneLogin.ip))
+				(connection?.mode === 'client'
+					? !connection.vps_private
+					: connection?.mode === 'host' && !currentPhone && !manage))
 	);
 	let phoneError = $state('');
-	let address = $state('');
 	let forget = $state(false);
-	let confirmForget = $state(false);
 	let error = $state('');
 	let busy = $state('');
-	let results = $state.raw<Workshop[]>();
-	let candidate = $state.raw<Candidate>();
 	let roles = $state.raw<Role[]>([]);
 	let adding = $state(false);
 	let transfer = $state(false);
@@ -151,18 +127,16 @@
 		});
 	}
 
-	let addressInput = $state<HTMLInputElement | null>(null);
-
-	async function proceed() {
+	function proceed() {
 		if (!prepared || !verified) return;
 		closeTransfer();
+		direct = true;
 		stage = 'join';
-		await tick();
-		addressInput?.focus();
 	}
 
 	function closeTransfer() {
 		prepared = null;
+		compare = false;
 		verified = false;
 		transfer = false;
 		error = '';
@@ -181,19 +155,7 @@
 			await operation(record);
 		} catch (e) {
 			const message = e instanceof Error ? e.message : ru.platform.failed;
-			if (action === 'switch' && message === 'certificate_changed') {
-				clearCandidate();
-				record('certificateChanged');
-				error = t.changed + '. ' + t.blocked;
-				return;
-			}
-			record(
-				action === 'phone' && stage === 'phone'
-					? 'phoneError'
-					: action === 'switch'
-						? 'pairFailed'
-						: 'networkError'
-			);
+			record(action === 'phone' && stage === 'phone' ? 'phoneError' : 'networkError');
 			if (action === 'phone') phoneError = message;
 			else error = message;
 		} finally {
@@ -240,7 +202,6 @@
 		void run('host', async (record) => {
 			connection = await setHost(null);
 			record('hostStopped');
-			candidate = undefined;
 		});
 	}
 
@@ -253,55 +214,16 @@
 				if (stage === 'phone' && updated.mode === 'host' && !updated.phone && !updated.http)
 					goal = undefined;
 				connection = updated;
-				candidate = undefined;
 			}
 		});
 	}
 
-	function search() {
-		void run('discover', async (record) => {
-			results = undefined;
-			clearCandidate();
-			results = await findWorkshops();
-			record('discover');
-		});
-	}
-
-	function check(value: string) {
-		void run('check', async (record) => {
-			clearCandidate();
-			address = value;
-			candidate = await inspectWorkshop(value);
-			address = candidate.address;
-			manual = candidate.vps === true;
-			results = undefined;
-			record(candidate.changed ? 'certificateChanged' : 'addressChecked');
-		});
-	}
-
-	function forgetOld() {
-		return run('forget', async () => {
-			if (!candidate?.changed) return;
-			await forgetWorkshop(candidate.address, candidate.code);
-			candidate = undefined;
-		});
-	}
-
-	function switchBase(target?: Candidate, proof?: WorkshopProof) {
-		void run('switch', async (record) => {
+	function goLocal() {
+		void run('leave', async () => {
 			const epoch = sessionEpoch();
 			const token = getToken();
 			if (!(await settleQueues())) throw new Error(t.unsaved);
-			if (epoch !== sessionEpoch() || token !== getToken()) return;
-			if (target) {
-				if (target !== candidate || target.changed) return;
-				record('connectRequested');
-				if (proof) {
-					pin = '';
-					pinAttempt++;
-					await useWorkshop(target.address, target.code, proof);
-				} else await useWorkshop(target.address, target.code);
-			} else await leaveWorkshop(forget);
+			if (epoch === sessionEpoch() && token === getToken()) await leaveWorkshop(forget);
 		});
 	}
 </script>
@@ -404,66 +326,84 @@
 				<section class="group" aria-label={ru.vps.placement}>
 					<h2>{ru.vps.placement}</h2>
 					<p>{ru.vps.placementHint}</p>
-					<div class="row">
-						<Button
-							icon={Server}
-							variant="primary"
-							disabled={!!busy}
-							onclick={() => {
-								candidate = undefined;
+					<OptionCard
+						icon={Server}
+						title={ru.vps.move}
+						description={t.moveHelp}
+						onclick={() => {
+							if (!busy) {
 								error = '';
 								wizard = true;
-							}}>{ru.vps.move}</Button
-						>
-						{#if connection.mode === 'local'}
-							<Button
-								disabled={!!busy}
-								onclick={() => {
-									candidate = undefined;
+							}
+						}}
+					/>
+					{#if connection.mode === 'local'}
+						<OptionCard
+							icon={Folder}
+							title={t.transfer}
+							description={t.transferHelp}
+							onclick={() => {
+								if (!busy) {
 									error = '';
 									transfer = true;
-								}}>{t.transfer}</Button
-							>
-						{/if}
-					</div>
+								}
+							}}
+						/>
+					{/if}
 				</section>
 			</Card>
 		{/if}
 	{/if}
 	{#if connection.mode === 'local' && vpsOwner && transfer}
 		<Card>
-			<div class="group">
-				<h2>{t.transfer}</h2>
+			<WizardStep
+				step={prepared ? (compare ? 3 : 2) : 1}
+				total={3}
+				title={prepared ? (compare ? t.checkCopy : t.deliverCopy) : t.makeCopy}
+				hint={prepared ? (compare ? t.compareReport : t.deliver) : t.transferHint}
+				busy={!!busy}
+				onback={compare
+					? () => {
+							compare = false;
+							verified = false;
+						}
+					: undefined}
+			>
 				{#if prepared}
 					{@const [folder, totals] = prepared}
-					<Callout tone="info" title={t.prepared}>{t.deliver}</Callout>
-					<strong class="address">{folder}</strong>
-					<p>{t.importHint}</p>
-					<code class="address">mw-server transfer-from-sqlite "/srv/mywork-transfer"</code>
-					<p>{t.compareReport}</p>
-					<strong>{t.totals(totals.orders, totals.clients, totals.files)}</strong>
-					<Checkbox label={t.verified} bind:checked={verified} />
-				{:else}
-					<p>{t.transferHint}</p>
-				{/if}
-				<div class="row">
-					{#if prepared}
-						<Button variant="primary" disabled={!verified} onclick={proceed}>{t.proceed}</Button>
+					{#if compare}
+						<strong>{t.totals(totals.orders, totals.clients, totals.files)}</strong>
+						<Checkbox label={t.verified} bind:checked={verified} />
 					{:else}
+						<strong class="address">{folder}</strong>
+						<Disclosure title={t.importHelp} icon={Server} inset>
+							<p>{t.importHint}</p>
+							<code class="address">mw-server transfer-from-sqlite "/srv/mywork-transfer"</code>
+						</Disclosure>
+					{/if}
+				{/if}
+				{#snippet actions()}
+					{#if !prepared}
 						<Button variant="primary" disabled={!!busy} busy={busy === 'transfer'} onclick={prepare}
 							>{t.prepare}</Button
 						>
+					{:else if !compare}
+						<Button variant="primary" onclick={() => (compare = true)}>{ru.common.next}</Button>
+					{:else}
+						<Button variant="primary" disabled={!verified} onclick={proceed}>{t.proceed}</Button>
 					{/if}
-					<Button disabled={!!busy} onclick={closeTransfer}>{t.cancelTransfer}</Button>
-				</div>
-			</div>
+					<Button disabled={!!busy} variant="ghost" onclick={closeTransfer}
+						>{t.cancelTransfer}</Button
+					>
+				{/snippet}
+			</WizardStep>
 		</Card>
 	{/if}
 
 	{#if stage === 'server' && managedVps && !archived}
 		<Card>
 			<Disclosure title={t.otherWorkshop} icon={Server} inset>
-				{@render connectionForm()}
+				<JoinWorkshop bind:busy bind:error {direct} />
 			</Disclosure>
 		</Card>
 	{/if}
@@ -472,19 +412,24 @@
 		{#if connection.mode === 'host'}
 			<Card>
 				<div class="group">
-					<h2>{t.active}</h2>
 					{#if guided}
-						<DesktopInvite host={connection} {manage} />
+						<DesktopInvite
+							host={connection}
+							onrefresh={loadStatus}
+							{manage}
+							disabled={!!busy}
+							onfinish={() => selectStage('home')}
+							onstop={() => (confirmStop = true)}
+						/>
 					{:else}
+						<h2>{t.active}</h2>
 						{@render code(connection.code)}
 						{#each new Set(connection.addresses) as host (host)}
 							<strong class="address">{host}</strong>
 						{/each}
-					{/if}
-					{#if manage}
-						<div>
-							<Button disabled={!!busy} onclick={() => (confirmStop = true)}>{t.stop}</Button>
-						</div>
+						{#if manage}<div>
+								<Button disabled={!!busy} onclick={() => (confirmStop = true)}>{t.stop}</Button>
+							</div>{/if}
 					{/if}
 				</div>
 			</Card>
@@ -515,37 +460,66 @@
 			{:else if settings}<Callout tone="info">{t.askAdmin}</Callout>{/if}
 		{/if}
 	{/if}
-	{#if (!guided || stage === 'join') && connection.mode !== 'host'}
-		{#if connection.mode === 'client'}
-			{#if !managedVps}
-				<Card>
+	{#if (!guided || stage === 'join') && connection.mode !== 'host' && !managedVps}
+		<Card>
+			{#if connection.mode === 'client' && clientAction !== 'connect'}
+				{#if clientAction === 'leave'}
+					<WizardStep
+						step={2}
+						total={2}
+						title={t.local}
+						hint={t.localHint}
+						busy={!!busy}
+						onback={() => {
+							clientAction = undefined;
+							forget = false;
+							error = '';
+						}}
+					>
+						<Checkbox label={t.forget} bind:checked={forget} disabled={!!busy} />
+						{#snippet actions()}<Button variant="primary" disabled={!!busy} onclick={goLocal}
+								>{t.local}</Button
+							>{/snippet}
+					</WizardStep>
+				{:else}
 					<div class="group">
 						<h2>{t.client}</h2>
 						<strong class="address">{connection.address}</strong>
-						{#if connection.vps_private}
-							<p>{ru.vps.privateClient}</p>
+						{#if connection.vps_private}<p>{ru.vps.privateClient}</p>
+						{:else}<Disclosure inset title={t.code} icon={Server}
+								><strong class="address">{connection.code}</strong></Disclosure
+							>{/if}
+						{#if archived}<Callout tone="info">{ru.vps.archived}</Callout>
 						{:else}
-							{@render code(connection.code)}
-						{/if}
-						{#if connection.vps_archived}
-							<Callout tone="info">{ru.vps.archived}</Callout>
-						{:else}
-							<p>{t.localHint}</p>
-							<Checkbox label={t.forget} bind:checked={forget} disabled={!!busy} />
-							<div><Button disabled={!!busy} onclick={() => switchBase()}>{t.local}</Button></div>
+							<OptionCard
+								icon={Server}
+								title={t.otherWorkshop}
+								description={t.hereHint}
+								onclick={() => (clientAction = 'connect')}
+							/>
+							<OptionCard
+								icon={Laptop}
+								title={t.local}
+								description={t.localHint}
+								onclick={() => (clientAction = 'leave')}
+							/>
 						{/if}
 					</div>
-				</Card>
+				{/if}
+			{:else if !archived}
+				<JoinWorkshop
+					bind:busy
+					bind:error
+					{direct}
+					onback={connection.mode === 'client'
+						? () => {
+								clientAction = undefined;
+								error = '';
+							}
+						: undefined}
+				/>
 			{/if}
-		{/if}
-		{#if !managedVps && !archived}
-			<Card>
-				<div class="group">
-					<h2>{t.connect}</h2>
-					{@render connectionForm()}
-				</div>
-			</Card>
-		{/if}
+		</Card>
 	{/if}
 	{#if stage === 'phone' && !openMode && connection.mode !== 'client'}
 		{#if manage || currentPhone}
@@ -567,31 +541,28 @@
 							onclick={() => (goal = 'photo')}
 						/>
 					{:else}
-						{#if !currentPhone}
-							<h2>{goal === 'photo' ? t.photoGoal : t.loginGoal}</h2>
-							<p>{t.firstStep}</p>
-							{#if connection.mode === 'local'}<p>{t.hostHint}</p>{/if}
-						{/if}
 						<PhoneAccess
 							{connection}
 							goal={goal ?? 'login'}
 							{manage}
 							{busy}
+							{username}
 							bind:error={phoneError}
 							onaction={phoneAction}
+							onback={() => {
+								goal = undefined;
+								phoneError = '';
+							}}
+							onfinish={() => selectStage('home')}
+							onlogin={() => (pairing = true)}
+							onrefresh={loadStatus}
 						/>
-						{#if !currentPhone && goal}
-							<div>
-								<Button
-									variant="ghost"
-									disabled={!!busy}
-									onclick={() => {
-										goal = undefined;
-										phoneError = '';
-									}}>{t.otherGoal}</Button
-								>
-							</div>
-						{/if}
+					{/if}
+					{#if connection.mode === 'host' && (!goal || currentPhone) && !configuredOrigin(connection, 'login')}
+						<Disclosure title={t.otherLogin} icon={QrCode} inset>
+							<p>{connection.http?.photos_only ? t.photoOnlyLogin : ru.mobile.httpsLogin}</p>
+							{@render loginButton()}
+						</Disclosure>
 					{/if}
 				</div>
 			</Card>
@@ -609,27 +580,20 @@
 			{#if !desktop && display.phone}
 				<p>{plain ? ru.mobile.httpPhone : ru.mobile.install}</p>
 			{:else}
-				{#if connection?.mode === 'host' && mainAddress && (manage || currentPhone)}
-					<Disclosure title={t.otherLogin} icon={QrCode} inset>
-						<p>{connection.http?.photos_only ? t.photoOnlyLogin : ru.mobile.httpsLogin}</p>
-						{@render loginButton()}
-					</Disclosure>
-				{:else}
-					{#if mainAddress}<p>{ru.mobile.httpsLogin}</p>{/if}
-					{#if connection?.mode === 'client'}<Callout tone="info">{t.remotePhone}</Callout>{/if}
-					{#if plain}<Callout tone="warning">{ru.mobile.httpWarning}</Callout>{/if}
-					{@render loginButton()}
-				{/if}
+				{#if connection?.mode === 'host'}<p>{ru.mobile.httpsLogin}</p>{/if}
+				{#if connection?.mode === 'client'}<Callout tone="info">{t.remotePhone}</Callout>{/if}
+				{#if plain}<Callout tone="warning">{ru.mobile.httpWarning}</Callout>{/if}
+				{@render loginButton()}
 			{/if}
 		</div>
 	</Card>
-	{#if pairing}
-		<Dialog bind:open={pairing} size="sm" title={ru.mobile.connect}>
-			<MobileTicketPanel target={{ kind: 'login' }} />
-			{#snippet footer()}<Button onclick={() => (pairing = false)}>{ru.common.close}</Button
-				>{/snippet}
-		</Dialog>
-	{/if}
+{/if}
+{#if settings && !openMode && pairing}
+	<Dialog bind:open={pairing} size="sm" title={ru.mobile.connect}>
+		<MobileTicketPanel target={{ kind: 'login' }} />
+		{#snippet footer()}<Button onclick={() => (pairing = false)}>{ru.common.close}</Button
+			>{/snippet}
+	</Dialog>
 {/if}
 
 {#snippet loginButton()}
@@ -653,107 +617,6 @@
 	confirmLabel={t.stop}
 	onconfirm={stopHost}
 />
-{#snippet connectionForm()}
-	<p>{t.connectHint}</p>
-	<div>
-		<Button icon={Search} busy={busy === 'discover'} disabled={!!busy} onclick={search}
-			>{t.discover}</Button
-		>
-	</div>
-	{#if results}
-		{#each results as workshop (workshop.address)}
-			<OptionCard
-				icon={Server}
-				title={workshop.name || workshop.address}
-				description={workshop.address}
-				onclick={() => check(workshop.address)}
-			/>
-		{:else}
-			<p>{t.empty}</p>
-		{/each}
-	{/if}
-	<TextInput
-		label={t.address}
-		bind:ref={addressInput}
-		placeholder="192.168.1.10:8443"
-		bind:value={address}
-		disabled={!!busy}
-		oninput={() => {
-			clearCandidate();
-			error = '';
-		}}
-		onenter={() => check(address)}
-	/>
-	{#if candidate?.changed}
-		<Callout tone="danger" title={t.changed}>{t.blocked}</Callout>
-		<div>
-			<Button disabled={!!busy} onclick={() => (confirmForget = true)}>{t.forgetOld}</Button>
-		</div>
-		<ConfirmDialog
-			bind:open={confirmForget}
-			title={t.forgetTitle}
-			description={t.forgetWarning(candidate.address, candidate.code)}
-			confirmLabel={t.forgetConfirm}
-			onconfirm={forgetOld}
-		/>
-	{:else if candidate}
-		{#if !candidate.known && !manual}
-			<p>{t.getCode}</p>
-			{#key pinAttempt}
-				<PairingCode
-					label={t.transferCode}
-					bind:value={pin}
-					disabled={!!busy}
-					onenter={() => {
-						if (pin) switchBase(candidate, { pin });
-					}}
-				/>
-			{/key}
-			<div class="row">
-				<Button
-					disabled={!pin || !!busy}
-					busy={busy === 'switch'}
-					variant="primary"
-					onclick={() => switchBase(candidate, { pin })}>{t.restart}</Button
-				>
-				<Button
-					disabled={!!busy}
-					variant="ghost"
-					onclick={() => {
-						pin = '';
-						error = '';
-						manual = true;
-					}}>{t.legacy}</Button
-				>
-			</div>
-		{:else}
-			{@render code(candidate.code)}
-			<p>{candidate.known ? t.known : t.compare}</p>
-			<div class="row">
-				<Button
-					disabled={!!busy}
-					busy={busy === 'switch'}
-					variant="primary"
-					onclick={() => switchBase(candidate, candidate?.known ? undefined : { manual: true })}
-				>
-					{candidate.known ? t.restart : t.confirm}
-				</Button>
-				{#if !candidate.known && !candidate.vps}<Button
-						disabled={!!busy}
-						onclick={() => (manual = false)}>{t.shortCode}</Button
-					>{/if}
-			</div>
-		{/if}
-	{:else}
-		<div>
-			<Button
-				disabled={!!busy || !address.trim()}
-				busy={busy === 'check'}
-				onclick={() => check(address)}>{t.check}</Button
-			>
-		</div>
-	{/if}
-{/snippet}
 {#if error}
 	<Callout tone="danger">{error}</Callout>
 {/if}
@@ -778,12 +641,6 @@
 		flex-direction: column;
 		gap: var(--space-3);
 		overflow-wrap: anywhere;
-	}
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: end;
-		gap: var(--space-3);
 	}
 	h2,
 	p {

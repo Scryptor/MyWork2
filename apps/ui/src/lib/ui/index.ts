@@ -93,3 +93,4 @@ export {
 } from './table/column-prefs.js';
 export { rangeSelect } from './table/selection.js';
 export type { Column, ColumnPrefs, RowId, SortState } from './table/types.js';
+export { default as WizardStep } from './WizardStep.svelte';

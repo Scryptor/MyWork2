@@ -23,6 +23,7 @@
 		KeyValue,
 		OptionCard,
 		ProgressBar,
+		WizardStep,
 		Section,
 		Skeleton,
 		Spinner,
@@ -159,6 +160,16 @@
 	<ProgressBar value={45} label="Копирование файлов" />
 	<ProgressBar value={100} label="Запись" />
 </div>
+<WizardStep
+	step={2}
+	total={3}
+	title="Подключите телефон к Wi-Fi"
+	hint="Оба устройства должны быть в одной сети."
+	onback={() => (chosen = 'Назад')}
+>
+	{#snippet actions()}<Button variant="primary" onclick={() => (chosen = 'Далее')}>Далее</Button
+		>{/snippet}
+</WizardStep>
 <!-- region: a named block of a page, as on the order card. -->
 <Section title="История" region>
 	<Timeline items={EVENTS} now={NOW} emptyText="Событий нет" />

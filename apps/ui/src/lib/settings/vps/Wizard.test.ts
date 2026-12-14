@@ -66,8 +66,12 @@ const button = (name: string) => screen.getByRole('button', { name });
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
 const fill = (name: string, value: string) =>
 	fireEvent.input(screen.getByLabelText(name), { target: { value } });
-const enter = async () => {
+const address = async () => {
 	await fill('IP сервера', target.ip);
+	await click('Далее');
+};
+const enter = async () => {
+	await address();
 	await fill('Логин SSH', target.login);
 	await fill('Пароль SSH', 'test-ssh');
 };
@@ -81,20 +85,50 @@ async function toReport() {
 	await click(confirm);
 	await screen.findByText(report.system);
 }
+
+it('отдельно запрашивает IP из панели хостинга и не отправляет данные до проверки', async () => {
+	render(Wizard, { oncancel });
+	expect(screen.getByText('Шаг 1 из 4')).toBeVisible();
+	expect(screen.getByText(/в панели хостинга/i)).toBeVisible();
+	expect(screen.getByText(/IPv4/)).toBeVisible();
+	expect(screen.queryByLabelText('Логин SSH')).toBeNull();
+	expect(button('Далее')).toBeDisabled();
+	await fill('IP сервера', 'https://server.example');
+	expect(button('Далее')).toBeDisabled();
+	await enter();
+	expect(screen.getByText('Шаг 2 из 4')).toBeVisible();
+	expect(screen.getByLabelText('IP сервера')).toHaveAttribute('readonly');
+	expect(screen.getByText(/SSH.*управления сервером/)).toBeVisible();
+	expect(screen.getByText(/приглашение/)).toBeVisible();
+	await fireEvent.click(screen.getByRole('checkbox', { name: /Сразу разрешить/ }));
+	expect(screen.getByText(/Пока доступ будет только/)).toBeVisible();
+	await click('Назад');
+	expect(screen.getByLabelText('IP сервера')).toHaveValue(target.ip);
+	await click('Далее');
+	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
+	expect(screen.getByRole('checkbox', { name: /Сразу разрешить/ })).not.toBeChecked();
+	expect(commands).toEqual([]);
+});
+
 it('password_is_default — до сверки ключа не отправляет пароль, проверка ничего не устанавливает', async () => {
 	render(Wizard, { oncancel });
+	await enter();
 	expect(screen.getByRole('radio', { name: 'Пароль' })).toBeChecked();
 	expect(screen.getByRole('checkbox', { name: /Запомнить доступ/ })).toBeChecked();
 	expect(screen.getByRole('checkbox', { name: /Сразу разрешить/ })).toBeChecked();
-	await enter();
 	expect(commands).toEqual([]);
 	await click(verify);
 	expect(await screen.findByText(proof.fingerprint)).toBeVisible();
+	expect(screen.getByText('Шаг 3 из 4')).toBeVisible();
+	expect(screen.getByText(/всю строку/)).toBeVisible();
+	expect(screen.getByText(/поддержк.*хостинга/)).toBeVisible();
 	expect(screen.queryByLabelText('Пароль SSH')).toBeNull();
 	expect(screen.queryByRole('button', { name: move })).toBeNull();
 	expect(commands).toEqual([['vps_probe', { token, target, transfer: true, publish: true }]]);
 	await click(confirm);
 	expect(await screen.findByText(report.system)).toBeVisible();
+	expect(screen.getByText('Шаг 4 из 4')).toBeVisible();
+	expect(screen.getByText(/резервную копию/)).toBeVisible();
 	expect(screen.getByText('Примерно к переносу')).toBeVisible();
 	expect(screen.getByText('2 КБ')).toBeVisible();
 	expect(screen.getByText(/Закончите текущую работу/)).toBeVisible();
@@ -139,8 +173,9 @@ it('editing_target_invalidates_report — смена адреса, порта и
 	await toReport();
 	await click('Изменить подключение');
 	await waitFor(() => expect(screen.queryByText(report.system)).toBeNull());
-	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
 	await fill('IP сервера', '203.0.113.9');
+	await click('Далее');
+	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
 	await fill('Логин SSH', 'other-user');
 	await click('Дополнительные настройки');
 	await fill('Порт SSH', '2222');
@@ -159,6 +194,42 @@ it('editing_target_invalidates_report — смена адреса, порта и
 	expect(install).not.toHaveBeenCalled();
 });
 
+it('после ошибки отмены не даёт изменить адрес действующей операции', async () => {
+	cancel.mockRejectedValueOnce('retry');
+	await toReport();
+	await click('Изменить подключение');
+	expect(await screen.findByRole('alert')).toBeVisible();
+	expect(screen.getByText('Шаг 4 из 4')).toBeVisible();
+	expect(screen.queryByLabelText('IP сервера')).toBeNull();
+	await click('Изменить подключение');
+	expect(await screen.findByText('Шаг 1 из 4')).toBeVisible();
+	expect(screen.getByLabelText('IP сервера')).toHaveValue(target.ip);
+	expect(probe).toHaveBeenCalledOnce();
+});
+
+it('для сохранённого сервера показывает только вход и проверку доступа', async () => {
+	const profile = {
+		operation_id: operationId,
+		ip: target.ip,
+		stage: 'ready' as const,
+		remembered: false,
+		published: false
+	};
+	const onconfigured = vi.fn();
+	check.mockResolvedValueOnce({ ...report, status: profile });
+	render(Wizard, { oncancel, profile, onconfigured });
+	expect(screen.getByText('Шаг 1 из 2')).toBeVisible();
+	expect(screen.getByLabelText('IP сервера')).toHaveAttribute('readonly');
+	expect(screen.queryByRole('checkbox', { name: /Сразу разрешить/ })).toBeNull();
+	await fill('Логин SSH', target.login);
+	await fill('Пароль SSH', 'test-ssh');
+	await click('Проверить подключение SSH');
+	expect(await screen.findByText('Шаг 2 из 2')).toBeVisible();
+	await click(confirm);
+	await waitFor(() => expect(onconfigured).toHaveBeenCalledWith(profile));
+	expect(install).not.toHaveBeenCalled();
+});
+
 it('проверяет реквизиты локально и очищает скрытый пароль при смене способа', async () => {
 	render(Wizard, { oncancel });
 	await enter();
@@ -167,9 +238,6 @@ it('проверяет реквизиты локально и очищает с�
 	await fireEvent.click(screen.getByRole('radio', { name: 'Пароль' }));
 	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
 	await fill('Пароль SSH', 'test');
-	await fill('IP сервера', 'https://server.example');
-	expect(button(verify)).toBeDisabled();
-	await fill('IP сервера', target.ip);
 	await click('Дополнительные настройки');
 	await fill('Порт SSH', '65536');
 	expect(button(verify)).toBeDisabled();
@@ -288,6 +356,7 @@ it('при первом запуске создаёт отдельную учё�
 	await click('Проверить сервер');
 	await click(confirm);
 	await screen.findByText(report.system);
+	expect(screen.getByText(/часовой пояс.*заказ/i)).toBeVisible();
 	expect(commands[0]).toEqual([
 		'vps_probe',
 		{ token: null, target, transfer: false, publish: false }
@@ -315,7 +384,7 @@ it('для защищённого сохранённого ключа запра
 	probe.mockResolvedValue({ ...proof, known: true, remembered: true });
 	check.mockRejectedValueOnce('key_locked');
 	render(Wizard, { oncancel });
-	await fill('IP сервера', target.ip);
+	await address();
 	await fill('Логин SSH', target.login);
 	await click(verify);
 	expect(
@@ -358,7 +427,7 @@ it('после отказа ключа освобождает его фразу 
 	probe.mockResolvedValue({ ...proof, known: true, remembered: true });
 	check.mockRejectedValueOnce('key_locked');
 	render(Wizard, { oncancel });
-	await fill('IP сервера', target.ip);
+	await address();
 	await fill('Логин SSH', target.login);
 	await click(verify);
 	await screen.findByRole('checkbox', { name: 'Войти с сохранёнными данными' });

@@ -82,6 +82,7 @@ it('does not confirm a code after editing the server address', async () => {
 	const address = '192.168.10.2:8443';
 	bridge.inspectWorkshop.mockResolvedValue({ address, code: 'F10E 9900 A8F0 C102', known: false });
 	render(Network);
+	await choose('Вставить ссылку или IP-адрес');
 	const input = await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	await userEvent.type(input, address);
 	await userEvent.click(screen.getByRole('button', { name: 'Проверить адрес' }));
@@ -89,7 +90,8 @@ it('does not confirm a code after editing the server address', async () => {
 		await screen.findByRole('button', { name: 'Подключиться по длинному коду' })
 	);
 	await screen.findByText('F10E 9900 A8F0 C102');
-	await userEvent.clear(input);
+	await choose('Назад');
+	await userEvent.clear(screen.getByRole('textbox', { name: 'Адрес сервера' }));
 	expect(screen.queryByText('F10E 9900 A8F0 C102')).toBeNull();
 	expect(bridge.useWorkshop).not.toHaveBeenCalled();
 });
@@ -116,6 +118,7 @@ it('requires confirmation to forget the old pin and a fresh comparison before sw
 		.mockResolvedValueOnce({ address, code: old, known: false, changed: true })
 		.mockResolvedValueOnce({ address, code: fresh, known: false, changed: false });
 	render(Network);
+	await choose('Вставить ссылку или IP-адрес');
 	await userEvent.type(await screen.findByRole('textbox', { name: 'Адрес сервера' }), address);
 	await userEvent.click(screen.getByRole('button', { name: 'Проверить адрес' }));
 	expect(await screen.findByRole('alert')).toHaveTextContent('Сертификат мастерской изменился');
@@ -129,6 +132,7 @@ it('requires confirmation to forget the old pin and a fresh comparison before sw
 		});
 	await userEvent.click(forgot());
 	expect(await screen.findByRole('alertdialog')).toHaveTextContent(address);
+	expect(screen.getByRole('alertdialog')).toHaveTextContent('Код прежнего сертификата ' + old);
 	await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
 	await closed();
 	expect(bridge.forgetWorkshop).not.toHaveBeenCalled();
@@ -160,6 +164,8 @@ it('prepares the local workshop and requires checking the result before connecti
 	await userEvent.click(await screen.findByRole('button', { name: 'Перенести вручную' }));
 	await userEvent.click(screen.getByRole('button', { name: 'Подготовить копию' }));
 	expect(await screen.findByText('/copy/mywork-transfer')).toBeVisible();
+	expect(screen.queryByRole('checkbox', { name: /сверены/ })).toBeNull();
+	await choose('Далее');
 	expect(screen.getByText(/Заказы — 14/)).toBeVisible();
 	expect(screen.getByText(/Клиенты — 9/)).toBeVisible();
 	expect(screen.getByText(/Файлы — 3/)).toBeVisible();
@@ -173,6 +179,7 @@ it('prepares the local workshop and requires checking the result before connecti
 it('does not offer a database copy outside the local administrator settings', async () => {
 	render(Network, { manage: false, settings: true });
 	await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.queryByRole('button', { name: 'Перенести вручную' })).toBeNull();
 });
@@ -187,6 +194,7 @@ it('вошедший сотрудник может подключить свой
 	});
 	render(Network, { settings: true, manage: false });
 	await choose('Телефон');
+	expect(screen.getByText(/администратор.*без установки сертификата/i)).toBeVisible();
 	expect(await screen.findByRole('button', { name: 'Подключить телефон' })).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'Включить HTTP' })).toBeNull();
 	expect(screen.queryByRole('dialog')).toBeNull();
@@ -196,15 +204,10 @@ async function choose(name: string) {
 	await userEvent.click(await screen.findByRole('button', { name }));
 }
 
-async function showPhoneSettings() {
-	const login = screen.queryByRole('button', { name: 'Войти на телефоне' });
-	if (login) await userEvent.click(login);
-	const more = screen.queryByRole('button', { name: 'Параметры подключения' });
-	if (more) await userEvent.click(more);
-}
-
-async function chooseHttp() {
-	await userEvent.click(await screen.findByRole('radio', { name: 'Без сертификата' }));
+async function reviewPhone(method = 'Без установки сертификата') {
+	await choose('Войти на телефоне');
+	await choose(method);
+	await choose('Далее');
 }
 
 const host = {
@@ -222,21 +225,47 @@ const phone = {
 	fingerprint: 'AB'.repeat(32)
 };
 
-it('для входа на телефоне выбран защищённый доступ и доступна справка', async () => {
-	bridge.status.mockResolvedValue({ mode: 'local', addresses: host.addresses });
+it('отделяет выбор способа от IP и согласия, сбрасывает согласие при возврате', async () => {
+	bridge.status.mockResolvedValue({ ...host, addresses: [...host.addresses, '10.0.0.3:8443'] });
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
-	expect(await screen.findByRole('radio', { name: 'Создать сертификат' })).toBeChecked();
-	expect(screen.queryByRole('checkbox', { name: /Разрешить вход/ })).toBeNull();
-	await userEvent.click(
-		screen.getByRole('button', { name: 'Что такое «Телефон в локальной сети»' })
-	);
-	const guide = await screen.findByRole('dialog', { name: 'Телефон в локальной сети' });
-	expect(guide).toHaveTextContent('Свой сертификат');
-	expect(guide).toHaveTextContent('Создать сертификат');
-	expect(guide).toHaveTextContent('Без сертификата');
-	expect(bridge.setHost).not.toHaveBeenCalled();
+	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
+	await choose('Войти на телефоне');
+	expect(screen.getByRole('button', { name: 'С шифрованием' })).toBeVisible();
+	expect(screen.queryByRole('radio')).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Параметры подключения' })).toBeNull();
+	await choose('Без установки сертификата');
+	expect(screen.getByText(/IP-адрес — номер этого компьютера/)).toBeVisible();
+	expect(screen.queryByRole('checkbox')).toBeNull();
+	await userEvent.click(screen.getByRole('radio', { name: phone.ip }));
+	await choose('Далее');
+	expect(screen.getByText(phone.ip)).toBeVisible();
+	const consent = () => screen.getByRole('checkbox', { name: /Разрешить вход/ });
+	await userEvent.click(consent());
+	await choose('Назад');
+	expect(screen.getByRole('radio', { name: phone.ip })).toBeChecked();
+	await choose('Далее');
+	expect(consent()).not.toBeChecked();
+	await choose('Назад');
+	await choose('Назад');
+	await choose('Назад');
+	expect(screen.getByRole('button', { name: 'Только отправлять фото' })).toBeVisible();
+	expect(bridge.checkNetworkPorts).not.toHaveBeenCalled();
+});
+
+it('обновляет список IP после подключения компьютера к сети', async () => {
+	bridge.status
+		.mockResolvedValueOnce({ mode: 'local', addresses: [] })
+		.mockResolvedValue({ mode: 'local', addresses: host.addresses });
+	render(Network, { settings: true, manage: true });
+	await choose('Телефон');
+	await choose('Войти на телефоне');
+	await choose('С шифрованием');
+	expect(screen.queryByRole('button', { name: 'Включить режим хоста' })).toBeNull();
+	await choose('Обновить список');
+	expect(await screen.findByText(phone.ip)).toBeVisible();
+	await choose('Далее');
+	expect(screen.getByRole('button', { name: 'Включить режим хоста' })).toBeEnabled();
 });
 
 it.each([
@@ -247,11 +276,10 @@ it.each([
 	bridge.setHost.mockResolvedValue(host);
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	if ('http' in config) await choose('Только отправлять фото');
-	else {
-		await showPhoneSettings();
-		await userEvent.click(await screen.findByRole('radio', { name: label }));
-	}
+	if ('http' in config) {
+		await choose('Только отправлять фото');
+		await choose('Далее');
+	} else await reviewPhone('С шифрованием');
 	await userEvent.click(screen.getByRole('button', { name: 'Включить режим хоста' }));
 	expect(bridge.setHost).toHaveBeenCalledWith(8443, config);
 	expect(bridge.setLanHttp).not.toHaveBeenCalled();
@@ -272,10 +300,13 @@ it('для своего сертификата требует два файла 
 	});
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
-	await userEvent.click(await screen.findByRole('radio', { name: 'Свой сертификат' }));
+	await choose('Войти на телефоне');
+	await choose('У меня есть сертификат и ключ');
+	await choose('Свой сертификат');
+	await choose('Далее');
 	const start = screen.getByRole('button', { name: 'Включить режим хоста' });
 	expect(start).toBeDisabled();
+	expect(screen.getByText(/ключ без пароля в формате PEM/)).toBeVisible();
 	await userEvent.click(screen.getByRole('button', { name: 'Выбрать сертификат' }));
 	expect(start).toBeDisabled();
 	await userEvent.click(screen.getByRole('button', { name: 'Выбрать ключ' }));
@@ -298,8 +329,8 @@ it('включает HTTPS только для телефона, показыв�
 	bridge.exportPhoneCa.mockResolvedValueOnce('MyWork-ABABABABABAB.cer').mockResolvedValue(null);
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
-	await userEvent.click(await screen.findByRole('radio', { name: 'Создать сертификат' }));
+	await reviewPhone('С шифрованием');
+	await choose('Параметры подключения');
 	expect(screen.getByRole('textbox', { name: 'Порт HTTPS для телефона' })).toHaveValue('9443');
 	expect(screen.queryByRole('button', { name: 'Включить HTTP' })).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Сохранить сертификат' })).toBeNull();
@@ -309,18 +340,26 @@ it('включает HTTPS только для телефона, показыв�
 	expect(screen.getByText(phone.fingerprint)).toBeVisible();
 	expect(screen.queryByText('192.168.10.2:8443')).toBeNull();
 	expect(screen.queryByRole('radio', { name: 'Без сертификата' })).toBeNull();
-	const guide = screen.getByRole('button', { name: 'Как установить сертификат' });
-	expect(guide).toHaveAttribute('aria-expanded', 'false');
-	await userEvent.click(guide);
-	expect(screen.getByText(/Настройки доверия сертификатов/)).toBeVisible();
-	expect(screen.getByText(/Сертификат ЦС/)).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
+	expect(screen.getByText('Шаг 3 из 5')).toBeVisible();
+	expect(screen.queryByText(/Сертификат ЦС/)).toBeNull();
 	expect(bridge.exportPhoneCa).not.toHaveBeenCalled();
 	const save = screen.getByRole('button', { name: 'Сохранить сертификат' });
 	await userEvent.click(save);
 	expect(await screen.findByText(/MyWork-ABABABABABAB.cer/)).toBeVisible();
 	await userEvent.click(save);
 	expect(screen.queryByText(/MyWork-ABABABABABAB.cer/)).toBeNull();
-	await userEvent.click(screen.getByRole('button', { name: 'Отключить HTTPS' }));
+	await choose('iPhone');
+	expect(screen.getByText(/Настройки доверия сертификатов/)).toBeVisible();
+	expect(screen.queryByText(/Сертификат ЦС/)).toBeNull();
+	expect(screen.getByText('Шаг 4 из 5')).toBeVisible();
+	await choose('Назад');
+	await choose('Android');
+	expect(screen.getByText(/Сертификат ЦС/)).toBeVisible();
+	await choose('Сертификат установлен');
+	expect(screen.getByRole('button', { name: 'Подключить телефон' })).toBeVisible();
+	await choose('Управление доступом');
+	await choose('Отключить HTTPS');
 	expect(bridge.setPhoneHttps).toHaveBeenLastCalledWith(null);
 	expect(screen.queryByText(phone.fingerprint)).toBeNull();
 	expect(bridge.setHost).not.toHaveBeenCalled();
@@ -331,9 +370,9 @@ it('показывает сотруднику инструкцию, экспор
 	bridge.status.mockResolvedValue({ ...host, phone });
 	render(Network, { settings: true });
 	await choose('Телефон');
-	await showPhoneSettings();
+	await choose('Как установить сертификат');
 	expect(await screen.findByText(phone.fingerprint)).toBeVisible();
-	expect(screen.getByRole('button', { name: 'Как установить сертификат' })).toBeVisible();
+	expect(screen.getByRole('button', { name: 'iPhone' })).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'Сохранить сертификат' })).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Отключить HTTPS' })).toBeNull();
 });
@@ -343,8 +382,10 @@ it('даёт повторить запуск HTTPS с другим портом 
 	bridge.setPhoneHttps.mockResolvedValue({ ...host, phone: { ...phone, port: 9444 } });
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
 	expect(await screen.findByText('Порт занят')).toBeVisible();
+	await choose('С шифрованием');
+	await choose('Далее');
+	await choose('Параметры подключения');
 	expect(screen.queryByRole('button', { name: 'Включить HTTP' })).toBeNull();
 	const port = screen.getByRole('textbox', { name: 'Порт HTTPS для телефона' });
 	await userEvent.clear(port);
@@ -364,7 +405,6 @@ it('можно отключить не запустившийся HTTPS, даж�
 	bridge.setPhoneHttps.mockResolvedValue({ ...host, addresses: [] });
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
 	await userEvent.click(await screen.findByRole('button', { name: 'Отключить HTTPS' }));
 	expect(bridge.setPhoneHttps).toHaveBeenCalledWith(null);
 	expect(screen.queryByText('Прежний адрес недоступен')).toBeNull();
@@ -377,6 +417,7 @@ it('администратор явно разрешает только съём
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
 	await choose('Только отправлять фото');
+	await choose('Далее');
 	await choose('Параметры подключения');
 	const enable = await screen.findByRole('button', { name: 'Включить HTTP' });
 	expect(screen.getByRole('textbox', { name: 'Порт HTTP' })).toHaveValue('80');
@@ -388,7 +429,8 @@ it('администратор явно разрешает только съём
 	expect(bridge.setLanHttp).toHaveBeenCalledWith(http);
 	expect(screen.getByText(/Только съёмка/)).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
-	await userEvent.click(screen.getByRole('button', { name: 'Отключить HTTP' }));
+	await choose('Управление доступом');
+	await choose('Отключить HTTP');
 	expect(await screen.findByRole('button', { name: 'Войти на телефоне' })).toBeVisible();
 	expect(bridge.setLanHttp).toHaveBeenLastCalledWith(null);
 	expect(screen.queryByText('http://192.168.10.2')).toBeNull();
@@ -403,16 +445,15 @@ it('среди нескольких адресов выбирают сеть в�
 	bridge.setLanHttp.mockResolvedValue({ ...network, http });
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
-	await chooseHttp();
+	await choose('Войти на телефоне');
+	await choose('Без установки сертификата');
+	expect(screen.getByRole('button', { name: 'Далее' })).toBeDisabled();
+	expect(screen.getAllByRole('radio')).toHaveLength(2);
+	await userEvent.click(screen.getByRole('radio', { name: '10.0.0.3' }));
+	await choose('Далее');
+	await choose('Параметры подключения');
 	const enable = await screen.findByRole('button', { name: 'Включить HTTP' });
 	expect(enable).toBeDisabled();
-	Element.prototype.scrollIntoView ??= () => {};
-	screen.getByRole('combobox', { name: 'Адрес компьютера' }).focus();
-	await userEvent.keyboard('{Enter}');
-	const options = await screen.findAllByRole('option', { hidden: true });
-	expect(options.map((option) => option.textContent?.trim())).toEqual(['192.168.10.2', '10.0.0.3']);
-	await userEvent.keyboard('{End}{Enter}');
 	const port = screen.getByRole('textbox', { name: 'Порт HTTP' });
 	await userEvent.clear(port);
 	await userEvent.type(port, '88');
@@ -428,8 +469,8 @@ it('недоступный порт HTTP не мешает работающем�
 	bridge.setLanHttp.mockRejectedValue(new Error('Порт занят'));
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
-	await chooseHttp();
+	await reviewPhone();
+	await choose('Параметры подключения');
 	await userEvent.click(screen.getByRole('checkbox', { name: /Разрешить вход/ }));
 	const enable = await screen.findByRole('button', { name: 'Включить HTTP' });
 	const port = screen.getByRole('textbox', { name: 'Порт HTTP' });
@@ -458,14 +499,11 @@ it('после смены сети не предлагает неактуаль�
 	bridge.setLanHttp.mockResolvedValue(host);
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await showPhoneSettings();
 	const stop = await screen.findByRole('button', { name: 'Отключить HTTP' });
 	expect(screen.getByText(/Адрес HTTP больше недоступен/)).toBeVisible();
 	expect(screen.queryByText('http://192.168.10.3')).toBeNull();
 	await userEvent.click(stop);
-	await choose('Войти на телефоне');
-	expect(await screen.findByRole('button', { name: 'Включить HTTPS' })).toBeVisible();
-	await chooseHttp();
+	await reviewPhone();
 	expect(
 		screen.getByRole('checkbox', { name: 'Разрешить вход в MyWork по HTTP' })
 	).not.toBeChecked();
@@ -479,6 +517,7 @@ it('в режиме без пароля персональный QR недост
 	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
 	await choose('К выбору задачи');
 	await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
 });
@@ -536,6 +575,7 @@ it('не даёт отключить не запустившийся хост б
 	bridge.status.mockResolvedValue({ mode: 'local', problem: 'Порт занят' });
 	render(Network, { settings: true, manage: false });
 	await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.queryByRole('button', { name: 'Отключить режим хоста' })).toBeNull();
 });
@@ -552,7 +592,7 @@ it.each(['host', 'local'])(
 		);
 		await userEvent.click(within(placement).getByRole('button', { name: 'Перейти на VPS' }));
 		expect(screen.getByLabelText('IP сервера')).toBeVisible();
-		expect(screen.getByRole('button', { name: 'Проверить сервер' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Далее' })).toBeDisabled();
 		expect(bridge.prepareTransfer).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
 		expect(await screen.findByRole('button', { name: 'Перейти на VPS' })).toBeVisible();
@@ -566,6 +606,7 @@ it.each([
 ])('не предлагает перенос без прав, до входа и в открытом режиме %s', async (props) => {
 	render(Network, props);
 	if (props.settings) await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
 });
@@ -582,11 +623,12 @@ it('передаёт приглашение в проверку, в форме �
 	bridge.inspectWorkshop.mockResolvedValue(candidate);
 	render(Network, { settings: true });
 	await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	const input = await screen.findByRole('textbox', { name: 'Адрес сервера' });
 	expect(screen.getByText(/вставьте приглашение/i)).toBeVisible();
 	await userEvent.type(input, 'MW1.test');
 	await userEvent.click(screen.getByRole('button', { name: 'Проверить адрес' }));
-	await waitFor(() => expect(input).toHaveValue(candidate.address));
+	expect(await screen.findByText(candidate.address)).toBeVisible();
 	expect(bridge.inspectWorkshop).toHaveBeenCalledWith('MW1.test');
 	await userEvent.click(screen.getByRole('button', { name: 'Подключиться' }));
 	expect(bridge.useWorkshop).toHaveBeenCalledWith(candidate.address, candidate.code);
@@ -640,6 +682,7 @@ it.each([true, false])(
 			if (archived) expect(switchButton).toBeNull();
 			else {
 				await userEvent.click(switchButton!);
+				await choose('Вставить ссылку или IP-адрес');
 				expect(screen.getByRole('textbox', { name: 'Адрес сервера' })).toBeVisible();
 			}
 			expect(screen.queryByRole('button', { name: 'Вернуться к локальной базе' })).toBeNull();
@@ -731,6 +774,7 @@ it('включает хост на предложенном порту толь�
 		expect(screen.getByText(/8443.*8444/)).toBeVisible();
 		await choose('Использовать предложенные порты');
 		await waitFor(() => expect(bridge.setHost).toHaveBeenCalledWith(8444));
+		await choose('Далее');
 		await choose('Скопировать ссылку');
 		expect(writeText).toHaveBeenCalledWith('https://192.168.10.2:8444');
 		await choose('Показать код');
@@ -747,7 +791,7 @@ it('проверяет оба порта для телефона и не при�
 	bridge.checkNetworkPorts.mockResolvedValueOnce({ host: 8444, phone: 9444 });
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
-	await choose('Войти на телефоне');
+	await reviewPhone('С шифрованием');
 	await choose('Включить режим хоста');
 	expect(bridge.checkNetworkPorts).toHaveBeenCalledWith({
 		host: 8443,
@@ -755,7 +799,14 @@ it('проверяет оба порта для телефона и не при�
 	});
 	expect(bridge.setHost).not.toHaveBeenCalled();
 	expect(screen.getByText(/9443.*9444/)).toBeVisible();
-	await chooseHttp();
+	expect(screen.getByRole('heading', { name: 'Выбрать другой порт?' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Параметры подключения' })).toBeNull();
+	await choose('Назад');
+	expect(screen.getByRole('button', { name: 'Параметры подключения' })).toBeVisible();
+	await choose('Назад');
+	await choose('Назад');
+	await choose('Без установки сертификата');
+	await choose('Далее');
 	expect(screen.queryByRole('button', { name: 'Использовать предложенные порты' })).toBeNull();
 });
 
@@ -769,6 +820,7 @@ it('только для снимков явно предлагает време�
 	render(Network, { settings: true, manage: true });
 	await choose('Телефон');
 	await choose('Только отправлять фото');
+	await choose('Далее');
 	expect(screen.queryByRole('checkbox', { name: /Разрешить вход/ })).toBeNull();
 	await choose('Включить режим хоста');
 	await choose('Использовать предложенные порты');
@@ -785,6 +837,7 @@ it.each(['012345', '012-345', '012 345', '012–345', '012 — 345', '012 345'
 		bridge.inspectWorkshop.mockResolvedValue({ address, code: 'ABCD', known: false });
 		render(Network, { settings: true });
 		await choose('Этот компьютер');
+		await choose('Вставить ссылку или IP-адрес');
 		await userEvent.type(screen.getByRole('textbox', { name: 'Адрес сервера' }), address);
 		await choose('Проверить адрес');
 		const field = screen.getByRole('textbox', { name: 'Код с главного компьютера' });
@@ -801,6 +854,7 @@ it('не отправляет лишние цифры, при смене адр�
 	bridge.inspectWorkshop.mockResolvedValue({ address, code: 'ABCD', known: false });
 	render(Network, { settings: true });
 	await choose('Этот компьютер');
+	await choose('Вставить ссылку или IP-адрес');
 	const input = screen.getByRole('textbox', { name: 'Адрес сервера' });
 	await user.type(input, address);
 	await choose('Проверить адрес');
@@ -811,7 +865,8 @@ it('не отправляет лишние цифры, при смене адр�
 	expect(screen.getByRole('button', { name: 'Подключиться' })).toBeDisabled();
 	await user.keyboard('{Enter}');
 	expect(bridge.useWorkshop).not.toHaveBeenCalled();
-	await user.clear(input);
+	await choose('Назад');
+	await user.clear(screen.getByRole('textbox', { name: 'Адрес сервера' }));
 	expect(screen.queryByRole('textbox', { name: 'Код с главного компьютера' })).toBeNull();
 });
 
@@ -819,6 +874,7 @@ it('не выдаёт код на другом рабочем месте и об
 	bridge.status.mockResolvedValue(host);
 	render(Network, { settings: true, manage: false });
 	await choose('Другой компьютер');
+	await choose('Далее');
 	expect(screen.queryByRole('button', { name: 'Показать код' })).toBeNull();
 	expect(screen.getByText(/Попросите администратора/)).toBeVisible();
 	expect(bridge.startDesktopPairing).not.toHaveBeenCalled();
@@ -861,6 +917,7 @@ it('при запрете копирования позволяет выдели
 	try {
 		render(Network, { manage: true, settings: true });
 		await choose('Другой компьютер');
+		await choose('Далее');
 		await choose('Скопировать ссылку');
 		expect(await screen.findByText('https://192.168.10.2:8443')).toBeVisible();
 		expect(bridge.startDesktopPairing).not.toHaveBeenCalled();
@@ -873,12 +930,11 @@ it('перед копированием предлагает выбрать се
 	bridge.status.mockResolvedValue({ ...host, addresses: [...host.addresses, '10.0.0.3:8443'] });
 	render(Network, { manage: true, settings: true });
 	await choose('Другой компьютер');
-	const copy = screen.getByRole('button', { name: 'Скопировать ссылку' });
-	expect(copy).toBeDisabled();
-	Element.prototype.scrollIntoView ??= () => {};
-	screen.getByRole('combobox', { name: 'Адрес мастерской' }).focus();
-	await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
-	expect(copy).toBeEnabled();
+	expect(screen.queryByRole('button', { name: 'Скопировать ссылку' })).toBeNull();
+	expect(screen.getByRole('button', { name: 'Далее' })).toBeDisabled();
+	await userEvent.click(screen.getByRole('radio', { name: '10.0.0.3:8443' }));
+	await choose('Далее');
+	expect(screen.getByRole('button', { name: 'Скопировать ссылку' })).toBeEnabled();
 	expect(bridge.startDesktopPairing).not.toHaveBeenCalled();
 });
 
@@ -888,6 +944,7 @@ it('ошибка одноразового кода очищает поле, не
 	bridge.inspectWorkshop.mockResolvedValue({ address, code: 'ABCD', known: false });
 	bridge.useWorkshop.mockRejectedValue(new Error('Нужен новый код'));
 	render(Network);
+	await choose('Вставить ссылку или IP-адрес');
 	await user.type(await screen.findByRole('textbox', { name: 'Адрес сервера' }), address);
 	await choose('Проверить адрес');
 	const code = screen.getByRole('textbox', { name: 'Код с главного компьютера' });
@@ -903,8 +960,7 @@ it('при выборе входа по HTTP требует явного сог�
 	bridge.status.mockResolvedValue(host);
 	render(Network, { manage: true, settings: true });
 	await choose('Телефон');
-	await choose('Войти на телефоне');
-	await chooseHttp();
+	await reviewPhone();
 	expect(screen.getByRole('button', { name: 'Включить HTTP' })).toBeDisabled();
 	await userEvent.click(screen.getByRole('checkbox', { name: /Разрешить вход/ }));
 	expect(screen.getByRole('button', { name: 'Включить HTTP' })).toBeEnabled();
@@ -916,6 +972,7 @@ it('при смене сертификата во время подтвержд�
 	bridge.inspectWorkshop.mockResolvedValue({ address, code: 'ABCD', known: false });
 	bridge.useWorkshop.mockRejectedValue(new Error('certificate_changed'));
 	render(Network);
+	await choose('Вставить ссылку или IP-адрес');
 	await user.type(await screen.findByRole('textbox', { name: 'Адрес сервера' }), address);
 	await choose('Проверить адрес');
 	await user.type(screen.getByRole('textbox', { name: 'Код с главного компьютера' }), '001234');
@@ -924,4 +981,37 @@ it('при смене сертификата во время подтвержд�
 	expect(screen.queryByRole('textbox', { name: 'Код с главного компьютера' })).toBeNull();
 	expect(screen.getByRole('button', { name: 'Проверить адрес' })).toBeEnabled();
 	expect(bridge.forgetWorkshop).not.toHaveBeenCalled();
+});
+
+it('разделяет смену сервера и возврат к локальной базе на активном рабочем месте', async () => {
+	bridge.status.mockResolvedValue({ mode: 'client', address: '192.168.10.2:8443', code: 'ABCD' });
+	render(Network, { settings: true });
+	await choose('Этот компьютер');
+	expect(screen.queryByRole('checkbox')).toBeNull();
+	await choose('Подключиться к другой мастерской');
+	expect(screen.queryByRole('button', { name: 'Вернуться к локальной базе' })).toBeNull();
+	await choose('К выбору задачи');
+	await choose('Этот компьютер');
+	await choose('Вернуться к локальной базе');
+	expect(screen.queryByRole('button', { name: 'Найти в сети' })).toBeNull();
+	expect(bridge.leaveWorkshop).not.toHaveBeenCalled();
+	await choose('Назад');
+	expect(screen.getByRole('button', { name: 'Подключиться к другой мастерской' })).toBeVisible();
+});
+
+it('до входа можно вернуться к текущему подключению из выбора другого сервера', async () => {
+	bridge.status.mockResolvedValue({ mode: 'client', address: '192.168.10.2:8443', code: 'ABCD' });
+	render(Network);
+	await choose('Подключиться к другой мастерской');
+	await choose('Назад');
+	expect(screen.getByRole('button', { name: 'Вернуться к локальной базе' })).toBeVisible();
+});
+
+it('при сбое отдельного HTTPS сохраняет ручной вход через основной адрес', async () => {
+	bridge.status.mockResolvedValue({ ...host, phone_problem: 'Порт занят' });
+	render(Network, { settings: true });
+	await choose('Телефон');
+	await choose('Войти через основной адрес HTTPS');
+	expect(screen.getByRole('button', { name: 'Подключить телефон' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Отключить HTTPS' })).toBeNull();
 });

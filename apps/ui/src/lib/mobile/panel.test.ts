@@ -154,11 +154,26 @@ it('в начале выбирает адрес с сертификатом те
 		}
 	});
 	render(Panel, { props: { target: { kind: 'login' } } });
-	await screen.findByRole('img', { name: 'QR-код для входа' });
-	expect(screen.getByRole('combobox', { name: 'Адрес мастерской для телефона' })).toHaveTextContent(
-		'https://192.168.10.2:9443'
+	const qr = await screen.findByRole('img', { name: 'QR-код для входа' });
+	const original = qr.querySelector('path')?.getAttribute('d');
+	expect(screen.getByText('https://192.168.10.2:9443')).toBeVisible();
+	expect(screen.queryByRole('combobox')).toBeNull();
+	expect(screen.getByRole('button', { name: 'Изменить адрес' })).toHaveAttribute(
+		'aria-expanded',
+		'false'
 	);
 	expect(screen.queryByText(/без шифрования/)).toBeNull();
+	await clickButton('Изменить адрес');
+	expect(screen.getByText(/снова отсканируйте QR-код/)).toBeVisible();
+	const field = screen.getByRole('combobox', { name: 'Сетевой адрес для телефона' });
+	Element.prototype.scrollIntoView ??= () => {};
+	field.focus();
+	await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
+	expect(field).toHaveTextContent('https://192.168.10.2:8443');
+	expect(qr.querySelector('path')?.getAttribute('d')).not.toBe(original);
+	expect(screen.getByText('000–752')).toBeVisible();
+	expect(api.createTicket).toHaveBeenCalledOnce();
+	expect(api.revokeTicket).not.toHaveBeenCalled();
 });
 
 it('показывает предупреждение у QR по HTTP и обновляет адрес при отключении HTTP', async () => {
@@ -171,12 +186,12 @@ it('показывает предупреждение у QR по HTTP и обн�
 		.mockResolvedValue(host);
 	render(Panel, { props: { target: { kind: 'draft', draft_key: 'test' } } });
 	await screen.findByRole('img', { name: 'QR-код для съёмки' });
-	expect(screen.getByRole('combobox', { name: 'Адрес мастерской для телефона' })).toHaveTextContent(
-		'http://192.168.10.2'
-	);
+	expect(screen.getByText('http://192.168.10.2')).toBeVisible();
+	expect(screen.queryByRole('combobox')).toBeNull();
 	expect(screen.getByText(/без шифрования/)).toBeVisible();
 	await userEvent.click(screen.getByRole('button', { name: 'Новый QR-код' }));
 	expect(await screen.findByText('https://192.168.10.2:8443')).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Изменить адрес' })).toBeNull();
 	expect(screen.queryByText(/без шифрования/)).toBeNull();
 	expect(screen.getByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
 	expect(api.revokeTicket).toHaveBeenCalledWith(code);
@@ -495,16 +510,61 @@ it.each([null, { ip: '192.168.10.2', port: 8080, photos_only: true }])(
 			http
 		});
 		render(Panel, { props: { target: { kind: 'login' } } });
-		const field = await screen.findByRole('combobox', { name: 'Адрес мастерской для телефона' });
+		const show = await screen.findByRole('button', { name: 'Показать QR-код' });
+		expect(show).toBeDisabled();
 		expect(screen.getByText(/У компьютера несколько сетей/)).toBeVisible();
+		expect(screen.getByText(/IP-адрес.*этого компьютера/)).toBeVisible();
+		await clickButton('Где посмотреть IP-адрес телефона?');
+		expect(screen.getByText(/На Android/)).toBeVisible();
+		expect(screen.getByText(/На iPhone/)).toBeVisible();
 		expect(screen.queryByRole('img')).toBeNull();
 		expect(screen.queryByText(/Осталось|Срок QR-кода истёк/)).toBeNull();
+		await userEvent.click(screen.getByRole('radio', { name: '10.0.0.1:8443' }));
+		expect(show).toBeEnabled();
 		expect(api.createTicket).not.toHaveBeenCalled();
-		Element.prototype.scrollIntoView ??= () => {};
-		field.focus();
-		await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
+		await userEvent.click(show);
 		await screen.findByRole('img', { name: 'QR-код для входа' });
-		expect(field).toHaveTextContent('https://10.0.0.1:8443');
+		expect(screen.getByText('https://10.0.0.1:8443')).toBeVisible();
+		expect(screen.queryByRole('radio')).toBeNull();
+		expect(screen.queryByRole('combobox')).toBeNull();
 		expect(api.createTicket).toHaveBeenCalledOnce();
 	}
 );
+
+it('после исчезновения выбранного адреса просит подтвердить даже единственный оставшийся', async () => {
+	const network = { mode: 'host', port: 8443, addresses: ['192.168.0.1:8443', '10.0.0.2:8443'] };
+	net.status.mockResolvedValueOnce(network).mockResolvedValue({
+		...network,
+		addresses: ['10.0.0.2:8443']
+	});
+	render(Panel, { props: { target: { kind: 'login' } } });
+	await userEvent.click(await screen.findByRole('radio', { name: '192.168.0.1:8443' }));
+	await clickButton('Показать QR-код');
+	expect(api.createTicket).not.toHaveBeenCalled();
+	expect(await screen.findByText(/Выбранный адрес больше недоступен/)).toBeVisible();
+	expect(screen.getByText('10.0.0.2:8443')).toBeVisible();
+	expect(screen.queryByRole('img')).toBeNull();
+	await clickButton('Показать QR-код');
+	expect(await screen.findByRole('img', { name: 'QR-код для входа' })).toBeVisible();
+	expect(screen.getByText('https://10.0.0.2:8443')).toBeVisible();
+	expect(api.createTicket).toHaveBeenCalledOnce();
+});
+
+it('перед съёмкой заново предлагает выбор, если выбранный адрес исчез', async () => {
+	const network = { mode: 'host', port: 8443, addresses: ['192.168.0.1:8443', '10.0.0.2:8443'] };
+	net.status.mockResolvedValueOnce(network).mockResolvedValue({
+		...network,
+		addresses: ['192.168.0.1:8443', '10.0.0.3:8443']
+	});
+	render(Panel, { props: { target: { kind: 'order', order_id: 12 } } });
+	await userEvent.click(await screen.findByRole('radio', { name: '10.0.0.2:8443' }));
+	await clickButton('Показать QR-код');
+	expect(await screen.findByRole('radio', { name: '10.0.0.3:8443' })).not.toBeChecked();
+	expect(screen.getByText(/Выбранный адрес больше недоступен/)).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Показать QR-код' })).toBeDisabled();
+	expect(api.createTicket).not.toHaveBeenCalled();
+	await userEvent.click(screen.getByRole('radio', { name: '10.0.0.3:8443' }));
+	await clickButton('Показать QR-код');
+	expect(await screen.findByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
+	expect(api.createTicket).toHaveBeenCalledOnce();
+});

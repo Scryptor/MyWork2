@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import Network from '@lucide/svelte/icons/network';
+	import QrCode from '@lucide/svelte/icons/qr-code';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import type { MobileTarget } from '$api/MobileTarget';
 	import type { MobileTicketStatus } from '$api/MobileTicketStatus';
@@ -9,8 +11,11 @@
 	import { status } from '#lib/platform/network.js';
 	import { isTauri } from '#lib/platform/tauri.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { ticketAddress } from '#lib/i18n/ticket-address.js';
+	import NetworkAddress from '#lib/settings/NetworkAddress.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import { beginSupport, recordSupport } from '#lib/support/journal.js';
 	import SupportJournal from '#lib/support/SupportJournal.svelte';
@@ -25,7 +30,14 @@
 	let origins = $state.raw<string[]>([]);
 	let origin = $state<string | null>(null);
 	let chosen: string | null = null;
-	const choosing = $derived(!origin && origins.length > 1);
+	const choosing = $derived(!origin && origins.length > 0);
+	let addressLost = $state(false);
+	const choiceHint = $derived(addressLost ? ticketAddress.lost : ru.network.selectNetwork);
+	// До настройки телефона у хоста есть только адреса HTTPS его сетевых интерфейсов.
+	const hosts = $derived(origins.map((value) => new URL(value).host));
+	let selectedHost = $state<string | null>(null);
+	const selectedOrigin = $derived(selectedHost ? origins[hosts.indexOf(selectedHost)] : null);
+	let editingAddress = $state(false);
 	let ticket = $state.raw<Awaited<ReturnType<typeof createTicket>>>();
 	let busy = $state(true);
 	let problem = $state('');
@@ -52,7 +64,7 @@
 	const helpStatus = $derived.by(() => {
 		if (hint || problem) return hint || problem;
 		if (busy || closed) return ru.common.loading;
-		if (choosing) return ru.network.selectNetwork;
+		if (choosing) return choiceHint;
 		if (result.kind === 'signed_in') return t.confirmed;
 		if (camera) return pollProblem || t.cameraReady;
 		if (openedCamera) return t.cameraEnded;
@@ -159,6 +171,8 @@
 		stopChecking();
 		const finish = beginSupport();
 		busy = true;
+		editingAddress = false;
+		selectedHost = null;
 		problem = '';
 		pollProblem = '';
 		showJournal = false;
@@ -174,9 +188,16 @@
 			// До перевыпуска кода хост мог отключить HTTP или сменить адрес.
 			const network = isTauri() ? await status() : window.location.origin;
 			origins = addresses(network, target.kind);
-			if (chosen && !origins.includes(chosen)) chosen = null;
-			const preferred = configuredOrigin(network, target.kind);
-			origin = chosen ?? (origins.length === 1 || origins[0] === preferred ? origins[0]! : null);
+			addressLost = !!chosen && !origins.includes(chosen);
+			if (addressLost) {
+				// Даже единственный оставшийся адрес должен подтвердить сам пользователь.
+				chosen = null;
+				origin = null;
+				if (origins.length === 1) selectedHost = hosts[0]!;
+			} else {
+				const preferred = configuredOrigin(network, target.kind);
+				origin = chosen ?? (origins.length === 1 || origins[0] === preferred ? origins[0]! : null);
+			}
 			if (!origins.length) {
 				hint =
 					typeof network === 'string' ? t.https : network.mode === 'local' ? t.local : t.noAddress;
@@ -267,14 +288,7 @@
 		{#if problem}<Callout tone="danger">{problem}</Callout>{/if}
 		{@render actions()}
 	{:else}
-		{#if origins.length > 1}
-			<Select
-				label={t.address}
-				bind:value={() => origin, chooseOrigin}
-				disabled={busy || closed}
-				items={origins.map((value) => ({ value, label: value }))}
-			/>
-		{:else if origin}
+		{#if origin && origins.length === 1}
 			<strong class="address">{origin}</strong>
 		{/if}
 		{#if problem}
@@ -282,7 +296,17 @@
 		{:else if busy || closed}
 			<p role="status">{ru.common.loading}</p>
 		{:else if choosing}
-			<p>{ru.network.selectNetwork}</p>
+			<div class="network">
+				<h3>{t.address}</h3>
+				<p role="status">{choiceHint}</p>
+				<NetworkAddress addresses={hosts} device="phone" bind:value={selectedHost} />
+				<Button
+					icon={QrCode}
+					variant="primary"
+					disabled={!selectedOrigin}
+					onclick={() => chooseOrigin(selectedOrigin ?? null)}>{ticketAddress.show}</Button
+				>
+			</div>
 		{:else if active && ticket && origin}
 			{#if origin?.startsWith('http://')}
 				<Callout tone="warning">{t.httpWarning}</Callout>
@@ -302,6 +326,26 @@
 			<Callout tone="info">{login ? t.expired : t.cameraExpired}</Callout>
 		{/if}
 		{#if !choosing || problem}{@render actions()}{/if}
+		{#if origin && origins.length > 1 && !busy && !closed}
+			<div class="network">
+				<Disclosure
+					title={ticketAddress.change}
+					icon={Network}
+					meta={origin}
+					bind:expanded={editingAddress}
+					inset
+				>
+					{#if editingAddress}
+						<Select
+							label={t.address}
+							hint={active ? ticketAddress.hint : undefined}
+							bind:value={() => origin, chooseOrigin}
+							items={origins.map((value) => ({ value, label: value }))}
+						/>
+					{/if}
+				</Disclosure>
+			</div>
+		{/if}
 	{/if}
 	{#if pollProblem}
 		<p class="notice" role="status">{pollProblem}</p>
@@ -343,6 +387,16 @@
 		overflow-wrap: anywhere;
 		color: var(--text-2);
 		font-weight: 500;
+	}
+	.network {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
+		text-align: left;
+	}
+	h3 {
+		margin: 0;
+		font-size: var(--text-md);
 	}
 	p {
 		margin: 0;
