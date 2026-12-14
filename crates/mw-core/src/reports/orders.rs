@@ -12,6 +12,7 @@ use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::report::{is_without_repair, master_pay};
 use mw_domain::search::normalize_search;
+use mw_domain::settlement::{SettlementInput, calculate_settlement};
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Order, Query};
@@ -96,8 +97,12 @@ pub struct ReportTotals {
     pub orders: u64,
     /// Из них закрыто без ремонта.
     pub without_repair: u64,
-    /// Выручка с учётом наценки за срочность и скидки.
+    /// Выручка за услуги с учётом срочности, скидок и уступок.
     pub revenue: Money,
+    /// Уступка по соглашению с клиентом, отдельно от скидки.
+    pub waiver: Money,
+    /// Согласовано к выплате за выкуп. Не входит в выручку или затраты.
+    pub buyout: Money,
     /// Скидки.
     pub discounts: Money,
     /// Затраты: расходы и запчасти.
@@ -163,8 +168,12 @@ pub struct ReportDetailRow {
     pub discount: Money,
     /// Наценка за срочность в копейках.
     pub urgency_fee: Money,
-    /// Выручка с учётом срочности и скидки.
+    /// Выручка за услуги с учётом срочности, скидки и уступки.
     pub revenue: Money,
+    /// Уступка по соглашению с клиентом, отдельно от скидки.
+    pub waiver: Money,
+    /// Согласовано к выплате за выкуп. Не входит в выручку или затраты.
+    pub buyout: Money,
     /// Расходы и запчасти.
     pub costs: Money,
     /// Прибыль до оплаты мастеру.
@@ -214,8 +223,12 @@ pub(crate) struct ReportOrderRow {
     pub discount: Money,
     /// Наценка за срочность в копейках.
     pub urgency_fee: Money,
-    /// Итог плюс наценка за срочность минус скидка.
+    /// Выручка за услуги с учётом срочности, скидки и уступки.
     pub revenue: Money,
+    /// Уступка по соглашению с клиентом, отдельно от скидки.
+    pub waiver: Money,
+    /// Согласовано к выплате за выкуп. Не входит в выручку или затраты.
+    pub buyout: Money,
     /// Расходы и запчасти.
     pub costs: Money,
     pub profit: Money,
@@ -247,6 +260,8 @@ impl ReportTotals {
         self.without_repair += u64::from(row.without_repair);
         self.revenue = add(self.revenue, row.revenue)?;
         self.discounts = add(self.discounts, row.discount)?;
+        self.waiver = add(self.waiver, row.waiver)?;
+        self.buyout = add(self.buyout, row.buyout)?;
         self.costs = add(self.costs, row.costs)?;
         self.profit = add(self.profit, row.profit)?;
         self.master_pay = add(self.master_pay, row.master_pay)?;
@@ -354,6 +369,8 @@ impl Core {
         ])
         .column((client_phone::Entity, client_phone::Column::Phone))
         .column(o(order::Column::UrgencyFee))
+        .column(o(order::Column::SettlementWaiver))
+        .column(o(order::Column::SettlementBuyout))
         .from(order::Entity);
         order_status_join(&mut q)
             .inner_join(
@@ -412,12 +429,27 @@ impl Core {
             let master_user_id: Option<i64> = r.try_get_by_index(9)?;
             let master_key: String = r.try_get_by_index(10)?;
             let service_point_id: Option<i64> = r.try_get_by_index(11)?;
-            let price = Money::from_kopecks(r.try_get_by_index::<Option<i64>>(12)?.unwrap_or(0));
+            let price = r
+                .try_get_by_index::<Option<i64>>(12)?
+                .map(Money::from_kopecks);
             let discount = Money::from_kopecks(r.try_get_by_index(13)?);
             let extra_costs = Money::from_kopecks(r.try_get_by_index(14)?);
 
             let urgency_fee = Money::from_kopecks(r.try_get_by_index(20)?);
-            let revenue = sub(add(price, urgency_fee)?, discount)?;
+            let waiver = Money::from_kopecks(r.try_get_by_index(21)?);
+            let buyout = Money::from_kopecks(r.try_get_by_index(22)?);
+            // Сверка и доплаты меняют остаток, но только уступка уменьшает выручку.
+            // Фиксированная надбавка входит в выручку и до указания цены.
+            let revenue = calculate_settlement(SettlementInput {
+                price: Some(price.unwrap_or_default()),
+                urgency_fee,
+                discount,
+                waiver,
+                ..Default::default()
+            })
+            .map_err(|_| overflow())?
+            .service_revenue
+            .unwrap_or_default();
             let costs = add(
                 extra_costs,
                 Money::from_kopecks(parts.get(&id).copied().unwrap_or(0)),
@@ -455,13 +487,15 @@ impl Core {
                 source,
                 device_type_key: r.try_get_by_index(15)?,
                 brand_key: r.try_get_by_index(16)?,
-                price,
+                price: price.unwrap_or_default(),
+                waiver,
+                buyout,
                 discount,
                 urgency_fee,
                 revenue,
                 costs,
                 profit,
-                master_pay: if has_master {
+                master_pay: if has_master && (buyout == Money::ZERO || revenue > Money::ZERO) {
                     master_pay(profit, percent)
                 } else {
                     Money::ZERO
@@ -546,6 +580,8 @@ impl Core {
                 master: order.master,
                 work_done: order.work_done,
                 discount: order.discount,
+                waiver: order.waiver,
+                buyout: order.buyout,
                 urgency_fee: order.urgency_fee,
                 revenue: order.revenue,
                 costs: order.costs,

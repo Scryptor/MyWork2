@@ -523,8 +523,15 @@ async fn write_orders(
     let mut orders = Vec::with_capacity(b.orders.len());
     let mut tracking = Vec::new();
     let mut payments = Vec::new();
+    let issued: HashSet<_> = b
+        .statuses
+        .iter()
+        .filter(|s| s.kind == StatusKind::Issued)
+        .map(|s| s.name.as_str())
+        .collect();
     for o in &b.orders {
         let (warranty_text, warranty_days, warranty_months) = warranty_columns(&o.warranty);
+        let legacy_issue = issued.contains(o.status.as_str());
         let mut m = order::Model {
             id: o.id,
             client_id: o.client_id,
@@ -537,6 +544,17 @@ async fn write_orders(
             status_token: Some(crate::orders::new_status_token()?),
             received_at: o.received_at,
             issued_at: o.issued_at,
+            legacy_issue,
+            settlement_kind: if legacy_issue { "historical" } else { "open" }.into(),
+            settlement_waiver: 0,
+            settlement_debt: 0,
+            settlement_paid: 0,
+            settlement_payment_id: 0,
+            settlement_buyout: 0,
+            settlement_reason: String::new(),
+            settlement_decision_id: None,
+            settlement_history: legacy_issue,
+            settlement_snapshot: None,
             // Предоплата переезжает в платёж ниже; поле заказа больше не пишется.
             prepaid_at: None,
             device_type: o.device_type.clone(),

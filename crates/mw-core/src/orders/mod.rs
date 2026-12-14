@@ -9,7 +9,13 @@ mod list;
 mod master;
 mod payments;
 mod public_status;
+mod settlement;
 mod summary;
+pub use settlement::{
+    BuyoutRequest, IssueDecision, IssueSettlement, OrderSettlement, SettlementAction,
+    SettlementRequest,
+};
+pub(crate) use settlement::{merge_buyout_masters, reclassify};
 mod types;
 mod update;
 

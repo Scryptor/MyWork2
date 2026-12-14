@@ -224,7 +224,8 @@ async fn issue_requires_the_default_set_and_keeps_first_issue_date() -> Result<(
                 },
             )
             .await?;
-        let first = t.core.issue_order(&admin(), o.id, o.version).await?;
+        let first =
+            common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version).await?;
         assert_eq!(first.issued_at.unwrap().to_string(), "2026-11-11 09:00:00");
         t.clock.advance(Duration::days(10));
         let warranty = status_id_by_name(&t.core, "Принят по гарантии").await;
@@ -234,11 +235,12 @@ async fn issue_requires_the_default_set_and_keeps_first_issue_date() -> Result<(
             .await?;
         assert_eq!(back.issued_at, first.issued_at);
         t.clock.advance(Duration::days(2));
-        let again = t.core.issue_order(&admin(), o.id, back.version).await?;
+        let again =
+            common::settlements::issue_on_credit(&t.core, &admin(), o.id, back.version).await?;
         assert_eq!(again.issued_at, first.issued_at);
         assert_eq!(
             last_audit(&t.core, o.id).await.summary,
-            "Статус: «Принят по гарантии» → «Выдан»"
+            "Статус: «Принят по гарантии» → «Выдан» · остаток в долг"
         );
         let same = t
             .core
@@ -262,6 +264,9 @@ async fn an_edit_after_a_payment_keeps_the_recounted_prepayment() -> Result<(), 
                 &admin(),
                 o.id,
                 mw_core::NewOrderPayment {
+                    expected_version: None,
+                    expected_paid: None,
+                    expected_decision: None,
                     payment_method: None,
                     payment_time: None,
                     day: o.received_at.date(),
@@ -286,7 +291,13 @@ async fn an_edit_after_a_payment_keeps_the_recounted_prepayment() -> Result<(), 
         assert_eq!(edited.version, o.version + 1, "{}", t.label);
         assert_eq!(edited.prepayment, amount);
         assert_eq!(t.core.get_order(&admin(), o.id).await?.prepayment, amount);
-        assert_eq!(t.core.list_order_payments(&admin(), o.id).await?, payments);
+        assert_eq!(
+            t.core.list_order_payments(&admin(), o.id).await?,
+            mw_core::OrderPayments {
+                order_version: edited.version,
+                ..payments
+            }
+        );
     }
     Ok(())
 }
@@ -529,7 +540,7 @@ async fn status_change_can_skip_the_issue_date() -> Result<(), CoreError> {
                 OrderPatch {
                     master_user_id: Some(Some(make_master(&t.core, "Антон").await)),
                     work_done: Some("Замена дисплея".into()),
-                    final_price: Some(Some(mw_domain::money::Money::from_kopecks(100_000))),
+                    final_price: Some(Some(Money::ZERO)),
                     ..Default::default()
                 },
             )
@@ -606,7 +617,18 @@ async fn handoffs_require_confirmed_issue() -> Result<(), CoreError> {
         let editor = actor_with(&[Permission::OrdersEdit]);
         let o = order_with(&t, true, true, true, true).await?;
         let to = status_id_by_kind(c, StatusKind::Issued).await;
-        let changed = c.change_status(&editor, o.id, o.version, to).await?;
+        let free = c
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                OrderPatch {
+                    final_price: Some(Some(Money::ZERO)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let changed = c.change_status(&editor, o.id, free.version, to).await?;
         assert!(changed.issued_by.is_none());
         assert!(issues(&t).await?.is_empty());
         let returned = c
@@ -660,6 +682,11 @@ async fn handoffs_are_atomic_on_retry() -> Result<(), CoreError> {
         let who = admin();
         let o = order_with(&t, true, true, true, true).await?;
         let req = IssueRequest {
+            settlement: Some(mw_core::IssueSettlement {
+                kind: mw_core::IssueDecision::Collectible,
+                reason: None,
+            }),
+            expected_paid: Some(Money::ZERO),
             payment: Some(Money::from_rubles(100)),
             ..Default::default()
         };
@@ -710,7 +737,7 @@ async fn handoffs_undo_targets_one_issue() -> Result<(), CoreError> {
         let c = &t.core;
         let who = admin();
         let o = order_with(&t, true, true, true, true).await?;
-        let first = c.issue_order(&who, o.id, o.version).await?;
+        let first = common::settlements::issue_on_credit(c, &who, o.id, o.version).await?;
         let first_id = issues(&t).await?[0].audit_id;
         let back = c
             .change_status(&who, o.id, first.version, o.status_id)
@@ -729,6 +756,11 @@ async fn handoffs_undo_targets_one_issue() -> Result<(), CoreError> {
                 o.id,
                 back.version,
                 IssueRequest {
+                    settlement: Some(mw_core::IssueSettlement {
+                        kind: mw_core::IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    expected_paid: Some(Money::ZERO),
                     payment: Some(Money::from_rubles(100)),
                     ..Default::default()
                 },
@@ -886,8 +918,7 @@ async fn default_set_blocks_missing_price_master_and_work() -> Result<(), CoreEr
             .await?;
         let full = order_with(&t, true, true, true, false).await?;
         assert!(
-            t.core
-                .issue_order(&admin(), full.id, full.version)
+            common::settlements::issue_on_credit(&t.core, &admin(), full.id, full.version)
                 .await
                 .is_ok()
         );
@@ -961,7 +992,8 @@ async fn issued_to_issued_is_checked_like_any_move_into_issued() -> Result<(), C
     use mw_domain::issue::IssueRequirement as R;
     for t in cores().await {
         let o = order_with(&t, true, true, true, true).await?;
-        let first = t.core.issue_order(&admin(), o.id, o.version).await?;
+        let first =
+            common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version).await?;
         // Вторая выдача при потом ужесточённых требованиях: цену стёрли, статус «Выдан» другой.
         t.core
             .update_settings(&admin(), set_required(&[R::FinalPrice, R::Warranty]))
@@ -1289,7 +1321,8 @@ async fn pickup_is_independent_and_storage_keeps_the_rack_until_issue() -> Resul
             Err(CoreError::InUse(_))
         ));
         c.update_settings(&admin(), set_required(&[])).await?;
-        let issued = c.issue_order(&admin(), o.id, stored.version).await?;
+        let issued =
+            common::settlements::issue_on_credit(c, &admin(), o.id, stored.version).await?;
         assert_eq!(issued.storage_cell, None);
         assert_eq!(issued.pickup_point_id, Some(pickup.id));
         assert!(matches!(

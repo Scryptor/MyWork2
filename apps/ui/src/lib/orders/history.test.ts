@@ -133,6 +133,9 @@ describe('historyCursor', () => {
 	});
 });
 
-it.each(['order.payment_added', 'order.payment_removed'])('%s has the banknote icon', (action) => {
-	expect(historyItems([entry(3, action)])[0]?.icon).toBe(Banknote);
-});
+it.each(['order.payment_added', 'order.payment_removed', 'order.settlement_changed'])(
+	'%s has the banknote icon',
+	(action) => {
+		expect(historyItems([entry(3, action)])[0]?.icon).toBe(Banknote);
+	}
+);

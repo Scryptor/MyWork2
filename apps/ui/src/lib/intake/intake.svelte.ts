@@ -148,16 +148,13 @@ export function intakeDocuments(on: PrintSettings['onIntake']): DocumentKind[] {
 	];
 }
 
+type PrintSheet = 'close' | 'next' | 'other';
+
 /**
- * How the documents of an accepted order print, or null for not at all. `close`: the sheet went — as
- * usual, in a browser the preview. `other`: another order is typed in the sheet meanwhile — only straight
- * to a printer, never a preview over the form (without a printer: a notice). A sheet that stays with
- * changes the order lacks (`acceptedAnswer` is `keep`) prints nothing: the paper would lack them.
+ * После «Принять» и «Ещё устройство» печатаем как обычно. Если за время ожидания уже начали
+ * другой заказ, не перекрываем его предпросмотром. В этом случае доступна только прямая печать.
  */
-export function intakePrintOptions(
-	sheet: 'close' | 'other',
-	replayed = false
-): PrintOptions | null {
+export function intakePrintOptions(sheet: PrintSheet, replayed = false): PrintOptions | null {
 	if (replayed) return null;
 	if (sheet !== 'other') return {};
 	return canPrintDirectly() ? { noPreview: true } : null;
@@ -168,10 +165,6 @@ export function intakePrintOptions(
  * (`current` false: the sheet it was sent from is closed or opened again) with a sheet open now is over
  * a form that stays, like another order typed — never a preview over it.
  */
-export function printSheet(
-	current: boolean,
-	sheet: 'close' | 'other',
-	open: boolean
-): 'close' | 'other' {
+export function printSheet(current: boolean, sheet: PrintSheet, open: boolean): PrintSheet {
 	return !current && open ? 'other' : sheet;
 }

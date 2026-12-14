@@ -61,6 +61,16 @@ pub struct MobileCode {
     pub code: String,
 }
 
+/// Результат обмена конкретного QR-кода для окна, выдавшего приглашение.
+#[derive(Serialize, Deserialize, TS, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MobileTicketStatus {
+    Pending,
+    SignedIn,
+    Camera { ttl_seconds: u32 },
+    Closed,
+}
+
 /// Разрешает только загрузку изображений в выбранный на компьютере заказ или черновик.
 #[derive(Serialize, Deserialize, TS, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,7 +96,34 @@ struct Grant {
 
 enum Stage {
     Ticket { pin_hash: Option<String> },
+    Redeeming,
+    SignedIn,
     Camera { hash: String, remaining: u8 },
+}
+
+/// Пока идёт проверка прав и запись сеанса, запрос статуса видит ожидание.
+/// При ошибке или отмене запроса приглашение остаётся одноразовым.
+struct Redemption<'a> {
+    access: &'a MobileAccess,
+    key: String,
+    owner: String,
+    target: MobileTarget,
+    outcome: Option<(Stage, DateTime<Utc>)>,
+}
+
+impl Drop for Redemption<'_> {
+    fn drop(&mut self) {
+        let mut grants = self.access.grants.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((stage, expires)) = self.outcome.take() {
+            // Не восстанавливаем отозванный код.
+            if let Some(grant) = grants.get_mut(&self.key) {
+                grant.stage = stage;
+                grant.expires = expires;
+            }
+        } else {
+            grants.remove(&self.key);
+        }
+    }
 }
 
 /// Разрешение на чтение тела одного запроса. После обработки изображения
@@ -117,7 +154,7 @@ impl Default for MobileAccess {
 impl MobileAccess {
     fn active(&self, now: DateTime<Utc>) -> MutexGuard<'_, HashMap<String, Grant>> {
         let mut grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
-        grants.retain(|_, grant| grant.expires > now);
+        grants.retain(|_, grant| grant.expires > now || matches!(grant.stage, Stage::Redeeming));
         grants
     }
 
@@ -215,12 +252,23 @@ impl Core {
         };
         let now = self.now_utc();
         let mut grants = self.mobile.active(now);
-        if grants.len() >= MAX_ACTIVE
-            || grants.values().filter(|g| g.owner == owner).count() >= MAX_PER_SESSION
-        {
-            return Err(CoreError::Unavailable(
-                "Слишком много активных кодов. Закройте лишние окна подключения",
-            ));
+        let owner_full = grants.values().filter(|g| g.owner == owner).count() >= MAX_PER_SESSION;
+        if grants.len() >= MAX_ACTIVE || owner_full {
+            // Подтверждение входа не должно занимать место нового приглашения.
+            let oldest = grants
+                .iter()
+                .filter(|(_, g)| {
+                    matches!(g.stage, Stage::SignedIn) && (!owner_full || g.owner == owner)
+                })
+                .min_by_key(|(_, g)| g.expires)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                grants.remove(&key);
+            } else {
+                return Err(CoreError::Unavailable(
+                    "Слишком много активных кодов. Закройте лишние окна подключения",
+                ));
+            }
         }
         grants.insert(
             token_hash(&code),
@@ -235,6 +283,28 @@ impl Core {
             code,
             ttl_seconds: TICKET_SECS,
             pin,
+        })
+    }
+
+    pub async fn mobile_ticket_status(
+        &self,
+        session_token: &str,
+        code: &str,
+    ) -> Result<MobileTicketStatus, CoreError> {
+        let owner = token_hash(session_token);
+        self.mobile_owner(&self.db, &owner).await?;
+        let key = token_hash(code);
+        let now = self.now_utc();
+        let grants = self.mobile.active(now);
+        let Some(grant) = grants.get(&key).filter(|g| g.owner == owner) else {
+            return Ok(MobileTicketStatus::Closed);
+        };
+        Ok(match grant.stage {
+            Stage::Ticket { .. } | Stage::Redeeming => MobileTicketStatus::Pending,
+            Stage::SignedIn => MobileTicketStatus::SignedIn,
+            Stage::Camera { .. } => MobileTicketStatus::Camera {
+                ttl_seconds: (grant.expires - now).num_seconds() as u32,
+            },
         })
     }
 
@@ -255,14 +325,13 @@ impl Core {
     }
 
     /// Проверка и погашение выполняются атомарно. Неверные цифры тоже гасят приглашение.
-    fn consume_ticket(&self, code: &str, pin: Option<&str>) -> Result<Grant, CoreError> {
+    fn consume_ticket(&self, code: &str, pin: Option<&str>) -> Result<Redemption<'_>, CoreError> {
         let key = token_hash(code);
         let mut grants = self.mobile.active(self.now_utc());
-        let Some(Grant {
-            stage: Stage::Ticket { pin_hash },
-            ..
-        }) = grants.get(&key)
-        else {
+        let Some(grant) = grants.get_mut(&key) else {
+            return Err(CoreError::Unauthenticated);
+        };
+        let Stage::Ticket { pin_hash } = &grant.stage else {
             return Err(CoreError::Unauthenticated);
         };
         if pin_hash.is_some() != pin.is_some() {
@@ -276,18 +345,32 @@ impl Core {
                     && pin_hash.as_deref() == Some(&token_hash(&format!("{code}:{p}")))
             }
         };
-        grants
-            .remove(&key)
-            .filter(|_| correct)
-            .ok_or(CoreError::Unauthenticated)
+        if !correct {
+            grants.remove(&key);
+            return Err(CoreError::Unauthenticated);
+        }
+        grant.stage = Stage::Redeeming;
+        Ok(Redemption {
+            access: &self.mobile,
+            key,
+            owner: grant.owner.clone(),
+            target: grant.target.clone(),
+            outcome: None,
+        })
     }
 
     pub async fn login_mobile(&self, credentials: MobileLogin) -> Result<Session, CoreError> {
         let tx = self.begin_write().await?;
-        let grant = self.consume_ticket(&credentials.code, Some(&credentials.pin))?;
+        let mut grant = self.consume_ticket(&credentials.code, Some(&credentials.pin))?;
         let user = self.mobile_owner(&tx, &grant.owner).await?;
         let session = self.insert_session(&tx, user, "Телефон по QR-коду").await?;
         tx.commit().await?;
+        // Код больше не даёт прав. Храним только подтверждение, в том числе
+        // для телефона, успевшего войти в последнюю секунду.
+        grant.outcome = Some((
+            Stage::SignedIn,
+            self.now_utc() + Duration::seconds(TICKET_SECS.into()),
+        ));
         Ok(session)
     }
 
@@ -298,12 +381,13 @@ impl Core {
         grant.target.check(&tx, &actor).await.map_err(hide_target)?;
         let token = new_token()?;
         let now = self.now_utc();
-        grant.expires = now + Duration::seconds(CAMERA_SECS.into());
-        grant.stage = Stage::Camera {
-            hash: token_hash(&token),
-            remaining: MAX_SHOTS,
-        };
-        self.mobile.active(now).insert(token_hash(code), grant);
+        grant.outcome = Some((
+            Stage::Camera {
+                hash: token_hash(&token),
+                remaining: MAX_SHOTS,
+            },
+            now + Duration::seconds(CAMERA_SECS.into()),
+        ));
         Ok(MobileCamera {
             token,
             ttl_seconds: CAMERA_SECS,

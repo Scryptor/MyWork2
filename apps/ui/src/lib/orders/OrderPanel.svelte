@@ -41,7 +41,12 @@
 	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
-	import { createOrderPayments, paymentScope, type OrderPaymentsState } from './payments.svelte.js';
+	import {
+		createOrderPayments,
+		settlementHandler,
+		paymentScope,
+		type OrderPaymentsState
+	} from './payments.svelte.js';
 	import OrderParts from './OrderParts.svelte';
 	import OrderPhotos from './OrderPhotos.svelte';
 	import { createOrderParts, type OrderPartsState } from './parts.svelte.js';
@@ -131,7 +136,8 @@
 		const id = orderPanel.warrantyFor;
 		if (id === null || order?.id !== id || orderPanel.id !== id) return;
 		orderPanel.warrantyFor = null;
-		if (issued && canEdit && !order.deleted_at) orderActions.warrantyOpen = true;
+		if (issued && !orderActions.boughtOut && canEdit && !order.deleted_at)
+			orderActions.warrantyOpen = true;
 	});
 
 	let token = 0;
@@ -186,7 +192,9 @@
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
 		payments?.detach();
-		payments = next ? createOrderPayments(next.order.id, paymentScope) : null;
+		payments = next
+			? createOrderPayments(next.order.id, paymentScope, { editor: next, loadClient })
+			: null;
 		void payments?.load();
 		// The guard saved it; what was typed while the next order was loading is saved now.
 		if (old) closeEditor(old);
@@ -304,6 +312,7 @@
 {#snippet printMenu(o: NonNullable<typeof order>, compact: boolean)}
 	<PrintMenu
 		{issued}
+		boughtOut={orderActions.boughtOut}
 		wasIssued={o.issued_at !== null}
 		{compact}
 		variant={compact ? 'ghost' : 'secondary'}
@@ -354,7 +363,7 @@
 				{#if editor}<SaveIndicator {editor} />{/if}
 			</p>
 			{#if !display.phone}{@render statusPicker()}{/if}
-			{#if issued && canEdit && !order.deleted_at && orderPanel.id === order.id}
+			{#if issued && !orderActions.boughtOut && canEdit && !order.deleted_at && orderPanel.id === order.id}
 				<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
 					>{t.warrantyCase}</Button
 				>
@@ -376,6 +385,7 @@
 				<OrderFields
 					order={ed.order}
 					autosave={ed.autosave}
+					onresolve={settlementHandler(ed)}
 					payments={orderPanel.id === ed.order.id ? payments : null}
 					client={shownClient}
 					{dictionaries}

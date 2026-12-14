@@ -110,7 +110,7 @@ async fn seed(t: &TestCore, brand: &str) -> Result<(), CoreError> {
             },
         )
         .await?;
-    t.core.issue_order(&admin(), a.id, a.version).await?;
+    settlements::issue_on_credit(&t.core, &admin(), a.id, a.version).await?;
 
     let b = t
         .core
@@ -143,7 +143,7 @@ async fn seed(t: &TestCore, brand: &str) -> Result<(), CoreError> {
             },
         )
         .await?;
-    t.core.issue_order(&admin(), b.id, b.version).await?;
+    settlements::issue_on_credit(&t.core, &admin(), b.id, b.version).await?;
     Ok(())
 }
 
@@ -195,7 +195,9 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
                 "Выручка",
                 "Затраты",
                 "Прибыль",
-                "Оплата мастеру"
+                "Оплата мастеру",
+                "Уступки",
+                "Согласовано к выплате за выкуп"
             ]
         );
         let total = by_master.rows().next_back().unwrap();
@@ -208,7 +210,7 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 
         let orders = book.worksheet_range("Заказы").unwrap();
         let head: Vec<String> = orders.rows().next().unwrap().iter().map(text).collect();
-        assert_eq!(head.len(), 21);
+        assert_eq!(head.len(), 24);
         assert_eq!(head[0], "№ заказа");
         assert_eq!(head[3], "Дней в сервисе");
         assert_eq!(head[20], "Без ремонта");
@@ -341,7 +343,21 @@ async fn issued_without_issue_date_is_in_all_time_report() -> Result<(), CoreErr
         let issued = status_id_by_kind(&t.core, mw_domain::status::StatusKind::Issued).await;
         let o = t
             .core
-            .change_status_with(&admin(), o.id, o.version, issued, false)
+            .issue_order_with(
+                &admin(),
+                o.id,
+                o.version,
+                mw_core::IssueRequest {
+                    status_id: Some(issued),
+                    stamp_issued_at: Some(false),
+                    expected_paid: Some(Money::ZERO),
+                    settlement: Some(mw_core::IssueSettlement {
+                        kind: mw_core::IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    ..Default::default()
+                },
+            )
             .await?;
         assert!(o.issued_at.is_none(), "{}", t.label);
 
@@ -379,6 +395,36 @@ async fn issued_without_issue_date_is_in_all_time_report() -> Result<(), CoreErr
         let file = t.core.order_report_xlsx(&admin(), &bounded).await?;
         let mut book = open(file.bytes);
         assert_eq!(book.worksheet_range("Заказы").unwrap().rows().count(), 3);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn report_separates_waiver_and_buyout_from_revenue() -> Result<(), CoreError> {
+    for t in cores().await {
+        settlements::waive_balance(&t.core).await?;
+        settlements::buyout(&t.core, rub(800)).await?;
+        let file = t
+            .core
+            .order_report_xlsx(&admin(), &ReportFilter::default())
+            .await?;
+        let mut book = open(file.bytes);
+        let summary = book.worksheet_range("Итоги").unwrap();
+        let value = |label: &str| num(&summary.rows().find(|r| text(&r[0]) == label).unwrap()[1]);
+        assert_eq!(value("Выручка"), 2300.0);
+        assert_eq!(value("Оплата мастерам"), 1150.0);
+        assert_eq!(value("Уступки"), 2000.0);
+        assert_eq!(value("Согласовано к выплате за выкуп"), 4000.0);
+        let orders = book.worksheet_range("Заказы").unwrap();
+        let mut rows = orders.rows();
+        let header = rows.next().unwrap();
+        let col = |label: &str| header.iter().position(|v| text(v) == label).unwrap();
+        let waiver = rows.next().unwrap();
+        assert_eq!(num(&waiver[col("Выручка")]), 1500.0);
+        assert_eq!(num(&waiver[col("Уступка")]), 2000.0);
+        let buyout = rows.next().unwrap();
+        assert_eq!(num(&buyout[col("Выручка")]), 800.0);
+        assert_eq!(num(&buyout[col("Согласовано к выплате за выкуп")]), 4000.0);
     }
     Ok(())
 }

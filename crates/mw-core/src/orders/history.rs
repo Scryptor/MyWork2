@@ -86,6 +86,10 @@ impl Core {
             let mut cancelled = HashSet::new();
             latest.active = !moves.into_iter().map(AuditEntry::from).any(|entry| {
                 entry.details.is_some_and(|details| {
+                    // При выкупе устройство осталось у нас. После отмены жалоба всё ещё активна.
+                    if details["settlement"]["kind"] == "buyout" {
+                        return false;
+                    }
                     if let Some(issue_id) = details["undo_issue_audit_id"].as_i64() {
                         cancelled.insert(issue_id);
                         return false;

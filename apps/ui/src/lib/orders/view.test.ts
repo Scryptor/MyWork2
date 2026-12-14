@@ -1,3 +1,4 @@
+import { settlement } from '#lib/orders/payments.test-helper.js';
 import type { OrderSummary } from '$api/OrderSummary';
 import type { Status } from '$api/Status';
 import { describe, expect, it } from 'vitest';
@@ -669,4 +670,24 @@ it('remaining uses all payments and the discount and keeps an overpayment', () =
 	expect(remaining({ final_price: 3500, discount: 500 }, 1000)).toBe(2000);
 	expect(remaining({ final_price: null, discount: 500 }, 1000)).toBeNull();
 	expect(remaining({ final_price: 1000, discount: 100 }, 1100)).toBe(-200);
+});
+
+it('остаток старой выдачи неизвестен до сверки и не включает ранее принятые деньги', () => {
+	const o = item(7, { final_price: 500_000, settlement: settlement('historical') });
+	expect(remaining(o, 0)).toBeNull();
+	o.settlement = settlement('verified_history', { verified_debt: 45_000, verified_paid: 30_000 });
+	expect(remaining(o, 40_000)).toBe(35_000);
+	expect(remaining(o, 85_000)).toBe(-10_000);
+	expect(orderTotal(o)).toBe(500_000);
+});
+
+it('уступка уменьшает выручку, при пересмотре цены продолжает действовать', () => {
+	const o = item(8, {
+		final_price: 350_000,
+		discount: 20_000,
+		urgency_fee: 10_000,
+		settlement: settlement('review', { waiver: 200_000 })
+	});
+	expect(orderTotal(o)).toBe(140_000);
+	expect(remaining(o, 50_000)).toBe(90_000);
 });

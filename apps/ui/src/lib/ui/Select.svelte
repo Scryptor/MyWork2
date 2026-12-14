@@ -2,6 +2,7 @@
 	import { Select } from 'bits-ui';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { untrack } from 'svelte';
+	import { matchShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Field from './Field.svelte';
@@ -85,6 +86,10 @@
 			<Select.Trigger
 				id={f.id}
 				class="mw-box select"
+				onkeydown={(event) => {
+					// Сочетание передаём обработчику формы. Сам список открывается обычным Enter.
+					if (!open && matchShortcut(event, 'Mod+Enter')) event.preventDefault();
+				}}
 				aria-label={ariaLabel}
 				aria-describedby={description
 					? [description, f.describedBy].filter(Boolean).join(' ')

@@ -6,12 +6,13 @@ use mw_db::entity::{order, order_part, service_point, status};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::phone::format_phone;
+use mw_domain::settlement::SettlementKind;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 use super::xlsx::{Cell, Column, Sheet, workbook};
 use super::{EXPORT_ROWS_MAX, ExportFile, XLSX_CONTENT_TYPE, dmy, ensure_rows};
 use crate::sql::ID_CHUNK;
-use crate::{Actor, Core, CoreError, OrderFilter, OrderListItem, OrderSort};
+use crate::{Actor, Core, CoreError, OrderFilter, OrderListItem, OrderSettlement, OrderSort};
 
 /// Поля заказа, которых нет в строке списка.
 struct OrderExtras {
@@ -22,7 +23,7 @@ struct OrderExtras {
 
 const ASCII_NAME: &str = "orders.xlsx";
 
-const COLUMNS: [&str; 27] = [
+const COLUMNS: [&str; 30] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -50,14 +51,13 @@ const COLUMNS: [&str; 27] = [
     "Остаток",
     "Гарантия",
     "Штрихкод",
+    "Уступка",
+    "Согласовано к выплате за выкуп",
+    "Стоимость услуг",
 ];
 
 fn overflow() -> CoreError {
     CoreError::Internal("сумма заказа не помещается в число".to_owned())
-}
-
-fn checked(kopecks: Option<i64>) -> Result<Money, CoreError> {
-    kopecks.map(Money::from_kopecks).ok_or_else(overflow)
 }
 
 fn optional(money: Option<Money>) -> Cell {
@@ -180,20 +180,15 @@ fn order_row(
     parts_cost: Money,
 ) -> Result<Vec<Cell>, CoreError> {
     let text = |s: &str| Cell::Text(s.to_owned());
-    let balance = |paid: Money| -> Result<Cell, CoreError> {
-        match item.final_price {
-            Some(price) => Ok(Cell::Money(checked(
-                price
-                    .kopecks()
-                    .checked_add(item.urgency_fee.kopecks())
-                    .and_then(|v| v.checked_sub(item.discount.kopecks()))
-                    .and_then(|v| v.checked_sub(paid.kopecks())),
-            )?)),
-            None => Ok(Cell::Empty),
-        }
+    let open = OrderSettlement::default();
+    let settlement = item.settlement.as_ref().unwrap_or(&open);
+    let totals = settlement.totals(item.final_price, item.urgency_fee, item.discount, item.paid)?;
+    let to_pay = optional(totals.due(item.prepayment).map_err(|_| overflow())?);
+    let remaining = if settlement.kind == SettlementKind::Historical {
+        text("—")
+    } else {
+        optional(totals.balance)
     };
-    let to_pay = balance(item.prepayment)?;
-    let remaining = balance(item.paid)?;
     Ok(vec![
         Cell::Int(item.id),
         Cell::Time(item.received_at),
@@ -226,5 +221,8 @@ fn order_row(
         remaining,
         text(&m.warranty_text),
         text(&item.barcode),
+        Cell::Money(settlement.waiver),
+        Cell::Money(settlement.buyout),
+        optional(totals.service_revenue),
     ])
 }

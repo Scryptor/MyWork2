@@ -13,6 +13,7 @@ use mw_domain::permission::{Permission, PermissionSet};
 use serde_json::{Value, json};
 
 const ISSUE: &str = "/api/v1/mobile/tickets";
+const STATUS: &str = "/api/v1/mobile/status";
 const LOGIN: &str = "/api/v1/mobile/login";
 const CAMERA: &str = "/api/v1/mobile/camera";
 const PHOTOS: &str = "/api/v1/mobile/photos";
@@ -56,6 +57,13 @@ async fn login_code(t: &TestApi, owner: &str) -> Value {
     json!({"code":ticket["code"],"pin":pin})
 }
 
+async fn status(t: &TestApi, owner: &str, ticket: &Value) -> Value {
+    let response = send(t, STATUS, Some(owner), json!({"code":ticket["code"]})).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    response.body
+}
+
 async fn camera(t: &TestApi, owner: &str, target: Value) -> (Value, String) {
     let ticket = issue(t, owner, target).await;
     assert_eq!(ticket["pin"], Value::Null);
@@ -91,6 +99,9 @@ async fn login_links_listeners_once_without_sharing_the_session() {
         let owner = t.admin_token().await;
         let logs = capture_logs();
         let body = login_code(&t, &owner).await;
+        let code = json!({"code":body["code"]});
+        assert_eq!(send(&t, STATUS, None, code.clone()).await.status, 401);
+        assert_eq!(status(&t, &owner, &body).await, json!({"kind":"pending"}));
         let network = mw_api::ApiConfig::for_listen_addr(([0, 0, 0, 0], 8443).into());
         t.router = mw_api::router(t.core.clone(), network);
         let (a, b) = tokio::join!(
@@ -102,6 +113,12 @@ async fn login_links_listeners_once_without_sharing_the_session() {
         let phone = ok.body["token"].as_str().unwrap();
         assert_ne!(owner, phone);
         assert_eq!(ok.body["user"]["login"], "admin");
+        assert_eq!(status(&t, phone, &body).await, json!({"kind":"closed"}));
+        assert_eq!(status(&t, &owner, &body).await, json!({"kind":"signed_in"}));
+        // Повторная проверка не теряет подтверждение, закрытие окна не завершает вход.
+        assert_eq!(status(&t, &owner, &body).await, json!({"kind":"signed_in"}));
+        assert_eq!(send(&t, REVOKE, Some(&owner), code).await.status, 204);
+        assert_eq!(status(&t, &owner, &body).await, json!({"kind":"closed"}));
         let text = logs.text();
         for secret in [owner.as_str(), body["code"].as_str().unwrap(), phone] {
             assert!(!text.contains(secret));
@@ -118,6 +135,27 @@ async fn login_links_listeners_once_without_sharing_the_session() {
 }
 
 #[tokio::test]
+async fn last_second_login_is_reported_without_holding_an_invitation_slot() {
+    for t in apis(Listen::Network).await {
+        let owner = t.admin_token().await;
+        let login = login_code(&t, &owner).await;
+        t.clock.advance(Duration::seconds(89));
+        assert_eq!(send(&t, LOGIN, None, login.clone()).await.status, 200);
+        t.clock.advance(Duration::seconds(2));
+        assert_eq!(
+            status(&t, &owner, &login).await,
+            json!({"kind":"signed_in"})
+        );
+        let next = login_code(&t, &owner).await;
+        for _ in 1..8 {
+            login_code(&t, &owner).await;
+        }
+        assert_eq!(status(&t, &owner, &login).await, json!({"kind":"closed"}));
+        assert_eq!(status(&t, &owner, &next).await, json!({"kind":"pending"}));
+    }
+}
+
+#[tokio::test]
 async fn incorrect_pin_expiry_revocation_and_logout_end_the_invitation() {
     for t in apis(Listen::Network).await {
         let owner = t.admin_token().await;
@@ -128,11 +166,13 @@ async fn incorrect_pin_expiry_revocation_and_logout_end_the_invitation() {
         } else {
             json!("000000")
         };
-        for request in [bad, body] {
+        for request in [bad, body.clone()] {
             assert_eq!(send(&t, LOGIN, None, request).await.status, 401);
         }
+        assert_eq!(status(&t, &owner, &body).await, json!({"kind":"closed"}));
         let expired = login_code(&t, &owner).await;
         t.clock.advance(Duration::seconds(90));
+        assert_eq!(status(&t, &owner, &expired).await, json!({"kind":"closed"}));
         assert_eq!(send(&t, LOGIN, None, expired).await.status, 401);
         let revoked = login_code(&t, &owner).await;
         let code = json!({"code":revoked["code"]});
@@ -141,6 +181,8 @@ async fn incorrect_pin_expiry_revocation_and_logout_end_the_invitation() {
         let orphan = login_code(&t, &owner).await;
         let (_, cam) = camera(&t, &owner, draft()).await;
         t.core.logout(&owner).await.unwrap();
+        let request = json!({"code":orphan["code"]});
+        assert_eq!(send(&t, STATUS, Some(&owner), request).await.status, 401);
         assert_eq!(send(&t, LOGIN, None, orphan).await.status, 401);
         assert_eq!(upload(&t, &cam, OCTET, png()).await.status, 401);
     }
@@ -171,6 +213,12 @@ async fn camera_only_adds_images_to_its_target_until_the_owner_closes_it() {
             401
         );
         let (code, cam) = camera(&t, &owner, draft()).await;
+        assert_eq!(
+            status(&t, &owner, &code).await,
+            json!({"kind":"camera","ttl_seconds":600})
+        );
+        assert_eq!(status(&t, &other, &code).await, json!({"kind":"closed"}));
+        assert_eq!(status(&t, &owner, &login).await, json!({"kind":"pending"}));
         assert_eq!(send(&t, CAMERA, None, code.clone()).await.status, 401);
         assert_eq!(
             send(&t, REVOKE, Some(&other), code.clone()).await.status,

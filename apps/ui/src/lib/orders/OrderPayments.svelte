@@ -4,6 +4,7 @@
 	import Wallet from '@lucide/svelte/icons/wallet';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import type { Order } from '$api/Order';
+	import type { SettlementAction } from '$api/SettlementAction';
 	import type { OrderPayment } from '$api/OrderPayment';
 	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
@@ -23,29 +24,93 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { MasterList } from './masters.js';
 	import PaymentDialog from './PaymentDialog.svelte';
-	import { paymentsReady, type OrderPaymentsState } from './payments.svelte.js';
+	import SettlementDialog from './SettlementDialog.svelte';
+	import { isDebt, needsReview, settlementBalance } from './view.js';
+	import {
+		paymentsReady,
+		type ResolveSettlement,
+		type OrderPaymentsState
+	} from './payments.svelte.js';
 
 	let {
 		order,
 		payments,
 		masters,
 		canEdit,
+		canEditOrder = false,
+		onresolve,
+		pending = false,
 		prepayment,
-		total,
+		total: gross,
 		children
 	}: {
 		order: Order;
 		payments: OrderPaymentsState | null;
 		masters: MasterList;
 		canEdit: boolean;
+		canEditOrder?: boolean;
+		onresolve?: ResolveSettlement;
+		pending?: boolean;
 		prepayment: boolean;
 		total: number | null;
 		children?: Snippet;
 	} = $props();
 	const t = ru.order.payments;
-	const editable = $derived(canEdit && order.deleted_at === null);
+	const labels = ru.settlement;
+	// Запись платежа меняет расчёт без новой версии. Правка самой цены меняет версию заказа.
+	const settlement = $derived(
+		payments && (payments.orderVersion ?? order.version) >= order.version
+			? (payments.settlement ?? order.settlement)
+			: order.settlement
+	);
+	const buyout = $derived(settlement?.kind === 'buyout');
+	const cash = $derived(canEdit && order.deleted_at === null);
+	const editable = $derived(cash && !buyout);
+	const total = $derived(gross === null ? null : gross - (settlement?.waiver ?? 0));
 	const paid = $derived(paymentsReady(payments) ? payments.paid : null);
-	const balance = $derived(total !== null && paid !== null ? total - paid : null);
+	const balance = $derived(settlementBalance(total, paid, settlement));
+	const debt = $derived(isDebt(settlement, balance));
+	const review = $derived(
+		settlement?.kind === 'review' || (paid !== null && needsReview(settlement, balance))
+	);
+	const historical = $derived(settlement?.kind === 'historical');
+	// Если после переноса расчёт менялся по прежним правилам, история неоднозначна.
+	const needsOrderEdit = $derived(
+		!settlement?.can_verify ||
+			settlement.kind === 'previous' ||
+			(settlement.kind === 'review' && settlement.decision_id === null)
+	);
+	const canResolve = $derived(
+		cash && !prepayment && !!onresolve && !!settlement && (canEditOrder || !needsOrderEdit)
+	);
+	const ready = $derived(!pending && gross !== null && paid !== null);
+	// Суммы и версия фиксируются при открытии. Подтверждение относится к показанным данным.
+	let dialog = $state.raw<{
+		kind: SettlementAction;
+		version: number;
+		paid: number;
+		gross: number;
+		decisionId: number | null;
+		buyout: number;
+	} | null>(null);
+	function begin(kind: SettlementAction) {
+		if (
+			!canResolve ||
+			pending ||
+			!settlement ||
+			paid === null ||
+			(gross === null && kind !== 'cancel_buyout')
+		)
+			return;
+		dialog = {
+			kind,
+			version: order.version,
+			paid,
+			gross: gross ?? 0,
+			decisionId: settlement.decision_id,
+			buyout: settlement.buyout
+		};
+	}
 	let accepting = $state(false);
 	let selected = $state<OrderPayment | null>(null);
 	const dateText = (day: string) =>
@@ -66,13 +131,19 @@
 <Section title={ru.order.money} icon={Wallet} help={ru.help.order.payments} region>
 	{#snippet actions()}
 		{#if editable && payments}
-			<Button size="sm" icon={Plus} disabled={paid === null} onclick={() => (accepting = true)}
-				>{prepayment ? t.addPrepayment : t.add}</Button
+			<Button
+				size="sm"
+				icon={Plus}
+				disabled={paid === null || (!prepayment && pending)}
+				onclick={() => (accepting = true)}>{prepayment ? t.addPrepayment : t.add}</Button
 			>
 		{/if}
 	{/snippet}
 	{@render children?.()}
 	<div class="order-total num" role="status" aria-label={ru.order.orderTotal}>
+		{#if settlement?.waiver}
+			<div class="muted">{labels.waiver} {formatMoney(settlement.waiver)}</div>
+		{/if}
 		<div class="total">
 			<span>{ru.order.orderTotal}</span>
 			<strong>{total === null ? '—' : formatMoney(total)}</strong>
@@ -87,15 +158,75 @@
 			{:else}
 				<span>{t.paid} —</span>
 			{/if}
-			<span class="due">
-				{balance !== null && balance < 0 ? t.overpaid : ru.order.toPay}
-				<strong>{balance === null ? '—' : formatMoney(Math.abs(balance))}</strong>
-			</span>
+			{#if !historical && !buyout}
+				<span class="due">
+					{review
+						? labels.remaining
+						: balance !== null && balance < 0
+							? t.overpaid
+							: debt
+								? ru.reports.debt
+								: ru.order.toPay}
+					<strong
+						>{balance === null ? '—' : formatMoney(review ? balance : Math.abs(balance))}</strong
+					>
+				</span>
+			{/if}
 		</div>
 		{#if payments && paid !== null && payments.prepayment > 0 && payments.prepayment < paid}
 			<div class="muted">{t.includingPrepayment(formatMoney(payments.prepayment))}</div>
 		{/if}
 	</div>
+	{#if settlement && !prepayment}
+		{#if historical}
+			<Callout tone="info">{labels.historical}</Callout>
+		{:else if review}
+			<Callout tone="warning" title={labels.review}>
+				{gross === null ? labels.noPrice : labels.reviewHint}
+				{#if settlement.can_verify && settlement.decision_id !== null}
+					<div class="num">{labels.verified} {formatMoney(settlement.verified_debt)}</div>
+					<div class="num">{labels.paidAtReview} {formatMoney(settlement.verified_paid)}</div>
+				{/if}
+			</Callout>
+		{:else if settlement.kind === 'previous'}
+			<p class="muted">{labels.previous}</p>
+		{:else if settlement.kind === 'verified_history'}
+			<p class="muted">{labels.verified} {formatMoney(settlement.verified_debt)}</p>
+		{:else if buyout}
+			<Callout tone="info" title={labels.buyout}
+				>{labels.payout} <strong class="num">{formatMoney(settlement.buyout)}</strong></Callout
+			>
+		{/if}
+		{#if settlement.reason}<p class="muted reason">{labels.reason} — {settlement.reason}</p>{/if}
+		{#if canResolve}
+			<div class="actions">
+				{#if buyout}
+					<Button
+						size="sm"
+						disabled={paid === null || pending}
+						onclick={() => begin('cancel_buyout')}>{labels.cancel}</Button
+					>
+				{:else if settlement.can_verify}
+					<Button size="sm" disabled={!ready} onclick={() => begin('verify_history')}
+						>{historical ? labels.collect : labels.recheck}</Button
+					>
+				{:else if gross !== null && paid !== null && gross > paid}
+					{#if settlement.kind !== 'collectible'}
+						<Button size="sm" disabled={!ready} onclick={() => begin('collectible')}
+							>{labels.collect}</Button
+						>
+					{/if}
+					{#if settlement.kind !== 'waived' || review}
+						<Button size="sm" disabled={!ready} onclick={() => begin('waived')}
+							>{labels.waive}</Button
+						>
+					{/if}
+				{:else if review && ready}
+					<Button size="sm" onclick={() => begin('waived')}>{labels.close}</Button>
+				{/if}
+			</div>
+		{/if}
+	{/if}
 	{#if payments?.notice}
 		<Callout tone="info">{payments.notice}</Callout>
 	{/if}
@@ -135,6 +266,16 @@
 		</ul>
 	{/if}
 </Section>
+{#if dialog && payments && onresolve}
+	{@const current = payments}
+	<SettlementDialog
+		{...dialog}
+		orderId={order.id}
+		{onresolve}
+		onrefresh={() => current.load()}
+		onclose={() => (dialog = null)}
+	/>
+{/if}
 {#if editable && payments}
 	{@const current = payments}
 	<PaymentDialog
@@ -142,7 +283,10 @@
 		bind:open={accepting}
 		{order}
 		{masters}
-		{balance}
+		balance={historical || (review && settlement?.can_verify) ? null : balance}
+		paid={payments.orderVersion === undefined ? undefined : paid}
+		decisionId={settlement?.decision_id ?? null}
+		history={!!settlement?.can_verify}
 		verifying={payments.verifying}
 		onverify={async () => {
 			await current.load();
@@ -197,6 +341,17 @@
 		padding: var(--space-3) var(--space-4);
 		background: var(--surface-2);
 		border-radius: var(--radius-md);
+	}
+	.reason {
+		overflow-wrap: anywhere;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.actions:empty {
+		display: none;
 	}
 	.total,
 	.balance {

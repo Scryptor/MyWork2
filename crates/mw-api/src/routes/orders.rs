@@ -298,6 +298,30 @@ pub(super) async fn issue_order(
     Ok((replay_headers(replayed), Json(order)))
 }
 
+/// Подтвердить расчёт по выданному заказу или отменить выкуп.
+#[utoipa::path(
+    post,
+    path="/api/v1/orders/{id}/settlement",
+    tag="Заказы",security(("bearer"=[])),
+    params(("id"=i64, Path, description="Номер заказа"),VersionParam),
+    request_body=mw_core::SettlementRequest,
+    responses((status=200,description="Заказ после сверки",body=Order))
+)]
+pub(super) async fn resolve_settlement(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+    Query(v): Query<VersionParam>,
+    Json(body): Json<mw_core::SettlementRequest>,
+) -> Result<Json<Order>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .resolve_order_settlement(&actor, id, v.version, body)
+            .await?,
+    ))
+}
+
 /// История заказа: записи журнала, новые сверху. Права на журнал не нужно, достаточно войти.
 #[utoipa::path(
     get,

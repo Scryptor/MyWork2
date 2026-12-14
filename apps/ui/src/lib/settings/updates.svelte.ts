@@ -231,29 +231,29 @@ export function createUpdates() {
 
 	async function beforeInstall(manage: boolean) {
 		const epoch = sessionEpoch();
-		const previous = status?.mode;
+		const mode = status?.mode;
 		const info = await refresh();
-		if (info.mode === 'host') throw new Error(t.host);
-		if (info.mode === 'local' && !manage) throw new Error(t.restricted);
-		if (info.mode !== previous) throw new Error(t.changed);
+		if (info.mode !== mode) throw new Error(t.changed);
+		if (mode !== 'client' && !manage) throw new Error(t.restricted);
 		if (!(await settleQueues()) || epoch !== sessionEpoch()) throw new Error(t.unsaved);
+		return mode;
 	}
 
 	function install(manage: boolean) {
 		return run('install', async () => {
 			if (!release || !ready || status?.manual) return;
-			await beforeInstall(manage);
+			const mode = await beforeInstall(manage);
 			if (status?.manual) throw new Error(status.manual);
-			await installUpdate(release.version);
+			await installUpdate(release.version, mode);
 			ready = false;
 		});
 	}
 
 	function prepareManual(manage: boolean) {
 		return run('prepare', async () => {
-			await beforeInstall(manage);
-			const path = await prepareManualUpdate();
-			if (status?.mode === 'local' && !path) throw new Error(t.backupFailed);
+			const mode = await beforeInstall(manage);
+			const path = await prepareManualUpdate(mode);
+			if (mode !== 'client' && !path) throw new Error(t.backupFailed);
 			return path;
 		});
 	}

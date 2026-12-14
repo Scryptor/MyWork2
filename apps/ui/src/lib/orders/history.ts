@@ -9,7 +9,8 @@ const STOCK_ACTIONS = ['order.part_added', 'order.part_returned', 'order.costs_s
 
 function actionIcon(action: string): Component | undefined {
 	if (STOCK_ACTIONS.includes(action)) return Warehouse;
-	if (action === 'order.payment_added' || action === 'order.payment_removed') return Banknote;
+	if (['order.payment_added', 'order.payment_removed', 'order.settlement_changed'].includes(action))
+		return Banknote;
 	// The order went to another service point.
 	if (action === 'order.moved') return MapPin;
 	return undefined;

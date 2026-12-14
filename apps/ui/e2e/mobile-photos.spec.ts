@@ -51,6 +51,13 @@ async function invite(pc: Page, kind: 'order' | 'draft', http?: LanOptions) {
 	return readLink(connection(pc).getByRole('img', { name: 'QR-код для съёмки' }));
 }
 
+async function expectConnected(pc: Page) {
+	const dialog = connection(pc);
+	await expect(dialog.getByText('Телефон подключён', { exact: true })).toBeVisible();
+	await expect(dialog.getByRole('img', { name: 'QR-код для съёмки' })).toBeHidden();
+	await expect(dialog.getByRole('button', { name: 'Готово' })).toBeEnabled();
+}
+
 async function pair(pc: Page, context: BrowserContext, kind: 'order' | 'draft') {
 	const link = await invite(pc, kind);
 	expect(link.href).toMatch(/^https:\/\/192\.0\.2\.1:8443\/capture#[a-f0-9]{64}$/);
@@ -58,6 +65,7 @@ async function pair(pc: Page, context: BrowserContext, kind: 'order' | 'draft') 
 	await phone.goto(link.pathname + link.hash);
 	await expect(phone.getByRole('button', { name: 'Снять фото' })).toBeVisible();
 	await expect(phone).toHaveURL(/\/capture$/);
+	await expectConnected(pc);
 	expect(await sessionToken(phone)).toBeNull();
 	expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	return phone;
@@ -73,6 +81,7 @@ test('по HTTP на порту 80 после отмены и повторной
 		await expect(phone).toHaveURL(link.origin + '/capture');
 		expect(await sessionToken(phone)).toBeNull();
 		await expect(phone.getByText(/без шифрования/)).toBeVisible();
+		await expectConnected(page);
 		async function camera(name: string) {
 			const picker = phone.waitForEvent('filechooser');
 			await phone.getByRole('button', { name, exact: true }).click();
@@ -90,6 +99,7 @@ test('по HTTP на порту 80 после отмены и повторной
 		await (await camera('Снять ещё')).setFiles(photo);
 		await expect(phone.getByText('Отправлено фото: 2 из 10')).toBeVisible();
 		await expect(connection(page).getByText('Фото в форме: 2')).toBeVisible();
+		await expect(connection(page).getByRole('img')).toHaveCount(2);
 	});
 	await disconnect(page);
 	const id = await accept(page);
@@ -146,6 +156,7 @@ test('фото с телефона сразу видны в приёме и в �
 	}
 	await expect(phone.getByText('Отправлено фото: 2 из 10')).toBeVisible();
 	await expect(connection(page).getByText('Фото в форме: 2')).toBeVisible();
+	await expect(connection(page).getByRole('img')).toHaveCount(2);
 	await disconnect(page);
 	await expect(tiles(page)).toHaveCount(2);
 	await choose(phone, 3);

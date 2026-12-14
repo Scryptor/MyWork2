@@ -11,7 +11,7 @@ use mw_domain::validation::FieldError;
 
 use crate::CoreError;
 
-pub use debts::{ClientDebt, DebtOrder, DebtReport};
+pub use debts::{ClientDebt, DebtOrder, DebtReport, ReviewOrder};
 pub use handoffs::{
     HandoffFilter, HandoffReport, HandoffRow, HandoffSelection, HandoffSide, HandoffSummary,
 };

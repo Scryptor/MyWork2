@@ -314,9 +314,26 @@ where
                 .contains("\"null\"")
         );
     }
+    if name == "NewOrderPayment" {
+        assert!(expected.remove("expected_decision"));
+        assert_eq!(ts_field_type(&decl, "expected_decision"), "number | null");
+        assert!(
+            schema["properties"]["expected_decision"]
+                .to_string()
+                .contains("\"null\"")
+        );
+    }
     // Старые клиенты не передают эти поля. Явный null запрещён.
     let optional: &[(&str, &str)] = match name.as_ref() {
-        "NewOrder" | "NewOrderPayment" => &[
+        "NewOrderPayment" => &[
+            ("expected_version", "number"),
+            ("payment_method", "PaymentMethod"),
+            ("payment_time", "string"),
+            ("expected_paid", "Money"),
+        ],
+        "IssueSettlement" => &[("reason", "string")],
+        "SettlementRequest" => &[("amount", "Money")],
+        "NewOrder" => &[
             ("payment_method", "PaymentMethod"),
             ("payment_time", "string"),
         ],
@@ -372,9 +389,16 @@ fn payments_without_optional_details_round_trip() {
 
 #[test]
 fn request_bodies_agree_on_required_fields() {
+    check_new::<mw_core::IssueSettlement>(json!({"kind":"waived","reason":"Гарантия"}));
+    check_new::<mw_core::BuyoutRequest>(
+        json!({"amount":100,"reason":"Выкуп","diagnostic_price":0,"master_user_id":null}),
+    );
+    check_new::<mw_core::SettlementRequest>(
+        json!({"kind":"verify_history","amount":100,"reason":"Квитанция","expected_paid":0,"expected_decision":null}),
+    );
     check_new::<NewOrderPayment>(
         json!({ "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1",
-                "payment_method": "card", "payment_time": "12:45:00" }),
+                "payment_method": "card", "payment_time": "12:45:00","expected_version":1,"expected_paid":0,"expected_decision":null }),
     );
     check_new::<NewStatus>(json!({ "name": "А", "kind": "open", "color": "blue" }));
     check_new::<NewClient>(

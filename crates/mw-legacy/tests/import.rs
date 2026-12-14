@@ -55,6 +55,89 @@ async fn every_schema_version_imports_without_losing_rows() -> Res {
 }
 
 #[tokio::test]
+async fn only_issues_after_import_count_as_debts() -> Res {
+    use mw_core::{AuditFilter, OrderPatch, ReportFilter};
+    use mw_domain::money::Money;
+
+    for t in cores().await {
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let core = &t.core;
+        let who = admin();
+        let imported = import_folder(core, &who, &options(src.path(), data.path(), false)).await?;
+
+        // № 1 и № 6 выданы в MyWork 2. Итоги известны, записей об окончательном расчёте нет.
+        let debts = core.debt_report(&who).await?;
+        let orders = core.order_report(&who, &ReportFilter::default()).await?;
+        let receipts = core.receipts_report(&who, None, None, None).await?;
+        assert_eq!(orders.totals.revenue, Money::from_rubles(15_001_500));
+        assert_eq!(receipts.totals.total, Money::from_rubles(500));
+        let audit = core
+            .list_audit(&who, &AuditFilter::default(), 50, 0)
+            .await?;
+        assert_eq!(audit.total, imported.summary.history + 1);
+        assert!(audit.items.iter().all(|e| e.action.starts_with("legacy.")));
+        assert_eq!(debts.total, Money::ZERO, "{}", t.label);
+        assert!(debts.clients.is_empty());
+
+        // № 2 того же клиента перенесён в работе. При первой выдаче учитываем предоплату.
+        let open = core.get_order(&who, 2).await?;
+        let payments = core.list_order_payments(&who, open.id).await?;
+        assert_eq!(payments.prepayment, Money::from_rubles(500));
+        assert_eq!(payments.payments.len(), 1);
+        assert!(payments.payments[0].legacy);
+        let priced = core
+            .update_order(
+                &who,
+                open.id,
+                open.version,
+                OrderPatch {
+                    final_price: Some(Some(Money::from_rubles(1500))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let on_credit = |paid| mw_core::IssueRequest {
+            expected_paid: Some(paid),
+            settlement: Some(mw_core::IssueSettlement {
+                kind: mw_core::IssueDecision::Collectible,
+                reason: None,
+            }),
+            ..Default::default()
+        };
+        core.issue_order_with(&who, priced.id, priced.version, on_credit(payments.paid))
+            .await?;
+        let debts = core.debt_report(&who).await?;
+        assert_eq!(debts.total, Money::from_rubles(1000));
+        assert_eq!(debts.clients[0].orders[0].id, open.id);
+
+        // № 1 вернули в работу и выдали заново. Дата первой выдачи осталась прежней.
+        let old = core.get_order(&who, 1).await?;
+        let reopened = core
+            .change_status(&who, old.id, old.version, open.status_id)
+            .await?;
+        let issued = core
+            .issue_order_with(&who, old.id, reopened.version, on_credit(reopened.paid))
+            .await?;
+        assert_eq!(issued.issued_at, old.issued_at);
+        let debts = core.debt_report(&who).await?;
+        assert_eq!(debts.total, Money::from_rubles(2500));
+        assert_eq!(debts.clients.len(), 1);
+        assert_eq!(
+            debts.clients[0]
+                .orders
+                .iter()
+                .map(|o| (o.id, o.remaining))
+                .collect::<Vec<_>>(),
+            [
+                (old.id, Money::from_rubles(1500)),
+                (open.id, Money::from_rubles(1000))
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn v32_files_and_warnings_round_trip() -> Res {
     for t in cores().await {
         let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);

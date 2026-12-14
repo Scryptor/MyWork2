@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ServerInfo } from '$api/ServerInfo';
-import { createClient, createOrder, fetchOrder, patchOrder, statusId, uniq } from './support/api';
+import {
+	createClient,
+	createOrder,
+	fetchOrder,
+	issueOnCredit,
+	patchOrder,
+	statusId,
+	uniq
+} from './support/api';
 
 // «Что это?» on every screen where a field or an action needs words (plan 5.7, task 5): on each screen one
 // hint opens, says its point and closes with Esc; inside a sheet, a panel or a dialog Esc closes only the
@@ -81,11 +89,7 @@ test('the card of an issued order explains its warranty cases and the complaint'
 		master: 'Тестов'
 	});
 	const filled = await patchOrder(request, o.id, { work_done: 'Чистка', final_price: 100000 });
-	const issued = await request.post(`/api/v1/orders/${o.id}/issue?version=${filled.version}`, {
-		headers: { 'Content-Type': 'application/json' },
-		data: {}
-	});
-	expect(issued.ok(), await issued.text()).toBe(true);
+	await issueOnCredit(request, filled);
 	expect((await fetchOrder(request, o.id)).issued_at).not.toBeNull();
 
 	await page.goto(`/orders/${o.id}`);

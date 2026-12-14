@@ -7,6 +7,7 @@ import type { HandoffStamp } from '$api/HandoffStamp';
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
+import type { OrderSettlement } from '$api/OrderSettlement';
 import type { OrderSummary } from '$api/OrderSummary';
 import type { Status } from '$api/Status';
 import type { StatusKind } from '$api/StatusKind';
@@ -575,23 +576,68 @@ export function parseSavedViews(raw: string | null): SavedView[] {
 	});
 }
 
-type OrderPrice =
-	| Pick<Order, 'final_price' | 'discount_rule' | 'urgency_rule'>
-	| (Pick<OrderListItem, 'final_price' | 'discount'> & Partial<Pick<OrderListItem, 'urgency_fee'>>);
+type OrderPrice = Partial<Pick<Order, 'settlement'>> &
+	(
+		| Pick<Order, 'final_price' | 'discount_rule' | 'urgency_rule'>
+		| (Pick<OrderListItem, 'final_price' | 'discount'> &
+				Partial<Pick<OrderListItem, 'urgency_fee'>>)
+	);
 
 /** В карточке берём правила из текущего ввода, в списке — уже рассчитанные суммы. */
 export function orderTotal(o: OrderPrice): number | null {
 	const price = o.final_price;
 	if (price === null) return null;
-	if ('discount_rule' in o)
-		return (
-			price + adjustmentAmount(o.urgency_rule, price) - adjustmentAmount(o.discount_rule, price)
-		);
-	return price + (o.urgency_fee ?? 0) - o.discount;
+	const gross =
+		'discount_rule' in o
+			? price + adjustmentAmount(o.urgency_rule, price) - adjustmentAmount(o.discount_rule, price)
+			: price + (o.urgency_fee ?? 0) - o.discount;
+	return gross - (o.settlement?.waiver ?? 0);
 }
 
 /** Остаток по заказу в копейках. Отрицательная сумма означает переплату. */
 export function remaining(o: OrderPrice, paid: number): number | null {
-	const total = orderTotal(o);
-	return total === null ? null : total - paid;
+	return settlementBalance(orderTotal(o), paid, o.settlement);
+}
+
+/** На дату сверки все поступления до неё уже включены в подтверждённый долг. */
+export function settlementBalance(
+	total: number | null,
+	paid: number | null,
+	settlement?: OrderSettlement | null
+): number | null {
+	if (total === null || paid === null || settlement?.kind === 'historical') return null;
+	if (settlement?.kind === 'verified_history')
+		return settlement.verified_debt - (paid - settlement.verified_paid);
+	return total - paid;
+}
+
+export function needsReview(s: OrderSettlement | null | undefined, balance: number | null) {
+	return (
+		s?.kind === 'review' ||
+		((s?.kind === 'settled' || s?.kind === 'waived') && (balance === null || balance > 0))
+	);
+}
+
+export function isDebt(s: OrderSettlement | undefined | null, balance: number | null) {
+	return (
+		balance !== null &&
+		balance > 0 &&
+		(s?.kind === 'collectible' || s?.kind === 'verified_history' || s?.kind === 'previous')
+	);
+}
+
+/** Краткая подпись для списка, поиска и заказов клиента. */
+export function settlementLabel(o: OrderListItem | Order): string {
+	const s = o.settlement;
+	const t = ru.settlement;
+	if (s?.kind === 'historical') return t.unknown;
+
+	if (s?.kind === 'buyout') return t.buyout;
+	if (o.paid === undefined) return '';
+	const due = remaining(o, o.paid);
+	if (needsReview(s, due)) return t.review;
+	if (due === null) return '';
+	if (due < 0) return `${ru.order.payments.overpaid} ${formatMoney(-due)}`;
+	if (isDebt(s, due)) return `${ru.reports.debt} ${formatMoney(due)}`;
+	return '';
 }

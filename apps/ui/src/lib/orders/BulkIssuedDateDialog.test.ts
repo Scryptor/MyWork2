@@ -5,9 +5,9 @@ import { item } from '#lib/app/fixtures.test-helper.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import BulkIssuedDateDialog from './BulkIssuedDateDialog.svelte';
 
-it('без права на кассу передаёт только невыданные заказы без суммы и даты', async () => {
+it('без права на кассу показывает остаток и отправляет решение с проверкой платежей', async () => {
 	const onchoose = vi.fn();
-	const items = [item(1), item(2, { paid: 5000 }), item(3, { status_id: 4 })];
+	const items = [item(1), item(2, { paid: 5000, final_price: 15000 }), item(3, { status_id: 4 })];
 	render(BulkIssuedDateDialog, {
 		open: true,
 		status: 'Выдан',
@@ -17,12 +17,13 @@ it('без права на кассу передаёт только невыда
 		isIssued: (id) => id === 4
 	});
 	expect(screen.queryByRole('textbox')).toBeNull();
+	await userEvent.click(screen.getByRole('checkbox', { name: /Оставить в долг 100\s₽/ }));
 	await userEvent.click(screen.getByRole('button', { name: 'Не ставить' }));
 	expect(onchoose).toHaveBeenCalledWith(
 		false,
 		new Map([
-			[1, {}],
-			[2, {}]
+			[1, { expected_paid: 0 }],
+			[2, { expected_paid: 5000, settlement: { kind: 'collectible' } }]
 		])
 	);
 });
@@ -38,6 +39,8 @@ it('показывает приём денег и остаток при полн
 	await ui.type(screen.getByRole('textbox', { name: 'Оплата по заказу № 1' }), '100');
 	await ui.type(screen.getByRole('textbox', { name: 'Оплата по заказу № 2' }), '35,01');
 	await ui.click(screen.getAllByRole('radio', { name: 'Карта' })[1]!);
+	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 64,99\s₽/ }));
+	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 100\s₽/ }));
 	const dialog = screen.getByRole('dialog');
 	expect(dialog).toHaveTextContent('Принимаем 135,01 ₽');
 	expect(dialog).toHaveTextContent('Останется к оплате 164,99 ₽');
@@ -49,8 +52,37 @@ it('показывает приём денег и остаток при полн
 				1,
 				{ expected_paid: 5000, payment: 10000, payment_method: 'cash', payment_time: '09:05:00' }
 			],
-			[2, { expected_paid: 5000, payment: 3501, payment_method: 'card', payment_time: '09:05:00' }],
-			[3, { expected_paid: 5000 }]
+			[
+				2,
+				{
+					expected_paid: 5000,
+					payment: 3501,
+					settlement: { kind: 'collectible' },
+					payment_method: 'card',
+					payment_time: '09:05:00'
+				}
+			],
+			[3, { expected_paid: 5000, settlement: { kind: 'collectible' } }]
 		])
+	);
+});
+
+it('оставляет строку без решения в работе, при изменении суммы снимает согласие на долг', async () => {
+	const onchoose = vi.fn();
+	const items = [item(1, { final_price: 10000 }), item(2, { final_price: 5000 })];
+	render(BulkIssuedDateDialog, { open: true, status: 'Выдан', items, onchoose, canCash: true });
+	const ui = userEvent.setup();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onchoose).not.toHaveBeenCalled();
+	expect(screen.getByRole('button', { name: 'Не ставить' })).toBeDisabled();
+	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 100\s₽/ }));
+	await ui.type(screen.getByRole('textbox', { name: 'Оплата по заказу № 1' }), '10');
+	expect(screen.getByRole('checkbox', { name: /Оставить в долг 90\s₽/ })).not.toBeChecked();
+	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 50\s₽/ }));
+	expect(screen.getByRole('dialog')).toHaveTextContent('Принимаем 0 ₽');
+	await ui.click(screen.getByRole('button', { name: 'Не ставить' }));
+	expect(onchoose).toHaveBeenCalledExactlyOnceWith(
+		false,
+		new Map([[2, { expected_paid: 0, settlement: { kind: 'collectible' } }]])
 	);
 });

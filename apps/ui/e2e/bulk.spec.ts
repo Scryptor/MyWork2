@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createOrder, fetchOrder, masterId, patchOrder, statusId, uniq } from './support/api';
+import {
+	createOrder,
+	fetchOrder,
+	fetchPayments,
+	masterId,
+	patchOrder,
+	statusId,
+	uniq
+} from './support/api';
 
 // Bulk actions of the selection bar on the server of 4173 (open mode: every permission). Each test
 // makes its own orders with a unique model and selects them in the list narrowed to that model.
@@ -41,6 +49,12 @@ test('bulk issue without date leaves the issue date empty', async ({ page, reque
 	await page.getByRole('menuitem', { name: 'Выдан' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Дата выдачи' });
 	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Не ставить' })).toBeDisabled();
+	for (const order of [a, b])
+		await dialog
+			.getByRole('group', { name: `Заказ № ${order.id}`, exact: true })
+			.getByRole('checkbox', { name: /Оставить в долг/ })
+			.check();
 	await dialog.getByRole('button', { name: 'Не ставить' }).click();
 	await expect(dialog).toBeHidden();
 
@@ -52,6 +66,7 @@ test('bulk issue without date leaves the issue date empty', async ({ page, reque
 		const after = await fetchOrder(request, o.id);
 		expect(after.status_id).toBe(issued);
 		expect(after.issued_at).toBeNull();
+		expect(after.settlement?.kind).toBe('collectible');
 	}
 });
 
@@ -69,6 +84,10 @@ test('bulk issue now stamps the date and reports an order it could not issue', a
 
 	await barOf(page).getByRole('button', { name: 'Статус' }).click();
 	await page.getByRole('menuitem', { name: 'Выдан' }).click();
+	await page
+		.getByRole('dialog', { name: 'Дата выдачи' })
+		.getByRole('checkbox', { name: /Оставить в долг/ })
+		.check();
 	await page
 		.getByRole('dialog', { name: 'Дата выдачи' })
 		.getByRole('button', { name: 'Сейчас' })
@@ -243,6 +262,11 @@ test('массовая выдача принимает разные платеж
 	const partial = dialog.getByRole('group', { name: `Заказ № ${ids[1]}`, exact: true });
 	await partial.getByRole('radio', { name: 'Перевод' }).check();
 	await partial.getByLabel('Время оплаты').fill('00:00');
+	await partial.getByRole('checkbox', { name: /Оставить в долг 649,50\s₽/ }).check();
+	await dialog
+		.getByRole('group', { name: `Заказ № ${ids[2]}`, exact: true })
+		.getByRole('checkbox', { name: /Оставить в долг 1\s000\s₽/ })
+		.check();
 	await expect(dialog).toContainText(/Принимаем\s+1\s350,50\s₽/);
 	await expect(dialog).toContainText(/Останется к оплате\s+1\s649,50\s₽/);
 	await dialog.getByRole('button', { name: 'Сейчас' }).click();
@@ -256,4 +280,41 @@ test('массовая выдача принимает разные платеж
 		payment_time: '00:00:00',
 		stage: 'at_issue'
 	});
+});
+
+test('группа пропускает строку без решения и при повторе не дублирует уже принятый платёж', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Повтор');
+	const first = await readyOrder(request, marker);
+	const second = await readyOrder(request, marker);
+	await selectAll(page, marker, [first.id, second.id]);
+	const dialog = page.getByRole('dialog', { name: 'Дата выдачи' });
+	const start = async () => {
+		await barOf(page).getByRole('button', { name: 'Статус' }).click();
+		await page.getByRole('menuitem', { name: 'Выдан' }).click();
+		await expect(dialog).toBeVisible();
+	};
+	await start();
+	await dialog
+		.getByRole('textbox', { name: `Оплата по заказу № ${first.id}`, exact: true })
+		.fill('1000');
+	await dialog
+		.getByRole('textbox', { name: `Оплата по заказу № ${second.id}`, exact: true })
+		.fill('100');
+	await expect(dialog).toContainText(/Принимаем\s+1\s000\s₽/);
+	await dialog.getByRole('button', { name: 'Сейчас' }).click();
+	await expect(toastsOf(page)).toContainText(`№ ${second.id} — Нет решения об остатке`);
+	await expect(barOf(page)).toContainText('Выбрано 1');
+	expect((await fetchPayments(request, second.id)).paid).toBe(0);
+	await start();
+	await expect(dialog.getByRole('group', { name: `Заказ № ${first.id}`, exact: true })).toHaveCount(
+		0
+	);
+	await dialog.getByRole('checkbox', { name: /Оставить в долг/ }).check();
+	await dialog.getByRole('button', { name: 'Сейчас' }).click();
+	await expect(barOf(page)).toBeHidden();
+	expect((await fetchPayments(request, first.id)).payments).toHaveLength(1);
+	expect((await fetchOrder(request, second.id)).settlement?.kind).toBe('collectible');
 });

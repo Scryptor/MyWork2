@@ -20,6 +20,7 @@ export const rack = (id: number, code: string, shelves: number, perShelf: number
 			cell,
 			code: single ? `${code}-${cell}` : `${code}-${shelf}-${cell}`,
 			positions: 0,
+			buyouts: [],
 			found: false
 		};
 	})

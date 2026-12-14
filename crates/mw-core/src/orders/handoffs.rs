@@ -201,6 +201,11 @@ pub(super) async fn with_handoffs(
         .await?
         .remove(&order.id)
         .unwrap_or_default();
+    order.paid = super::payment_sums_by_order(db, &[order.id])
+        .await?
+        .remove(&order.id)
+        .unwrap_or_default()
+        .paid;
     order.received_by = pair.received_by;
     order.issued_by = pair.issued_by;
     Ok(order)

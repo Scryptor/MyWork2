@@ -6,7 +6,7 @@ import type { StatusKind } from '$api/StatusKind';
 import { formatDate } from '#lib/format/date.js';
 import { formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
-import { deviceOf, orderTotal } from '#lib/orders/view.js';
+import { deviceOf, orderTotal, settlementLabel } from '#lib/orders/view.js';
 
 const t = ru.client.brief;
 
@@ -35,10 +35,14 @@ export function orderBrief(
 	if (malfunction) lines.push(malfunction);
 	const total = orderTotal(o);
 	lines.push(total === null ? t.noTotal : t.total(formatMoney(total)));
+	const label = settlementLabel(o);
+	if (label) lines.push(label);
 	if (o.prepayment > 0) lines.push(t.prepayment(formatMoney(o.prepayment)));
 	if (o.urgency_fee > 0) lines.push(ru.order.urgency + ': ' + formatMoney(o.urgency_fee));
 	if (o.discount > 0) lines.push(t.discount(formatMoney(o.discount)));
-	if (status?.kind === 'issued' && o.issued_at !== null) {
+	if (o.settlement?.kind === 'buyout') {
+		lines.push(ru.settlement.payout + ' ' + formatMoney(o.settlement.buyout));
+	} else if (status?.kind === 'issued' && o.issued_at !== null) {
 		lines.push(t.issued(formatDate(o.issued_at)));
 	} else {
 		if (status) lines.push(status.name);
@@ -54,11 +58,13 @@ export function orderBrief(
  */
 export function phoneLine(o: OrderListItem, kind: StatusKind | undefined): string {
 	const issued =
-		o.issued_at === null
+		o.issued_at === null || o.settlement?.kind === 'buyout'
 			? ''
 			: kind === 'issued'
 				? t.issuedShort(formatDate(o.issued_at))
 				: t.issuedBeforeShort(formatDate(o.issued_at));
 	const total = orderTotal(o);
-	return [total === null ? '' : formatMoney(total), issued].filter(Boolean).join(' · ');
+	return [total === null ? '' : formatMoney(total), settlementLabel(o), issued]
+		.filter(Boolean)
+		.join(' · ');
 }

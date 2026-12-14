@@ -268,7 +268,11 @@ test.describe('Платежи с входом', () => {
 		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveCount(0);
 		await issue.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(issue).toBeHidden();
-		expect(await fetchPayments(admin, id)).toEqual(before);
+		const reissued = await fetchPayments(admin, id);
+		expect(reissued.payments).toEqual(before.payments);
+		expect(reissued.paid).toBe(before.paid);
+		expect(reissued.prepayment).toBe(before.prepayment);
+		expect(reissued.settlement?.kind).toBe('settled');
 
 		await receipt.getByRole('button', { name: 'Удалить платёж' }).click();
 		const confirm = page.getByRole('alertdialog');
@@ -276,12 +280,13 @@ test.describe('Платежи с входом', () => {
 		await confirm.getByRole('button', { name: 'Удалить', exact: true }).click();
 		await expect(paymentRows(money)).toHaveCount(2);
 		await expect(total).toContainText('Предоплата 2 500 ₽');
-		await expect(total).toContainText('К оплате 1 000 ₽');
+		await expect(total).toContainText('Расчётный остаток 1 000 ₽');
+		await expect(money).toContainText('Требует сверки');
 
 		await page.goto(`/orders/${id}`);
 		const card = moneyOf(page.getByRole('main'));
 		await expect(card).toContainText('Предоплата 2 500 ₽');
-		await expect(card).toContainText('К оплате 1 000 ₽');
+		await expect(card).toContainText('Расчётный остаток 1 000 ₽');
 		await card.getByRole('button', { name: 'Принять оплату…' }).click();
 		const payment = page.getByRole('dialog', { name: `Оплата по заказу № ${id}` });
 		await expect(payment.getByRole('textbox', { name: /^Сумма/ })).toHaveValue(/^1\s000$/);
@@ -293,7 +298,13 @@ test.describe('Платежи с входом', () => {
 		await expect(page.getByRole('tab', { name: 'Заказ' })).toHaveAttribute('aria-selected', 'true');
 		await expect(card).toContainText('Оплачено 2 600 ₽');
 		await expect(card).toContainText('из них предоплата 2 500 ₽');
-		await expect(card).toContainText('К оплате 900 ₽');
+		await expect(card).toContainText('Расчётный остаток 900 ₽');
+		await card.getByRole('button', { name: 'Учесть в долгах…' }).click();
+		const decision = page.getByRole('dialog', { name: `Сверка по заказу № ${id}` });
+		await decision.getByRole('textbox', { name: /Основание/ }).fill(uniq('Подтверждение'));
+		await decision.getByRole('button', { name: /Подтвердить/ }).click();
+		await expect(card).toContainText('Долг 900 ₽');
+		expect((await fetchPayments(admin, id)).paid).toBe(260_000);
 	});
 
 	test('issue rechecks the balance when another terminal takes a payment', async ({
@@ -347,7 +358,7 @@ test.describe('Платежи с входом', () => {
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
 		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
-			data: {}
+			data: { expected_paid: 0, settlement: { kind: 'collectible' } }
 		});
 		await expect(other).toBeOK();
 		await page.keyboard.press('ControlOrMeta+Enter');
@@ -405,7 +416,7 @@ test.describe('Платежи с входом', () => {
 		const draft = uniq('Замена разъёма');
 		await issue.getByRole('textbox', { name: /^Выполненные работы/ }).fill(draft);
 		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
-			data: {}
+			data: { expected_paid: 0, settlement: { kind: 'collectible' } }
 		});
 		await expect(other).toBeOK();
 		await page.keyboard.press('ControlOrMeta+Enter');

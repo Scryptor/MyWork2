@@ -318,6 +318,9 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
             .add_order_comment(&author, order.id, comment.clone())
             .await?;
         let payment = NewOrderPayment {
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
             day: c.now().date(),
             payment_method: None,
             payment_time: None,
@@ -429,6 +432,43 @@ async fn imported_orders_and_import_links_follow_the_survivor() -> Result<(), Co
                 (Some(keep.id), "Олег")
             );
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_buyout_restores_merged_master() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let keep = employee(c, "Антон", "Мастер", "").await;
+        let original = employee(c, "Антон К", "Мастер", "").await;
+        let o = create_order_with(&t, |o| o.master_user_id = Some(original.id)).await;
+        c.issue_order_with(
+            &a,
+            o.id,
+            o.version,
+            settlements::buyout_request(Money::ZERO, None),
+        )
+        .await?;
+        c.merge_users(&a, merge(&keep, &[&original], None)).await?;
+        let current = c.get_order(&a, o.id).await?;
+        let back = c
+            .resolve_order_settlement(
+                &a,
+                o.id,
+                current.version,
+                mw_core::SettlementRequest {
+                    kind: mw_core::SettlementAction::CancelBuyout,
+                    reason: "Отказ".into(),
+                    amount: None,
+                    expected_paid: Money::ZERO,
+                    expected_decision: current.settlement.unwrap().decision_id,
+                },
+            )
+            .await?;
+        assert_eq!(back.master_user_id, Some(keep.id));
+        assert_eq!(back.master, keep.display_name);
     }
     Ok(())
 }

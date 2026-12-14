@@ -2,7 +2,15 @@ import { expect, test, type APIRequestContext, type Page, type Route } from '@pl
 import type { CurrentUser } from '$api/CurrentUser';
 import type { Order } from '$api/Order';
 import type { ServicePoint } from '$api/ServicePoint';
-import { createOrder, deleteOrder, masterId, patchOrder, statusId, uniq } from './support/api';
+import {
+	createOrder,
+	deleteOrder,
+	masterId,
+	issueOnCredit,
+	patchOrder,
+	statusId,
+	uniq
+} from './support/api';
 
 // The order panel on the server of 4173 (open mode: every permission). Each test makes its own orders
 // with a unique model and opens them from the list narrowed to that model.
@@ -790,9 +798,12 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	const work = dialog.getByRole('textbox', { name: /^Выполненные работы/ });
 	await expect(work).toHaveAttribute('aria-invalid', 'true');
 	await expect(dialog.getByRole('combobox', { name: 'Гарантия' })).toHaveValue('30 дней');
-	// Not everything is filled: Ctrl/⌘+Enter does not issue.
+	// При незаполненных полях сочетание проверяет форму и не раскрывает список.
+	const result = dialog.getByRole('combobox', { name: 'Результат' });
+	await result.focus();
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeVisible();
+	await expect(result).toHaveAttribute('aria-expanded', 'false');
 
 	await work.fill('Проверено');
 	const works = dialog.getByRole('combobox', { name: 'Типовые работы' });
@@ -838,11 +849,7 @@ test('an issued order goes back to work with the status it had before', async ({
 	const ready = await statusId(request, 'Готов');
 	const o = await createOrder(request, { model: m, status_id: ready, master: 'Тестов' });
 	const filled = await patchOrder(request, o.id, { work_done: 'Чистка', final_price: 100000 });
-	const issuedResponse = await request.post(
-		`/api/v1/orders/${o.id}/issue?version=${filled.version}`,
-		{ headers: { 'Content-Type': 'application/json' }, data: {} }
-	);
-	expect(issuedResponse.ok(), await issuedResponse.text()).toBe(true);
+	await issueOnCredit(request, filled);
 
 	await openPanel(page, m, o.id);
 	const panel = panelOf(page, o.id);
@@ -970,11 +977,7 @@ test.describe('on a phone', () => {
 		const ready = await statusId(request, 'Готов');
 		const o = await createOrder(request, { model: m, status_id: ready, master: 'Тестов' });
 		const filled = await patchOrder(request, o.id, { work_done: 'Чистка', final_price: 100000 });
-		const issuedResponse = await request.post(
-			`/api/v1/orders/${o.id}/issue?version=${filled.version}`,
-			{ headers: { 'Content-Type': 'application/json' }, data: {} }
-		);
-		expect(issuedResponse.ok(), await issuedResponse.text()).toBe(true);
+		await issueOnCredit(request, filled);
 		const diag = await statusId(request, 'Диагностика');
 
 		await page.goto(`/orders?q=${encodeURIComponent(m)}&chips=all`);

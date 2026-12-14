@@ -51,6 +51,9 @@ async fn missing_payment_request_is_detected_before_restore() {
             .await
             .unwrap();
         let payment = mw_core::NewOrderPayment {
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
             day: order.received_at.date(),
             amount: Money::from_rubles(10),
             received_by: String::new(),

@@ -160,7 +160,12 @@ async fn photo_port_accepts_only_camera_exchange_and_upload_and_keeps_https_aliv
                 .header("origin", &base)
                 .header("content-type", "application/json")
         };
-        for path in ["auth/login", "mobile/login", "mobile/tickets"] {
+        for path in [
+            "auth/login",
+            "mobile/login",
+            "mobile/tickets",
+            "mobile/status",
+        ] {
             assert_eq!(
                 post(path)
                     .bearer_auth(&owner)
@@ -496,7 +501,7 @@ async fn bad_phone_configuration_leaves_no_partially_started_host_or_saved_setti
         );
         assert!(!data.path().join("workshop-tls.json").exists());
         assert!(!data.path().join(FILE).exists());
-        assert_eq!(net.update_mode().await, "local");
+        assert_eq!(net.update_mode().await, UpdateMode::Local);
     }
 }
 

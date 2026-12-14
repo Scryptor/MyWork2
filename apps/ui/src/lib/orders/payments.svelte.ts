@@ -2,12 +2,16 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { NewOrderPayment } from '$api/NewOrderPayment';
 import type { OrderPayment } from '$api/OrderPayment';
+import type { SettlementRequest } from '$api/SettlementRequest';
+import type { OrderEditor } from './editor.svelte.js';
 import type { OrderPayments } from '$api/OrderPayments';
 import { ApiError, errorMessage } from '#lib/api/client.js';
 import {
 	addOrderPayment,
+	getOrder,
 	listOrderPayments,
 	orderPaymentStatus,
+	resolveSettlement,
 	removeOrderPayment
 } from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
@@ -15,11 +19,24 @@ import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js
 import { uncertainWrite, writeContext } from './write-context.js';
 import { newDraftKey } from '#lib/intake/draft.js';
 import { ru } from '#lib/i18n/ru.js';
-import { emitOrderPaid } from './events.js';
+import { emitOrderChanged, emitOrderPaid } from './events.js';
 
 type PaymentInput = Omit<NewOrderPayment, 'request_key'>;
 
+export type ResolveSettlement = (version: number, request: SettlementRequest) => Promise<void>;
+
+/** Платёж не меняет версию заказа. Решение проверяет и версию, и платежи, и прошлое решение. */
+export function settlementHandler(editor: OrderEditor): ResolveSettlement {
+	return async (expectedVersion, request) => {
+		await editor.run((version) => resolveSettlement(editor.order.id, version, request), {
+			expectedVersion
+		});
+	};
+}
+
 export interface OrderPaymentsState {
+	readonly settlement?: OrderPayments['settlement'];
+	readonly orderVersion?: number;
 	readonly orderId: number;
 	readonly payments: readonly OrderPayment[];
 	readonly paid: number;
@@ -56,7 +73,11 @@ export function paymentScope() {
 
 export function createOrderPayments(
 	orderId: number,
-	resolveScope?: () => string | null
+	resolveScope?: () => string | null,
+	related?: {
+		editor: Pick<OrderEditor, 'order' | 'receive'>;
+		loadClient: (id: number) => Promise<void>;
+	}
 ): OrderPaymentsState {
 	let snapshot = $state.raw<OrderPayments | null>(null);
 	let loading = $state(false);
@@ -98,7 +119,12 @@ export function createOrderPayments(
 		snapshot = checked(answer);
 		error = null;
 		loading = false;
-		emitOrderPaid(orderId, { paid: answer.paid, prepayment: answer.prepayment });
+		emitOrderPaid(orderId, {
+			paid: answer.paid,
+			prepayment: answer.prepayment,
+			settlement: answer.settlement,
+			order_version: answer.order_version
+		});
 	}
 
 	async function load() {
@@ -112,6 +138,19 @@ export function createOrderPayments(
 				throw new Error(ru.api.failed);
 			if (!active || mine !== sequence) return;
 			const answer = await listOrderPayments(orderId);
+			// После конфликта платежа могли измениться цена и клиент. Обновляем и без подписки.
+			if (
+				active &&
+				mine === sequence &&
+				related &&
+				answer.order_version > related.editor.order.version
+			) {
+				const fresh = await getOrder(orderId);
+				if (!active || mine !== sequence) return;
+				related.editor.receive(fresh);
+				emitOrderChanged(fresh);
+				void related.loadClient(related.editor.order.client_id);
+			}
 			if (active && mine === sequence) {
 				accept(answer);
 				if (key && result && !adding && sameContext()) {
@@ -147,6 +186,9 @@ export function createOrderPayments(
 		if (pendingAdd) return pendingAdd;
 		const same =
 			lost &&
+			input.expected_version === lost.expected_version &&
+			input.expected_paid === lost.expected_paid &&
+			input.expected_decision === lost.expected_decision &&
 			input.day === lost.day &&
 			input.payment_method === lost.payment_method &&
 			input.payment_time === lost.payment_time &&
@@ -243,6 +285,12 @@ export function createOrderPayments(
 
 	return {
 		orderId,
+		get settlement() {
+			return snapshot?.settlement;
+		},
+		get orderVersion() {
+			return snapshot?.order_version;
+		},
 		get payments() {
 			return snapshot?.payments ?? [];
 		},

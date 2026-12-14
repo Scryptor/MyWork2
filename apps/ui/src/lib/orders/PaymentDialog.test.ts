@@ -124,3 +124,60 @@ it.each(['online', 'shortcut'])(
 		expect(onaccept).toHaveBeenCalledOnce();
 	}
 );
+
+it('устаревшую оплату перечитывает без автоматической записи и просит снова открыть форму', async () => {
+	const onaccept = vi.fn().mockRejectedValue(
+		new ApiError(422, 'validation', 'Проверьте платёж', {
+			code: 'validation',
+			message: 'Проверьте платёж',
+			fields: [{ field: 'payment', code: 'paid_changed', message: 'Сумма изменилась' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		})
+	);
+	const onverify = vi.fn().mockResolvedValue(null);
+	render(PaymentDialog, {
+		open: true,
+		order: order(7),
+		masters: [],
+		balance: 50_000,
+		paid: 30_000,
+		decisionId: 3,
+		onaccept,
+		onverify
+	});
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	await waitFor(() => expect(onverify).toHaveBeenCalledOnce());
+	expect(onaccept).toHaveBeenCalledWith(
+		expect.objectContaining({ expected_paid: 30_000, expected_decision: 3 })
+	);
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(onaccept).toHaveBeenCalledOnce();
+});
+
+it('при смене версии не подтверждает прежнюю сумму за нового клиента', async () => {
+	const onaccept = vi.fn().mockRejectedValue(new ApiError(409, 'conflict', 'Заказ изменён', null));
+	const onverify = vi.fn().mockResolvedValue(null);
+	const { rerender } = render(PaymentDialog, {
+		open: true,
+		order: order(7, { version: 12 }),
+		paid: 10_000,
+		decisionId: null,
+		balance: 50_000,
+		masters: [],
+		onaccept,
+		onverify
+	});
+	await rerender({ order: order(7, { version: 13, client_id: 93 }), paid: 20_000 });
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(onaccept).toHaveBeenCalledWith(
+		expect.objectContaining({
+			expected_version: 12,
+			expected_paid: 10_000,
+			expected_decision: null
+		})
+	);
+	await waitFor(() => expect(onverify).toHaveBeenCalledOnce());
+});

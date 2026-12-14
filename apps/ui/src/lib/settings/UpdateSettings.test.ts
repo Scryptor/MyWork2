@@ -1,5 +1,5 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
@@ -73,15 +73,32 @@ it('доступна история прошлых выпусков, даже е
 	expect(screen.queryByText('Все изменения')).toBeNull();
 });
 
-it('для хоста даёт ссылку на настройки сети вместо кнопки установки', async () => {
-	desktop('host');
+it('на хосте предупреждает о перерыве в работе и устанавливает только после подтверждения', async () => {
+	const install = desktop('host');
 	render(UpdateSettings, { manage: true, model: createUpdates() });
-	await screen.findByText(/отключите режим хоста/);
-	expect(screen.getByRole('link', { name: 'Открыть настройки сети' })).toHaveAttribute(
-		'href',
-		'/settings/network'
-	);
-	expect(screen.queryByRole('button', { name: 'Установить обновление' })).toBeNull();
+	const button = await screen.findByRole('button', { name: 'Установить обновление' });
+	await userEvent.click(button);
+	const prompt = await screen.findByRole('alertdialog');
+	expect(prompt).toHaveTextContent(/завершите работу на .*подключённых устройствах/i);
+	expect(prompt).toHaveTextContent(/доступ к базе прервётся/);
+	expect(prompt).toHaveTextContent(/проверит резервную копию/);
+	expect(prompt).toHaveTextContent(/хост.*автоматически.*настройками/);
+	await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+	await waitFor(() => expect(getComputedStyle(button).pointerEvents).not.toBe('none'));
+	expect(install).not.toHaveBeenCalled();
+	await userEvent.click(button);
+	await userEvent.click(screen.getByRole('button', { name: 'Установить и перезапустить' }));
+	expect(install).toHaveBeenCalledTimes(1);
+});
+
+it('на хосте предлагает завершить работу до создания копии для ручной установки', async () => {
+	desktop('host', 'Пакет deb', 'linux');
+	render(UpdateSettings, { manage: true, model: createUpdates() });
+	await screen.findByText('Пакет deb');
+	expect(screen.getByText(/до создания копии.*подключённых устройствах/i)).toBeVisible();
+	expect(screen.getByText(/затем закройте программу/)).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: 'Подготовить к обновлению' }));
+	expect(await screen.findByText('/backups/auto')).toBeVisible();
 });
 
 it('при пустом описании хост может открыть страницу выпуска без доступа к установке', async () => {
@@ -93,13 +110,16 @@ it('при пустом описании хост может открыть ст
 	);
 });
 
-it('для локальной базы без права на настройки предлагает обратиться к сотруднику с правом', async () => {
-	desktop('local');
-	render(UpdateSettings, { manage: false, model: createUpdates() });
-	await screen.findByText(/правом управления настройками/);
-	expect(screen.queryByRole('button', { name: 'Установить обновление' })).toBeNull();
-	expect(screen.queryByRole('button', { name: 'Подготовить к обновлению' })).toBeNull();
-});
+it.each(['local', 'host'])(
+	'без права на настройки не предлагает установку в режиме %s',
+	async (mode) => {
+		desktop(mode);
+		render(UpdateSettings, { manage: false, model: createUpdates() });
+		await screen.findByText(/правом управления настройками/);
+		expect(screen.queryByRole('button', { name: 'Установить обновление' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Подготовить к обновлению' })).toBeNull();
+	}
+);
 
 it('объясняет ручную установку на Mac и показывает путь проверенной копии', async () => {
 	desktop('local', 'Запущено из образа диска');

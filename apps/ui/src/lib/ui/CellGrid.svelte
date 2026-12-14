@@ -2,6 +2,7 @@
      with its code and what is in it; the occupied one differs from the empty not by colour alone (a solid
      border and the number against a dashed one), the found one has a magnifier. -->
 <script lang="ts">
+	import type { StockCell } from '$api/StockCell';
 	import Search from '@lucide/svelte/icons/search';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -14,7 +15,7 @@
 		onselect,
 		label
 	}: {
-		cells: { shelf: number; cell: number; code: string; positions: number; found: boolean }[];
+		cells: StockCell[];
 		shelves: number;
 		perShelf: number;
 		/** The code of the pressed cell. */
@@ -24,8 +25,12 @@
 		label: string;
 	} = $props();
 
-	const name = (c: { code: string; positions: number }) =>
-		`${c.code}, ${c.positions > 0 ? countLabel(c.positions, ru.stock.forms) : ru.stock.map.cellNothing}`;
+	function name(c: StockCell) {
+		const labels = [];
+		if (c.positions > 0) labels.push(countLabel(c.positions, ru.stock.forms));
+		if (c.buyouts?.length) labels.push(ru.settlement.buyout);
+		return `${c.code}, ${labels.join(', ') || ru.stock.map.cellNothing}`;
+	}
 </script>
 
 <div
@@ -40,7 +45,7 @@
 			<button
 				type="button"
 				class="cell"
-				class:occupied={c.positions > 0}
+				class:occupied={c.positions > 0 || !!c.buyouts?.length}
 				class:found={c.found}
 				aria-label={name(c)}
 				aria-pressed={selected === c.code}
@@ -52,6 +57,7 @@
 					<span class="marker"
 						>{#if c.found}<Search size={14} aria-hidden="true" />{/if}</span
 					>
+					{#if c.buyouts?.length}<span>{ru.settlement.buyout}</span>{/if}
 					{#if c.positions > 0}<span class="num">{c.positions}</span>{/if}
 				</span>
 			</button>

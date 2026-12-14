@@ -329,7 +329,8 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
         })
         .exec(&db)
         .await?;
-        let order = order::ActiveModel {
+        // До обновления нет и legacy_issue, поэтому здесь тоже нужен только номер.
+        let order = order::Entity::insert(order::ActiveModel {
             client_id: Set(client.id),
             status_id: Set(status_id_by_kind(&old, StatusKind::Issued).await),
             received_at: Set(now),
@@ -337,14 +338,14 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()
-        }
-        .insert(&db)
+        })
+        .exec(&db)
         .await?;
         for action in ["order.created", "order.status_changed"] {
             audit_log::ActiveModel {
                 action: Set(action.into()),
                 at: Set(now),
-                order_id: Set(Some(order.id)),
+                order_id: Set(Some(order.last_insert_id)),
                 user_name: Set("Тест".into()),
                 ..Default::default()
             }
@@ -359,9 +360,14 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
         close(current, db).await;
         assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
         let (core, db) = env.open().await;
-        let restored = core.get_order(&admin(), order.id).await?;
+        let restored = core.get_order(&admin(), order.last_insert_id).await?;
         assert_eq!(restored.received_by.unwrap().at, now);
         assert_eq!(restored.issued_by, None);
+        assert!(
+            restored
+                .settlement
+                .is_some_and(|s| s.kind == mw_domain::settlement::SettlementKind::Review)
+        );
         let item = core.get_stock_item(&admin(), part.last_insert_id).await?;
         assert_eq!(
             (item.name.as_str(), item.quantity, item.category_id),
@@ -1309,4 +1315,46 @@ async fn restored_database_does_not_revive_a_revoked_session_even_after_a_restar
         assert!(core.authenticate(&fresh).await.is_ok());
         close(core, db).await;
     }
+}
+
+#[tokio::test]
+async fn backup_preserves_verified_balance_and_audit_entry() -> Result<(), CoreError> {
+    use mw_db::entity::audit_log;
+    use mw_domain::money::Money;
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let (core, db) = env.open().await;
+        core.import_bundle(&admin(), sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let verified = settlements::verify_history(&core).await?;
+        let audit = audit_log::Entity::find_by_id(
+            verified.settlement.as_ref().unwrap().decision_id.unwrap(),
+        );
+        let before = audit.clone().one(&db).await?.unwrap();
+        let backup = core.create_backup(&admin(), BackupKind::Manual).await?;
+        settlements::pay_after_verification(&core).await?;
+        assert_eq!(
+            core.debt_report(&admin()).await?.total,
+            Money::from_rubles(500)
+        );
+        core.request_restore(&admin(), &backup.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        assert_eq!(audit.one(&db).await?, Some(before));
+        assert_eq!(core.get_order(&admin(), 5).await?, verified);
+        assert_eq!(
+            core.debt_report(&admin()).await?.total,
+            Money::from_rubles(800)
+        );
+        assert_eq!(
+            core.list_order_payments(&admin(), 5).await?.paid,
+            Money::from_rubles(500)
+        );
+        close(core, db).await;
+    }
+    Ok(())
 }

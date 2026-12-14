@@ -34,6 +34,7 @@
 		open = $bindable(false)
 	}: { editor: OrderEditor; issued: boolean; editable?: boolean; open?: boolean } = $props();
 	const t = ru.order.dates;
+	const boughtOut = $derived(editor.order.settlement?.kind === 'buyout');
 	let today = $state(isoDay(serverClock.now()));
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
 	const now = $derived(parseLocalDateTime(today) ?? serverClock.now());
@@ -113,7 +114,9 @@
 <span class="person">
 	{handoffLabel(ru.orders.receiver, editor.order.received_by, editor.order.received_at)}
 </span>
-{#if issuedAt}
+{#if boughtOut}
+	<span>{ru.order.issueOutcomes.buyout}</span>
+{:else if issuedAt}
 	<span class="issued">
 		<time datetime={isoDay(issuedAt)}>{t.issuedOn(formatDay(issuedAt), issued)}</time>
 		{#if elapsed !== null && elapsed >= 0}
@@ -125,9 +128,11 @@
 		{/if}
 	</span>
 {/if}
-<span class="person">
-	{handoffLabel(ru.orders.issuer, editor.order.issued_by, editor.order.issued_at)}
-</span>
+{#if !boughtOut}
+	<span class="person">
+		{handoffLabel(ru.orders.issuer, editor.order.issued_by, editor.order.issued_at)}
+	</span>
+{/if}
 {#if editable}
 	<Button size="sm" variant="ghost" icon={CalendarDays} onclick={begin}>{t.edit}</Button>
 	<Dialog bind:open title={t.title} size="sm" dismissible={!busy}>

@@ -37,7 +37,7 @@ export const checkUpdate = (preview: boolean) =>
 	desktopCommand<Release | null>('check_update', { preview });
 export const downloadUpdate = (version: string) => desktopCommand('download_update', { version });
 export const updateProgress = () => desktopCommand<UpdateProgress>('update_progress');
-export const installUpdate = (version: string) =>
-	desktopCommand('install_update', { version, token: getToken() ?? '' });
-export const prepareManualUpdate = () =>
-	desktopCommand<string | null>('prepare_manual_update', { token: getToken() ?? '' });
+export const installUpdate = (version: string, mode: UpdateStatus['mode']) =>
+	desktopCommand('install_update', { version, mode, token: getToken() ?? '' });
+export const prepareManualUpdate = (mode: UpdateStatus['mode']) =>
+	desktopCommand<string | null>('prepare_manual_update', { mode, token: getToken() ?? '' });

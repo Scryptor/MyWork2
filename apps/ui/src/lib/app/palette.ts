@@ -13,20 +13,22 @@ import type { StockPage } from '$api/StockPage';
 import { ApiError } from '#lib/api/client.js';
 import { displayName, formatPhone, shortName } from '#lib/format/index.js';
 import { ru } from '#lib/i18n/ru.js';
-import { deviceOf } from '#lib/orders/view.js';
+import { deviceOf, settlementLabel } from '#lib/orders/view.js';
 import { filterCommands, type CommandGroup, type CommandItem } from '#lib/ui/commands.js';
 
 /** Pause after the last key before the palette asks the server. */
 export const PALETTE_DELAY_MS = 150;
 const LIMIT = 5;
 
-type OrderLike = Pick<OrderListItem, 'brand' | 'model' | 'device_type' | 'id' | 'status_id'> & {
-	client_name?: string;
-};
+type OrderLike = OrderListItem | Order;
 
 function orderCommand(o: OrderLike, statusOf?: (id: number) => Status | undefined): CommandItem {
 	const status = statusOf?.(o.status_id);
-	const hint = [deviceOf(o), o.client_name ? shortName(o.client_name) : '']
+	const hint = [
+		deviceOf(o),
+		'client_name' in o && o.client_name ? shortName(o.client_name) : '',
+		settlementLabel(o)
+	]
 		.filter(Boolean)
 		.join(' · ');
 	return {
@@ -224,7 +226,8 @@ export function listItemOf(o: Order, c: Client | null): OrderListItem {
 		estimate_from: o.estimate_from,
 		estimate_to: o.estimate_to,
 		prepayment: o.prepayment,
-		paid: o.prepayment,
+		paid: o.paid ?? o.prepayment,
+		settlement: o.settlement,
 		final_price: o.final_price,
 		discount: o.discount,
 		urgency_fee: o.urgency_fee,

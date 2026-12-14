@@ -1,3 +1,4 @@
+import type { OrderSettlement } from '$api/OrderSettlement';
 import type { OrderPayment } from '$api/OrderPayment';
 import type { OrderPayments } from '$api/OrderPayments';
 
@@ -16,8 +17,27 @@ export const payment: OrderPayment = {
 
 export function sums(...payments: OrderPayment[]): OrderPayments {
 	return {
+		settlement: null,
+		order_version: 1,
 		payments,
 		paid: payments.reduce((sum, p) => sum + p.amount, 0),
 		prepayment: payments.reduce((sum, p) => sum + (p.stage === 'before_issue' ? p.amount : 0), 0)
+	};
+}
+
+export function settlement(
+	kind: OrderSettlement['kind'],
+	values: Partial<OrderSettlement> = {}
+): OrderSettlement {
+	return {
+		kind,
+		waiver: 0,
+		buyout: 0,
+		verified_debt: 0,
+		verified_paid: 0,
+		reason: '',
+		decision_id: null,
+		can_verify: kind === 'historical' || kind === 'verified_history',
+		...values
 	};
 }

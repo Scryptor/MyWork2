@@ -338,7 +338,9 @@ pub async fn seed_orders(t: &TestCore) -> Seed {
     )
     .await
     .unwrap();
-    core.issue_order(&admin(), c.id, 2).await.unwrap();
+    settlements::issue_on_credit(core, &admin(), c.id, 2)
+        .await
+        .unwrap();
 
     t.clock.set(at(11, 9));
     let d = core
@@ -935,3 +937,5 @@ pub async fn insert_dictionary_row(
     .unwrap()
     .id
 }
+
+pub mod settlements;

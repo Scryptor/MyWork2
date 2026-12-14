@@ -217,7 +217,10 @@ async fn exiting_version_leaves_the_update_receipt_for_the_new_process() {
         .unwrap();
     let old = Updates::new(true);
     let busy = old.installing();
-    let guard = network.prepare_update("").await.unwrap();
+    let guard = network
+        .prepare_update("", UpdateMode::Client)
+        .await
+        .unwrap();
     receipt::save(&path, "0.1.2", &release).unwrap();
     *crate::locked(&old.committed) = Some(guard);
     drop(busy);

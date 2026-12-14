@@ -172,6 +172,79 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	await expect(page).toHaveURL(/\/orders$/);
 	await expect(page.getByRole('heading', { name: 'Первый запуск' })).toHaveCount(0);
 	expect(id).toBeGreaterThan(0);
+
+	// У двух выданных заказов в MyWork 2 есть цена, но окончательный расчёт не записывался.
+	await page.goto('/reports');
+	await page.getByRole('tab', { name: 'Долги' }).click();
+	await expect(page.getByText('Задолженности по выданным заказам нет')).toBeVisible();
+});
+
+test('сверка старого заказа, две кассы, погашение и отмена доплаты', async ({
+	page,
+	browser,
+	baseURL
+}) => {
+	async function openCard(tab: Page) {
+		await tab.goto('/orders/1');
+		await expect(tab).toHaveURL(/\/login/);
+		await signIn(tab);
+		const money = tab.getByRole('region', { name: 'Деньги', exact: true });
+		await expect(money).toBeVisible();
+		return money;
+	}
+	const money = await openCard(page);
+	await expect(money).toContainText('Окончательный расчёт неизвестен');
+	await money.getByRole('button', { name: 'Учесть в долгах…' }).click();
+	const decision = page.getByRole('dialog', { name: 'Сверка по заказу № 1' });
+	await decision.getByRole('textbox', { name: /Долг на сегодня/ }).fill('800');
+	await decision.getByRole('textbox', { name: /Основание/ }).fill(uniq('Акт'));
+	await decision.getByRole('button', { name: /Подтвердить/ }).click();
+	await expect(money).toContainText('Долг 800 руб.');
+	const entries = money.getByRole('list', { name: 'Платежи' }).getByRole('listitem');
+	await expect(entries).toHaveCount(0);
+	await page.reload();
+	await expect(money).toContainText('Долг 800 руб.');
+
+	const other = await browser.newPage({ baseURL });
+	const payment = page.getByRole('dialog', { name: 'Оплата по заказу № 1' });
+	const amount = payment.getByRole('textbox', { name: /^Сумма/ });
+	const submit = payment.getByRole('button', { name: /^Принять/ });
+	try {
+		const second = await openCard(other);
+		await second.getByRole('button', { name: 'Принять оплату…' }).click();
+		const stale = other.getByRole('dialog', { name: 'Оплата по заказу № 1' });
+		await expect(stale.getByRole('textbox', { name: /^Сумма/ })).toHaveValue('800');
+		await money.getByRole('button', { name: 'Принять оплату…' }).click();
+		await expect(amount).toHaveValue('800');
+		await amount.fill('300');
+		await submit.click();
+		await expect(money).toContainText('Долг 500 руб.');
+		await stale.getByRole('button', { name: /^Принять/ }).click();
+		await expect(stale).toBeHidden();
+		await expect(second).toContainText('Долг 500 руб.');
+		await expect(second.getByRole('listitem')).toHaveCount(1);
+	} finally {
+		await other.close();
+	}
+
+	await money.getByRole('button', { name: 'Принять оплату…' }).click();
+	await expect(amount).toHaveValue('500');
+	await submit.click();
+	await expect(money).toContainText('К оплате 0 руб.');
+	await expect(entries).toHaveCount(2);
+	await page.goto('/reports?tab=debts');
+	await expect(page.getByText('Задолженности по выданным заказам нет')).toBeVisible();
+	await page.goto('/orders/1');
+	await entries
+		.filter({ hasText: /500\sруб\./ })
+		.getByRole('button', { name: 'Удалить платёж' })
+		.click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Удалить', exact: true }).click();
+	await expect(money).toContainText('Долг 500 руб.');
+	await page.goto('/reports?tab=debts');
+	await expect(
+		page.getByRole('table', { name: 'Задолженность клиентов' }).getByRole('row', { name: /Итого/ })
+	).toContainText('500 руб.');
 });
 
 test('a long imported stock note can be corrected in steps without losing the source', async ({

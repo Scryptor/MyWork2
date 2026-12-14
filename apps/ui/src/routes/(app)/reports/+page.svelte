@@ -24,7 +24,7 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatDateRange, isoDay } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { onOrderChanged } from '#lib/orders/events.js';
+	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import DebtsReport from '#lib/reports/DebtsReport.svelte';
 	import HandoffsReport from '#lib/reports/HandoffsReport.svelte';
@@ -126,7 +126,8 @@
 
 	let revision = $state(0);
 	$effect(() => {
-		if (!canView || !handoffs || reversed || orderPanel.id !== null) return;
+		if (!canView || (!handoffs && !debts && !receipts) || reversed || orderPanel.id !== null)
+			return;
 		// Объединяем местное изменение и его сетевое уведомление. Без входа доступны
 		// только местные события. Пока открыта панель, обновление ждёт её закрытия.
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -138,10 +139,12 @@
 			}, 150);
 		}
 		const stopLocal = onOrderChanged(refresh);
+		const stopPayments = handoffs ? undefined : onOrderPaid(refresh);
 		const stopRemote = watchListChanges('orders', refresh);
 		return () => {
 			clearTimeout(timer);
 			stopLocal();
+			stopPayments?.();
 			stopRemote();
 		};
 	});

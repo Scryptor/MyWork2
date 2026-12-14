@@ -34,6 +34,7 @@ export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): Orde
 		// Платежи не меняют версию заказа. После возврата в работу все они снова до выдачи.
 		prepayment:
 			row.status_id !== o.status_id && kind && kind !== 'issued' ? row.paid : row.prepayment,
+		settlement: o.settlement,
 		final_price: o.final_price,
 		discount: o.discount,
 		urgency_fee: o.urgency_fee,
@@ -46,7 +47,13 @@ export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): Orde
 }
 
 export function withPaid(row: OrderListItem, sums: PaymentSums): OrderListItem {
-	return { ...row, prepayment: sums.prepayment, paid: sums.paid };
+	if (sums.order_version !== undefined && sums.order_version < row.version) return row;
+	return {
+		...row,
+		prepayment: sums.prepayment,
+		paid: sums.paid,
+		settlement: sums.settlement === undefined ? row.settlement : sums.settlement
+	};
 }
 
 /**

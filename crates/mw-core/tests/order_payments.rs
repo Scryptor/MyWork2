@@ -36,6 +36,9 @@ fn day(y: i32, m: u32, d: u32) -> NaiveDate {
 
 fn pay(day: NaiveDate, rubles: i64, by: &str, key: &str) -> NewOrderPayment {
     NewOrderPayment {
+        expected_version: None,
+        expected_paid: None,
+        expected_decision: None,
         payment_method: None,
         payment_time: None,
         day,
@@ -299,7 +302,15 @@ async fn retry_after_correcting_the_intake_date_keeps_the_payment() -> Result<()
             .await?;
 
         let retried = t.core.add_order_payment(&cashier, o.id, payment).await?;
-        assert_eq!(retried, taken, "{}", t.label);
+        assert_eq!(
+            retried,
+            mw_core::OrderPayments {
+                order_version: o.version + 1,
+                ..taken
+            },
+            "{}",
+            t.label
+        );
         assert_eq!(count_audit(&t.core, "order.payment_added").await, 1);
     }
     Ok(())
@@ -385,7 +396,13 @@ async fn deleted_order_payments_are_read_only() -> Result<(), CoreError> {
             .add_order_payment(&cashier, o.id, pay(d, 100, "", "a"))
             .await?;
         t.core.delete_order(&admin(), o.id, o.version).await?;
-        assert_eq!(t.core.list_order_payments(&admin(), o.id).await?, r);
+        assert_eq!(
+            t.core.list_order_payments(&admin(), o.id).await?,
+            mw_core::OrderPayments {
+                order_version: o.version + 1,
+                ..r.clone()
+            }
+        );
         assert_validation(
             t.core
                 .add_order_payment(&cashier, o.id, pay(d, 100, "", "b"))
@@ -583,6 +600,10 @@ async fn issue_without_a_new_payment_rechecks_the_paid_balance() -> Result<(), C
                     o.id,
                     o.version,
                     IssueRequest {
+                        settlement: Some(mw_core::IssueSettlement {
+                            kind: mw_core::IssueDecision::Collectible,
+                            reason: None,
+                        }),
                         expected_paid: Some(expected),
                         ..Default::default()
                     },
@@ -871,7 +892,7 @@ async fn issue_without_payment_keeps_the_old_summary() -> Result<(), CoreError> 
     for t in cores().await {
         issuable(&t).await;
         let o = priced(&t).await;
-        t.core.issue_order(&admin(), o.id, o.version).await?;
+        common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version).await?;
         let a = last_audit(&t.core, o.id).await;
         assert_eq!(a.action, "order.status_changed", "{}", t.label);
         assert!(a.summary.starts_with("Статус: «") && !a.summary.contains("оплата"));
@@ -925,7 +946,7 @@ async fn cash_permission_is_separate_from_order_editing() -> Result<(), CoreErro
             Err(CoreError::Forbidden(Permission::Cash))
         ));
         t.core.remove_order_payment(&cashier, o.id, id).await?;
-        t.core.issue_order(&editor, o.id, o.version).await?;
+        common::settlements::issue_on_credit(&t.core, &editor, o.id, o.version).await?;
     }
     Ok(())
 }

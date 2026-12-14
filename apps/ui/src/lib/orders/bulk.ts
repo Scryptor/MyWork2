@@ -12,6 +12,7 @@ import { countLabel } from '#lib/format/plural.js';
 import { ru } from '#lib/i18n/ru.js';
 import { toast as appToast } from '#lib/ui/toast/toast.svelte.js';
 import { emitOrderChanged, emitOrderPaid } from './events.js';
+import { remaining } from './view.js';
 
 /** An order of the batch and the version the request is sent with. */
 export interface BulkRow {
@@ -124,6 +125,7 @@ export interface BulkApi {
 
 export interface BulkContext {
 	statusName: (id: number) => string;
+	isIssued?: (statusId: number) => boolean;
 	/** The user may clear the issue date: undo of an issue takes away a date it stamped. */
 	canClearIssuedAt: boolean;
 }
@@ -250,6 +252,9 @@ export async function performBulk(
 	const apply = async (row: BulkRow): Promise<Order> => {
 		const current = await api.getOrder(row.id);
 		before.set(row.id, current);
+		if (change.kind === 'status' && current.settlement?.kind === 'buyout') {
+			throw new ApiError(422, 'validation', ru.bulk.individual, null);
+		}
 		if (change.kind === 'status' && change.requests) {
 			if (current.version !== row.version)
 				throw new ApiError(409, 'conflict', ru.order.issueChanged, null);
@@ -258,8 +263,17 @@ export async function performBulk(
 			if (!req) {
 				if (current.status_id === change.statusId)
 					throw new ApiError(409, 'conflict', ru.order.alreadyIssued(row.id, false), null);
+				if (!ctx.isIssued?.(current.status_id))
+					throw new ApiError(422, 'validation', ru.bulk.skipped, null);
 				return send(change, row, api);
 			}
+			if (req.buyout || req.settlement?.kind === 'waived')
+				throw new ApiError(422, 'validation', ru.bulk.individual, null);
+			if (
+				(remaining(current, req.expected_paid ?? 0) ?? 0) > (req.payment ?? 0) &&
+				(!req.settlement || req.expected_paid === undefined)
+			)
+				throw new ApiError(422, 'validation', ru.bulk.skipped, null);
 			const { order, replayed } = await (deps.issue ?? issueOrder)(row.id, row.version, {
 				...req,
 				status_id: change.statusId,
@@ -269,8 +283,10 @@ export async function performBulk(
 				throw new ApiError(409, 'conflict', ru.order.alreadyIssued(row.id, !!req.payment), null);
 			if (req.payment && req.expected_paid !== undefined) {
 				emitOrderPaid(row.id, {
-					paid: req.expected_paid + req.payment,
-					prepayment: order.prepayment
+					paid: order.paid ?? req.expected_paid + req.payment,
+					prepayment: order.prepayment,
+					order_version: order.version,
+					settlement: order.settlement
 				});
 			}
 			return order;

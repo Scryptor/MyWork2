@@ -578,6 +578,7 @@ describe('«Сохранить PDF»', () => {
 
 describe('the menu «Печать»', () => {
 	it('has the acts and the sticker; the warranty acts only for an order that was issued', () => {
+		expect(menuDocuments(true, true)).toEqual(['intake_act', 'sticker', 'warranty_intake_act']);
 		expect(menuDocuments(false)).toEqual(['intake_act', 'issue_act', 'sticker']);
 		expect(menuDocuments(true)).toEqual([
 			'intake_act',

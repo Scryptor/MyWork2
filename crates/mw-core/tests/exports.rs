@@ -78,7 +78,7 @@ async fn handoff_export_includes_only_distinct_orders_of_the_selected_person()
     Ok(())
 }
 
-const ORDER_COLUMNS: [&str; 27] = [
+const ORDER_COLUMNS: [&str; 30] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -106,6 +106,9 @@ const ORDER_COLUMNS: [&str; 27] = [
     "Остаток",
     "Гарантия",
     "Штрихкод",
+    "Уступка",
+    "Согласовано к выплате за выкуп",
+    "Стоимость услуг",
 ];
 
 #[tokio::test]
@@ -408,6 +411,37 @@ async fn contacts_need_data_export() -> Result<(), CoreError> {
                 .await,
             Err(CoreError::Forbidden(Permission::ClientsView))
         ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn orders_export_uses_verified_balance_and_preserves_service_price() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        c.import_bundle(&admin(), sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let col = |name: &str| ORDER_COLUMNS.iter().position(|v| *v == name).unwrap();
+        for expected in ["—", "800", "500"] {
+            if expected == "800" {
+                settlements::verify_history(c).await?;
+            }
+            if expected == "500" {
+                settlements::pay_after_verification(c).await?;
+            }
+            let file = c
+                .export_orders_xlsx(&admin(), &OrderFilter::default(), OrderSort::default())
+                .await?;
+            let rows = sheet(file.bytes, "Заказы");
+            let row = rows.iter().find(|r| r[0] == "5").unwrap();
+            assert_eq!(row[col("Остаток")], expected);
+            assert_eq!(row[col("Стоимость услуг")], "1500");
+            assert_eq!(
+                row[col("Оплачено")],
+                if expected == "500" { "800" } else { "500" }
+            );
+        }
     }
     Ok(())
 }

@@ -35,6 +35,13 @@ const itemIn = (name: string, label: string) =>
 const props = () => ({ onprint: vi.fn(), onsave: vi.fn(), onstop: vi.fn() });
 
 describe('BulkPrintMenu', () => {
+	it('при выкупе в группе блокирует оба акта выдачи, оставляет наклейку', async () => {
+		render(BulkPrintMenu, { count: 3, hasBuyout: true, ...props() });
+		await open();
+		expect(itemIn('Сохранить PDF', 'Акт выдачи')).toHaveAttribute('data-disabled');
+		expect(itemIn('Сохранить PDF', 'Акт выдачи после гарантии')).toHaveAttribute('data-disabled');
+		expect(itemIn('Сохранить PDF', 'Наклейка')).not.toHaveAttribute('data-disabled');
+	});
 	it('while a batch runs: «Печать: 3 из 12» and «Остановить» instead of the menu; stop calls back', async () => {
 		const p = props();
 		render(BulkPrintMenu, { count: 12, progress: { done: 3, total: 12 }, ...p });

@@ -22,6 +22,7 @@ import { formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
 import {
 	issueKind,
+	isIssueAct,
 	openPreview,
 	printDocument,
 	printShortcut,
@@ -134,6 +135,9 @@ export class OrderActions {
 	get issued(): boolean {
 		return this.status?.kind === 'issued';
 	}
+	get boughtOut(): boolean {
+		return this.editor?.order.settlement?.kind === 'buyout';
+	}
 	get canEdit(): boolean {
 		return app.can('orders_edit');
 	}
@@ -155,7 +159,7 @@ export class OrderActions {
 
 	/** Items of ⋯ that change the order: an issued one goes back to work or comes under warranty. */
 	get menuItems(): MenuItem[] {
-		if (!this.issued) return [];
+		if (!this.issued || this.boughtOut) return [];
 		return [
 			{ label: t.returnToWork, disabled: !this.canEdit, onselect: () => (this.returnOpen = true) },
 			{ label: t.warrantyCase, disabled: !this.canEdit, onselect: () => (this.warrantyOpen = true) }
@@ -165,7 +169,7 @@ export class OrderActions {
 	async pickStatus(id: number, previous: number): Promise<void> {
 		const ed = this.editor;
 		const s = app.statusById(id);
-		if (!ed || !s) return;
+		if (!ed || !s || this.boughtOut) return;
 		// An issued status is not set here: «Выдать» checks what is required first (spec 6.4).
 		if (s.kind === 'issued') {
 			this.openIssue(id);
@@ -213,7 +217,7 @@ export class OrderActions {
 	async #alreadyIssued(id: number, withPayment: boolean, keepDraft = false) {
 		void this.#reloadPayments(id);
 		this.finishReview();
-		const message = t.alreadyIssued(id, withPayment);
+		const message = this.boughtOut ? t.buyoutConfirmed(id) : t.alreadyIssued(id, withPayment);
 		if (keepDraft) {
 			this.issuedNotice = message;
 			return;
@@ -254,9 +258,9 @@ export class OrderActions {
 				throw new ApiError(409, 'conflict', t.issueChanged, null);
 			}
 			expectedVersion = ed.order.version;
-			// Без ремонта ядро меняет работы и стоимость в одной транзакции с выдачей.
-			const patch = values.without_repair ? {} : issuePatch(ed.order, values);
-			if (!values.without_repair && Object.keys(patch).length > 0) {
+			// Без ремонта и при выкупе ядро меняет работы и стоимость в одной транзакции с выдачей.
+			const patch = values.without_repair || values.buyout ? {} : issuePatch(ed.order, values);
+			if (!values.without_repair && !values.buyout && Object.keys(patch).length > 0) {
 				const saved = await ed.run((v) => updateOrder(id, v, patch), { expectedVersion });
 				// Если коллега уже внёс ту же правку, сервер без 409 возвращает весь новый заказ.
 				if (
@@ -277,6 +281,8 @@ export class OrderActions {
 					submitted = true;
 					const result = await issueOrder(id, v, {
 						...(values.without_repair && { without_repair: values.without_repair }),
+						...(values.buyout && { buyout: values.buyout }),
+						...(values.settlement && { settlement: values.settlement }),
 						...(target === null ? {} : { status_id: target }),
 						expected_paid: paid,
 						...(values.payment === null
@@ -303,7 +309,10 @@ export class OrderActions {
 				this.finishReview();
 				this.issueOpen = false;
 				await tick();
-				toast.show({ message: t.issueConfirmed(id), tone: 'neutral' });
+				toast.show({
+					message: this.boughtOut ? t.buyoutConfirmed(id) : t.issueConfirmed(id),
+					tone: 'neutral'
+				});
 				return;
 			}
 			if (!isConflict(e)) throw e;
@@ -313,8 +322,8 @@ export class OrderActions {
 			this.#issueOrder = ed.order;
 			if (this.issued) {
 				const initial = { ...shown, warranty: issueWarranty(shown, app.settings.default_warranty) };
-				let keepDraft = !!values.without_repair;
-				if (!values.without_repair) {
+				let keepDraft = !!(values.without_repair || values.buyout);
+				if (!values.without_repair && !values.buyout) {
 					const missing = issuePatch(ed.order, values);
 					keepDraft = Object.keys(issuePatch(initial, values)).some((key) => key in missing);
 				}
@@ -322,12 +331,21 @@ export class OrderActions {
 			}
 			throw e;
 		}
-		if (replayed) return this.#alreadyIssued(id, values.payment !== null, !!values.without_repair);
+		if (replayed)
+			return this.#alreadyIssued(
+				id,
+				values.payment !== null,
+				!!(values.without_repair || values.buyout)
+			);
 		void this.#reloadPayments(id);
 		this.issueOpen = false;
 		this.finishReview();
 		// Toasts wait for the dialog to go.
 		await tick();
+		if (values.buyout) {
+			toast.show({ message: t.buyoutSaved(id), tone: 'success' });
+			return;
+		}
 		const stampedAt = before.issuedAt === null && app.can('order_dates_edit') ? o.issued_at : null;
 		undo.push(t.statusChanged(id, app.statusById(o.status_id)?.name ?? ''), () =>
 			this.#undoIssue(id, o.version, before.status, stampedAt, values.payment)
@@ -369,7 +387,7 @@ export class OrderActions {
 
 	async returnToWork(statusId: number): Promise<void> {
 		const ed = this.editor;
-		if (!ed) return;
+		if (!ed || this.boughtOut) return;
 		const id = ed.order.id;
 		const issuedStatus = ed.order.status_id;
 		await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
@@ -385,7 +403,7 @@ export class OrderActions {
 	/** «Принять» of the warranty case: the status «Принят по гарантии» and a case in the history. */
 	async acceptWarranty(c: NewWarrantyCase): Promise<void> {
 		const ed = this.editor;
-		if (!ed) return;
+		if (!ed || this.boughtOut) return;
 		const id = ed.order.id;
 		await ed.run((v) => acceptWarrantyCase(id, v, c));
 		void this.#reloadPayments(id);
@@ -410,6 +428,7 @@ export class OrderActions {
 			});
 			return;
 		}
+		if (this.boughtOut && isIssueAct(kind)) return;
 		await printDocument(kind, { orderId: ed.order.id });
 	}
 
@@ -426,7 +445,12 @@ export class OrderActions {
 				tone: 'neutral'
 			});
 		}
-		openPreview(kind, { orderId: ed.order.id }, kinds);
+		if (this.boughtOut && isIssueAct(kind)) return;
+		openPreview(
+			kind,
+			{ orderId: ed.order.id },
+			this.boughtOut ? kinds.filter((k) => !isIssueAct(k)) : kinds
+		);
 	}
 
 	/**
@@ -435,7 +459,7 @@ export class OrderActions {
 	 */
 	printShortcut(when: () => boolean = () => true): (() => void) | undefined {
 		if (!this.editor) return;
-		return printShortcut(() => void this.print(shortcutKind(this.issued)), when);
+		return printShortcut(() => void this.print(shortcutKind(this.issued && !this.boughtOut)), when);
 	}
 
 	/**

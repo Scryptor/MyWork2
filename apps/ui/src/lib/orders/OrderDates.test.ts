@@ -5,6 +5,7 @@ import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { createOrderEditor } from './editor.svelte.js';
 import OrderDates from './OrderDates.svelte';
+import { settlement } from './payments.test-helper.js';
 
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: { settings: { timezone: 'Europe/Moscow' } }
@@ -17,6 +18,18 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.useRealTimers());
+
+it('выкуп не показывается как передача клиенту', () => {
+	const editor = createOrderEditor(
+		order(7, {
+			issued_at: '2026-12-11T13:14:15',
+			settlement: settlement('buyout', { buyout: 400_000 })
+		})
+	);
+	render(OrderDates, { editor, issued: true });
+	expect(screen.getByText('Выкуп сервисом')).toBeVisible();
+	expect(screen.queryByText(/Выдал|выдан /)).toBeNull();
+});
 
 function show(issued_at: string | null, issued = true) {
 	const editor = createOrderEditor(order(7, { issued_at }));

@@ -131,6 +131,8 @@ impl Default for OrderSort {
 /// Строка списка заказов.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct OrderListItem {
+    #[schema(required = true)]
+    pub settlement: Option<super::OrderSettlement>,
     /// Номер заказа.
     pub id: i64,
     /// Когда принят (местное время предприятия).
@@ -202,6 +204,15 @@ pub struct OrderListItem {
 
 #[derive(FromQueryResult)]
 struct Row {
+    settlement_kind: String,
+    settlement_waiver: i64,
+    settlement_buyout: i64,
+    settlement_debt: i64,
+    settlement_paid: i64,
+    settlement_reason: String,
+    settlement_decision_id: Option<i64>,
+    settlement_history: bool,
+
     id: i64,
     received_at: NaiveDateTime,
     issued_at: Option<NaiveDateTime>,
@@ -233,6 +244,19 @@ struct Row {
 impl OrderListItem {
     fn from_row(r: Row, sums: PaymentSums, stamps: super::handoffs::OrderHandoffs) -> Self {
         Self {
+            settlement: (r.settlement_kind != "open").then(|| super::OrderSettlement {
+                kind: r
+                    .settlement_kind
+                    .parse()
+                    .unwrap_or(mw_domain::settlement::SettlementKind::Review),
+                waiver: Money::from_kopecks(r.settlement_waiver),
+                buyout: Money::from_kopecks(r.settlement_buyout),
+                reason: r.settlement_reason,
+                decision_id: r.settlement_decision_id,
+                verified_debt: Money::from_kopecks(r.settlement_debt),
+                verified_paid: Money::from_kopecks(r.settlement_paid),
+                can_verify: r.settlement_history,
+            }),
             id: r.id,
             received_at: r.received_at,
             issued_at: r.issued_at,
@@ -376,6 +400,17 @@ impl Core {
             .expr_as(o(order::Column::EstimateTo), "estimate_to")
             .expr_as(o(order::Column::FinalPrice), "final_price")
             .expr_as(o(order::Column::Discount), "discount")
+            .expr_as(o(order::Column::SettlementKind), "settlement_kind")
+            .expr_as(o(order::Column::SettlementWaiver), "settlement_waiver")
+            .expr_as(o(order::Column::SettlementBuyout), "settlement_buyout")
+            .expr_as(o(order::Column::SettlementDebt), "settlement_debt")
+            .expr_as(o(order::Column::SettlementPaid), "settlement_paid")
+            .expr_as(o(order::Column::SettlementReason), "settlement_reason")
+            .expr_as(
+                o(order::Column::SettlementDecisionId),
+                "settlement_decision_id",
+            )
+            .expr_as(o(order::Column::SettlementHistory), "settlement_history")
             .expr_as(o(order::Column::UrgencyFee), "urgency_fee")
             .expr_as(o(order::Column::NeedCall), "need_call")
             .expr_as(o(order::Column::NeedParts), "need_parts")

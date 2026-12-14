@@ -1,3 +1,4 @@
+import { settlement } from './payments.test-helper.js';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderPage } from '$api/OrderPage';
 import { describe, expect, it, vi } from 'vitest';
@@ -307,4 +308,23 @@ it('после отзыва права на удалённые заказы за
 	expect(list.rows).toHaveLength(0);
 	expect(list.total).toBe(0);
 	expect(list.error?.status).toBe(403);
+});
+
+it('устаревшая выдача платежей не отменяет актуальное решение в списке', () => {
+	const reviewed = item(7, { version: 3, settlement: settlement('review'), paid: 30_000 });
+	const updated = withPaid(reviewed, {
+		order_version: 2,
+		paid: 50_000,
+		prepayment: 0,
+		settlement: settlement('collectible')
+	});
+	expect(updated).toEqual(reviewed);
+	const active = withPaid(reviewed, {
+		order_version: 3,
+		paid: 60_000,
+		prepayment: 0,
+		settlement: settlement('settled')
+	});
+	expect(active.settlement?.kind).toBe('settled');
+	expect(active.paid).toBe(60_000);
 });

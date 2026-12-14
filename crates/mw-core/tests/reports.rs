@@ -104,7 +104,9 @@ async fn make(t: &TestCore, s: Spec<'_>) -> (i64, i64) {
         .await
         .unwrap();
     if !s.keep_open {
-        o = t.core.issue_order(&admin(), o.id, o.version).await.unwrap();
+        o = settlements::issue_on_credit(&t.core, &admin(), o.id, o.version)
+            .await
+            .unwrap();
         if let Some(when) = s.issued_at {
             o = t
                 .core
@@ -189,7 +191,7 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 },
             )
             .await?;
-        t.core.issue_order(&admin(), a.id, a.version).await?;
+        settlements::issue_on_credit(&t.core, &admin(), a.id, a.version).await?;
         // Б: без ремонта и без мастера.
         make(
             &t,
@@ -221,6 +223,8 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 without_repair: 1,
                 revenue: rub(1400),
                 discounts: rub(100),
+                waiver: Money::ZERO,
+                buyout: Money::ZERO,
                 costs: rub(300),
                 profit: rub(1100),
                 master_pay: rub(300),
@@ -816,7 +820,7 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
             if i == 3 {
                 continue;
             }
-            let o = core.issue_order(&who, o.id, o.version).await?;
+            let o = settlements::issue_on_credit(core, &who, o.id, o.version).await?;
             if i == 4 {
                 core.delete_order(&who, o.id, o.version).await?;
             }
@@ -825,7 +829,22 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
                 core.change_status(&who, o.id, o.version, open).await?;
             }
         }
-        let payment = |amount, key: &str| mw_core::NewOrderPayment {
+        let decision = core
+            .get_order(&who, ids[0])
+            .await?
+            .settlement
+            .unwrap()
+            .decision_id;
+        let over = core
+            .get_order(&who, ids[2])
+            .await?
+            .settlement
+            .unwrap()
+            .decision_id;
+        let payment = |amount, key: &str, paid, decision| mw_core::NewOrderPayment {
+            expected_version: None,
+            expected_paid: Some(rub(paid)),
+            expected_decision: Some(decision),
             payment_method: None,
             payment_time: None,
             day: core.now().date(),
@@ -833,9 +852,9 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
             request_key: key.to_owned(),
             received_by: String::new(),
         };
-        core.add_order_payment(&who, ids[0], payment(250, "part"))
+        core.add_order_payment(&who, ids[0], payment(250, "part", 200, decision))
             .await?;
-        core.add_order_payment(&who, ids[2], payment(350, "over"))
+        core.add_order_payment(&who, ids[2], payment(350, "over", 0, over))
             .await?;
         let report = core.debt_report(&reader).await?;
         assert_eq!(report.total, rub(968), "{}", t.label);
@@ -855,7 +874,7 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
         );
         assert_eq!(second.total, rub(18));
         assert_eq!(first.orders[0].issued_at, Some(core.now()));
-        core.add_order_payment(&who, ids[0], payment(450, "rest"))
+        core.add_order_payment(&who, ids[0], payment(450, "rest", 450, decision))
             .await?;
         let report = core.debt_report(&reader).await?;
         assert_eq!(report.total, rub(518));
@@ -945,7 +964,7 @@ async fn price_rules_follow_price_but_snapshot_the_client_at_intake() -> Result<
             .update_order(&a, o.id, same.version, patch(json!({"final_price":200000})))
             .await?;
         assert_eq!(revised.discount, rub(250));
-        core.issue_order(&a, o.id, revised.version).await?;
+        settlements::issue_on_credit(core, &a, o.id, revised.version).await?;
         assert_eq!(core.debt_report(&a).await?.total, rub(2050));
         let totals = core
             .order_report(&a, &ReportFilter::default())
@@ -964,6 +983,142 @@ async fn price_rules_follow_price_but_snapshot_the_client_at_intake() -> Result<
         assert_eq!(reset.discount, Money::ZERO);
         assert_eq!(reset.urgency_fee, rub(60));
         assert_eq!(core.create_order(&a, new()).await?.discount, rub(50));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn buyout_is_not_customer_revenue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        for (price, agreed) in [(0, 4000), (800, 8000)] {
+            settlements::buyout(c, rub(price)).await?;
+            let report = c.order_report(&admin(), &Default::default()).await?;
+            let totals = &report.totals;
+            assert_eq!(totals.buyout, rub(agreed));
+            assert_eq!(totals.revenue, rub(price));
+            assert_eq!(totals.profit, rub(price));
+            assert_eq!(totals.master_pay, rub(price / 2));
+            assert_eq!(
+                c.receipts_report(&admin(), None, None, None)
+                    .await?
+                    .totals
+                    .total,
+                rub(price)
+            );
+            assert_eq!(c.debt_report(&admin()).await?.total, Money::ZERO);
+            assert_eq!(
+                c.handoff_report(&admin(), &Default::default())
+                    .await?
+                    .issued,
+                0
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiver_reduces_revenue_and_master_pay() -> Result<(), CoreError> {
+    for t in cores().await {
+        settlements::waive_balance(&t.core).await?;
+        let report = t.core.order_report(&admin(), &Default::default()).await?;
+        assert_eq!(report.totals.waiver, rub(2000));
+        assert_eq!(report.totals.discounts, rub(100));
+        assert_eq!(report.totals.revenue, rub(1500));
+        assert_eq!(report.totals.profit, rub(1500));
+        assert_eq!(report.totals.master_pay, rub(750));
+        assert_eq!(report.groups[0].totals, report.totals);
+        assert_eq!(report.timeline[0].totals, report.totals);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn buyout_keeps_existing_costs_and_parts_without_charging_the_master() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let master = make_master(c, "Специалист").await;
+        let item = c
+            .create_stock_item(
+                &a,
+                NewStockItem {
+                    name: "Шлейф".into(),
+                    quantity: 5,
+                    price: rub(50),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let (id, _) = make(
+            &t,
+            Spec {
+                brand: "Тестовый бренд",
+                master_user_id: Some(master),
+                price: 3000,
+                discount: 100,
+                extra_costs: 200,
+                keep_open: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        let parts = c
+            .add_order_part(
+                &a,
+                id,
+                NewOrderPart {
+                    stock_item_id: item.id,
+                    service_point_id: None,
+                    quantity: 2,
+                    request_key: "buyout-parts".into(),
+                },
+            )
+            .await?;
+        let version = c.get_order(&a, id).await?.version;
+        let request = settlements::buyout_request(Money::ZERO, Some(master));
+        for _ in 0..2 {
+            let order = c.issue_order_with(&a, id, version, request.clone()).await?;
+            assert_eq!(order.master_user_id, Some(master));
+            let report = c.order_report(&a, &Default::default()).await?;
+            assert_eq!(report.totals.revenue, Money::ZERO);
+            assert_eq!(report.totals.costs, rub(300));
+            assert_eq!(report.totals.profit, rub(-300));
+            assert_eq!(report.totals.master_pay, Money::ZERO);
+            assert_eq!(report.totals.buyout, rub(4000));
+            assert_eq!(c.list_order_parts(&a, id).await?, parts);
+            assert_eq!(c.get_stock_item(&a, item.id).await?.quantity, 3);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn fixed_fee_without_price_still_counts_as_revenue_but_not_debt() -> Result<(), CoreError> {
+    for t in cores().await {
+        relax_issue(&t).await;
+        let c = &t.core;
+        let a = admin();
+        let o = c.create_order(&a, common::sample_new_order()).await?;
+        let priced = c
+            .update_order(
+                &a,
+                o.id,
+                o.version,
+                mw_core::OrderPatch {
+                    urgency_rule: Some(mw_domain::money::PriceAdjustment::Amount(
+                        Money::from_rubles(300),
+                    )),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        c.issue_order(&a, o.id, priced.version).await?;
+        let report = c.order_report(&a, &Default::default()).await?;
+        assert_eq!(report.totals.revenue, Money::from_rubles(300));
+        assert_eq!(c.debt_report(&a).await?.total, Money::ZERO);
     }
     Ok(())
 }

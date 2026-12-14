@@ -212,7 +212,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 179, "{ops:#?}");
+    assert_eq!(ops.len(), 181, "{ops:#?}");
     for expected in [
         "GET /api/v1/orders/handoff-people",
         "GET /api/v1/reports/handoffs",
@@ -240,6 +240,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/openapi.json",
         "POST /api/v1/auth/password",
         "POST /api/v1/mobile/tickets",
+        "POST /api/v1/mobile/status",
         "POST /api/v1/mobile/login",
         "POST /api/v1/mobile/camera",
         "POST /api/v1/mobile/photos",
@@ -258,6 +259,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/orders/events",
         "POST /api/v1/orders/events",
         "POST /api/v1/orders/{id}/issue",
+        "POST /api/v1/orders/{id}/settlement",
         "GET /api/v1/orders/{id}/history",
         "GET /api/v1/orders/{id}/comments",
         "POST /api/v1/orders/{id}/comments",

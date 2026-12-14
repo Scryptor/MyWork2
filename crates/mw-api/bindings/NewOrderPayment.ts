@@ -5,7 +5,7 @@ import type { PaymentMethod } from "./PaymentMethod";
 /**
  * Приём платежа.
  */
-export type NewOrderPayment = { 
+export type NewOrderPayment = { expected_version?: number, expected_paid?: Money, expected_decision?: number | null, 
 /**
  * День оплаты: не раньше дня приёма заказа и не позже сегодняшнего.
  */

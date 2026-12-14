@@ -202,6 +202,7 @@ impl Core {
             .exec(&tx)
             .await?
             .rows_affected;
+        crate::orders::merge_buyout_masters(&tx, &ids, target.id, name).await?;
         let moved_tasks = move_assignments(&tx, &ids, &updated).await?;
 
         // Старые подписи и тексты не переписываем. Ссылки нужны в том числе для

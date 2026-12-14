@@ -16,6 +16,20 @@ pub struct Model {
     pub status_token: Option<String>,
     pub received_at: DateTime,
     pub issued_at: Option<DateTime>,
+    /// Отметка первой миграции. Текущий расчёт определяется `settlement_kind`.
+    pub legacy_issue: bool,
+    pub settlement_kind: String,
+    pub settlement_waiver: i64,
+    pub settlement_debt: i64,
+    pub settlement_paid: i64,
+    pub settlement_payment_id: i64,
+    pub settlement_buyout: i64,
+    pub settlement_reason: String,
+    pub settlement_decision_id: Option<i64>,
+    /// У этой выдачи ещё можно сверить расчёт по старой программе.
+    pub settlement_history: bool,
+    /// Данные расчёта до возврата в работу для проверки при отмене возврата.
+    pub settlement_snapshot: Option<String>,
     pub prepaid_at: Option<DateTime>,
     pub device_type: String,
     pub brand: String,

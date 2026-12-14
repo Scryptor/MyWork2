@@ -19,6 +19,7 @@ import type { OrderPatch } from '$api/OrderPatch';
 import type { OrderSummary } from '$api/OrderSummary';
 import type { OrderValueField } from '$api/OrderValueField';
 import type { HistoryQuery } from '$api/HistoryQuery';
+import type { SettlementRequest } from '$api/SettlementRequest';
 import type { StatusChange } from '$api/StatusChange';
 import { request, requestWithHeaders } from './client.js';
 
@@ -88,6 +89,9 @@ export const orderComments = (id: number, limit: number, beforeId?: number, sign
 
 export const addOrderComment = (id: number, body: NewOrderComment) =>
 	request<OrderComment>('POST', `/orders/${id}/comments`, { body });
+
+export const resolveSettlement = (id: number, version: number, body: SettlementRequest) =>
+	request<Order>('POST', `/orders/${id}/settlement`, { query: { version }, body });
 
 export const listOrderPayments = (id: number) =>
 	request<OrderPayments>('GET', `/orders/${id}/payments`);

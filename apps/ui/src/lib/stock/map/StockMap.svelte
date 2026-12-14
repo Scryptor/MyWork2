@@ -103,6 +103,7 @@
 		}
 	}
 	$effect(() => watchListChanges('stock', () => void load()));
+	$effect(() => watchListChanges('order', () => void load()));
 	$effect(() => {
 		void queryKey;
 		availability = null;

@@ -485,7 +485,11 @@ async fn issue_needs_a_master_user() -> Result<(), CoreError> {
             .core
             .update_order(&admin(), o.id, o.version, set_master(Some(anton)))
             .await?;
-        assert!(t.core.issue_order(&admin(), o.id, o.version).await.is_ok());
+        assert!(
+            common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version)
+                .await
+                .is_ok()
+        );
     }
     Ok(())
 }

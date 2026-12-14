@@ -1,9 +1,9 @@
-<!-- The intake (spec 6.5): a wide sheet with the form and a summary on the right; at the bottom what is
-     printed once the order is accepted (kept on this computer), «Отмена» and «Принять». What is typed
-     waits on this device, and the photos on the server under the key of the draft, until the order is
-     accepted or the intake is cancelled. -->
+<!-- Приёмка. Черновик хранится на этом устройстве, фотографии — на сервере под ключом черновика.
+     «Ещё устройство» принимает заказ и оставляет того же клиента в новой форме. -->
 <script lang="ts">
-	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import Plus from '@lucide/svelte/icons/plus';
+	import { shortcutHint, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, paymentTime } from '#lib/format/date.js';
@@ -19,7 +19,9 @@
 	import { listMasters } from '#lib/api/masters.js';
 	import { createOrder, orderValues } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
+	import { display } from '#lib/design/prefs.svelte.js';
 	import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { emitOrderChanged } from '#lib/orders/events.js';
@@ -80,6 +82,8 @@
 	import { loadDictionaries } from './ranking.js';
 
 	const t = ru.intake;
+	const NEXT_SHORTCUT = 'Mod+Shift+Enter';
+	const nextHint = shortcutHint(NEXT_SHORTCUT);
 	/** Pause after the last key before the draft is written and the suggestions are asked. */
 	const PAUSE_MS = 300;
 	/** Chips of «Частые неисправности»: the first ones of the dictionary. */
@@ -152,6 +156,9 @@
 		Object.fromEntries(KINDS.map((k) => [k, [] as string[]])) as Record<Kind, string[]>;
 
 	let draft = $state<IntakeDraft>(emptyDraft(app.settings, app.statuses));
+	let formElement: HTMLDivElement;
+	let continuing = $state(false);
+	let previous = $state.raw<{ id: number; clientId: number; message: string } | null>(null);
 	let dictionaries = $state.raw(noDictionaries());
 	let masters = $state.raw<MasterList>(null);
 	let attempted = $state(false);
@@ -196,22 +203,32 @@
 	});
 
 	function begin() {
+		previous = null;
 		// A draft of another user (the device was passed on) is not offered, and goes.
 		const raw = readStorage(INTAKE_DRAFT_KEY);
 		const claimed = claimDraft(raw, app.me.user_id);
 		if (claimed === null) removeStorage(INTAKE_DRAFT_KEY);
 		else writeStorage(INTAKE_DRAFT_KEY, claimed);
 		const stored = parseDraft(claimed, app.settings, app.statuses);
-		stored.owner = app.me.user_id;
 		if (!app.can('cash')) stored.prepayment = null;
 		if (stored.prepayment && !stored.paymentTime)
 			stored.paymentTime = formatTime(serverClock.now());
 		const next = withPrefill(stored, intake.prefill, app.settings, app.statuses);
+		const before = storedKey(raw);
+		if (before !== null && before !== next.key) {
+			if (photosMayBeOrders(stored)) settled.add(before);
+			release(before);
+		}
+		startDraft(next);
+		// Принятый черновик заменяем сразу, чтобы не предложить его при следующем открытии.
+		if (next !== stored && stored.acceptedAs !== null) keep();
+	}
+
+	function startDraft(next: IntakeDraft) {
+		next.owner = app.me.user_id;
 		// В черновике или настройках мог остаться другой мастер.
 		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
 		written = JSON.stringify(next);
-		// A draft already accepted is replaced at once, not at the first key: it is not offered again.
-		if (next !== stored && stored.acceptedAs !== null) writeStorage(INTAKE_DRAFT_KEY, written);
 		draft = next;
 		attempted = false;
 		pending = { completeness: '', condition: '' };
@@ -219,13 +236,6 @@
 		serverErrors = {};
 		wrongMoney = { estimateFrom: false, estimateTo: false, prepayment: false };
 		openDictionaries();
-		// The draft of this device was replaced (another client, a draft accepted or of another user, or
-		// the page was loaded again meanwhile): its photos go now, not in a day.
-		const before = storedKey(raw);
-		if (before !== null && before !== draft.key) {
-			if (photosMayBeOrders(stored)) settled.add(before);
-			release(before);
-		}
 		photosOf(draft.key);
 	}
 
@@ -551,12 +561,9 @@
 		document.getElementById(FIELDS[key])?.focus();
 	}
 
-	/**
-	 * The order goes once: while it is on its way «Принять» waits, here and in the sheet opened again
-	 * after Esc. Its answer closes and clears only the opening that sent it.
-	 */
-	async function accept() {
-		if (intake.submitting) return;
+	/** Обе кнопки отправляют один и тот же заказ. Продолжить можно только в отправившей его форме. */
+	async function accept(after: 'close' | 'next' = 'close') {
+		if (intake.submitting || !formElement || !layers.takesInput(formElement)) return;
 		if (draft.prepayment && !paymentTime(draft.paymentTime)) {
 			void focusField('paymentTime');
 			return;
@@ -580,6 +587,7 @@
 		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
 		// The form is inert until the answer (`intake.formLocked`): the field it was sent from loses focus.
 		const from = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		continuing = after === 'next';
 		// A deletion the server refused stops the order: its photo is back on the sheet, the user decides.
 		let deleteFailed = false;
 		const answer = await intake.submit((signal) => createOrder(toNewOrder(form, pointId), signal), {
@@ -602,10 +610,12 @@
 			return;
 		}
 		const { order, replayed } = answer.value;
+		const id = order.id;
+		const message = replayed ? t.alreadyAccepted(id) : t.accepted(id);
 		// The photos of the draft went with the order.
 		settled.add(form.key);
 		emitOrderChanged(order, 'created');
-		let sheet: 'close' | 'other' = 'close';
+		let sheet: 'close' | 'other' | 'next' = 'close';
 		if (!answer.current) {
 			settleLate(sent, order);
 		} else if (draft.key !== form.key) {
@@ -616,19 +626,26 @@
 			// is printed: the paper would lack them (the order's «Печать» prints it once they are in).
 			draft.acceptedAs = { id: order.id, key: form.key, clientId: order.client_id };
 			return;
+		} else if (after === 'next') {
+			sheet = 'next';
+			previous = { id, clientId: order.client_id, message };
+			discard();
+			startDraft({ ...emptyDraft(app.settings, app.statuses), clientId: order.client_id });
+			keep();
+			// Предпросмотр запомнит это поле и вернёт в него фокус после печати.
+			await focusField('deviceType');
 		} else {
 			discard();
 			intake.close();
 		}
-		// Toasts cannot be used under a modal: this one waits for the sheet to go; a sheet opened again
-		// and changed meanwhile says it above «Принять».
-		await tick();
-		const id = order.id;
-		toast.show({
-			message: replayed ? t.alreadyAccepted(id) : t.accepted(id),
-			tone: 'success',
-			action: { label: t.open, run: () => void orderPanel.open(id) }
-		});
+		if (sheet !== 'next') {
+			await tick();
+			toast.show({
+				message,
+				tone: 'success',
+				action: { label: t.open, run: () => void orderPanel.open(id) }
+			});
+		}
 		// The switches «Акт приёма» and «Наклейка»: the order is saved, a failure to print is only told.
 		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen), replayed);
 		if (printing !== null)
@@ -651,10 +668,11 @@
 	 * about an earlier opening only says why, above «Принять» or in a toast once the sheet is closed.
 	 */
 	function refused(e: unknown, current: boolean, timedOut: boolean, form: IntakeDraft) {
+		const retry = continuing ? t.nextDevice : t.accept;
 		// No answer in time: the server may have made the order all the same.
 		if (timedOut) unanswered(form);
 		if (timedOut || !current) {
-			const message = timedOut ? t.noAnswer : t.failed(lowerFirst(errorMessage(e)));
+			const message = timedOut ? t.noAnswer(retry) : t.failed(lowerFirst(errorMessage(e)), retry);
 			// Closed while it was on its way: the draft waits, the toast says why.
 			if (intake.isOpen) showError(message);
 			else toast.show({ message, tone: 'danger' });
@@ -675,27 +693,31 @@
 		if (first) void focusField(first);
 		if (other.length > 0 || fields.length === 0) {
 			const message = other.length > 0 ? other.join('; ') : errorMessage(e);
-			showError(t.failed(lowerFirst(message)));
+			showError(t.failed(lowerFirst(message), retry));
 		}
 	}
 
 	$effect(() => {
-		if (intake.isOpen) return submitShortcut(() => void accept());
+		if (!intake.isOpen) return;
+		const finish = submitShortcut(() => void accept());
+		const next = registerHotkey(
+			NEXT_SHORTCUT,
+			(e) => {
+				if (!e.repeat) void accept('next');
+			},
+			// В открытом выборе могут оставаться неподтверждённые данные, например графический ключ.
+			{ allowInFields: true, allowWithOverlay: true, when: () => layers.topKind !== 'popup' }
+		);
+		return () => {
+			finish();
+			next();
+		};
 	});
 </script>
 
-<Sheet
-	bind:open={
-		() => intake.isOpen,
-		(v) => {
-			if (!v) leave();
-		}
-	}
-	title={t.title}
-	onclose={leave}
->
+{#snippet fields()}
 	<div class="layout">
-		<div class="form" inert={intake.formLocked}>
+		<div class="form" bind:this={formElement} inert={intake.formLocked}>
 			<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
 
 			<Section title={t.device}>
@@ -885,6 +907,33 @@
 			onreuse={reuseDevice}
 		/>
 	</div>
+{/snippet}
+
+<Sheet
+	bind:open={
+		() => intake.isOpen,
+		(v) => {
+			if (!v) leave();
+		}
+	}
+	title={t.title}
+	onclose={leave}
+>
+	{#snippet header()}
+		{#if previous && previous.clientId === draft.clientId}
+			{@const accepted = previous}
+			<div class="accepted" role="status">
+				<CircleCheck size={16} aria-hidden="true" />
+				{accepted.message}
+				<Button size="sm" variant="ghost" onclick={() => openOrder(accepted.id)}>{t.open}</Button>
+			</div>
+		{/if}
+	{/snippet}
+
+	<!-- Сбрасываем и внутреннее состояние полей (включая показ пароля), обновляем историю клиента. -->
+	{#key draft}
+		{@render fields()}
+	{/key}
 
 	{#snippet footer()}
 		{#if submitError}<p class="failed" role="alert">{submitError}</p>{/if}
@@ -922,13 +971,24 @@
 		{/if}
 		<!-- The order on its way cannot be called back: «Отмена» waits for its answer. While it waits for
 		     its photos it has not gone yet. -->
-		<Button disabled={intake.submitting && !intake.uploading} onclick={cancel}>{t.cancel}</Button>
-		<Button
-			variant="primary"
-			shortcut="Mod+Enter"
-			busy={intake.submitting}
-			onclick={() => void accept()}>{t.accept}</Button
-		>
+		<div class="actions">
+			<Button disabled={intake.submitting && !intake.uploading} onclick={cancel}>{t.cancel}</Button>
+			<Button
+				icon={Plus}
+				title={`${t.nextDeviceHint} (${nextHint.title})`}
+				aria-keyshortcuts={nextHint['aria-keyshortcuts']}
+				disabled={intake.submitting}
+				busy={intake.submitting && continuing}
+				onclick={() => void accept('next')}>{t.nextDevice}</Button
+			>
+			<Button
+				variant="primary"
+				shortcut={display.phone ? undefined : 'Mod+Enter'}
+				disabled={intake.submitting}
+				busy={intake.submitting && !continuing}
+				onclick={() => void accept()}>{t.accept}</Button
+			>
+		</div>
 	{/snippet}
 </Sheet>
 
@@ -971,6 +1031,19 @@
 	}
 	.sending {
 		color: var(--text-3);
+	}
+	.accepted,
+	.actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.accepted {
+		color: var(--success-text);
+	}
+	.actions {
+		justify-content: flex-end;
 	}
 	/* The switches and the receiver on the left, the buttons on the right; a narrow footer puts the buttons
 	   on a line of their own. */

@@ -20,6 +20,7 @@
 	} = $props();
 
 	const t = ru.reports;
+	const review = $derived(report.review ?? []);
 	const selected = $derived(
 		report.clients.find((c) => c.client_id === clientId) ?? report.clients[0]
 	);
@@ -98,7 +99,56 @@
 	<EmptyState title={t.debtsEmpty} />
 {/if}
 
+{#if review.length}
+	<section class="review">
+		<Card padding="sm">
+			<h3>{t.review}</h3>
+			<p>{t.reviewHint}</p>
+			<div class="scroll">
+				<table aria-label={t.review}>
+					<thead>
+						<tr>
+							<th scope="col">{t.movesOrder}</th>
+							<th scope="col">{ru.order.client}</th>
+							<th scope="col">{t.issued}</th>
+							<th scope="col">{t.reviewReason}</th>
+							<th scope="col">{ru.settlement.remaining}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each review as row (row.id)}
+							<tr>
+								<th scope="row"
+									><Button
+										size="sm"
+										onclick={() =>
+											onorder(
+												row.id,
+												review.map((o) => o.id)
+											)}>{t.orderNumber(row.id)}</Button
+									></th
+								>
+								<td>{row.client_name} <span class="id">№ {row.client_id}</span></td>
+								<td class="num">{row.issued_at ? formatDate(row.issued_at) : '—'}</td>
+								<td>{row.reason || ru.settlement.review}</td>
+								<td class="num">{row.remaining === null ? '—' : formatMoney(row.remaining)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</Card>
+	</section>
+{/if}
+
 <style>
+	.review {
+		margin-top: var(--space-4);
+	}
+	.review td:not(.num) {
+		overflow-wrap: anywhere;
+	}
+
 	h2,
 	h3,
 	p {

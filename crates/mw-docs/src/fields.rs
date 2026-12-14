@@ -80,7 +80,7 @@ pub const LINK_SAMPLES: [(&str, &str); 5] = [
     ("google_maps", "https://maps.google.com/?q=example"),
 ];
 
-static FIELDS: [FieldDef; 46] = [
+static FIELDS: [FieldDef; 47] = [
     field("order.number", "заказ.номер", "Номер заказа", "1234", ""),
     field(
         "order.barcode",
@@ -200,22 +200,17 @@ static FIELDS: [FieldDef; 46] = [
         "",
     ),
     field("order.discount", "заказ.скидка", "Скидка", "200 руб.", ""),
+    field("order.waiver", "заказ.уступка", "Уступка", "100 руб.", ""),
     field(
         "order.price",
         "заказ.стоимость",
         "Стоимость",
-        "2 000 руб.",
+        "2 100 руб.",
         "",
     ),
     field("order.due", "заказ.к_оплате", "К оплате", "1 400 руб.", ""),
-    field("order.paid", "заказ.оплачено", "Оплачено", "500 руб.", ""),
-    field(
-        "order.remaining",
-        "заказ.остаток",
-        "Остаток",
-        "1 400 руб.",
-        "",
-    ),
+    field("order.paid", "заказ.оплачено", "Оплачено", "1 900 руб.", ""),
+    field("order.remaining", "заказ.остаток", "Остаток", "0 руб.", ""),
     field(
         "order.warranty",
         "заказ.гарантия",
@@ -411,7 +406,7 @@ mod tests {
 
     #[test]
     fn link_fields_are_not_static() {
-        assert_eq!(FIELDS.len(), 46);
+        assert_eq!(FIELDS.len(), 47);
         assert_eq!(
             field_by_placeholder("заказ.ссылка_статуса").map(|f| f.key),
             Some("order.status_url")
@@ -618,10 +613,11 @@ mod tests {
             "100 руб.",
         ),
         ("order.discount", "заказ.скидка", "Скидка", "200 руб."),
-        ("order.price", "заказ.стоимость", "Стоимость", "2 000 руб."),
+        ("order.waiver", "заказ.уступка", "Уступка", "100 руб."),
+        ("order.price", "заказ.стоимость", "Стоимость", "2 100 руб."),
         ("order.due", "заказ.к_оплате", "К оплате", "1 400 руб."),
-        ("order.paid", "заказ.оплачено", "Оплачено", "500 руб."),
-        ("order.remaining", "заказ.остаток", "Остаток", "1 400 руб."),
+        ("order.paid", "заказ.оплачено", "Оплачено", "1 900 руб."),
+        ("order.remaining", "заказ.остаток", "Остаток", "0 руб."),
         ("order.warranty", "заказ.гарантия", "Гарантия", "30 дней"),
         (
             "client.name",

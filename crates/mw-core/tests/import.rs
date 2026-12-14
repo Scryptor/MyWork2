@@ -253,6 +253,114 @@ async fn legacy_prepayment_becomes_a_payment() {
     }
 }
 
+#[tokio::test]
+async fn imported_issue_requires_confirmation_even_after_a_new_payment() -> Result<(), CoreError> {
+    for t in cores().await {
+        let core = &t.core;
+        let actor = admin();
+        core.import_bundle(&actor, sample_bundle(), ImportMode::IntoEmpty)
+            .await?;
+
+        // В старой базе известна только предоплата 500 ₽ при цене 1 500 ₽.
+        let payments = core.list_order_payments(&actor, 5).await?;
+        assert_eq!(payments.prepayment, Money::from_rubles(500));
+        assert_eq!(payments.paid, payments.prepayment);
+        assert!(
+            core.debt_report(&actor).await?.clients.is_empty(),
+            "{}",
+            t.label
+        );
+
+        let payment = |rubles, key: &str| mw_core::NewOrderPayment {
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
+            day: core.now().date(),
+            payment_method: None,
+            payment_time: None,
+            amount: Money::from_rubles(rubles),
+            received_by: String::new(),
+            request_key: key.into(),
+        };
+        core.add_order_payment(&actor, 5, payment(300, "partial"))
+            .await?;
+        assert_eq!(core.debt_report(&actor).await?.total, Money::ZERO);
+        let old = core.get_order(&actor, 5).await?;
+        let confirmed = core
+            .resolve_order_settlement(
+                &actor,
+                5,
+                old.version,
+                mw_core::SettlementRequest {
+                    kind: mw_core::SettlementAction::VerifyHistory,
+                    amount: Some(Money::from_rubles(700)),
+                    reason: "Сверено".into(),
+                    expected_paid: Money::from_rubles(800),
+                    expected_decision: None,
+                },
+            )
+            .await?;
+        let report = core.debt_report(&actor).await?;
+        assert_eq!(report.total, Money::from_rubles(700), "{}", t.label);
+        assert_eq!(report.clients[0].orders[0].id, 5);
+        core.add_order_payment(
+            &actor,
+            5,
+            mw_core::NewOrderPayment {
+                expected_paid: Some(Money::from_rubles(800)),
+                expected_decision: Some(confirmed.settlement.and_then(|s| s.decision_id)),
+                ..payment(700, "rest")
+            },
+        )
+        .await?;
+        assert!(core.debt_report(&actor).await?.clients.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn imported_issue_survives_only_status_changes_within_issued_kind() -> Result<(), CoreError> {
+    use mw_domain::status::StatusKind;
+
+    for t in cores().await {
+        let core = &t.core;
+        let actor = admin();
+        let mut bundle = sample_bundle();
+        bundle.orders[0].work_done = "Замена экрана".into();
+        core.import_bundle(&actor, bundle, ImportMode::IntoEmpty)
+            .await?;
+
+        // Оба статуса означают выдачу, заказ в работу не возвращали.
+        let order = core.get_order(&actor, 5).await?;
+        let other = status_id_by_name(core, "Куплен").await;
+        core.change_status(&actor, order.id, order.version, other)
+            .await?;
+        assert!(
+            core.debt_report(&actor).await?.clients.is_empty(),
+            "{}",
+            t.label
+        );
+
+        // Смена вида в настройках возвращает заказ в работу, затем выдаёт заново.
+        for kind in [StatusKind::Open, StatusKind::Issued] {
+            core.update_status(
+                &actor,
+                other,
+                mw_core::StatusPatch {
+                    kind: Some(kind),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+        let report = core.debt_report(&actor).await?;
+        assert_eq!(report.total, Money::ZERO, "{}", t.label);
+        assert_eq!(report.review[0].id, 5);
+        assert_eq!(report.review[0].remaining, Some(Money::from_rubles(1000)));
+    }
+    Ok(())
+}
+
 /// Склад пакета: позиции с исходными номерами и ключами поиска, запчасти заказов как
 /// перенесённые; остаток позиции не меняется; следующая позиция — с номером пакета.
 #[tokio::test]

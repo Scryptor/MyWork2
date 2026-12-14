@@ -23,7 +23,7 @@ async fn issued_order(t: &TestCore) -> Result<mw_core::Order, CoreError> {
             },
         )
         .await?;
-    t.core.issue_order(&admin(), o.id, o.version).await
+    common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version).await
 }
 
 fn case(complaint: &str) -> NewWarrantyCase {
@@ -243,7 +243,7 @@ async fn handoffs_undo_reopens_only_a_warranty_closed_by_that_issue() -> Result<
         let warranty = c
             .accept_warranty_case(&who, id, order.version, case("Шум"))
             .await?;
-        let issued = c.issue_order(&who, id, warranty.version).await?;
+        let issued = common::settlements::issue_on_credit(c, &who, id, warranty.version).await?;
         assert!(!c.order_warranty_cases(&who, id).await?[0].active);
         let undone = c
             .undo_issue(&who, id, issued.version, warranty.status_id, issued.version)
@@ -252,12 +252,12 @@ async fn handoffs_undo_reopens_only_a_warranty_closed_by_that_issue() -> Result<
 
         // Если выдачу сохранили и вернули заказ в работу, отмена следующей
         // выдачи не должна открыть жалобу, закрытую предыдущей.
-        let issued = c.issue_order(&who, id, undone.version).await?;
+        let issued = common::settlements::issue_on_credit(c, &who, id, undone.version).await?;
         let returned = c
             .change_status(&who, id, issued.version, warranty.status_id)
             .await?;
         assert!(!c.order_warranty_cases(&who, id).await?[0].active);
-        let later = c.issue_order(&who, id, returned.version).await?;
+        let later = common::settlements::issue_on_credit(c, &who, id, returned.version).await?;
         c.undo_issue(&who, id, later.version, returned.status_id, later.version)
             .await?;
         assert!(!c.order_warranty_cases(&who, id).await?[0].active);
@@ -294,7 +294,8 @@ async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work
         assert_eq!(cases[0].complaint, "Шум");
         let first_id = cases[0].id;
 
-        let issued = t.core.issue_order(&admin(), id, repaired.version).await?;
+        let issued =
+            common::settlements::issue_on_credit(&t.core, &admin(), id, repaired.version).await?;
         assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
         // Обычный возврат даже в статус приёма по гарантии не открывает старую жалобу.
         let back = t
@@ -302,7 +303,8 @@ async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work
             .change_status(&admin(), id, issued.version, first.status_id)
             .await?;
         assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
-        let issued = t.core.issue_order(&admin(), id, back.version).await?;
+        let issued =
+            common::settlements::issue_on_credit(&t.core, &admin(), id, back.version).await?;
         let second = case_on("2026-11-11T00:00:00");
         let at = second.at;
         t.core
@@ -342,7 +344,21 @@ async fn warranty_cases_keep_the_issue_boundary_after_a_status_kind_edit() -> Re
             .await?;
         let issued = t
             .core
-            .change_status_with(&admin(), id, first.version, other.id, false)
+            .issue_order_with(
+                &admin(),
+                id,
+                first.version,
+                mw_core::IssueRequest {
+                    status_id: Some(other.id),
+                    stamp_issued_at: Some(false),
+                    expected_paid: Some(first.paid),
+                    settlement: Some(mw_core::IssueSettlement {
+                        kind: mw_core::IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    ..Default::default()
+                },
+            )
             .await?;
         t.core
             .change_status(&admin(), id, issued.version, first.status_id)
@@ -556,6 +572,46 @@ async fn renamed_warranty_status_keeps_its_role_even_when_the_old_name_is_reused
             .await?;
         assert_eq!(after.status_id, id);
         assert_eq!(after.issued_at, issued.issued_at);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_buyout_keeps_active_warranty_complaint() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let issued = issued_order(&t).await?;
+        let warranty = c
+            .accept_warranty_case(
+                &a,
+                issued.id,
+                issued.version,
+                case("Повторная неисправность"),
+            )
+            .await?;
+        let buy = c
+            .issue_order_with(
+                &a,
+                issued.id,
+                warranty.version,
+                settlements::buyout_request(mw_domain::money::Money::ZERO, None),
+            )
+            .await?;
+        c.resolve_order_settlement(
+            &a,
+            issued.id,
+            buy.version,
+            mw_core::SettlementRequest {
+                kind: mw_core::SettlementAction::CancelBuyout,
+                reason: "Отказ".into(),
+                amount: None,
+                expected_paid: mw_domain::money::Money::ZERO,
+                expected_decision: buy.settlement.unwrap().decision_id,
+            },
+        )
+        .await?;
+        assert!(c.order_warranty_cases(&a, issued.id).await?[0].active);
     }
     Ok(())
 }

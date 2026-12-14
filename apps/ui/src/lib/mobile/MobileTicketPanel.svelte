@@ -2,7 +2,10 @@
 	import { onMount } from 'svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import type { MobileTarget } from '$api/MobileTarget';
+	import type { MobileTicketStatus } from '$api/MobileTicketStatus';
+	import { ApiError } from '#lib/api/client.js';
 	import { createTicket } from '#lib/api/mobile.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { status } from '#lib/platform/network.js';
 	import { isTauri } from '#lib/platform/tauri.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -22,12 +25,15 @@
 	let hint = $state('');
 	let seconds = $state(0);
 	let deadline = 0;
+	let result = $state.raw<MobileTicketStatus>({ kind: 'pending' });
+	let checking: AbortController | undefined;
+	let watching = false;
 	let closed = $state(false);
 	let destroyed = false;
 	let closing: Promise<void> | undefined;
 	let pending: Promise<void> | undefined;
 	const rows = $derived(
-		!closed && ticket && origin && seconds > 0
+		!closed && ticket && origin && seconds > 0 && result.kind === 'pending'
 			? qrRows(mobileLink(origin, target, ticket.code))
 			: []
 	);
@@ -42,11 +48,65 @@
 			.join('')
 	);
 
-	function tick() {
+	function updateTime() {
 		seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 	}
 
+	function stopChecking() {
+		watching = false;
+		checking?.abort();
+		checking = undefined;
+	}
+
+	async function tick() {
+		updateTime();
+		if (!watching || checking || !ticket || document.hidden) return;
+		const request = new AbortController();
+		checking = request;
+		const started = Date.now();
+		const timeout = setTimeout(() => request.abort(), 5000);
+		try {
+			const next = await ticket.status(request.signal);
+			// Старый ответ может прийти уже после перевыпуска или закрытия окна.
+			if (request.signal.aborted || next.kind === 'pending') return;
+			watching = false;
+			result = next;
+			if (next.kind === 'camera') {
+				deadline = started + next.ttl_seconds * 1000;
+				updateTime();
+			}
+		} catch (error) {
+			if (request.signal.aborted) return;
+			// На сервере прежней версии остаётся обычный отсчёт. При обрыве
+			// связи повторяем проверку, не отзывая пригодный для входа код.
+			if (error instanceof ApiError && error.status === 404) watching = false;
+			if (error instanceof ApiError && error.status === 401) {
+				watching = false;
+				result = { kind: 'closed' };
+			}
+		} finally {
+			clearTimeout(timeout);
+			if (checking === request) {
+				checking = undefined;
+				// Последняя проверка учитывает вход у самой границы срока QR.
+				if (result.kind === 'camera' || started >= deadline + 3000) watching = false;
+			}
+		}
+	}
+
+	// После десятого фото сервер закрывает камеру досрочно. Проверяем по
+	// сигналу о снимке и при возвращении в окно, без опроса все десять минут.
+	function recheck() {
+		if (!document.hidden && result.kind === 'camera') {
+			stopChecking();
+			watching = true;
+		}
+		void tick();
+	}
+
 	async function issue() {
+		stopChecking();
+		result = { kind: 'pending' };
 		busy = true;
 		problem = '';
 		try {
@@ -67,7 +127,8 @@
 			const start = Date.now();
 			ticket = await createTicket(target);
 			deadline = start + 1000 * ticket.ttl_seconds;
-			tick();
+			updateTime();
+			watching = !closed;
 		} catch {
 			problem = ticket ? t.revokeFailed : t.failed;
 		} finally {
@@ -83,6 +144,8 @@
 	function close() {
 		if (closed) return;
 		closed = true;
+		stopChecking();
+		result = { kind: 'pending' };
 		closing = (async () => {
 			if (pending) await pending;
 			if (ticket) {
@@ -103,15 +166,17 @@
 	onMount(() => {
 		refresh();
 		const interval = setInterval(tick, 1000);
+		const unsubscribe = login ? undefined : watchListChanges('photo', recheck);
 		window.addEventListener('pagehide', close);
 		window.addEventListener('pageshow', restore);
-		document.addEventListener('visibilitychange', tick);
+		document.addEventListener('visibilitychange', recheck);
 		return () => {
 			destroyed = true;
 			clearInterval(interval);
+			unsubscribe?.();
 			window.removeEventListener('pageshow', restore);
 			window.removeEventListener('pagehide', close);
-			document.removeEventListener('visibilitychange', tick);
+			document.removeEventListener('visibilitychange', recheck);
 			close();
 		};
 	});
@@ -120,6 +185,16 @@
 <div class="pairing">
 	{#if hint}
 		<Callout tone="info">{hint}</Callout>
+	{:else if result.kind === 'signed_in'}
+		<Callout tone="success" title={t.connected}>{t.signedIn}</Callout>
+	{:else if result.kind === 'camera' || (!login && result.kind === 'closed')}
+		{#if result.kind === 'camera' && seconds > 0}
+			<Callout tone="success" title={t.connected}>{t.cameraReady}</Callout>
+			<p class="notice">{t.replaceCamera}</p>
+		{:else}
+			<Callout tone="info">{t.cameraEnded}</Callout>
+		{/if}
+		{@render actions()}
 	{:else}
 		{#if origins.length > 1}
 			<Select
@@ -151,17 +226,25 @@
 				<strong class="pin">{ticket.pin}</strong>
 				<p class="notice">{t.warning}</p>
 			{/if}
+		{:else if result.kind === 'closed' && seconds > 0}
+			<Callout tone="warning">{t.codeClosed}</Callout>
 		{:else}
 			<Callout tone="info">{login ? t.expired : t.cameraExpired}</Callout>
 		{/if}
-		<div class="actions">
-			{#if !closed && ticket && seconds > 0 && !problem}<span>{t.left(seconds)}</span>{/if}
-			<Button icon={RefreshCw} variant="ghost" busy={closed || busy} onclick={refresh}
-				>{problem ? ru.common.retry : t.refresh}</Button
-			>
-		</div>
+		{@render actions()}
 	{/if}
 </div>
+
+{#snippet actions()}
+	<div class="actions">
+		{#if !closed && ticket && seconds > 0 && !problem && result.kind !== 'closed'}
+			<span>{t.left(seconds)}</span>
+		{/if}
+		<Button icon={RefreshCw} variant="ghost" busy={closed || busy} onclick={refresh}
+			>{problem ? ru.common.retry : t.refresh}</Button
+		>
+	</div>
+{/snippet}
 
 <style>
 	.pairing {

@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.6"
+    "version": "0.1.7"
   },
   "paths": {
     "/api/v1/about": {
@@ -4296,6 +4296,62 @@
         ]
       }
     },
+    "/api/v1/mobile/status": {
+      "post": {
+        "tags": [
+          "Телефон"
+        ],
+        "summary": "Результат подключения видит только выдавший приглашение сеанс.\nКод передаётся в теле запроса, чтобы он не попал в журнал адресов.",
+        "operationId": "mobile_ticket_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние приглашения без токена телефона",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MobileTicketStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен сеанс сотрудника",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/mobile/tickets": {
       "post": {
         "tags": [
@@ -6549,6 +6605,74 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrderPayments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/settlement": {
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Подтвердить расчёт по выданному заказу или отменить выкуп.",
+        "operationId": "resolve_settlement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettlementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Заказ после сверки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
                 }
               }
             }
@@ -12027,6 +12151,34 @@
         },
         "additionalProperties": false
       },
+      "BuyoutRequest": {
+        "type": "object",
+        "required": [
+          "amount",
+          "diagnostic_price",
+          "reason",
+          "master_user_id"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "diagnostic_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "master_user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CaptionPatch": {
         "type": "object",
         "description": "Правка подписи вложения.",
@@ -12512,6 +12664,7 @@
         "type": "object",
         "description": "Текущие долги по всем точкам, сначала наибольшие.",
         "required": [
+          "review",
           "total",
           "clients"
         ],
@@ -12520,6 +12673,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ClientDebt"
+            }
+          },
+          "review": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewOrder"
             }
           },
           "total": {
@@ -13540,10 +13699,20 @@
           "done"
         ]
       },
+      "IssueDecision": {
+        "type": "string",
+        "enum": [
+          "collectible",
+          "waived"
+        ]
+      },
       "IssueRequest": {
         "type": "object",
         "description": "Выдача заказа: необязательный выдающий статус и оплата в той же транзакции.",
         "properties": {
+          "buyout": {
+            "$ref": "#/components/schemas/BuyoutRequest"
+          },
           "expected_paid": {
             "$ref": "#/components/schemas/Money",
             "description": "Сколько уже внесено к моменту подтверждения выдачи, в копейках. Сервер сверяет эту\nсумму с платежами заказа и при выдаче без нового платежа."
@@ -13559,6 +13728,9 @@
           "payment_time": {
             "type": "string",
             "description": "Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00."
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/IssueSettlement"
           },
           "stamp_issued_at": {
             "type": "boolean",
@@ -13584,6 +13756,21 @@
           "master",
           "warranty"
         ]
+      },
+      "IssueSettlement": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/IssueDecision"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "IssuedFilter": {
         "type": "string",
@@ -14078,6 +14265,73 @@
         },
         "additionalProperties": false
       },
+      "MobileTicketStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pending"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "signed_in"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "ttl_seconds",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "camera"
+                ]
+              },
+              "ttl_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "closed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Результат обмена конкретного QR-кода для окна, выдавшего приглашение."
+      },
       "Money": {
         "type": "integer",
         "format": "int64",
@@ -14535,6 +14789,20 @@
             "format": "date",
             "description": "День оплаты: не раньше дня приёма заказа и не позже сегодняшнего."
           },
+          "expected_decision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expected_paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
           "payment_method": {
             "$ref": "#/components/schemas/PaymentMethod",
             "description": "Способ оплаты."
@@ -14848,6 +15116,8 @@
         "type": "object",
         "description": "Заказ (все колонки, кроме `search_text`). Номер заказа = `id`.",
         "required": [
+          "paid",
+          "settlement",
           "id",
           "client_id",
           "service_point_id",
@@ -15054,6 +15324,9 @@
             "type": "boolean",
             "description": "Нужны запчасти."
           },
+          "paid": {
+            "$ref": "#/components/schemas/Money"
+          },
           "pickup_point_id": {
             "type": [
               "integer",
@@ -15094,6 +15367,16 @@
             ],
             "format": "int64",
             "description": "Номер точки обслуживания; пусто — не указана."
+          },
+          "settlement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderSettlement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status_id": {
             "type": "integer",
@@ -15226,6 +15509,7 @@
         "type": "object",
         "description": "Строка списка заказов.",
         "required": [
+          "settlement",
           "id",
           "received_at",
           "issued_at",
@@ -15420,6 +15704,16 @@
             ],
             "format": "int64",
             "description": "Номер точки обслуживания; пусто — не указана."
+          },
+          "settlement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderSettlement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status_id": {
             "type": "integer",
@@ -15818,11 +16112,17 @@
         "type": "object",
         "description": "Платежи заказа по дню и номеру и суммы.",
         "required": [
+          "order_version",
+          "settlement",
           "payments",
           "paid",
           "prepayment"
         ],
         "properties": {
+          "order_version": {
+            "type": "integer",
+            "format": "int64"
+          },
           "paid": {
             "$ref": "#/components/schemas/Money",
             "description": "Все платежи, в копейках."
@@ -15837,6 +16137,16 @@
           "prepayment": {
             "$ref": "#/components/schemas/Money",
             "description": "Платежи до выдачи (равна предоплате заказа), в копейках."
+          },
+          "settlement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderSettlement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -15922,6 +16232,49 @@
           "totals": {
             "$ref": "#/components/schemas/ReportTotals",
             "description": "Итоги группы."
+          }
+        }
+      },
+      "OrderSettlement": {
+        "type": "object",
+        "required": [
+          "kind",
+          "waiver",
+          "buyout",
+          "reason",
+          "decision_id",
+          "verified_debt",
+          "verified_paid",
+          "can_verify"
+        ],
+        "properties": {
+          "buyout": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "can_verify": {
+            "type": "boolean"
+          },
+          "decision_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettlementKind"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "verified_debt": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "verified_paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "waiver": {
+            "$ref": "#/components/schemas/Money"
           }
         }
       },
@@ -16292,10 +16645,16 @@
           "discount",
           "urgency_fee",
           "revenue",
+          "waiver",
+          "buyout",
           "costs",
           "profit"
         ],
         "properties": {
+          "buyout": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Согласовано к выплате за выкуп. Не входит в выручку или затраты."
+          },
           "client_name": {
             "type": "string",
             "description": "Имя клиента в заказе."
@@ -16336,11 +16695,15 @@
           },
           "revenue": {
             "$ref": "#/components/schemas/Money",
-            "description": "Выручка с учётом срочности и скидки."
+            "description": "Выручка за услуги с учётом срочности, скидки и уступки."
           },
           "urgency_fee": {
             "$ref": "#/components/schemas/Money",
             "description": "Наценка за срочность в копейках."
+          },
+          "waiver": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Уступка по соглашению с клиентом, отдельно от скидки."
           },
           "work_done": {
             "type": "string",
@@ -16477,12 +16840,18 @@
           "orders",
           "without_repair",
           "revenue",
+          "waiver",
+          "buyout",
           "discounts",
           "costs",
           "profit",
           "master_pay"
         ],
         "properties": {
+          "buyout": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Согласовано к выплате за выкуп. Не входит в выручку или затраты."
+          },
           "costs": {
             "$ref": "#/components/schemas/Money",
             "description": "Затраты: расходы и запчасти."
@@ -16507,13 +16876,63 @@
           },
           "revenue": {
             "$ref": "#/components/schemas/Money",
-            "description": "Выручка с учётом наценки за срочность и скидки."
+            "description": "Выручка за услуги с учётом срочности, скидок и уступок."
+          },
+          "waiver": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Уступка по соглашению с клиентом, отдельно от скидки."
           },
           "without_repair": {
             "type": "integer",
             "format": "int64",
             "description": "Из них закрыто без ремонта.",
             "minimum": 0
+          }
+        }
+      },
+      "ReviewOrder": {
+        "type": "object",
+        "description": "Расчёт требует решения. Эти строки не входят в сумму долгов.",
+        "required": [
+          "id",
+          "client_id",
+          "client_name",
+          "issued_at",
+          "remaining",
+          "reason"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remaining": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -16823,6 +17242,60 @@
           "timezone": {
             "type": "string",
             "description": "Часовой пояс предприятия (имя IANA)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettlementAction": {
+        "type": "string",
+        "enum": [
+          "verify_history",
+          "collectible",
+          "waived",
+          "cancel_buyout"
+        ]
+      },
+      "SettlementKind": {
+        "type": "string",
+        "enum": [
+          "open",
+          "historical",
+          "previous",
+          "settled",
+          "collectible",
+          "waived",
+          "review",
+          "verified_history",
+          "buyout"
+        ]
+      },
+      "SettlementRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "reason",
+          "expected_paid",
+          "expected_decision"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "expected_decision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expected_paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettlementAction"
+          },
+          "reason": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -17148,9 +17621,18 @@
           "cell",
           "code",
           "positions",
+          "buyouts",
           "found"
         ],
         "properties": {
+          "buyouts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Номера заказов с выкупленными устройствами. В остатки запчастей не входят."
+          },
           "cell": {
             "type": "integer",
             "format": "int32",

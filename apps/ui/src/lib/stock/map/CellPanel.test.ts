@@ -86,3 +86,15 @@ describe('CellPanel', () => {
 		});
 	});
 });
+
+it('из ячейки с выкупом можно открыть заказ даже без товарных позиций', async () => {
+	api.listStock.mockResolvedValue({ items: [], total: 0, place: 'B-2-4' });
+	const occupied = rack(2, 'B', 2, 4);
+	occupied.cells.at(-1)!.buyouts = [21];
+	render(Harness, { racks: [occupied] });
+	expect(await screen.findByRole('link', { name: /Выкуп.*№ 21/ })).toHaveAttribute(
+		'href',
+		'/orders/21'
+	);
+	expect(screen.queryByText('В ячейке пусто')).toBeNull();
+});

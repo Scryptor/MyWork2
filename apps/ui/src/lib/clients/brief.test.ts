@@ -1,3 +1,4 @@
+import { settlement } from '#lib/orders/payments.test-helper.js';
 import { describe, expect, it } from 'vitest';
 import { item } from '#lib/app/fixtures.test-helper.js';
 import { formatDate } from '#lib/format/date.js';
@@ -111,4 +112,14 @@ describe('phoneLine', () => {
 		expect(phoneLine({ ...issued, issued_at: null }, 'ready')).toBe(rub('2 300'));
 		expect(phoneLine({ ...issued, final_price: null, issued_at: null }, 'open')).toBe('');
 	});
+});
+
+it('долг в карточке клиента и на телефоне сохраняет прежнюю выручку отдельно от остатка', () => {
+	const row = {
+		...issued,
+		paid: 30_000,
+		settlement: settlement('verified_history', { verified_debt: 80_000 })
+	};
+	expect(orderBrief(row, ISSUED).lines).toContain('Долг ' + rub('500'));
+	expect(phoneLine(row, 'issued')).toContain('Долг ' + rub('500'));
 });

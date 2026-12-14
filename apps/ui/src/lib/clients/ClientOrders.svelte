@@ -23,7 +23,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import { withOrder, withPaid } from '#lib/orders/list.svelte.js';
-	import { deviceOf, isNoWarranty, orderTotal } from '#lib/orders/view.js';
+	import { deviceOf, isNoWarranty, orderTotal, settlementLabel } from '#lib/orders/view.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import HoverCard from '#lib/ui/HoverCard.svelte';
@@ -238,7 +238,7 @@
 
 {#snippet facts(o: OrderListItem, issued: boolean, extended: boolean)}
 	<dl>
-		{#if o.issued_at}
+		{#if o.issued_at && o.settlement?.kind !== 'buyout'}
 			<div>
 				<dt>{issued ? ru.orders.issuedAt : t.issuedBefore}</dt>
 				<dd>{formatFull(o.issued_at)}</dd>
@@ -283,6 +283,18 @@
 				<dd>{formatMoney(o.discount)}</dd>
 			</div>
 		{/if}
+		{#if o.settlement?.waiver}
+			<div>
+				<dt>{ru.settlement.waiver}</dt>
+				<dd>{formatMoney(o.settlement.waiver)}</dd>
+			</div>
+		{/if}
+		{#if o.settlement?.kind === 'buyout'}
+			<div>
+				<dt>{ru.settlement.payout}</dt>
+				<dd>{formatMoney(o.settlement.buyout)}</dd>
+			</div>
+		{/if}
 		{#if o.prepayment > 0}
 			<div>
 				<dt>{ru.intake.prepayment}</dt>
@@ -300,6 +312,7 @@
 
 {#snippet totalLine(o: OrderListItem)}
 	{@const total = orderTotal(o)}
+	{@const label = settlementLabel(o)}
 	{#if total === null}
 		<span class="muted">{t.brief.noTotal}</span>
 	{:else}
@@ -308,6 +321,7 @@
 			<strong class="num">{formatMoney(total)}</strong>
 		</span>
 	{/if}
+	{#if label}<span class="num">{label}</span>{/if}
 {/snippet}
 
 <Card padding="sm">

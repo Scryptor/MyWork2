@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { isMac, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 import Select from './Select.svelte';
 
 // What bits-ui calls on a pointer press and jsdom does not have.
@@ -51,6 +52,28 @@ const GROUPS = [
 ];
 
 describe('Select', () => {
+	it('Ctrl или ⌘ с Enter подтверждает форму, не раскрывая список', async () => {
+		render(Select<string>, {
+			label: 'Результат',
+			value: 'a',
+			items: [{ value: 'a', label: 'Ремонт выполнен' }]
+		});
+		const box = screen.getByRole('combobox', { name: 'Результат' });
+		let submitted = 0;
+		const stop = submitShortcut(() => submitted++);
+		try {
+			box.focus();
+			await userEvent.keyboard(isMac() ? '{Meta>}{Enter}{/Meta}' : '{Control>}{Enter}{/Control}');
+			expect(submitted).toBe(1);
+			expect(box).toHaveAttribute('aria-expanded', 'false');
+			await open(box);
+			expect(box).toHaveAttribute('aria-expanded', 'true');
+			expect(submitted).toBe(1);
+		} finally {
+			stop();
+		}
+	});
+
 	it('a plain list as before', async () => {
 		let value: string | null = 'a';
 		render(Select<string>, {

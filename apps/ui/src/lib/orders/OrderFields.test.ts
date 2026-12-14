@@ -1,3 +1,4 @@
+import { settlement } from './payments.test-helper.js';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
@@ -28,7 +29,7 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 		get activePoints() {
 			return points.filter((p) => !p.archived);
 		},
-		statusById: () => undefined
+		statusById: (id: number) => (id === 4 ? { kind: 'issued' } : undefined)
 	}
 }));
 
@@ -255,4 +256,18 @@ it('после одновременного назначения можно то
 	expect(screen.queryByRole('button', { name: 'Оставить моё' })).toBeNull();
 	await userEvent.click(screen.getByRole('button', { name: 'Взять новое' }));
 	expect(ontake).toHaveBeenCalledWith('master_user_id');
+});
+
+it('при выкупе ячейка остаётся занятой, освободить её можно только явно', async () => {
+	permissions.add('stock_view');
+	vi.mocked(listStockRacks).mockResolvedValue([rack(2, 'B', 2, 4)]);
+	const { save } = show(null, '', false, {
+		status_id: 4,
+		settlement: settlement('buyout', { buyout: 400_000 }),
+		storage_cell: { rack_id: 2, shelf: 2, cell: 4 }
+	});
+	const release = await screen.findByRole('button', { name: /Освободить ячейку B-2-4/ });
+	expect(save).not.toHaveBeenCalled();
+	await userEvent.click(release);
+	await waitFor(() => expect(save).toHaveBeenCalledWith({ storage_cell: null }));
 });

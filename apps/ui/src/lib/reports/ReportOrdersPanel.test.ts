@@ -21,6 +21,8 @@ const data = {
 		revenue: 1700000,
 		profit: 1650000,
 		discounts: 0,
+		waiver: 0,
+		buyout: 0,
 		without_repair: 0,
 		master_pay: 0
 	},
@@ -34,6 +36,8 @@ const data = {
 			work_done: 'Замена экрана',
 			discount: 20000,
 			urgency_fee: 0,
+			waiver: 0,
+			buyout: 0,
 			costs: 50000,
 			revenue: 900000,
 			profit: 850000
@@ -47,6 +51,8 @@ const data = {
 			work_done: '',
 			discount: 0,
 			urgency_fee: 0,
+			waiver: 0,
+			buyout: 0,
 			costs: 0,
 			revenue: 800000,
 			profit: 800000
@@ -164,4 +170,21 @@ describe('ReportOrdersPanel', () => {
 		await screen.findByRole('list');
 		expect(items()).toHaveLength(50);
 	});
+});
+
+it('в детализации отдельно видны уступки и суммы выкупа', async () => {
+	api.orderReportDetails.mockResolvedValue({
+		...data,
+		rows: [
+			{ ...data.rows[0], waiver: 50_000 },
+			{ ...data.rows[1], buyout: 400_000 }
+		]
+	});
+	render(ReportOrdersPanel, props());
+	expect(await screen.findByRole('button', { name: /№ 21/ })).toHaveAccessibleDescription(
+		/Уступка 500\s₽/
+	);
+	expect(screen.getByRole('button', { name: /№ 24/ })).toHaveAccessibleDescription(
+		/Согласовано к выплате 4\s000\s₽/
+	);
 });

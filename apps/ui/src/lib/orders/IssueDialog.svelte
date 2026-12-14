@@ -2,6 +2,8 @@
 <script lang="ts" module>
 	import type { PaymentMethod } from '$api/PaymentMethod';
 	import type { IssueRequest } from '$api/IssueRequest';
+	import type { IssueSettlement } from '$api/IssueSettlement';
+	import type { BuyoutRequest } from '$api/BuyoutRequest';
 	import type { PriceAdjustment } from '$api/PriceAdjustment';
 	import type { NoRepairOutcome } from '$api/NoRepairOutcome';
 	import type { WithoutRepair } from '$api/WithoutRepair';
@@ -14,13 +16,17 @@
 		printAct: boolean;
 		payment: number | null;
 		copies?: number;
-	} & ((RepairValues & { without_repair?: never }) | { without_repair: WithoutRepair });
+	} & (
+			| (RepairValues & { without_repair?: never; buyout?: never; settlement?: IssueSettlement })
+			| { without_repair: WithoutRepair; buyout?: never; settlement?: IssueSettlement }
+			| { buyout: BuyoutRequest; without_repair?: never; settlement?: never }
+		);
 </script>
 
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, paymentTime } from '#lib/format/date.js';
@@ -40,6 +46,7 @@
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import Select from '#lib/ui/Select.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import {
@@ -116,19 +123,43 @@
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	let copies = $state(1);
-	type Outcome = 'repaired' | NoRepairOutcome;
-	const outcomes = (Object.keys(t.issueOutcomes) as Outcome[]).map((value) => ({
-		value,
-		label: t.issueOutcomes[value]
-	}));
+	type Outcome = 'repaired' | 'buyout' | NoRepairOutcome;
+	const canSettle = $derived(app.can('cash') && app.can('orders_edit'));
+	const outcomes = $derived(
+		(Object.keys(t.issueOutcomes) as Outcome[])
+			.filter((value) => value !== 'buyout' || canSettle)
+			.map((value) => ({
+				value,
+				label: t.issueOutcomes[value]
+			}))
+	);
 	let outcome = $state<Outcome>('repaired');
 	const repaired = $derived(outcome === 'repaired');
+	const buying = $derived(outcome === 'buyout');
+	let buyoutAmount = $state<number | null>(null);
+	let buyoutInvalid = $state(false);
+	let buyoutReason = $state('');
 	let reason = $state('');
+	const explanation = $derived(buying ? buyoutReason : reason);
 	let diagnostic = $state<number | null>(0);
 	let diagnosticInvalid = $state(false);
+	let decision = $state<IssueSettlement['kind'] | ''>('');
+	type Basis = keyof typeof t.waiverReasons;
+	const reasons = (Object.keys(t.waiverReasons) as Basis[]).map((value) => ({
+		value,
+		label: t.waiverReasons[value]
+	}));
+	let basis = $state<Basis | null>(null);
+	let comment = $state('');
+	function resetDecision() {
+		decision = '';
+		basis = null;
+		comment = '';
+	}
 	function chooseOutcome(next: Outcome | null) {
 		if (!next || next === outcome) return;
 		outcome = next;
+		resetDecision();
 		enteredPayment = undefined;
 		paymentInvalid = false;
 		serverErrors = {};
@@ -207,6 +238,7 @@
 
 	function readOrder(afterConflict = false) {
 		if (!order) return;
+		resetDecision();
 		const fresh: Draft = {
 			work: order.work_done,
 			master: order.master_user_id,
@@ -251,6 +283,9 @@
 		untrack(() => {
 			outcome = 'repaired';
 			reason = '';
+			buyoutAmount = null;
+			buyoutInvalid = false;
+			buyoutReason = '';
 			diagnostic = 0;
 			diagnosticInvalid = false;
 			copies = printSettings.actCopies;
@@ -275,13 +310,13 @@
 				}
 			: {
 					work: true,
-					master: outcome !== 'declined' || (diagnostic ?? 0) > 0,
+					master: (outcome !== 'declined' && !buying) || (diagnostic ?? 0) > 0,
 					price: true,
 					warranty: false
 				}
 	);
 	const missing = $derived({
-		work: needs.work && (repaired ? work : reason).trim() === '',
+		work: needs.work && (repaired ? work : explanation).trim() === '',
 		master: needs.master && master === null,
 		price: needs.price && total === null,
 		warranty: needs.warranty && warranty.trim() === ''
@@ -310,6 +345,27 @@
 	const collecting = $derived(canCollect && takePayment);
 	const amount = $derived(enteredPayment === undefined ? pay : enteredPayment);
 	const excess = $derived(!repaired && pay !== null && amount !== null && amount > pay);
+	const balance = $derived(
+		pay === null || (collecting && paymentInvalid) ? null : pay - (collecting ? (amount ?? 0) : 0)
+	);
+	const owes = $derived(!buying && balance !== null && balance > 0);
+	// Любое изменение расчёта требует заново подтвердить остаток, даже если итог совпал.
+	$effect.pre(() => {
+		void paid;
+		void balance;
+		void takePayment;
+		resetDecision();
+	});
+	const settlement = $derived.by<IssueSettlement | undefined>(() => {
+		if (!owes) return;
+		if (decision === 'collectible') return { kind: 'collectible' };
+		if (decision !== 'waived' || !canSettle || !basis || (basis === 'other' && !comment.trim()))
+			return;
+		return {
+			kind: 'waived',
+			reason: [t.waiverReasons[basis], comment.trim()].filter(Boolean).join('. ')
+		};
+	});
 	/** What stops the issue, in the order of the fields: an empty required field or a wrong amount. */
 	const blocking = $derived<Record<Key, boolean>>({
 		work: missing.work || previousNoRepair === true,
@@ -320,7 +376,17 @@
 		payment: collecting && (paymentInvalid || (amount ?? 0) <= 0 || excess),
 		warranty: missing.warranty
 	});
-	const refund = $derived(!repaired && pay !== null && pay < 0);
+	const disabled = $derived(
+		busy ||
+			paid === null ||
+			(owes && !settlement) ||
+			(buying &&
+				(!canSettle ||
+					buyoutInvalid ||
+					(buyoutAmount ?? 0) <= 0 ||
+					balance !== 0 ||
+					Object.values(blocking).some(Boolean)))
+	);
 	const payLine = $derived.by(() => {
 		if (pay === null) return `${t.toPay} —`;
 		if (pay < 0) {
@@ -333,11 +399,12 @@
 	const noWarranty = $derived(order !== null && isNoWarranty(order) && warranty === order.warranty);
 
 	function drop(k: Key) {
+		if (k === 'price' || k === 'discount' || k === 'urgency' || k === 'payment') resetDecision();
 		if (serverErrors[k]) serverErrors = { ...serverErrors, [k]: undefined };
 	}
 
 	async function issue(printAct: boolean) {
-		if (busy || issuedNotice || !order || paid === null) return;
+		if (disabled || issuedNotice || !order || paid === null) return;
 		const first = (Object.keys(blocking) as Key[]).find((k) => blocking[k]);
 		if (first !== undefined) {
 			document.getElementById(IDS[first])?.focus();
@@ -353,23 +420,34 @@
 		failure = null;
 		try {
 			const result =
-				outcome === 'repaired'
+				outcome === 'buyout'
 					? {
-							work_done: work.trim(),
-							master_user_id: master,
-							final_price: price,
-							discount_rule: discount,
-							urgency_rule: urgency,
-							warranty: warranty.trim()
-						}
-					: {
-							without_repair: {
-								outcome,
-								reason: reason.trim(),
-								diagnostic_price: diagnostic ?? 0,
+							buyout: {
+								amount: buyoutAmount!,
+								reason: buyoutReason.trim(),
+								diagnostic_price: diagnostic!,
 								master_user_id: master
 							}
-						};
+						}
+					: outcome === 'repaired'
+						? {
+								...(settlement && { settlement }),
+								work_done: work.trim(),
+								master_user_id: master,
+								final_price: price,
+								discount_rule: discount,
+								urgency_rule: urgency,
+								warranty: warranty.trim()
+							}
+						: {
+								...(settlement && { settlement }),
+								without_repair: {
+									outcome,
+									reason: reason.trim(),
+									diagnostic_price: diagnostic ?? 0,
+									master_user_id: master
+								}
+							};
 			await onissue({
 				...result,
 				printAct,
@@ -389,6 +467,7 @@
 			const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
 			const stale = fields.find((f) => f.field === 'payment' && f.code === 'paid_changed');
 			if (stale || paid !== shownPaid) {
+				resetDecision();
 				enteredPayment = undefined;
 				paymentInvalid = false;
 			}
@@ -405,14 +484,14 @@
 			serverErrors = shown;
 			const known = Object.keys(shown) as Key[];
 			if (known.length > 0) document.getElementById(IDS[known[0]!])?.focus();
-			else failure = errorMessage(e);
+			else failure = errorReason(e);
 		} finally {
 			pending = null;
 		}
 	}
 
 	$effect(() => {
-		if (open && !issuedNotice) return submitShortcut(() => void issue(true));
+		if (open && !issuedNotice) return submitShortcut(() => void issue(!buying));
 	});
 </script>
 
@@ -431,7 +510,8 @@
 			<strong>{t.issueDraft}</strong>
 			{#if !repaired}
 				<div class="previous">
-					{t.issueOutcomes[outcome]} · {formatMoney(diagnostic ?? 0)}<br />{reason}
+					{t.issueOutcomes[outcome]} · {formatMoney(diagnostic ?? 0)}<br />{explanation}
+					{#if buying && buyoutAmount}<br />{t.buyoutAmount} {formatMoney(buyoutAmount)}{/if}
 				</div>
 			{/if}
 			{#each unsavedFields() as field (field.key)}
@@ -451,22 +531,34 @@
 				disabled={busy}
 			/>
 			{#if outcome !== 'repaired'}
+				{#if buying}
+					<MoneyInput
+						label={t.buyoutAmount}
+						bind:value={buyoutAmount}
+						bind:invalid={buyoutInvalid}
+						required
+						disabled={busy}
+						hint={t.buyoutHint}
+						error={!buyoutInvalid && (buyoutAmount ?? 0) <= 0 ? t.buyoutPositive : undefined}
+					/>
+				{/if}
 				<Textarea
 					id={IDS.work}
 					label={t.issueReasons[outcome]}
 					focusShortcut={workspaceKeys.value.workDone}
 					required
 					bind:value={
-						() => reason,
+						() => explanation,
 						(v) => {
-							reason = v;
+							if (buying) buyoutReason = v;
+							else reason = v;
 							drop('work');
 						}
 					}
 					error={missing.work ? t.required : serverErrors.work}
-					hint={t.withoutRepairHint}
+					hint={buying ? undefined : t.withoutRepairHint}
 				/>
-				{#if order.work_done.trim()}
+				{#if !buying && order.work_done.trim()}
 					<details class="muted">
 						<summary>{t.replacedWork}</summary>
 						<div class="previous">{order.work_done}</div>
@@ -588,7 +680,7 @@
 						}
 					}
 					bind:invalid={diagnosticInvalid}
-					hint={t.diagnosticHint}
+					hint={buying ? t.buyoutDiagnosticHint : t.diagnosticHint}
 					error={missing.price && !diagnosticInvalid ? t.required : serverErrors.price}
 				/>
 			{/if}
@@ -614,10 +706,18 @@
 							formatMoney(paid)
 						)}
 					</p>
-					{#if refund}<p class="wrong">{t.refundHint}</p>{/if}
 				{:else}
 					<p class="muted">
 						{t.issueBreakdown(total === null ? '—' : formatMoney(total), formatMoney(paid))}
+					</p>
+					{#if total === null}<p class="wrong">{t.noPriceHint}</p>{/if}
+				{/if}
+				{#if buying && balance !== null && balance !== 0}
+					<p class="wrong">{t.buyoutBalance}</p>
+				{:else if !buying && balance !== null && balance < 0}
+					<p class="wrong">
+						{#if balance !== pay}{t.toRefund(formatMoney(-balance))}.
+						{/if}{t.refundHint}
 					</p>
 				{/if}
 			</div>
@@ -649,6 +749,36 @@
 					<PaymentFields id="issue-payment-time" bind:method bind:time disabled={busy} />
 				{/if}
 			{/if}
+			{#if owes && balance !== null}
+				<SegmentedControl
+					label={t.decision}
+					bind:value={decision}
+					options={[
+						{ value: 'collectible', label: t.leaveDebt(formatMoney(balance)) },
+						...(canSettle ? [{ value: 'waived' as const, label: t.waive }] : [])
+					]}
+					hint={canSettle ? undefined : t.noCashHint}
+					disabled={busy}
+				/>
+				{#if decision === 'waived' && canSettle}
+					<Callout tone="warning"
+						>{t.waiverEffect(formatMoney(balance), formatMoney((total ?? 0) - balance))}</Callout
+					>
+					<Select
+						label={t.waiverBasis}
+						items={reasons}
+						required
+						bind:value={basis}
+						disabled={busy}
+					/>
+					<Textarea
+						label={t.waiverComment}
+						bind:value={comment}
+						required={basis === 'other'}
+						disabled={busy}
+					/>
+				{/if}
+			{/if}
 			{#if repaired}
 				<Combobox
 					id={IDS.warranty}
@@ -667,7 +797,7 @@
 				/>
 				{@render previous('warranty')}
 			{/if}
-			{#if canPrintDirectly()}
+			{#if !buying && canPrintDirectly()}
 				<QuantityInput
 					label={ru.print.actCopies}
 					help={ru.print.oneJob}
@@ -686,24 +816,34 @@
 			<div class="buttons">
 				{#if !app.me.open_mode}<span class="issuer muted">{t.issuing(app.me.name)}</span>{/if}
 				<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
-				<Button
-					busy={pending === 'withoutPrint'}
-					disabled={busy || paid === null}
-					onclick={() => void issue(false)}>{ru.print.issueWithoutAct}</Button
-				>
-				<Tooltip text={ru.print.issueShortcut(isMac())}>
-					{#snippet children(trigger)}
-						<Button
-							{...mergeTriggerProps(trigger, { onclick: () => void issue(true) })}
-							variant="primary"
-							class="issue-print"
-							busy={pending === 'print'}
-							disabled={busy || paid === null}
-							aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
-							>{ru.print.issueWithAct}</Button
-						>
-					{/snippet}
-				</Tooltip>
+				{#if buying}
+					<Button
+						variant="primary"
+						aria-label={t.buyoutConfirm}
+						aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
+						shortcut="Mod+Enter"
+						{disabled}
+						busy={pending === 'withoutPrint'}
+						onclick={() => void issue(false)}>{t.buyoutConfirm}</Button
+					>
+				{:else}
+					<Button busy={pending === 'withoutPrint'} {disabled} onclick={() => void issue(false)}
+						>{ru.print.issueWithoutAct}</Button
+					>
+					<Tooltip text={ru.print.issueShortcut(isMac())}>
+						{#snippet children(trigger)}
+							<Button
+								{...mergeTriggerProps(trigger, { onclick: () => void issue(true) })}
+								variant="primary"
+								class="issue-print"
+								busy={pending === 'print'}
+								{disabled}
+								aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
+								>{ru.print.issueWithAct}</Button
+							>
+						{/snippet}
+					</Tooltip>
+				{/if}
 			</div>
 		{/if}
 	{/snippet}

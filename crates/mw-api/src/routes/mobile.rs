@@ -4,7 +4,10 @@
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request, State};
 use axum::http::{HeaderMap, StatusCode};
-use mw_core::{CoreError, MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket};
+use mw_core::{
+    CoreError, MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket,
+    MobileTicketStatus,
+};
 
 use crate::auth::{ClientIp, bearer_token};
 use crate::dto::LoginResponse;
@@ -36,6 +39,27 @@ pub(super) async fn issue_mobile_ticket(
         state
             .core
             .issue_mobile_ticket(token(&headers)?, target)
+            .await?,
+    ))
+}
+
+/// Результат подключения видит только выдавший приглашение сеанс.
+/// Код передаётся в теле запроса, чтобы он не попал в журнал адресов.
+#[utoipa::path(post,path="/api/v1/mobile/status",tag="Телефон",security(("bearer"=[])),
+    request_body=MobileCode,
+    responses(
+        (status=200,description="Состояние приглашения без токена телефона",body=MobileTicketStatus),
+        (status=401,description="Нужен сеанс сотрудника",body=crate::ErrorBody)
+    ))]
+pub(super) async fn mobile_ticket_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<MobileCode>,
+) -> Result<Json<MobileTicketStatus>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .mobile_ticket_status(token(&headers)?, &body.code)
             .await?,
     ))
 }

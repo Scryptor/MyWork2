@@ -8,7 +8,14 @@
 		const shelf = Math.floor(i / 4) + 1;
 		const cell = (i % 4) + 1;
 		const code = `B-${shelf}-${cell}`;
-		return { shelf, cell, code, positions: count, found: found.has(code) };
+		return {
+			shelf,
+			cell,
+			code,
+			positions: count,
+			buyouts: i === 3 ? [21] : [],
+			found: found.has(code)
+		};
 	});
 	let selected = $state<string | null>('B-2-3');
 </script>

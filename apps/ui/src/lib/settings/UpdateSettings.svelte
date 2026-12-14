@@ -2,7 +2,6 @@
 	import Download from '@lucide/svelte/icons/download';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { onMount } from 'svelte';
-	import { resolve } from '$app/paths';
 	import { formatBytes } from '#lib/format/bytes.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { isTauri } from '#lib/platform/tauri.js';
@@ -27,7 +26,7 @@
 	];
 	const info = $derived(model.status);
 	const release = $derived(model.release);
-	const canInstall = $derived(info?.mode === 'client' || (info?.mode === 'local' && manage));
+	const canInstall = $derived(info !== null && (info.mode === 'client' || manage));
 	const total = $derived(model.progress?.total ?? release?.size);
 	const busy = $derived(model.busy !== null);
 	let confirm = $state(false);
@@ -142,19 +141,17 @@
 				</div>
 			{/if}
 			{#if model.error}<Callout tone="danger">{model.error}</Callout>{/if}
-			{#if info?.mode === 'host'}
-				<Callout tone="warning">
-					{t.host}
-					<a href={resolve('settings/network')}>{t.network}</a>
-				</Callout>
-			{:else if info && !canInstall}
+			{#if info && !canInstall}
 				<Callout tone="info">{t.restricted}</Callout>
 			{:else if info}
 				<details bind:open={manualOpen}>
 					<summary>{t.manual}</summary>
 					<div class="manual">
 						{#if info.manual}<p>{info.manual}</p>{/if}
-						<p>{info.mode === 'local' ? t.manualLocal : t.manualClient}</p>
+						{#if info.mode === 'host'}
+							<Callout tone="warning">{t.manualHost}</Callout>
+						{/if}
+						<p>{info.mode === 'client' ? t.manualClient : t.manualLocal}</p>
 						<div class="actions">
 							<Button disabled={busy} onclick={() => void prepare()}>{t.prepare}</Button>
 							{#if model.busy === 'prepare'}<span role="status">{t.preparing}</span>{/if}
@@ -209,6 +206,9 @@
 		onconfirm={() => model.install(manage)}
 	>
 		{#snippet details()}
+			{#if info?.mode === 'host'}
+				<Callout tone="warning">{t.host}</Callout>
+			{/if}
 			{#if model.busy === 'install'}<p role="status">{t.installing}</p>{/if}
 		{/snippet}
 	</ConfirmDialog>
@@ -280,8 +280,5 @@
 	.manual {
 		margin-top: var(--space-3);
 		align-items: flex-start;
-	}
-	a {
-		color: inherit;
 	}
 </style>

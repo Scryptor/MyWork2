@@ -18,6 +18,8 @@ const totals = (over: Partial<ReportTotals> = {}): ReportTotals => ({
 	without_repair: 1,
 	revenue: rub(1400),
 	discounts: rub(100),
+	waiver: 0,
+	buyout: 0,
 	costs: rub(300),
 	profit: rub(1100),
 	master_pay: rub(550),
@@ -154,4 +156,12 @@ describe('OrdersReport', () => {
 			'ноя 2026'
 		);
 	});
+});
+
+it('отдельно показывает суммы уступок и соглашений о выкупе', () => {
+	show(report({ totals: totals({ waiver: 50_000, buyout: 400_000 }) }));
+	const tiles = screen.getByRole('group', { name: 'Итоги' });
+	expect(tiles).toHaveTextContent(/Уступки\s*500 ₽/);
+	expect(tiles).toHaveTextContent(/Согласовано к выплате\s*4 000 ₽/);
+	expect(tiles).toHaveTextContent(/Выручка\s*1 400 ₽/);
 });

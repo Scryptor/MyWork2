@@ -51,6 +51,7 @@
 	import WorkFolder from '#lib/orders/WorkFolder.svelte';
 	import {
 		createOrderPayments,
+		settlementHandler,
 		paymentScope,
 		type OrderPaymentsState
 	} from '#lib/orders/payments.svelte.js';
@@ -224,7 +225,9 @@
 		parts = next ? createOrderParts(next.order.id) : null;
 		void parts?.load();
 		payments?.detach();
-		payments = next ? createOrderPayments(next.order.id, paymentScope) : null;
+		payments = next
+			? createOrderPayments(next.order.id, paymentScope, { editor: next, loadClient })
+			: null;
 		void payments?.load();
 		// Another order or the screen left: what is typed is still saved.
 		if (old) closeEditor(old);
@@ -410,6 +413,7 @@
 			bind:this={orderFields}
 			order={ed.order}
 			autosave={ed.autosave}
+			onresolve={settlementHandler(ed)}
 			payments={id === ed.order.id ? payments : null}
 			client={shownClient}
 			{dictionaries}
@@ -585,7 +589,7 @@
 
 {#snippet dates(ed: OrderEditor)}
 	<div class="meta num">
-		{#if issued && canEdit && !ed.order.deleted_at}
+		{#if issued && !orderActions.boughtOut && canEdit && !ed.order.deleted_at}
 			<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}>
 				{t.warrantyCase}
 			</Button>
@@ -645,6 +649,7 @@
 						{/if}
 						<PrintMenu
 							{issued}
+							boughtOut={orderActions.boughtOut}
 							wasIssued={order.issued_at !== null}
 							compact={display.phone}
 							onprint={(kind) => void orderActions.print(kind)}

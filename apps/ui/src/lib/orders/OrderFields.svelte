@@ -65,7 +65,7 @@
 	import { orderCost } from './parts.svelte.js';
 	import OrderPayments from './OrderPayments.svelte';
 	import WorkFolder from './WorkFolder.svelte';
-	import type { OrderPaymentsState } from './payments.svelte.js';
+	import type { OrderPaymentsState, ResolveSettlement } from './payments.svelte.js';
 	import { patternText } from './pattern.js';
 	import { formatDate } from '#lib/format/date.js';
 	import type { WarrantyCases } from './warranty-cases.svelte.js';
@@ -74,6 +74,7 @@
 	let {
 		order,
 		autosave,
+		onresolve,
 		payments,
 		client,
 		dictionaries,
@@ -94,6 +95,7 @@
 		order: Order;
 		autosave: Autosave<OrderValues>;
 		payments: OrderPaymentsState | null;
+		onresolve?: ResolveSettlement;
 		client: Client | null;
 		dictionaries: {
 			/** The masters: users marked «Мастер»; `null` until read, `'failed'` when not read. */
@@ -261,7 +263,12 @@
 	let racks = $state.raw<StockRack[]>([]);
 	let rackFailure = $state(false);
 	let reload = $state(0);
-	const mayStore = $derived(app.can('stock_view') && !order.deleted_at && statusKind !== 'issued');
+	const buyout = $derived(order.settlement?.kind === 'buyout');
+	const mayStore = $derived(
+		app.can('stock_view') &&
+			!order.deleted_at &&
+			(statusKind !== 'issued' || (buyout && !!order.storage_cell))
+	);
 	$effect(() => {
 		if (!mayStore) return;
 		void reload;
@@ -605,7 +612,18 @@
 {/snippet}
 
 {#snippet locationField()}
-	{#if mayStore && !rackFailure && cells.length}
+	{#if mayStore && !rackFailure && buyout && shown('storage_cell')}
+		{@const cell = codeOf(shown('storage_cell'))}
+		{#if cell}
+			{#if readonly}
+				<span>{t.storage} {cell}</span>
+			{:else}
+				<Button size="sm" onclick={() => autosave.commit('storage_cell', null)}
+					>{ru.settlement.release(cell)}</Button
+				>
+			{/if}
+		{/if}
+	{:else if mayStore && !rackFailure && !buyout && cells.length}
 		<div
 			class="flashable storage"
 			class:flash={flash(['storage_cell'])}
@@ -715,6 +733,9 @@
 		{total}
 		masters={dictionaries.masters}
 		canEdit={app.can('cash')}
+		canEditOrder={!readonly && app.can('orders_edit')}
+		{onresolve}
+		pending={autosave.state === 'saving' || autosave.state === 'error' || conflicts.size > 0}
 		prepayment={statusKind !== 'issued'}
 	>
 		{#if estimate}
@@ -731,7 +752,7 @@
 							urgency={f === 'urgency_rule'}
 							bind:invalid={invalid[f]}
 							oninvalid={() => autosave.discard(f)}
-							disabled={readonly}
+							disabled={readonly || buyout}
 							bind:value={() => shown(f), (v) => autosave.edit(f, v)}
 						/>
 					{:else}
@@ -740,7 +761,7 @@
 							label={LABELS[f]}
 							help={HELP[f]}
 							nullable={f === 'final_price'}
-							disabled={readonly}
+							disabled={readonly || (buyout && f === 'final_price')}
 							bind:invalid={invalid[f]}
 							bind:value={() => money(f), (v) => setMoney(f, v)}
 						/>

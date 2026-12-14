@@ -16,17 +16,36 @@ async function invite(page: Page, http?: LanOptions) {
 	await expect(connect).toBeVisible();
 	await emulateHost(page, http);
 	await connect.click();
-	const dialog = page.getByRole('dialog');
-	const link = await readLink(dialog.getByRole('img', { name: 'QR-код для входа' }));
-	const pin = await dialog.getByText(/^\d{6}$/).innerText();
-	return { link, pin, connect };
+	const dialog = page.getByRole('dialog', { name: 'Подключить телефон' });
+	const qr = dialog.getByRole('img', { name: 'QR-код для входа' });
+	const digits = dialog.getByText(/^\d{6}$/);
+	const timer = dialog.getByText(/^Осталось \d+:\d{2}$/);
+	const link = await readLink(qr);
+	const pin = await digits.innerText();
+	async function expectPending() {
+		await expect(qr).toBeVisible();
+		await expect(digits).toBeVisible();
+		await expect(timer).toBeVisible();
+	}
+	async function closeConnected() {
+		await expect(dialog.getByText('Телефон подключён', { exact: true })).toBeVisible();
+		await expect(qr).toBeHidden();
+		await expect(digits).toBeHidden();
+		await expect(timer).toBeHidden();
+		await dialog.getByRole('button', { name: 'Закрыть' }).first().click();
+		await expect(dialog).toBeHidden();
+	}
+	return { link, pin, connect, expectPending, closeConnected };
 }
 
 test('QR для входа по HTTP сохраняет порт и открывает сеанс только во вкладке', async ({
 	page,
 	browser
 }) => {
-	const { link, pin } = await invite(page, { port: 8080, photos_only: false });
+	const { link, pin, expectPending, closeConnected } = await invite(page, {
+		port: 8080,
+		photos_only: false
+	});
 	expect(link.href).toMatch(/^http:\/\/192\.168\.10\.2:8080\/pair#[a-f0-9]{64}$/);
 	await withLanPhone(browser, page, link, async (phone) => {
 		await expect(phone).toHaveURL(link.origin + '/pair');
@@ -34,9 +53,11 @@ test('QR для входа по HTTP сохраняет порт и открыв
 		await expect(
 			phone.getByRole('checkbox', { name: 'Запомнить на этом устройстве' })
 		).not.toBeChecked();
+		await expectPending();
 		await phone.getByLabel('Код с компьютера').fill(pin);
 		await phone.getByRole('button', { name: 'Войти', exact: true }).tap();
 		await expect(phone).toHaveURL(link.origin + '/orders');
+		await closeConnected();
 		await expect(phone.getByRole('button', { name: 'Ещё', exact: true })).toBeVisible();
 		expect(await sessionToken(phone)).toBeTruthy();
 		expect(await phone.evaluate(() => localStorage.getItem('mw.session'))).toBeNull();
@@ -48,7 +69,7 @@ test('Вход по QR с телефона одноразовый, сеансы 
 	browser,
 	baseURL
 }) => {
-	const { link, pin, connect } = await invite(page);
+	const { link, pin, connect, expectPending, closeConnected } = await invite(page);
 	expect(link.href).toMatch(/^https:\/\/192\.0\.2\.1:8443\/pair#[a-f0-9]{64}$/);
 	const context = await browser.newContext({
 		baseURL,
@@ -57,14 +78,16 @@ test('Вход по QR с телефона одноразовый, сеансы 
 	});
 	try {
 		const phone = await context.newPage();
-		async function enter() {
+		async function enter(attempt: 'first' | 'repeat') {
 			await phone.goto(link.pathname + link.hash);
 			await expect(phone).toHaveURL(/\/pair$/);
+			if (attempt === 'first') await expectPending();
 			await phone.getByLabel('Код с компьютера').fill(pin);
 			await phone.getByRole('button', { name: 'Войти', exact: true }).tap();
 		}
-		await enter();
+		await enter('first');
 		await expect(phone).toHaveURL(/\/orders$/);
+		await closeConnected();
 		const token = await sessionToken(phone);
 		expect(token).toBeTruthy();
 		expect(token).not.toBe(await sessionToken(page));
@@ -78,12 +101,44 @@ test('Вход по QR с телефона одноразовый, сеансы 
 		await more.tap();
 		await phone.getByRole('button', { name: 'Выйти' }).tap();
 		await expect(phone).toHaveURL(/\/login$/);
-		await enter();
+		await enter('repeat');
 		await expect(phone.getByText(/Не удалось войти/)).toBeVisible();
 		expect(await sessionToken(phone)).toBeNull();
 		await page.reload();
 		await expect(connect).toBeVisible();
 	} finally {
 		await context.close();
+	}
+});
+
+test('после неверного PIN новый QR работает в той же вкладке телефона', async ({
+	page,
+	browser,
+	baseURL
+}) => {
+	const { link, pin, expectPending, closeConnected } = await invite(page);
+	const phone = await browser.newPage({ baseURL, viewport: { width: 360, height: 720 } });
+	try {
+		const field = phone.getByLabel('Код с компьютера');
+		const enter = phone.getByRole('button', { name: 'Войти', exact: true });
+		await phone.goto(link.pathname + link.hash);
+		await field.fill(pin === '000000' ? '111111' : '000000');
+		await enter.click();
+		await expect(phone.getByText(/Не удалось войти/)).toBeVisible();
+		const dialog = page.getByRole('dialog', { name: 'Подключить телефон' });
+		await expect(dialog.getByText(/QR-код больше не действует/)).toBeVisible();
+		await expect(dialog.getByText('Телефон подключён')).toBeHidden();
+		await dialog.getByRole('button', { name: 'Новый QR-код' }).click();
+		const next = await readLink(dialog.getByRole('img', { name: 'QR-код для входа' }));
+		await phone.goto(next.pathname + next.hash);
+		await expect(phone).toHaveURL(/\/pair$/);
+		await expect(field).toHaveValue('');
+		await expectPending();
+		await field.fill(await dialog.getByText(/^\d{6}$/).innerText());
+		await enter.click();
+		await expect(phone).toHaveURL(/\/orders$/);
+		await closeConnected();
+	} finally {
+		await phone.close();
 	}
 });

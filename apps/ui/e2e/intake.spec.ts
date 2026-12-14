@@ -8,9 +8,8 @@ import {
 	deleteOrder,
 	fetchOrder,
 	masterId,
+	issueOnCredit,
 	patchOrder,
-	setStatus,
-	statusId,
 	tinyPng,
 	uniq,
 	uniqPhone
@@ -172,6 +171,87 @@ test('N opens intake, a new client order appears in the list', async ({ page, re
 	await openIntake(page);
 	await expect(malfunctionOf(page)).toHaveValue('');
 	await expect(phoneOf(page)).toHaveValue('');
+});
+
+test('«Ещё устройство» принимает заказ и оставляет того же клиента для следующего', async ({
+	page,
+	request
+}) => {
+	const name = uniq('Клиент');
+	const serial = uniq('Серия');
+	const sheet = sheetOf(page);
+	const imei = sheet.getByRole('textbox', { name: 'IMEI или серийный номер' });
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await nameOf(page).fill(name);
+	await fillByHand(page, 'Нет звука');
+	await imei.fill(serial);
+	await sheet.getByLabel('Пароль', { exact: true }).fill('2580');
+	await sheet.getByRole('button', { name: 'Показать пароль' }).click();
+	await prepaymentOf(page).fill('500');
+	await photoZoneOf(page).locator('input[type=file]').setInputFiles(png('first.png', 23));
+	await expect(photoTilesOf(page)).toHaveCount(1);
+	await sheet.getByRole('button', { name: /Ещё устройство/ }).click();
+
+	await expect(sheet.getByRole('region', { name: 'Клиент заказа' })).toContainText(name);
+	await expect(typeOf(page)).toBeFocused();
+	await expect(typeOf(page)).toHaveValue('');
+	await expect(imei).toHaveValue('');
+	await expect(sheet.getByLabel('Пароль', { exact: true })).toHaveValue('');
+	await expect(sheet.getByLabel('Пароль', { exact: true })).toHaveAttribute('type', 'password');
+	await expect(sheet.getByRole('status').filter({ hasText: /Принят № \d+/ })).toBeVisible();
+	await expect(malfunctionOf(page)).toHaveValue('');
+	await expect(prepaymentOf(page)).toHaveValue('');
+	await expect(photoTilesOf(page)).toHaveCount(0);
+	await fillDevice(page, 'Ноутбук');
+	await malfunctionOf(page).fill('Не включается');
+	await acceptOrderOf(page).click();
+	await expect(sheet).toBeHidden();
+
+	const result = (await (
+		await request.get('/api/v1/orders', { params: { query: name } })
+	).json()) as OrderPage;
+	expect(result.total).toBe(2);
+	const [first, second] = result.items.sort((a, b) => a.id - b.id);
+	expect(first).toMatchObject({ serial, malfunction: 'Нет звука', prepayment: 50_000 });
+	expect(second).toMatchObject({
+		client_id: first!.client_id,
+		device_type: 'Ноутбук',
+		serial: '',
+		malfunction: 'Не включается',
+		prepayment: 0
+	});
+	expect(await (await request.get(`/api/v1/orders/${first!.id}/attachments`)).json()).toHaveLength(
+		1
+	);
+});
+
+test('«Ещё устройство» проверяет поля, а отмена следующего приёма сохраняет принятый заказ', async ({
+	page,
+	request
+}) => {
+	const client = await createClient(request);
+	const sheet = sheetOf(page);
+	const next = sheet.getByRole('button', { name: /Ещё устройство/ });
+	await openIntake(page);
+	await nameOf(page).fill(client.full_name);
+	await page.getByRole('option').filter({ hasText: client.full_name }).click();
+	await next.click();
+	await expect(typeOf(page)).toHaveAttribute('aria-invalid', 'true');
+	await fillByHand(page, 'Разбит экран');
+	await next.click();
+	await expect(typeOf(page)).toHaveValue('');
+	await expect(summaryOf(page).getByRole('list', { name: 'Прошлые заказы' })).toContainText(
+		'Тест Модель 1'
+	);
+	await expect(typeOf(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await typeOf(page).fill('Планшет');
+	await sheet.getByRole('button', { name: 'Отмена' }).click();
+	await expect(sheet).toBeHidden();
+	const result = (await (
+		await request.get('/api/v1/orders', { params: { client_id: client.id } })
+	).json()) as OrderPage;
+	expect(result.items).toMatchObject([{ device_type: 'Телефон', malfunction: 'Разбит экран' }]);
 });
 
 test('an existing client is found by a second phone', async ({ page, request }) => {
@@ -765,18 +845,45 @@ async function answerLate(page: Page) {
 }
 
 /** A filled sheet whose «Принять» got no answer in 30 s, although the server made the order. */
-async function acceptWithoutAnswer(page: Page, request: APIRequestContext, marker: string) {
+async function acceptWithoutAnswer(
+	page: Page,
+	request: APIRequestContext,
+	marker: string,
+	nextDevice = false
+) {
 	await page.clock.install();
 	await openIntake(page);
 	await phoneOf(page).fill(uniqPhone());
 	await fillByHand(page, marker);
 	const late = await answerLate(page);
-	await page.keyboard.press(`${await mod(page)}+Enter`);
+	if (nextDevice) await sheetOf(page).getByRole('button', { name: 'Ещё устройство' }).click();
+	else await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect.poll(() => ordersWith(request, marker)).toBe(1);
 	await page.clock.fastForward(30_000);
 	await expect(sheetOf(page).getByRole('alert')).toContainText('нет ответа от сервера');
 	return late;
 }
+
+test('«Ещё устройство» с клавиатуры после потери ответа не дублирует заказ и сохраняет новый черновик', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Замена экрана');
+	const late = await acceptWithoutAnswer(page, request, marker, true);
+	await expect(sheetOf(page).getByRole('alert')).toContainText('«Ещё устройство»');
+	await page.keyboard.press(`${await mod(page)}+Shift+Enter`);
+	await expect(typeOf(page)).toHaveValue('');
+	await expect(typeOf(page)).toBeFocused();
+	late.letGo();
+	expect(await ordersWith(request, marker)).toBe(1);
+	await typeOf(page).fill('Планшет');
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	await expect(sheetOf(page).getByRole('region', { name: 'Клиент заказа' })).toBeVisible();
+	await expect(typeOf(page)).toHaveValue('Планшет');
+	await expect(malfunctionOf(page)).toHaveValue('');
+});
 
 test('«Принять» again after no answer gets the order the server made, not a second one', async ({
 	page,
@@ -1168,8 +1275,11 @@ test('«Этот IMEI уже был» marks a past order under warranty', async 
 		warranty: '30 дней',
 		model: uniq('M')
 	});
-	await patchOrder(request, past.id, { work_done: 'Замена разъёма', final_price: 100000 });
-	await setStatus(request, past.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, past.id, {
+		work_done: 'Замена разъёма',
+		final_price: 100000
+	});
+	await issueOnCredit(request, filled);
 
 	await openIntake(page);
 	await sheetOf(page).getByRole('textbox', { name: 'IMEI или серийный номер' }).fill(serial);
@@ -1308,6 +1418,9 @@ test('a pattern key from intake is kept on the order', async ({ page, request })
 		await popover.getByRole('button', { name: `Точка ${n}`, exact: true }).click();
 	await expect(popover).toContainText('1 · 5 · 9 · 6');
 	await expect(popover).toContainText('Ключ готов');
+	// Пока ключ не подтверждён, «Ещё устройство» не должно отправить заказ без него.
+	await page.keyboard.press(`${await mod(page)}+Shift+Enter`);
+	await expect(popover).toContainText('1 · 5 · 9 · 6');
 	await popover.getByRole('button', { name: 'Готово' }).click();
 	await expect(popover).toBeHidden();
 	// The popover closed, the sheet stayed.

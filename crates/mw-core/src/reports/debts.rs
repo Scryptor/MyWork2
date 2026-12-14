@@ -11,8 +11,9 @@ use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, StatementBuilder};
 use serde::{Deserialize, Serialize};
 
-use super::orders::{add, base_condition, order_status_join, sub};
+use super::orders::{add, base_condition, order_status_join};
 use crate::{Actor, Core, CoreError};
+use mw_domain::settlement::{SettlementInput, SettlementKind, calculate_settlement};
 
 /// Выданный заказ с положительным остатком после скидки и всех платежей.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -32,11 +33,25 @@ pub struct ClientDebt {
     pub orders: Vec<DebtOrder>,
 }
 
+/// Расчёт требует решения. Эти строки не входят в сумму долгов.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct ReviewOrder {
+    pub id: i64,
+    pub client_id: i64,
+    pub client_name: String,
+    #[schema(required = true)]
+    pub issued_at: Option<NaiveDateTime>,
+    #[schema(required = true)]
+    pub remaining: Option<Money>,
+    pub reason: String,
+}
+
 /// Текущие долги по всем точкам, сначала наибольшие.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
 )]
 pub struct DebtReport {
+    pub review: Vec<ReviewOrder>,
     pub total: Money,
     pub clients: Vec<ClientDebt>,
 }
@@ -58,6 +73,12 @@ impl Core {
         .column((client::Entity, client::Column::FullName))
         .column((order_payment::Entity, order_payment::Column::Amount))
         .column(o(order::Column::UrgencyFee))
+        .columns([
+            o(order::Column::SettlementKind),
+            o(order::Column::SettlementWaiver),
+            o(order::Column::SettlementDebt),
+            o(order::Column::SettlementPaid),
+        ])
         .from(order::Entity);
         order_status_join(&mut q)
             .inner_join(
@@ -70,7 +91,11 @@ impl Core {
                     .equals((order_payment::Entity, order_payment::Column::OrderId)),
             )
             .cond_where(base_condition(&Default::default()))
-            .and_where(Expr::col(o(order::Column::FinalPrice)).is_not_null());
+            .and_where(Expr::col(o(order::Column::SettlementKind)).is_not_in([
+                "historical",
+                "buyout",
+                "open",
+            ]));
         let rows = self
             .db
             .query_all_raw(StatementBuilder::build(&q, &self.db.get_database_backend()))
@@ -78,33 +103,64 @@ impl Core {
         let mut orders = BTreeMap::new();
         for row in rows {
             let id: i64 = row.try_get_by_index(0)?;
-            let entry = orders.entry(id);
-            let (_, _, order) = match entry {
+            let (_, _, _, input) = match orders.entry(id) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
-                    let price = Money::from_kopecks(row.try_get_by_index(3)?);
-                    let discount = Money::from_kopecks(row.try_get_by_index(4)?);
+                    let input = SettlementInput {
+                        price: row
+                            .try_get_by_index::<Option<i64>>(3)?
+                            .map(Money::from_kopecks),
+                        discount: Money::from_kopecks(row.try_get_by_index(4)?),
+                        urgency_fee: Money::from_kopecks(row.try_get_by_index(7)?),
+                        kind: row
+                            .try_get_by_index::<String>(8)?
+                            .parse()
+                            .unwrap_or(SettlementKind::Review),
+                        waiver: Money::from_kopecks(row.try_get_by_index(9)?),
+                        verified_debt: Money::from_kopecks(row.try_get_by_index(10)?),
+                        verified_paid: Money::from_kopecks(row.try_get_by_index(11)?),
+                        ..Default::default()
+                    };
                     e.insert((
                         row.try_get_by_index::<i64>(1)?,
                         row.try_get_by_index::<String>(5)?,
-                        DebtOrder {
-                            id,
-                            issued_at: row.try_get_by_index(2)?,
-                            remaining: sub(
-                                add(price, Money::from_kopecks(row.try_get_by_index(7)?))?,
-                                discount,
-                            )?,
-                        },
+                        row.try_get_by_index::<Option<NaiveDateTime>>(2)?,
+                        input,
                     ))
                 }
             };
             if let Some(amount) = row.try_get_by_index::<Option<i64>>(6)? {
-                order.remaining = sub(order.remaining, Money::from_kopecks(amount))?;
+                input.paid = add(input.paid, Money::from_kopecks(amount))?;
             }
         }
+        let mut review = Vec::new();
         let mut clients = BTreeMap::new();
         let mut total = Money::ZERO;
-        for (client_id, client_name, order) in orders.into_values() {
+        for (id, (client_id, client_name, issued_at, input)) in orders {
+            let totals =
+                calculate_settlement(input).map_err(|e| CoreError::Internal(e.to_string()))?;
+            if totals.needs_review {
+                let reason = match (input.price, input.kind) {
+                    (None, _) => "Стоимость не указана",
+                    (_, SettlementKind::Settled | SettlementKind::Waived) => "Изменились платежи",
+                    _ => "Изменились условия расчёта",
+                }
+                .to_owned();
+                review.push(ReviewOrder {
+                    id,
+                    client_id,
+                    client_name,
+                    issued_at,
+                    remaining: totals.balance,
+                    reason,
+                });
+                continue;
+            }
+            let order = DebtOrder {
+                id,
+                issued_at,
+                remaining: totals.debt,
+            };
             if order.remaining <= Money::ZERO {
                 continue;
             }
@@ -124,6 +180,10 @@ impl Core {
                 .cmp(&a.total)
                 .then_with(|| a.client_name.cmp(&b.client_name))
         });
-        Ok(DebtReport { total, clients })
+        Ok(DebtReport {
+            total,
+            clients,
+            review,
+        })
     }
 }

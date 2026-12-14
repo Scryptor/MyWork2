@@ -54,10 +54,10 @@ async function selectPeriod(page: Page, name: string) {
 	await expect(dialog).toBeHidden();
 }
 
-async function issue(api: APIRequestContext, id: number, version: number) {
+async function issue(api: APIRequestContext, id: number, version: number, paid = 0) {
 	const issued = await api.post(`/api/v1/orders/${id}/issue?version=${version}`, {
 		headers: { 'Content-Type': 'application/json' },
-		data: {}
+		data: { expected_paid: paid, settlement: { kind: 'collectible' } }
 	});
 	expect(issued.ok(), await issued.text()).toBe(true);
 }
@@ -442,7 +442,7 @@ test('debts group issued orders by client and refresh after the order closes', a
 		const second = await createOrder(api, { client: { existing: first.client_id } });
 		for (const order of [first, second]) {
 			const patched = await patchOrder(api, order.id, { final_price: 40_000, discount: 5_000 });
-			await issue(api, order.id, patched.version);
+			await issue(api, order.id, patched.version, order.prepayment);
 		}
 		await page.goto('/reports');
 		await page.getByRole('tab', { name: 'Долги' }).click();

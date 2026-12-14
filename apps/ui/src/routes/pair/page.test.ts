@@ -34,6 +34,28 @@ it('сохраняет отдельный вход и передаёт шест�
 	expect(getToken()).toBe('phone');
 	expect(JSON.parse(localStorage.getItem('mw.session')!)).toEqual({ token: 'phone', user_id: 10 });
 });
+it('после ошибки открывает новый QR в той же вкладке и снова ждёт ввод PIN', async () => {
+	history.replaceState(null, '', '/pair#' + key);
+	api.redeemLogin.mockRejectedValueOnce(new Error('unauthorized'));
+	render(Pair);
+	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '000001');
+	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
+	await screen.findByText(/Не удалось войти/);
+
+	const next = '2d'.repeat(32);
+	history.replaceState(null, '', '/pair#' + next);
+	window.dispatchEvent(new HashChangeEvent('hashchange'));
+	const field = await screen.findByLabelText('Код с компьютера');
+	expect(location.hash).toBe('');
+	expect(field).toHaveValue('');
+	expect(api.redeemLogin).toHaveBeenCalledOnce();
+	api.redeemLogin.mockResolvedValueOnce({ token: 'new-phone', user: { login: 'test', id: 10 } });
+	await userEvent.type(field, '100002');
+	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
+	await waitFor(() => expect(getToken()).toBe('new-phone'));
+	expect(api.redeemLogin).toHaveBeenLastCalledWith(next, '100002');
+});
+
 it('отказ не отменяет прежний вход и предлагает получить новый QR', async () => {
 	setToken('previous', false, 2);
 	history.replaceState(null, '', '/pair#' + key);

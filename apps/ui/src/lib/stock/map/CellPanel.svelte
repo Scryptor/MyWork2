@@ -1,6 +1,7 @@
 <!-- The panel of a cell of the map (plan 8.6): what lies in it, «Положить сюда…» and the sticker of the cell.
      Which cell is open lives in the address of «Склад» (`cell=`); the panel only reads and tells. -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import Printer from '@lucide/svelte/icons/printer';
 	import { untrack } from 'svelte';
 	import type { StockCellRef } from '$api/StockCellRef';
@@ -49,6 +50,10 @@
 	let putting = $state(false);
 	let showAll = $state(false);
 	const code = $derived(target?.code);
+	const buyouts = $derived(
+		racks.find((r) => r.id === target?.ref.rack_id)?.cells.find((c) => c.code === code)?.buyouts ??
+			[]
+	);
 	const filtered = $derived(category !== null && !showAll);
 	const restockOnly = $derived(restock && !showAll);
 
@@ -117,6 +122,11 @@
 			{/if}
 			<Button icon={Printer} onclick={print}>{t.printSticker}</Button>
 		</div>
+		{#each buyouts as orderId (orderId)}
+			<Button href={resolve(`orders/${orderId}`)}
+				>{ru.settlement.buyout} · {ru.reports.orderNumber(orderId)}</Button
+			>
+		{/each}
 		<Section title={restockOnly ? ru.stock.restock : filtered ? t.cellFiltered : t.cellItems}>
 			{#snippet actions()}
 				{#if category !== null}
@@ -130,7 +140,11 @@
 			{:else if items === null}
 				<Skeleton />
 			{:else if items.length === 0}
-				<p class="hint">{filtered ? t.cellNoMatch : restockOnly ? t.cellNoRestock : t.cellEmpty}</p>
+				{#if !buyouts.length || filtered || restockOnly}
+					<p class="hint">
+						{filtered ? t.cellNoMatch : restockOnly ? t.cellNoRestock : t.cellEmpty}
+					</p>
+				{/if}
 			{:else}
 				<ul>
 					{#each items as i (i.id)}

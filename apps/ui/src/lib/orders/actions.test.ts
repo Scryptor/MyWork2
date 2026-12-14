@@ -17,6 +17,7 @@ import {
 	type OrderField
 } from './editor.svelte.js';
 import type { OrderPaymentsState } from './payments.svelte.js';
+import { settlement } from './payments.test-helper.js';
 
 const orders = vi.hoisted(() => ({
 	issueOrder: vi.fn(),
@@ -377,6 +378,22 @@ describe('payments at issue', () => {
 		expect(load).toHaveBeenCalledOnce();
 	});
 
+	it('после отказа старого сервера не повторяет выдачу без решения', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		const error = new ApiError(422, 'validation', 'Неизвестное поле settlement', null);
+		orders.issueOrder.mockRejectedValueOnce(error);
+		await expect(
+			actions.issue({ ...values, payment: null, settlement: { kind: 'collectible' } })
+		).rejects.toBe(error);
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
+			expected_paid: 50_000,
+			settlement: { kind: 'collectible' }
+		});
+		expect(orders.changeStatus).not.toHaveBeenCalled();
+		expect(actions.issueOpen).toBe(true);
+	});
+
 	it('отправляет заключение и доплату одним запросом, не меняет заказ до выдачи', async () => {
 		const { actions } = setup();
 		actions.openIssue();
@@ -559,6 +576,30 @@ describe('payments at issue', () => {
 		expect(print.printDocument).not.toHaveBeenCalled();
 	});
 
+	it('после обрыва связи показывает подтверждённый выкуп без предложения напечатать акт', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		orders.issueOrder.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+		orders.getOrder.mockResolvedValueOnce({
+			...issued,
+			settlement: settlement('buyout', { buyout: 400_000 })
+		});
+		await actions.issue({
+			buyout: {
+				amount: 400_000,
+				diagnostic_price: 50_000,
+				master_user_id: 2,
+				reason: 'Согласовали'
+			},
+			payment: null,
+			printAct: false
+		});
+		expect(orders.issueOrder).toHaveBeenCalledOnce();
+		expect(toast.items.at(-1)?.message).toContain('выкуп');
+		expect(toast.items.at(-1)?.message).not.toContain('распечатать');
+		expect(print.printDocument).not.toHaveBeenCalled();
+	});
+
 	it('sends payment to /issue and reads payments again', async () => {
 		const { actions, load } = setup();
 		expect(actions.paid).toBe(50_000);
@@ -572,9 +613,10 @@ describe('payments at issue', () => {
 
 	it('protects a manually entered payment with the same displayed paid total', async () => {
 		const { actions } = setup();
-		await actions.issue({ ...values, payment: 15_000 });
+		await actions.issue({ ...values, payment: 15_000, settlement: { kind: 'collectible' } });
 		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
 			payment: 15_000,
+			settlement: { kind: 'collectible' },
 			expected_paid: 50_000
 		});
 	});
@@ -582,14 +624,39 @@ describe('payments at issue', () => {
 	it('при отказе от оплаты передаёт показанную сумму платежей вместе с выбранным статусом', async () => {
 		const { actions } = setup();
 		await actions.pickStatus(4, 3);
-		await actions.issue({ ...values, payment: null });
+		await actions.issue({ ...values, payment: null, settlement: { kind: 'collectible' } });
 		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
 			status_id: 4,
+			settlement: { kind: 'collectible' },
 			expected_paid: 50_000
 		});
 		expect(orders.changeStatus).not.toHaveBeenCalled();
 	});
 
+	it('сохраняет выкуп без правки полей ремонта, акта и обычной отмены', async () => {
+		const { actions } = setup();
+		const buyout = {
+			amount: 400_000,
+			diagnostic_price: 50_000,
+			master_user_id: 2,
+			reason: 'На запчасти'
+		};
+		orders.issueOrder.mockResolvedValueOnce({
+			order: { ...issued, settlement: settlement('buyout', { buyout: 400_000 }) },
+			replayed: false
+		});
+		await actions.issue({ buyout, payment: null, printAct: false });
+		expect(orders.issueOrder).toHaveBeenCalledExactlyOnceWith(7, 1, {
+			buyout,
+			expected_paid: 50_000
+		});
+		expect(orders.updateOrder).not.toHaveBeenCalled();
+		expect(print.printDocument).not.toHaveBeenCalled();
+		expect(actions.menuItems).toEqual([]);
+		expect(toast.items.some((item) => item.action)).toBe(false);
+		await actions.print('issue_act');
+		expect(print.printDocument).not.toHaveBeenCalled();
+	});
 	it('при нулевом остатке проверяет сумму уже внесённых платежей', async () => {
 		const { actions, payments } = setup();
 		payments.paid = initial.final_price!;

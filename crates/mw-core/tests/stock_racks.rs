@@ -413,3 +413,75 @@ async fn racks_need_stock_rights() {
         denied(t.core.reorder_stock_racks(&viewer, &[b.id], None).await);
     }
 }
+
+#[tokio::test]
+async fn buyout_keeps_storage_until_release() -> Result<(), CoreError> {
+    use mw_core::{OrderPatch, StockCellRef};
+    for t in cores().await {
+        let rack = make(&t, new_rack("G", "", 1, 1)).await;
+        let cell = StockCellRef {
+            rack_id: rack.id,
+            shelf: 1,
+            cell: 1,
+        };
+        let c = &t.core;
+        let order = c.create_order(&admin(), common::sample_new_order()).await?;
+        let place = |at| OrderPatch {
+            storage_cell: Some(at),
+            ..Default::default()
+        };
+        let stored = c
+            .update_order(&admin(), order.id, order.version, place(Some(cell)))
+            .await?;
+        let mut changes = c.subscribe_stock_changes(&admin())?;
+        let bought = c
+            .issue_order_with(
+                &admin(),
+                stored.id,
+                stored.version,
+                common::settlements::buyout_request(mw_domain::money::Money::ZERO, None),
+            )
+            .await?;
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        assert_eq!(bought.storage_cell, Some(cell));
+        let racks = list(&t, StockFilter::default()).await;
+        assert_eq!(racks[0].cells[0].buyouts, [order.id]);
+        assert_eq!(racks[0].cells[0].positions, 0);
+        let blind = c
+            .update_stock_rack(
+                &actor_with(&[Permission::StockEdit]),
+                rack.id,
+                StockRackPatch::default(),
+            )
+            .await?;
+        assert!(blind.cells[0].buyouts.is_empty());
+        assert!(matches!(
+            c.delete_stock_rack(&admin(), rack.id).await,
+            Err(CoreError::InUse(_))
+        ));
+        for permission in [Permission::OrdersEdit, Permission::StockView] {
+            assert!(matches!(
+                c.update_order(
+                    &actor_with(&[permission]),
+                    order.id,
+                    bought.version,
+                    place(None)
+                )
+                .await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        let editor = actor_with(&[Permission::OrdersEdit, Permission::StockView]);
+        c.update_order(&editor, order.id, bought.version, place(None))
+            .await?;
+        assert!(changes.has_changed().unwrap());
+        assert!(
+            list(&t, StockFilter::default()).await[0].cells[0]
+                .buyouts
+                .is_empty()
+        );
+        c.delete_stock_rack(&admin(), rack.id).await?;
+    }
+    Ok(())
+}

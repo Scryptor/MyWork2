@@ -71,7 +71,7 @@ describe('orderColumns', () => {
 	it.each(['paid', 'remaining'])('%s is a hidden numeric column without sorting', (id) => {
 		expect(columns.find((c) => c.id === id)).toMatchObject({
 			align: 'end',
-			width: 120,
+			width: id === 'paid' ? 120 : 192,
 			hiddenByDefault: true,
 			sortable: false
 		});

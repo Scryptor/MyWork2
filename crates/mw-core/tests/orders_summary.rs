@@ -41,7 +41,7 @@ async fn summary_counts_statuses_and_attention_in_service_only() -> Result<(), C
                 },
             )
             .await?;
-        t.core.issue_order(&admin(), i, 2).await?;
+        common::settlements::issue_on_credit(&t.core, &admin(), i, 2).await?;
         t.core.delete_order(&admin(), gone, 1).await?;
         t.clock.set(start);
 

@@ -8,6 +8,7 @@ const cell = (shelf: number, n: number, positions = 0, found = false) => ({
 	cell: n,
 	code: `B-${shelf}-${n}`,
 	positions,
+	buyouts: [],
 	found
 });
 // 2 shelves of 3 cells; B-1-2 holds 3, B-2-3 holds 1 and is found.
@@ -62,4 +63,16 @@ describe('CellGrid', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'B-2-2, пусто' }));
 		expect(onselect).toHaveBeenCalledWith('B-2-2');
 	});
+});
+
+it('ячейка с выкупом занята даже без товарных позиций', () => {
+	render(CellGrid, {
+		cells: [{ ...cell(1, 1), buyouts: [21] }],
+		shelves: 1,
+		perShelf: 1,
+		label: 'Шкаф B'
+	});
+	const button = screen.getByRole('button', { name: /B-1-1, Выкуп/ });
+	expect(button).toHaveTextContent('Выкуп');
+	expect(button).not.toHaveAccessibleName(/пусто/);
 });

@@ -27,6 +27,7 @@ it('получает и отзывает код от сотрудника, по�
 	const issued = createTicket({ kind: 'draft', draft_key: 'draft' });
 	setToken('otherTab', false, 2);
 	const ticket = await issued;
+	await ticket.status(new AbortController().signal);
 	await openCamera('photo-key');
 	await redeemLogin('login-key', '001020');
 	await ticket.revoke();
@@ -36,6 +37,7 @@ it('получает и отзывает код от сотрудника, по�
 			token: 'Bearer workstation',
 			body: { kind: 'draft', draft_key: 'draft' }
 		},
+		{ url: '/api/v1/mobile/status', token: 'Bearer workstation', body: { code: 'photo-key' } },
 		{ url: '/api/v1/mobile/camera', token: null, body: { code: 'photo-key' } },
 		{ url: '/api/v1/mobile/login', token: null, body: { code: 'login-key', pin: '001020' } },
 		{

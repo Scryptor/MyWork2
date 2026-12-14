@@ -84,6 +84,20 @@
 					t.ordersHint
 				)}
 			</dl>
+			{#if totals.waiver || totals.buyout}
+				<dl class="agreements">
+					{#if totals.waiver}{@render metric(
+							t.waivers,
+							formatMoney(totals.waiver),
+							t.waiversHint
+						)}{/if}
+					{#if totals.buyout}{@render metric(
+							ru.settlement.payout,
+							formatMoney(totals.buyout),
+							t.buyoutHint
+						)}{/if}
+				</dl>
+			{/if}
 		</div>
 	</section>
 
@@ -125,6 +139,8 @@
 							<th scope="col">{t.columnCosts}</th>
 							<th scope="col">{t.columnProfit}</th>
 							<th scope="col">{t.columnMasterPay}</th>
+							{#if totals.waiver}<th scope="col">{t.waivers}</th>{/if}
+							{#if totals.buyout}<th scope="col">{ru.settlement.payout}</th>{/if}
 						</tr>
 					</thead>
 					<tbody>
@@ -176,6 +192,8 @@
 		<td class="costs num">{formatMoney(x.costs)}</td>
 		<td class="profit num">{formatMoney(x.profit)}</td>
 		<td class="num">{formatMoney(x.master_pay)}</td>
+		{#if totals.waiver}<td class="num">{formatMoney(x.waiver)}</td>{/if}
+		{#if totals.buyout}<td class="num">{formatMoney(x.buyout)}</td>{/if}
 	</tr>
 {/snippet}
 
@@ -194,6 +212,12 @@
 		font-size: var(--text-xl);
 		font-weight: 650;
 		line-height: var(--leading-tight);
+	}
+	.agreements {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: var(--space-3);
+		margin: var(--space-4) 0 0;
 	}
 	.metrics {
 		display: grid;

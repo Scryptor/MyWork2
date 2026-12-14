@@ -7,7 +7,7 @@ mod receipt;
 #[cfg(test)]
 mod tests;
 
-use crate::network::{Network, UpdateGuard};
+use crate::network::{Network, UpdateGuard, UpdateMode};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -161,7 +161,7 @@ impl Updates {
 pub(crate) struct Status {
     current: &'static str,
     platform: &'static str,
-    mode: &'static str,
+    mode: UpdateMode,
     manual: Option<&'static str>,
     installed: Option<Release>,
     interrupted: Option<String>,
@@ -307,12 +307,13 @@ pub(crate) async fn download_update(
 pub(crate) async fn prepare_manual_update(
     app: AppHandle,
     token: String,
+    mode: UpdateMode,
     net: State<'_, Arc<Network>>,
     updates: State<'_, Updates>,
 ) -> Result<Option<String>, String> {
     let task = updates.task()?;
     let _busy = updates.installing();
-    let guard = net.prepare_update(&token).await?;
+    let guard = net.prepare_update(&token, mode).await?;
     if let Some(offer) = task.as_ref() {
         // Ручной путь только подготовлен. Если человек просто открыл старую
         // программу, это не означает сбоя установщика.
@@ -376,6 +377,7 @@ pub(crate) async fn install_update(
     app: AppHandle,
     version: String,
     token: String,
+    mode: UpdateMode,
     net: State<'_, Arc<Network>>,
     updates: State<'_, Updates>,
 ) -> Result<(), String> {
@@ -390,9 +392,9 @@ pub(crate) async fn install_update(
     #[cfg(target_os = "macos")]
     let relaunch = mac_relaunch::prepare(&app)?;
     let _busy = updates.installing();
-    net.check_update(&token).await?;
+    net.check_update(&token, mode).await?;
     let path = receipt_path(&app)?;
-    let guard = net.prepare_update(&token).await?;
+    let guard = net.prepare_update(&token, mode).await?;
     receipt::save(&path, mw_server::product_version(), &offer.package.release)
         .map_err(|_| "Не удалось сохранить заметки к выпуску. Проверьте свободное место.")?;
     crate::geometry::flush(&app);

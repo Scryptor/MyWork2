@@ -1,3 +1,4 @@
+import { settlement } from '#lib/orders/payments.test-helper.js';
 import type { ClientListQuery } from '$api/ClientListQuery';
 import type { ClientPage } from '$api/ClientPage';
 import type { Order } from '$api/Order';
@@ -261,4 +262,27 @@ describe('loadRecent', () => {
 		expect(items[0]).toMatchObject({ client_id: 70, client_name: 'ПЕТРОВ ВИКТОР' });
 		expect(getClient).toHaveBeenCalledTimes(1);
 	});
+});
+
+it('быстрый поиск по номеру показывает фактический долг, остальные результаты различают переплату и неизвестный расчёт', () => {
+	const groups = paletteGroups({
+		query: '7',
+		exact: order(7, {
+			final_price: 500_000,
+			paid: 30_000,
+			settlement: settlement('verified_history', { verified_debt: 80_000 })
+		}),
+		orders: [
+			item(71, { final_price: 200_000, paid: 210_000, settlement: settlement('settled') }),
+			item(72, { final_price: 500_000, settlement: settlement('historical') })
+		],
+		clients: [],
+		stock: [],
+		commands: [],
+		recent: []
+	});
+	const hints = groups[0]!.items.map((i) => i.hint);
+	expect(hints[0]).toMatch(/Долг 500\s₽/);
+	expect(hints[1]).toMatch(/Переплата 100\s₽/);
+	expect(hints[2]).toContain('Расчёт неизвестен');
 });

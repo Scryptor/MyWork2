@@ -8,6 +8,7 @@ import {
 	E2E_ADMIN_LOGIN,
 	E2E_ADMIN_PASSWORD,
 	fetchOrder,
+	issueOnCredit,
 	patchOrder,
 	sessionToken,
 	statusId,
@@ -21,14 +22,6 @@ const reportUrl = (type: string) =>
 	'/reports?tab=handoffs&period=all&t=' + encodeURIComponent(type);
 const team = (page: Page) => page.getByRole('table', { name: 'Сотрудники' });
 const actions = (page: Page) => page.getByRole('list', { name: 'Операции' });
-
-async function issue(api: APIRequestContext, order: Order): Promise<Order> {
-	const result = await api.post(`/api/v1/orders/${order.id}/issue?version=${order.version}`, {
-		data: {}
-	});
-	await expect(result).toBeOK();
-	return result.json();
-}
 
 async function prepare(api: APIRequestContext, order: Order) {
 	return patchOrder(api, order.id, { work_done: 'Чистка', final_price: 10_000 });
@@ -49,7 +42,7 @@ test('без входа шесть операций ведут к трём за�
 			master,
 			status_id: ready
 		});
-		await issue(request, await prepare(request, order));
+		await issueOnCredit(request, await prepare(request, order));
 		ids.push(order.id);
 	}
 
@@ -151,7 +144,7 @@ test('на телефоне гарантийное обращение входи
 		master: uniq('Мастер'),
 		status_id: await statusId(request, 'Готов')
 	});
-	const issued = await issue(request, await prepare(request, order));
+	const issued = await issueOnCredit(request, await prepare(request, order));
 	await expect(
 		await request.post(`/api/v1/orders/${order.id}/warranty-case?version=${issued.version}`, {
 			data: { complaint: 'Не заряжается' }
@@ -249,7 +242,7 @@ test.describe('Рабочие места с входом', () => {
 					});
 					const filled = await prepare(admin, order);
 					if (name === model) batch.push(filled);
-					else await issue(admin, filled);
+					else await issueOnCredit(admin, filled);
 				}
 			} finally {
 				await intake.dispose();
@@ -275,6 +268,12 @@ test.describe('Рабочие места с входом', () => {
 			await technician.getByRole('menuitem', { name: 'Выдан' }).click();
 			const dialog = technician.getByRole('dialog', { name: 'Дата выдачи' });
 			await expect(dialog.getByRole('textbox', { name: /Оплата/ })).toHaveCount(0);
+			await expect(dialog.getByRole('button', { name: 'Не ставить' })).toBeDisabled();
+			for (const { id } of batch)
+				await dialog
+					.getByRole('group', { name: `Заказ № ${id}`, exact: true })
+					.getByRole('checkbox', { name: /Оставить в долг 100\s₽/ })
+					.check();
 			await dialog.getByRole('button', { name: 'Не ставить' }).click();
 			const toasts = technician.getByRole('status', { name: 'Уведомления' });
 			await expect(toasts).toContainText('Статус «Выдан» у 2 заказов');
@@ -294,8 +293,16 @@ test.describe('Рабочие места с входом', () => {
 			await panel.getByRole('button', { name: /^Выдать/ }).click();
 			const issueDialog = technician.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 			await expect(issueDialog).toContainText(`Выдаёт ${master.display_name}`);
+			await expect(
+				issueDialog.getByRole('button', { name: 'Выдать без печати', exact: true })
+			).toBeDisabled();
+			await expect(issueDialog.getByRole('radio', { name: 'Клиент ничего не должен' })).toHaveCount(
+				0
+			);
+			await issueDialog.getByRole('radio', { name: /Оставить в долг 100\s₽/ }).check();
 			await issueDialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 			await expect(issueDialog).toBeHidden();
+			expect((await fetchOrder(admin, id)).settlement?.kind).toBe('collectible');
 
 			await expect(counts(receiver.display_name)).toHaveText(['3', '0']);
 			await expect(counts('Администратор')).toHaveText(['0', '1']);

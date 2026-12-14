@@ -440,6 +440,9 @@ async fn list_rows_carry_the_paid_sum() -> Result<(), CoreError> {
                 &admin(),
                 a.id,
                 NewOrderPayment {
+                    expected_version: None,
+                    expected_paid: None,
+                    expected_decision: None,
                     payment_method: None,
                     payment_time: None,
                     day: t.core.now().date(),

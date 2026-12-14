@@ -6,6 +6,7 @@ import type { StatusChange } from '$api/StatusChange';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { item, order } from '#lib/app/fixtures.test-helper.js';
+import { onOrderPaid } from './events.js';
 import {
 	bulkErrorMessage,
 	failureText,
@@ -222,6 +223,50 @@ function harness() {
 const statusName = (id: number) => ({ 1: 'Принят', 3: 'Готов', 4: 'Выдан' })[id] ?? '';
 
 describe('performBulk', () => {
+	it('после приёма платежа обновляет остаток и решение по версии выданного заказа', async () => {
+		const { api, issue } = fakeServer([order(1, { final_price: 10_000 })]);
+		const result = order(1, {
+			version: 2,
+			status_id: 4,
+			paid: 5_000,
+			settlement: {
+				kind: 'collectible',
+				waiver: 0,
+				buyout: 0,
+				reason: '',
+				decision_id: 44,
+				verified_debt: 0,
+				verified_paid: 0,
+				can_verify: false
+			}
+		});
+		issue.mockResolvedValueOnce({ order: result, replayed: false });
+		const paid = vi.fn();
+		const off = onOrderPaid(paid);
+		try {
+			await performBulk(
+				[item(1, { final_price: 10_000 })],
+				{
+					kind: 'status',
+					statusId: 4,
+					stamp: true,
+					requests: new Map([
+						[1, { expected_paid: 0, payment: 5_000, settlement: { kind: 'collectible' } }]
+					])
+				},
+				{ statusName, canClearIssuedAt: true },
+				{ api, issue, ...harness().deps }
+			);
+			expect(paid).toHaveBeenCalledExactlyOnceWith(1, {
+				paid: 5_000,
+				prepayment: 0,
+				order_version: 2,
+				settlement: result.settlement
+			});
+		} finally {
+			off();
+		}
+	});
 	it('one undo puts back the status of each order', async () => {
 		const { api, db, issue } = fakeServer([order(1, { status_id: 1 }), order(2, { status_id: 3 })]);
 		const h = harness();
@@ -342,7 +387,7 @@ describe('performBulk', () => {
 		await performBulk(
 			[item(1, { status_id: 3 }), item(2, { status_id: 4 })],
 			{ kind: 'status', statusId: 5, stamp: false, requests: new Map([[1, {}]]) },
-			{ statusName, canClearIssuedAt: true },
+			{ statusName, canClearIssuedAt: true, isIssued: (id) => id === 4 },
 			{ api, issue, ...h.deps }
 		);
 		expect(issue).toHaveBeenCalledExactlyOnceWith(1, 1, { status_id: 5, stamp_issued_at: false });
@@ -641,5 +686,44 @@ it('без кассы отменяет только успешную выдач�
 		status_id: 1,
 		stamp_issued_at: false,
 		undo_issue_version: issued.version
+	});
+});
+
+it('в группе не меняет статус у заказа без решения, с уступкой или выкупом', async () => {
+	const { api, issue } = fakeServer([1, 2, 3, 4].map((id) => order(id, { final_price: 10_000 })));
+	const h = harness();
+	const result = await performBulk(
+		[1, 2, 3, 4].map((id) => item(id, { final_price: 10_000 })),
+		{
+			kind: 'status',
+			statusId: 4,
+			stamp: false,
+			requests: new Map<number, IssueRequest>([
+				[2, { expected_paid: 0, settlement: { kind: 'waived', reason: 'Гарантия' } }],
+				[
+					3,
+					{
+						expected_paid: 0,
+						buyout: {
+							amount: 400_000,
+							diagnostic_price: 0,
+							reason: 'Согласовано',
+							master_user_id: null
+						}
+					}
+				],
+				[4, { expected_paid: 0, settlement: { kind: 'collectible' } }]
+			])
+		},
+		{ statusName, canClearIssuedAt: false, isIssued: (id) => id === 4 },
+		{ api, issue, ...h.deps }
+	);
+	expect(result.failed.map((f) => f.id)).toEqual([1, 2, 3]);
+	expect(api.changeStatus).not.toHaveBeenCalled();
+	expect(issue).toHaveBeenCalledExactlyOnceWith(4, 1, {
+		status_id: 4,
+		stamp_issued_at: false,
+		expected_paid: 0,
+		settlement: { kind: 'collectible' }
 	});
 });

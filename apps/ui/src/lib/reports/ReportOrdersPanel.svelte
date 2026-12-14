@@ -81,11 +81,13 @@
 	>
 {/snippet}
 
-{#snippet sums(values: Pick<ReportTotals, 'revenue' | 'costs' | 'profit'>)}
+{#snippet sums(values: Pick<ReportTotals, 'revenue' | 'costs' | 'profit' | 'waiver' | 'buyout'>)}
 	<span class="sums">
 		{@render money(t.revenue, values.revenue)}
 		{@render money(t.costs, values.costs)}
 		{@render money(t.profit, values.profit)}
+		{#if values.waiver}{@render money(ru.settlement.waiver, values.waiver)}{/if}
+		{#if values.buyout}{@render money(ru.settlement.payout, values.buyout)}{/if}
 	</span>
 {/snippet}
 

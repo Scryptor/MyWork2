@@ -362,9 +362,7 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
                 },
             )
             .await?;
-        t.core
-            .issue_order(&admin(), order.id, order.version)
-            .await?;
+        settlements::issue_on_credit(&t.core, &admin(), order.id, order.version).await?;
         let out = text(&t, request(DocumentKind::IssueAct, Some(order.id))).await;
         assert_twice(
             t.label,
@@ -2014,6 +2012,123 @@ async fn act_headers_follow_the_point_of_intake_and_of_pickup() -> Result<(), Co
                 "По будням".into(),
                 "765-43-21".into(),
             ],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn buyout_does_not_print_a_customer_handoff() -> Result<(), CoreError> {
+    for t in cores().await {
+        let order = settlements::buyout(&t.core, Money::ZERO).await?;
+        let other = t.core.create_order(&admin(), sample_new_order()).await?;
+        for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
+            assert_validation(
+                t.core
+                    .export_document(&admin(), request(kind, Some(order.id)), DocumentOutput::Pdf)
+                    .await,
+                &[("kind", "not_allowed")],
+            );
+            t.core
+                .save_document_template(
+                    &admin(),
+                    kind,
+                    mw_core::TemplateSave {
+                        template: mw_docs::standard_template(kind),
+                        version: 0,
+                    },
+                )
+                .await?;
+            assert_validation(
+                t.core
+                    .render_document(&admin(), request(kind, Some(order.id)))
+                    .await
+                    .map(|_| ()),
+                &[("kind", "not_allowed")],
+            );
+            assert_validation(
+                t.core
+                    .export_documents(&admin(), batch(kind, vec![other.id, order.id]))
+                    .await,
+                &[("kind", "not_allowed")],
+            );
+        }
+        assert!(
+            text(&t, request(DocumentKind::Sticker, Some(order.id)))
+                .await
+                .contains("Samsung")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn issue_act_shows_waiver_and_preserves_original_price() -> Result<(), CoreError> {
+    for t in cores().await {
+        let order = settlements::waive_balance(&t.core).await?;
+        let out = text(&t, request(DocumentKind::IssueAct, Some(order.id))).await;
+        assert_twice(
+            t.label,
+            &out,
+            &[
+                format!("Стоимость{}", sum("3 600_руб.")),
+                format!("Скидка{}", sum("100_руб.")),
+                format!("Уступка{}", sum("2 000_руб.")),
+                format!("К оплате{}", sum("1 000_руб.")),
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_issue_act_shows_verified_history_after_payment() -> Result<(), CoreError> {
+    use mw_docs::model::{Align, Block, BlockBody, CopyFilter};
+    for t in cores().await {
+        t.core
+            .import_bundle(&admin(), sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let kind = DocumentKind::IssueAct;
+        let mut template = mw_docs::standard_template(kind);
+        template.blocks.push(Block {
+            copies: CopyFilter::Both,
+            body: BlockBody::Text {
+                text: "Остаток {заказ.остаток}, оплачено {заказ.оплачено}".into(),
+                size_pt: None,
+                bold: false,
+                align: Align::Left,
+                one_line: false,
+                frame: false,
+                numbered: false,
+            },
+        });
+        t.core
+            .save_document_template(
+                &admin(),
+                kind,
+                mw_core::TemplateSave {
+                    template,
+                    version: 0,
+                },
+            )
+            .await?;
+        let out = text(&t, request(kind, Some(5))).await;
+        assert_twice(
+            t.label,
+            &out,
+            &[format!("Остаток —, оплачено {}", sum("500_руб."))],
+        );
+        settlements::verify_history(&t.core).await?;
+        settlements::pay_after_verification(&t.core).await?;
+        let out = text(&t, request(kind, Some(5))).await;
+        assert_twice(
+            t.label,
+            &out,
+            &[format!(
+                "Остаток {}, оплачено {}",
+                sum("500_руб."),
+                sum("800_руб.")
+            )],
         );
     }
     Ok(())

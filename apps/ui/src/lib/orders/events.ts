@@ -22,7 +22,8 @@ export function onOrderChanged(fn: Listener): () => void {
 	};
 }
 
-export type PaymentSums = Pick<OrderPayments, 'prepayment' | 'paid'>;
+export type PaymentSums = Pick<OrderPayments, 'prepayment' | 'paid'> &
+	Partial<Pick<OrderPayments, 'settlement' | 'order_version'>>;
 type PaidListener = (orderId: number, sums: PaymentSums) => void;
 
 let paidListeners: PaidListener[] = [];

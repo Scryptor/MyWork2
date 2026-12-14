@@ -191,3 +191,22 @@ async fn only_the_original_cashier_can_reconcile_a_lost_reply() {
         assert_eq!(t.get(&path, Some(&token)).await.body["paid"], 0);
     }
 }
+
+#[tokio::test]
+async fn stale_card_cannot_take_a_payment_for_a_changed_order() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let o = create_order(&t, &token, new_order("Анна", "", "Телефон", "К1")).await;
+        let url = format!("/api/v1/orders/{}/payments", o["id"]);
+        let body = |v| json!({"expected_version":v,"day":"2026-11-11","amount":100,"received_by":"","request_key":"version-1"});
+        let stale = t
+            .send(Method::POST, &url, Some(&token), Some(body(0)))
+            .await;
+        assert_eq!(stale.status, 409, "{}", stale.body);
+        let ok = t
+            .send(Method::POST, &url, Some(&token), Some(body(1)))
+            .await;
+        assert_eq!(ok.status, 200, "{}", ok.body);
+        assert_eq!(ok.body["payments"].as_array().unwrap().len(), 1);
+    }
+}

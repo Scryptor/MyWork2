@@ -6,8 +6,8 @@ import {
 	createOrder,
 	fetchOrder,
 	fetchPayments,
+	issueOnCredit,
 	patchOrder,
-	setStatus,
 	statusId,
 	uniq,
 	uniqPhone
@@ -214,8 +214,11 @@ test('Ctrl/⌘P in the panel opens the intake act, not the browser’s printing'
 test('Ctrl/⌘P on the card of an issued order opens its issue act', async ({ page, request }) => {
 	const printing = await watchBrowserPrinting(page);
 	const o = await createOrder(request, { model: uniq('M'), master: 'Тестов' });
-	await patchOrder(request, o.id, { work_done: 'Замена разъёма', final_price: 150000 });
-	await setStatus(request, o.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, o.id, {
+		work_done: 'Замена разъёма',
+		final_price: 150000
+	});
+	await issueOnCredit(request, filled);
 	await page.goto(`/orders/${o.id}`);
 	await expect(page.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 	await page.keyboard.press(`${await mod(page)}+KeyP`);
@@ -226,7 +229,7 @@ test('Ctrl/⌘P on the card of an issued order opens its issue act', async ({ pa
 test.describe('intake', () => {
 	const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Новый заказ' });
 
-	async function accept(page: Page, act: boolean, browserName: string, withSticker = false) {
+	async function fillIntake(page: Page) {
 		await page.goto('/orders');
 		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 		await page.keyboard.press('n');
@@ -238,6 +241,16 @@ test.describe('intake', () => {
 		await sheet.getByRole('combobox', { name: /^Бренд/ }).fill('Тест');
 		await sheet.getByRole('combobox', { name: /^Модель/ }).fill('Модель 1');
 		await sheet.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
+		// В быстром браузере поля уже заполнены, пока панель ещё движется.
+		// Сравниваем координаты кнопок только после окончания выезда.
+		await sheet.evaluate(async (el) => {
+			await Promise.all(el.getAnimations().map((animation) => animation.finished));
+		});
+		return sheet;
+	}
+
+	async function accept(page: Page, act: boolean, browserName: string, withSticker = false) {
+		const sheet = await fillIntake(page);
 		const switches = sheet.getByRole('group', { name: 'Печать после приёма' });
 		const actSwitch = switches.getByRole('switch', { name: 'Акт приёма' });
 		const sticker = switches.getByRole('switch', { name: 'Наклейка' });
@@ -267,6 +280,29 @@ test.describe('intake', () => {
 		await expect(accepted).toBeVisible();
 		return Number((await accepted.textContent())?.replace(/\D/g, ''));
 	}
+
+	test('«Ещё устройство» открывает акт принятого заказа и возвращает к следующему устройству', async ({
+		page
+	}) => {
+		const sheet = await fillIntake(page);
+		const next = sheet.getByRole('button', { name: 'Ещё устройство' });
+		await expectBeside(sheet.getByRole('button', { name: 'Отмена' }), next);
+		await expectBeside(next, sheet.getByRole('button', { name: /^Принять/ }));
+		const saved = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/orders'
+		);
+		await next.click();
+		const { id } = await (await saved).json();
+		const act = previewOf(page, `Акт приёма · № ${id}`);
+		await expectPage(act);
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await page.keyboard.press('Escape');
+		await expect(act).toBeHidden();
+		const type = sheet.getByRole('combobox', { name: /^Тип устройства/ });
+		await expect(type).toBeFocused();
+		await expect(type).not.toHaveAttribute('aria-invalid', 'true');
+		await expect(sheet.getByRole('switch', { name: 'Акт приёма' })).toBeChecked();
+	});
 
 	test('with «Акт приёма» on, the act opens in the preview after the order is saved', async ({
 		page,
@@ -378,8 +414,11 @@ test('«Принять по гарантии» with its switch opens the warrant
 	request
 }) => {
 	const o = await createOrder(request, { model: uniq('M'), master: 'Тестов' });
-	await patchOrder(request, o.id, { work_done: 'Замена разъёма', final_price: 150000 });
-	await setStatus(request, o.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, o.id, {
+		work_done: 'Замена разъёма',
+		final_price: 150000
+	});
+	await issueOnCredit(request, filled);
 	await page.goto(`/orders/${o.id}`);
 	await expect(page.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 	await page.getByRole('button', { name: 'Ещё действия' }).click();
@@ -402,8 +441,11 @@ test('«Выдать и напечатать» после гарантийног
 }) => {
 	const m = uniq('M');
 	const o = await createOrder(request, { model: m, master: 'Тестов' });
-	await patchOrder(request, o.id, { work_done: 'Замена разъёма', final_price: 150000 });
-	const issued = await setStatus(request, o.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, o.id, {
+		work_done: 'Замена разъёма',
+		final_price: 150000
+	});
+	const issued = await issueOnCredit(request, filled);
 	const warranty = await request.post(
 		`/api/v1/orders/${o.id}/warranty-case?version=${issued.version}`,
 		{ data: { complaint: 'Снова не заряжается' } }

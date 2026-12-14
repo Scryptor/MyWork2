@@ -260,6 +260,7 @@ impl Core {
         }
 
         if (current.kind == StatusKind::Issued.as_str()) != (kind == StatusKind::Issued.as_str()) {
+            crate::orders::reclassify(&tx, id, kind == StatusKind::Issued.as_str()).await?;
             crate::orders::restage_payments_for_status(&tx, id).await?;
         }
         let mut active: status::ActiveModel = current.into();

@@ -174,6 +174,7 @@ fn issue_rows() -> Vec<FieldRow> {
         row("Стоимость", "{заказ.стоимость}"),
         optional_row("За срочность", "{заказ.срочность}"),
         optional_row("Скидка", "{заказ.скидка}"),
+        optional_row("Уступка", "{заказ.уступка}"),
         optional_row("Предоплата", "{заказ.предоплата}"),
         FieldRow {
             bold: true,

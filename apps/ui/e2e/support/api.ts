@@ -205,6 +205,16 @@ export async function fetchPayments(
 	return json<OrderPayments>(await request.get(`/api/v1/orders/${id}/payments`));
 }
 
+/** Подготовка выдачи без оплаты с явным решением для остатка. */
+export async function issueOnCredit(request: APIRequestContext, order: Order): Promise<Order> {
+	const { paid } = await fetchPayments(request, order.id);
+	return json<Order>(
+		await request.post(`/api/v1/orders/${order.id}/issue?version=${order.version}`, {
+			data: { expected_paid: paid, settlement: { kind: 'collectible' } }
+		})
+	);
+}
+
 /** Sets a status through the API with the order's current version. */
 export async function setStatus(
 	request: APIRequestContext,

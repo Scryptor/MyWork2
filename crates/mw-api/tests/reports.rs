@@ -38,7 +38,22 @@ async fn two_issued(t: &TestApi, token: &str, brand: &str) {
             )
             .await
             .unwrap();
-        t.core.issue_order(&admin, id, o.version).await.unwrap();
+        t.core
+            .issue_order_with(
+                &admin,
+                id,
+                o.version,
+                mw_core::IssueRequest {
+                    expected_paid: Some(Money::ZERO),
+                    settlement: Some(mw_core::IssueSettlement {
+                        kind: mw_core::IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
     }
 }
 

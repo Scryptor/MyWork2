@@ -5,6 +5,8 @@ import {
 	createOrder,
 	deleteOrder,
 	fetchOrder,
+	fetchPayments,
+	issueOnCredit,
 	patchOrder,
 	setStatus,
 	statusId,
@@ -269,14 +271,7 @@ test('warranty case on an issued order', async ({ page, request }) => {
 		master: 'Тестов'
 	});
 	const filled = await patchOrder(request, o.id, { work_done: 'Чистка', final_price: 100000 });
-	const issuedResponse = await request.post(
-		`/api/v1/orders/${o.id}/issue?version=${filled.version}`,
-		{
-			headers: { 'Content-Type': 'application/json' },
-			data: {}
-		}
-	);
-	expect(issuedResponse.ok(), await issuedResponse.text()).toBe(true);
+	await issueOnCredit(request, filled);
 	const issuedAt = (await fetchOrder(request, o.id)).issued_at;
 	expect(issuedAt).not.toBeNull();
 
@@ -667,8 +662,8 @@ test('срок с выдачи виден в панели и карточке и
 		status_id: await statusId(request, 'Готов')
 	});
 	const today = parseDate(order.received_at.slice(0, 10));
-	await patchOrder(request, order.id, { work_done: 'Чистка', final_price: 100000 });
-	await setStatus(request, order.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, order.id, { work_done: 'Чистка', final_price: 100000 });
+	await issueOnCredit(request, filled);
 	await patchOrder(request, order.id, {
 		received_at: today.subtract({ days: 8 }).toString() + 'T09:00:00',
 		issued_at: today.subtract({ days: 6 }).toString() + 'T18:00:00'
@@ -767,4 +762,82 @@ test('выбор точки выдачи и ячейки в карточке', a
 	await page.getByRole('option', { name: shop, exact: true }).click();
 	await expect.poll(async () => (await fetchOrder(request, o.id)).pickup_point_id).toBe(point.id);
 	expect((await fetchOrder(request, o.id)).service_point_id).toBeNull();
+});
+
+test('выкуп сохраняется без акта и платежа, отдельная отмена возвращает заказ в работу', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, {
+		model: uniq('Выкуп'),
+		status_id: await statusId(request, 'Готов')
+	});
+	await openCard(page, order.id);
+	const card = cardOf(page);
+	await card.getByRole('button', { name: /^Выдать/ }).click();
+	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
+	await issue.getByRole('combobox', { name: 'Результат' }).click();
+	await page.getByRole('option', { name: 'Выкуп сервисом' }).click();
+	await expect(issue.getByRole('button', { name: /^Выдать/ })).toHaveCount(0);
+	await issue.getByRole('textbox', { name: /Сумма выкупа/ }).fill('4000');
+	await issue.getByRole('textbox', { name: /Пояснение к выкупу/ }).fill('Согласовано на запчасти');
+	await issue.getByRole('button', { name: 'Оформить выкуп' }).click();
+	await expect(issue).toBeHidden();
+	await expect(page.getByRole('dialog', { name: /^Акт выдачи/ })).toHaveCount(0);
+	expect((await fetchPayments(request, order.id)).paid).toBe(0);
+	expect((await fetchOrder(request, order.id)).settlement).toMatchObject({
+		kind: 'buyout',
+		buyout: 400_000
+	});
+	await page.reload();
+	const money = regionOf(page, 'Деньги');
+	await expect(money).toContainText(/Согласовано к выплате.*4\s000\s₽/);
+	await expect(card.getByRole('button', { name: /Принять по гарантии/ })).toHaveCount(0);
+	await card.getByRole('button', { name: 'Печать', exact: true }).click();
+	await expect(page.getByRole('menuitem', { name: 'Наклейка' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: /Акт выдачи/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await money.getByRole('button', { name: /Отменить выкуп/ }).click();
+	const cancel = page.getByRole('dialog', { name: /Отмена выкупа/ });
+	await cancel.getByRole('textbox', { name: /Основание/ }).fill('Договорённость отменена');
+	await cancel.getByRole('button', { name: /Подтвердить/ }).click();
+	await expect(cancel).toBeHidden();
+	await expect(card.getByRole('button', { name: /^Выдать/ })).toBeVisible();
+	expect((await fetchOrder(request, order.id)).status_id).toBe(order.status_id);
+	expect((await fetchPayments(request, order.id)).paid).toBe(0);
+});
+
+test('уступка при частичной оплате показывает выручку и не создаёт лишний платёж', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, {
+		model: uniq('Уступка'),
+		master: 'Тестов',
+		prepayment: 50_000,
+		status_id: await statusId(request, 'Готов')
+	});
+	await patchOrder(request, order.id, { work_done: 'Чистка', final_price: 350_000 });
+	await openCard(page, order.id);
+	await cardOf(page)
+		.getByRole('button', { name: /^Выдать/ })
+		.click();
+	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
+	const amount = issue.getByRole('textbox', { name: 'Сумма оплаты' });
+	await expect(amount).toHaveValue(/^3\s000$/);
+	await amount.fill('1000');
+	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeDisabled();
+	await issue.getByRole('radio', { name: 'Клиент ничего не должен' }).check();
+	await expect(issue).toContainText(/Уступка 2\s000\s₽.*выручка 1\s500\s₽/);
+	await issue.getByRole('combobox', { name: /Основание/ }).click();
+	await page.getByRole('option', { name: 'Гарантия', exact: true }).click();
+	await issue.getByRole('button', { name: 'Выдать без печати' }).click();
+	await expect(issue).toBeHidden();
+	expect(await fetchOrder(request, order.id)).toMatchObject({
+		final_price: 350_000,
+		settlement: { kind: 'waived', waiver: 200_000, reason: 'Гарантия' }
+	});
+	const payments = await fetchPayments(request, order.id);
+	expect(payments.paid).toBe(150_000);
+	expect(payments.payments).toHaveLength(2);
 });

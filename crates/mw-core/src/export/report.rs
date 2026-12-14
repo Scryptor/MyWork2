@@ -54,6 +54,8 @@ fn totals_cells(t: &ReportTotals) -> Vec<Cell> {
         Cell::Money(t.costs),
         Cell::Money(t.profit),
         Cell::Money(t.master_pay),
+        Cell::Money(t.waiver),
+        Cell::Money(t.buyout),
     ]
 }
 
@@ -81,6 +83,8 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
         vec![text("Из них без ремонта"), count(t.without_repair)],
         money("Выручка", t.revenue),
         money("Скидки", t.discounts),
+        money("Уступки", t.waiver),
+        money("Согласовано к выплате за выкуп", t.buyout),
         money("Затраты", t.costs),
         money("Прибыль", t.profit),
         money("Оплата мастерам", t.master_pay),
@@ -120,6 +124,8 @@ fn group_sheet(by: ReportGroupBy, report: &OrderReport) -> Sheet {
             "Затраты",
             "Прибыль",
             "Оплата мастеру",
+            "Уступки",
+            "Согласовано к выплате за выкуп",
         ]
         .map(Column::new)
         .into(),
@@ -165,6 +171,9 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
             "Прибыль",
             "Оплата мастеру",
             "Без ремонта",
+            "Уступка",
+            "Согласовано к выплате за выкуп",
+            "Выручка",
         ]
         .map(Column::new)
         .into(),
@@ -199,6 +208,9 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                     } else {
                         Cell::Empty
                     },
+                    Cell::Money(r.waiver),
+                    Cell::Money(r.buyout),
+                    Cell::Money(r.revenue),
                 ]
             })
             .collect(),

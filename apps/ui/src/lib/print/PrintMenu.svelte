@@ -16,6 +16,7 @@
 	let {
 		issued,
 		wasIssued,
+		boughtOut = false,
 		compact = false,
 		variant = 'secondary',
 		onprint,
@@ -25,6 +26,7 @@
 		issued: boolean;
 		/** It has a date of issue: the warranty acts are there too. */
 		wasIssued: boolean;
+		boughtOut?: boolean;
 		/** Only the icon (a phone). */
 		compact?: boolean;
 		variant?: 'ghost' | 'secondary';
@@ -36,8 +38,8 @@
 	const t = ru.print;
 
 	const items = $derived.by<MenuItem[]>(() => {
-		const kinds = menuDocuments(wasIssued);
-		const main = shortcutKind(issued);
+		const kinds = menuDocuments(wasIssued, boughtOut);
+		const main = shortcutKind(issued && !boughtOut);
 		const item = (kind: DocumentKind): MenuItem => ({
 			label: canPrintDirectly()
 				? t.menuCopies(documentName(kind), printTarget(kind).copies)

@@ -15,11 +15,12 @@ async fn update_on_client_needs_no_server_and_cannot_switch_mode_while_installin
         ..Default::default()
     };
     let net = Network::start(data.path(), data.path(), None, settings).await;
-    assert_eq!(net.update_mode().await, "client");
-    net.check_update("").await.unwrap();
-    let guard = net.prepare_update("").await.unwrap();
+    assert_eq!(net.update_mode().await, UpdateMode::Client);
+    assert!(net.prepare_update("", UpdateMode::Host).await.is_err());
+    net.check_update("", UpdateMode::Client).await.unwrap();
+    let guard = net.prepare_update("", UpdateMode::Client).await.unwrap();
     assert!(guard.backup.is_none());
-    assert!(net.prepare_update("").await.is_err());
+    assert!(net.prepare_update("", UpdateMode::Client).await.is_err());
     assert!(net.change_mode().is_err());
     assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
     tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
@@ -37,23 +38,24 @@ async fn update_rechecks_host_configuration_even_after_failed_start() {
             .await
             .unwrap();
         let net = Network::start(data.path(), data.path(), Some(core), Settings::default()).await;
-        assert_eq!(net.update_mode().await, "local");
-        net.check_update("").await.unwrap();
-        assert!(net.check_update("недействительный").await.is_err());
+        assert_eq!(net.update_mode().await, UpdateMode::Local);
+        net.check_update("", UpdateMode::Local).await.unwrap();
+        assert!(
+            net.check_update("недействительный", UpdateMode::Local)
+                .await
+                .is_err()
+        );
         let mut state = net.state.lock().await;
         state.settings.host = Some(8443);
         state.problem = Some("Порт занят".into());
         drop(state);
-        assert_eq!(net.update_mode().await, "host");
+        assert_eq!(net.update_mode().await, UpdateMode::Host);
+        // Локальное подтверждение не даёт прервать работу хоста даже после проверки в интерфейсе.
+        assert!(net.check_update("", UpdateMode::Local).await.is_err());
         assert!(
-            net.check_update("")
-                .await
-                .unwrap_err()
-                .contains("Настройки → Сеть")
+            matches!(net.prepare_update("", UpdateMode::Local).await, Err(message) if message.contains("Режим работы изменился"))
         );
-        assert!(
-            matches!(net.prepare_update("").await, Err(message) if message.contains("Настройки → Сеть"))
-        );
+        net.check_update("", UpdateMode::Host).await.unwrap();
         assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 0);
     }
 }
@@ -94,6 +96,105 @@ async fn login_for_update(core: &Core, login: &str, rights: &[Permission]) -> St
 }
 
 #[tokio::test]
+async fn update_on_host_protects_the_database_and_keeps_network_settings() {
+    use axum::{body::Body, http::Request};
+    for (label, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let db = if label == "sqlite" {
+            let db = mw_db::connect(&mw_db::sqlite_url(&data.path().join("mywork.db")))
+                .await
+                .unwrap();
+            mw_db::migrate(&db).await.unwrap();
+            db
+        } else {
+            db
+        };
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into())
+            .with_backups();
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let denied = login_for_update(&core, "operator", &[Permission::UsersManage]).await;
+        let token = login_for_update(&core, "settings", &[Permission::SettingsManage]).await;
+        // Настоящий HTTPS только на loopback, без объявления тестовой мастерской в сети.
+        let net = Network::start(
+            data.path(),
+            data.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        let host = Host::start(&core, data.path(), data.path(), 0, true)
+            .await
+            .unwrap();
+        let port = host.port;
+        let peer = Peer {
+            vps: None,
+            address: format!("127.0.0.1:{port}"),
+            pin: host.pin.clone(),
+        };
+        {
+            let mut state = net.state.lock().await;
+            state.settings.host = Some(port);
+            state.settings.save(data.path()).unwrap();
+            state.host = Some(host);
+        }
+        let request = || {
+            Request::get("/api/v1/auth/me")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert!(net.check_update(&denied, UpdateMode::Host).await.is_err());
+        assert!(net.prepare_update(&denied, UpdateMode::Host).await.is_err());
+        assert!(net.prepare_update(&token, UpdateMode::Local).await.is_err());
+        net.check_update(&token, UpdateMode::Host).await.unwrap();
+        let active = core.hold_api_access().await;
+        assert!(net.prepare_update(&token, UpdateMode::Host).await.is_err());
+        drop(active);
+        assert_eq!(
+            relay::send(&peer, request()).await.unwrap().status(),
+            StatusCode::OK
+        );
+        if label == "postgres" {
+            // У настольной программы нет локальной копии для выделенного сервера.
+            assert!(net.prepare_update(&token, UpdateMode::Host).await.is_err());
+            assert_eq!(
+                relay::send(&peer, request()).await.unwrap().status(),
+                StatusCode::OK
+            );
+            net.stop().await;
+            continue;
+        }
+        let guard = net.prepare_update(&token, UpdateMode::Host).await.unwrap();
+        mw_core::backups::RestoreSource::inspect(data.path(), guard.backup.as_deref().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            relay::send(&peer, request()).await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(net.change_mode().is_err());
+        // Установщик отказал — доступ возвращается на том же порту без перенастройки.
+        drop(guard);
+        assert_eq!(
+            relay::send(&peer, request()).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let guard = net.prepare_update(&token, UpdateMode::Host).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
+            .await
+            .unwrap();
+        assert!(tls::connect(&peer.address, &peer.pin).await.is_err());
+        assert_eq!(Settings::read(data.path()).unwrap().host, Some(port));
+        drop(guard);
+    }
+}
+
+#[tokio::test]
 async fn update_checks_permissions_again_and_holds_the_local_database_until_shutdown() {
     for (label, db) in mw_db::testing::all_backends().await {
         let data = tempfile::tempdir().unwrap();
@@ -123,37 +224,47 @@ async fn update_checks_permissions_again_and_holds_the_local_database_until_shut
             .unwrap();
         let denied = login_for_update(&core, "operator", &[Permission::UsersManage]).await;
         for token in ["", "неверный", &denied] {
-            assert!(net.check_update(token).await.is_err(), "{label}");
-            assert!(net.prepare_update(token).await.is_err(), "{label}");
+            assert!(
+                net.check_update(token, UpdateMode::Local).await.is_err(),
+                "{label}"
+            );
+            assert!(
+                net.prepare_update(token, UpdateMode::Local).await.is_err(),
+                "{label}"
+            );
         }
         let revoked = core
             .login("admin", "тестовый-пароль", "подготовка")
             .await
             .unwrap()
             .token;
-        net.check_update(&revoked).await.unwrap();
+        net.check_update(&revoked, UpdateMode::Local).await.unwrap();
         core.logout(&revoked).await.unwrap();
-        assert!(net.prepare_update(&revoked).await.is_err());
+        assert!(
+            net.prepare_update(&revoked, UpdateMode::Local)
+                .await
+                .is_err()
+        );
         let token = login_for_update(&core, "settings", &[Permission::SettingsManage]).await;
-        net.check_update(&token).await.unwrap();
+        net.check_update(&token, UpdateMode::Local).await.unwrap();
         let active = core.hold_api_access().await;
-        assert!(net.prepare_update(&token).await.is_err());
+        assert!(net.prepare_update(&token, UpdateMode::Local).await.is_err());
         drop(active);
         assert!(!data.path().join("backups").exists());
         if label == "postgres" {
-            assert!(net.prepare_update(&token).await.is_err());
+            assert!(net.prepare_update(&token, UpdateMode::Local).await.is_err());
             assert!(core.try_hold_api_access().is_ok());
             assert!(net.change_mode().is_ok());
             continue;
         }
-        let guard = net.prepare_update(&token).await.unwrap();
+        let guard = net.prepare_update(&token, UpdateMode::Local).await.unwrap();
         let dir = guard.backup.as_deref().unwrap();
         mw_core::backups::RestoreSource::inspect(data.path(), dir)
             .await
             .unwrap();
         assert!(core.try_hold_api_access().is_err());
         assert!(net.change_mode().is_err());
-        assert!(net.prepare_update(&token).await.is_err());
+        assert!(net.prepare_update(&token, UpdateMode::Local).await.is_err());
         tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
             .await
             .unwrap();
@@ -201,8 +312,16 @@ async fn update_open_mode_can_stop_the_server_and_restore_the_verified_copy() {
             .attachment_file(&admin, file.id, mw_core::AttachmentVariant::Full)
             .await
             .unwrap();
-        running.network.check_update("").await.unwrap();
-        let prepared = running.network.prepare_update("").await.unwrap();
+        running
+            .network
+            .check_update("", UpdateMode::Local)
+            .await
+            .unwrap();
+        let prepared = running
+            .network
+            .prepare_update("", UpdateMode::Local)
+            .await
+            .unwrap();
         let at = core.now();
         tokio::time::timeout(std::time::Duration::from_secs(10), running.shutdown())
             .await

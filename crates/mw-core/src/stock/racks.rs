@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{order, service_point, stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
+use mw_domain::settlement::SettlementKind;
 use mw_domain::stock_place::{
     Grid, MAX_RACK_LABEL_CHARS, cell_code, codes_change, lost_cells, normalize_rack_code,
 };
@@ -36,6 +37,8 @@ pub struct StockCell {
     pub code: String,
     /// Сколько позиций лежит в ячейке.
     pub positions: i64,
+    /// Номера заказов с выкупленными устройствами. В остатки запчастей не входят.
+    pub buyouts: Vec<i64>,
     /// В ячейке есть позиция, подходящая под поиск или «Докупить»; без фильтра — `false`.
     pub found: bool,
 }
@@ -260,6 +263,7 @@ async fn found_cells(
 /// Шкафы с картой: счётчики позиций и признак «найдено» по фильтру.
 async fn build(
     conn: &impl ConnectionTrait,
+    actor: &Actor,
     racks: Vec<stock_rack::Model>,
     filter: &StockFilter,
 ) -> Result<Vec<StockRack>, CoreError> {
@@ -268,6 +272,23 @@ async fn build(
         *counts.entry((p.rack_id, p.shelf, p.cell)).or_default() += 1;
     }
     let found = found_cells(conn, filter).await?;
+    let mut buyouts = HashMap::<_, Vec<i64>>::new();
+    if actor.permissions().contains(Permission::StockView) {
+        use order::Column as C;
+        let devices = order::Entity::find()
+            .select_only()
+            .columns([C::StorageRackId, C::StorageShelf, C::StorageCell, C::Id])
+            .filter(C::StorageRackId.is_not_null())
+            .filter(C::DeletedAt.is_null())
+            .filter(C::SettlementKind.eq(SettlementKind::Buyout.as_str()))
+            .order_by_asc(C::Id)
+            .into_tuple::<(i64, i32, i32, i64)>()
+            .all(conn)
+            .await?;
+        for (rack, shelf, cell, id) in devices {
+            buyouts.entry((rack, shelf, cell)).or_default().push(id);
+        }
+    }
     Ok(racks
         .into_iter()
         .map(|r| {
@@ -282,6 +303,7 @@ async fn build(
                         code: cell_code(&r.code, g, shelf, cell),
                         positions: counts.get(&key).copied().unwrap_or(0),
                         found: found.contains(&key),
+                        buyouts: buyouts.remove(&key).unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -299,9 +321,9 @@ async fn build(
         .collect())
 }
 
-async fn one(conn: &impl ConnectionTrait, id: i64) -> Result<StockRack, CoreError> {
+async fn one(conn: &impl ConnectionTrait, actor: &Actor, id: i64) -> Result<StockRack, CoreError> {
     let rack = load(conn, id).await?;
-    Ok(build(conn, vec![rack], &StockFilter::default())
+    Ok(build(conn, actor, vec![rack], &StockFilter::default())
         .await?
         .remove(0))
 }
@@ -338,7 +360,7 @@ impl Core {
     ) -> Result<Vec<StockRack>, CoreError> {
         actor.require(Permission::StockView)?;
         let racks = all_rows(&self.db).await?;
-        build(&self.db, racks, filter).await
+        build(&self.db, actor, racks, filter).await
     }
 
     /// Новый шкаф в конце списка (право `stock_edit`).
@@ -410,7 +432,7 @@ impl Core {
             },
         )
         .await?;
-        let rack = one(&tx, model.id).await?;
+        let rack = one(&tx, actor, model.id).await?;
         tx.commit().await?;
         self.stock_changes.send_replace(());
         Ok(rack)
@@ -531,7 +553,7 @@ impl Core {
             return Err(CoreError::Validation(errors));
         }
         if m == current {
-            return one(&tx, id).await;
+            return one(&tx, actor, id).await;
         }
         if m.service_point_id != current.service_point_id {
             self.relocate_rack(
@@ -587,7 +609,7 @@ impl Core {
             },
         )
         .await?;
-        let rack = one(&tx, id).await?;
+        let rack = one(&tx, actor, id).await?;
         tx.commit().await?;
         self.stock_changes.send_replace(());
         Ok(rack)

@@ -25,9 +25,19 @@
 	let remember = $state(!plain && !existing);
 	let busy = $state(false);
 	let error = $state('');
+	function readInvitation() {
+		const next = takeCode();
+		if (busy) return;
+		code = next;
+		pin = '';
+		error = next ? '' : t.invalid;
+	}
+
 	onMount(() => {
-		code = takeCode();
-		if (!code) error = t.invalid;
+		readInvitation();
+		// В той же вкладке второй QR меняет только часть адреса после #.
+		window.addEventListener('hashchange', readInvitation);
+		return () => window.removeEventListener('hashchange', readInvitation);
 	});
 
 	async function submit(event: SubmitEvent) {

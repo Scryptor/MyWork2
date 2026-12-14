@@ -114,9 +114,10 @@ fn acts_have_their_own_rows_terms_and_signatures() {
         "Выполненные работыЗамена разъёма питания",
         "МастерИванов И. И.",
         "Гарантия30 дней",
-        "Стоимость2 000 руб.",
+        "Стоимость2 100 руб.",
         "За срочность100 руб.",
         "Скидка200 руб.",
+        "Уступка100 руб.",
         "Предоплата500 руб.",
         "К оплате1 400 руб.",
         "претензий к внешнему виду",
@@ -172,6 +173,7 @@ fn empty_fields_print_mywork2_texts_or_hide_the_row() {
         "order.master",
         "order.urgency_fee",
         "order.discount",
+        "order.waiver",
         "order.prepayment",
         "order.issued",
         "client.phone",
@@ -183,8 +185,14 @@ fn empty_fields_print_mywork2_texts_or_hide_the_row() {
     assert_eq!(out.matches("Акт выдачи № 1234 от").count(), 2, "{out:?}");
     // The sample firm is on «ул. Мастеров».
     let out = out.replace("Мастеров", "");
-    for hidden in ["Мастер", "За срочность", "Скидка", "Предоплата", "Телефон"]
-    {
+    for hidden in [
+        "Мастер",
+        "За срочность",
+        "Скидка",
+        "Уступка",
+        "Предоплата",
+        "Телефон",
+    ] {
         assert!(!out.contains(hidden), "{hidden}: {out:?}");
     }
     assert_eq!(out.matches("К оплате1 400 руб.").count(), 2, "{out:?}");

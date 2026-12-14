@@ -7,13 +7,13 @@ pub struct UnknownCode(pub String);
 
 /// Перечисление со стабильными строковыми кодами: `as_str`, `FromStr`, serde, TypeScript и OpenAPI по коду.
 macro_rules! code_enum {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$attr:meta])* $variant:ident => $code:literal),+ $(,)? }) => {
         $(#[$meta])*
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
             ::serde::Serialize, ::serde::Deserialize, ::ts_rs::TS,
         )]
-        pub enum $name { $(#[serde(rename = $code)] $variant),+ }
+        pub enum $name { $($(#[$attr])* #[serde(rename = $code)] $variant),+ }
 
         impl $name {
             pub fn as_str(self) -> &'static str {
@@ -74,3 +74,4 @@ pub mod warranty;
 
 mod version;
 pub use version::product_version;
+pub mod settlement;

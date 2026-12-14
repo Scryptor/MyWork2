@@ -160,6 +160,27 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
         core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
             .await
             .unwrap();
+        let verified_order = settlements::verify_history(&core).await.unwrap();
+        settlements::pay_after_verification(&core).await.unwrap();
+        let decision_id = verified_order.settlement.unwrap().decision_id.unwrap();
+        let decision = mw_db::entity::audit_log::Entity::find_by_id(decision_id);
+        let audit = decision.clone().one(core.db()).await.unwrap().unwrap();
+        let debts = core.debt_report(&admin()).await.unwrap();
+        assert_eq!(debts.total, mw_domain::money::Money::from_rubles(500));
+        let receipts = core
+            .receipts_report(&admin(), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            receipts.totals.total,
+            mw_domain::money::Money::from_rubles(800)
+        );
+        let revenue = core
+            .order_report(&admin(), &Default::default())
+            .await
+            .unwrap()
+            .totals;
+        assert_eq!(revenue.revenue, mw_domain::money::Money::from_rubles(1500));
         let client_file = core
             .add_client_attachment(&admin(), 9, "прошивка.bin", vec![0, 0xFE])
             .await
@@ -181,6 +202,9 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
                 .unwrap();
         }
         let payment = |key: &str| mw_core::NewOrderPayment {
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
             day: core.now().date(),
             amount: mw_domain::money::Money::from_rubles(10),
             payment_time: None,
@@ -262,6 +286,34 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .await
             .unwrap();
         let restored = Core::open(copy.clone(), t.clock, "UTC").await.unwrap();
+        for current in [&again, &restored] {
+            assert_eq!(
+                decision.clone().one(current.db()).await.unwrap().as_ref(),
+                Some(&audit)
+            );
+            assert_eq!(
+                current.get_order(&admin(), 5).await.unwrap(),
+                core.get_order(&admin(), 5).await.unwrap()
+            );
+            assert_eq!(current.debt_report(&admin()).await.unwrap(), debts);
+            assert_eq!(
+                current
+                    .order_report(&admin(), &Default::default())
+                    .await
+                    .unwrap()
+                    .totals,
+                revenue
+            );
+            assert_eq!(
+                current
+                    .receipts_report(&admin(), None, None, None)
+                    .await
+                    .unwrap(),
+                core.receipts_report(&admin(), None, None, None)
+                    .await
+                    .unwrap()
+            );
+        }
         assert_eq!(
             restored
                 .add_order_payment(&admin(), 10, payment("recorded"))
@@ -348,4 +400,106 @@ async fn copies_only_saved_order_files_left_behind_in_drafts() {
         fs::write(copy.join(path), b"other").unwrap();
         assert!(Core::verify_transfer_package(&copy).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn payment_between_upgrades_preserves_review_option() -> Result<(), CoreError> {
+    use mw_core::{
+        IssueDecision, IssueRequest, IssueSettlement, SettlementAction, SettlementRequest,
+    };
+    use mw_domain::{money::Money, settlement::SettlementKind, status::StatusKind};
+    use sea_orm::ConnectionTrait;
+    let rub = Money::from_rubles;
+    for (backend, db) in mw_db::testing::all_backends_up_to(40).await {
+        // Первая версия сняла отметку при доплате 300 ₽. Заказ № 2 с теми же условиями создан локально.
+        db.execute_unprepared(
+            "INSERT INTO clients (id, created_at, updated_at) VALUES (1, '2025-01-02 10:00:00', '2025-01-02 10:00:00');
+             INSERT INTO legacy_imports (id, imported_at, source_path, mode, report)
+                VALUES (1, '2025-01-02 10:00:00', '', 'into_empty', '{}');
+             INSERT INTO orders (id, client_id, status_id, final_price, received_at, issued_at, created_at, updated_at, version)
+             SELECT n, 1, (SELECT id FROM statuses WHERE kind='issued' LIMIT 1), 100000,
+                    '2024-12-01 10:00:00', '2024-12-02 10:00:00', '2024-12-01 10:00:00', '2024-12-03 10:00:00', 7
+             FROM (SELECT 1 AS n UNION ALL SELECT 2) AS numbers;
+             INSERT INTO legacy_rows (import_id, source, source_key, target_table, target_id, raw)
+                VALUES (1,'Catalog','1','orders',1,'{}');
+             INSERT INTO order_payments (order_id, day, amount, stage, added_at, legacy)
+               SELECT id, '2025-01-15', 30000, 'after_issue', '2025-01-15 10:00:00', FALSE FROM orders;"
+        ).await?;
+        mw_db::migrate(&db).await?;
+        let clock = std::sync::Arc::new(mw_core::FixedClock::new(
+            "2026-03-10T12:30:00Z".parse().unwrap(),
+        ));
+        let core = Core::open(db, clock, "UTC").await?;
+        let a = admin();
+        let debts = core.debt_report(&a).await?;
+        assert_eq!(debts.total, rub(1400), "{backend}");
+        assert_eq!(debts.clients[0].orders[0].remaining, rub(700));
+        let request = SettlementRequest {
+            kind: SettlementAction::VerifyHistory,
+            amount: Some(rub(400)),
+            reason: "Сверено по записи в журнале".into(),
+            expected_paid: rub(300),
+            expected_decision: None,
+        };
+        let prior = core.get_order(&a, 1).await?.settlement.unwrap();
+        assert_eq!(prior.kind, SettlementKind::Previous);
+        assert!(prior.can_verify);
+        let cashier = actor_with(&[Permission::Cash]);
+        assert!(matches!(
+            core.resolve_order_settlement(&cashier, 1, 7, request.clone())
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        assert!(matches!(
+            core.resolve_order_settlement(&a, 2, 7, request.clone())
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+        let verified = core
+            .resolve_order_settlement(&a, 1, 7, request.clone())
+            .await?;
+        assert_eq!(core.debt_report(&a).await?.total, rub(1100));
+        core.update_settings(
+            &a,
+            mw_core::SettingsPatch {
+                issue_required: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let open = status_id_by_kind(&core, StatusKind::Open).await;
+        let reopened = core.change_status(&a, 1, verified.version, open).await?;
+        let issued = core
+            .issue_order_with(
+                &a,
+                1,
+                reopened.version,
+                IssueRequest {
+                    expected_paid: Some(rub(300)),
+                    settlement: Some(IssueSettlement {
+                        kind: IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let decision = issued.settlement.unwrap();
+        assert!(!decision.can_verify);
+        assert_eq!(core.debt_report(&a).await?.total, rub(1400));
+        assert!(matches!(
+            core.resolve_order_settlement(
+                &a,
+                1,
+                issued.version,
+                SettlementRequest {
+                    expected_decision: decision.decision_id,
+                    ..request
+                }
+            )
+            .await,
+            Err(CoreError::Validation(_))
+        ));
+    }
+    Ok(())
 }

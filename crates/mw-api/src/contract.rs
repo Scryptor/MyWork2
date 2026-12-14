@@ -36,6 +36,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     LoginResponse::export_all(&cfg)?;
     mw_core::MobileTarget::export_all(&cfg)?;
     mw_core::MobileTicket::export_all(&cfg)?;
+    mw_core::MobileTicketStatus::export_all(&cfg)?;
     mw_core::MobileLogin::export_all(&cfg)?;
     mw_core::MobileCode::export_all(&cfg)?;
     mw_core::MobileCamera::export_all(&cfg)?;
@@ -77,6 +78,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::NewWarrantyCase::export_all(&cfg)?;
     mw_core::OrderWarrantyCase::export_all(&cfg)?;
     mw_core::IssueRequest::export_all(&cfg)?;
+    mw_core::SettlementRequest::export_all(&cfg)?;
     NextOrderNumber::export_all(&cfg)?;
     OrderPage::export_all(&cfg)?;
     OrderSummaryQuery::export_all(&cfg)?;

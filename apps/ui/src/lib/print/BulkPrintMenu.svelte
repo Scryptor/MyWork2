@@ -8,11 +8,12 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
-	import { BATCH_DOCUMENTS, BULK_PRINT_LIMIT, documentName } from './print.svelte.js';
+	import { BATCH_DOCUMENTS, BULK_PRINT_LIMIT, documentName, isIssueAct } from './print.svelte.js';
 	import { canPrintDirectly } from './platform.js';
 
 	let {
 		count,
+		hasBuyout = false,
 		progress = null,
 		busy = false,
 		onprint,
@@ -21,6 +22,7 @@
 	}: {
 		/** How many orders are selected. */
 		count: number;
+		hasBuyout?: boolean;
 		/** A batch is being printed: how far it is. */
 		progress?: { done: number; total: number } | null;
 		/** Another action of the bar runs (a PDF is being made): the menu waits. */
@@ -38,7 +40,7 @@
 			{ heading },
 			...BATCH_DOCUMENTS.map((kind): MenuItem => ({
 				label: documentName(kind),
-				disabled: tooMany,
+				disabled: tooMany || (hasBuyout && isIssueAct(kind)),
 				onselect: () => run(kind)
 			}))
 		];
@@ -68,6 +70,7 @@
 		{/snippet}
 	</DropdownMenu>
 	{#if tooMany}<span class="hint">{t.batchLimit}</span>{/if}
+	{#if hasBuyout}<span class="hint">{ru.bulk.hasBuyout}</span>{/if}
 {/if}
 
 <style>

@@ -340,35 +340,50 @@ pub(crate) struct UpdateGuard {
     _mode: OwnedMutexGuard<()>,
 }
 
+/// Режим, для которого сотрудник подтвердил установку или подготовку копии.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum UpdateMode {
+    Local,
+    Host,
+    Client,
+}
+
 impl Network {
-    pub(crate) async fn update_mode(&self) -> &'static str {
+    pub(crate) async fn update_mode(&self) -> UpdateMode {
         let state = self.state.lock().await;
         // Если порт не удалось занять, хост всё равно включится при следующем запуске.
         if state.host.is_some() || state.settings.host.is_some() {
-            "host"
+            UpdateMode::Host
         } else if state.settings.peer.is_some() {
-            "client"
+            UpdateMode::Client
         } else {
-            "local"
+            UpdateMode::Local
         }
     }
 
-    async fn update_core(&self) -> Result<Option<&Core>, String> {
-        match (self.update_mode().await, self.core.as_ref()) {
-            ("host", _) => {
-                Err("Перед установкой отключите режим хоста в разделе «Настройки → Сеть»".into())
-            }
-            ("client", None) => Ok(None),
-            ("local", Some(core)) => Ok(Some(core)),
+    /// Под блокировкой смены режима сверяем подтверждение окна с настройками этого компьютера.
+    async fn update_core(&self, confirmed: UpdateMode) -> Result<Option<&Core>, String> {
+        let mode = self.update_mode().await;
+        if mode != confirmed {
+            return Err("Режим работы изменился. Проверьте условия установки ещё раз.".into());
+        }
+        match (mode, self.core.as_ref()) {
+            (UpdateMode::Client, None) => Ok(None),
+            (UpdateMode::Local | UpdateMode::Host, Some(core)) => Ok(Some(core)),
             _ => Err("Дождитесь перезапуска после смены режима сети".into()),
         }
     }
 
     /// Предварительная проверка ничего не копирует. На рабочем месте обновляется
     /// только сама программа, сессия сервера здесь не используется.
-    pub(crate) async fn check_update(&self, token: &str) -> Result<(), String> {
+    pub(crate) async fn check_update(
+        &self,
+        token: &str,
+        confirmed: UpdateMode,
+    ) -> Result<(), String> {
         let _mode = self.change_mode()?;
-        if let Some(core) = self.update_core().await? {
+        if let Some(core) = self.update_core(confirmed).await? {
             let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
             local_actor(core, token)
                 .await?
@@ -378,10 +393,16 @@ impl Network {
         Ok(())
     }
 
-    /// Проверяем сеанс повторно после загрузки под исключительной блокировкой.
-    pub(crate) async fn prepare_update(&self, token: &str) -> Result<UpdateGuard, String> {
+    /// Основное окно, рабочие места и телефоны используют одну блокировку базы. Оставляем
+    /// хост до штатного выхода, чтобы при отказе установщика доступ вернулся сразу,
+    /// а после перезапуска программа прочитала прежние настройки хоста и HTTPS.
+    pub(crate) async fn prepare_update(
+        &self,
+        token: &str,
+        confirmed: UpdateMode,
+    ) -> Result<UpdateGuard, String> {
         let mode = self.change_mode()?;
-        let Some(core) = self.update_core().await? else {
+        let Some(core) = self.update_core(confirmed).await? else {
             return Ok(UpdateGuard {
                 backup: None,
                 _database: None,

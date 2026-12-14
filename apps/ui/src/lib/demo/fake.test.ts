@@ -132,6 +132,7 @@ describe('DEMO_POINTS and makeDictionaries', () => {
 function order(patch: Partial<OrderListItem> = {}): OrderListItem {
 	return {
 		id: 10001,
+		settlement: null,
 		received_at: '2026-11-15T10:00:00',
 		issued_at: null,
 		received_by: null,

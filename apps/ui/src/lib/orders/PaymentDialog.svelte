@@ -16,6 +16,7 @@
 	import DateInput from '#lib/ui/DateInput.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { uncertainWrite } from './write-context.js';
 	import type { MasterList } from './masters.js';
 
@@ -24,6 +25,9 @@
 		order,
 		prepayment = false,
 		balance,
+		paid,
+		decisionId,
+		history = false,
 		masters,
 		verifying = false,
 		onverify,
@@ -33,6 +37,9 @@
 		order: Order;
 		prepayment?: boolean;
 		balance: number | null;
+		paid?: number | null;
+		decisionId?: number | null;
+		history?: boolean;
 		masters: MasterList;
 		verifying?: boolean;
 		onverify?: () => Promise<string | null>;
@@ -58,6 +65,8 @@
 	let invalidAmount = $state(false);
 	let busy = $state(false);
 	let checkOnly = $state(false);
+	let expected: Pick<NewOrderPayment, 'expected_paid' | 'expected_decision' | 'expected_version'> =
+		{};
 	type Field = 'day' | 'amount' | 'received_by' | 'payment_time';
 	let errors = $state<Partial<Record<Field, string>>>({});
 	let failure = $state('');
@@ -65,6 +74,14 @@
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
+			expected =
+				paid == null
+					? {}
+					: {
+							expected_paid: paid,
+							expected_decision: decisionId ?? null,
+							expected_version: order.version
+						};
 			const now = serverClock.now();
 			max = isoDay(now);
 			time = formatTime(now);
@@ -120,6 +137,7 @@
 		busy = true;
 		try {
 			await onaccept({
+				...expected,
 				day,
 				amount,
 				received_by: receivedBy.trim(),
@@ -130,6 +148,22 @@
 		} catch (e) {
 			checkOnly = !!onverify && uncertainWrite(e);
 			const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
+			if (
+				onverify &&
+				e instanceof ApiError &&
+				(e.status === 409 ||
+					fields.some(
+						(f) =>
+							f.code === 'paid_changed' ||
+							f.code === 'decision_changed' ||
+							f.code === 'version_changed'
+					))
+			) {
+				open = false;
+				const failure = await onverify();
+				toast.show({ message: failure ?? ru.settlement.conflict, tone: 'danger' });
+				return;
+			}
 			for (const { field, message } of fields) {
 				if (
 					field === 'day' ||
@@ -155,6 +189,7 @@
 	dismissible={!busy}
 >
 	<div class="form">
+		{#if history}<Callout tone="info">{ru.settlement.realPayment}</Callout>{/if}
 		{#if verifying || checkOnly}<Callout tone="info"
 				>{verifying || busy ? t.verifying : t.verifyHint}</Callout
 			>{/if}

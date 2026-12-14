@@ -98,7 +98,7 @@ const SPECS: Record<OrderColumnId, Spec> = {
 	remaining: {
 		id: 'remaining',
 		header: ru.order.payments.remaining,
-		width: 120,
+		width: 192,
 		align: 'end',
 		hiddenByDefault: true
 	},

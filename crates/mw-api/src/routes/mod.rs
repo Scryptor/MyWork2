@@ -76,6 +76,7 @@ fn folder_routes() -> OpenApiRouter<AppState> {
 fn mobile_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(mobile::issue_mobile_ticket))
+        .routes(routes!(mobile::mobile_ticket_status))
         .routes(routes!(mobile::login_mobile))
         .routes(routes!(mobile::open_mobile_camera))
         .routes(routes!(mobile::revoke_mobile_ticket))
@@ -283,6 +284,7 @@ fn order_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(orders::change_order_status))
         .routes(routes!(orders::issue_order))
+        .routes(routes!(orders::resolve_settlement))
         .routes(routes!(orders::order_history))
         .routes(routes!(orders::order_comments, orders::add_order_comment))
         .routes(routes!(orders::order_parts, orders::add_order_part))

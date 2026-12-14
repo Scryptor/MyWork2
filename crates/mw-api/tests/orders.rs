@@ -240,7 +240,7 @@ async fn edits_status_issue_delete_with_versions() {
                 Method::POST,
                 &format!("/api/v1/orders/{id}/issue?version=4"),
                 Some(&token),
-                Some(json!({})),
+                Some(json!({"expected_paid":0,"settlement":{"kind":"collectible"}})),
             )
             .await;
         assert_eq!(
@@ -610,7 +610,7 @@ async fn order_warranty_cases_for_signed_in_readers() {
                 Method::POST,
                 &format!("/api/v1/orders/{id}/issue?version={version}"),
                 Some(&admin),
-                Some(json!({})),
+                Some(json!({"expected_paid":0,"settlement":{"kind":"collectible"}})),
             )
             .await;
         assert_eq!(issue.status, 200, "{}: {}", t.label, issue.body);
@@ -648,9 +648,9 @@ async fn warranty_case_and_unstamped_issue() {
         let r = t
             .send(
                 Method::POST,
-                &format!("/api/v1/orders/{id}/status?version={version}"),
+                &format!("/api/v1/orders/{id}/issue?version={version}"),
                 Some(&token),
-                Some(json!({ "status_id": issued_status, "stamp_issued_at": false })),
+                Some(json!({ "status_id": issued_status, "stamp_issued_at": false, "expected_paid":0,"settlement":{"kind":"collectible"} })),
             )
             .await;
         assert_eq!(
@@ -1118,5 +1118,40 @@ async fn order_parts_write_off_and_return() {
         assert_eq!(hidden.status, 200);
         assert_eq!(hidden.body["parts"][0]["name"], "Батарея");
         assert!(hidden.body["parts"][0]["service_point_id"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn positive_balance_requires_a_decision_and_corrections_are_versioned() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let (id, version) = order_ready_to_issue(&t, &token).await;
+        let url = format!("/api/v1/orders/{id}/issue?version={version}");
+        let post = |body| t.send(Method::POST, &url, Some(&token), Some(body));
+        let bad = post(json!({"expected_paid":0,"payment":10000})).await;
+        assert_eq!(bad.status, 422, "{} {}", t.label, bad.body);
+        assert_eq!(bad.body["fields"][0]["field"], "settlement");
+        let ok =
+            post(json!({"expected_paid":0,"payment":10000,"settlement":{"kind":"collectible"}}))
+                .await;
+        assert_eq!(ok.status, 200, "{}", ok.body);
+        let url = format!(
+            "/api/v1/orders/{id}/settlement?version={}",
+            ok.body["version"]
+        );
+        let body = json!({"kind":"waived","reason":"Гарантия","expected_paid":10000,"expected_decision":ok.body["settlement"]["decision_id"]});
+        let changed = t
+            .send(Method::POST, &url, Some(&token), Some(body.clone()))
+            .await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        assert_eq!(changed.body["settlement"]["waiver"], 90000);
+        let mut stale = body;
+        stale["kind"] = json!("collectible");
+        assert_eq!(
+            t.send(Method::POST, &url, Some(&token), Some(stale))
+                .await
+                .status,
+            409
+        );
     }
 }

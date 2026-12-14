@@ -22,6 +22,7 @@ use mw_domain::pages::PageSelection;
 use mw_domain::pattern::pattern_text;
 use mw_domain::permission::Permission;
 use mw_domain::phone::format_phone;
+use mw_domain::settlement::SettlementKind;
 use mw_domain::stock_place::cell_code;
 use mw_domain::validation::FieldError;
 use sea_orm::EntityTrait;
@@ -30,7 +31,7 @@ use crate::core::CodeRenderer;
 use crate::document_templates::PrintSource;
 use crate::money_text::currency_symbol;
 use crate::orders::{PaymentSums, device_line, payment_sums_by_order};
-use crate::{Actor, AppSettings, Client, Core, CoreError, Order};
+use crate::{Actor, AppSettings, Client, Core, CoreError, Order, OrderSettlement};
 
 /// Сколько документов строится одновременно; остальные ждут своей очереди.
 pub(crate) const MAX_CONCURRENT_RENDERS: usize = 2;
@@ -841,6 +842,17 @@ impl Core {
             | DocumentKind::Sticker => match (req.order_id, req.sample) {
                 (Some(id), _) => {
                     let row = self.get_order_model(actor, id).await?;
+                    if matches!(
+                        req.kind,
+                        DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+                    ) && row.settlement_kind == SettlementKind::Buyout.as_str()
+                    {
+                        return Err(CoreError::Validation(vec![FieldError::with_message(
+                            "kind",
+                            "not_allowed",
+                            "При выкупе устройства сервисом акт выдачи клиенту недоступен",
+                        )]));
+                    }
                     let status_url = match &row.status_token {
                         Some(key)
                             if !settings.status_url.is_empty() && row.deleted_at.is_none() =>
@@ -863,7 +875,7 @@ impl Core {
                         .remove(&id)
                         .unwrap_or_default();
                     let mut data =
-                        order_data(&order, sums, &client, point.as_ref(), &settings, today);
+                        order_data(&order, sums, &client, point.as_ref(), &settings, today)?;
                     data.values.insert("order.status_url".into(), status_url);
                     Ok(data)
                 }
@@ -1005,13 +1017,26 @@ fn order_data(
     point: Option<&service_point::Model>,
     settings: &AppSettings,
     today: NaiveDate,
-) -> DocumentData {
+) -> Result<DocumentData, CoreError> {
     // Как в интерфейсе (`setCurrencySymbol`): знак без пробелов по краям, пустой — «₽».
     let symbol = currency_symbol(settings);
     let money = |m: Money| format_money_doc(m, symbol);
-    let gross = order
-        .final_price
-        .map(|p| Money::from_kopecks(p.kopecks().saturating_add(order.urgency_fee.kopecks())));
+    let open = OrderSettlement::default();
+    let settlement = order.settlement.as_ref().unwrap_or(&open);
+    let totals = settlement.totals(
+        order.final_price,
+        order.urgency_fee,
+        order.discount,
+        sums.paid,
+    )?;
+    let due = totals
+        .due(sums.prepayment)
+        .map_err(|e| CoreError::Internal(e.to_string()))?;
+    let remaining = if settlement.kind == SettlementKind::Historical {
+        "—".to_owned()
+    } else {
+        totals.balance.map(money).unwrap_or_default()
+    };
     let positive = |m: Money| {
         if m > Money::ZERO {
             money(m)
@@ -1059,6 +1084,7 @@ fn order_data(
             ),
             ("order.prepayment", positive(sums.prepayment)),
             ("order.discount", positive(order.discount)),
+            ("order.waiver", positive(settlement.waiver)),
             ("order.urgency_fee", positive(order.urgency_fee)),
             (
                 "order.price",
@@ -1066,26 +1092,18 @@ fn order_data(
             ),
             (
                 "order.due",
-                amount_due(gross, sums.prepayment, order.discount)
-                    .map(|due| {
-                        if due < Money::ZERO
-                            && mw_domain::report::is_without_repair(&order.work_done)
-                        {
-                            let excess = Money::from_kopecks(due.kopecks().saturating_neg());
-                            format!("{} (переплата {})", money(Money::ZERO), money(excess))
-                        } else {
-                            money(due)
-                        }
-                    })
-                    .unwrap_or_default(),
+                due.map(|due| {
+                    if due < Money::ZERO && mw_domain::report::is_without_repair(&order.work_done) {
+                        let excess = Money::from_kopecks(due.kopecks().saturating_neg());
+                        format!("{} (переплата {})", money(Money::ZERO), money(excess))
+                    } else {
+                        money(due)
+                    }
+                })
+                .unwrap_or_default(),
             ),
             ("order.paid", positive(sums.paid)),
-            (
-                "order.remaining",
-                amount_remaining(gross, order.discount, sums.paid)
-                    .map(money)
-                    .unwrap_or_default(),
-            ),
+            ("order.remaining", remaining),
             ("order.warranty", order.warranty.clone()),
             ("client.name", client.full_name.clone()),
             ("client.phone", phones.first().cloned().unwrap_or_default()),
@@ -1094,12 +1112,12 @@ fn order_data(
         ]
         .map(|(key, value)| (key.to_owned(), value)),
     );
-    DocumentData {
+    Ok(DocumentData {
         values,
         barcode: Some(order.barcode.clone()).filter(|code| !code.is_empty()),
         logo: None,
         blank: false,
-    }
+    })
 }
 
 const MONTHS_GENITIVE: [&str; 12] = [
@@ -1138,30 +1156,6 @@ fn estimate_text(from: Option<Money>, to: Option<Money>, symbol: &str) -> String
         (Some(one), _) | (None, Some(one)) => format_money_doc(one, symbol),
         (None, None) => String::new(),
     }
-}
-
-/// «К оплате» — цена со срочностью за вычетом предоплаты и скидки.
-fn amount_due(final_price: Option<Money>, prepayment: Money, discount: Money) -> Option<Money> {
-    final_price.map(|price| {
-        Money::from_kopecks(
-            price
-                .kopecks()
-                .saturating_sub(prepayment.kopecks())
-                .saturating_sub(discount.kopecks()),
-        )
-    })
-}
-
-/// «Остаток» — цена со срочностью за вычетом скидки и всех платежей.
-fn amount_remaining(final_price: Option<Money>, discount: Money, paid: Money) -> Option<Money> {
-    final_price.map(|price| {
-        Money::from_kopecks(
-            price
-                .kopecks()
-                .saturating_sub(discount.kopecks())
-                .saturating_sub(paid.kopecks()),
-        )
-    })
 }
 
 /// Текст из настроек для печати: HTML из MyWork 2 — простым текстом с переносами строк, обычный
@@ -1758,6 +1752,11 @@ mod tests {
                     order.version,
                     crate::IssueRequest {
                         payment: Some(Money::from_rubles(350)),
+                        expected_paid: Some(Money::from_rubles(500)),
+                        settlement: Some(crate::IssueSettlement {
+                            kind: crate::IssueDecision::Collectible,
+                            reason: None,
+                        }),
                         ..Default::default()
                     },
                 )
@@ -1802,6 +1801,7 @@ mod tests {
                     "от 1\u{202f}000 до 2\u{202f}500\u{a0}руб.",
                 ),
                 ("order.prepayment", "500\u{a0}руб."),
+                ("order.waiver", ""),
                 ("order.discount", "200\u{a0}руб."),
                 ("order.urgency_fee", "100\u{a0}руб."),
                 ("order.price", "2\u{202f}000\u{a0}руб."),
@@ -1895,6 +1895,7 @@ mod tests {
                 ("order.master", ""),
                 ("order.estimate", ""),
                 ("order.prepayment", ""),
+                ("order.waiver", ""),
                 ("order.discount", ""),
                 ("order.urgency_fee", ""),
                 ("order.price", ""),
@@ -2293,34 +2294,25 @@ mod tests {
     }
 
     #[test]
-    fn amount_due_is_the_final_price_less_prepayment_and_discount() {
+    fn amount_due_and_remaining_include_discounts_and_actual_payments() -> Result<(), CoreError> {
         let rub = Money::from_rubles;
-        assert_eq!(
-            amount_due(Some(rub(2000)), rub(500), rub(200)),
-            Some(rub(1300))
-        );
-        assert_eq!(
-            amount_due(Some(rub(1000)), rub(1500), Money::ZERO),
-            Some(Money::from_kopecks(-50_000))
-        );
-        assert_eq!(
-            amount_due(Some(Money::ZERO), Money::ZERO, Money::ZERO),
-            Some(Money::ZERO)
-        );
-        assert_eq!(amount_due(None, rub(500), rub(200)), None);
-    }
-
-    #[test]
-    fn amount_remaining_is_the_final_price_less_discount_and_payments() {
-        let rub = Money::from_rubles;
-        assert_eq!(
-            amount_remaining(Some(rub(2000)), rub(200), rub(500)),
-            Some(rub(1300))
-        );
-        assert_eq!(amount_remaining(None, rub(200), rub(500)), None);
-        assert_eq!(
-            amount_remaining(Some(rub(1000)), Money::ZERO, rub(1300)),
-            Some(Money::from_kopecks(-30_000))
-        );
+        let settlement = OrderSettlement::default();
+        for (price, discount, paid, expected) in [
+            (Some(rub(2000)), rub(200), rub(500), Some(rub(1300))),
+            (Some(rub(1000)), Money::ZERO, rub(1500), Some(rub(-500))),
+            (Some(rub(1000)), Money::ZERO, rub(1300), Some(rub(-300))),
+            (
+                Some(Money::ZERO),
+                Money::ZERO,
+                Money::ZERO,
+                Some(Money::ZERO),
+            ),
+            (None, rub(200), rub(500), None),
+        ] {
+            let totals = settlement.totals(price, Money::ZERO, discount, paid)?;
+            assert_eq!(totals.due(paid).unwrap(), expected);
+            assert_eq!(totals.balance, expected);
+        }
+        Ok(())
     }
 }

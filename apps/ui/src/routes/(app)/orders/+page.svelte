@@ -55,6 +55,8 @@
 		hasFilters,
 		isOverdueDiagnostics,
 		quickFilterItems,
+		orderTotal,
+		settlementLabel,
 		remaining,
 		resetFilters,
 		viewFromSearch,
@@ -260,10 +262,14 @@
 		try {
 			const r = await performBulk(items, change, {
 				statusName: (id) => app.statusById(id)?.name ?? '',
-				canClearIssuedAt: app.can('order_dates_edit')
+				canClearIssuedAt: app.can('order_dates_edit'),
+				isIssued: (id) => app.statusById(id)?.kind === 'issued'
 			});
-			// Nothing changed: the selection stays for another try.
-			if (r.done.length > 0) selected = new Set();
+			// После частичной выдачи повторяем только невыданные строки, чтобы не принять платёж дважды.
+			if (change.kind === 'status' && change.requests) {
+				selected = new Set(r.failed.map((f) => f.id));
+				if (r.failed.length) list.refresh();
+			} else if (r.done.length > 0) selected = new Set();
 		} finally {
 			bulkBusy = false;
 		}
@@ -396,7 +402,7 @@
 {#snippet malfunctionCell(o: OrderListItem)}{o.malfunction}{/snippet}
 {#snippet statusCell(o: OrderListItem)}
 	{@const s = app.statusById(o.status_id)}
-	{#if s?.kind === 'issued' && app.can('orders_edit')}
+	{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit')}
 		<IconButton
 			icon={ShieldCheck}
 			size="sm"
@@ -423,8 +429,14 @@
 	<span title={name}>{name}</span>
 {/snippet}
 {#snippet amountCell(o: OrderListItem)}
-	{#if o.final_price !== null}
-		{formatMoney(o.final_price)}
+	{@const total = orderTotal(o)}
+	{@const label = settlementLabel(o)}
+	{#if label}
+		<span class="amount" title={label}
+			>{total === null ? '—' : formatMoney(total)}<span>{label}</span></span
+		>
+	{:else if total !== null}
+		{formatMoney(total)}
 	{:else if estimateText(o)}
 		<span class="muted">≈ {estimateText(o)}</span>
 	{:else}
@@ -451,7 +463,8 @@
 {#snippet paidCell(o: OrderListItem)}{formatMoney(o.paid)}{/snippet}
 {#snippet remainingCell(o: OrderListItem)}
 	{@const due = remaining(o, o.paid)}
-	{#if due !== null}{formatMoney(due)}{/if}
+	{@const label = settlementLabel(o)}
+	{#if label}<span title={label}>{label}</span>{:else if due !== null}{formatMoney(due)}{/if}
 {/snippet}
 {#snippet barcodeCell(o: OrderListItem)}{o.barcode || '—'}{/snippet}
 
@@ -582,7 +595,7 @@
 				<ListCard
 					number="№ {o.id}"
 					title={[deviceOf(o), o.malfunction].filter(Boolean).join(' · ')}
-					subtitle={shortName(o.client_name)}
+					subtitle={[shortName(o.client_name), settlementLabel(o)].filter(Boolean).join(' · ')}
 					meta={formatRelative(o.received_at, serverClock.now())}
 					status={s ? { name: s.name, color: s.color } : undefined}
 					flags={{ needCall: o.need_call, needParts: o.need_parts }}
@@ -594,7 +607,7 @@
 						· {handoffLabel(t.issuer, o.issued_by, o.issued_at)}
 					{/snippet}
 				</ListCard>
-				{#if s?.kind === 'issued' && app.can('orders_edit')}
+				{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit')}
 					<Button size="sm" icon={ShieldCheck} onclick={() => openOrder(o.id, true)}
 						>{ru.order.warrantyCase}</Button
 					>
@@ -637,6 +650,7 @@
 						{@render bulkMenu(markItems, ru.bulk.changeMarks, ru.bulk.marks)}
 					{/if}
 					<BulkPrintMenu
+						hasBuyout={selectedOrders().some((o) => o.settlement?.kind === 'buyout')}
 						count={selected.size}
 						progress={printProgress}
 						busy={bulkBusy}
@@ -654,6 +668,7 @@
 	bind:open={issuedOpen}
 	status={issuedTo?.name ?? ''}
 	items={issuedItems}
+	onopen={openOrder}
 	canCash={app.can('cash')}
 	isIssued={(statusId) => app.statusById(statusId)?.kind === 'issued'}
 	onchoose={(stamp, requests) => {
@@ -745,6 +760,17 @@
 	}
 	.strong {
 		font-weight: 500;
+	}
+	.amount {
+		display: grid;
+		line-height: var(--leading-tight);
+		font-size: var(--text-sm);
+	}
+	.amount > span {
+		color: var(--accent-text);
+		font-size: var(--text-xs);
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.muted {
 		color: var(--text-3);

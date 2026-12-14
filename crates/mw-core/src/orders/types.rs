@@ -86,6 +86,12 @@ fn default_true() -> bool {
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct IssueRequest {
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub settlement: Option<super::IssueSettlement>,
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub buyout: Option<super::BuyoutRequest>,
     /// Возврат без ремонта. Если поле отсутствует, действуют обычные правила выдачи.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -332,6 +338,10 @@ pub struct OrderPatch {
 /// Заказ (все колонки, кроме `search_text`). Номер заказа = `id`.
 #[derive(Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct Order {
+    #[schema(required = true)]
+    pub paid: Money,
+    #[schema(required = true)]
+    pub settlement: Option<super::OrderSettlement>,
     /// Номер заказа (он же номер квитанции).
     pub id: i64,
     /// Номер клиента.
@@ -448,6 +458,8 @@ impl From<order::Model> for Order {
         let money = |v: i64| Money::from_kopecks(v);
         let term = warranty_term(&m);
         Self {
+            settlement: (m.settlement_kind != "open").then(|| super::OrderSettlement::read(&m)),
+            paid: money(m.prepayment),
             id: m.id,
             client_id: m.client_id,
             service_point_id: m.service_point_id,
@@ -660,6 +672,17 @@ mod tests {
             received_at: NaiveDateTime::default(),
             issued_at: None,
             prepaid_at: None,
+            legacy_issue: false,
+            settlement_kind: "open".into(),
+            settlement_waiver: 0,
+            settlement_debt: 0,
+            settlement_paid: 0,
+            settlement_payment_id: 0,
+            settlement_buyout: 0,
+            settlement_reason: String::new(),
+            settlement_decision_id: None,
+            settlement_history: false,
+            settlement_snapshot: None,
             device_type: String::new(),
             brand: "Nokia".into(),
             model: String::new(),

@@ -137,30 +137,66 @@ it('не устанавливает и не начинает ручную под
 	setToken('test-session', false, 1);
 	await u.install(true);
 	expect(api.install_update).toHaveBeenCalledExactlyOnceWith({
+		mode: 'local',
 		token: 'test-session',
 		version: release.version
 	});
 });
 
-it('повторно проверяет режим после согласия, не устанавливает на хосте и без прав локально', async () => {
-	const api = desktop();
+it.each(['local', 'host'] as const)('проверяет право на настройки в режиме %s', async (mode) => {
+	const api = desktop({ mode });
 	const u = createUpdates();
 	await u.start();
 	await u.install(false);
 	await u.prepareManual(false);
-	api.info.mode = 'host';
-	await u.install(true);
-	await u.prepareManual(true);
+	expect(u.error).toMatch(/правом управления настройками/);
 	expect(api.install_update).not.toHaveBeenCalled();
 	expect(api.prepare_manual_update).not.toHaveBeenCalled();
+});
+
+it('после смены режима требует нового подтверждения для установки и для подготовки копии', async () => {
+	const api = desktop();
+	const u = createUpdates();
+	await u.start();
+	api.update_status.mockResolvedValueOnce({ ...api.info, mode: 'host' });
+	await u.install(true);
+	expect(u.error).toMatch(/Режим работы изменился/);
+	await u.prepareManual(true);
+	expect(u.error).toMatch(/Режим работы изменился/);
+	expect(api.install_update).not.toHaveBeenCalled();
+	expect(api.prepare_manual_update).not.toHaveBeenCalled();
+});
+
+it('на хосте передаёт подтверждённый режим и не разрешает ручную установку без проверенной копии', async () => {
+	const api = desktop({ mode: 'host' });
+	const u = createUpdates();
+	await u.start();
+	setToken('test-session', false, 1);
+	api.prepare_manual_update.mockResolvedValueOnce(null);
+	expect(await u.prepareManual(true)).toBeUndefined();
+	expect(u.error).toMatch(/копи/);
+	expect(api.prepare_manual_update).toHaveBeenCalledExactlyOnceWith({
+		mode: 'host',
+		token: 'test-session'
+	});
+	await u.install(true);
+	expect(api.install_update).toHaveBeenCalledExactlyOnceWith({
+		mode: 'host',
+		token: 'test-session',
+		version: release.version
+	});
 });
 
 it('клиент обновляет программу без прав на настройки удалённой базы', async () => {
 	const api = desktop({ mode: 'client' });
 	const u = createUpdates();
 	await u.start();
+	api.prepare_manual_update.mockResolvedValueOnce(null);
+	expect(await u.prepareManual(false)).toBeNull();
+	expect(api.prepare_manual_update).toHaveBeenCalledExactlyOnceWith({ mode: 'client', token: '' });
 	await u.install(false);
 	expect(api.install_update).toHaveBeenCalledExactlyOnceWith({
+		mode: 'client',
 		token: '',
 		version: release.version
 	});
@@ -173,7 +209,7 @@ it('для ручной установки не скачивает, запраш
 	await u.download();
 	expect(api.download_update).not.toHaveBeenCalled();
 	expect(await u.prepareManual(true)).toBe('/data/backups/test');
-	expect(api.prepare_manual_update).toHaveBeenCalledExactlyOnceWith({ token: '' });
+	expect(api.prepare_manual_update).toHaveBeenCalledExactlyOnceWith({ mode: 'local', token: '' });
 });
 
 it('после ошибки связи сохраняет возможность ручной проверки, при обновлении показывает заметки один раз', async () => {

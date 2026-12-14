@@ -40,7 +40,7 @@ export const movesReport = (query: MovesReportQuery, signal?: AbortSignal) =>
 export const orderReportDetails = (query: OrderReportQuery, signal?: AbortSignal) =>
 	request<OrderReportDetails>('GET', '/reports/orders/details', { query, signal });
 
-/** Все положительные остатки по выданным заказам, в том числе за прошлые периоды. */
+/** Долги по выданным заказам за все периоды и отдельные строки для сверки. */
 export const debtReport = (signal?: AbortSignal) =>
 	request<DebtReport>('GET', '/reports/debts', { signal });
 

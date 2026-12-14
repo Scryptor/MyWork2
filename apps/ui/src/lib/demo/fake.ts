@@ -459,6 +459,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 			id,
 			received_at: localIso(received),
 			issued_at: issued,
+			settlement: null,
 			received_by: null,
 			issued_by: null,
 			client_id: client.id,

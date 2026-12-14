@@ -19,15 +19,16 @@ use super::handoff_write::{cancel, issue_to_undo, record};
 use super::handoffs::with_handoffs;
 use super::master::{available_master, master_unavailable, require_master_assignment};
 use super::payments::{
-    PaymentRow, insert_payment, payment_details, payment_sums_by_order, received_by_of,
-    restage_payments,
+    PaymentRow, insert_payment, payment_details, received_by_of, restage_payments,
 };
 use super::types::{IssueRequest, NewWarrantyCase, OrderPatch, warranty_columns};
+use super::{OrderSettlement, settlement};
 use crate::audit::write_audit_id;
 use crate::clients::find_live;
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
 use crate::{Actor, Core, CoreError, EditVia, HandoffKind, NewAuditEntry, Order, write_audit};
+use mw_domain::settlement::SettlementKind;
 
 const ENTITY: &str = "заказ";
 const MASK: &str = "***";
@@ -259,11 +260,21 @@ impl Core {
         // Отказ без права на даты — до блокировки записи.
         require_dates_permission(actor, &patch)?;
         let tx = self.begin_write().await?;
+        let storage_change = patch.storage_cell.is_some();
         let (updated, changed) = self
             .update_order_in(&tx, actor, id, expected_version, patch, None)
             .await?;
         let updated = with_handoffs(&tx, updated).await?;
         tx.commit().await?;
+        if changed
+            && storage_change
+            && updated
+                .settlement
+                .as_ref()
+                .is_some_and(|s| s.kind == SettlementKind::Buyout)
+        {
+            self.stock_changes.send_replace(());
+        }
         if changed {
             self.order_updates.send_replace(());
         }
@@ -569,11 +580,43 @@ impl Core {
             return Err(CoreError::Validation(errors));
         }
 
+        let recalculated = m.client_id != current.client_id
+            || m.final_price != current.final_price
+            || m.urgency_fee != current.urgency_fee
+            || m.discount != current.discount;
+        if recalculated || m.master_user_id != current.master_user_id {
+            settlement::guard_buyout(&current)?;
+        }
+        if recalculated && current.settlement_kind != "open" {
+            let calc = OrderSettlement::read(&m);
+            if calc.waiver > Money::ZERO
+                && calc
+                    .for_order(&m, Money::ZERO)?
+                    .service_revenue
+                    .is_none_or(|v| v < Money::ZERO)
+            {
+                return Err(settlement::invalid(
+                    "Сначала пересмотрите уступку в условиях расчёта",
+                ));
+            }
+            m.settlement_kind = SettlementKind::Review.as_str().to_owned();
+            d.note(
+                "settlement_kind",
+                "расчёт требует сверки",
+                json!(current.settlement_kind),
+                json!(m.settlement_kind),
+            );
+        }
+
         let now = self.now();
         m.search_text = order_search_text(&m);
         set_order_keys(&mut m);
 
         let res = order::Entity::update_many()
+            .col_expr(
+                order::Column::SettlementKind,
+                Expr::value(m.settlement_kind.clone()),
+            )
             .col_expr(order::Column::ClientId, Expr::value(m.client_id))
             .col_expr(
                 order::Column::ServicePointId,
@@ -933,7 +976,13 @@ impl Core {
         req: IssueRequest,
     ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersEdit)?;
-        if req.payment.is_some() {
+        if req.payment.is_some()
+            || req.buyout.is_some()
+            || req
+                .settlement
+                .as_ref()
+                .is_some_and(|s| s.kind == super::IssueDecision::Waived)
+        {
             actor.require(Permission::Cash)?;
         }
         if req.payment.is_some_and(|p| !amount_in_range(p)) {
@@ -955,11 +1004,15 @@ impl Core {
                 )]));
             }
         }
+        let buying = req.buyout.is_some();
         let (updated, changed) = self
             .change_status_in(&tx, actor, id, expected_version, req, StatusIntent::Issue)
             .await?;
         let updated = with_handoffs(&tx, updated.into()).await?;
         tx.commit().await?;
+        if changed && buying && updated.storage_cell.is_some() {
+            self.stock_changes.send_replace(());
+        }
         if changed {
             self.order_updates.send_replace(());
         }
@@ -979,6 +1032,7 @@ impl Core {
         if current.deleted_at.is_some() {
             return Err(deleted_error());
         }
+        settlement::guard_buyout(&current)?;
         if current.version != expected_version {
             return Err(CoreError::Conflict {
                 entity: ENTITY,
@@ -1057,6 +1111,26 @@ impl Core {
         };
         let new_status = new_status.filter(|s| !s.archived).ok_or_else(invalid)?;
         if new_status.id == current.status_id {
+            let changed_choice = request.settlement.as_ref().is_some_and(|s| {
+                let decision = match s.kind {
+                    super::IssueDecision::Waived => "waived",
+                    super::IssueDecision::Collectible => "collectible",
+                };
+                decision != current.settlement_kind
+                    || s.reason.as_deref().unwrap_or_default().trim() != current.settlement_reason
+            });
+            if changed_choice
+                || request.buyout.as_ref().is_some_and(|b| {
+                    current.settlement_buyout != b.amount.kopecks()
+                        || current.settlement_reason != b.reason.trim()
+                        || current.final_price != Some(b.diagnostic_price.kopecks())
+                        || current.master_user_id != b.master_user_id
+                })
+            {
+                return Err(settlement::invalid(
+                    "Заказ уже закрыт с другими условиями. Откройте карточку и сверьте расчёт",
+                ));
+            }
             return Ok((current, false));
         }
         if current.version != expected_version {
@@ -1066,6 +1140,7 @@ impl Core {
                 current_version: current.version,
             });
         }
+        settlement::guard_buyout(&current)?;
         let to_issued = new_status.kind == StatusKind::Issued.as_str();
         let old_status = status::Entity::find_by_id(current.status_id)
             .one(tx)
@@ -1073,39 +1148,67 @@ impl Core {
         let from_issued = old_status
             .as_ref()
             .is_some_and(|s| s.kind == StatusKind::Issued.as_str());
-        if from_issued && request.without_repair.is_some() {
+        if from_issued
+            && (request.payment.is_some()
+                || request.without_repair.is_some()
+                || request.buyout.is_some()
+                || request.settlement.is_some())
+        {
             return Err(CoreError::Validation(vec![FieldError::with_message(
                 "status_id",
                 "issued",
                 "Чтобы изменить результат выдачи, сначала верните заказ в работу",
             )]));
         }
+        let paid = settlement::paid(tx, id).await?;
+        if request
+            .expected_paid
+            .is_some_and(|expected| paid != expected)
+        {
+            return Err(CoreError::Validation(vec![FieldError::new(
+                "payment",
+                "paid_changed",
+            )]));
+        }
         let mut transition_version = expected_version;
-        if request.expected_paid.is_some() || request.without_repair.is_some() {
-            let paid = payment_sums_by_order(tx, &[id])
-                .await?
-                .remove(&id)
-                .unwrap_or_default()
-                .paid;
-            if request
-                .expected_paid
-                .is_some_and(|expected| paid != expected)
+        let buyout = request.buyout.is_some();
+        let patch = if let Some(b) = &request.buyout {
+            if !to_issued || request.without_repair.is_some() || request.settlement.is_some() {
+                return Err(settlement::invalid("Выберите только один результат выдачи"));
+            }
+            if !(Money::ZERO..=MAX_PAYMENT).contains(&b.diagnostic_price)
+                || (b.diagnostic_price > Money::ZERO && b.master_user_id.is_none())
             {
-                return Err(CoreError::Validation(vec![FieldError::new(
-                    "payment",
-                    "paid_changed",
-                )]));
+                return Err(settlement::invalid(
+                    "Проверьте цену диагностики и выберите мастера для платной услуги",
+                ));
             }
-            if let Some(result) = &request.without_repair {
-                if !to_issued {
-                    return Err(invalid());
-                }
-                let patch = no_repair_patch(result, current.master_user_id, paid, request.payment)?;
-                let (saved, _) = self
-                    .update_order_in(tx, actor, id, expected_version, patch, None)
-                    .await?;
-                transition_version = saved.version;
+            Some(OrderPatch {
+                final_price: Some(Some(b.diagnostic_price)),
+                discount_rule: Some(PriceAdjustment::Amount(Money::ZERO)),
+                urgency_rule: Some(PriceAdjustment::Amount(Money::ZERO)),
+                master_user_id: (b.master_user_id != current.master_user_id)
+                    .then_some(b.master_user_id),
+                ..Default::default()
+            })
+        } else if let Some(result) = &request.without_repair {
+            if !to_issued {
+                return Err(invalid());
             }
+            Some(no_repair_patch(
+                result,
+                current.master_user_id,
+                paid,
+                request.payment,
+            )?)
+        } else {
+            None
+        };
+        if let Some(patch) = patch {
+            let (saved, _) = self
+                .update_order_in(tx, actor, id, expected_version, patch, None)
+                .await?;
+            transition_version = saved.version;
         }
         let restore_decline = to_issued
             && !from_issued
@@ -1115,7 +1218,7 @@ impl Core {
             && current.master_user_id.is_none()
             && current.final_price == Some(0)
             && restores_decline(tx, &current, new_status.id).await?;
-        if to_issued && request.without_repair.is_none() {
+        if to_issued && request.without_repair.is_none() && !buyout {
             // «Обязательно при выдаче» задаёт весь набор: проверяется при каждом переходе в вид «Выдан».
             let required = crate::settings::load(tx).await?.issue_required;
             let empty = |req: IssueRequirement| match req {
@@ -1145,6 +1248,29 @@ impl Core {
                 return Err(CoreError::Validation(errors));
             }
         }
+        let snapshot = if buyout {
+            Some(settlement::buyout_snapshot(&current)?)
+        } else {
+            None
+        };
+        let decision = if to_issued && !from_issued {
+            let restored =
+                if matches!(intent, StatusIntent::Edit) && request.stamp_issued_at == Some(false) {
+                    settlement::undo_return(tx, &current, new_status.id).await?
+                } else {
+                    None
+                };
+            if let Some(prior) = restored {
+                Some(prior)
+            } else {
+                let priced = load(tx, id).await?;
+                Some((settlement::issue_decision(&priced, paid, &request)?, 0))
+            }
+        } else if !to_issued && from_issued {
+            Some((OrderSettlement::default(), 0))
+        } else {
+            None
+        };
         let old_name = old_status
             .as_ref()
             .map_or_else(|| current.status_id.to_string(), |s| s.name.clone());
@@ -1157,7 +1283,7 @@ impl Core {
                 current.issued_at
             };
         let mut transition = order::Entity::update_many();
-        if to_issued && current.storage_rack_id.is_some() {
+        if to_issued && !buyout && current.storage_rack_id.is_some() {
             transition = transition
                 .col_expr(order::Column::StorageRackId, Expr::value(None::<i64>))
                 .col_expr(order::Column::StorageShelf, Expr::value(None::<i32>))
@@ -1211,8 +1337,31 @@ impl Core {
             details["without_repair"] = json!(outcome);
             details["issued_version"] = json!(transition_version + 1);
         }
-        if to_issued && let Some(previous) = super::types::storage_cell(&current) {
+        if to_issued
+            && !buyout
+            && let Some(previous) = super::types::storage_cell(&current)
+        {
             details["released_cell"] = json!(previous);
+        }
+        if let Some((decision, _)) = &decision {
+            details["settlement"] = json!(decision);
+            if !to_issued {
+                details["prior_settlement"] = json!(OrderSettlement::read(&current));
+                details["prior_payment_id"] = json!(current.settlement_payment_id);
+                details["returned_version"] = json!(transition_version + 1);
+            }
+            match decision.kind {
+                SettlementKind::Buyout => summary.push_str(&format!(
+                    " · выкуп сервисом, согласовано к выплате {}",
+                    self.money_text(decision.buyout, MoneyText::Short)
+                )),
+                SettlementKind::Waived => summary.push_str(&format!(
+                    " · уступка {}",
+                    self.money_text(decision.waiver, MoneyText::Short)
+                )),
+                SettlementKind::Collectible => summary.push_str(" · остаток в долг"),
+                _ => {}
+            }
         }
         if let Some(amount) = request.payment.filter(|_| to_issued) {
             let row = insert_payment(
@@ -1252,8 +1401,12 @@ impl Core {
             },
         )
         .await?;
+        if let Some((mut decision, payment_id)) = decision {
+            decision.decision_id = Some(audit_id);
+            decision.save(tx, id, payment_id, snapshot).await?;
+        }
         let updated = load(tx, id).await?;
-        if matches!(intent, StatusIntent::Issue) && !from_issued && to_issued {
+        if matches!(intent, StatusIntent::Issue) && !from_issued && to_issued && !buyout {
             record(tx, audit_id, &updated, HandoffKind::Issue, now).await?;
         }
         if let Some(issue_id) = undo_id {

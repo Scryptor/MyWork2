@@ -61,6 +61,10 @@ pub struct OrderPayment {
 /// Платежи заказа по дню и номеру и суммы.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct OrderPayments {
+    #[schema(required = true)]
+    pub order_version: i64,
+    #[schema(required = true)]
+    pub settlement: Option<super::OrderSettlement>,
     /// Платежи по дню, затем по номеру.
     pub payments: Vec<OrderPayment>,
     /// Все платежи, в копейках.
@@ -73,6 +77,30 @@ pub struct OrderPayments {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewOrderPayment {
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub expected_version: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub expected_paid: Option<Money>,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(required=false,nullable=true,value_type=Option<i64>)]
+    pub expected_decision: Option<Option<i64>>,
     /// День оплаты: не раньше дня приёма заказа и не позже сегодняшнего.
     pub day: NaiveDate,
     /// Способ оплаты.
@@ -343,7 +371,10 @@ pub(crate) async fn order_payments(
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
+    let m = load(conn, order_id).await?;
     Ok(OrderPayments {
+        order_version: m.version,
+        settlement: (m.settlement_kind != "open").then(|| super::OrderSettlement::read(&m)),
         payments,
         paid,
         prepayment,
@@ -389,7 +420,6 @@ impl Core {
         _actor: &Actor,
         order_id: i64,
     ) -> Result<OrderPayments, CoreError> {
-        load(&self.db, order_id).await?;
         order_payments(&self.db, order_id).await
     }
 
@@ -451,6 +481,24 @@ impl Core {
             return Ok(payments);
         }
 
+        if new.expected_version.is_some_and(|v| v != order.version) {
+            return Err(CoreError::Conflict {
+                entity: "заказ",
+                id: order_id,
+                current_version: order.version,
+            });
+        }
+        super::settlement::guard_buyout(&order)?;
+        let verified = order.settlement_kind == "verified_history";
+        if new
+            .expected_decision
+            .is_some_and(|decision| decision != order.settlement_decision_id)
+            || (verified && (new.expected_paid.is_none() || new.expected_decision.is_none()))
+            || (new.expected_paid.is_some()
+                && new.expected_paid != Some(super::settlement::paid(&tx, order_id).await?))
+        {
+            return Err(validation("payment", "paid_changed"));
+        }
         let now = self.now();
         if new.day < order.received_at.date() || new.day > now.date() {
             return Err(validation("day", "payment_day"));
@@ -521,6 +569,7 @@ impl Core {
         actor.require(Permission::Cash)?;
         let tx = self.begin_write().await?;
         let order = live_order(&tx, order_id).await?;
+        super::settlement::guard_buyout(&order)?;
         let row = order_payment::Entity::find_by_id(payment_id)
             .filter(order_payment::Column::OrderId.eq(order_id))
             .one(&tx)
@@ -529,6 +578,13 @@ impl Core {
                 entity: PAYMENT_ENTITY,
                 id: payment_id,
             })?;
+        if order.settlement_kind == "verified_history" && row.id <= order.settlement_payment_id {
+            order::Entity::update_many()
+                .col_expr(order::Column::SettlementKind, Expr::value("review"))
+                .filter(order::Column::Id.eq(order_id))
+                .exec(&tx)
+                .await?;
+        }
         order_payment::Entity::delete_by_id(row.id)
             .exec(&tx)
             .await?;

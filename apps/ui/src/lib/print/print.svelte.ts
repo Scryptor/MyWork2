@@ -113,14 +113,18 @@ export const issueKind = (warrantyIntake: boolean | undefined): DocumentKind =>
 export const shortcutKind = (issued: boolean): DocumentKind =>
 	issued ? 'issue_act' : 'intake_act';
 
+export const isIssueAct = (kind: DocumentKind) =>
+	kind === 'issue_act' || kind === 'warranty_issue_act';
+
 /** «Печать ▾» of an order: the acts and the sticker; the warranty acts once it has been issued. */
-export function menuDocuments(wasIssued: boolean): DocumentKind[] {
-	return [
+export function menuDocuments(wasIssued: boolean, boughtOut = false): DocumentKind[] {
+	const kinds: DocumentKind[] = [
 		'intake_act',
 		'issue_act',
 		'sticker',
 		...(wasIssued ? (['warranty_intake_act', 'warranty_issue_act'] as const) : [])
 	];
+	return boughtOut ? kinds.filter((kind) => !isIssueAct(kind)) : kinds;
 }
 
 /** The documents of an order a batch can be made of (the menu of the selection bar). */

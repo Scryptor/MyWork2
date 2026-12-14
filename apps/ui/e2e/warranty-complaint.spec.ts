@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
-import { createOrder, fetchOrder, patchOrder, setStatus, statusId, uniq } from './support/api';
+import { createOrder, fetchOrder, issueOnCredit, patchOrder, statusId, uniq } from './support/api';
 
 const panelOf = (page: Page, id: number) =>
 	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
@@ -18,8 +18,11 @@ async function issuedOrder(request: APIRequestContext, model: string) {
 		master: uniq('Мастер'),
 		status_id: await statusId(request, 'Готов')
 	});
-	await patchOrder(request, order.id, { work_done: 'Замена аккумулятора', final_price: 150000 });
-	return setStatus(request, order.id, await statusId(request, 'Выдан'));
+	const filled = await patchOrder(request, order.id, {
+		work_done: 'Замена аккумулятора',
+		final_price: 150000
+	});
+	return issueOnCredit(request, filled);
 }
 
 async function accept(page: Page, scope: Locator, id: number, text: string, day?: string) {

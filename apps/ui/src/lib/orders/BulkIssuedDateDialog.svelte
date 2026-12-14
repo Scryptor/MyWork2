@@ -10,6 +10,7 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
@@ -20,6 +21,7 @@
 		status,
 		items,
 		canCash,
+		onopen,
 		isIssued = () => false,
 		onchoose
 	}: {
@@ -27,6 +29,7 @@
 		status: string;
 		items: readonly OrderListItem[];
 		canCash: boolean;
+		onopen?: (id: number) => void;
 		isIssued?: (statusId: number) => boolean;
 		onchoose: (stamp: boolean, requests: ReadonlyMap<number, IssueRequest>) => void;
 	} = $props();
@@ -39,6 +42,7 @@
 		method: PaymentMethod;
 		time: string;
 		invalid: boolean;
+		collectible: boolean;
 	};
 
 	const t = ru.bulk;
@@ -54,23 +58,34 @@
 				amount: null,
 				method: 'cash',
 				time,
+				collectible: false,
 				invalid: false
 			}));
 		});
 	});
 
-	const active = $derived(rows.filter((r) => !r.issued));
-	const received = $derived(active.reduce((sum, r) => sum + (r.amount ?? 0), 0));
-	const due = $derived(
-		active.reduce((sum, r) => sum + Math.max((r.due ?? 0) - (r.amount ?? 0), 0), 0)
+	function left(r: Row) {
+		return (r.due ?? 0) - (canCash ? (r.amount ?? 0) : 0);
+	}
+	function setAmount(row: Row, amount: number | null) {
+		row.amount = amount;
+		row.collectible = false;
+	}
+	const active = $derived(rows.filter((r) => !r.issued && r.order.settlement?.kind !== 'buyout'));
+	const ready = $derived(active.filter((r) => left(r) <= 0 || r.collectible));
+	const received = $derived(canCash ? ready.reduce((sum, r) => sum + (r.amount ?? 0), 0) : 0);
+	const due = $derived(ready.reduce((sum, r) => sum + Math.max(left(r), 0), 0));
+	const invalid = $derived(
+		(!ready.length && !rows.some((r) => r.issued && r.order.settlement?.kind !== 'buyout')) ||
+			(canCash && active.some((r) => r.invalid || (r.amount && !paymentTime(r.time))))
 	);
-	const invalid = $derived(active.some((r) => r.invalid || (r.amount && !paymentTime(r.time))));
 
 	function choose(stamp: boolean) {
 		if (!open || invalid) return;
 		const requests = new Map<number, IssueRequest>(
-			active.map((r) => {
-				const request: IssueRequest = canCash ? { expected_paid: r.order.paid } : {};
+			ready.map((r) => {
+				const request: IssueRequest = { expected_paid: r.order.paid };
+				if (left(r) > 0) request.settlement = { kind: 'collectible' };
 				if (canCash && r.amount) {
 					request.payment = r.amount;
 					request.payment_method = r.method;
@@ -88,44 +103,76 @@
 	});
 </script>
 
-<Dialog bind:open title={t.issuedDateTitle} size={canCash ? 'lg' : 'sm'}>
+<Dialog bind:open title={t.issuedDateTitle} size="lg">
 	<p>{t.issuedDateText(status, countLabel(items.length, t.forms))}</p>
-	{#if canCash && active.length}
-		<p>{t.paidHint}</p>
-		{#each rows as row (row.order.id)}
-			{@const id = row.order.id}
-			<section role="group" aria-label={t.order(id)}>
-				<strong>№ {id} · {row.order.client_name}</strong>
-				{#if row.issued}
-					<p>{t.alreadyIssued}</p>
-				{:else}
-					<div class="line">
+	{#if active.length}
+		<p>{canCash ? t.paidHint : ru.order.noCashHint}</p>
+		{#if canCash}<p>{t.individual}</p>{/if}
+	{/if}
+	{#each rows as row (row.order.id)}
+		{@const id = row.order.id}
+		<section role="group" aria-label={t.order(id)}>
+			<strong>№ {id} · {row.order.client_name}</strong>
+			{#if row.order.settlement?.kind === 'buyout'}
+				<p>{ru.order.issueOutcomes.buyout}. {t.individual}</p>
+			{:else if row.issued}
+				<p>{t.alreadyIssued}</p>
+			{:else}
+				<div class="line">
+					{#if canCash}
 						<MoneyInput
 							label={t.payment(id)}
-							bind:value={row.amount}
-							bind:invalid={row.invalid}
+							bind:value={() => row.amount, (value) => setAmount(row, value)}
+							bind:invalid={
+								() => row.invalid,
+								(invalid) => {
+									row.invalid = invalid;
+									if (invalid) row.collectible = false;
+								}
+							}
 							max={row.due === null ? undefined : Math.max(0, row.due)}
 							disabled={row.due !== null && row.due <= 0}
 							rangeError={t.paidLimit}
 							placeholder="0"
 						/>
 						{#if row.due !== null && row.due > 0}
-							<Button size="sm" onclick={() => (row.amount = row.due)}>{t.takeRest}</Button>
+							<Button size="sm" onclick={() => setAmount(row, row.due)}>{t.takeRest}</Button>
 						{/if}
-						<p class="num">
-							{row.due === null
-								? ru.order.payments.noTotal
-								: `${ru.order.payments.remaining} ${row.invalid ? '—' : formatMoney(Math.max(0, row.due - (row.amount ?? 0)))}`}
-						</p>
-					</div>
-					{#if row.amount && !row.invalid}
-						<PaymentFields bind:method={row.method} bind:time={row.time} />
 					{/if}
+					<p class="num">
+						{row.due === null
+							? ru.order.payments.noTotal
+							: left(row) < 0
+								? ru.order.toRefund(formatMoney(-left(row)))
+								: `${ru.order.payments.remaining} ${row.invalid ? '—' : formatMoney(left(row))}`}
+					</p>
+				</div>
+				{#if canCash && row.amount && !row.invalid}
+					<PaymentFields bind:method={row.method} bind:time={row.time} />
 				{/if}
-			</section>
-		{/each}
+				{#if !row.invalid && left(row) > 0}
+					<Checkbox
+						label={ru.order.leaveDebt(formatMoney(left(row)))}
+						bind:checked={row.collectible}
+					/>
+					{#if !row.collectible}<p class="warning">{t.unresolved}</p>{/if}
+				{/if}
+			{/if}
+			{#if onopen && (!row.issued || row.order.settlement?.kind === 'buyout')}
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => {
+						open = false;
+						onopen?.(id);
+					}}>{t.openOrder(id)}</Button
+				>
+			{/if}
+		</section>
+	{/each}
+	{#if active.length}
 		<div class="totals num" aria-live="polite">
-			<strong>{t.take} {invalid ? '—' : formatMoney(received)}</strong>
+			{#if canCash}<strong>{t.take} {invalid ? '—' : formatMoney(received)}</strong>{/if}
 			<strong>{t.stillDue} {invalid ? '—' : formatMoney(due)}</strong>
 			{#if active.some((row) => row.due === null)}<p>{t.unknownBalance}</p>{/if}
 		</div>
@@ -146,6 +193,9 @@
 	}
 	p + p {
 		margin-top: var(--space-2);
+	}
+	.warning {
+		color: var(--warning-text);
 	}
 	section {
 		display: grid;

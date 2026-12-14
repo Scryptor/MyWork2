@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setToken, clearToken } from '#lib/api/session.js';
+import { order } from '#lib/app/fixtures.test-helper.js';
 import { resetSession } from '#lib/app/session-reset.js';
 import type { OrderPayments } from '$api/OrderPayments';
 import { ApiError } from '#lib/api/client.js';
@@ -7,12 +8,13 @@ import { payment, sums } from './payments.test-helper.js';
 import { createOrderPayments } from './payments.svelte.js';
 
 const api = vi.hoisted(() => ({
+	getOrder: vi.fn(),
 	listOrderPayments: vi.fn(),
 	orderPaymentStatus: vi.fn(),
 	addOrderPayment: vi.fn(),
 	removeOrderPayment: vi.fn()
 }));
-const events = vi.hoisted(() => ({ emitOrderPaid: vi.fn() }));
+const events = vi.hoisted(() => ({ emitOrderPaid: vi.fn(), emitOrderChanged: vi.fn() }));
 vi.mock('#lib/api/orders.js', () => api);
 vi.mock('./events.js', () => events);
 const input = { amount: payment.amount, received_by: payment.received_by, day: payment.day };
@@ -214,9 +216,9 @@ it('revision grows on add and remove and each snapshot emits its own sums', asyn
 	await p.remove(payment.id);
 	expect(p.revision).toBe(2);
 	expect(events.emitOrderPaid.mock.calls).toEqual([
-		[7, { paid: 0, prepayment: 0 }],
-		[7, { paid: 150_000, prepayment: 150_000 }],
-		[7, { paid: 0, prepayment: 0 }]
+		[7, { paid: 0, prepayment: 0, settlement: null, order_version: 1 }],
+		[7, { paid: 150_000, prepayment: 150_000, settlement: null, order_version: 1 }],
+		[7, { paid: 0, prepayment: 0, settlement: null, order_version: 1 }]
 	]);
 });
 
@@ -307,4 +309,22 @@ it('смена сеанса после обрыва разрешает толь�
 	await expect(state.add(input)).rejects.toThrow();
 	expect(api.orderPaymentStatus).toHaveBeenCalledTimes(2);
 	expect(api.addOrderPayment).toHaveBeenCalledOnce();
+});
+
+it('если при обновлении оплаты обнаружилась новая версия, перечитывает заказ и его клиента', async () => {
+	api.listOrderPayments.mockResolvedValue({ ...sums(), order_version: 2 });
+	const fresh = order(7, { version: 2, client_id: 27, final_price: 250_000 });
+	api.getOrder.mockResolvedValue(fresh);
+	const loadClient = vi.fn();
+	const editor = {
+		order: order(7),
+		receive(next: typeof fresh) {
+			this.order = next;
+		}
+	};
+	const p = createOrderPayments(7, undefined, { editor, loadClient });
+	await p.load();
+	expect(editor.order.client_id).toBe(27);
+	expect(editor.order.final_price).toBe(250_000);
+	expect(loadClient).toHaveBeenCalledWith(27);
 });

@@ -213,6 +213,10 @@ test('bulk issue skips an order that lacks what the set requires', async ({ page
 		await page.getByRole('menuitem', { name: 'Выдан' }).click();
 		await page
 			.getByRole('dialog', { name: 'Дата выдачи' })
+			.getByRole('checkbox', { name: /Оставить в долг/ })
+			.check();
+		await page
+			.getByRole('dialog', { name: 'Дата выдачи' })
 			.getByRole('button', { name: 'Сейчас' })
 			.click();
 
@@ -221,8 +225,8 @@ test('bulk issue skips an order that lacks what the set requires', async ({ page
 		await expect(toasts).toContainText(
 			`Не удалось у 1 заказа: № ${bad.id} — заполните: базовая цена`
 		);
-		// As before: the selection is dropped after the batch.
-		await expect(bar).toBeHidden();
+		// Повторяется только строка, которую не удалось выдать.
+		await expect(bar).toContainText('Выбрано 1');
 		expect(((await (await api.get(`/api/v1/orders/${good.id}`)).json()) as Order).status_id).toBe(
 			issued
 		);

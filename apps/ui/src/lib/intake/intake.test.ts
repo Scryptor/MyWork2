@@ -238,6 +238,13 @@ describe('the documents of an accepted order', () => {
 });
 
 describe('how the documents of an accepted order print', () => {
+	it('«Ещё устройство» печатает принятый заказ и допускает предпросмотр над пустой формой', () => {
+		for (const direct of [true, false]) {
+			platform.canPrintDirectly.mockReturnValue(direct);
+			expect(intakePrintOptions(printSheet(true, 'next', true))).toEqual({});
+		}
+	});
+
 	it('the sheet went: as usual, in a browser the preview', () => {
 		for (const direct of [true, false]) {
 			platform.canPrintDirectly.mockReturnValue(direct);
@@ -257,7 +264,7 @@ describe('the sheet an answer prints over', () => {
 	it('при повторном ответе о том же заказе не печатает второй акт', () => {
 		platform.canPrintDirectly.mockReturnValue(true);
 		expect(intakePrintOptions('close', true)).toBeNull();
-		expect(intakePrintOptions('other', true)).toBeNull();
+		expect(intakePrintOptions('next', true)).toBeNull();
 	});
 	it('an answer in time keeps the sheet as it decided', () => {
 		expect(printSheet(true, 'close', false)).toBe('close');

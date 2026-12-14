@@ -41,8 +41,33 @@ function show(paid: number | null = 50_000, price: number | null = 350_000) {
 
 const take = () => screen.queryByRole('switch', { name: 'Принять оплату' });
 const amount = () => screen.getByRole('textbox', { name: 'Сумма оплаты' });
+const debt = () => screen.getByRole('radio', { name: /Оставить в долг/ });
 const submit = () => screen.getByRole('button', { name: 'Выдать и напечатать' });
 const withoutPrint = () => screen.getByRole('button', { name: 'Выдать без печати' });
+
+it('показывает причину отклонения решения сервером и не повторяет выдачу без выбора', async () => {
+	const { ui, onissue } = show();
+	const message = 'Сервер не поддерживает выбор расчёта. Обновите сервер.';
+	onissue.mockRejectedValueOnce(
+		new ApiError(422, 'validation', 'Проверьте введённые данные', {
+			code: 'validation',
+			message: 'Проверьте введённые данные',
+			fields: [{ field: 'settlement', code: 'invalid', message }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		})
+	);
+	await ui.click(take()!);
+	await ui.click(debt());
+	await ui.click(withoutPrint());
+	expect(await screen.findByText(message)).toBeVisible();
+	expect(onissue).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ settlement: { kind: 'collectible' } })
+	);
+	expect(debt()).toBeChecked();
+});
 
 it('указывает вошедшего сотрудника рядом с обеими командами выдачи', () => {
 	show();
@@ -97,6 +122,7 @@ it('после конфликта показывает новые работы, 
 	await ui.type(work, 'Чистка');
 	await ui.clear(amount());
 	await ui.type(amount(), '700');
+	await ui.click(debt());
 	onissue.mockImplementationOnce(async () => {
 		await rerender({
 			...props,
@@ -131,6 +157,7 @@ it('после изменения комментария коллегой сох
 	await ui.type(price, '4000');
 	await ui.clear(amount());
 	await ui.type(amount(), '700');
+	await ui.click(debt());
 	onissue.mockImplementationOnce(async () => {
 		await rerender({
 			...props,
@@ -204,12 +231,20 @@ it.each([
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
 });
 
-it('takes the amount entered by the operator', async () => {
+it('при частичной оплате требует решение для точного остатка на обеих кнопках и с клавиатуры', async () => {
 	const { ui, onissue } = show();
 	await ui.clear(amount());
 	await ui.type(amount(), '1000');
+	expect(submit()).toBeDisabled();
+	expect(withoutPrint()).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}{Meta>}{Enter}{/Meta}');
+	expect(onissue).not.toHaveBeenCalled();
+	expect(debt()).toHaveAccessibleName(/Оставить в долг 2\s000\s₽/);
+	await ui.click(debt());
 	await ui.click(submit());
-	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: 100_000 }));
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({ payment: 100_000, settlement: { kind: 'collectible' } })
+	);
 });
 
 it('updates the suggested amount after entering the price and discount', async () => {
@@ -223,6 +258,8 @@ it('switching off disables the amount and sends no payment', async () => {
 	const { ui, onissue } = show();
 	await ui.click(take()!);
 	expect(amount()).toBeDisabled();
+	expect(submit()).toBeDisabled();
+	await ui.click(debt());
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
 });
@@ -271,6 +308,7 @@ it.each([200_000, 350_000])(
 		await rerender({ ...props, onretry });
 		await ui.clear(amount());
 		await ui.type(amount(), '700');
+		await ui.click(debt());
 		await ui.click(submit());
 		expect(onretry).toHaveBeenCalledOnce();
 		expect(await screen.findByText(message)).toBeInTheDocument();
@@ -432,13 +470,24 @@ it('при выдаче передаёт способ и время платеж
 	);
 });
 
-it('без права на кассу выдаёт заказ без оплаты', async () => {
+it('без права на кассу можно подтвердить долг, но нельзя уступить остаток или выкупить аппарат', async () => {
 	can.mockImplementation((p) => p !== 'cash');
 	try {
 		const { ui, onissue } = show();
 		expect(take()).toBeNull();
+		expect(submit()).toBeDisabled();
+		expect(screen.queryByRole('radio', { name: 'Клиент ничего не должен' })).toBeNull();
+		screen.getByRole('combobox', { name: /Результат/ }).focus();
+		await ui.keyboard('{Enter}');
+		expect(
+			(await screen.findAllByRole('option', { hidden: true })).map((o) => o.textContent?.trim())
+		).not.toContain('Выкуп сервисом');
+		await ui.keyboard('{Escape}');
+		await ui.click(debt());
 		await ui.click(submit());
-		expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
+		expect(onissue).toHaveBeenCalledWith(
+			expect.objectContaining({ payment: null, settlement: { kind: 'collectible' } })
+		);
 	} finally {
 		can.mockReset();
 	}
@@ -605,4 +654,106 @@ it('при повторной выдаче предупреждает о ста�
 	await ui.type(field, 'Установлен шлейф');
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ work_done: 'Установлен шлейф' }));
+});
+
+it('после изменения оплаты, цены, скидки или поступления сбрасывает выбор, при полном расчёте скрывает его', async () => {
+	const { ui, props, rerender } = show();
+	await ui.clear(amount());
+	await ui.type(amount(), '500');
+	for (const name of ['Сумма оплаты', 'Базовая цена', 'Скидка']) {
+		await ui.click(debt());
+		expect(submit()).toBeEnabled();
+		const field = screen.getByRole('textbox', { name });
+		await ui.clear(field);
+		await ui.type(field, name === 'Сумма оплаты' ? '100' : name === 'Скидка' ? '50' : '2000');
+		expect(debt()).not.toBeChecked();
+		expect(submit()).toBeDisabled();
+	}
+	await ui.click(debt());
+	await rerender({ ...props, paid: 60_000 });
+	expect(debt()).not.toBeChecked();
+	await rerender({ ...props, paid: 185_000 });
+	expect(screen.queryByRole('radio', { name: /Оставить в долг/ })).toBeNull();
+	expect(submit()).toBeEnabled();
+});
+
+it('показывает уступку и новую выручку, для другого основания требует пояснение', async () => {
+	const { ui, onissue } = show();
+	await ui.clear(amount());
+	await ui.type(amount(), '1000');
+	await ui.click(screen.getByRole('radio', { name: 'Клиент ничего не должен' }));
+	expect(screen.getByText(/Уступка 2 000 ₽.*выручка 1 500 ₽/i)).toBeInTheDocument();
+	expect(submit()).toBeDisabled();
+	await outcome(ui, 'Другое', 'Основание');
+	const note = screen.getByRole('textbox', { name: /Пояснение/ });
+	await ui.type(note, '  ');
+	expect(withoutPrint()).toBeDisabled();
+	await ui.type(note, ' Согласовали с директором ');
+	await ui.click(withoutPrint());
+	expect(onissue).toHaveBeenCalledWith(
+		expect.objectContaining({
+			final_price: 350_000,
+			payment: 100_000,
+			settlement: { kind: 'waived', reason: 'Другое. Согласовали с директором' }
+		})
+	);
+});
+
+it('при выкупе нужна закрытая диагностика, сумма и пояснение, акт не печатается', async () => {
+	const { ui, props, rerender, onissue } = show();
+	await rerender({ ...props, dictionaries: { masters, warranty: [] } });
+	await outcome(ui, 'Выкуп сервисом');
+	const confirm = screen.getByRole('button', { name: 'Оформить выкуп' });
+	expect(screen.queryByRole('button', { name: /Выдать/ })).toBeNull();
+	expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
+	expect(confirm).toBeDisabled();
+	await ui.type(screen.getByRole('textbox', { name: /Сумма выкупа/ }), '4000');
+	await ui.type(screen.getByRole('textbox', { name: /Пояснение к выкупу/ }), 'На запчасти');
+	expect(confirm).toBeDisabled();
+	const diagnostic = screen.getByRole('textbox', { name: /Стоимость диагностики/ });
+	await ui.clear(diagnostic);
+	await ui.type(diagnostic, '800');
+	expect(confirm).toBeDisabled();
+	await outcome(ui, 'Иван', 'Мастер');
+	await ui.click(take()!);
+	expect(confirm).toBeDisabled();
+	expect(screen.queryByRole('radio', { name: /Оставить в долг/ })).toBeNull();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onissue).not.toHaveBeenCalled();
+	await ui.click(take()!);
+	expect(confirm).toBeEnabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onissue).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			buyout: {
+				amount: 400_000,
+				reason: 'На запчасти',
+				diagnostic_price: 80_000,
+				master_user_id: 5
+			},
+			payment: 30_000,
+			printAct: false
+		})
+	);
+});
+
+it('бесплатная диагностика при выкупе не требует мастера', async () => {
+	const { ui, onissue } = show(0);
+	await outcome(ui, 'Выкуп сервисом');
+	await ui.type(screen.getByRole('textbox', { name: /Сумма выкупа/ }), '4000');
+	await ui.type(screen.getByRole('textbox', { name: /Пояснение к выкупу/ }), 'На запчасти');
+	await ui.click(screen.getByRole('button', { name: 'Оформить выкуп' }));
+	expect(onissue).toHaveBeenCalledExactlyOnceWith({
+		buyout: { amount: 400_000, reason: 'На запчасти', diagnostic_price: 0, master_user_id: null },
+		payment: null,
+		printAct: false
+	});
+});
+
+it('при выкупе прежние работы сохраняются, только диагностика влияет на выручку', async () => {
+	const { ui, props, rerender } = show(0);
+	await rerender({ ...props, order: { ...props.order, work_done: 'Чистка' } });
+	await outcome(ui, 'Выкуп сервисом');
+	expect(screen.queryByText(/Какая запись о работах будет заменена/)).toBeNull();
+	expect(screen.getByText(/В выручку войдёт только стоимость диагностики/)).toBeVisible();
 });
