@@ -30,6 +30,7 @@ beforeAll(() => {
 });
 afterEach(() => {
 	cleanup();
+	vi.restoreAllMocks();
 	expect(listeners.size).toBe(0);
 });
 
@@ -98,6 +99,7 @@ async function menuItems() {
 }
 
 it('приём без видеопотока открывает системную камеру и проверяет блокировку после съёмки', async () => {
+	vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 13) Mobile');
 	const upload = vi.fn(async () => ({ ...shot, order_id: null }));
 	const media = createDraftMedia('draft-key', { ...api(), upload });
 	const { rerender } = render(IntakePhotos, { media }, { wrapper: Tooltip.Provider });
@@ -119,6 +121,7 @@ it('приём без видеопотока открывает системну
 });
 
 it('в заказе без видеопотока открывает системную камеру из меню и добавляет снимок', async () => {
+	vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile');
 	const upload = vi.fn(async () => shot);
 	const media = createOrderMedia(22, { ...api(), upload });
 	render(OrderPhotos, { media }, { wrapper: Tooltip.Provider });

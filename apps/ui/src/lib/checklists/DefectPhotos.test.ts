@@ -1,11 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { expect, it, vi } from 'vitest';
 import type { Attachment } from '$api/Attachment';
 import type { ChecklistPhoto } from '$api/ChecklistPhoto';
 import { layers } from '#lib/design/layers.svelte.js';
+import { display } from '#lib/design/prefs.svelte.js';
 import { createDraftMedia } from '#lib/orders/photos.svelte.js';
+import { fakeDesktop, leaveDesktop } from '#lib/platform/fake-desktop.js';
 import DefectPhotos from './DefectPhotos.svelte';
 
 vi.mock('#lib/api/attachments.js', async (original) => ({
@@ -33,6 +35,49 @@ function photo(id: number): Attachment {
 }
 
 const first = { attachment_id: 1, description: 'Скол слева', x: 0, y: 0, width: 0.3, height: 0.6 };
+
+it('в узком окне программы без видеопотока выбор файла открывает только «Загрузить фото»', async () => {
+	fakeDesktop();
+	const narrow = vi.spyOn(display, 'phone', 'get').mockReturnValue(true);
+	const picker = vi.spyOn(HTMLInputElement.prototype, 'click');
+	try {
+		const media = createDraftMedia('draft', {
+			list: async () => [],
+			upload: async () => photo(2),
+			caption: vi.fn(),
+			remove: vi.fn()
+		});
+		await media.idle();
+		const { container } = render(
+			DefectPhotos,
+			{ photos: [], media, readonly: false, onchange: vi.fn() },
+			{ wrapper: Tooltip.Provider }
+		);
+		await userEvent.click(screen.getByRole('button', { name: 'Снять камерой' }));
+		expect(picker).not.toHaveBeenCalled();
+		expect(await screen.findByRole('alert')).toHaveTextContent(/Камера недоступна.*MyWork/);
+		const camera = within(screen.getByRole('dialog', { name: 'Камера' }));
+		expect(camera.queryByRole('button', { name: 'Снять' })).toBeNull();
+		await userEvent.click(camera.getByRole('button', { name: 'Закрыть' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Камера' })).toBeNull());
+		expect(picker).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Снять камерой' }));
+		const reopened = within(await screen.findByRole('dialog', { name: 'Камера' }));
+		await userEvent.click(reopened.getByRole('button', { name: 'Загрузить фото' }));
+		expect(picker).toHaveBeenCalledOnce();
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Камера' })).toBeNull());
+		const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+		expect(input).not.toHaveAttribute('capture');
+		await fireEvent.change(input, {
+			target: { files: [new File(['x'], '2.png', { type: 'image/png' })] }
+		});
+		expect(await screen.findByAltText('Исходный снимок')).toHaveAttribute('src', 'blob:photo-2');
+	} finally {
+		picker.mockRestore();
+		narrow.mockRestore();
+		leaveDesktop();
+	}
+});
 
 async function startUpload() {
 	const upload = Promise.withResolvers<Attachment>();

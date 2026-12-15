@@ -26,6 +26,7 @@ const choose = () =>
 	fireEvent.change(screen.getByLabelText('Файл снимка'), { target: { files: [photo] } });
 
 beforeEach(() => {
+	vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile');
 	history.replaceState(null, '', '/capture#' + code);
 	openCamera.mockReset().mockResolvedValue({ token: 'camera', ttl_seconds: 600 });
 	upload.mockReset().mockResolvedValue(undefined);
@@ -33,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 	clearToken();
 	history.replaceState(null, '', '/');
@@ -129,7 +131,10 @@ it('предлагает заднюю камеру без микрофона и 
 			video: expect.objectContaining({ facingMode: { ideal: 'environment' } }),
 			audio: false
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
+		expect(screen.queryByRole('button', { name: 'Снять' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Загрузить фото' })).toBeNull();
+		await fireEvent.click(screen.getByText('Закрыть'));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Камера' })).toBeNull());
 		await choose();
 		await screen.findByText('Отправлено фото: 1 из 10');
 	} finally {

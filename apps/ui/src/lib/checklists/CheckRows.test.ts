@@ -37,6 +37,18 @@ async function open(name = 'Добавить разъём') {
 	return within(await screen.findByRole('dialog'));
 }
 
+it('показывает остаток каждого раздела без пропущенных и отсутствующих пунктов', async () => {
+	const { view, sheet } = rows([item('power'), item('battery'), item('hdmi'), item('usb-c')]);
+	const nav = within(screen.getByRole('navigation', { name: 'Разделы проверки' }));
+	const power = nav.getByRole('button', { name: /Питание/ });
+	const ports = nav.getByRole('button', { name: /Разъёмы/ });
+	expect(power).toHaveTextContent('Без отметки 1');
+	expect(ports).toHaveTextContent('Без отметки 2');
+	await view.rerender({ sheet: mark(mark(sheet, 'battery', 'skipped'), 'hdmi', 'absent') });
+	expect(power).toHaveTextContent('Всё отмечено');
+	expect(ports).toHaveTextContent('Без отметки 1');
+});
+
 it('добавляет разъём в конец его раздела, сохраняя исходный набор и ответы', async () => {
 	const { sheet, onchange, view, onposition } = rows([item('hdmi'), item('power')]);
 	const dialog = await open();

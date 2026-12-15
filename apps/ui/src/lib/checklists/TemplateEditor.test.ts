@@ -97,7 +97,18 @@ it('создаёт свою проверку, не пропускает пуст
 	const dialog = within(await screen.findByRole('dialog'));
 	expect(dialog.getByRole('button', { name: 'Добавить' })).toBeDisabled();
 	await user.type(dialog.getByLabelText('Название пункта'), ' Режим сна ');
-	await user.click(dialog.getByLabelText('Значок Включение'));
+	expect(dialog.getByText('Значок пункта')).toBeVisible();
+	expect(dialog.getByText('Галочка в круге')).toBeVisible();
+	expect(dialog.queryByLabelText('Значок Включение')).toBeNull();
+	await user.click(dialog.getByRole('button', { name: 'Изменить' }));
+	const palette = within(await screen.findByRole('dialog', { name: 'Выберите значок' }));
+	expect(palette.getByRole('heading', { name: 'Питание' })).toBeVisible();
+	expect(
+		palette.getByRole('button', { name: 'Значок Галочка в круге', pressed: true })
+	).toBeVisible();
+	await user.click(palette.getByRole('button', { name: 'Значок Включение' }));
+	expect(dialog.getByText('Включение')).toBeVisible();
+	expect(dialog.getByLabelText('Название пункта')).toHaveValue(' Режим сна ');
 	await user.click(dialog.getByRole('button', { name: 'Добавить' }));
 	await user.click(button('Сохранить шаблон'));
 	expect(save.mock.calls[0]![0].items).toEqual([

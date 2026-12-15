@@ -1,26 +1,28 @@
 <!-- Live camera in a dialog: «Снять» (or Space) shoots a JPEG into `oncapture`, several in a row. -->
 <script lang="ts">
 	import Camera from '@lucide/svelte/icons/camera';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { nowLocal } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from './Button.svelte';
-	import { cameraErrorText, cameraFileName, canStreamVideo } from './camera.js';
+	import { cameraErrorText, cameraFileName, canStreamVideo, useSystemCamera } from './camera.js';
 	import Dialog from './Dialog.svelte';
 	import Select from './Select.svelte';
 
 	let {
 		open = $bindable(false),
 		max,
-		oncapture
+		oncapture,
+		errorAction
 	}: {
 		open: boolean;
 		/** How many more pictures may be taken; the parent lowers it as they are added. */
 		max: number;
 		oncapture: (file: File) => void;
+		errorAction?: Snippet;
 	} = $props();
 
-	const live = canStreamVideo();
+	const systemCamera = useSystemCamera();
 	let input = $state<HTMLInputElement | null>(null);
 	let video = $state<HTMLVideoElement | null>(null);
 	let stream = $state.raw<MediaStream | null>(null);
@@ -33,10 +35,10 @@
 		deviceId || stream?.getVideoTracks()[0]?.getSettings().deviceId || devices[0]?.deviceId
 	);
 
-	/** Системный выбор запускаем в обработчике нажатия, пока браузер разрешает это действие. */
+	/** Системную съёмку на телефоне запускаем непосредственно по нажатию. */
 	export function show() {
-		if (live) open = true;
-		else input?.click();
+		if (systemCamera) input?.click();
+		else open = true;
 	}
 
 	function stop() {
@@ -48,12 +50,15 @@
 	// Starts the camera when the dialog opens (or another camera is chosen), stops it when it closes.
 	$effect(() => {
 		if (!open) return;
+		if (!canStreamVideo()) {
+			error = cameraErrorText();
+			return;
+		}
 		const wanted = deviceId;
 		let cancelled = false;
 		untrack(() => (error = ''));
 		(async () => {
 			try {
-				if (!navigator.mediaDevices?.getUserMedia) throw new Error('no mediaDevices');
 				const next = await navigator.mediaDevices.getUserMedia({
 					video: {
 						...(wanted
@@ -131,7 +136,7 @@
 
 <svelte:window {onkeydown} />
 
-{#if !live}
+{#if systemCamera}
 	<input
 		bind:this={input}
 		type="file"
@@ -181,10 +186,15 @@
 		{#if shots > 0}<p class="shots num">{ru.camera.shot}: {shots}</p>{/if}
 	</div>
 	{#snippet footer()}
-		<Button icon={Camera} variant="primary" disabled={!canShoot} onclick={shoot}>
-			{ru.camera.shoot}
-		</Button>
-		<Button onclick={() => (open = false)}>{ru.camera.done}</Button>
+		{#if error}
+			{@render errorAction?.()}
+			<Button onclick={() => (open = false)}>{ru.common.close}</Button>
+		{:else}
+			<Button icon={Camera} variant="primary" disabled={!canShoot} onclick={shoot}>
+				{ru.camera.shoot}
+			</Button>
+			<Button onclick={() => (open = false)}>{ru.camera.done}</Button>
+		{/if}
 	{/snippet}
 </Dialog>
 

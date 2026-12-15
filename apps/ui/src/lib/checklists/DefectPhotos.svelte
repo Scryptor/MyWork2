@@ -46,6 +46,10 @@
 		if (readonly || full || !original(id)) return;
 		edit = { index: photos.length, photo: { attachment_id: id, ...whole, description: '' } };
 	}
+	function choosePhoto() {
+		cameraOpen = false;
+		drop?.open();
+	}
 	async function upload(files: File[]) {
 		const file = files[0];
 		if (!file || uploading || full || readonly || uploadsBlocked) return;
@@ -69,6 +73,12 @@
 	}
 </script>
 
+{#snippet uploadButton(variant: 'primary' | 'secondary')}
+	<Button icon={Upload} {variant} busy={uploading} disabled={full} onclick={choosePhoto}>
+		Загрузить фото
+	</Button>
+{/snippet}
+
 <div class="block" bind:this={block}>
 	{#if !readonly}
 		{#if uploadsBlocked}<p>{uploadsBlocked}</p>{:else}<FileDrop
@@ -80,9 +90,7 @@
 				onfiles={upload}
 			>
 				<div class="buttons">
-					<Button icon={Upload} busy={uploading} disabled={full} onclick={() => drop?.open()}
-						>Загрузить фото</Button
-					>
+					{@render uploadButton('secondary')}
 					<Button icon={Camera} disabled={full || uploading} onclick={() => camera?.show()}
 						>Снять камерой</Button
 					>
@@ -101,7 +109,9 @@
 					cameraOpen = false;
 					void upload([file]);
 				}}
-			/>
+			>
+				{#snippet errorAction()}{@render uploadButton('primary')}{/snippet}
+			</CameraDialog>
 		{/if}
 	{/if}
 	{#if media.loading}

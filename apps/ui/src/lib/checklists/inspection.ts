@@ -58,14 +58,39 @@ export function mark(
 	return { ...sheet, results };
 }
 
+export function pendingItems(sheet: Checklist) {
+	const answered = new Set(sheet.results.map((r) => r.key));
+	return sheet.template.items.filter((item) => !answered.has(item.key));
+}
+
+export function pendingByGroup(sheet: Checklist) {
+	const counts = new Map(sheet.template.items.map((item) => [item.group, 0]));
+	for (const { group } of pendingItems(sheet)) counts.set(group, (counts.get(group) ?? 0) + 1);
+	return counts;
+}
+
+export function sectionStatus(pending: number) {
+	return pending ? 'Без отметки ' + pending : 'Всё отмечено';
+}
+
+export const commentLimit = 300;
+// В API длина комментария считается по символам Unicode, как в Rust str::chars.
+export const commentLength = (text: string) => Array.from(text).length;
+
+export function skipPreview(note: string, reason: string) {
+	const line = 'Причина пропуска — ' + reason.trim();
+	const append = reason.trim() && !note.split(/\r?\n/).includes(line);
+	const separator = note && !note.endsWith('\n') ? '\n' : '';
+	const comment = append ? note + separator + line : note;
+	return { comment, length: commentLength(comment) };
+}
+
 export function skipRemaining(sheet: Checklist, reason: string): Checklist {
-	const pending = sheet.template.items.filter((i) => !sheet.results.some((r) => r.key === i.key));
+	const pending = pendingItems(sheet);
+	const { comment, length } = skipPreview(sheet.note, reason);
+	if (!pending.length || !reason.trim() || length > commentLimit) return sheet;
 	const extra = pending.map(({ key }): ChecklistResult => ({ key, status: 'skipped', note: '' }));
-	return {
-		...sheet,
-		results: [...sheet.results, ...extra],
-		note: [sheet.note.trim(), reason].filter(Boolean).join('\n')
-	};
+	return { ...sheet, results: [...sheet.results, ...extra], note: comment };
 }
 
 function sameItem(a: ChecklistItem, b: ChecklistItem, sameTemplate: boolean) {

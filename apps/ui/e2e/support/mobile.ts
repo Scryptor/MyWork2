@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { Browser, Locator, Page } from '@playwright/test';
+import { devices, type Browser, type Locator, type Page } from '@playwright/test';
 import type { LanHttp } from '#lib/platform/network.js';
 import {
 	BinaryBitmap,
@@ -74,6 +74,8 @@ export async function withLanPhone(
 	let phone: Page | undefined;
 	try {
 		phone = await browser.newPage({
+			userAgent:
+				devices[browser.browserType().name() === 'webkit' ? 'iPhone 13' : 'Pixel 5']!.userAgent,
 			viewport: { width: 360, height: 740 },
 			hasTouch: true,
 			proxy: { server: 'http://127.0.0.1:' + address.port, bypass: '127.0.0.1' }

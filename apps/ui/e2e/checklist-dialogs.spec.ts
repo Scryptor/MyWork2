@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createOrder, fetchOrder, uniq } from './support/api';
+import { createOrder, fetchOrder, tinyPng, uniq } from './support/api';
 
 test('при приёме отказ от сохранения закрывает чек-лист и оставляет открытым новый заказ', async ({
 	page
@@ -67,6 +67,52 @@ test('в настройках подтверждение закрытия дос
 	await expect(editor).toBeHidden();
 	await expect(warning).toBeHidden();
 });
+
+for (const denied of [false, true]) {
+	test(`фото дефекта ${denied ? 'при отказе в доступе' : 'без видеопотока'} можно загрузить только по явной команде`, async ({
+		page,
+		request
+	}) => {
+		await page.setViewportSize({ width: 390, height: 740 });
+		await page.addInitScript((denied) => {
+			Object.defineProperty(navigator, 'mediaDevices', {
+				value: denied
+					? {
+							async getUserMedia() {
+								throw new DOMException('Доступ запрещён', 'NotAllowedError');
+							}
+						}
+					: undefined
+			});
+		}, denied);
+		const order = await createOrder(request, { model: uniq('Камера') });
+		await page.goto('/orders/' + order.id);
+		await page.getByRole('button', { name: 'Чек-лист', exact: true }).click();
+		const wizard = page.getByRole('dialog', { name: 'Чек-лист устройства' });
+		await wizard.getByRole('button', { name: /Фото дефектов/ }).click();
+		let choices = 0;
+		page.on('filechooser', () => choices++);
+		await wizard.getByRole('button', { name: 'Снять камерой' }).click();
+		const camera = page.getByRole('dialog', { name: 'Камера' });
+		await expect(camera.getByRole('alert')).toContainText(
+			denied ? 'Нет доступа к камере' : 'Камера недоступна'
+		);
+		await expect(camera.getByRole('button', { name: 'Снять', exact: true })).toHaveCount(0);
+		await expect(camera.getByRole('button', { name: 'Закрыть', exact: true })).toBeVisible();
+		expect(choices).toBe(0);
+		const choice = page.waitForEvent('filechooser');
+		await camera.getByRole('button', { name: 'Загрузить фото' }).click();
+		const picker = await choice;
+		await expect(camera).toBeHidden();
+		expect(await picker.element().getAttribute('capture')).toBeNull();
+		await picker.setFiles({ name: 'chip.png', mimeType: 'image/png', buffer: tinyPng(1326) });
+		const crop = page.getByRole('dialog', { name: 'Фото дефекта', exact: true });
+		await expect(crop.getByRole('img', { name: 'Исходный снимок' })).toBeVisible();
+		await crop.getByRole('textbox', { name: 'Описание дефекта' }).fill('Скол корпуса');
+		await expect(crop.getByRole('button', { name: 'Применить' })).toBeEnabled();
+		expect(choices).toBe(1);
+	});
+}
 
 test('клавиши сохранения внутри камеры не закрывают чек-лист', async ({
 	page,

@@ -24,7 +24,15 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import PortMap from './PortMap.svelte';
 	import { hasPosition, isPort, itemLimit, outlineFor } from './positions.js';
-	import { previousResult, labels, mark, statuses, type Status } from './inspection.js';
+	import {
+		previousResult,
+		labels,
+		mark,
+		pendingByGroup,
+		sectionStatus,
+		statuses,
+		type Status
+	} from './inspection.js';
 	import { hintFor, insertionIndex, isPortGroup, portGroup } from './catalog.js';
 	let {
 		sheet,
@@ -53,7 +61,8 @@
 	let expanded = $state(true);
 	let selectedPort = $state('');
 	let clearing = $state.raw<ChecklistItem>();
-	const groups = $derived([...new Set(items.map((i) => i.group))]);
+	const pending = $derived(pendingByGroup(sheet));
+	const groups = $derived([...pending.keys()]);
 	const full = $derived(items.length >= itemLimit);
 	const compact = $derived(display.phone && display.value.layoutWidth < 320);
 	const results = $derived(new Map(sheet.results.map((r) => [r.key, r])));
@@ -164,8 +173,6 @@
 	{#if !display.narrow}
 		<nav aria-label="Разделы проверки">
 			{#each groups as group (group)}
-				{@const section = items.filter((i) => i.group === group)}
-				{@const answered = section.filter((i) => results.has(i.key)).length}
 				<button
 					type="button"
 					class:current={(selected || groups[0]) === group}
@@ -173,7 +180,7 @@
 					onclick={() => jump(group)}
 				>
 					<span>{group}</span>
-					<small class:complete={answered === section.length}>{answered}/{section.length}</small>
+					<small>{sectionStatus(pending.get(group) ?? 0)}</small>
 				</button>
 			{/each}
 		</nav>
@@ -185,7 +192,10 @@
 			{@const hint = hintFor(item.key) || hintFor(item.icon)}
 			{#if items[index - 1]?.group !== item.group}
 				<div class="heading" data-heading={item.group}>
-					<h4>{item.group}</h4>
+					<div class="title">
+						<h4>{item.group}</h4>
+						{#if display.narrow}<small>{sectionStatus(pending.get(item.group) ?? 0)}</small>{/if}
+					</div>
 					{#if firstPort && index === portHeader}
 						{#if positioned}
 							<Button
@@ -354,6 +364,9 @@
 		display: flex;
 		flex: 1;
 	}
+	:global([data-width]:not([data-width='xs'])) .checks {
+		min-height: min(25dvh, calc(var(--space-12) * 4));
+	}
 	nav {
 		background: var(--surface-2);
 		border-right: 1px solid var(--border);
@@ -373,8 +386,9 @@
 		background: transparent;
 	}
 	nav button {
-		gap: var(--space-2);
-		justify-content: space-between;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-0-5);
 		text-align: left;
 		width: 100%;
 		border-radius: var(--radius-sm);
@@ -388,14 +402,16 @@
 		color: var(--accent-text);
 		font-weight: 600;
 	}
-	nav small {
+	nav small,
+	.title small {
 		color: var(--text-3);
 		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
+		font-weight: 400;
 		white-space: nowrap;
 	}
-	.complete {
-		color: var(--success-text);
+	nav .current small {
+		color: inherit;
 	}
 	.items {
 		overflow: auto;
@@ -412,6 +428,9 @@
 		gap: var(--space-2);
 		padding: var(--space-4) 0 var(--space-2);
 		border-bottom: 1px solid var(--border-strong);
+	}
+	.title {
+		flex: 1 1 auto;
 	}
 	h4 {
 		margin: 0;

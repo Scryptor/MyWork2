@@ -21,7 +21,7 @@
 	} from './intake-template.js';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { formatFull } from '#lib/format/date.js';
-	import { countLabel } from '#lib/format/plural.js';
+	import { countLabel, plural } from '#lib/format/plural.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
@@ -55,12 +55,17 @@
 		changeTemplate,
 		type TemplateAction,
 		labels,
+		commentLength,
+		commentLimit,
+		pendingByGroup,
+		sectionStatus,
 		skipRemaining,
 		summary
 	} from './inspection.js';
 	import TemplateLibrary from './TemplateLibrary.svelte';
 	import DefectPhotos from './DefectPhotos.svelte';
 	import CheckRows from './CheckRows.svelte';
+	import SkipChecksDialog from './SkipChecksDialog.svelte';
 
 	type Stage = 'intake' | 'outgoing';
 	let {
@@ -131,7 +136,13 @@
 		lost?: string[];
 		run: () => void;
 	} | null>(null);
-	let undo = $state.raw<Checklist | null>(null);
+	let choosingReason = $state(false);
+	let restarted = $state(false);
+	let undo = $state.raw<
+		| { kind: 'skip'; previous: Checklist; count: number }
+		| { kind: 'restart'; previous: Checklist }
+		| null
+	>(null);
 	const detail = $derived([order ? '№ ' + order.id : '', brand, model].filter(Boolean).join(' '));
 	const device = $derived(modelDevice(deviceType, brand, model));
 	const templates = $derived(combineTemplates(library.templates));
@@ -190,20 +201,17 @@
 			(!order && !sameValue(sheet.template, base.template))
 	);
 	const canEdit = $derived(!readonly && !busy && !waiting && !media.pending.length);
-	const canSave = $derived(canEdit && hasContent);
-	const remaining = $derived(stats.pending);
-	const skipOptions = ['Не включается', 'Нет доступа', 'По просьбе клиента'];
-	const sections = $derived(
-		[...new Set(sheet.template.items.map((i) => i.group))].map((group) => ({
-			label: group,
-			onselect: () => checks?.jump(group)
-		}))
+	const noteLength = $derived(commentLength(sheet.note));
+	const noteTooLong = $derived(noteLength > commentLimit);
+	const canSave = $derived(canEdit && hasContent && !noteTooLong);
+	const skipLabel = $derived(
+		'Пропустить ' + countLabel(stats.pending, ['проверку', 'проверки', 'проверок']) + '…'
 	);
-	const reasons = $derived(
-		skipOptions.map((reason) => ({
-			label: reason,
-			onselect: () => skip(reason),
-			disabled: sheet.note.length + reason.length + 1 > 300
+	const sections = $derived(
+		[...pendingByGroup(sheet)].map(([group, count]) => ({
+			label: group,
+			description: sectionStatus(count),
+			onselect: () => checks?.jump(group)
 		}))
 	);
 	const rows = $derived(
@@ -280,7 +288,8 @@
 			pendingTemplate =
 				enabled && sameComposition(source, next.template) ? null : publication(source, enabled);
 		}
-		changes = next;
+		// Отмена до исходного листа возвращает и предложение выбрать шаблон модели.
+		changes = next === base ? null : next;
 		undo = null;
 		error = '';
 	}
@@ -336,7 +345,7 @@
 		} else apply();
 	}
 	function leave(run: () => void) {
-		if (busy || showTemplates || port || confirm) return;
+		if (busy || showTemplates || port || confirm || choosingReason) return;
 		if (dirty)
 			confirm = {
 				title: 'Оставить изменения без сохранения?',
@@ -352,6 +361,7 @@
 			leave(() => {
 				changes = null;
 				undo = null;
+				restarted = false;
 				error = '';
 				stage = next;
 				step = 0;
@@ -359,11 +369,18 @@
 	}
 	function skip(reason: string) {
 		const old = sheet;
-		update(skipRemaining(old, reason));
-		undo = old;
+		const next = skipRemaining(old, reason);
+		choosingReason = false;
+		if (next === old) return;
+		update(next);
+		undo = { kind: 'skip', previous: old, count: next.results.length - old.results.length };
+	}
+	function undoChange() {
+		if (undo?.kind === 'restart') restarted = false;
+		if (undo) update(undo.previous);
 	}
 	async function save(print = false, remove = false, replaceVersion?: number) {
-		if (!canEdit || (!remove && !hasContent) || showTemplates || port || confirm) return;
+		if (!(remove ? canEdit : canSave) || showTemplates || port || confirm || choosingReason) return;
 		if (older && !remove && !dirty) {
 			error =
 				'Результаты совпадают с прошлым обращением. Для новой проверки добавьте комментарий в разделе «Итоги».';
@@ -472,9 +489,7 @@
 				<strong>{sheet.template.name}</strong>
 				{#if explanation}<div class="explanation">{explanation}</div>{/if}
 			</div>
-			{#if display.phone}<span class="by">{stats.checked} из {sheet.template.items.length}</span
-				>{/if}
-			{#if stamp && (!display.narrow || older)}<span class="by"
+			{#if stamp && !restarted && (!display.narrow || older)}<span class="by"
 					>{[stamp.by, formatFull(stamp.at)].filter(Boolean).join(' · ')}</span
 				>{/if}
 			{#if !readonly && compact}
@@ -502,22 +517,26 @@
 				>
 					{#if !compact}<Icon size={16} aria-hidden="true" />{/if}
 					{compact && i === 1 ? 'Фото' : s.label}
-					{#if !display.phone && i < 2}<small
-							>{i === 0
-								? stats.checked + ' / ' + sheet.template.items.length
-								: sheet.photos.length}</small
-						>{/if}
+					{#if !display.phone && i === 1}<small>{sheet.photos.length}</small>{/if}
 				</button>
 			{/each}
 		</div>
-		{#if older}<Callout tone="warning"
+		{#if undo?.kind === 'restart'}
+			<Callout tone="info">
+				Проверка начата заново.
+				{#snippet actions()}
+					<Button size="sm" onclick={undoChange}>Вернуть прошлую проверку</Button>
+				{/snippet}
+			</Callout>
+		{:else if older && !restarted}<Callout tone="warning"
 				>Эта проверка относится к прошлому обращению.
 				{#snippet actions()}{#if !readonly}<Button
 							size="sm"
 							onclick={() => {
 								const old = sheet;
 								update(restartInspection(previous ?? sheet));
-								undo = old;
+								restarted = true;
+								undo = { kind: 'restart', previous: old };
 								step = 0;
 							}}>Начать заново</Button
 						>{/if}{/snippet}
@@ -537,48 +556,36 @@
 		{/if}
 		{#if waiting}<p class="wait">{ru.common.loading}</p>
 		{:else if step === 0}
-			{#if !readonly || display.narrow}
-				<div class="quick" aria-label="Действия с проверками" role="group">
-					{#if display.narrow}
-						<DropdownMenu items={sections} label="Разделы проверки">
-							{#snippet trigger(props)}<Button {...props} iconEnd={ChevronDown} size="sm"
-									>Разделы</Button
-								>{/snippet}
-						</DropdownMenu>
-					{/if}
-					{#if readonly}
-						<span>Проверено · {stats.checked} из {sheet.template.items.length}</span>
-					{:else if undo}
-						<span>Отметки обновлены</span>
-						<Button
-							size="sm"
-							onclick={() => {
-								if (undo) update(undo);
-							}}>Отменить</Button
-						>
-					{:else if remaining && display.narrow}
-						<DropdownMenu items={reasons} label="Причина пропуска">
-							{#snippet trigger(props)}<Button
-									{...props}
-									aria-label="Пропустить остальные"
-									iconEnd={ChevronDown}
-									size="sm">{compact ? 'Пропустить' : 'Пропустить остальные'}</Button
-								>{/snippet}
-						</DropdownMenu>
-					{:else if remaining}
-						<span>Пропустить остальные</span>
-						{#each skipOptions as reason (reason)}
-							<Button
-								size="sm"
-								disabled={sheet.note.length + reason.length + 1 > 300}
-								onclick={() => skip(reason)}>{reason}</Button
-							>
-						{/each}
-					{:else}
-						<span>Все пункты отмечены</span>
-					{/if}
+			<div class="quick" aria-label="Действия с проверками" role="group">
+				<div class="progress" role="status" aria-label="Сводка проверок">
+					<strong>Проверено {stats.checked} из {sheet.template.items.length}</strong>
+					<span>Без отметки {stats.pending}</span>
+					<span>Пропущено {stats.skipped}</span>
+					{#if stats.absent}<span>Нет в модели {stats.absent}</span>{/if}
 				</div>
-			{/if}
+				{#if display.narrow}
+					<DropdownMenu items={sections} label="Разделы проверки">
+						{#snippet trigger(props)}<Button {...props} iconEnd={ChevronDown} size="sm"
+								>Разделы</Button
+							>{/snippet}
+					</DropdownMenu>
+				{/if}
+				{#if undo?.kind === 'skip'}
+					<span class="notice" role="status"
+						>Только что {plural(undo.count, ['пропущена', 'пропущено', 'пропущено'])}
+						{countLabel(undo.count, ['проверка', 'проверки', 'проверок'])}</span
+					>
+				{/if}
+				{#if !readonly && (stats.pending || undo?.kind === 'skip')}
+					{@const skipped = undo?.kind === 'skip'}
+					<Button
+						size="sm"
+						class="skip"
+						onclick={skipped ? undoChange : () => (choosingReason = true)}
+						>{skipped ? 'Отменить пропуск' : skipLabel}</Button
+					>
+				{/if}
+			</div>
 			{#key stage + sheet.template.id}
 				<CheckRows
 					bind:this={checks}
@@ -609,12 +616,15 @@
 						<strong class="ok">Исправно · {stats.ok}</strong>
 						<strong class="defect">Дефекты · {stats.defect}</strong>
 						<span>Пропущено · {stats.skipped}</span><span>Нет в модели · {stats.absent}</span><span
-							>Осталось · {stats.pending}</span
+							>Без отметки · {stats.pending}</span
 						>
 					</div>
 					<Textarea
 						label="Комментарий для клиента"
-						maxlength={300}
+						hint={readonly ? undefined : noteLength + ' / ' + commentLimit}
+						error={noteTooLong
+							? 'Сократите комментарий до ' + commentLimit + ' знаков.'
+							: undefined}
 						disabled={readonly}
 						bind:value={() => sheet.note, (value) => update({ ...sheet, note: value })}
 						placeholder="Условия проверки, ограничения, замечания"
@@ -672,6 +682,11 @@
 		{/if}
 	</div>
 	{#snippet footer()}
+		{#if noteTooLong && step !== 2}
+			<div class="failure" role="alert">
+				Сократите комментарий в разделе «Итоги» до {commentLimit} знаков.
+			</div>
+		{/if}
 		{#if error}<div class="failure" role="alert">{error}</div>{/if}
 		<div class="footer" class:compact>
 			{#if display.phone && order && (original || !readonly)}
@@ -752,6 +767,14 @@
 		</div>
 	{/snippet}
 </Dialog>
+{#if choosingReason}
+	<SkipChecksDialog
+		{sheet}
+		stage={stage === 'intake' ? 'Приём' : 'Выдача'}
+		onclose={() => (choosingReason = false)}
+		onconfirm={skip}
+	/>
+{/if}
 {#if port}
 	<PortPositions
 		item={port}
@@ -806,6 +829,11 @@
 {/if}
 
 <style>
+	/* В коротком окне мастер сжимается до места между заголовком и кнопками диалога. */
+	:global(.mw-dialog:not(.phone) .mw-dialog-body):has(> .wizard) {
+		display: flex;
+		flex-direction: column;
+	}
 	.wizard {
 		height: min(74dvh, calc(var(--panel-width) + var(--sidebar-width)));
 		display: flex;
@@ -913,6 +941,31 @@
 	.quick {
 		border-bottom: 1px solid var(--border);
 		padding-block: var(--space-2);
+		font-variant-numeric: tabular-nums;
+		color: var(--text-2);
+	}
+	.progress {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--space-1) var(--space-3);
+		margin-right: auto;
+	}
+	.progress > * {
+		white-space: nowrap;
+	}
+	.progress strong {
+		font-size: var(--text-md);
+		color: var(--text);
+	}
+	.progress span::before {
+		content: '·';
+		margin-right: var(--space-3);
+		color: var(--text-3);
+	}
+	.notice {
+		color: var(--accent-text);
+		font-weight: 500;
 	}
 	.by {
 		max-width: 40%;
@@ -984,6 +1037,16 @@
 	.wait {
 		padding: var(--space-4);
 	}
+	:global([data-width='sm']) .progress {
+		flex: 1 1 min-content;
+		gap: var(--space-1) var(--space-3);
+	}
+	:global([data-width='sm']) .quick:has(.notice) .progress {
+		flex-basis: 100%;
+	}
+	:global([data-width='sm']) .notice {
+		margin-left: auto;
+	}
 	:global([data-width='xs']) .wizard {
 		height: 100%;
 	}
@@ -993,8 +1056,11 @@
 	}
 	:global([data-width='xs']) .bar .name {
 		order: -1;
-		min-width: 70%;
+		min-width: 0;
 		font-size: var(--text-md);
+	}
+	:global([data-width='xs']) .bar .stage + .name {
+		flex-basis: 100%;
 	}
 	:global([data-width='xs']) .bar {
 		justify-content: space-between;
@@ -1011,15 +1077,44 @@
 	:global([data-width='xs']) .quick :global(button) {
 		padding-inline: var(--space-2);
 	}
-	:global([data-width='xs']) .quick > span {
-		font-weight: 500;
-		color: var(--text-2);
+	:global([data-width='xs']) .progress {
+		flex-basis: 100%;
+		gap: var(--space-0-5) var(--space-3);
+		order: -2;
+	}
+	:global([data-width='sm']) .progress span::before,
+	:global([data-width='xs']) .progress span::before {
+		content: none;
+	}
+	:global([data-width='xs']) .progress strong {
+		font-size: inherit;
+	}
+	:global([data-width='xs']) .notice {
+		order: -1;
+		flex-basis: 100%;
+	}
+	:global([data-width='xs']) .compact .quick {
+		gap: var(--space-1);
+	}
+	:global([data-width='xs']) .compact .quick :global(.skip) {
+		flex: 1;
+		min-width: 0;
+		min-height: var(--control-lg);
+		height: auto;
+		white-space: normal;
+		line-height: var(--leading-tight);
+		text-wrap: balance;
+	}
+	:global([data-width='xs']) .wizard :global(.callout) {
+		flex-wrap: wrap;
+	}
+	:global([data-width='xs']) .wizard :global(.callout .btn) {
+		white-space: normal;
+		height: auto;
+		min-height: var(--control-md);
 	}
 	:global([data-width='xs']) .bar .by {
 		order: -1;
-	}
-	:global([data-width='xs']) .bar .name {
-		max-width: 72%;
 	}
 	:global([data-width='xs']) .bar .stage {
 		order: 0;

@@ -15,6 +15,8 @@ const inspect = (page: Page) => page.getByRole('button', { name: 'Чек-лис�
 const save = (page: Page) =>
 	wizard(page).getByRole('button', { name: 'Сохранить', exact: true }).click();
 const item = (page: Page, name: string) => wizard(page).getByRole('group', { name, exact: true });
+const progress = (page: Page) => wizard(page).getByRole('status', { name: 'Сводка проверок' });
+const skipDialog = (page: Page) => page.getByRole('dialog', { name: 'Причина пропуска' });
 
 test('при повторном приёме выдача начинается по новому набору и не получает старые ответы', async ({
 	page,
@@ -180,7 +182,7 @@ test('приём с дефектом, фото с кадрированием и 
 	await expect(printed).toBeHidden();
 	await expect(intake.getByRole('switch', { name: 'Чек-лист' })).toHaveCount(0);
 	await inspect(page);
-	await expect(dialog.getByRole('button', { name: /Проверки.*0 \// })).toBeVisible();
+	await expect(progress(page)).toContainText('Проверено 0 из');
 	await dialog.getByRole('button', { name: /Фото дефектов/ }).click();
 	await expect(dialog.getByRole('button', { name: /Добавить фото/ })).toHaveCount(0);
 	await page.keyboard.press('Escape');
@@ -222,10 +224,18 @@ test('узкий экран, частичная проверка ноутбук�
 	).toBe(1);
 	await item(page, 'Включение').getByRole('button', { name: 'Дефект' }).click();
 	await dialog.getByRole('button', { name: 'Разделы' }).click();
-	await page.getByRole('menuitem', { name: /Разъёмы/ }).click();
+	await page.getByRole('menuitem', { name: /Разъёмы.*Без отметки/ }).click();
 	await expect(item(page, 'HDMI')).toBeInViewport();
-	await dialog.getByRole('button', { name: 'Пропустить остальные' }).click();
-	await page.getByRole('menuitem', { name: 'Не включается', exact: true }).click();
+	await dialog.getByRole('button', { name: /^Пропустить \d+ провер/ }).click();
+	const skip = skipDialog(page);
+	await expect(skip.getByRole('listitem').filter({ hasText: 'Включение' })).toHaveCount(0);
+	await expect(skip.getByRole('listitem').filter({ hasText: 'HDMI' })).toHaveCount(1);
+	await skip.getByRole('radio', { name: 'Устройство не включается' }).check();
+	const note = 'Причина пропуска — Устройство не включается';
+	await expect(skip.getByRole('region', { name: 'Комментарий для клиента' })).toHaveText(note);
+	await skip.getByRole('button', { name: 'Пропустить', exact: true }).click();
+	await expect(progress(page)).toContainText('Проверено 1 из');
+	await expect(progress(page)).toContainText('Без отметки 0');
 	await dialog.getByRole('button', { name: /Итоги/ }).click();
 	await expect(dialog.getByText('Диск и S.M.A.R.T.', { exact: true })).toBeVisible();
 	expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -234,6 +244,8 @@ test('узкий экран, частичная проверка ноутбук�
 	const saved = (await fetchOrder(request, o.id)).checklist!;
 	expect(saved.results.filter((r) => r.status === 'ok')).toHaveLength(0);
 	expect(saved.results.filter((r) => r.status === 'defect')).toHaveLength(1);
+	expect(saved.note).toBe(note);
+	expect(saved.results).toHaveLength(saved.template.items.length);
 	await inspect(page);
 	await dialog.getByRole('button', { name: 'Печать и PDF' }).click();
 	await expect(
@@ -323,8 +335,23 @@ test('последний раздел выделяется и отмена ма�
 	await ports.click();
 	await expect(ports).toHaveAttribute('aria-current', 'location');
 	await item(page, 'HDMI').getByRole('button', { name: 'Исправно' }).click();
-	await d.getByRole('button', { name: 'Нет доступа', exact: true }).click();
-	await d.getByRole('button', { name: 'Отменить', exact: true }).click();
+	const trigger = d.getByRole('button', { name: /^Пропустить \d+ провер/ });
+	await trigger.press('Enter');
+	const skip = skipDialog(page);
+	await skip.getByRole('radio', { name: 'Не удалось разблокировать устройство' }).check();
+	await page.keyboard.press('Escape');
+	await expect(trigger).toBeFocused();
+	await expect(progress(page)).toContainText('Пропущено 0');
+	await trigger.press('Enter');
+	await skip.getByRole('radio', { name: 'Своя причина' }).check();
+	const reason = skip.getByRole('textbox', { name: 'Своя причина' });
+	await reason.fill('Нет переходника');
+	await reason.press('ControlOrMeta+Enter');
+	await expect(item(page, 'USB-C').getByRole('button', { name: 'Пропущено' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await d.getByRole('button', { name: 'Отменить пропуск' }).click();
 	await expect(item(page, 'HDMI').getByRole('button', { name: 'Исправно' })).toHaveAttribute(
 		'aria-pressed',
 		'true'
@@ -409,6 +436,42 @@ test('новый шаблон мастерской доступен в друг�
 	await expect(item(page, 'HDMI').getByRole('button', { pressed: true })).toHaveCount(0);
 });
 
+test('короткое окно при 150 % сохраняет название шаблона и действия при прокрутке проверок', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1024, height: 768 });
+	await page.addInitScript(() =>
+		localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+	);
+	await page.goto('/orders');
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	await inspect(page);
+	const dialog = wizard(page);
+	const title = dialog.getByText('Универсальный', { exact: true });
+	await item(page, 'Корпус и грани').getByRole('button', { name: 'Исправно' }).click();
+	await item(page, 'Кнопки').getByRole('button', { name: 'Исправно' }).click();
+	await item(page, 'Комплектность').getByRole('button', { name: 'Пропущено' }).click();
+	const sections = dialog.getByRole('button', { name: 'Разделы' });
+	const skip = dialog.getByRole('button', { name: 'Пропустить 2 проверки…' });
+	await expect(title).toBeInViewport({ ratio: 0.98 });
+	await expect(sections).toBeInViewport({ ratio: 0.98 });
+	await expect(skip).toBeInViewport({ ratio: 0.98 });
+	const menuBox = await sections.boundingBox();
+	const skipBox = await skip.boundingBox();
+	expect(Math.abs(menuBox!.y - skipBox!.y)).toBeLessThan(menuBox!.height / 2);
+	await skip.click();
+	const reason = skipDialog(page);
+	await reason.getByRole('radio', { name: 'Устройство не включается' }).check();
+	await reason.getByRole('button', { name: 'Пропустить', exact: true }).click();
+	await item(page, 'Блок питания').scrollIntoViewIfNeeded();
+	await expect(title).toBeInViewport({ ratio: 0.98 });
+	await expect(dialog.getByRole('button', { name: 'Отменить пропуск' })).toBeInViewport({
+		ratio: 0.98
+	});
+	await expect(dialog.getByRole('button', { name: 'Далее' })).toBeInViewport({ ratio: 0.98 });
+});
+
 test('при увеличении до 150 % с телефона видны все варианты ответа на первую проверку', async ({
 	page,
 	request
@@ -424,6 +487,21 @@ test('при увеличении до 150 % с телефона видны вс
 	await expect(body.getByRole('button', { name: 'Нет в модели' })).toBeInViewport({ ratio: 0.98 });
 	await body.getByRole('button', { name: 'Нет в модели' }).click();
 	const d = wizard(page);
+	await expect(progress(page)).toContainText('Нет в модели 1');
+	await page.setViewportSize({ width: 320, height: 640 });
+	const skipButton = d.getByRole('button', { name: /^Пропустить \d+ провер/ });
+	await expect(skipButton).toHaveText(/^\s*Пропустить \d+ провер(ки|ок|ку)…\s*$/);
+	await expect(skipButton).toBeInViewport({ ratio: 0.98 });
+	await expect(d.getByRole('button', { name: 'Далее' })).toBeInViewport({ ratio: 0.98 });
+	await skipButton.click();
+	const skip = skipDialog(page);
+	await skip.getByRole('radio', { name: 'Клиент попросил не проверять' }).check();
+	expect(await skip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	await skip.getByRole('button', { name: 'Пропустить', exact: true }).click();
+	const undo = d.getByRole('button', { name: 'Отменить пропуск' });
+	await expect(undo).toBeInViewport({ ratio: 0.98 });
+	await undo.click();
+	await page.setViewportSize({ width: 360, height: 780 });
 	await d.getByRole('button', { name: 'Далее' }).click();
 	await expect(d.getByRole('button', { name: 'Загрузить фото' })).toBeInViewport();
 	await d.getByRole('button', { name: 'Далее' }).click();
@@ -469,7 +547,7 @@ test('сохраняет состав для такой же модели и п�
 	await expect(item(page, 'USB-C · справа')).toBeVisible();
 	await expect(left.getByRole('textbox')).toHaveCount(0);
 	await expect(left.getByRole('button', { pressed: true })).toHaveCount(0);
-	await expect(d.getByRole('button', { name: /Проверки.*0 \// })).toBeVisible();
+	await expect(progress(page)).toContainText('Проверено 0 из');
 	await expect(d.getByRole('button', { name: /Фото дефектов.*0/ })).toBeVisible();
 });
 
@@ -511,7 +589,16 @@ test('в настройках можно привязать две копии к
 	await page.goto('/orders/' + order.id);
 	await inspect(page);
 	const d = wizard(page);
-	await d.getByRole('button', { name: 'Выбрать', exact: true }).click();
+	const choose = d.getByRole('button', { name: 'Выбрать', exact: true });
+	await expect(choose).toBeVisible();
+	await d.getByRole('button', { name: /^Пропустить \d+ провер/ }).click();
+	const reason = skipDialog(page);
+	await reason.getByRole('radio', { name: 'Клиент попросил не проверять' }).check();
+	await reason.getByRole('button', { name: 'Пропустить', exact: true }).click();
+	await expect(choose).toBeHidden();
+	await d.getByRole('button', { name: 'Отменить пропуск' }).click();
+	await expect(choose).toBeVisible();
+	await choose.click();
 	await expect(page.getByRole('heading', { name: 'Для Нова ' + model })).toBeVisible();
 	await page.getByRole('button', { name: 'Применить шаблон ' + second, exact: true }).click();
 	await expect(d.getByText(second, { exact: true })).toBeVisible();
@@ -577,7 +664,7 @@ test('новый разъём сохраняется как шаблон тол�
 	await inspect(page);
 	await expect(dialog.getByText(name, { exact: true })).toBeVisible();
 	await expect(port.getByRole('textbox')).toHaveCount(0);
-	await expect(dialog.getByRole('button', { name: /Проверки.*0 \// })).toBeVisible();
+	await expect(progress(page)).toContainText('Проверено 0 из');
 	await port.getByRole('button', { name: /Расположение/ }).click();
 	await page.getByRole('button', { name: 'Добавить слева' }).click();
 	await page.getByRole('button', { name: 'Применить', exact: true }).click();

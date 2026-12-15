@@ -28,10 +28,29 @@ it('новая проверка не содержит ложных отмето�
 		status: 'defect',
 		note: 'Скол'
 	});
-	expect(result.note).toBe('Не включается');
+	expect(result.note).toBe('Причина пропуска — Не включается');
 	expect(summary(result)).toMatchObject({ defect: 1, skipped: 2, ok: 0, pending: 0 });
 	expect(mark(broken, 'glass', null).results).toEqual([]);
 	expect(sheet.results).toHaveLength(0);
+});
+it('пишет причину один раз на отдельной строке и сохраняет исходный текст при повторном пропуске', () => {
+	const note = '  Наружный осмотр  ';
+	const first = skipRemaining({ ...blank(template), note }, '  Нет питания  ');
+	expect(first.note).toBe(note + '\nПричина пропуска — Нет питания');
+	const next = mark({ ...first, note: first.note + '\nОпломбировано' }, 'power', null);
+	const repeated = skipRemaining(next, 'Нет питания');
+	expect(repeated.note).toBe(next.note);
+	expect(repeated.results).toHaveLength(3);
+	expect(skipRemaining(repeated, 'Другая причина')).toEqual(repeated);
+});
+it('не создаёт пропуски без причины или за пределами 300 знаков с учётом перевода строки', () => {
+	const sheet = { ...blank(template), note: '🔌'.repeat(277) };
+	expect(skipRemaining(sheet, '  ')).toEqual(sheet);
+	expect(skipRemaining(sheet, 'Тест')).toEqual(sheet);
+	expect(skipRemaining(sheet, 'Нет').note).toBe(sheet.note + '\nПричина пропуска — Нет');
+	expect(skipRemaining({ ...sheet, note: sheet.note + '\n' }, 'Нет').note).toBe(
+		sheet.note + '\nПричина пропуска — Нет'
+	);
 });
 it('при смене формы оставляет только совпадающие проверки, не переносит результат на переименованную', () => {
 	const sheet = mark(mark(blank(template), 'glass', 'ok'), 'sound', 'absent');

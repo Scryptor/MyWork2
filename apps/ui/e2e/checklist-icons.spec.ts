@@ -1,0 +1,51 @@
+import { expect, test } from '@playwright/test';
+import { uniq } from './support/api';
+
+test('выбор значка на телефоне сохраняет название, а разъём можно разместить на схеме', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	await page.goto('/settings/checklists');
+	await page.getByRole('button', { name: 'Копировать Ноутбук', exact: true }).click();
+	const editor = page.getByRole('dialog', { name: 'Шаблон мастерской' });
+	await editor.getByRole('button', { name: 'Свой пункт' }).click();
+	const item = page.getByRole('dialog', { name: 'Новый пункт' });
+	const name = uniq('Порт');
+	const input = item.getByRole('textbox', { name: 'Название пункта' });
+	await input.fill(name);
+	await expect(item.getByText('Галочка в круге', { exact: true })).toBeVisible();
+	const change = item.getByRole('button', { name: 'Изменить', exact: true });
+	await change.click();
+	const picker = page.getByRole('dialog', { name: 'Выберите значок' });
+	const search = picker.getByRole('searchbox', { name: 'Найти значок' });
+	await expect(search).toBeFocused();
+	await search.fill(uniq('Нет'));
+	await expect(picker.getByText('Значки не найдены')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(picker).toBeHidden();
+	await expect(input).toHaveValue(name);
+	await expect(item.getByText('Галочка в круге', { exact: true })).toBeVisible();
+	await change.click();
+	await search.fill('usb');
+	const usb = picker.getByRole('button', { name: 'Значок USB-C', exact: true });
+	await expect(usb).toBeInViewport();
+	await search.press('ArrowDown');
+	const first = picker.getByRole('button', { name: 'Значок USB-A', exact: true });
+	await expect(first).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await expect(picker.getByRole('button', { name: 'Значок Micro-USB', exact: true })).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(first).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(search).toBeFocused();
+	await search.press('ArrowDown');
+	await page.keyboard.press('ArrowRight');
+	await expect(usb).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(picker).toBeHidden();
+	await expect(input).toHaveValue(name);
+	await expect(item.getByText(/можно разместить на схеме/)).toBeVisible();
+	await item.getByRole('button', { name: 'Добавить', exact: true }).click();
+	await editor.getByRole('button', { name: 'Расположение ' + name, exact: true }).click();
+	await expect(page.getByRole('dialog', { name: 'Расположение разъёмов' })).toBeVisible();
+});

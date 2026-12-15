@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -377,6 +378,151 @@ it('счётчик «Проверено» на кнопке не включае�
 	expect(screen.getByText(/Проверено · 0 из 1/)).toBeVisible();
 });
 
+const progress = () => screen.getByRole('status', { name: 'Сводка проверок' });
+function partialInspection() {
+	const draft = blank({
+		...basePort,
+		items: [
+			port,
+			{ ...port, key: 'hdmi', icon: 'hdmi', label: 'HDMI' },
+			{ key: 'body', group: 'Осмотр', label: 'Корпус', icon: 'body' },
+			{ key: 'glass', group: 'Осмотр', label: 'Стекло', icon: 'glass' },
+			{ key: 'power', group: 'Питание', label: 'Включение', icon: 'power' },
+			{ key: 'charge', group: 'Питание', label: 'Зарядка', icon: 'charge' }
+		]
+	});
+	const ports = mark(mark(draft, 'one', 'absent'), 'hdmi', 'ok');
+	const body = mark(ports, 'body', 'defect', 'Скол');
+	return { ...mark(body, 'charge', 'skipped'), note: 'Корпус опломбирован' };
+}
+const chooseReason = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+const submitShortcut = () =>
+	fireEvent.keyDown(window, { key: 'Enter', metaKey: isMac(), ctrlKey: !isMac() });
+
+it('в режиме чтения различает проверенные, пропущенные, отсутствующие и оставшиеся пункты', async () => {
+	render(
+		ChecklistButton,
+		{ media: mediaForTest(), draft: partialInspection(), readonly: true },
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Чек-лист');
+	expect(progress()).toHaveTextContent('Проверено 2 из 6');
+	expect(progress()).toHaveTextContent('Без отметки 2');
+	expect(progress()).toHaveTextContent('Пропущено 1');
+	expect(progress()).toHaveTextContent('Нет в модели 1');
+	expect(screen.queryByRole('button', { name: /^Пропустить/ })).toBeNull();
+});
+
+it('показывает только оставшиеся пункты всех разделов, отмена сохраняет прежний осмотр', async () => {
+	const draft = partialInspection();
+	const saved = show(draft);
+	await click('Чек-лист');
+	await click('Пропустить 2 проверки…');
+	const dialog = within(screen.getByRole('dialog', { name: 'Причина пропуска' }));
+	const items = dialog.getAllByRole('listitem');
+	expect(items).toHaveLength(2);
+	expect(items[0]).toHaveTextContent('Стекло');
+	expect(items[1]).toHaveTextContent('Включение');
+	expect(dialog.getByRole('button', { name: 'Пропустить' })).toBeDisabled();
+	await chooseReason('Не удалось разблокировать устройство');
+	expect(dialog.getByRole('region', { name: 'Комментарий для клиента' }).textContent).toBe(
+		'Корпус опломбирован\nПричина пропуска — Не удалось разблокировать устройство'
+	);
+	await click('Отмена');
+	expect(progress()).toHaveTextContent('Без отметки 2');
+	await click('Сохранить');
+	expect(saved.mock.calls[0]![0]).toEqual(draft);
+});
+
+it('отменяет только новый пропуск, после следующей ручной правки отмена недоступна', async () => {
+	const draft = partialInspection();
+	const saved = show(draft);
+	await click('Чек-лист');
+	await click('Пропустить 2 проверки…');
+	await chooseReason('Устройство не включается');
+	await click('Пропустить');
+	expect(progress()).toHaveTextContent('Пропущено 3');
+	expect(screen.getByText('Только что пропущено 2 проверки')).toBeVisible();
+	await click('Отменить пропуск');
+	expect(progress()).toHaveTextContent('Пропущено 1');
+	await click('Итоги');
+	expect(screen.getByLabelText('Комментарий для клиента')).toHaveValue(draft.note);
+	await click(/^Проверки/);
+	await click('Пропустить 2 проверки…');
+	await chooseReason('Клиент попросил не проверять');
+	await click('Пропустить');
+	const glass = within(screen.getByRole('group', { name: 'Стекло' }));
+	await fireEvent.click(glass.getByRole('button', { name: 'Исправно' }));
+	expect(screen.queryByRole('button', { name: 'Отменить пропуск' })).toBeNull();
+	expect(progress()).toHaveTextContent('Проверено 3 из 6');
+	await click('Сохранить');
+	expect(saved.mock.calls[0]![0].results).toEqual([
+		...draft.results,
+		{ key: 'power', status: 'skipped', note: '' },
+		{ key: 'glass', status: 'ok', note: '' }
+	]);
+	expect(saved.mock.calls[0]![0].note).toBe(
+		draft.note + '\nПричина пропуска — Клиент попросил не проверять'
+	);
+});
+
+it('учитывает лимит с прежним комментарием, Ctrl/⌘+Enter подтверждает только допустимую причину', async () => {
+	const note = 'я'.repeat(277);
+	const saved = show({ ...blank(basePort), note });
+	await click('Чек-лист');
+	await click('Пропустить 1 проверку…');
+	await chooseReason('Своя причина');
+	const field = screen.getByRole('textbox', { name: 'Своя причина' });
+	const confirm = screen.getByRole('button', { name: 'Пропустить' });
+	await fireEvent.input(field, { target: { value: ' ' } });
+	expect(confirm).toBeDisabled();
+	await fireEvent.input(field, { target: { value: 'Тест' } });
+	expect(screen.getByRole('alert')).toHaveTextContent(/Сократите.*«Итоги»/);
+	await submitShortcut();
+	expect(confirm).toBeDisabled();
+	await fireEvent.input(field, { target: { value: 'Нет' } });
+	expect(confirm).toBeEnabled();
+	const preview = screen.getByRole('region', { name: 'Комментарий для клиента' });
+	expect(preview.textContent).toBe(note + '\nПричина пропуска — Нет');
+	await submitShortcut();
+	expect(saved).not.toHaveBeenCalled();
+	expect(progress()).toHaveTextContent('Проверено 0 из 1');
+	expect(progress()).toHaveTextContent('Без отметки 0');
+	expect(progress()).toHaveTextContent('Пропущено 1');
+	await click('Итоги');
+	expect(screen.getByLabelText('Комментарий для клиента')).toHaveValue(
+		note + '\nПричина пропуска — Нет'
+	);
+});
+
+it('в итогах и в предпросмотре один символ за пределами BMP занимает один знак из 300', async () => {
+	const note = 'я'.repeat(278);
+	const saved = show({ ...blank(basePort), note });
+	await click('Чек-лист');
+	await click('Пропустить 1 проверку…');
+	await chooseReason('Своя причина');
+	await fireEvent.input(screen.getByRole('textbox', { name: 'Своя причина' }), {
+		target: { value: '🔌' }
+	});
+	expect(screen.getByText('299 / 300')).toBeVisible();
+	await click('Пропустить');
+	await click('Итоги');
+	const field = screen.getByLabelText('Комментарий для клиента');
+	const full = note + '\nПричина пропуска — 🔌!';
+	await userEvent.type(field, '!');
+	expect(field).toHaveValue(full);
+	expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
+	await fireEvent.input(field, { target: { value: full + '🪫' } });
+	expect(field).toHaveValue(full + '🪫');
+	expect(field).toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+	await submitShortcut();
+	expect(saved).not.toHaveBeenCalled();
+	await fireEvent.input(field, { target: { value: full } });
+	await submitShortcut();
+	expect(saved.mock.calls[0]![0].note).toBe(full);
+});
+
 it('перед возвратом к исходному шаблону спрашивает о потере добавленного пункта без отметки', async () => {
 	const base = builtins.find((t) => t.id === 'laptop')!;
 	const draft = blank({
@@ -502,9 +648,42 @@ it('после повторного приёма задним числом вы�
 	await fireEvent.click(screen.getByRole('button', { name: 'Начать заново' }));
 	expect(screen.getByRole('group', { name: 'HDMI' })).toBeVisible();
 	expect(screen.getByRole('button', { name: 'Дефект' })).toHaveAttribute('aria-pressed', 'false');
-	await fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
+	await click('Вернуть прошлую проверку');
+	expect(screen.getByRole('button', { name: 'Начать заново' })).toBeVisible();
 	expect(screen.getByRole('group', { name: 'Звук' })).toBeVisible();
 	expect(screen.getByRole('button', { name: 'Исправно' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('отмена пропуска после перезапуска сохраняет текущую выдачу и сравнение с дефектом при приёме', async () => {
+	reopen();
+	await click('Выдача');
+	await click('Начать заново');
+	await click('Пропустить 1 проверку…');
+	await chooseReason('Устройство не включается');
+	await click('Пропустить');
+	expect(screen.queryByRole('button', { name: 'Вернуть прошлую проверку' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+	await click('Итоги');
+	expect(screen.getByRole('row', { name: /HDMI/ })).toHaveTextContent(
+		/Нет сигнала.*Пропущено.*Не перепроверено/
+	);
+	await click(/^Проверки/);
+	await click('Отменить пропуск');
+	expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+	expect(screen.getByRole('group', { name: 'HDMI' })).toHaveTextContent('Нет сигнала');
+	expect(progress()).toHaveTextContent('Без отметки 1');
+});
+
+it('после первой отметки новой выдачи не предлагает сброс повторно, при сохранении защищает прошлую проверку', async () => {
+	const { onsave } = reopen();
+	await click('Выдача');
+	await click('Начать заново');
+	await click('Исправно');
+	expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+	expect(screen.queryByText(/Эта проверка относится к прошлому обращению/)).toBeNull();
+	await click('Сохранить');
+	expect(onsave).not.toHaveBeenCalled();
+	expect(screen.getByRole('alertdialog', { name: 'Заменить прошлую проверку?' })).toBeVisible();
 });
 
 it('начало новой выдачи по гарантии переносит только состав без служебного комментария и не затирает прошлый осмотр', async () => {
