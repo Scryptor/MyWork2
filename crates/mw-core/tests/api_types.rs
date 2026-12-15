@@ -138,6 +138,16 @@ fn report_filter_json_semantics() {
 
 #[test]
 fn order_patch_json_semantics() {
+    let event = json!({"audit_id": 12, "at":"2026-11-10T19:50:00"});
+    let parsed: OrderPatch = serde_json::from_value(json!({"status_date":event})).unwrap();
+    assert_eq!(parsed.status_date.unwrap().audit_id, 12);
+    for invalid in [
+        json!(null),
+        json!({"at":null,"audit_id":12}),
+        json!({"audit_id": 12,"at": "2026-11-10T19:50:00","order":4}),
+    ] {
+        assert!(serde_json::from_value::<OrderPatch>(json!({"status_date":invalid})).is_err());
+    }
     let p: OrderPatch = serde_json::from_value(
         json!({ "brand": "Apple", "estimate_from": null, "warranty": "30 дней" }),
     )
@@ -343,6 +353,7 @@ where
         "IssueSettlement" => &[("reason", "string")],
         "SettlementRequest" => &[("amount", "Money")],
         "NewOrder" => &[
+            ("received_at", "string"),
             ("payment_method", "PaymentMethod"),
             ("payment_time", "string"),
         ],
@@ -449,6 +460,7 @@ fn request_bodies_agree_on_required_fields() {
         "from": { "rack_id": 1, "shelf": 1, "cell": 1 },
         "to": { "rack_id": 1, "shelf": 1, "cell": 2 }, "quantity": 1 }));
     check_new::<NewOrder>(json!({
+        "received_at":"2026-11-10T19:50:00",
         "client": { "existing": 1 }, "service_point_id": null, "status_id": null,
         "device_type": "", "brand": "", "model": "", "serial": "", "color": "",
         "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 /// Ошибка валидации поля: имя поля и машинный код (`required`, `invalid`, `too_short`,
@@ -17,7 +19,7 @@ pub struct FieldError {
     #[serde(skip)]
     #[ts(skip)]
     #[schema(ignore)]
-    pub message: Option<&'static str>,
+    pub message: Option<Cow<'static, str>>,
 }
 
 impl FieldError {
@@ -33,10 +35,10 @@ impl FieldError {
     pub fn with_message(
         field: impl Into<String>,
         code: impl Into<String>,
-        message: &'static str,
+        message: impl Into<Cow<'static, str>>,
     ) -> Self {
         Self {
-            message: Some(message),
+            message: Some(message.into()),
             ..Self::new(field, code)
         }
     }
@@ -46,8 +48,8 @@ impl FieldError {
     }
 
     /// Сообщение для человека по коду ошибки; неизвестный код — общее сообщение.
-    pub fn message_ru(&self) -> &'static str {
-        if let Some(m) = self.message {
+    pub fn message_ru(&self) -> &str {
+        if let Some(m) = &self.message {
             return m;
         }
         if self.field == "logo" && self.code == "unsupported" {
@@ -142,6 +144,14 @@ impl FieldError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_can_include_the_date_of_a_related_operation() {
+        let day = "11.11.2026";
+        let error =
+            FieldError::with_message("received_at", "payment_day", format!("Первый платёж {day}"));
+        assert_eq!(error.message_ru(), "Первый платёж 11.11.2026");
+    }
 
     #[test]
     fn export_codes_have_russian_messages() {

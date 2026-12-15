@@ -295,10 +295,20 @@ async fn cancel_buyout(
     original.master_user_id = previous.master_user_id;
     crate::search_index::set_order_keys(&mut original);
     let search = crate::search_index::order_search_text(&original);
+    // Убираем дату, которую поставил выкуп. Правки более ранней выдачи сохраняем.
+    let issued_at = if previous.issued_at.is_none()
+        && m.issued_at.is_some()
+        && super::dates::issue_set_by_buyout(tx, m).await?
+    {
+        super::dates::unlink_issue(tx, m.id).await?;
+        None
+    } else {
+        m.issued_at
+    };
     order::Entity::update_many()
         .col_expr(C::StatusId, Expr::value(target.id))
         .col_expr(C::StatusChangedAt, Expr::value(now))
-        .col_expr(C::IssuedAt, Expr::value(previous.issued_at))
+        .col_expr(C::IssuedAt, Expr::value(issued_at))
         .col_expr(C::FinalPrice, Expr::value(previous.price))
         .col_expr(C::Discount, Expr::value(previous.discount))
         .col_expr(C::DiscountBps, Expr::value(previous.discount_bps))

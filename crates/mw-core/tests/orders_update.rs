@@ -10,6 +10,57 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::json;
 
 #[tokio::test]
+async fn card_and_status_times_are_read_from_one_version() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = c.create_order(&a, sample_new_order()).await?;
+        let ready = status_id_by_name(c, "Готов").await;
+        t.clock.advance(Duration::hours(2));
+        let original = c.change_status(&a, o.id, o.version, ready).await?;
+        let audit_id = c
+            .order_history(&a, o.id, mw_core::PageRequest::default())
+            .await?
+            .items[0]
+            .id;
+        let at = |version| o.received_at + Duration::minutes(version);
+        let edit = async {
+            for version in original.version..original.version + 12 {
+                c.update_order(
+                    &a,
+                    o.id,
+                    version,
+                    OrderPatch {
+                        status_date: Some(mw_core::StatusDatePatch {
+                            audit_id,
+                            at: at(version + 1),
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            }
+            Ok::<_, CoreError>(())
+        };
+        let read = async {
+            for _ in 0..24 {
+                let card = c.get_order(&a, o.id).await?;
+                assert_eq!(
+                    card.status_dates.first().map(|d| d.at),
+                    (card.version > original.version).then(|| at(card.version)),
+                    "{}: версия {}",
+                    t.label,
+                    card.version
+                );
+            }
+            Ok::<_, CoreError>(())
+        };
+        tokio::try_join!(edit, read)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn patch_bumps_version_audits_diff_and_masks_password() -> Result<(), CoreError> {
     for t in cores().await {
         let o = t.core.create_order(&admin(), sample_new_order()).await?;

@@ -11,6 +11,79 @@ use mw_domain::permission::Permission;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn manual_order_times_require_permission_and_preserve_history() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t
+            .token_with("clerk", &[Permission::OrdersEdit, Permission::OrdersCreate])
+            .await;
+        let mut input = new_order("Тестов", "", "Телефон", "А");
+        input["received_at"] = json!("2026-11-10T19:50:00");
+        assert_eq!(
+            t.send(
+                Method::POST,
+                "/api/v1/orders",
+                Some(&clerk),
+                Some(input.clone())
+            )
+            .await
+            .status,
+            403
+        );
+        let order = create_order(&t, &admin, input.clone()).await;
+        assert_eq!(order["received_at"], input["received_at"]);
+        assert_eq!(order["status_dates"], json!([]));
+        let base = format!("/api/v1/orders/{}", order["id"]);
+        let ready = status_id_by_name(&t.core, "Готов").await;
+        let r = t
+            .send(
+                Method::POST,
+                &format!("{base}/status?version=1"),
+                Some(&admin),
+                Some(json!({"status_id":ready})),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let history = async || t.get(&format!("{base}/history"), Some(&admin)).await.body;
+        let before = history().await;
+        let original = &before["items"][0];
+        assert_eq!(original["action"], "order.status_changed");
+        assert_eq!(
+            before["items"][1]["details"]["received_at"],
+            input["received_at"]
+        );
+        let patch = async |token: &str, at: &str| {
+            t.send(
+                Method::PATCH,
+                &format!("{base}?version=2"),
+                Some(token),
+                Some(json!({"status_date":{"audit_id":original["id"],"at":at}})),
+            )
+            .await
+        };
+        let at = "2026-11-11T08:51:00";
+        assert_eq!(patch(&clerk, at).await.status, 403);
+        assert_eq!(patch(&admin, "2026-11-11T09:30:00").await.status, 422);
+        let r = patch(&admin, at).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(
+            r.body["status_dates"],
+            json!([{"audit_id":original["id"],"at":at}])
+        );
+        assert_eq!(patch(&admin, at).await.body["version"], r.body["version"]);
+        let after = history().await;
+        assert_eq!(after["total"], 3);
+        assert_eq!(after["items"][1], *original);
+        let changes = &after["items"][0]["details"];
+        assert_eq!(changes["status_audit_id"], original["id"]);
+        assert_eq!(
+            changes["changes"]["status_date"],
+            json!([original["at"], at])
+        );
+    }
+}
+
+#[tokio::test]
 async fn delete_checks_payment_and_parts_even_when_order_version_did_not_change() {
     for t in apis(Listen::Network).await {
         let token = t.admin_token().await;

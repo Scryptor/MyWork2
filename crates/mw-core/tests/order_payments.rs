@@ -280,6 +280,8 @@ async fn same_request_key_adds_once() -> Result<(), CoreError> {
 
 #[tokio::test]
 async fn retry_after_correcting_the_intake_date_keeps_the_payment() -> Result<(), CoreError> {
+    use mw_db::entity::order;
+    use sea_orm::{ActiveModelTrait, Set};
     for t in cores().await {
         let o = order(&t).await;
         let cashier = cashier(&t).await;
@@ -289,7 +291,8 @@ async fn retry_after_correcting_the_intake_date_keeps_the_payment() -> Result<()
             .add_order_payment(&cashier, o.id, payment.clone())
             .await?;
         t.clock.advance(Duration::days(1));
-        t.core
+        let invalid = t
+            .core
             .update_order(
                 &admin(),
                 o.id,
@@ -299,7 +302,18 @@ async fn retry_after_correcting_the_intake_date_keeps_the_payment() -> Result<()
                     ..Default::default()
                 },
             )
-            .await?;
+            .await;
+        assert_validation(invalid, &[("received_at", "invalid")]);
+        // Раньше дату приёма можно было перенести за день платежа.
+        // Воспроизводим старую запись для проверки повтора с прежним ключом.
+        order::ActiveModel {
+            id: Set(o.id),
+            received_at: Set(t.core.now()),
+            version: Set(o.version + 1),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
 
         let retried = t.core.add_order_payment(&cashier, o.id, payment).await?;
         assert_eq!(

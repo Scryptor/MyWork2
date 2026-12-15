@@ -2,6 +2,7 @@
 
 mod comments;
 mod create;
+mod dates;
 mod handoff_write;
 pub(crate) mod handoffs;
 mod history;
@@ -34,7 +35,7 @@ pub use summary::{OrderSummary, OrderValueField, StatusCount};
 pub(crate) use types::warranty_columns;
 pub use types::{
     ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, StatusChange,
-    WithoutRepair,
+    StatusDatePatch, WithoutRepair,
 };
 
 /// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».

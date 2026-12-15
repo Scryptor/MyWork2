@@ -2,6 +2,7 @@
 import type { Checklist } from "./Checklist";
 import type { Money } from "./Money";
 import type { PriceAdjustment } from "./PriceAdjustment";
+import type { StatusDatePatch } from "./StatusDatePatch";
 import type { StockCellRef } from "./StockCellRef";
 
 /**
@@ -33,6 +34,10 @@ received_at?: string,
  * Когда выдан (местное время предприятия); пусто, если не выдан.
  */
 issued_at?: string | null, 
+/**
+ * Исправить время одного перехода без повторной смены статуса.
+ */
+status_date?: StatusDatePatch, 
 /**
  * Тип устройства.
  */

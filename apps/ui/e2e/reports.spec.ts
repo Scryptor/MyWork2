@@ -345,8 +345,14 @@ test('столбик открывает состав выручки с возв�
 
 test('другой день можно выбрать, пока открыта карточка заказа', async ({ page, playwright }) => {
 	await withOrders(page, playwright, async (api, brand, _master, { a, b }) => {
-		await patchOrder(api, a, { issued_at: '2026-11-01T10:00:00' });
-		await patchOrder(api, b, { issued_at: '2026-11-03T10:00:00' });
+		await patchOrder(api, a, {
+			received_at: '2026-11-01T09:00:00',
+			issued_at: '2026-11-01T10:00:00'
+		});
+		await patchOrder(api, b, {
+			received_at: '2026-11-03T09:00:00',
+			issued_at: '2026-11-03T10:00:00'
+		});
 		await page.goto(
 			'/reports?period=custom&from=2026-11-01&to=2026-11-04&b=' + encodeURIComponent(brand)
 		);
@@ -366,7 +372,11 @@ test.describe('отчёт на телефоне', () => {
 	test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 	test('тап по дате открывает заказ с нулевой выручкой', async ({ page, playwright }) => {
 		await withOrders(page, playwright, async (api, brand, _master, { b }) => {
-			await patchOrder(api, b, { issued_at: '2026-10-11T12:00:00', final_price: 0 });
+			await patchOrder(api, b, {
+				received_at: '2026-10-11T09:00:00',
+				issued_at: '2026-10-11T12:00:00',
+				final_price: 0
+			});
 			await page.goto(
 				'/reports?period=custom&from=2026-10-11&to=2026-10-11&b=' + encodeURIComponent(brand)
 			);

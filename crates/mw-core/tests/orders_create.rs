@@ -10,6 +10,96 @@ use mw_domain::status::StatusKind;
 use sea_orm::EntityTrait;
 
 #[tokio::test]
+async fn backdated_intake_preserves_audit_and_payment() -> Result<(), CoreError> {
+    use mw_db::entity::{audit_log, order_payment};
+    use sea_orm::{ColumnTrait, QueryFilter};
+    for t in cores().await {
+        t.clock.set("2026-12-15T09:23:00Z".parse().unwrap());
+        let now = t.core.now();
+        let received: chrono::NaiveDateTime = "2026-12-14T19:50:00".parse().unwrap();
+        for (i, chosen) in [None, Some("20:02:00".parse().unwrap())]
+            .into_iter()
+            .enumerate()
+        {
+            let request = NewOrder {
+                received_at: Some(received),
+                prepayment: Money::from_kopecks(150_000),
+                request_key: Some(format!("backdate-{i}")),
+                payment_time: chosen,
+                ..sample_new_order()
+            };
+            let order = t.core.create_order(&admin(), request.clone()).await?;
+            assert_eq!(order.received_at, received);
+            assert_eq!(order.received_by.as_ref().unwrap().at, now);
+            let created = audit_log::Entity::find()
+                .filter(audit_log::Column::OrderId.eq(order.id))
+                .filter(audit_log::Column::Action.eq("order.created"))
+                .one(t.core.db())
+                .await?
+                .unwrap();
+            assert_eq!(created.at, now);
+            assert_eq!(
+                last_audit(&t.core, order.id).await.details.unwrap()["received_at"],
+                serde_json::json!(received)
+            );
+            let (replay, repeated) = t
+                .core
+                .create_order_marked(
+                    &admin(),
+                    NewOrder {
+                        received_at: Some(now),
+                        ..request
+                    },
+                )
+                .await?;
+            assert!(repeated);
+            assert_eq!(replay, order);
+            let payments = order_payment::Entity::find()
+                .filter(order_payment::Column::OrderId.eq(order.id))
+                .all(t.core.db())
+                .await?;
+            assert_eq!(payments.len(), 1);
+            assert_eq!(payments[0].day, received.date());
+            assert_eq!(payments[0].payment_time, chosen.or(Some(received.time())));
+            assert_eq!(payments[0].added_at, now);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_intake_needs_permission() -> Result<(), CoreError> {
+    for t in cores().await {
+        let user = actor_with(&[Permission::OrdersCreate]);
+        let now = t.core.now();
+        let new = NewOrder {
+            received_at: Some(now),
+            ..sample_new_order()
+        };
+        assert!(matches!(
+            t.core.create_order(&user, new).await,
+            Err(CoreError::Forbidden(Permission::OrderDatesEdit))
+        ));
+        let future = NewOrder {
+            received_at: Some(now + chrono::Duration::minutes(1)),
+            ..sample_new_order()
+        };
+        assert_validation(
+            t.core.create_order(&admin(), future).await,
+            &[("received_at", "future")],
+        );
+        assert_eq!(
+            t.core
+                .create_order(&user, sample_new_order())
+                .await?
+                .received_at,
+            now
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn handoffs_use_the_acting_user() -> Result<(), CoreError> {
     use mw_core::{Actor, OrderPatch};
     use mw_db::entity::{audit_log, order_handoff, user};

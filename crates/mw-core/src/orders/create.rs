@@ -1,3 +1,4 @@
+use chrono::{SubsecRound, Timelike};
 use mw_db::entity::{attachment, order, service_point, status};
 use mw_domain::barcode::order_barcode;
 use mw_domain::money::Money;
@@ -24,8 +25,6 @@ use crate::clients::{find_live, insert_client};
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
 use crate::{Actor, ClientRef, Core, CoreError, HandoffKind, NewAuditEntry, NewOrder, Order};
-
-const ENTITY: &str = "заказ";
 
 fn trimmed(s: &str) -> String {
     s.trim().to_owned()
@@ -68,6 +67,9 @@ impl Core {
         new: NewOrder,
     ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersCreate)?;
+        if new.received_at.is_some() {
+            actor.require(Permission::OrderDatesEdit)?;
+        }
         if new.prepayment > Money::ZERO {
             actor.require(Permission::Cash)?;
         }
@@ -84,10 +86,13 @@ impl Core {
         let key = new.request_key.clone();
         let result = self.create_order_once(actor, new).await;
         // Связь с БД могла прерваться при подтверждении уже записанного приёма.
-        if let (Err(CoreError::Db(_)), Some(key)) = (&result, key)
-            && let Some(found) = Self::order_by_request_key(&self.db, &key).await?
-        {
-            return Ok((found, true));
+        if let (Err(CoreError::Db(_)), Some(key)) = (&result, key) {
+            let tx = crate::core::read_snapshot(&self.db).await?;
+            let found = Self::order_by_request_key(&tx, &key).await?;
+            tx.rollback().await?;
+            if let Some(order) = found {
+                return Ok((order, true));
+            }
         }
         result
     }
@@ -242,6 +247,14 @@ impl Core {
                 .await?;
         }
         let now = self.now();
+        let received_at = new.received_at.map_or(now, |at| at.trunc_subsecs(0));
+        if received_at.with_second(0) > now.with_second(0) {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "received_at",
+                "future",
+                "Время приёма не может быть в будущем",
+            )]));
+        }
         let client_id = match new.client {
             ClientRef::Existing(id) => id,
             ClientRef::New(c) => insert_client(&tx, now, c).await?.id,
@@ -258,7 +271,7 @@ impl Core {
             storage_cell: Set(None),
             status_id: Set(status_id),
             status_token: Set(Some(crate::orders::new_status_token()?)),
-            received_at: Set(now),
+            received_at: Set(received_at),
             issued_at: Set(None),
             legacy_issue: Set(false),
             settlement_kind: NotSet,
@@ -345,6 +358,9 @@ impl Core {
 
         let mut summary = format!("Заказ № {} принят", model.id);
         let mut details = json!({ "order_id": model.id, "client_id": client_id });
+        if new.received_at.is_some() {
+            details["received_at"] = json!(received_at);
+        }
         if let Some(checklist) = &new.checklist {
             summary.push_str(", заполнен чек-лист при приёме");
             details["checklist"] = json!(checklist);
@@ -356,9 +372,12 @@ impl Core {
                 actor,
                 model.id,
                 PaymentRow {
-                    day: now.date(),
+                    day: received_at.date(),
                     payment_method: new.payment_method,
-                    payment_time: new.payment_time,
+                    payment_time: new.payment_time.or_else(|| {
+                        new.received_at
+                            .and_then(|_| received_at.time().with_second(0))
+                    }),
                     amount: new.prepayment,
                     received_by: received_by_of(actor),
                     stage: PaymentStage::BeforeIssue,
@@ -422,9 +441,12 @@ impl Core {
     }
 
     /// Заказ по номеру, включая удалённый (с `deleted_at`).
-    pub async fn get_order(&self, actor: &Actor, id: i64) -> Result<Order, CoreError> {
-        let order = self.get_order_model(actor, id).await?;
-        with_handoffs(&self.db, order.into()).await
+    pub async fn get_order(&self, _actor: &Actor, id: i64) -> Result<Order, CoreError> {
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let model = super::update::load(&tx, id).await?;
+        let order = with_handoffs(&tx, model.into()).await?;
+        tx.rollback().await?;
+        Ok(order)
     }
 
     /// Для печати нужен ещё ключ статуса. В открытом типе Order его нет.
@@ -433,9 +455,6 @@ impl Core {
         _actor: &Actor,
         id: i64,
     ) -> Result<order::Model, CoreError> {
-        order::Entity::find_by_id(id)
-            .one(&self.db)
-            .await?
-            .ok_or(CoreError::NotFound { entity: ENTITY, id })
+        super::update::load(&self.db, id).await
     }
 }

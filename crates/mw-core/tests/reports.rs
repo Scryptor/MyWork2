@@ -115,6 +115,7 @@ async fn make(t: &TestCore, s: Spec<'_>) -> (i64, i64) {
                     o.id,
                     o.version,
                     OrderPatch {
+                        received_at: Some(when),
                         issued_at: Some(Some(when)),
                         ..Default::default()
                     },

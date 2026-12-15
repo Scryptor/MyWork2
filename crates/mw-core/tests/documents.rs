@@ -61,6 +61,35 @@ fn order_with_client(phones_list: &[&str]) -> NewOrder {
 }
 
 #[tokio::test]
+async fn intake_act_and_sticker_print_the_selected_day() -> Result<(), CoreError> {
+    for t in cores().await {
+        let order = t
+            .core
+            .create_order(
+                &admin(),
+                NewOrder {
+                    received_at: Some("2026-11-10T19:50:00".parse().unwrap()),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let act = text(&t, request(DocumentKind::IntakeAct, Some(order.id))).await;
+        assert_twice(
+            t.label,
+            &act,
+            &[format!("Акт приёма № {} от 10 ноября 2026", order.id)],
+        );
+        let sticker = text(&t, request(DocumentKind::Sticker, Some(order.id))).await;
+        assert!(
+            sticker.contains(&format!("№ {} · 10 ноября 2026", order.id)),
+            "{}: {sticker}",
+            t.label
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn intake_act_prints_the_order_its_client_and_the_firm() -> Result<(), CoreError> {
     for t in cores().await {
         t.core

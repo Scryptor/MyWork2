@@ -52,6 +52,7 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		pickup_point_id: null,
 		storage_cell: null,
 		status_id: 1,
+		status_dates: [],
 		received_at: '2026-11-15T10:24:00',
 		issued_at: null,
 		received_by: null,

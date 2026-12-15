@@ -3,8 +3,8 @@ use std::sync::{Arc, RwLock};
 
 use chrono::{NaiveDateTime, SubsecRound, TimeZone};
 use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, IsolationLevel,
-    TransactionOptions, TransactionTrait,
+    AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    IsolationLevel, TransactionOptions, TransactionTrait,
 };
 
 use mw_docs::RenderPool;
@@ -263,6 +263,22 @@ pub(crate) async fn begin_write_on(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, CoreError> {
     begin_write_checked(db, None).await
+}
+
+/// Согласованный снимок для чтения связанных данных несколькими запросами.
+pub(crate) async fn read_snapshot(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, CoreError> {
+    let tx = if db.get_database_backend() == DatabaseBackend::Postgres {
+        db.begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?
+    } else {
+        db.begin().await?
+    };
+    Ok(tx)
 }
 
 async fn begin_write_checked(

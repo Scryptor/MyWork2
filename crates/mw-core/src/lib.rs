@@ -97,7 +97,7 @@ pub use orders::{
     NewOrderPayment, NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch,
     OrderPayment, OrderPayments, OrderSettlement, OrderSort, OrderSortField, OrderSummary,
     OrderValueField, OrderWarrantyCase, PaymentStatus, PaymentStatusRequest, SettlementAction,
-    SettlementRequest, StatusChange, StatusCount, WithoutRepair,
+    SettlementRequest, StatusChange, StatusCount, StatusDatePatch, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

@@ -208,6 +208,14 @@ pub(super) async fn with_handoffs(
         .paid;
     order.received_by = pair.received_by;
     order.issued_by = pair.issued_by;
+    order.status_dates = super::dates::times(db, order.id)
+        .await?
+        .into_iter()
+        .map(|t| super::StatusDatePatch {
+            audit_id: t.audit_id,
+            at: t.at,
+        })
+        .collect();
     Ok(order)
 }
 

@@ -12,7 +12,7 @@ use std::fs;
 
 #[tokio::test]
 async fn handoffs_survive_transfer() -> Result<(), CoreError> {
-    use mw_db::entity::{audit_log, order_handoff};
+    use mw_db::entity::{audit_log, order_event_time, order_handoff};
     use sea_orm::QueryOrder;
 
     for t in cores().await {
@@ -32,20 +32,44 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
         )
         .await?;
         let issued = core.issue_order(&who, order.id, order.version).await?;
-        core.undo_issue(
-            &who,
-            order.id,
-            issued.version,
-            order.status_id,
-            issued.version,
-        )
-        .await?;
+        let back = core
+            .undo_issue(
+                &who,
+                order.id,
+                issued.version,
+                order.status_id,
+                issued.version,
+            )
+            .await?;
         let handoffs = order_handoff::Entity::find().order_by_asc(order_handoff::Column::AuditId);
         let before = handoffs.clone().all(core.db()).await?;
         assert_eq!(before.len(), 2);
         let cancellation = before[1].cancelled_by_audit_id.unwrap();
+        t.clock.advance(chrono::Duration::minutes(10));
+        let changed = core
+            .update_order(
+                &who,
+                order.id,
+                back.version,
+                mw_core::OrderPatch {
+                    status_date: Some(mw_core::StatusDatePatch {
+                        audit_id: cancellation,
+                        at: core.now(),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
         core.export_workshop(&who, &copy).await?;
         let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let times =
+            order_event_time::Entity::find().order_by_asc(order_event_time::Column::AuditId);
+        let stored = times.all(&db).await?;
+        assert_eq!(stored.len(), 2);
+        assert!(stored[0].linked_issue);
+        assert_eq!(stored[0].audit_id, before[1].audit_id);
+        assert_eq!(stored[1].audit_id, cancellation);
+        assert_eq!(stored[1].at, changed.status_dates[1].at);
         assert_eq!(handoffs.all(&db).await?, before);
         for id in [before[0].audit_id, before[1].audit_id, cancellation] {
             let entry = audit_log::Entity::find_by_id(id);

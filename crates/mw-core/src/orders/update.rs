@@ -22,7 +22,7 @@ use super::payments::{
     PaymentRow, insert_payment, payment_details, received_by_of, restage_payments,
 };
 use super::types::{IssueRequest, NewWarrantyCase, OrderPatch, warranty_columns};
-use super::{OrderSettlement, settlement};
+use super::{OrderSettlement, dates, settlement};
 use crate::audit::write_audit_id;
 use crate::clients::find_live;
 use crate::money_text::MoneyText;
@@ -45,9 +45,9 @@ pub(super) fn deleted_error() -> CoreError {
     CoreError::Validation(vec![FieldError::new("id", "deleted")])
 }
 
-/// Даты приёма и выдачи правит только тот, у кого есть `order_dates_edit`.
+/// Даты приёма, переходов и выдачи правит только тот, у кого есть `order_dates_edit`.
 fn require_dates_permission(actor: &Actor, patch: &OrderPatch) -> Result<(), CoreError> {
-    if patch.received_at.is_some() || patch.issued_at.is_some() {
+    if patch.received_at.is_some() || patch.issued_at.is_some() || patch.status_date.is_some() {
         actor.require(Permission::OrderDatesEdit)?;
     }
     Ok(())
@@ -294,12 +294,6 @@ impl Core {
         patch: OrderPatch,
         via: Option<EditVia>,
     ) -> Result<(Order, bool), CoreError> {
-        // Даты хранятся с точностью до секунды, как `Core::now()`.
-        let patch = OrderPatch {
-            received_at: patch.received_at.map(|t| t.trunc_subsecs(0)),
-            issued_at: patch.issued_at.map(|t| t.map(|t| t.trunc_subsecs(0))),
-            ..patch
-        };
         require_dates_permission(actor, &patch)?;
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
@@ -332,8 +326,17 @@ impl Core {
                 m.storage_cell = at.map(|x| x.cell);
             }
         }
-        apply!(d, m, received_at, "дата приёма", patch.received_at);
-        apply!(d, m, issued_at, "дата выдачи", patch.issued_at);
+        let dates = dates::Dates::prepare(tx, &current, &patch).await?;
+        apply!(d, m, received_at, "дата приёма", Some(dates.received_at));
+        apply!(d, m, issued_at, "дата выдачи", Some(dates.issued_at));
+        if let Some(t) = dates.correction() {
+            d.note(
+                "status_date",
+                "дата смены статуса",
+                json!(t.before),
+                json!(t.at),
+            );
+        }
         apply!(
             d,
             m,
@@ -641,6 +644,7 @@ impl Core {
             );
         }
 
+        dates.validate_and_save(tx, &current, &mut m, now).await?;
         m.search_text = order_search_text(&m);
         set_order_keys(&mut m);
 
@@ -660,6 +664,10 @@ impl Core {
             .col_expr(order::Column::StorageCell, Expr::value(m.storage_cell))
             .col_expr(order::Column::ReceivedAt, Expr::value(m.received_at))
             .col_expr(order::Column::IssuedAt, Expr::value(m.issued_at))
+            .col_expr(
+                order::Column::StatusChangedAt,
+                Expr::value(m.status_changed_at),
+            )
             .col_expr(
                 order::Column::DeviceType,
                 Expr::value(m.device_type.clone()),
@@ -748,7 +756,11 @@ impl Core {
 
         if !d.changes.is_empty() {
             let mut summary = format!("Изменено: {}", d.labels.join(", "));
-            let details = json!({ "changes": d.changes });
+            let mut details = json!({ "changes": d.changes });
+            if let Some(t) = dates.correction() {
+                summary.push_str(&format!(" ({})", t.summary));
+                details["status_audit_id"] = json!(t.audit_id);
+            }
             // Пометка «из справочника» — только в тексте записи, не среди полей правки.
             if let Some(via) = via {
                 summary.push_str(via.suffix_ru());
@@ -1481,6 +1493,9 @@ impl Core {
             },
         )
         .await?;
+        if current.issued_at.is_none() && issued_at.is_some() {
+            dates::save(tx, id, audit_id, now, true).await?;
+        }
         if let Some((mut decision, payment_id)) = decision {
             decision.decision_id = Some(audit_id);
             decision.save(tx, id, payment_id, snapshot).await?;

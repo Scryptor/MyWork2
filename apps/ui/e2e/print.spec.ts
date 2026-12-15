@@ -209,7 +209,10 @@ test('a two-page document saves only the checked page', async ({ page, request }
 test('an issued order has the warranty acts too', async ({ page, request }) => {
 	const m = uniq('M');
 	const o = await createOrder(request, { model: m });
-	await patchOrder(request, o.id, { issued_at: '2026-11-01T12:00:00' });
+	await patchOrder(request, o.id, {
+		received_at: '2026-11-01T09:00:00',
+		issued_at: '2026-11-01T12:00:00'
+	});
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: 'Печать' }).click();
 	const menu = page.getByRole('menu', { name: 'Печать' });

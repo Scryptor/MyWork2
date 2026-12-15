@@ -61,7 +61,7 @@ async fn three_photos_then_refusal() -> Result<(), CoreError> {
         assert_validation(res, &[("file", "too_many")]);
         match core.add_stock_photo(&admin(), it.id, "p4.png", png()).await {
             Err(CoreError::Validation(f)) => {
-                assert_eq!(f[0].message, Some("У позиции уже 3 фото"));
+                assert_eq!(f[0].message.as_deref(), Some("У позиции уже 3 фото"));
             }
             other => panic!("{other:?}"),
         }
@@ -142,7 +142,11 @@ async fn not_a_photo_is_refused() -> Result<(), CoreError> {
         match res {
             Err(CoreError::Validation(f)) => {
                 assert_eq!(
-                    (f[0].field.as_str(), f[0].code.as_str(), f[0].message),
+                    (
+                        f[0].field.as_str(),
+                        f[0].code.as_str(),
+                        f[0].message.as_deref()
+                    ),
                     (
                         "file",
                         "not_a_photo",

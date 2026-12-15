@@ -9,6 +9,10 @@ import type { PaymentMethod } from "./PaymentMethod";
  */
 export type NewOrder = { 
 /**
+ * Фактическое время приёма. Когда опущено, используется время сохранения заказа.
+ */
+received_at?: string, 
+/**
  * Клиент заказа: существующий или новый.
  */
 client: ClientRef, 

@@ -129,6 +129,15 @@ pub struct IssueRequest {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewOrder {
+    /// Фактическое время приёма. Когда опущено, используется время сохранения заказа.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub received_at: Option<NaiveDateTime>,
     /// Клиент заказа: существующий или новый.
     pub client: ClientRef,
     /// Номер точки обслуживания; пусто — не указана.
@@ -218,6 +227,16 @@ pub struct NewOrder {
     pub checklist: Option<Checklist>,
 }
 
+/// Фактическое время одного перехода. Номер указывает на неизменяемую запись журнала.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct StatusDatePatch {
+    pub audit_id: i64,
+    pub at: NaiveDateTime,
+}
+
 /// Частичная правка заказа. Не переданное поле не меняется, `null` очищает необязательное поле.
 /// Проверки при приёме (`checklist`) и перед выдачей (`outgoing_checklist`) меняются независимо.
 #[derive(Clone, Default, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -244,6 +263,10 @@ pub struct OrderPatch {
     /// Когда выдан (местное время предприятия); пусто, если не выдан.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub issued_at: Option<Option<NaiveDateTime>>,
+    /// Исправить время одного перехода без повторной смены статуса.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub status_date: Option<StatusDatePatch>,
     /// Тип устройства.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -371,6 +394,10 @@ pub struct Order {
     /// Когда выдан (местное время предприятия); пусто, если не выдан.
     #[schema(required = true)]
     pub issued_at: Option<NaiveDateTime>,
+    /// Даты переходов, для которых задано фактическое время. Для остальных берётся время записи.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub status_dates: Vec<StatusDatePatch>,
     /// Кто принял устройство при последнем обращении.
     #[schema(required = true)]
     pub received_by: Option<crate::HandoffStamp>,
@@ -492,6 +519,7 @@ impl From<order::Model> for Order {
             status_id: m.status_id,
             received_at: m.received_at,
             issued_at: m.issued_at,
+            status_dates: Vec::new(),
             received_by: None,
             issued_by: None,
             device_type: m.device_type,
@@ -569,6 +597,7 @@ impl std::fmt::Debug for OrderPatch {
             .field("service_point_id", &self.service_point_id)
             .field("received_at", &self.received_at)
             .field("issued_at", &self.issued_at)
+            .field("status_date", &self.status_date)
             .field("device_type", &self.device_type)
             .field("brand", &self.brand)
             .field("model", &self.model)
@@ -613,6 +642,7 @@ impl std::fmt::Debug for Order {
             .field("status_id", &self.status_id)
             .field("received_at", &self.received_at)
             .field("issued_at", &self.issued_at)
+            .field("status_dates", &self.status_dates)
             .field("device_type", &self.device_type)
             .field("brand", &self.brand)
             .field("model", &self.model)

@@ -11,8 +11,8 @@ use std::{
 use mw_db::entity::order;
 use mw_domain::money::Money;
 use sea_orm::{
-    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement,
 };
 
 use crate::{
@@ -20,16 +20,7 @@ use crate::{
 };
 
 pub async fn verify(db: &DatabaseConnection, data: &Path) -> Result<(), CoreError> {
-    let backend = db.get_database_backend();
-    let tx = if backend == DbBackend::Postgres {
-        db.begin_with_config(
-            Some(IsolationLevel::RepeatableRead),
-            Some(AccessMode::ReadOnly),
-        )
-        .await?
-    } else {
-        db.begin().await?
-    };
+    let tx = crate::core::read_snapshot(db).await?;
     verify_snapshot(&tx, data).await?;
     tx.rollback().await?;
     Ok(())

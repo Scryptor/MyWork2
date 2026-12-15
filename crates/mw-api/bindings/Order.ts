@@ -5,6 +5,7 @@ import type { HandoffStamp } from "./HandoffStamp";
 import type { Money } from "./Money";
 import type { OrderSettlement } from "./OrderSettlement";
 import type { PriceAdjustment } from "./PriceAdjustment";
+import type { StatusDatePatch } from "./StatusDatePatch";
 import type { StockCellRef } from "./StockCellRef";
 import type { WarrantyTerm } from "./WarrantyTerm";
 
@@ -45,6 +46,10 @@ received_at: string,
  * Когда выдан (местное время предприятия); пусто, если не выдан.
  */
 issued_at: string | null, 
+/**
+ * Даты переходов, для которых задано фактическое время. Для остальных берётся время записи.
+ */
+status_dates: Array<StatusDatePatch>, 
 /**
  * Кто принял устройство при последнем обращении.
  */
