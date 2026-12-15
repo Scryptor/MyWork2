@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { app } from '#lib/app/context.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { releasePage } from '#lib/platform/updates.js';
@@ -11,18 +12,39 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ReleaseNotes from './ReleaseNotes.svelte';
 	import { updates } from './updates.svelte.js';
+	import { outdatedSide } from './version-warning.js';
 
 	const t = ru.updates;
 	const about = resolve('settings/about');
 	const installed = $derived(updates.installed);
 	const interrupted = $derived(updates.interrupted);
+	const clientVersion = $derived(updates.status?.mode === 'client' ? updates.status.current : null);
+	const serverVersion = $derived(app.server.version);
+	let clientWarningOpen = $state(false);
 
 	onMount(() => updates.watch(() => layers.blocking));
+
+	// При повторном чтении статуса в настройках сами номера не меняются.
+	$effect(() => {
+		if (!clientVersion || installed || interrupted) return;
+		const side = outdatedSide(clientVersion, serverVersion);
+		if (!side) return;
+		clientWarningOpen = side === 'client';
+		const id = toast.show({
+			message: t.versionWarning(clientVersion, serverVersion, side),
+			action: side === 'client' ? { label: t.openUpdates, run: () => goto(about) } : undefined,
+			dismissLabel: t.understood,
+			duration: 0,
+			onclose: () => (clientWarningOpen = false)
+		});
+		return () => toast.dismiss(id);
+	});
 
 	$effect(() => {
 		const version = updates.notice;
 		if (!version || installed || interrupted) return;
-		if (page.url.pathname === about) {
+		// В подсказке для устаревшего рабочего места уже есть переход к обновлениям.
+		if (clientWarningOpen || page.url.pathname === about) {
 			updates.dismissNotice();
 			return;
 		}

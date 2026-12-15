@@ -1,7 +1,91 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { ServerInfo } from '$api/ServerInfo';
+import type { UpdateStatus } from '../src/lib/platform/updates.js';
 import { uniq } from './support/api';
 
 test.use({ viewport: { width: 1280, height: 720 } });
+
+/** Версию сервера берём из подключённой базы, меняем только состояние настольной программы. */
+async function desktopVersion(page: Page, mode: UpdateStatus['mode'], version?: string) {
+	const server: ServerInfo = await (await page.request.get('/api/v1/server-info')).json();
+	const status: UpdateStatus = {
+		current: version ?? server.version,
+		mode,
+		platform: 'linux',
+		manual: null,
+		installed: null,
+		interrupted: null,
+		history: []
+	};
+	await page.addInitScript((status) => {
+		let first = true;
+		Object.defineProperty(window, '__TAURI_INTERNALS__', {
+			value: {
+				async invoke(name: string) {
+					if (name === 'update_status') {
+						// Открытие настроек даёт новый объект с тем же номером и загруженной историей.
+						const entry = { version: status.current, notes: '', url: '', size: null };
+						const history = first ? [] : [entry];
+						first = false;
+						return { ...status, history };
+					}
+					if (name === 'check_update') throw new Error('Нет связи с сервисом обновлений');
+					throw new Error('Неожиданный вызов Tauri ' + name);
+				}
+			}
+		});
+	}, status);
+	return server.version;
+}
+
+test('если сервер новее, можно открыть обновления рабочего места даже без интернета', async ({
+	page
+}) => {
+	const server = await desktopVersion(page, 'client', '0.0.1');
+	await page.goto('/orders');
+	const notice = page.getByRole('status', { name: 'Уведомления' });
+	await expect(notice).toContainText('Обновите MyWork на этом компьютере');
+	await expect(notice).toContainText('0.0.1');
+	await expect(notice).toContainText(server);
+	await notice.getByRole('button', { name: 'Открыть обновления' }).click();
+	await expect(page.getByRole('heading', { name: 'О программе' })).toBeVisible();
+	await expect(page.getByText('История обновлений')).toBeVisible();
+	await expect(page.getByText('Нет связи с сервисом обновлений')).toBeVisible();
+	await expect(notice).not.toContainText('Обновите MyWork');
+});
+
+test('если сервер старее, подсказывает обновить главный компьютер один раз за вход', async ({
+	page
+}) => {
+	const server = await desktopVersion(page, 'client', '99.0.0');
+	await page.goto('/orders');
+	const notice = page.getByRole('status', { name: 'Уведомления' });
+	await expect(notice).toContainText('Обновите MyWork на главном компьютере');
+	await expect(notice).toContainText('администратору сервера');
+	await expect(notice).toContainText('99.0.0');
+	await expect(notice).toContainText(server);
+	await expect(notice.getByRole('button', { name: 'Открыть обновления' })).toHaveCount(0);
+	await notice.getByRole('button', { name: 'Понятно' }).click();
+	await page.getByRole('link', { name: 'Настройки' }).click();
+	await page.getByRole('link', { name: 'О программе' }).click();
+	await expect(page.getByText('История обновлений')).toBeVisible();
+	await expect(notice).not.toContainText('Обновите MyWork');
+	await page.reload();
+	await expect(notice).toContainText('Обновите MyWork на главном компьютере');
+});
+
+for (const mode of ['local', 'host', 'client'] as const) {
+	test(`без удалённой базы или при совпадении версий нет предупреждения (${mode})`, async ({
+		page
+	}) => {
+		await desktopVersion(page, mode, mode === 'client' ? undefined : '0.0.1');
+		await page.goto('/settings/about');
+		await expect(page.getByText('Нет связи с сервисом обновлений')).toBeVisible();
+		await expect(page.getByRole('status', { name: 'Уведомления' })).not.toContainText(
+			'Обновите MyWork'
+		);
+	});
+}
 
 test('обновление программы загружается в фоне, установка только после подтверждения', async ({
 	page
@@ -65,8 +149,15 @@ async function update(page: Page, mode: 'client' | 'host') {
 	);
 	await page.goto('/orders');
 	const notice = page.getByRole('status', { name: 'Уведомления' });
-	await expect(notice.getByRole('button', { name: 'Позже' })).toBeVisible();
-	await notice.getByRole('button', { name: 'Подробнее' }).click();
+	if (mode === 'client') {
+		// Вышел новый выпуск, но рабочее место уже получило приглашение обновиться.
+		await expect(page.getByRole('link', { name: /Настройки.*1/ })).toBeVisible();
+		await expect(notice.getByRole('button', { name: 'Подробнее' })).toHaveCount(0);
+		await notice.getByRole('button', { name: 'Открыть обновления' }).click();
+	} else {
+		await expect(notice.getByRole('button', { name: 'Позже' })).toBeVisible();
+		await notice.getByRole('button', { name: 'Подробнее' }).click();
+	}
 	await expect(page.getByRole('heading', { name: 'О программе' })).toBeVisible();
 	await expect(page.getByText(note, { exact: true })).toBeVisible();
 	await expect(page.getByText('Проверьте размер бумаги.')).toBeVisible();
