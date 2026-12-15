@@ -7,6 +7,8 @@
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
 	let rate = $state<PriceAdjustment>({ percent_bps: 1250 });
 	import { matchesQuery } from '#lib/format/search.js';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { localDateTimeValue } from '#lib/format/date.js';
 	import Search from '@lucide/svelte/icons/search';
 	import {
 		Checkbox,
@@ -19,6 +21,7 @@
 		LookupInput,
 		MoneyInput,
 		MultiCombobox,
+		OrderDateTime,
 		PhoneInput,
 		QuantityInput,
 		SegmentedControl,
@@ -121,6 +124,8 @@
 	let dateOff = $state<string | null>('2026-11-15');
 	let dateSm = $state<string | null>(null);
 	let deadline = $state<string | null>('2026-12-05T15:00');
+	let receivedAt = $state(localDateTimeValue(serverClock.now()));
+	let invalidTime = $state(false);
 
 	let masters = $state<string[]>(['Петров', 'Сидоров']);
 	let mastersErr = $state<string[]>([]);
@@ -257,6 +262,12 @@
 		>
 	</div>
 </div>
+
+<h3>Дата и время события заказа</h3>
+<OrderDateTime bind:value={receivedAt} bind:invalid={invalidTime} label="Дата приёма" />
+<output class="muted" aria-label="Значение даты приёма"
+	>{invalidTime ? 'Проверьте время' : receivedAt}</output
+>
 
 <h3>Список значений</h3>
 <div class="grid">

@@ -41,6 +41,7 @@ export { default as LookupInput } from './LookupInput.svelte';
 export { default as MoneyInput } from './MoneyInput.svelte';
 export { default as MultiCombobox } from './MultiCombobox.svelte';
 export { default as OptionCard } from './OptionCard.svelte';
+export { default as OrderDateTime } from './OrderDateTime.svelte';
 export { default as PatternField } from './PatternField.svelte';
 export { default as PatternInput } from './PatternInput.svelte';
 export { default as PeriodPicker } from './PeriodPicker.svelte';

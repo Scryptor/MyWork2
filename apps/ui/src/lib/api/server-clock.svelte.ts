@@ -21,8 +21,9 @@ class ServerClock {
 	/** Server time minus `Date.now()` at the moment of the last sync; null before the first sync. */
 	offset = $state<number | null>(null);
 
-	/** Смещение UTC-часов сервера нужно только для календарного дня в часовом поясе предприятия. */
+	/** Момент на сервере и зона мастерской позволяют учесть перевод часов между синхронизациями. */
 	#utcOffset = $state<number | null>(null);
+	#timeZone = $state<string | null>(null);
 
 	sync(
 		serverTime: string,
@@ -34,6 +35,7 @@ class ServerClock {
 		if (!t) return;
 		this.offset = asMillis(t) - receivedAt;
 		this.#utcOffset = null;
+		this.#timeZone = null;
 		if (timeZone) {
 			try {
 				const local = new CalendarDateTime(t.year, t.month, t.day, t.hour, t.minute, t.second);
@@ -45,6 +47,7 @@ class ServerClock {
 				const instant =
 					Math.abs(later - reference) < Math.abs(earlier - reference) ? later : earlier;
 				this.#utcOffset = instant - receivedAt;
+				this.#timeZone = timeZone;
 			} catch (error) {
 				// Старый движок может ещё не знать новую зону из справочника сервера.
 				if (!(error instanceof RangeError)) throw error;
@@ -54,6 +57,13 @@ class ServerClock {
 
 	/** Enterprise local time by the server clock. */
 	now(): LocalDateTime {
+		if (this.#timeZone && this.#utcOffset !== null) {
+			const { year, month, day, hour, minute, second } = fromAbsolute(
+				Date.now() + this.#utcOffset,
+				this.#timeZone
+			);
+			return { year, month, day, hour, minute, second };
+		}
 		return this.offset === null ? nowLocal() : fromMillis(Date.now() + this.offset);
 	}
 

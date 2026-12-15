@@ -9,6 +9,7 @@ import {
 	formatFull,
 	formatMonthYear,
 	formatRelative,
+	localDateTimeValue,
 	parseLocalDateTime
 } from './date.js';
 
@@ -88,6 +89,12 @@ describe('formatDay', () => {
 });
 
 describe('local days', () => {
+	it('передаёт местное время мастерской до секунды без сдвига часового пояса', () => {
+		expect(
+			localDateTimeValue({ year: 2026, month: 3, day: 1, hour: 0, minute: 5, second: 6 })
+		).toBe('2026-03-01T00:05:06');
+	});
+
 	it('isoDay and startOfDay write a day as the server takes it', async () => {
 		const { isoDay, startOfDay } = await import('./date.js');
 		expect(isoDay({ year: 2026, month: 3, day: 7, hour: 9, minute: 5, second: 1 })).toBe(

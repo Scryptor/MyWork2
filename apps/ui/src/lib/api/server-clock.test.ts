@@ -64,6 +64,16 @@ it.each([
 			expect(changed).toHaveBeenLastCalledWith(day);
 			vi.advanceTimersByTime(1);
 			expect(changed).toHaveBeenLastCalledWith(nextDay);
+			// В открытом выборе времени и в календаре должен наступить один и тот же день.
+			const [year, month, dayOfMonth] = nextDay.split('-').map(Number);
+			expect(serverClock.now()).toEqual({
+				year,
+				month,
+				day: dayOfMonth,
+				hour: 0,
+				minute: 0,
+				second: 0
+			});
 		} finally {
 			stop();
 		}

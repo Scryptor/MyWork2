@@ -118,6 +118,11 @@ export function isoDay(t: LocalDateTime): string {
 	return `${t.year}-${p2(t.month)}-${p2(t.day)}`;
 }
 
+/** Местная дата и время предприятия с точностью до секунды, без смещения. */
+export function localDateTimeValue(value: LocalDateTime): string {
+	return `${isoDay(value)}T${formatTime(value)}:${p2(value.second)}`;
+}
+
 /** The first moment of a day «2026-03-07», as the server takes a local time. */
 export const startOfDay = (day: string): string => `${day}T00:00:00`;
 

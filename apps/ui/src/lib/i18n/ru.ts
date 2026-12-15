@@ -556,6 +556,16 @@ export const ru = {
 		masterLoading: 'Загрузка…',
 		masterNumber: (id: number) => `Мастер № ${id}`
 	},
+	orderDateTime: {
+		calendar: (day: string) => `Выбрать день в календаре · ${day}`,
+		time: (label: string) =>
+			label.startsWith('Дата ') ? label.replace(/^Дата /, 'Время ') : 'Время',
+		hour: 'Часы',
+		minute: 'Минуты',
+		increase: (unit: string) => `Увеличить ${unit.toLowerCase()}`,
+		decrease: (unit: string) => `Уменьшить ${unit.toLowerCase()}`,
+		future: 'Это время ещё не наступило. Проверьте день и время.'
+	},
 	/** The unlock pattern of a device: the grid of points and its field. */
 	pattern: {
 		points: 'Точки ключа',
