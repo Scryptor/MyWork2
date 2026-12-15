@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::begin_write_on;
+use crate::master_rates::{GENERAL, Schedule};
 use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, write_audit};
 
 /// Настройки предприятия. Хранятся по строке на поле в таблице `settings` (ключ — имя поля,
@@ -228,9 +229,12 @@ fn status_origin(raw: &str) -> Option<String> {
     (url.scheme() == "https" && url.has_host()).then(|| url.origin().ascii_serialization())
 }
 
-/// Читает все настройки; отсутствующие или нечитаемые поля заменяются умолчаниями.
+/// Базовые настройки без историй ставок. master_percent — исходное значение.
 pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, CoreError> {
-    let rows = setting::Entity::find().all(conn).await?;
+    let rows = setting::Entity::find()
+        .filter(setting::Column::Key.not_like(format!("{GENERAL}%")))
+        .all(conn)
+        .await?;
     let d = AppSettings::default();
     let mut loaded = AppSettings {
         currency_symbol: get(&rows, "currency_symbol").unwrap_or(d.currency_symbol),
@@ -349,6 +353,28 @@ pub(crate) async fn follow_dictionary_value(
     Ok(Some(load(tx).await?))
 }
 
+/// Общие настройки и расписание обновляются вместе. Будущие ставки становятся
+/// действующими при чтении, без фоновых задач и перезапуска сервера.
+pub(crate) struct CachedSettings {
+    pub(crate) base: AppSettings,
+    general: Schedule,
+}
+
+impl CachedSettings {
+    async fn new(tx: &DatabaseTransaction, base: AppSettings) -> Result<Self, CoreError> {
+        Ok(Self {
+            base,
+            general: Schedule::load(tx, None).await?,
+        })
+    }
+
+    pub(crate) fn at(&self, now: chrono::NaiveDateTime) -> AppSettings {
+        let mut current = self.base.clone();
+        current.master_percent = self.general.percent(now, current.master_percent);
+        current
+    }
+}
+
 impl Core {
     /// Фиксирует транзакцию записи и кладёт в кэш настройки, прочитанные в ней (`None` — кэш не
     /// трогаем). Кэш обновляется, пока держится `settings_gate`, взятый ДО фиксации: следующий
@@ -364,10 +390,11 @@ impl Core {
             tx.commit().await?;
             return Ok(());
         };
+        let settings = CachedSettings::new(&tx, settings).await?;
         let _gate = self.settings_gate.lock().await;
         tx.commit().await?;
         #[cfg(test)]
-        tests::pause_after_commit(settings.master_percent).await;
+        tests::pause_after_commit(settings.at(self.now()).master_percent).await;
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = settings;
         Ok(())
     }
@@ -377,7 +404,7 @@ impl Core {
 pub(crate) async fn ensure_timezone(
     db: &sea_orm::DatabaseConnection,
     system_timezone: &str,
-) -> Result<AppSettings, CoreError> {
+) -> Result<CachedSettings, CoreError> {
     let tx = begin_write_on(db).await?;
     if setting::Entity::find_by_id("timezone")
         .one(&tx)
@@ -391,7 +418,7 @@ pub(crate) async fn ensure_timezone(
         };
         put(&tx, "timezone", &json!(name)).await?;
     }
-    let loaded = load(&tx).await?;
+    let loaded = CachedSettings::new(&tx, load(&tx).await?).await?;
     tx.commit().await?;
     Ok(loaded)
 }
@@ -482,7 +509,11 @@ impl Core {
         }
 
         let tx = self.begin_write().await?;
-        let current = load(&tx).await?;
+        let mut cached = CachedSettings::new(&tx, load(&tx).await?).await?;
+        // Если одним запросом меняют пояс и процент, назначаем ставку по новым часам.
+        let timezone = patch.timezone.as_deref().unwrap_or(&cached.base.timezone);
+        let now = Self::in_timezone(self.now_utc(), timezone);
+        let current = cached.at(now);
         // Правило «правка без изменений»: проверяем только то, что действительно отличается.
         keep_differences(&mut patch, &current);
         let point_exists = match patch.default_service_point_id {
@@ -648,13 +679,21 @@ impl Core {
         if changes.is_empty() {
             return Ok(current);
         }
+        if let Some(percent) = patch.master_percent {
+            cached
+                .general
+                .set_general(&tx, cached.base.master_percent, now, percent)
+                .await?;
+        }
         for (key, value) in &changes {
-            put(&tx, key, value).await?;
+            if key != "master_percent" {
+                put(&tx, key, value).await?;
+            }
         }
         let new = load(&tx).await?;
         write_audit(
             &tx,
-            self.now(),
+            now,
             actor,
             NewAuditEntry {
                 action: "settings.updated",
@@ -666,8 +705,8 @@ impl Core {
             },
         )
         .await?;
-        self.commit_with_settings(tx, Some(new.clone())).await?;
-        Ok(new)
+        self.commit_with_settings(tx, Some(new)).await?;
+        Ok(self.settings())
     }
 }
 

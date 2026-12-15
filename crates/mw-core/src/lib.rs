@@ -22,6 +22,7 @@ mod gate;
 pub mod health;
 mod import;
 mod legacy_templates;
+mod master_rates;
 mod mobile;
 mod money_text;
 mod orders;
@@ -86,6 +87,7 @@ pub use import::{
     LegacyTarget, StockImport, StockImportSummary,
 };
 pub use legacy_templates::LegacyTemplate;
+pub use master_rates::{MasterRate, MasterRateChange, MasterRateHistory};
 pub use mobile::{
     MobileCamera, MobileCode, MobileLogin, MobileTarget, MobileTicket, MobileTicketStatus,
     MobileUpload,

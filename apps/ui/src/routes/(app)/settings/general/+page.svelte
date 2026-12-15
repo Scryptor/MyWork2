@@ -4,6 +4,7 @@
 	import { getNextOrderNumber, setNextOrderNumber, updateSettings } from '#lib/api/catalogs.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import MasterRates from '#lib/settings/MasterRates.svelte';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
 	import { createNextOrder } from '#lib/settings/next-order.svelte.js';
 	import { createSettingsEditor } from '#lib/settings/settings-editor.svelte.js';
@@ -116,21 +117,7 @@
 				/>
 			</form>
 		{/if}
-		<TextInput
-			label={t.masterPercent}
-			help={ru.help.general.masterPercent}
-			inputmode="numeric"
-			disabled={locked}
-			error={editor.fieldError('master_percent')}
-			bind:value={
-				() => editor.draft('master_percent', s.master_percent),
-				(v) => editor.editNumber('master_percent', v)
-			}
-			onblur={() => {
-				void editor.flush();
-				editor.leave('master_percent');
-			}}
-		/>
+		<MasterRates disabled={locked} />
 		<SaveNote {editor} />
 	</div>
 </Card>

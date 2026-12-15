@@ -10,6 +10,29 @@ use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
 
 #[tokio::test]
+async fn simultaneous_timezone_and_percent_change_is_effective_immediately() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let updated = t
+            .core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    timezone: Some("America/New_York".into()),
+                    master_percent: Some(44),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(updated.master_percent, 44);
+        assert_eq!(t.core.settings().master_percent, 44);
+        let h = t.core.master_rates(&admin(), None).await?;
+        assert_eq!(h.effective_at, Some(t.core.now()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn defaults_and_timezone_saved_once() -> Result<(), CoreError> {
     for (label, db) in mw_db::testing::all_backends().await {
         let clock = Arc::new(FixedClock::new(

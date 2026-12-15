@@ -147,6 +147,10 @@ fn catalog_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(catalogs::get_settings, catalogs::update_settings))
         .routes(routes!(
+            catalogs::master_rates,
+            catalogs::change_master_rate
+        ))
+        .routes(routes!(
             catalogs::checklist_templates,
             catalogs::save_checklist_templates
         ))

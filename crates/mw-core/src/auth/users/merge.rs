@@ -186,6 +186,7 @@ impl Core {
         model.updated_at = Set(now);
         let updated = model.update(&tx).await?;
         let name = shown_name(&updated);
+        crate::master_rates::archive_issues(&tx, &ids).await?;
         let moved_orders = order::Entity::update_many()
             .col_expr(order::Column::MasterUserId, Expr::value(target.id))
             .col_expr(order::Column::Master, Expr::value(name))

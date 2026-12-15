@@ -150,6 +150,9 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::ChecklistTemplateUsage::export_all(&cfg)?;
     mw_core::AppSettings::export_all(&cfg)?;
     mw_core::SettingsPatch::export_all(&cfg)?;
+    crate::dto::MasterRatesQuery::export_all(&cfg)?;
+    mw_core::MasterRateHistory::export_all(&cfg)?;
+    mw_core::MasterRateChange::export_all(&cfg)?;
     mw_core::Status::export_all(&cfg)?;
     mw_core::NewStatus::export_all(&cfg)?;
     mw_core::StatusPatch::export_all(&cfg)?;

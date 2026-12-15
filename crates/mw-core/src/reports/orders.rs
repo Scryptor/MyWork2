@@ -4,11 +4,12 @@
 //! выдачи в периоде. Суммы считаются в Rust с проверкой переполнения: `SUM` на PostgreSQL отдаёт
 //! `numeric`, а строк на одну выборку немного.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use mw_db::entity::{
-    client, client_phone, order, order_device, order_part, service_point, status, user,
+    client, client_phone, order, order_device, order_part, order_rate_source, service_point,
+    status, user,
 };
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
@@ -23,6 +24,8 @@ use sea_orm::{ConnectionTrait, EntityTrait, StatementBuilder};
 use serde::{Deserialize, Serialize};
 
 use super::{check_period, period_bounds, point_title};
+use crate::core::read_snapshot;
+use crate::master_rates::ReportRates;
 use crate::orders::device_line;
 use crate::{Actor, Core, CoreError};
 
@@ -158,8 +161,10 @@ pub struct OrderReport {
     pub step: ReportStep,
     /// Шкала времени; пустые дни и месяцы — нули.
     pub timeline: Vec<ReportPoint>,
-    /// Процент оплаты мастеру, по которому посчитаны итоги.
+    /// Для старых клиентов — единственная применённая ставка или текущая общая.
     pub master_percent: u8,
+    /// Применённые ставки по возрастанию без повторов. Пусто, если ставок нет.
+    pub master_percents: Vec<u8>,
 }
 
 /// Заказ в расшифровке столбика отчёта.
@@ -196,6 +201,11 @@ pub struct ReportDetailRow {
     pub costs: Money,
     /// Прибыль до оплаты мастеру.
     pub profit: Money,
+    /// Применённая ставка. Без мастера и при выкупе без выручки — null.
+    #[schema(required = true)]
+    pub master_percent: Option<u8>,
+    /// Начислено мастеру за заказ в копейках.
+    pub master_pay: Money,
 }
 
 /// Выданные заказы за выбранный день или часть календарного месяца.
@@ -252,6 +262,7 @@ pub(crate) struct ReportOrderRow {
     /// Расходы и запчасти.
     pub costs: Money,
     pub profit: Money,
+    pub master_percent: Option<u8>,
     pub master_pay: Money,
     pub without_repair: bool,
 }
@@ -301,6 +312,7 @@ impl ReportTotals {
         self.buyout = add(self.buyout, row.buyout)?;
         self.costs = add(self.costs, row.costs)?;
         self.profit = add(self.profit, row.profit)?;
+        debug_assert!(row.master_percent.is_some() || row.master_pay == Money::ZERO);
         self.master_pay = add(self.master_pay, row.master_pay)?;
         Ok(())
     }
@@ -377,7 +389,7 @@ impl Core {
     /// Заказы отчёта по возрастанию даты выдачи, затем номера, с посчитанными суммами.
     async fn report_rows(&self, filter: &ReportFilter) -> Result<Vec<ReportOrderRow>, CoreError> {
         let backend = self.db.get_database_backend();
-        let percent = self.settings().master_percent;
+        let tx = read_snapshot(&self.db).await?;
 
         let o = |c: order::Column| (order::Entity, c);
         let mut q = Query::select();
@@ -410,7 +422,18 @@ impl Core {
         .column(o(order::Column::SettlementBuyout))
         .column((order_device::Entity, order_device::Column::RelatedOrderId))
         .column((order_device::Entity, order_device::Column::WarrantyState))
+        .column((
+            order_rate_source::Entity,
+            order_rate_source::Column::RateKey,
+        ))
         .from(order::Entity)
+        .left_join(
+            order_rate_source::Entity,
+            Expr::col(o(order::Column::Id)).equals((
+                order_rate_source::Entity,
+                order_rate_source::Column::OrderId,
+            )),
+        )
         .left_join(
             order_device::Entity,
             Expr::col(o(order::Column::Id))
@@ -440,25 +463,26 @@ impl Core {
             .as_deref()
             .map(normalize_search)
             .unwrap_or_default();
-        let raw_rows = self
-            .db
+        let raw_rows = tx
             .query_all_raw(StatementBuilder::build(&q, &backend))
             .await?;
 
         // Названия точек и имена мастеров-пользователей.
         let points: HashMap<i64, service_point::Model> = service_point::Entity::find()
-            .all(&self.db)
+            .all(&tx)
             .await?
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
         let users: HashMap<i64, String> = user::Entity::find()
-            .all(&self.db)
+            .all(&tx)
             .await?
             .into_iter()
             .map(|u| (u.id, u.display_name))
             .collect();
-        let parts = self.report_parts_cost(filter).await?;
+        let parts = Self::report_parts_cost(&tx, filter).await?;
+        let rates = ReportRates::load(&tx).await?;
+        tx.commit().await?;
 
         let mut rows = Vec::with_capacity(raw_rows.len());
         for r in &raw_rows {
@@ -508,6 +532,9 @@ impl Core {
                 warranty_state,
                 Some(WarrantyState::Covered | WarrantyState::Extras)
             );
+            let rate_key: Option<String> = r.try_get("", "rate_key")?;
+            let master_percent = (has_master && (buyout == Money::ZERO || revenue > Money::ZERO))
+                .then(|| rates.percent(master_user_id, issued_at, rate_key.as_deref()));
             rows.push(ReportOrderRow {
                 id,
                 related_order_id: r.try_get("", "related_order_id")?,
@@ -549,7 +576,8 @@ impl Core {
                 revenue,
                 costs,
                 profit,
-                master_pay: if has_master && (buyout == Money::ZERO || revenue > Money::ZERO) {
+                master_percent,
+                master_pay: master_percent.map_or(Money::ZERO, |percent| {
                     master_pay(
                         if covered {
                             profit.max(Money::ZERO)
@@ -558,9 +586,7 @@ impl Core {
                         },
                         percent,
                     )
-                } else {
-                    Money::ZERO
-                },
+                }),
             });
         }
         Ok(rows)
@@ -568,10 +594,10 @@ impl Core {
 
     /// Σ цена × количество запчастей по заказам отчёта, в копейках.
     async fn report_parts_cost(
-        &self,
+        tx: &impl ConnectionTrait,
         filter: &ReportFilter,
     ) -> Result<HashMap<i64, i64>, CoreError> {
-        let backend = self.db.get_database_backend();
+        let backend = tx.get_database_backend();
         let mut q = Query::select();
         q.columns([
             (order_part::Entity, order_part::Column::OrderId),
@@ -586,8 +612,7 @@ impl Core {
         );
         order_status_join(&mut q).cond_where(base_condition(filter));
         let mut sums: HashMap<i64, i64> = HashMap::new();
-        for r in self
-            .db
+        for r in tx
             .query_all_raw(StatementBuilder::build(&q, &backend))
             .await?
         {
@@ -649,6 +674,8 @@ impl Core {
                 revenue: order.revenue,
                 costs: order.costs,
                 profit: order.profit,
+                master_percent: order.master_percent,
+                master_pay: order.master_pay,
             });
         }
         Ok(OrderReportDetails { rows, totals })
@@ -664,16 +691,25 @@ impl Core {
         check_period(filter.from, filter.to)?;
         let rows = self.report_rows(filter).await?;
         let mut totals = ReportTotals::default();
+        let mut rates = BTreeSet::new();
         for row in &rows {
             totals.add_row(row)?;
+            if let Some(percent) = row.master_percent {
+                rates.insert(percent);
+            }
         }
+        let master_percents: Vec<_> = rates.into_iter().collect();
         let (step, timeline) = timeline(filter, &rows)?;
         let report = OrderReport {
             totals,
             groups: groups(filter.group_by, &rows)?,
             step,
             timeline,
-            master_percent: self.settings().master_percent,
+            master_percent: match master_percents.as_slice() {
+                [percent] => *percent,
+                _ => self.settings().master_percent,
+            },
+            master_percents,
         };
         Ok((report, rows))
     }

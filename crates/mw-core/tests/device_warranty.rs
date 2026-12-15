@@ -394,9 +394,13 @@ async fn covered_part_is_a_cost_this_month_not_a_deduction_from_last_month() -> 
         );
         let filter = mw_core::ReportFilter {
             from: Some(c.now().date()),
+            to: Some(c.now().date()),
             ..Default::default()
         };
         let result = c.order_report(a, &filter).await?;
+        let details = c.order_report_details(a, &filter).await?;
+        assert_eq!(details.rows[0].master_percent, Some(50));
+        assert_eq!(details.rows[0].master_pay, Money::ZERO);
         assert_eq!(result.totals.profit, Money::from_rubles(-1200));
         assert_eq!(result.totals.revenue, Money::ZERO);
         assert_eq!(result.totals.master_pay, Money::ZERO);

@@ -84,10 +84,13 @@ export function formatRelative(value: string, now: LocalDateTime): string {
 	return `${t.day} ${SHORT_MONTHS[t.month - 1]} ${formatTime(t)}`;
 }
 
+function fullDateTime(t: LocalDateTime): string {
+	return `${t.day} ${FULL_MONTHS[t.month - 1]} ${t.year}, ${formatTime(t)}`;
+}
+
 export function formatFull(value: string): string {
 	const t = parseLocalDateTime(value);
-	if (!t) return value;
-	return `${t.day} ${FULL_MONTHS[t.month - 1]} ${t.year}, ${formatTime(t)}`;
+	return t ? fullDateTime(t) : value;
 }
 
 /** «07.03.2026» of a moment already parsed (one computed here, such as the end of a warranty). */
@@ -98,6 +101,13 @@ export function formatDay(t: LocalDateTime): string {
 export function formatDate(value: string): string {
 	const t = parseLocalDateTime(value);
 	return t ? dotted(t) : value;
+}
+
+/* В истории ставок и в выдаче важна и секунда перехода. */
+export function formatPrecise(value: string): string {
+	const t = parseLocalDateTime(value);
+	if (!t) return value;
+	return fullDateTime(t) + (t.second ? `:${p2(t.second)}` : '');
 }
 
 /** Local calendar range with the common month and year printed once. */

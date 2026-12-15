@@ -74,7 +74,7 @@
 				{@render metric(
 					t.masterPay,
 					formatMoney(totals.master_pay),
-					t.masterPayHint(report.master_percent)
+					report.master_percents ? t.masterPayHint(report.master_percents) : ''
 				)}
 				{@render metric(
 					t.ordersTile,

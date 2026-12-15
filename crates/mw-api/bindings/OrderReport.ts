@@ -25,6 +25,10 @@ step: ReportStep,
  */
 timeline: Array<ReportPoint>, 
 /**
- * Процент оплаты мастеру, по которому посчитаны итоги.
+ * Для старых клиентов — единственная применённая ставка или текущая общая.
  */
-master_percent: number, };
+master_percent: number, 
+/**
+ * Применённые ставки по возрастанию без повторов. Пусто, если ставок нет.
+ */
+master_percents: Array<number>, };

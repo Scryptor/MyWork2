@@ -40,7 +40,7 @@ pub struct Core {
     pub(crate) db: DatabaseConnection,
     pub(crate) restart_check: Option<Arc<crate::health::RestartCheck>>,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) settings: Arc<RwLock<AppSettings>>,
+    pub(crate) settings: Arc<RwLock<settings::CachedSettings>>,
     /// Вычисления Argon2: каждое занимает ЦП и ~19 МиБ памяти.
     pub(crate) hash_gate: BlockingGate,
     /// Рендер документов Typst: каждый занимает ЦП и десятки МиБ памяти.
@@ -189,7 +189,12 @@ impl Core {
 
     /// Момент UTC по местным часам предприятия, до секунд: так же, как записывает `now()`.
     pub(crate) fn local_time(&self, at: chrono::DateTime<chrono::Utc>) -> NaiveDateTime {
-        let tz = settings::parse_timezone(&self.settings().timezone);
+        let cache = self.settings.read().unwrap_or_else(|e| e.into_inner());
+        Self::in_timezone(at, &cache.base.timezone)
+    }
+
+    pub(crate) fn in_timezone(at: chrono::DateTime<chrono::Utc>, timezone: &str) -> NaiveDateTime {
+        let tz = settings::parse_timezone(timezone);
         tz.from_utc_datetime(&at.naive_utc())
             .naive_local()
             .trunc_subsecs(0)
@@ -236,10 +241,9 @@ impl Core {
 
     /// Копия настроек из кэша.
     pub fn settings(&self) -> AppSettings {
-        self.settings
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        let cache = self.settings.read().unwrap_or_else(|e| e.into_inner());
+        let now = Self::in_timezone(self.now_utc(), &cache.base.timezone);
+        cache.at(now)
     }
 
     /// Открывает транзакцию для изменения данных. ВСЕ записи в БД обязаны идти через неё

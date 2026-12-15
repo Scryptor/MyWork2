@@ -135,6 +135,182 @@ fn brand_filter(brand: &str) -> ReportFilter {
 }
 
 #[tokio::test]
+async fn master_rates_at_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        relax_issue(&t).await;
+        let master = make_master(&t.core, "Антон").await;
+        for (second, percent) in [(0, 40), (10_800, 45)] {
+            t.clock.advance(chrono::Duration::seconds(second));
+            t.core
+                .update_settings(
+                    &admin(),
+                    SettingsPatch {
+                        master_percent: Some(percent),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+        }
+        let noon = at(2026, 11, 11, 12, 0);
+        for issued_at in [noon - chrono::Duration::seconds(1), noon] {
+            make(
+                &t,
+                Spec {
+                    brand: "Ставки",
+                    price: 1000,
+                    master_user_id: Some(master),
+                    issued_at: Some(issued_at),
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
+        let totals = t
+            .core
+            .order_report(&admin(), &ReportFilter::default())
+            .await?
+            .totals;
+        assert_eq!(totals.master_pay, rub(850));
+        let filter = ReportFilter {
+            from: Some(noon.date()),
+            to: Some(noon.date()),
+            ..brand_filter("Ставки")
+        };
+        let details = t.core.order_report_details(&admin(), &filter).await?;
+        assert_eq!(details.totals, totals);
+        assert_eq!(details.rows[0].master_percent, Some(40));
+        assert_eq!(details.rows[0].master_pay, rub(400));
+        assert_eq!(details.rows[1].master_percent, Some(45));
+        assert_eq!(details.rows[1].master_pay, rub(450));
+
+        // Перенос выдачи первого заказа на одну секунду меняет и его ставку.
+        let first = t.core.get_order(&admin(), details.rows[0].id).await?;
+        t.core
+            .update_order(
+                &admin(),
+                first.id,
+                first.version,
+                OrderPatch {
+                    issued_at: Some(Some(noon)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let report = t.core.order_report(&admin(), &filter).await?;
+        assert_eq!(report.totals.master_pay, rub(900));
+        assert_eq!(report.master_percents, [45]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn personal_rates_at_issue_respect_zero_return_and_old_orders() -> Result<(), CoreError> {
+    for mut t in cores().await {
+        set_setting_directly(&t.core, "master_percent", serde_json::json!(37)).await;
+        t.core = mw_core::Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        relax_issue(&t).await;
+        let master = make_master(&t.core, "Антон").await;
+        let second = make_master(&t.core, "Борис").await;
+        let now = t.core.now();
+        let issue = |brand, id| Spec {
+            brand,
+            master_user_id: Some(id),
+            price: 1000,
+            ..Default::default()
+        };
+        make(&t, issue("Раньше", master)).await;
+        assert_eq!(
+            t.core
+                .order_report(&admin(), &brand_filter("Раньше"))
+                .await?
+                .totals
+                .master_pay,
+            rub(370)
+        );
+        for (target, version, seconds, percent) in [
+            (Some(master), 0, 3, None),
+            (Some(master), 1, 1, Some(60)),
+            (Some(master), 2, 2, Some(0)),
+            (None, 0, 1, Some(42)),
+            (None, 1, 4, Some(47)),
+        ] {
+            t.core
+                .change_master_rate(
+                    &admin(),
+                    target,
+                    mw_core::MasterRateChange {
+                        version,
+                        effective_at: Some(now + chrono::Duration::seconds(seconds)),
+                        percent,
+                        delete: false,
+                        confirm_past: false,
+                    },
+                )
+                .await?;
+        }
+        t.clock.advance(chrono::Duration::seconds(1));
+        make(&t, issue("Личная", master)).await;
+        make(&t, issue("Второй", second)).await;
+        let (id, _) = make(&t, issue("Текст", master)).await;
+        set_master_text(&t, id, "Антон").await;
+        let (id, version) = make(
+            &t,
+            Spec {
+                keep_open: true,
+                ..issue("Без даты", master)
+            },
+        )
+        .await;
+        t.core
+            .issue_order_with(
+                &admin(),
+                id,
+                version,
+                mw_core::IssueRequest {
+                    stamp_issued_at: Some(false),
+                    expected_paid: Some(Money::ZERO),
+                    settlement: Some(mw_core::IssueSettlement {
+                        kind: mw_core::IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for brand in ["Ноль", "Возврат", "После"] {
+            t.clock.advance(chrono::Duration::seconds(1));
+            make(&t, issue(brand, master)).await;
+        }
+        let report = t
+            .core
+            .order_report(&admin(), &ReportFilter::default())
+            .await?;
+        assert_eq!(report.master_percents, [0, 37, 42, 47, 60]);
+        let zero = t.core.order_report(&admin(), &brand_filter("Ноль")).await?;
+        assert_eq!(zero.master_percent, 0);
+        for (brand, pay) in [
+            ("Раньше", 370),
+            ("Личная", 600),
+            ("Второй", 420),
+            ("Текст", 420),
+            ("Без даты", 370),
+            ("Ноль", 0),
+            ("Возврат", 420),
+            ("После", 470),
+        ] {
+            let totals = t
+                .core
+                .order_report(&admin(), &brand_filter(brand))
+                .await?
+                .totals;
+            assert_eq!(totals.orders, 1);
+            assert_eq!(totals.master_pay, rub(pay), "{}: {brand}", t.label);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn report_sums_issued_orders() -> Result<(), CoreError> {
     for t in cores().await {
         relax_issue(&t).await;
@@ -1089,6 +1265,7 @@ async fn buyout_keeps_existing_costs_and_parts_without_charging_the_master() -> 
             assert_eq!(report.totals.costs, rub(300));
             assert_eq!(report.totals.profit, rub(-300));
             assert_eq!(report.totals.master_pay, Money::ZERO);
+            assert!(report.master_percents.is_empty());
             assert_eq!(report.totals.buyout, rub(4000));
             assert_eq!(c.list_order_parts(&a, id).await?, parts);
             assert_eq!(c.get_stock_item(&a, item.id).await?.quantity, 3);

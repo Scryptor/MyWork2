@@ -109,6 +109,7 @@ test('without «settings_manage» every section opens read-only, without failure
 	await expect(callout(page)).toBeVisible();
 	await expect(page.getByRole('textbox', { name: 'Название сервиса' })).toBeDisabled();
 	await expect(page.getByRole('textbox', { name: 'Процент мастера' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'История ставок' })).toHaveCount(0);
 	// The counter needs the right to be read: there is no empty field for it.
 	await expect(page.getByRole('textbox', { name: 'Следующий номер заказа' })).toHaveCount(0);
 	await quiet();

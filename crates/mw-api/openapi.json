@@ -4252,6 +4252,110 @@
         ]
       }
     },
+    "/api/v1/master-rates": {
+      "get": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "История ставок. Нужно право settings_manage, для личной ставки также users_manage.",
+        "operationId": "master_rates",
+        "parameters": [
+          {
+            "name": "master_user_id",
+            "in": "query",
+            "description": "Номер мастера. Без параметра запрос относится к общей ставке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "История ставок",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterRateHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Изменение ставки. Нужно право settings_manage, для личной ставки также users_manage.",
+        "operationId": "change_master_rate",
+        "parameters": [
+          {
+            "name": "master_user_id",
+            "in": "query",
+            "description": "Номер мастера. Без параметра запрос относится к общей ставке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterRateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "История после изменения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterRateHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/masters": {
       "get": {
         "tags": [
@@ -15494,6 +15598,136 @@
         },
         "additionalProperties": false
       },
+      "MasterRate": {
+        "type": "object",
+        "description": "Ставка с указанной секунды включительно.",
+        "required": [
+          "effective_at",
+          "percent"
+        ],
+        "properties": {
+          "effective_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Личный процент или возврат к общей ставке (null).",
+            "minimum": 0
+          }
+        }
+      },
+      "MasterRateChange": {
+        "type": "object",
+        "description": "Назначение, исправление или удаление записи с указанным временем.",
+        "required": [
+          "version",
+          "effective_at",
+          "percent"
+        ],
+        "properties": {
+          "confirm_past": {
+            "type": "boolean"
+          },
+          "delete": {
+            "type": "boolean"
+          },
+          "effective_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "description": "null — с текущей секунды. Для удаления обязательно указать время.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "От 0 до 100. null — вернуть общую ставку мастеру или удалить запись при delete.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MasterRateHistory": {
+        "type": "object",
+        "required": [
+          "master_user_id",
+          "now",
+          "initial_percent",
+          "general_percent",
+          "current_percent",
+          "effective_at",
+          "version",
+          "rates"
+        ],
+        "properties": {
+          "current_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Действующий процент с учётом возврата к общей ставке.",
+            "minimum": 0
+          },
+          "effective_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "description": "Начало действия текущей ставки. Для исходной без изменений — null.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "general_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Общая ставка сейчас.",
+            "minimum": 0
+          },
+          "initial_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Общая ставка до начала истории.",
+            "minimum": 0
+          },
+          "master_user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "now": {
+            "type": "string",
+            "format": "local-date-time",
+            "description": "Местное время мастерской.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "rates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MasterRate"
+            },
+            "description": "История одной ставки, включая будущие изменения, в порядке начала действия."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MasterUser": {
         "type": "object",
         "description": "Мастер для выбора в заказе: пользователь с отметкой «Мастер».",
@@ -17762,7 +17996,8 @@
           "groups",
           "step",
           "timeline",
-          "master_percent"
+          "master_percent",
+          "master_percents"
         ],
         "properties": {
           "groups": {
@@ -17775,8 +18010,17 @@
           "master_percent": {
             "type": "integer",
             "format": "int32",
-            "description": "Процент оплаты мастеру, по которому посчитаны итоги.",
+            "description": "Для старых клиентов — единственная применённая ставка или текущая общая.",
             "minimum": 0
+          },
+          "master_percents": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Применённые ставки по возрастанию без повторов. Пусто, если ставок нет."
           },
           "step": {
             "$ref": "#/components/schemas/ReportStep",
@@ -18274,7 +18518,9 @@
           "waiver",
           "buyout",
           "costs",
-          "profit"
+          "profit",
+          "master_percent",
+          "master_pay"
         ],
         "properties": {
           "buyout": {
@@ -18314,6 +18560,19 @@
           "master": {
             "type": "string",
             "description": "Имя мастера."
+          },
+          "master_pay": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Начислено мастеру за заказ в копейках."
+          },
+          "master_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Применённая ставка. Без мастера и при выкупе без выручки — null.",
+            "minimum": 0
           },
           "profit": {
             "$ref": "#/components/schemas/Money",

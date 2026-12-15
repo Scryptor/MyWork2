@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { ServerInfo } from '$api/ServerInfo';
+import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { formatMoney } from '#lib/format/money.js';
 import { POINTS, STATUSES, user } from './fixtures.test-helper.js';
 import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js';
@@ -78,6 +79,42 @@ describe('app context', () => {
 		app.set(data());
 		expect(app.point).toBeNull();
 	});
+
+	it.each([
+		['Asia/Yekaterinburg', 10, 'Asia/Vladivostok', 15],
+		['Asia/Vladivostok', 15, 'Europe/Samara', 9]
+	] as const)(
+		'при смене %s (%i ч) на %s (%i ч) часы мастерской сразу идут по новой зоне',
+		async (previous, before, timezone, hour) => {
+			vi.useFakeTimers();
+			try {
+				vi.setSystemTime(new Date('2026-12-01T04:30:00Z'));
+				const time = (h: number) => '2026-12-01T' + String(h).padStart(2, '0') + ':00:00';
+				app.set(data({ settings: { ...SETTINGS, timezone: previous } }));
+				serverClock.sync(time(before), previous);
+				vi.stubGlobal(
+					'fetch',
+					vi.fn(async (url: string) => {
+						const path = new URL(url, 'http://localhost').pathname;
+						const body = path.endsWith('/server-info')
+							? { ...SERVER, server_time: time(hour) }
+							: path.endsWith('/statuses')
+								? STATUSES
+								: path.endsWith('/service-points')
+									? POINTS
+									: { ...SETTINGS, timezone };
+						return Response.json(body, { headers: { Date: 'Tue, 01 Dec 2026 05:00:00 GMT' } });
+					})
+				);
+				await app.refreshCatalogs();
+				expect(app.settings.timezone).toBe(timezone);
+				vi.advanceTimersByTime(5000);
+				expect(serverClock.now()).toMatchObject({ hour, minute: 0, second: 5 });
+			} finally {
+				vi.useRealTimers();
+			}
+		}
+	);
 
 	it('refreshCatalogs takes new statuses, points and settings from the server', async () => {
 		app.set(data());

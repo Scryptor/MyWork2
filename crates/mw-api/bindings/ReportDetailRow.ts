@@ -57,4 +57,12 @@ costs: Money,
 /**
  * Прибыль до оплаты мастеру.
  */
-profit: Money, };
+profit: Money, 
+/**
+ * Применённая ставка. Без мастера и при выкупе без выручки — null.
+ */
+master_percent: number | null, 
+/**
+ * Начислено мастеру за заказ в копейках.
+ */
+master_pay: Money, };

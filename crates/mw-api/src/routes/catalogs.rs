@@ -5,13 +5,15 @@ use axum::http::StatusCode;
 use mw_core::{
     AppSettings, CatalogUsage, ChecklistDevice, ChecklistTemplateUsage, ChecklistTemplates,
     DictionaryItem, DictionaryItemPatch, DictionaryMerge, DictionaryRename, DictionaryStockPreview,
-    NewStatus, RewriteResult, ServicePoint, ServicePointPatch, SettingsPatch, Status, StatusPatch,
+    MasterRateChange, MasterRateHistory, NewStatus, RewriteResult, ServicePoint, ServicePointPatch,
+    SettingsPatch, Status, StatusPatch,
 };
 use mw_domain::dictionary::DictionaryKind;
 
 use crate::auth::CurrentActor;
 use crate::dto::{
-    DictionaryListQuery, DictionaryValue, IncludeArchived, NewServicePoint, ReorderRequest,
+    DictionaryListQuery, DictionaryValue, IncludeArchived, MasterRatesQuery, NewServicePoint,
+    ReorderRequest,
 };
 use crate::error::ApiError;
 use crate::extract::{Json, Path, Query};
@@ -47,6 +49,49 @@ pub(super) async fn update_settings(
     Json(patch): Json<SettingsPatch>,
 ) -> Result<Json<AppSettings>, ApiError> {
     Ok(Json(state.core.update_settings(&actor, patch).await?))
+}
+
+/// История ставок. Нужно право settings_manage, для личной ставки также users_manage.
+#[utoipa::path(
+    get,
+    path = "/api/v1/master-rates",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    params(MasterRatesQuery),
+    responses((status = 200, description = "История ставок", body = MasterRateHistory))
+)]
+pub(super) async fn master_rates(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<MasterRatesQuery>,
+) -> Result<Json<MasterRateHistory>, ApiError> {
+    Ok(Json(
+        state.core.master_rates(&actor, q.master_user_id).await?,
+    ))
+}
+
+/// Изменение ставки. Нужно право settings_manage, для личной ставки также users_manage.
+#[utoipa::path(
+    put,
+    path = "/api/v1/master-rates",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    params(MasterRatesQuery),
+    request_body = MasterRateChange,
+    responses((status = 200, description = "История после изменения", body = MasterRateHistory))
+)]
+pub(super) async fn change_master_rate(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<MasterRatesQuery>,
+    Json(change): Json<MasterRateChange>,
+) -> Result<Json<MasterRateHistory>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .change_master_rate(&actor, q.master_user_id, change)
+            .await?,
+    ))
 }
 
 /// Шаблоны чек-листов предприятия, включая изменения встроенных.

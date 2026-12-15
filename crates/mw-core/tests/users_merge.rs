@@ -472,3 +472,333 @@ async fn cancel_buyout_restores_merged_master() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+async fn rate(core: &Core, user: &User, percent: u8, version: i64) -> Result<(), CoreError> {
+    core.change_master_rate(
+        &admin(),
+        Some(user.id),
+        mw_core::MasterRateChange {
+            version,
+            effective_at: None,
+            percent: Some(percent),
+            delete: false,
+            confirm_past: false,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn priced_order(
+    core: &Core,
+    master: &User,
+    brand: &str,
+) -> Result<mw_core::Order, CoreError> {
+    let order = core
+        .create_order(
+            &admin(),
+            mw_core::NewOrder {
+                brand: brand.into(),
+                master_user_id: Some(master.id),
+                prepayment: Money::from_rubles(1000),
+                ..sample_new_order()
+            },
+        )
+        .await?;
+    core.update_order(
+        &admin(),
+        order.id,
+        order.version,
+        mw_core::OrderPatch {
+            final_price: Some(Some(Money::from_rubles(1000))),
+            work_done: Some("Замена экрана".into()),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn check_pay(core: &Core, brand: &str, rubles: i64) -> Result<(), CoreError> {
+    let totals = core
+        .order_report(
+            &admin(),
+            &mw_core::ReportFilter {
+                brand: Some(brand.into()),
+                ..Default::default()
+            },
+        )
+        .await?
+        .totals;
+    assert_eq!(totals.orders, 1, "{brand}");
+    assert_eq!(totals.master_pay, Money::from_rubles(rubles), "{brand}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn merge_keeps_issue_rates_until_reassignment_or_new_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let original = employee(c, "Антон К", "Мастер", "").await;
+        let keep = employee(c, "Антон", "Мастер", "").await;
+        let other = employee(c, "Мария", "Мастер", "").await;
+        rate(c, &original, 40, 0).await?;
+        rate(c, &keep, 60, 0).await?;
+        rate(c, &other, 35, 0).await?;
+        let first = priced_order(c, &original, "Первый").await?;
+        let second = priced_order(c, &keep, "Второй").await?;
+        let third = priced_order(c, &original, "Третий").await?;
+        let issued = c.issue_order(a, first.id, first.version).await?;
+        c.issue_order(a, second.id, second.version).await?;
+        c.issue_order(a, third.id, third.version).await?;
+        t.clock.advance(chrono::Duration::minutes(10));
+        rate(c, &original, 45, 1).await?;
+        rate(c, &keep, 65, 1).await?;
+        rate(c, &other, 30, 1).await?;
+        c.merge_users(a, merge(&keep, &[&original], None)).await?;
+        check_pay(c, "Первый", 400).await?;
+        check_pay(c, "Второй", 600).await?;
+
+        let moved = c.get_order(a, first.id).await?;
+        let corrected = c
+            .update_order(
+                a,
+                first.id,
+                moved.version,
+                mw_core::OrderPatch {
+                    issued_at: Some(Some(c.now())),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        check_pay(c, "Первый", 450).await?;
+        let third = c.get_order(a, third.id).await?;
+        c.update_order(
+            a,
+            third.id,
+            third.version,
+            mw_core::OrderPatch {
+                master_user_id: Some(Some(other.id)),
+                ..Default::default()
+            },
+        )
+        .await?;
+        check_pay(c, "Третий", 350).await?;
+
+        let back = c
+            .change_status(a, first.id, corrected.version, first.status_id)
+            .await?;
+        let restored = c
+            .change_status_with(a, first.id, back.version, issued.status_id, false)
+            .await?;
+        check_pay(c, "Первый", 450).await?;
+        let back = c
+            .change_status(a, first.id, restored.version, first.status_id)
+            .await?;
+        t.clock.advance(chrono::Duration::minutes(10));
+        rate(c, &keep, 70, 2).await?;
+        let reissued = c.issue_order(a, first.id, back.version).await?;
+        assert_eq!(reissued.issued_at, corrected.issued_at);
+        check_pay(c, "Первый", 650).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_merge_preserves_general_rule_and_only_archives_issued_orders()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let original = employee(c, "Антон К", "Мастер", "").await;
+        let middle = employee(c, "Антон", "Мастер", "").await;
+        let keep = employee(c, "Антон П", "Мастер", "").await;
+        rate(c, &middle, 60, 0).await?;
+        rate(c, &keep, 70, 0).await?;
+        let initial = priced_order(c, &original, "Общая").await?;
+        let removed = priced_order(c, &middle, "Удалённый").await?;
+        let waiting = priced_order(c, &original, "В работе").await?;
+        let issue_time = c.now();
+        c.issue_order(a, initial.id, initial.version).await?;
+        let removed = c.issue_order(a, removed.id, removed.version).await?;
+        c.delete_order(a, removed.id, removed.version).await?;
+        let middle = c.merge_users(a, merge(&middle, &[&original], None)).await?;
+        c.merge_users(a, merge(&keep, &[&middle], None)).await?;
+        use mw_db::entity::{order_rate_source, setting};
+        use sea_orm::EntityTrait;
+        let sources = order_rate_source::Entity::find().all(c.db()).await?;
+        assert_eq!(sources.len(), 2);
+        assert!(sources.iter().any(|s| s.order_id == removed.id));
+        assert!(
+            setting::Entity::find_by_id(format!("master_rates:{}", middle.id))
+                .one(c.db())
+                .await?
+                .is_none()
+        );
+        t.clock.advance(chrono::Duration::minutes(10));
+        c.change_master_rate(
+            a,
+            None,
+            mw_core::MasterRateChange {
+                version: 0,
+                effective_at: Some(issue_time),
+                percent: Some(43),
+                delete: false,
+                confirm_past: true,
+            },
+        )
+        .await?;
+        check_pay(c, "Общая", 430).await?;
+        let waiting = c.get_order(a, waiting.id).await?;
+        c.issue_order(a, waiting.id, waiting.version).await?;
+        check_pay(c, "В работе", 700).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn archived_rates_survive_transfer_and_disappear_on_replace() -> Result<(), CoreError> {
+    for ((backend, target), t) in mw_db::testing::all_backends_up_to(0)
+        .await
+        .into_iter()
+        .zip(cores().await)
+    {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("мастерская");
+        let copy = root.path().join("копия");
+        let server = root.path().join("сервер");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&server).unwrap();
+        // Во время замены базы VACUUM INTO открывает второе соединение SQLite.
+        let target = if backend == "sqlite" {
+            mw_db::connect(&mw_db::sqlite_url(&root.path().join("mywork.db"))).await?
+        } else {
+            target
+        };
+        let c = t.core.with_attachments_dir(data);
+        let a = &admin();
+        let original = employee(&c, "Антон К", "Мастер", "").await;
+        let keep = employee(&c, "Антон", "Мастер", "").await;
+        rate(&c, &original, 40, 0).await?;
+        rate(&c, &keep, 60, 0).await?;
+        let order = priced_order(&c, &original, "Старый").await?;
+        c.issue_order(a, order.id, order.version).await?;
+        c.merge_users(a, merge(&keep, &[&original], None)).await?;
+        c.export_workshop(a, &copy).await?;
+        let verified = Core::verify_transfer_package(&copy).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let package = Core::open(db, t.clock.clone(), "UTC")
+            .await?
+            .with_attachments_dir(copy);
+        package
+            .transfer_verified_workshop(a, &target, &server, verified)
+            .await?;
+        let restored = Core::open(target, t.clock, "UTC").await?;
+        check_pay(&restored, "Старый", 400).await?;
+        restored
+            .import_bundle(
+                a,
+                sample_bundle(),
+                ImportMode::Replace {
+                    backup_dir: server.join("backups").join("before"),
+                    attachments_dir: server.join("attachments"),
+                },
+            )
+            .await?;
+        use mw_db::entity::{order_rate_source, setting};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        assert!(
+            order_rate_source::Entity::find()
+                .one(restored.db())
+                .await?
+                .is_none()
+        );
+        assert!(
+            setting::Entity::find()
+                .filter(setting::Column::Key.starts_with("master_rates:"))
+                .one(restored.db())
+                .await?
+                .is_none(),
+            "{backend}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_buyout_keeps_archived_rate_only_for_same_master_and_prior_issue()
+-> Result<(), CoreError> {
+    use mw_domain::status::StatusKind;
+
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let technician = employee(c, "Антон К", "Мастер", "").await;
+        let keep = employee(c, "Антон", "Мастер", "").await;
+        let other = employee(c, "Мария", "Мастер", "").await;
+        rate(c, &technician, 40, 0).await?;
+        rate(c, &keep, 70, 0).await?;
+        rate(c, &other, 60, 0).await?;
+        let same = priced_order(c, &technician, "Тот же мастер").await?;
+        let changed = priced_order(c, &other, "Другой мастер").await?;
+        let fresh = priced_order(c, &technician, "Без выдачи").await?;
+        for order in [&same, &changed, &fresh] {
+            let version = if order.id == fresh.id {
+                order.version
+            } else {
+                let issued = c.issue_order(a, order.id, order.version).await?;
+                c.change_status(a, order.id, issued.version, order.status_id)
+                    .await?
+                    .version
+            };
+            let mut buyout = settlements::buyout_request(order.paid, Some(technician.id));
+            buyout.expected_paid = Some(order.paid);
+            buyout.payment = None;
+            c.issue_order_with(a, order.id, version, buyout).await?;
+        }
+        c.merge_users(a, merge(&keep, &[&technician], None)).await?;
+        for order in [&same, &changed, &fresh] {
+            let current = c.get_order(a, order.id).await?;
+            let back = c
+                .resolve_order_settlement(
+                    a,
+                    current.id,
+                    current.version,
+                    mw_core::SettlementRequest {
+                        kind: mw_core::SettlementAction::CancelBuyout,
+                        reason: "Клиент забрал устройство".into(),
+                        amount: None,
+                        expected_paid: current.paid,
+                        expected_decision: current.settlement.unwrap().decision_id,
+                    },
+                )
+                .await?;
+            assert_eq!(back.issued_at.is_some(), order.id != fresh.id);
+        }
+        // Смена вида статуса включает заказы в отчёт без оформления новой выдачи.
+        c.update_status(
+            a,
+            same.status_id,
+            mw_core::StatusPatch {
+                kind: Some(StatusKind::Issued),
+                ..Default::default()
+            },
+        )
+        .await?;
+        check_pay(c, "Тот же мастер", 400).await?;
+        let fresh = c.get_order(a, fresh.id).await?;
+        c.update_order(
+            a,
+            fresh.id,
+            fresh.version,
+            mw_core::OrderPatch {
+                issued_at: Some(Some(c.now())),
+                ..Default::default()
+            },
+        )
+        .await?;
+        check_pay(c, "Без выдачи", 700).await?;
+        check_pay(c, "Другой мастер", 600).await?;
+    }
+    Ok(())
+}

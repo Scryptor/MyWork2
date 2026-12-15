@@ -48,6 +48,7 @@ mod m20261214_000003_order_settlements;
 mod m20261215_000001_checklists;
 mod m20261215_000002_order_event_times;
 mod m20261215_000003_devices;
+mod m20261215_000004_master_rates;
 
 pub struct Migrator;
 
@@ -99,6 +100,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261215_000001_checklists::Migration),
             Box::new(m20261215_000002_order_event_times::Migration),
             Box::new(m20261215_000003_devices::Migration),
+            Box::new(m20261215_000004_master_rates::Migration),
         ]
     }
 }

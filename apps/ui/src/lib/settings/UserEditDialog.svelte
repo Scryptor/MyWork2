@@ -11,6 +11,8 @@
 	import type { UserPatch } from '$api/UserPatch';
 	import { ApiError, signInAgain } from '#lib/api/client.js';
 	import { listUsers, setUserPassword, updateUser } from '#lib/api/users.js';
+	import { app } from '#lib/app/context.svelte.js';
+	import MasterRates from './MasterRates.svelte';
 	import { createEntityEditor } from '#lib/app/entity-editor.svelte.js';
 	import { clearLoginNotices, queueLoginNotice } from '#lib/app/login-notice.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -186,6 +188,9 @@
 			disabled={busy}
 			bind:checked={() => rec.is_master, (v) => void act({ is_master: v })}
 		/>
+		{#if rec.is_master && app.can('settings_manage') && app.can('users_manage')}
+			<div><MasterRates masterId={rec.id} name={userTitle(rec)} disabled={busy} /></div>
+		{/if}
 		<Switch
 			label={t.canSignIn}
 			help={ru.help.users.canSignIn}

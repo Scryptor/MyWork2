@@ -4,7 +4,9 @@ import type { Permission } from '$api/Permission';
 import type { ServerInfo } from '$api/ServerInfo';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { Status } from '$api/Status';
+import { serverInfoWithHeaders } from '#lib/api/auth.js';
 import { getSettings, listServicePoints, listStatuses } from '#lib/api/catalogs.js';
+import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { setCurrencySymbol } from '#lib/format/currency.svelte.js';
 import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js';
@@ -103,7 +105,14 @@ class AppContext {
 	/** Statuses, points and settings again, after they were changed. */
 	async refreshCatalogs(): Promise<void> {
 		const [statuses, points, settings] = await readCatalogs();
-		this.#data = { ...this.#get(), statuses, points, settings };
+		const previous = this.#get();
+		if (settings.timezone !== previous.settings.timezone) {
+			// Обновляем часы и зону одновременно, как при входе в программу.
+			const { data, headers } = await serverInfoWithHeaders();
+			if (this.#data !== previous) return;
+			serverClock.sync(data.server_time, settings.timezone, Date.now(), headers.get('Date'));
+		}
+		this.#data = { ...previous, statuses, points, settings };
 		setCurrencySymbol(settings.currency_symbol);
 		if (this.#point !== null && !points.some((p) => p.id === this.#point && !p.archived)) {
 			this.point = null;

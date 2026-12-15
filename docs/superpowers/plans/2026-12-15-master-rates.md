@@ -26,36 +26,36 @@
 
 Файлы в `crates/mw-core` — `src/{master_rates,core,settings,lib}.rs`, `src/reports/orders.rs`, `tests/{master_rates,reports,settings}.rs`.
 
-- [ ] Написать `master_rates_at_issue` с двумя заказами по 1 000 ₽ прибыли одного мастера в 11:59:59 и 12:00:00. Через действующую команду изменения общей ставки сменить 40 % на 45 % в полдень, проверить `assert_eq!(totals.master_pay, rub(850))`. Текущая версия даст 900 ₽. Отдельно проверить личную ставку, второго мастера, 0 %, возврат к общей, исходные данные без истории и недатированную выдачу.
-- [ ] Выполнить `cargo test -p mw-core --test reports master_rates_at_issue` и подтвердить сбой до реализации.
-- [ ] Добавить `MasterRate { effective_at, percent }`, `MasterRateHistory`, `MasterRateChange`, методы `Core::master_rates` и `Core::change_master_rate` с актором и `Option<i64>` мастера. Процент `null` в личной истории означает возврат к общей, `effective_at: null` в изменении означает сейчас. Удаление выполняется отдельным явным действием. Проверять 0–100, права, существование мастера, подтверждение прошлого, версию и отсутствие изменений до записи. Сохранять историю и журнал в одной транзакции.
-- [ ] Сохранить исходный `master_percent` до первой правки. Старый `SettingsPatch` назначает ставку с момента записи. Кэш общих настроек вычисляет процент по часам предприятия. Историю каждого мастера не включать в `AppSettings`.
-- [ ] Выбирать последнюю запись с `effective_at <= issued_at` через `partition_point`. Загружать истории один раз на отчёт в `read_snapshot`. Сохранить формулу `mw_domain::report::master_pay` и исключения для выкупа и гарантии.
-- [ ] Добавить тесты смены времени через `FixedClock`, конфликтов, повторных запросов, отрицательных ответов и аудита. Запустить `cargo test -p mw-core --test reports --test master_rates --test settings --test noop_edits` до успешного результата.
+- [x] Написать `master_rates_at_issue` с двумя заказами по 1 000 ₽ прибыли одного мастера в 11:59:59 и 12:00:00. Через действующую команду изменения общей ставки сменить 40 % на 45 % в полдень, проверить `assert_eq!(totals.master_pay, rub(850))`. Текущая версия даст 900 ₽. Отдельно проверить личную ставку, второго мастера, 0 %, возврат к общей, исходные данные без истории и недатированную выдачу.
+- [x] Выполнить `cargo test -p mw-core --test reports master_rates_at_issue` и подтвердить сбой до реализации.
+- [x] Добавить `MasterRate { effective_at, percent }`, `MasterRateHistory`, `MasterRateChange`, методы `Core::master_rates` и `Core::change_master_rate` с актором и `Option<i64>` мастера. Процент `null` в личной истории означает возврат к общей, `effective_at: null` в изменении означает сейчас. Удаление выполняется отдельным явным действием. Проверять 0–100, права, существование мастера, подтверждение прошлого, версию и отсутствие изменений до записи. Сохранять историю и журнал в одной транзакции.
+- [x] Сохранить исходный `master_percent` до первой правки. Старый `SettingsPatch` назначает ставку с момента записи. Кэш общих настроек вычисляет процент по часам предприятия. Историю каждого мастера не включать в `AppSettings`.
+- [x] Выбирать последнюю запись с `effective_at <= issued_at` через `partition_point`. Загружать истории один раз на отчёт в `read_snapshot`. Сохранить формулу `mw_domain::report::master_pay` и исключения для выкупа и гарантии.
+- [x] Добавить тесты смены времени через `FixedClock`, конфликтов, повторных запросов, отрицательных ответов и аудита. Запустить `cargo test -p mw-core --test reports --test master_rates --test settings --test noop_edits` до успешного результата.
 
 ### 2. Сохранение истории при объединении
 
 Файлы в `crates/mw-db/src` — `migration/{mod,m20261215_000004_master_rates}.rs`, `entity/{mod,order_rate_source}.rs`, `transfer.rs`. В `crates/mw-core/src` — `auth/users/merge.rs`, `orders/update.rs`, `import/write.rs`, `master_rates.rs` и `reports/orders.rs`.
 
-- [ ] В `crates/mw-core/tests/users_merge.rs` проверить начисления 400 ₽ и 600 ₽ двух пользователей после объединения, последующей правки даты, ручной замены мастера и новой выдачи. Запустить `cargo test -p mw-core --test users_merge` и увидеть потерю старой ставки.
-- [ ] Завести `order_rate_sources(order_id, rate_key)` только для перенесённых выдач. При объединении переместить личную историю в архив под уникальным ключом, сохранив и случай общей ставки. Привязать только ранее выданные заказы, сохранив предыдущие привязки. Очищать при смене мастера и новой выдаче. Включить связи в перенос БД и удалять до заказов при полной замене базы.
-- [ ] Проверить чистую базу, повторный импорт и перенос. Выполнить `cargo test -p mw-db --test schema --test transfer` и `cargo test -p mw-core --test users_merge --test import --test transfer`.
+- [x] В `crates/mw-core/tests/users_merge.rs` проверить начисления 400 ₽ и 600 ₽ двух пользователей после объединения, последующей правки даты, ручной замены мастера и новой выдачи. Запустить `cargo test -p mw-core --test users_merge` и увидеть потерю старой ставки.
+- [x] Завести `order_rate_sources(order_id, rate_key)` только для перенесённых выдач. При объединении переместить личную историю в архив под уникальным ключом, сохранив и случай общей ставки. Привязать только ранее выданные заказы, сохранив предыдущие привязки. Очищать при смене мастера и новой выдаче. Включить связи в перенос БД и удалять до заказов при полной замене базы.
+- [x] Проверить чистую базу, повторный импорт и перенос. Выполнить `cargo test -p mw-db --test schema --test transfer` и `cargo test -p mw-core --test users_merge --test import --test transfer`.
 
 ### 3. Отчёт, Excel и API
 
-- [ ] В `crates/mw-core/tests/{reports,report_xlsx}.rs` проверять процент и деньги каждой строки, смешанный итог, исправление момента выдачи, нулевую ставку, гарантию, выкуп. В `crates/mw-api/tests/master_rates.rs` проверить чтение, изменение, 403, 409 и неверные запросы. Подтвердить сбой новыми тестами.
-- [ ] В `crates/mw-core/src/{reports/orders,export/report}.rs` добавить `master_percent: Option<u8>` и `master_pay: Money` в расшифровку, список применённых ставок в сводку. На листе «Заказы» добавить столбец ставки и в итогах различать одну, несколько и отсутствие ставок.
-- [ ] В `crates/mw-api/src/{routes/catalogs,routes/mod,contract}.rs` зарегистрировать GET и PUT `/api/v1/master-rates` с необязательным `master_user_id`. Обновить типы через `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`. Проверить `cargo test -p mw-api --test contract --test master_rates --test reports --test stack` и повторить тесты ядра.
+- [x] В `crates/mw-core/tests/{reports,report_xlsx}.rs` проверять процент и деньги каждой строки, смешанный итог, исправление момента выдачи, нулевую ставку, гарантию, выкуп. В `crates/mw-api/tests/master_rates.rs` проверить чтение, изменение, 403, 409 и неверные запросы. Подтвердить сбой новыми тестами.
+- [x] В `crates/mw-core/src/{reports/orders,export/report}.rs` добавить `master_percent: Option<u8>` и `master_pay: Money` в расшифровку, список применённых ставок в сводку. На листе «Заказы» добавить столбец ставки и в итогах различать одну, несколько и отсутствие ставок.
+- [x] В `crates/mw-api/src/{routes/catalogs,routes/mod,contract}.rs` зарегистрировать GET и PUT `/api/v1/master-rates` с необязательным `master_user_id`. Обновить типы через `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`. Проверить `cargo test -p mw-api --test contract --test master_rates --test reports --test stack` и повторить тесты ядра.
 
 ### 4. Настройки и расшифровка в приложении
 
 Файлы в `apps/ui/src/lib` — `api/master-rates.ts`, `settings/{MasterRates,UserEditDialog}.svelte`, `reports/{OrdersReport,ReportOrdersPanel}.svelte`, `i18n/ru.ts`. Общая ставка в `apps/ui/src/routes/(app)/settings/general/+page.svelte`.
 
-- [ ] В соседних тестах компонентов и `apps/ui/e2e/master-rates.spec.ts` воспроизвести 40 % → 45 %, предупреждение и отмену исправления прошлого, возврат к общей ставке, отказ без прав. Подтвердить сбой через `npm run test -- MasterRates OrdersReport ReportOrdersPanel`.
-- [ ] Переиспользовать один редактор для общей и личной истории. Ввод через `DateTimeInput`, команды сохранения с подтверждением прошлых правок и обработкой конфликта. В отчёте показать только применённые ставки, в каждой строке сумму мастеру.
-- [ ] Проверить компоненты, Chromium и WebKit, включая узкую ширину. Обновить [TODO](TODO.md) и описание расчёта, отдельно оставить ставки по работам.
+- [x] В соседних тестах компонентов и `apps/ui/e2e/master-rates.spec.ts` воспроизвести 40 % → 45 %, предупреждение и отмену исправления прошлого, возврат к общей ставке, отказ без прав. Подтвердить сбой через `npm run test -- MasterRates OrdersReport ReportOrdersPanel`.
+- [x] Переиспользовать один редактор для общей и личной истории. Ввод через `DateTimeInput`, команды сохранения с подтверждением прошлых правок и обработкой конфликта. В отчёте показать только применённые ставки, в каждой строке сумму мастеру.
+- [x] Проверить компоненты, Chromium и WebKit, включая узкую ширину. Обновить [TODO](TODO.md) и описание расчёта, отдельно оставить ставки по работам.
 
 ### 5. Итоговая проверка
 
-- [ ] Проверить форматирование и Clippy с `-D warnings`, `cargo check --workspace` и `cargo test --workspace` с SQLite и PostgreSQL. Проверить работу зависимого приложения Tauri на Mac после сборки интерфейса.
-- [ ] Из `apps/ui` выполнить `npm run verify` и сквозные проверки на актуальном `mw-server`. Сверить diff, ссылки, занятое место. Очистить только временные файлы этой задачи.
+- [x] Проверить форматирование и Clippy с `-D warnings`, `cargo check --workspace` и `cargo test --workspace` с SQLite и PostgreSQL. Проверить работу зависимого приложения Tauri на Mac после сборки интерфейса.
+- [x] Из `apps/ui` выполнить `npm run verify` и сквозные проверки на актуальном `mw-server`. Сверить diff, ссылки, занятое место. Очистить только временные файлы этой задачи.

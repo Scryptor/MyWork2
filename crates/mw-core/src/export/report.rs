@@ -106,7 +106,11 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
         ),
         vec![
             text("Процент мастера"),
-            Cell::Text(format!("{} %", report.master_percent)),
+            match report.master_percents.as_slice() {
+                [] => text("—"),
+                [percent] => Cell::Text(format!("{percent} %")),
+                _ => text("Разные ставки"),
+            },
         ],
     ]);
     Sheet {
@@ -192,6 +196,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
             "Выручка",
             "Исходный заказ",
             "Обращение",
+            "Процент мастера",
         ]
         .map(Column::new)
         .into(),
@@ -237,6 +242,8 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                     } else {
                         Cell::Empty
                     },
+                    r.master_percent
+                        .map_or(Cell::Empty, |p| Cell::Text(format!("{p} %"))),
                 ]
             })
             .collect(),

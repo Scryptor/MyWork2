@@ -5,7 +5,7 @@
 	import type { ReportTotals } from '$api/ReportTotals';
 	import { errorReason } from '#lib/api/client.js';
 	import { orderReportDetails } from '#lib/api/reports.js';
-	import { formatFull } from '#lib/format/date.js';
+	import { formatPrecise } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -81,11 +81,20 @@
 	>
 {/snippet}
 
-{#snippet sums(values: Pick<ReportTotals, 'revenue' | 'costs' | 'profit' | 'waiver' | 'buyout'>)}
+{#snippet sums(
+	values: Pick<ReportTotals, 'revenue' | 'costs' | 'profit' | 'waiver' | 'buyout' | 'master_pay'>,
+	percent?: number | null
+)}
 	<span class="sums">
 		{@render money(t.revenue, values.revenue)}
 		{@render money(t.costs, values.costs)}
 		{@render money(t.profit, values.profit)}
+		{#if values.master_pay !== undefined}
+			{@render money(
+				percent === undefined ? t.masterPay : t.masterLine(percent),
+				values.master_pay
+			)}
+		{/if}
 		{#if values.waiver}{@render money(ru.settlement.waiver, values.waiver)}{/if}
 		{#if values.buyout}{@render money(ru.settlement.payout, values.buyout)}{/if}
 	</span>
@@ -128,7 +137,10 @@
 							><strong class="number num">{t.orderNumber(row.id)}</strong> {row.device}</span
 						>
 						<span class="details" id="{id}-details-{row.id}">
-							{#if row.issued_at}{@render field(ru.orders.issuedAt, formatFull(row.issued_at))}{/if}
+							{#if row.issued_at}{@render field(
+									ru.orders.issuedAt,
+									formatPrecise(row.issued_at)
+								)}{/if}
 							{#if row.client_name}{@render field(ru.order.client, row.client_name)}{/if}
 							{#if row.master}{@render field(ru.order.master, row.master)}{/if}
 							{#if row.related_order_id}
@@ -143,7 +155,7 @@
 									formatMoney(row.urgency_fee)
 								)}{/if}
 							{#if row.discount}{@render field(ru.order.discount, formatMoney(row.discount))}{/if}
-							{@render sums(row)}
+							{@render sums(row, row.master_percent)}
 						</span>
 					</button>
 				</li>
@@ -163,7 +175,7 @@
 	}
 	.sums {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-2);
 	}
 	.money {

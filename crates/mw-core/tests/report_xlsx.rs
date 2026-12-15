@@ -210,7 +210,8 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 
         let orders = book.worksheet_range("Заказы").unwrap();
         let head: Vec<String> = orders.rows().next().unwrap().iter().map(text).collect();
-        assert_eq!(head.len(), 26);
+        assert_eq!(head.len(), 27);
+        assert_eq!(head[26], "Процент мастера");
         assert_eq!(head[24], "Исходный заказ");
         assert_eq!(head[25], "Обращение");
         assert_eq!(money("Затраты по гарантии"), 0.0);
@@ -232,6 +233,9 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
         assert_eq!(num(&body[0][col("Затраты")]), 300.0);
         assert_eq!(num(&body[0][col("Прибыль")]), 600.0);
         assert_eq!(num(&body[0][col("Оплата мастеру")]), 300.0);
+        assert_eq!(text(&body[0][col("Процент мастера")]), "50 %");
+        assert_eq!(body[1][col("Процент мастера")], Data::Empty);
+        assert_eq!(num(&body[1][col("Оплата мастеру")]), 0.0);
         assert_eq!(body[1][col("Без ремонта")], Data::String("да".into()));
         // Текст «=…» остаётся текстом, а не формулой; телефон — основной.
         assert_eq!(text(&body[1][col("Клиент")]), "=Клиент Б");
@@ -269,6 +273,11 @@ async fn period_and_group_name_the_file_and_sheets() -> Result<(), CoreError> {
         let sums = book.worksheet_range("Итоги").unwrap();
         let period = sums.rows().find(|r| text(&r[0]) == "Период").unwrap();
         assert_eq!(text(&period[1]), "01.11.2026\u{2013}30.11.2026");
+        let rate = sums
+            .rows()
+            .find(|r| text(&r[0]) == "Процент мастера")
+            .unwrap();
+        assert_eq!(text(&rate[1]), "—");
         // Пустой отчёт: в «Заказах» только шапка, в разрезе — только «Итого».
         assert_eq!(book.worksheet_range("Заказы").unwrap().rows().count(), 1);
         assert_eq!(
@@ -428,6 +437,65 @@ async fn report_separates_waiver_and_buyout_from_revenue() -> Result<(), CoreErr
         let buyout = rows.next().unwrap();
         assert_eq!(num(&buyout[col("Выручка")]), 800.0);
         assert_eq!(num(&buyout[col("Согласовано к выплате за выкуп")]), 4000.0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workbook_sums_rounded_pay_and_shows_personal_zero() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let master = make_master(c, "Антон").await;
+        for percent in [None, None, Some(45), Some(0)] {
+            if let Some(percent) = percent {
+                t.clock.advance(chrono::Duration::seconds(1));
+                c.change_master_rate(
+                    &admin(),
+                    Some(master),
+                    mw_core::MasterRateChange {
+                        version: c.master_rates(&admin(), Some(master)).await?.version,
+                        effective_at: None,
+                        percent: Some(percent),
+                        delete: false,
+                        confirm_past: false,
+                    },
+                )
+                .await?;
+            }
+            let order = c.create_order(&admin(), sample_new_order()).await?;
+            c.issue_order_with(
+                &admin(),
+                order.id,
+                order.version,
+                settlements::buyout_request(Money::from_kopecks(1001), Some(master)),
+            )
+            .await?;
+        }
+        let filter = ReportFilter {
+            from: Some(c.now().date()),
+            to: Some(c.now().date()),
+            ..Default::default()
+        };
+        let report = c.order_report(&admin(), &filter).await?;
+        let expected = Money::from_kopecks(1452);
+        assert_eq!(report.totals.master_pay, expected);
+        assert_eq!(report.groups[0].totals.master_pay, expected);
+        assert_eq!(report.timeline[0].totals.master_pay, expected);
+        let file = c.order_report_xlsx(&admin(), &filter).await?;
+        let mut book = open(file.bytes);
+        let summary = book.worksheet_range("Итоги").unwrap();
+        let value = |label: &str| &summary.rows().find(|r| text(&r[0]) == label).unwrap()[1];
+        assert_eq!(text(value("Процент мастера")), "Разные ставки");
+        assert_eq!(num(value("Оплата мастерам")), 14.52);
+        let orders = book.worksheet_range("Заказы").unwrap();
+        let mut rows = orders.rows();
+        let header = rows.next().unwrap();
+        let col = |label: &str| header.iter().position(|v| text(v) == label).unwrap();
+        for (rate, pay) in [("50 %", 5.01), ("50 %", 5.01), ("45 %", 4.50), ("0 %", 0.0)] {
+            let row = rows.next().unwrap();
+            assert_eq!(text(&row[col("Процент мастера")]), rate);
+            assert_eq!(num(&row[col("Оплата мастеру")]), pay);
+        }
     }
     Ok(())
 }

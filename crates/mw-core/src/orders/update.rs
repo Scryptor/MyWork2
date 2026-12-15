@@ -765,6 +765,9 @@ impl Core {
             .await?;
         check_affected(tx, res.rows_affected, id).await?;
 
+        if m.master_user_id != current.master_user_id {
+            crate::master_rates::clear_source(tx, id).await?;
+        }
         if current.serial != m.serial
             || current.received_at != m.received_at
             || current.client_id != m.client_id
@@ -1385,6 +1388,9 @@ impl Core {
             if let Some(prior) = restored {
                 Some(prior)
             } else {
+                // Новая выдача берёт ставку нынешнего мастера даже при сохранённой
+                // дате первой выдачи. Отмена возврата выше сохраняет прежний источник.
+                crate::master_rates::clear_source(tx, id).await?;
                 let priced = load(tx, id).await?;
                 Some((settlement::issue_decision(&priced, paid, &request)?, 0))
             }

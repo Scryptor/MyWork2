@@ -24,7 +24,7 @@ const data = {
 		waiver: 0,
 		buyout: 0,
 		without_repair: 0,
-		master_pay: 0
+		master_pay: 340000
 	},
 	rows: [
 		{
@@ -40,7 +40,9 @@ const data = {
 			buyout: 0,
 			costs: 50000,
 			revenue: 900000,
-			profit: 850000
+			profit: 850000,
+			master_percent: 40,
+			master_pay: 340000
 		},
 		{
 			id: 24,
@@ -55,7 +57,9 @@ const data = {
 			buyout: 0,
 			costs: 0,
 			revenue: 800000,
-			profit: 800000
+			profit: 800000,
+			master_percent: null,
+			master_pay: 0
 		}
 	]
 };
@@ -65,6 +69,27 @@ beforeEach(() => {
 });
 
 describe('ReportOrdersPanel', () => {
+	it('различает нулевую ставку и отсутствие мастера, показывает копейки и итог', async () => {
+		api.orderReportDetails.mockResolvedValue({
+			totals: { ...data.totals, orders: 3, master_pay: 340003 },
+			rows: [
+				{ ...data.rows[0], master_pay: 340003 },
+				data.rows[1],
+				{ ...data.rows[0], id: 25, master_percent: 0, master_pay: 0 }
+			]
+		});
+		render(ReportOrdersPanel, props());
+		expect(await screen.findByRole('button', { name: /№ 21/ })).toHaveAccessibleDescription(
+			/Мастеру · 40 % 3\s400,03\s₽/
+		);
+		expect(screen.getByRole('button', { name: /№ 24/ })).toHaveAccessibleDescription(
+			/Мастеру 0\s₽/
+		);
+		expect(screen.getByRole('button', { name: /№ 25/ })).toHaveAccessibleDescription(
+			/Мастеру · 0 % 0\s₽/
+		);
+		expect(screen.getAllByText('3 400,03 ₽')).toHaveLength(2);
+	});
 	it('shows the totals and opens a row among the orders matching the selected period', async () => {
 		api.orderReportDetails.mockResolvedValue(data);
 		const options = props();

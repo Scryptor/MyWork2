@@ -217,8 +217,10 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 189, "{ops:#?}");
+    assert_eq!(ops.len(), 191, "{ops:#?}");
     for expected in [
+        "GET /api/v1/master-rates",
+        "PUT /api/v1/master-rates",
         "GET /api/v1/checklist-templates",
         "GET /api/v1/checklist-templates/usage",
         "PUT /api/v1/checklist-templates",

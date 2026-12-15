@@ -132,6 +132,22 @@ pub struct IncludeArchived {
     pub include_archived: Option<bool>,
 }
 
+/// Выбор общей или личной истории ставок.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct MasterRatesQuery {
+    /// Номер мастера. Без параметра запрос относится к общей ставке.
+    #[serde(default, deserialize_with = "master_id")]
+    pub master_user_id: Option<i64>,
+}
+
+// Пустой master_user_id= не должен переключать запись на общую ставку.
+fn master_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
 /// Параметр списка значений справочника.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]

@@ -305,6 +305,10 @@ async fn cancel_buyout(
     } else {
         m.issued_at
     };
+    // Архивная ставка выкупа относится к прежней выдаче только при том же мастере.
+    if issued_at.is_none() || previous.master_user_id != m.master_user_id {
+        crate::master_rates::clear_source(tx, m.id).await?;
+    }
     order::Entity::update_many()
         .col_expr(C::StatusId, Expr::value(target.id))
         .col_expr(C::StatusChangedAt, Expr::value(now))

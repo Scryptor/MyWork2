@@ -44,6 +44,7 @@ const report = (over: Partial<OrderReport> = {}): OrderReport => ({
 		{ start: '2026-11-25', totals: totals({ orders: 0 }) }
 	],
 	master_percent: 50,
+	master_percents: [50],
 	...over
 });
 
@@ -51,6 +52,16 @@ const show = (r: OrderReport, groupBy: ReportGroupBy = 'master', ongroupchange =
 	render(OrdersReport, { report: r, groupBy, ongroupchange });
 
 describe('OrdersReport', () => {
+	it.each([
+		{ rates: [40, 45], hint: 'Разные ставки' },
+		{ rates: [], hint: 'Без ставки' },
+		{ rates: [0], hint: 'Ставка мастера · 0 %' }
+	])('показывает только применённые ставки $rates', ({ rates, hint }) => {
+		show(report({ master_percents: rates }));
+		const tiles = screen.getByRole('group', { name: 'Итоги' });
+		expect(tiles).toHaveTextContent(hint);
+		expect(tiles).not.toHaveTextContent('50 %');
+	});
 	it('shows issued orders and explains that profit precedes the master’s pay', async () => {
 		show(report({ totals: totals({ master_pay: rub(400) }) }));
 		expect(screen.getByRole('heading', { name: 'Выданные заказы' })).toBeVisible();

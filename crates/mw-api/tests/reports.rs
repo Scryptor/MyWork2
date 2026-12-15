@@ -96,6 +96,7 @@ async fn report_endpoint_returns_totals() {
         assert_eq!(r.body["totals"]["orders"], json!(2), "{}", t.label);
         assert_eq!(r.body["totals"]["revenue"], json!(30000), "{}", t.label);
         assert_eq!(r.body["master_percent"], json!(50));
+        assert_eq!(r.body["master_percents"], json!([]));
 
         // Пустые строки — «без фильтра».
         let r = t
@@ -161,6 +162,8 @@ async fn issued_order_details_match_the_selected_report_point() {
             assert_eq!(row["revenue"], amount);
             assert_eq!(row["costs"], 0);
             assert_eq!(row["profit"], amount);
+            assert_eq!(row.get("master_percent"), Some(&json!(null)));
+            assert_eq!(row["master_pay"], 0);
         }
         let empty = t
             .get(

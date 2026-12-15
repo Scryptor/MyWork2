@@ -49,6 +49,7 @@ fn tables() -> Vec<Table> {
         table(stock_place::Entity),
         table(stock_balance::Entity),
         table(order::Entity),
+        table(order_rate_source::Entity),
         table(device::Entity),
         table(order_device::Entity),
         table(device_serial::Entity),
