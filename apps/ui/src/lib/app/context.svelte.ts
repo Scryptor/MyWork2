@@ -42,6 +42,7 @@ function storedPoint(points: ServicePoint[]): number | null {
  * Set by the load of `(app)/+layout.ts` before the screens render.
  */
 class AppContext {
+	#catalogRevision = 0;
 	#data = $state.raw<AppData | null>(null);
 	#point = $state<number | null>(null);
 	#statuses = $derived(new Map((this.#data?.statuses ?? []).map((s) => [s.id, s])));
@@ -52,6 +53,7 @@ class AppContext {
 	}
 
 	set(data: AppData): void {
+		this.#catalogRevision++;
 		this.#data = data;
 		setCurrencySymbol(data.settings.currency_symbol);
 		this.#point = storedPoint(data.points);
@@ -59,6 +61,7 @@ class AppContext {
 
 	/** The user signed out: the next one loads their own data (`set`); the point on disk is per device. */
 	reset(): void {
+		this.#catalogRevision++;
 		this.#data = null;
 		this.#point = null;
 		setCurrencySymbol(null);
@@ -103,13 +106,16 @@ class AppContext {
 	}
 
 	/** Statuses, points and settings again, after they were changed. */
-	async refreshCatalogs(): Promise<void> {
+	async refreshCatalogs({ syncClock = false }: { syncClock?: boolean } = {}): Promise<void> {
+		// Только последнее чтение текущего сеанса может менять справочники и часы.
+		const revision = ++this.#catalogRevision;
 		const [statuses, points, settings] = await readCatalogs();
+		if (revision !== this.#catalogRevision) return;
 		const previous = this.#get();
-		if (settings.timezone !== previous.settings.timezone) {
+		if (syncClock || settings.timezone !== previous.settings.timezone) {
 			// Обновляем часы и зону одновременно, как при входе в программу.
 			const { data, headers } = await serverInfoWithHeaders();
-			if (this.#data !== previous) return;
+			if (revision !== this.#catalogRevision) return;
 			serverClock.sync(data.server_time, settings.timezone, Date.now(), headers.get('Date'));
 		}
 		this.#data = { ...previous, statuses, points, settings };

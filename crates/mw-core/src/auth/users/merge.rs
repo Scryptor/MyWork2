@@ -186,7 +186,7 @@ impl Core {
         model.updated_at = Set(now);
         let updated = model.update(&tx).await?;
         let name = shown_name(&updated);
-        crate::master_rates::archive_issues(&tx, &ids).await?;
+        crate::master_rates::archive_issues(&tx, &ids, target.id, name).await?;
         let moved_orders = order::Entity::update_many()
             .col_expr(order::Column::MasterUserId, Expr::value(target.id))
             .col_expr(order::Column::Master, Expr::value(name))
@@ -203,7 +203,6 @@ impl Core {
             .exec(&tx)
             .await?
             .rows_affected;
-        crate::orders::merge_buyout_masters(&tx, &ids, target.id, name).await?;
         let moved_tasks = move_assignments(&tx, &ids, &updated).await?;
 
         // Старые подписи и тексты не переписываем. Ссылки нужны в том числе для

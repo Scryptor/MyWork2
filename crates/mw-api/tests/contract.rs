@@ -88,6 +88,21 @@ fn check_or_update_tree(committed: &Path, fresh: &Path) {
 }
 
 #[test]
+fn master_rate_change_specifies_seconds_percent_range_and_defaults() {
+    let api: serde_json::Value =
+        serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
+    let fields = &api["components"]["schemas"]["MasterRateChange"]["properties"];
+    assert_eq!(fields["percent"]["maximum"], 100);
+    assert_eq!(
+        fields["effective_at"]["pattern"],
+        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.0{1,9})?$"
+    );
+    for flag in ["delete", "confirm_past"] {
+        assert_eq!(fields[flag]["default"], false);
+    }
+}
+
+#[test]
 fn operation_ids_are_unique() {
     let api: serde_json::Value =
         serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();

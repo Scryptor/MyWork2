@@ -1,9 +1,10 @@
-import { render, screen, fireEvent, within } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MasterRateHistory } from '$api/MasterRateHistory';
 import { ApiError } from '#lib/api/client.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
+import General from './MasterRatesHarness.test-helper.svelte';
 import Page from './UsersPageHarness.test-helper.svelte';
 vi.mock('#lib/api/users.js', () => ({
 	listUsers: async () => [
@@ -29,7 +30,10 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		...context,
 		get settings() {
-			return { timezone: settings.get('timezone') };
+			return {
+				timezone: settings.get('timezone'),
+				master_percent: Number(settings.get('percent'))
+			};
 		}
 	}
 }));
@@ -54,6 +58,7 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	context.can.mockReturnValue(true);
 	settings.set('timezone', 'Asia/Vladivostok');
+	settings.set('percent', '50');
 	serverClock.sync(history.now);
 	api.getMasterRates.mockResolvedValue(history);
 });
@@ -230,4 +235,246 @@ it('при конфликте сохраняет черновик и ждёт я
 	await fireEvent.click(button('Обновить историю'));
 	expect(await dialog.findByText('Сейчас · 47 %')).toBeVisible();
 	expect(api.changeMasterRate).toHaveBeenCalledOnce();
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+function clockAt(instant: string) {
+	vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+	vi.setSystemTime(new Date(instant));
+}
+
+async function openGeneral() {
+	render(General);
+	await fireEvent.click(button('История ставок'));
+	return within(await screen.findByRole('dialog', { name: 'Общая ставка' }));
+}
+
+function schedule(
+	now: string,
+	start: string,
+	percent: number,
+	personal = false
+): MasterRateHistory {
+	const active = now >= start;
+	return {
+		master_user_id: personal ? 12 : null,
+		version: 3,
+		now,
+		initial_percent: 50,
+		general_percent: active && !personal ? percent : 50,
+		current_percent: active ? percent : 50,
+		effective_at: active ? start : null,
+		rates: [{ effective_at: start, percent }]
+	};
+}
+
+it.each([false, true])(
+	'учитывает перевод часов с другого компьютера при том же проценте, личная история %s',
+	async (personal) => {
+		clockAt('2026-12-01T04:00:00Z');
+		settings.set('timezone', 'Europe/Samara');
+		serverClock.sync('2026-12-01T08:00:00', 'Europe/Samara');
+		const now = '2026-12-01T14:00:00';
+		const start = '2026-12-01T14:00:02';
+		const percent = personal ? 43 : 33;
+		let snapshot = schedule(now, start, percent, personal);
+		context.refreshCatalogs.mockImplementation(async () => {
+			settings.set('timezone', 'Asia/Vladivostok');
+			settings.set('percent', String(snapshot.general_percent));
+			serverClock.sync(snapshot.now, 'Asia/Vladivostok');
+		});
+		api.getMasterRates.mockImplementation(async (id?: number) =>
+			personal && !id ? { ...snapshot, master_user_id: null, rates: [] } : snapshot
+		);
+		const dialog = personal ? await openRates() : await openGeneral();
+		expect(await dialog.findByText('Сейчас · 50 %')).toBeVisible();
+		const input = dialog.getByRole('textbox', { name: 'Процент' });
+		await fireEvent.input(input, { target: { value: '58' } });
+		snapshot = schedule(start, start, percent, personal);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(dialog.getByText('Сейчас · ' + percent + ' %')).toBeVisible();
+		expect(input).toHaveValue('58');
+		expect(serverClock.now().hour).toBe(14);
+	}
+);
+
+it.each([false, true])(
+	'при отстающих часах сервера нет ежесекундных запросов, личная история %s',
+	async (personal) => {
+		clockAt('2026-12-01T04:00:00Z');
+		serverClock.sync('2026-12-01T14:00:00', 'Asia/Vladivostok');
+		const snapshot = schedule('2026-12-01T08:00:00', '2026-12-01T09:00:00', 33, personal);
+		api.getMasterRates.mockImplementation(async () => ({ ...snapshot }));
+		const dialog = personal ? await openRates() : await openGeneral();
+		expect(await dialog.findByText('Сейчас · 50 %')).toBeVisible();
+		const initial = api.getMasterRates.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(api.getMasterRates.mock.calls.length - initial).toBeLessThanOrEqual(1);
+	}
+);
+
+it.each(['GET', 'PUT'])(
+	'смена зоны до ответа %s не оставляет прежнюю ставку в окне',
+	async (method) => {
+		clockAt('2026-12-01T04:00:00Z');
+		const start = '2026-12-01T14:00:00';
+		const previous = schedule('2026-12-01T14:00:00', start, 42, true);
+		const current = schedule('2026-12-01T08:00:00', start, 42, true);
+		serverClock.sync(previous.now, 'Asia/Vladivostok');
+		const delayed = Promise.withResolvers<MasterRateHistory>();
+		let first = true;
+		api.getMasterRates.mockImplementation(async (id?: number) => {
+			if (!id)
+				return {
+					...previous,
+					master_user_id: null,
+					rates: [],
+					effective_at: null,
+					current_percent: 50
+				};
+			if (!first) return current;
+			first = false;
+			return method === 'GET'
+				? delayed.promise
+				: { ...previous, version: 2, rates: [], effective_at: null, current_percent: 50 };
+		});
+		const dialog = await openRates();
+		if (method === 'PUT') {
+			api.changeMasterRate.mockReturnValue(delayed.promise);
+			const input = await dialog.findByRole('textbox', { name: 'Процент' });
+			await fireEvent.input(input, { target: { value: '42' } });
+			await fireEvent.click(button('Сохранить ставку'));
+			expect(input).toBeDisabled();
+		}
+		serverClock.sync(current.now, 'Europe/Samara');
+		settings.set('timezone', 'Europe/Samara');
+		delayed.resolve(previous);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(dialog.getByText('Сейчас · 50 %')).toBeVisible();
+		expect(dialog.getByText('Запланировано')).toBeVisible();
+		expect(button('Сохранить ставку')).toBeDisabled();
+	}
+);
+
+it('не принимает постоянное расхождение часов за повторный осенний перевод', async () => {
+	clockAt('2026-12-01T04:00:00Z');
+	serverClock.sync('2026-12-01T08:00:00', 'Europe/Samara');
+	const snapshot = schedule('2026-12-01T14:00:00', '2026-12-01T13:00:00', 42);
+	api.getMasterRates.mockImplementation(async () => ({ ...snapshot }));
+	const dialog = await openGeneral();
+	expect(await dialog.findByText('Сейчас · 42 %')).toBeVisible();
+	const initial = api.getMasterRates.mock.calls.length;
+	await vi.advanceTimersByTimeAsync(5500);
+	expect(api.getMasterRates.mock.calls.length - initial).toBeLessThanOrEqual(1);
+});
+
+it('ставка временно отменяется и возвращается при осеннем переводе часов в Берлине', async () => {
+	clockAt('2026-10-25T00:59:59Z');
+	const start = '2026-10-25T02:30:00';
+	let snapshot = schedule('2026-10-25T02:59:59', start, 42);
+	settings.set('timezone', 'Europe/Berlin');
+	settings.set('percent', '42');
+	serverClock.sync(snapshot.now, 'Europe/Berlin');
+	context.refreshCatalogs.mockImplementation(async () => {
+		settings.set('percent', String(snapshot.current_percent));
+	});
+	api.getMasterRates.mockImplementation(async () => snapshot);
+	const dialog = await openGeneral();
+	expect(await dialog.findByText('Сейчас · 42 %')).toBeVisible();
+	const input = dialog.getByRole('textbox', { name: 'Процент' });
+	await fireEvent.input(input, { target: { value: '58' } });
+	snapshot = schedule('2026-10-25T02:00:00', start, 42);
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(dialog.getByText('Сейчас · 50 %')).toBeVisible();
+	expect(dialog.getByText('Запланировано')).toBeVisible();
+	vi.setSystemTime(new Date('2026-10-25T01:29:59Z'));
+	snapshot = schedule(start, start, 42);
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(dialog.getByText('Сейчас · 42 %')).toBeVisible();
+	expect(input).toHaveValue('58');
+});
+
+it.each(['кнопка', 'сеть', 'вкладка'])(
+	'после 503 при смене ставки помогает повтор (%s) без потери черновика',
+	async (mode) => {
+		clockAt('2026-12-01T04:00:00Z');
+		const start = '2026-12-01T14:00:01';
+		const before = schedule('2026-12-01T14:00:00', start, 39, true);
+		serverClock.sync(before.now, 'Asia/Vladivostok');
+		api.getMasterRates.mockResolvedValue(before);
+		const dialog = await openRates();
+		const input = await dialog.findByRole('textbox', { name: 'Процент' });
+		await fireEvent.input(input, { target: { value: '58' } });
+		api.getMasterRates
+			.mockRejectedValueOnce(new ApiError(503, 'network', 'Сбой сети', null))
+			.mockResolvedValueOnce(schedule(start, start, 39, true))
+			.mockRejectedValue(new Error('Лишний повтор'));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(dialog.getByRole('alert')).toHaveTextContent('Сбой сети');
+		const count = api.getMasterRates.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(api.getMasterRates).toHaveBeenCalledTimes(count);
+		if (mode === 'кнопка') await fireEvent.click(button('Повторить'));
+		else if (mode === 'сеть') window.dispatchEvent(new Event('online'));
+		else document.dispatchEvent(new Event('visibilitychange'));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(dialog.getByText('Сейчас · 39 %')).toBeVisible();
+		expect(dialog.queryByRole('alert')).toBeNull();
+		expect(api.getMasterRates).toHaveBeenCalledTimes(count + 1);
+		expect(input).toHaveValue('58');
+	}
+);
+
+it('при повторном входе в режиме чтения обновляет процент без запроса закрытой истории', async () => {
+	let percent = '50';
+	context.refreshCatalogs.mockImplementation(async () => settings.set('percent', percent));
+	const { unmount } = render(General, { disabled: true });
+	const field = () => screen.getByRole('textbox', { name: 'Процент мастера' });
+	expect(field()).toHaveValue('50');
+	await unmount();
+	percent = '33';
+	render(General, { disabled: true });
+	await waitFor(() => expect(field()).toHaveValue('33'));
+	expect(field()).toBeDisabled();
+	expect(api.getMasterRates).not.toHaveBeenCalled();
+});
+
+it('блокирует дату и время до ответа и после конфликта, при закрытии показывает новую ставку', async () => {
+	const saved = Promise.withResolvers<MasterRateHistory>();
+	api.changeMasterRate.mockReturnValue(saved.promise);
+	let snapshot = schedule(history.now, at, 50);
+	api.getMasterRates.mockImplementation(async () => snapshot);
+	context.refreshCatalogs.mockImplementation(async () => {
+		settings.set('percent', String(snapshot.current_percent));
+	});
+	const dialog = await openGeneral();
+	const input = await dialog.findByRole('textbox', { name: 'Процент' });
+	await fireEvent.input(input, { target: { value: '61' } });
+	await fireEvent.click(dialog.getByRole('radio', { name: 'С даты' }));
+	const date = dialog.getByRole('textbox', { name: 'Дата начала' });
+	const time = dialog.getByRole('textbox', { name: 'Время' });
+	await fireEvent.input(date, { target: { value: '01.02.2029' } });
+	await fireEvent.blur(date);
+	await fireEvent.input(time, { target: { value: '13:29' } });
+	await fireEvent.click(button('Сохранить ставку'));
+	const locked = () => {
+		expect(input).toBeDisabled();
+		expect(date).toBeDisabled();
+		expect(time).toBeDisabled();
+	};
+	locked();
+	snapshot = { ...schedule(history.now, at, 37), version: 4 };
+	saved.reject(new ApiError(409, 'conflict', 'Конфликт', null));
+	expect(await dialog.findByRole('alert')).toHaveTextContent(/ставк.*измен/i);
+	locked();
+	expect(input).toHaveValue('61');
+	expect(date).toHaveValue('01.02.2029');
+	expect(time).toHaveValue('13:29');
+	await fireEvent.click(dialog.getByRole('button', { name: 'Закрыть' }));
+	await waitFor(() =>
+		expect(screen.getByRole('textbox', { name: 'Процент мастера' })).toHaveValue('37')
+	);
 });

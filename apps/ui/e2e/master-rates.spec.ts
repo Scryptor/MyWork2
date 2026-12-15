@@ -1,4 +1,4 @@
-import { expect, test as base } from '@playwright/test';
+import { expect, test as base, type Route } from '@playwright/test';
 import type { MasterRateHistory } from '$api/MasterRateHistory';
 import { masterId, uniq, createOrder, patchOrder, statusId, issueOnCredit } from './support/api';
 import { ownOrigin } from './support/fresh';
@@ -113,18 +113,24 @@ for (const open of [false, true]) {
 			const rates = '/api/v1/master-rates';
 			const start = await request.patch(settings, { data: { timezone: 'Asia/Vladivostok' } });
 			expect(start.ok()).toBe(true);
+			// Навигация и запуск приложения не расходуют время до смены ставки.
+			// Отправим первый запрос истории на настоящий сервер сразу после назначения.
+			const initial = Promise.withResolvers<Route>();
+			await page.route('**/api/v1/master-rates', (route) => initial.resolve(route), { times: 1 });
+			await page.goto('/settings/general');
+			const pending = await initial.promise;
+			const zone = page.getByRole('combobox', { name: 'Часовой пояс' });
+			await expect(zone).toBeVisible();
 			const current = (await (await request.get(rates)).json()) as MasterRateHistory;
-			// Через 6 секунд по самарскому времени. Во Владивостоке эта дата уже прошла.
-			const at = new Date(Date.parse(current.now + 'Z') - 6 * 3600000 + 6000)
+			// Через 10 секунд в Самаре. Во Владивостоке эта дата уже прошла.
+			const at = new Date(Date.parse(current.now + 'Z') - 6 * 3600000 + 10_000)
 				.toISOString()
 				.slice(0, 19);
 			const change = await request.put(rates, {
 				data: { version: current.version, effective_at: at, percent, confirm_past: true }
 			});
 			expect(change.ok()).toBe(true);
-			const ready = page.waitForResponse((r) => r.url().endsWith(rates));
-			await page.goto('/settings/general');
-			await ready;
+			await pending.continue();
 			const value = page.getByRole('textbox', { name: 'Процент мастера' });
 			await expect(value).toHaveValue(String(percent));
 			const release = Promise.withResolvers<void>();
@@ -134,7 +140,7 @@ for (const open of [false, true]) {
 					await route.continue();
 				});
 			}
-			await page.getByRole('combobox', { name: 'Часовой пояс' }).click();
+			await zone.click();
 			await page.getByRole('option', { name: 'Самара (UTC+04:00)', exact: true }).click();
 			if (open) {
 				const dialog = page.getByRole('dialog', { name: 'Общая ставка' });
@@ -150,11 +156,11 @@ for (const open of [false, true]) {
 				await expect(dialog.getByText('Запланировано')).toBeVisible();
 				await expect(label).toBeHidden();
 				await expect(draft).toHaveValue('58');
-				await expect(label).toBeVisible({ timeout: 10000 });
+				await expect(label).toBeVisible({ timeout: 15_000 });
 				await expect(draft).toHaveValue('58');
 			} else {
 				await expect(value).not.toHaveValue(String(percent));
-				await expect(value).toHaveValue(String(percent), { timeout: 10000 });
+				await expect(value).toHaveValue(String(percent), { timeout: 15_000 });
 			}
 		}
 	);

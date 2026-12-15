@@ -32,11 +32,14 @@
 	const personal = $derived(masterId !== undefined);
 	const zone = $derived(app.settings.timezone);
 	let loadedZone = $state<string>();
+	let observedTime = $state('');
 	let open = $state(false);
 	let history = $state.raw<MasterRateHistory | null>(null);
 	let generalRates = $state.raw<MasterRate[]>([]);
 	let generalUnavailable = $state(false);
 	let error = $state('');
+	let loadError = $state('');
+	let retrying = $state(false);
 	let stale = $state(false);
 	let busy = $state(false);
 	let revision = $state(0);
@@ -73,20 +76,57 @@
 
 	function conflict() {
 		stale = true;
+		retrying = false;
+		loadError = '';
 		error = t.conflict;
 	}
 
-	async function receive(result: MasterRateHistory, saved = false) {
-		history = result;
-		if (personal || (!saved && app.settings.master_percent === result.current_percent)) return;
-		try {
-			await app.refreshCatalogs();
-		} catch {
-			error = saved ? t.refreshFailed : t.loadFailed;
-		}
+	function retry() {
+		if (busy || confirming || retrying) return;
+		if (stale || !history || disabled) revision++;
+		else retrying = true;
 	}
 
-	async function load(signal: AbortSignal, version?: number) {
+	function resume() {
+		if (loadError && !document.hidden && (!personal || open)) retry();
+	}
+
+	const clock = () => localDateTimeValue(serverClock.now());
+
+	async function receive(
+		result: MasterRateHistory,
+		requestedZone: string,
+		{
+			saved = false,
+			signal,
+			boundary
+		}: { saved?: boolean; signal?: AbortSignal; boundary?: string }
+	) {
+		// В другой сессии могли поменять зону, сохранив тот же процент.
+		// Не сверяем часы заново из-за округления серверного времени до секунды.
+		const early = boundary !== undefined && result.now < boundary;
+		const syncClock = early || clock().slice(0, 16) !== result.now.slice(0, 16);
+		let failure = '';
+		const refreshPercent =
+			!personal && (saved || app.settings.master_percent !== result.current_percent);
+		if (zone === requestedZone && (syncClock || refreshPercent)) {
+			try {
+				await app.refreshCatalogs({ syncClock });
+				if (early && clock() >= boundary) failure = t.clockMismatch;
+			} catch {
+				failure = saved ? t.refreshFailed : t.loadFailed;
+			}
+		}
+		if (signal?.aborted) return;
+		// Если зона поменялась во время запроса, сверим результат с новой зоной.
+		loadedZone = requestedZone;
+		observedTime = clock();
+		retrying = false;
+		loadError = failure;
+		history = result;
+	}
+
+	async function load(signal: AbortSignal, version?: number, boundary?: string) {
 		try {
 			const requestedZone = untrack(() => zone);
 			const result = await getMasterRates(masterId, signal);
@@ -96,20 +136,28 @@
 				conflict();
 				return;
 			}
-			loadedZone = requestedZone;
-			await receive(result);
+			await receive(result, requestedZone, { signal, boundary });
 		} catch (reason) {
-			if (!signal.aborted) error = errorReason(reason);
+			if (signal.aborted) return;
+			retrying = false;
+			loadError = errorReason(reason);
 		}
 	}
 
 	$effect(() => {
-		if (disabled || (!open && (personal || untrack(() => history)))) return;
+		if (!open && (personal || untrack(() => history && !stale))) return;
 		void revision;
 		history = null;
 		error = '';
+		loadError = '';
+		retrying = false;
 		stale = false;
 		edit();
+		if (disabled) {
+			// В режиме чтения доступна текущая общая ставка, но не её история.
+			if (!personal) void app.refreshCatalogs().catch(() => (loadError = t.loadFailed));
+			return;
+		}
 		const controller = new AbortController();
 		void load(controller.signal);
 		// Для перехода по общей ставке нужны только даты. Личная история
@@ -130,24 +178,28 @@
 
 	$effect(() => {
 		if (disabled || (!open && personal) || busy || stale || confirming || !history) return;
+		if (loadError && !retrying) return;
 		const snapshot = history;
-		// После перевода часов назад уже действовавшая ставка может снова
-		// стать будущей. Сверяем версию, не сбрасывая открытую форму.
-		if (loadedZone !== zone) {
-			const controller = new AbortController();
+		const controller = new AbortController();
+		if (retrying || loadedZone !== zone) {
 			void load(controller.signal, snapshot.version);
 			return () => controller.abort();
 		}
+		if (!snapshot.rates.length && !generalRates.length) return;
 		const firstUpcoming = (rates: MasterRate[]) =>
 			rates.find((row) => row.effective_at > snapshot.now)?.effective_at;
 		const next = [firstUpcoming(snapshot.rates), firstUpcoming(generalRates)].sort()[0];
-		if (!next) return;
-		// Сверяемся с сервером только при переходе границы, не опрашиваем его по таймеру.
-		const controller = new AbortController();
+		// Осенью часы могут пойти назад и в той же зоне. Даже если все ставки
+		// уже вступили в силу, последняя снова может стать будущей.
+		// Сравниваем два показания одних часов, а не время ответа и время его получения.
+		let previous = observedTime;
 		const timer = setInterval(() => {
-			if (localDateTimeValue(serverClock.now()) < next) return;
+			const now = clock();
+			const backward = now < previous;
+			previous = now;
+			if (!backward && (!next || now < next)) return;
 			clearInterval(timer);
-			void load(controller.signal, snapshot.version);
+			void load(controller.signal, snapshot.version, backward ? undefined : next);
 		}, 1000);
 		return () => {
 			clearInterval(timer);
@@ -187,9 +239,10 @@
 		busy = true;
 		error = '';
 		try {
+			const requestedZone = zone;
 			const result = await changeMasterRate(masterId, change);
 			edit();
-			await receive(result, true);
+			await receive(result, requestedZone, { saved: true });
 		} catch (reason) {
 			if (reason instanceof ApiError && reason.status === 409) {
 				conflict();
@@ -222,6 +275,9 @@
 	}
 </script>
 
+<svelte:window ononline={resume} />
+<svelte:document onvisibilitychange={resume} />
+
 {#if personal}
 	<Button icon={History} {disabled} onclick={() => (open = true)}>{t.personal}</Button>
 {:else}
@@ -235,14 +291,20 @@
 		/>
 		{#if !disabled}<Button icon={History} onclick={() => (open = true)}>{t.history}</Button>{/if}
 	</div>
+	{#if !open && loadError}
+		<Callout tone="danger">{loadError}</Callout>
+		<Button onclick={retry} disabled={retrying}>{ru.common.retry}</Button>
+	{/if}
 {/if}
 
 <Dialog bind:open title={personal ? t.personal : t.general} description={name} dismissible={!busy}>
 	<div class="stack">
-		{#if error}
-			<Callout tone="danger">{error}</Callout>
-			{#if stale || !history}<div>
-					<Button onclick={() => revision++}>{stale ? t.reload : ru.common.retry}</Button>
+		{#if loadError || error}
+			<Callout tone="danger">{loadError || error}</Callout>
+			{#if stale || loadError}<div>
+					<Button onclick={retry} disabled={busy || retrying}
+						>{stale ? t.reload : ru.common.retry}</Button
+					>
 				</div>{/if}
 		{/if}
 		{#if history}
@@ -277,10 +339,10 @@
 						/>
 					</div>
 					{#if mode === 'date'}
-						<div>
+						<fieldset disabled={locked}>
 							<DateTimeInput label={t.date} bind:value={date} />
 							<p>{t.local}</p>
-						</div>
+						</fieldset>
 					{/if}
 				{/if}
 				<div class="row amount">
@@ -346,7 +408,7 @@
 					</ul>
 				</section>
 			{/if}
-		{:else if !error}
+		{:else if !error && !loadError}
 			<p role="status">{ru.common.loading}</p>
 		{/if}
 	</div>
@@ -371,6 +433,12 @@
 		display: grid;
 		gap: var(--space-4);
 		grid-template-columns: minmax(0, 1fr);
+	}
+	fieldset {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
 	.form {
 		gap: var(--space-3);

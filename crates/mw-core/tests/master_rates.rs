@@ -85,6 +85,24 @@ async fn future_rate_switches_without_restart_and_old_settings_preserve_history(
 }
 
 #[tokio::test]
+async fn first_personal_rate_preserves_the_initial_general_percent() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let master = make_master(c, "Антон").await;
+        c.change_master_rate(&admin(), Some(master), change(0, None, Some(45)))
+            .await?;
+        assert_eq!(setting_value(c, "master_percent").await, json!(50));
+        c.change_master_rate(&admin(), None, change(0, None, Some(42)))
+            .await?;
+        let second = make_master(c, "Борис").await;
+        c.change_master_rate(&admin(), Some(second), change(0, None, Some(30)))
+            .await?;
+        assert_eq!(setting_value(c, "master_percent").await, json!(50));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn personal_rate_can_fix_same_percent_and_revert_to_changing_general_rate()
 -> Result<(), CoreError> {
     for t in cores().await {

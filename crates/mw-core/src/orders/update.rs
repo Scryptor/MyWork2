@@ -1335,6 +1335,12 @@ impl Core {
         } else {
             None
         };
+        // Смена мастера в update_order_in сбросит архивную ставку прежней выдачи.
+        let snapshot = if buyout {
+            Some(settlement::buyout_snapshot(tx, &current).await?)
+        } else {
+            None
+        };
         if let Some(patch) = patch {
             let (saved, _) = self
                 .update_order_in(tx, actor, id, expected_version, patch, None)
@@ -1379,11 +1385,6 @@ impl Core {
                 return Err(CoreError::Validation(errors));
             }
         }
-        let snapshot = if buyout {
-            Some(settlement::buyout_snapshot(&current)?)
-        } else {
-            None
-        };
         let decision = if to_issued && !from_issued {
             if let Some(prior) = restored {
                 Some(prior)

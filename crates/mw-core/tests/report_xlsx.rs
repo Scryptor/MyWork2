@@ -491,8 +491,28 @@ async fn workbook_sums_rounded_pay_and_shows_personal_zero() -> Result<(), CoreE
         let mut rows = orders.rows();
         let header = rows.next().unwrap();
         let col = |label: &str| header.iter().position(|v| text(v) == label).unwrap();
-        for (rate, pay) in [("50 %", 5.01), ("50 %", 5.01), ("45 %", 4.50), ("0 %", 0.0)] {
+        let styles = book.worksheet_style("Заказы").unwrap();
+        for (index, (second, rate, pay)) in [
+            (0, "50 %", 5.01),
+            (0, "50 %", 5.01),
+            (1, "45 %", 4.50),
+            (2, "0 %", 0.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let row = rows.next().unwrap();
+            let Data::DateTime(issued) = row[col("Выдан")] else {
+                panic!("Выдача должна быть датой Excel")
+            };
+            assert_eq!(issued.to_ymd_hms_milli(), (2026, 11, 11, 9, 0, second, 0));
+            for (name, format) in [
+                ("Принят", "dd.mm.yyyy hh:mm"),
+                ("Выдан", "dd.mm.yyyy hh:mm:ss"),
+            ] {
+                let style = styles.get(((index + 1) as u32, col(name) as u32)).unwrap();
+                assert_eq!(style.number_format.as_ref().unwrap().format_code, format);
+            }
             assert_eq!(text(&row[col("Процент мастера")]), rate);
             assert_eq!(num(&row[col("Оплата мастеру")]), pay);
         }

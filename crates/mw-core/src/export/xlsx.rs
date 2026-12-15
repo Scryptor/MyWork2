@@ -35,6 +35,7 @@ pub(crate) enum Cell {
     /// Дата без времени.
     Day(NaiveDate),
     Time(NaiveDateTime),
+    TimeWithSeconds(NaiveDateTime),
 }
 
 /// Лист: шапка, строки и, если нужно, строка итога под ними.
@@ -59,6 +60,8 @@ struct Formats {
     day_bold: Format,
     time: Format,
     time_bold: Format,
+    time_seconds: Format,
+    time_seconds_bold: Format,
 }
 
 impl Formats {
@@ -70,6 +73,7 @@ impl Formats {
         let money_f = Format::new().set_num_format(money);
         let day_f = Format::new().set_num_format("dd.mm.yyyy");
         let time_f = Format::new().set_num_format("dd.mm.yyyy hh:mm");
+        let seconds_f = Format::new().set_num_format("dd.mm.yyyy hh:mm:ss");
         Self {
             plain: Format::new(),
             bold: Format::new().set_bold(),
@@ -79,6 +83,8 @@ impl Formats {
             day: day_f,
             time_bold: bold(time_f.clone()),
             time: time_f,
+            time_seconds_bold: bold(seconds_f.clone()),
+            time_seconds: seconds_f,
         }
     }
 }
@@ -123,6 +129,7 @@ fn shown_chars(cell: &Cell) -> usize {
         Cell::Money(m) => format!("{:.2}", rubles(*m)).len() + 4,
         Cell::Day(_) => 10,
         Cell::Time(_) => 16,
+        Cell::TimeWithSeconds(_) => 19,
     }
 }
 
@@ -176,19 +183,21 @@ fn write_cell<'a>(
                 sheet.write_string(row, col, date.format("%d.%m.%Y").to_string())?;
             }
         },
-        Cell::Time(at) => match excel_time(*at) {
-            Some(value) => {
-                sheet.write_datetime_with_format(
-                    row,
-                    col,
-                    &value,
-                    pick(&formats.time, &formats.time_bold),
-                )?;
+        Cell::Time(at) | Cell::TimeWithSeconds(at) => {
+            let (format, fallback) = if matches!(cell, Cell::TimeWithSeconds(_)) {
+                (
+                    pick(&formats.time_seconds, &formats.time_seconds_bold),
+                    "%d.%m.%Y %H:%M:%S",
+                )
+            } else {
+                (pick(&formats.time, &formats.time_bold), "%d.%m.%Y %H:%M")
+            };
+            if let Some(value) = excel_time(*at) {
+                sheet.write_datetime_with_format(row, col, &value, format)?;
+            } else {
+                sheet.write_string(row, col, at.format(fallback).to_string())?;
             }
-            None => {
-                sheet.write_string(row, col, at.format("%d.%m.%Y %H:%M").to_string())?;
-            }
-        },
+        }
     }
     Ok(())
 }

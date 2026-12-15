@@ -116,6 +116,84 @@ describe('app context', () => {
 		}
 	);
 
+	it('сверяет часы по запросу даже при прежнем названии зоны', async () => {
+		const timezone = 'Europe/Samara';
+		const settings = { ...SETTINGS, timezone };
+		app.set(data({ settings }));
+		serverClock.sync('2026-12-01T15:00:00', timezone);
+		vi.stubGlobal('fetch', async (url: string) => {
+			const path = new URL(url, 'http://localhost').pathname;
+			if (path.endsWith('/statuses')) return Response.json(STATUSES);
+			if (path.endsWith('/service-points')) return Response.json(POINTS);
+			if (path.endsWith('/server-info'))
+				return Response.json({ ...SERVER, server_time: '2026-12-01T09:00:00' });
+			return Response.json(settings);
+		});
+		await app.refreshCatalogs({ syncClock: true });
+		expect(serverClock.now().hour).toBe(9);
+	});
+
+	it.each(['старый', 'новый'])(
+		'сохраняет новую зону и часы, когда первым завершился %s запрос справочников',
+		async (first) => {
+			const previous = 'Asia/Vladivostok';
+			const timezone = 'Europe/Samara';
+			app.set(data({ settings: { ...SETTINGS, timezone: previous } }));
+			serverClock.sync('2026-12-01T15:00:00', previous);
+			const statuses = Promise.withResolvers<Response>();
+			const clock = Promise.withResolvers<void>();
+			const readingClock = Promise.withResolvers<void>();
+			let old = true;
+			vi.stubGlobal('fetch', async (url: string) => {
+				const path = new URL(url, 'http://localhost').pathname;
+				if (path.endsWith('/statuses')) return old ? statuses.promise : Response.json(STATUSES);
+				if (path.endsWith('/service-points')) return Response.json(POINTS);
+				if (path.endsWith('/server-info')) {
+					readingClock.resolve();
+					await clock.promise;
+					return Response.json({ ...SERVER, server_time: '2026-12-01T09:00:00' });
+				}
+				return Response.json({ ...SETTINGS, timezone: old ? previous : timezone });
+			});
+			const earlier = app.refreshCatalogs();
+			old = false;
+			const latest = app.refreshCatalogs();
+			await readingClock.promise;
+			const finishOld = () => statuses.resolve(Response.json(STATUSES));
+			const finishNew = () => clock.resolve();
+			if (first === 'старый') {
+				finishOld();
+				await earlier;
+				finishNew();
+			} else {
+				finishNew();
+				await latest;
+				finishOld();
+			}
+			await Promise.all([earlier, latest]);
+			expect(app.settings.timezone).toBe(timezone);
+			expect(serverClock.now().hour).toBe(9);
+		}
+	);
+
+	it.each(['set', 'reset'])('запоздавшие справочники не меняют сеанс после %s', async (action) => {
+		const settings = Promise.withResolvers<Response>();
+		app.set(data());
+		vi.stubGlobal('fetch', async (url: string) => {
+			const path = new URL(url, 'http://localhost').pathname;
+			if (path.endsWith('/statuses')) return Response.json(STATUSES);
+			if (path.endsWith('/service-points')) return Response.json(POINTS);
+			return settings.promise;
+		});
+		const reading = app.refreshCatalogs();
+		if (action === 'reset') app.reset();
+		else app.set(data({ settings: { ...SETTINGS, ready_stale_days: 22 } }));
+		settings.resolve(Response.json({ ...SETTINGS, ready_stale_days: 11 }));
+		await reading;
+		if (action === 'reset') expect(() => app.settings).toThrow();
+		else expect(app.settings.ready_stale_days).toBe(22);
+	});
+
 	it('refreshCatalogs takes new statuses, points and settings from the server', async () => {
 		app.set(data());
 		const renamed = STATUSES.map((s) => (s.id === 3 ? { ...s, name: 'Готов к выдаче' } : s));

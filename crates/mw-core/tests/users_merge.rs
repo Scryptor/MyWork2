@@ -726,8 +726,7 @@ async fn archived_rates_survive_transfer_and_disappear_on_replace() -> Result<()
 }
 
 #[tokio::test]
-async fn cancel_buyout_keeps_archived_rate_only_for_same_master_and_prior_issue()
--> Result<(), CoreError> {
+async fn cancel_buyout_restores_the_original_issue_rate_across_merges() -> Result<(), CoreError> {
     use mw_domain::status::StatusKind;
 
     for t in cores().await {
@@ -742,22 +741,53 @@ async fn cancel_buyout_keeps_archived_rate_only_for_same_master_and_prior_issue(
         let same = priced_order(c, &technician, "Тот же мастер").await?;
         let changed = priced_order(c, &other, "Другой мастер").await?;
         let fresh = priced_order(c, &technician, "Без выдачи").await?;
-        for order in [&same, &changed, &fresh] {
+        let target = priced_order(c, &keep, "Оставшийся мастер").await?;
+        let original = employee(c, "Антон П", "Мастер", "").await;
+        let old = employee(c, "Антон Е", "Мастер", "").await;
+        let general = employee(c, "Антон А", "Мастер", "").await;
+        rate(c, &original, 30, 0).await?;
+        rate(c, &old, 20, 0).await?;
+        let previous = priced_order(c, &original, "Два дубля").await?;
+        let archived = priced_order(c, &old, "Архив до выкупа").await?;
+        let default = priced_order(c, &general, "Общая ставка").await?;
+        let cases = [
+            (&same, technician.id),
+            (&changed, technician.id),
+            (&target, technician.id),
+            (&previous, technician.id),
+            (&archived, other.id),
+            (&default, other.id),
+            (&fresh, technician.id),
+        ];
+        for (order, _) in cases {
+            if order.id != fresh.id {
+                c.issue_order(a, order.id, order.version).await?;
+            }
+        }
+        let keep = c.merge_users(a, merge(&keep, &[&old], None)).await?;
+        for (order, buyer) in cases {
+            let current = c.get_order(a, order.id).await?;
             let version = if order.id == fresh.id {
-                order.version
+                current.version
             } else {
-                let issued = c.issue_order(a, order.id, order.version).await?;
-                c.change_status(a, order.id, issued.version, order.status_id)
+                c.change_status(a, order.id, current.version, order.status_id)
                     .await?
                     .version
             };
-            let mut buyout = settlements::buyout_request(order.paid, Some(technician.id));
+            let mut buyout = settlements::buyout_request(order.paid, Some(buyer));
             buyout.expected_paid = Some(order.paid);
             buyout.payment = None;
             c.issue_order_with(a, order.id, version, buyout).await?;
         }
-        c.merge_users(a, merge(&keep, &[&technician], None)).await?;
-        for order in [&same, &changed, &fresh] {
+        let middle = c
+            .merge_users(a, merge(&keep, &[&technician, &original, &general], None))
+            .await?;
+        check_pay(c, "Оставшийся мастер", 400).await?;
+        check_pay(c, "Архив до выкупа", 600).await?;
+        let last = employee(c, "Антон С", "Мастер", "").await;
+        rate(c, &last, 80, 0).await?;
+        c.merge_users(a, merge(&last, &[&middle], None)).await?;
+        for (order, _) in cases {
             let current = c.get_order(a, order.id).await?;
             let back = c
                 .resolve_order_settlement(
@@ -797,8 +827,24 @@ async fn cancel_buyout_keeps_archived_rate_only_for_same_master_and_prior_issue(
             },
         )
         .await?;
-        check_pay(c, "Без выдачи", 700).await?;
+        check_pay(c, "Без выдачи", 800).await?;
         check_pay(c, "Другой мастер", 600).await?;
+        check_pay(c, "Оставшийся мастер", 700).await?;
+        check_pay(c, "Два дубля", 300).await?;
+        check_pay(c, "Архив до выкупа", 200).await?;
+        check_pay(c, "Общая ставка", 500).await?;
+        c.update_status(
+            a,
+            same.status_id,
+            mw_core::StatusPatch {
+                kind: Some(StatusKind::Ready),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let back = c.get_order(a, archived.id).await?;
+        c.issue_order(a, archived.id, back.version).await?;
+        check_pay(c, "Архив до выкупа", 800).await?;
     }
     Ok(())
 }

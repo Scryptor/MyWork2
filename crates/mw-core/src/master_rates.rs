@@ -58,17 +58,22 @@ pub struct MasterRateHistory {
 #[serde(deny_unknown_fields)]
 pub struct MasterRateChange {
     pub version: i64,
-    /// null — с текущей секунды. Для удаления обязательно указать время.
+    /// Время мастерской с точностью до целой секунды. null — сейчас. Для удаления укажите время.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
-    #[schema(required = true)]
+    #[schema(
+        required = true,
+        pattern = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.0{1,9})?$"
+    )]
     pub effective_at: Option<NaiveDateTime>,
     /// От 0 до 100. null — вернуть общую ставку мастеру или удалить запись при delete.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
-    #[schema(required = true)]
+    #[schema(required = true, maximum = 100)]
     pub percent: Option<u8>,
     #[serde(default)]
+    #[schema(default = false)]
     pub delete: bool,
     #[serde(default)]
+    #[schema(default = false)]
     pub confirm_past: bool,
 }
 
@@ -188,7 +193,12 @@ impl Schedule {
         initial: u8,
     ) -> Result<(), CoreError> {
         // Если мастерская использовала умолчание, закрепляем и его.
-        if id.is_none() && self.version == 1 {
+        if self.version == 1
+            && setting::Entity::find_by_id("master_percent")
+                .one(tx)
+                .await?
+                .is_none()
+        {
             settings::put(tx, "master_percent", &json!(initial)).await?;
         }
         settings::put(tx, &key(id), &json!(self)).await
@@ -358,8 +368,15 @@ const ARCHIVE: &str = "master_rates:archive:";
 pub(crate) async fn archive_issues(
     tx: &DatabaseTransaction,
     ids: &HashSet<i64>,
+    target: i64,
+    name: &str,
 ) -> Result<(), CoreError> {
     use order::Column as O;
+    let archives: HashMap<_, _> = ids
+        .iter()
+        .map(|&id| (id, format!("{ARCHIVE}{}", uuid::Uuid::new_v4())))
+        .collect();
+    let before_buyout = crate::orders::merge_buyout_masters(tx, &archives, target, name).await?;
     // Включаем удалённые выдачи и старые выдачи без даты. Архив предыдущего
     // объединения остаётся источником даже после повторного переноса.
     let issued = Query::select()
@@ -384,19 +401,19 @@ pub(crate) async fn archive_issues(
     for (master, order) in orders {
         by_master.entry(master).or_default().push(order);
     }
-    for &id in ids {
-        let archive = format!("{ARCHIVE}{}", uuid::Uuid::new_v4());
+    for (id, archive) in archives {
         let moved = setting::Entity::update_many()
             .col_expr(setting::Column::Key, Expr::value(archive.clone()))
             .filter(setting::Column::Key.eq(key(Some(id))))
             .exec(tx)
             .await?;
+        if moved.rows_affected == 0 && (by_master.contains_key(&id) || before_buyout.contains(&id))
+        {
+            settings::put(tx, &archive, &json!(Schedule::default())).await?;
+        }
         let Some(orders) = by_master.get(&id) else {
             continue;
         };
-        if moved.rows_affected == 0 {
-            settings::put(tx, &archive, &json!(Schedule::default())).await?;
-        }
         for chunk in orders.chunks(crate::sql::ID_CHUNK) {
             order_rate_source::Entity::insert_many(chunk.iter().map(|order_id| {
                 order_rate_source::ActiveModel {

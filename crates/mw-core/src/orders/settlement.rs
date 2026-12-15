@@ -1,8 +1,10 @@
 //! Условия расчёта хранятся отдельно от цены и реальных платежей.
+use std::collections::{HashMap, HashSet};
+
 use super::payments::payment_sums_by_order;
 use super::update::{deleted_error, load};
 use crate::{Actor, Core, CoreError, NewAuditEntry, Order};
-use mw_db::entity::{order, order_payment, status};
+use mw_db::entity::{order, order_payment, order_rate_source, status};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::settlement::{
@@ -12,7 +14,7 @@ use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -211,15 +213,19 @@ struct BeforeBuyout {
     urgency_bps: Option<i32>,
     master_user_id: Option<i64>,
     master: String,
+    /// У снимков до появления истории ставок не было ссылки на архив.
+    #[serde(default)]
+    rate_key: Option<String>,
 }
 
 /// После объединения сотрудников отмена выкупа должна восстановить существующего мастера.
 pub(crate) async fn merge_buyout_masters(
     tx: &DatabaseTransaction,
-    ids: &std::collections::HashSet<i64>,
+    archives: &HashMap<i64, String>,
     target: i64,
     name: &str,
-) -> Result<(), CoreError> {
+) -> Result<HashSet<i64>, CoreError> {
+    let mut archived = HashSet::new();
     use order::Column as C;
     let snapshots = order::Entity::find()
         .select_only()
@@ -232,10 +238,13 @@ pub(crate) async fn merge_buyout_masters(
     for (id, raw) in snapshots {
         let mut previous: BeforeBuyout =
             serde_json::from_str(&raw).map_err(|e| CoreError::Internal(e.to_string()))?;
-        if previous
-            .master_user_id
-            .is_some_and(|user| ids.contains(&user))
+        if let Some(user) = previous.master_user_id
+            && let Some(key) = archives.get(&user)
         {
+            if previous.issued_at.is_some() && previous.rate_key.is_none() {
+                previous.rate_key = Some(key.clone());
+                archived.insert(user);
+            }
             previous.master_user_id = Some(target);
             name.clone_into(&mut previous.master);
             let updated =
@@ -247,10 +256,17 @@ pub(crate) async fn merge_buyout_masters(
                 .await?;
         }
     }
-    Ok(())
+    Ok(archived)
 }
 
-pub(super) fn buyout_snapshot(m: &order::Model) -> Result<String, CoreError> {
+pub(super) async fn buyout_snapshot(
+    tx: &DatabaseTransaction,
+    m: &order::Model,
+) -> Result<String, CoreError> {
+    let rate_key = order_rate_source::Entity::find_by_id(m.id)
+        .one(tx)
+        .await?
+        .map(|s| s.rate_key);
     serde_json::to_string(&BeforeBuyout {
         status_id: m.status_id,
         issued_at: m.issued_at,
@@ -261,6 +277,7 @@ pub(super) fn buyout_snapshot(m: &order::Model) -> Result<String, CoreError> {
         urgency_bps: m.urgency_bps,
         master_user_id: m.master_user_id,
         master: m.master.clone(),
+        rate_key,
     })
     .map_err(|e| CoreError::Internal(e.to_string()))
 }
@@ -305,9 +322,18 @@ async fn cancel_buyout(
     } else {
         m.issued_at
     };
-    // Архивная ставка выкупа относится к прежней выдаче только при том же мастере.
-    if issued_at.is_none() || previous.master_user_id != m.master_user_id {
-        crate::master_rates::clear_source(tx, m.id).await?;
+    // После объединения номера мастеров могут совпадать, а источники ставок — нет.
+    crate::master_rates::clear_source(tx, m.id).await?;
+    if issued_at.is_some()
+        && previous.issued_at.is_some()
+        && let Some(key) = previous.rate_key
+    {
+        order_rate_source::Entity::insert(order_rate_source::ActiveModel {
+            order_id: Set(m.id),
+            rate_key: Set(key),
+        })
+        .exec_without_returning(tx)
+        .await?;
     }
     order::Entity::update_many()
         .col_expr(C::StatusId, Expr::value(target.id))

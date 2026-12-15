@@ -15632,10 +15632,12 @@
         ],
         "properties": {
           "confirm_past": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "delete": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "effective_at": {
             "type": [
@@ -15643,8 +15645,8 @@
               "null"
             ],
             "format": "local-date-time",
-            "description": "null — с текущей секунды. Для удаления обязательно указать время.",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+            "description": "Время мастерской с точностью до целой секунды. null — сейчас. Для удаления укажите время.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.0{1,9})?$"
           },
           "percent": {
             "type": [
@@ -15653,6 +15655,7 @@
             ],
             "format": "int32",
             "description": "От 0 до 100. null — вернуть общую ставку мастеру или удалить запись при delete.",
+            "maximum": 100,
             "minimum": 0
           },
           "version": {

@@ -206,7 +206,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                 vec![
                     Cell::Int(r.id),
                     Cell::Time(r.received_at),
-                    r.issued_at.map_or(Cell::Empty, Cell::Time),
+                    r.issued_at.map_or(Cell::Empty, Cell::TimeWithSeconds),
                     r.issued_at.map_or(Cell::Empty, |at| {
                         Cell::Int((at.date() - r.received_at.date()).num_days())
                     }),

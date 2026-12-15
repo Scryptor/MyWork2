@@ -35,7 +35,9 @@ pub(super) fn local_dates(schema: &mut RefOr<Schema>) {
         Schema::Object(obj) => {
             if obj.format == Some(SchemaFormat::KnownFormat(KnownFormat::DateTime)) {
                 obj.format = Some(SchemaFormat::Custom("local-date-time".into()));
-                obj.pattern = Some(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?$".into());
+                obj.pattern.get_or_insert_with(|| {
+                    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?$".into()
+                });
             }
             obj.properties.values_mut().for_each(local_dates);
             return;
