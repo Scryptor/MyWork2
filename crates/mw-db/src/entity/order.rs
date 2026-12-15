@@ -40,6 +40,9 @@ pub struct Model {
     pub completeness: String,
     pub device_condition: String,
     pub client_part: Option<String>,
+    /// Снимки проверок вместе с автором и временем в JSON.
+    pub checklist: Option<String>,
+    pub outgoing_checklist: Option<String>,
     pub malfunction: String,
     pub work_done: String,
     pub internal_comment: String,

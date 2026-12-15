@@ -1,0 +1,832 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import type { ChecklistItem } from '$api/ChecklistItem';
+	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import PortPositions from './PortPositions.svelte';
+	import type { Checklist } from '$api/Checklist';
+	import type { ChecklistTemplate } from '$api/ChecklistTemplate';
+	import type { ChecklistTemplates } from '$api/ChecklistTemplates';
+	import type { Order } from '$api/Order';
+	import type { Media } from '#lib/orders/photos.svelte.js';
+	import { loadTemplates } from '#lib/api/checklists.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
+	import { formatFull } from '#lib/format/date.js';
+	import { display } from '#lib/design/prefs.svelte.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { openPreview } from '#lib/print/print.svelte.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import Dialog from '#lib/ui/Dialog.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import Textarea from '#lib/ui/Textarea.svelte';
+	import ClipboardCheck from '@lucide/svelte/icons/clipboard-check';
+	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import Images from '@lucide/svelte/icons/images';
+	import FileCheck from '@lucide/svelte/icons/file-check-2';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import Printer from '@lucide/svelte/icons/printer';
+	import { combineTemplates, modelDevice, suggestion } from './suggestions.js';
+	import {
+		ChecklistConflict,
+		olderThanIntake,
+		currentIntake,
+		previousResult,
+		sameInspection,
+		blank,
+		changeTemplate,
+		labels,
+		skipRemaining,
+		summary
+	} from './inspection.js';
+	import TemplateLibrary from './TemplateLibrary.svelte';
+	import DefectPhotos from './DefectPhotos.svelte';
+	import CheckRows from './CheckRows.svelte';
+
+	type Stage = 'intake' | 'outgoing';
+	let {
+		uploadsBlocked,
+		order,
+		draft,
+		media,
+		deviceType,
+		brand,
+		model,
+		readonly,
+		onclose,
+		onsave,
+		onadd
+	}: {
+		order?: Order;
+		draft?: Checklist | null;
+		media: Media;
+		uploadsBlocked?: string;
+		deviceType: string;
+		brand: string;
+		model: string;
+		readonly: boolean;
+		onclose: () => void;
+		onsave: (stage: Stage, value: Checklist | null, replaceVersion?: number) => Promise<void>;
+		onadd?: () => void;
+	} = $props();
+	const compact = $derived(display.phone && display.value.layoutWidth < 320);
+	const steps = [
+		{ label: 'Проверки', icon: ListChecks },
+		{ label: 'Фото дефектов', icon: Images },
+		{ label: 'Итоги', icon: FileCheck }
+	];
+	const stages = [
+		{ id: 'intake', label: 'Приём' },
+		{ id: 'outgoing', label: 'Выдача' }
+	] as const;
+	let stage = $state<Stage>(
+		untrack(() =>
+			order?.outgoing_checklist &&
+			!olderThanIntake(order.outgoing_checklist_stamp?.at, order.received_by?.at)
+				? 'outgoing'
+				: 'intake'
+		)
+	);
+	let step = $state(0);
+	let loading = $state(true);
+	let library = $state.raw<ChecklistTemplates>({ version: 0, templates: [] });
+	let listError = $state('');
+	let busy = $state(false);
+	let error = $state('');
+	let showTemplates = $state(false);
+	let port = $state.raw<ChecklistItem | null>(null);
+	let checks = $state<CheckRows>();
+	let confirm = $state.raw<{
+		title: string;
+		description: string;
+		label: string;
+		run: () => void;
+	} | null>(null);
+	let undo = $state.raw<Checklist | null>(null);
+	const detail = $derived([order ? '№ ' + order.id : '', brand, model].filter(Boolean).join(' '));
+	const device = $derived(modelDevice(deviceType, brand, model));
+	const templates = $derived(combineTemplates(library.templates));
+	const suggested = $derived(suggestion(templates, deviceType, device));
+	const original = $derived(
+		stage === 'outgoing' ? order?.outgoing_checklist : (order?.checklist ?? draft)
+	);
+	const stamp = $derived(
+		stage === 'outgoing' ? order?.outgoing_checklist_stamp : order?.checklist_stamp
+	);
+	const older = $derived(olderThanIntake(stamp?.at, order?.received_by?.at));
+	const previous = $derived(
+		stage === 'outgoing'
+			? currentIntake(order?.checklist, order?.checklist_stamp?.at, order?.received_by?.at)
+			: null
+	);
+	const base = $derived(original ?? blank(previous?.template ?? suggested.template));
+	let changes = $state.raw<Checklist | null>(null);
+	const sheet = $derived(changes ?? base);
+	const dirty = $derived(!!changes && !sameInspection(changes, base));
+	const stats = $derived(summary(sheet));
+	const canSave = $derived(!readonly && !busy && !loading && !media.pending.length);
+	const remaining = $derived(stats.pending);
+	const skipOptions = ['Не включается', 'Нет доступа', 'По просьбе клиента'];
+	const sections = $derived(
+		[...new Set(sheet.template.items.map((i) => i.group))].map((group) => ({
+			label: group,
+			onselect: () => checks?.jump(group)
+		}))
+	);
+	const reasons = $derived(
+		skipOptions.map((reason) => ({
+			label: reason,
+			onselect: () => skip(reason),
+			disabled: sheet.note.length + reason.length + 1 > 300
+		}))
+	);
+	const rows = $derived(
+		sheet.template.items.map((item) => ({
+			item,
+			answer: sheet.results.find((r) => r.key === item.key),
+			before: previousResult(previous, item)
+		}))
+	);
+	async function load() {
+		loading = true;
+		listError = '';
+		try {
+			library = await loadTemplates();
+		} catch (e) {
+			listError = errorReason(e);
+		} finally {
+			loading = false;
+		}
+	}
+	onMount(() => {
+		void load();
+	});
+	function update(next: Checklist) {
+		changes = next;
+		undo = null;
+		error = '';
+	}
+	function select(t: ChecklistTemplate, positioning = false) {
+		port = null;
+		showTemplates = false;
+		const next = changeTemplate(sheet, t);
+		function apply() {
+			update(next);
+			step = 0;
+		}
+		if (next.results.length !== sheet.results.length) {
+			confirm = {
+				title: positioning ? 'Изменить расположение разъёмов?' : 'Заменить форму?',
+				description: positioning
+					? 'Для удалённых или перемещённых разъёмов отметки и примечания будут сброшены. Остальные результаты сохранятся.'
+					: 'В новой форме нет части заполненных проверок. Их ответы будут убраны из этого чек-листа. Фото и общий комментарий сохранятся.',
+				label: positioning ? 'Изменить' : 'Заменить',
+				run: apply
+			};
+		} else apply();
+	}
+	function leave(run: () => void) {
+		if (busy || showTemplates || port || confirm) return;
+		if (dirty)
+			confirm = {
+				title: 'Оставить изменения без сохранения?',
+				description:
+					'Новые отметки и подписи будут потеряны. Загруженные снимки останутся в галерее.',
+				label: 'Не сохранять',
+				run
+			};
+		else run();
+	}
+	function switchStage(next: Stage) {
+		if (next !== stage)
+			leave(() => {
+				changes = null;
+				undo = null;
+				error = '';
+				stage = next;
+				step = 0;
+			});
+	}
+	function skip(reason: string) {
+		const old = sheet;
+		update(skipRemaining(old, reason));
+		undo = old;
+	}
+	async function save(print = false, remove = false, replaceVersion?: number) {
+		if (!canSave || showTemplates || port || confirm) return;
+		if (older && !remove && !dirty) {
+			error =
+				'Результаты совпадают с прошлым обращением. Для новой проверки добавьте комментарий в разделе «Итоги».';
+			return;
+		}
+		if (older && dirty && !replaceVersion && order && !remove) {
+			const expected = order.version;
+			confirm = {
+				title: 'Заменить прошлую проверку?',
+				description:
+					'При последнем приёме в заказе остались прежние результаты. После сохранения на их месте будет доступен новый чек-лист.',
+				label: 'Заменить',
+				run: () => void save(print, remove, expected)
+			};
+			return;
+		}
+		busy = true;
+		error = '';
+		try {
+			await onsave(stage, remove ? null : sheet, replaceVersion);
+			onclose();
+			if (print && order)
+				openPreview('intake_act', { orderId: order.id, checklist: stage }, undefined, 1);
+		} catch (e) {
+			if (e instanceof ChecklistConflict) {
+				const remote = stage === 'intake' ? e.current.checklist : e.current.outgoing_checklist;
+				const details = remote
+					? 'Сейчас в заказе отмечено ' +
+						remote.results.length +
+						' из ' +
+						remote.template.items.length +
+						'. Дефектов ' +
+						summary(remote).defect +
+						', фото ' +
+						remote.photos.length +
+						'.'
+					: 'Проверка удалена.';
+				confirm = {
+					title: e.message,
+					description: details + ' Если продолжить, ваши данные заменят эту проверку целиком.',
+					label: 'Заменить моими',
+					run: () => void save(print, remove, e.current.version)
+				};
+				return;
+			}
+			error =
+				e instanceof ApiError && e.code === 'conflict'
+					? 'Заказ изменился на другом рабочем месте. Ваши отметки остаются здесь. Откройте заказ заново, чтобы сверить изменения.'
+					: errorReason(e);
+		} finally {
+			busy = false;
+		}
+	}
+	function removeSheet() {
+		confirm = {
+			title: 'Убрать чек-лист?',
+			description: 'Проверка и описания дефектов будут удалены. Исходные фото останутся в галерее.',
+			label: 'Убрать',
+			run: () => void save(false, true)
+		};
+	}
+	$effect(() => submitShortcut(() => void save()));
+</script>
+
+<Dialog
+	bind:open={
+		() => true,
+		(v) => {
+			if (!v) leave(onclose);
+		}
+	}
+	title="Чек-лист устройства"
+	icon={compact ? undefined : ClipboardCheck}
+	detail={display.phone ? undefined : detail}
+	size="xl"
+	dismissible={!busy}
+>
+	<div class="wizard" class:compact inert={busy}>
+		<div class="bar">
+			{#if order}
+				<div class="stage">
+					{#each stages as s (s.id)}
+						<button type="button" aria-pressed={stage === s.id} onclick={() => switchStage(s.id)}
+							>{s.label}</button
+						>
+					{/each}
+				</div>
+			{/if}
+			<strong class="name">{sheet.template.name}</strong>
+			{#if display.phone}<span class="by"
+					>{sheet.results.length} из {sheet.template.items.length}</span
+				>{/if}
+			{#if stamp && (!display.narrow || older)}<span class="by"
+					>{[stamp.by, formatFull(stamp.at)].filter(Boolean).join(' · ')}</span
+				>{/if}
+			{#if !readonly && compact}
+				<IconButton
+					icon={SlidersHorizontal}
+					label="Шаблоны"
+					variant="secondary"
+					disabled={loading || !!listError}
+					onclick={() => (showTemplates = true)}
+				/>
+			{:else if !readonly}
+				<Button
+					icon={SlidersHorizontal}
+					disabled={loading || !!listError}
+					onclick={() => (showTemplates = true)}>Шаблоны</Button
+				>
+			{/if}
+		</div>
+		<div class="steps">
+			{#each steps as s, i (s.label)}
+				{@const Icon = s.icon}
+				<button
+					type="button"
+					aria-label={compact ? s.label : undefined}
+					aria-pressed={step === i}
+					onclick={() => (step = i)}
+				>
+					{#if !compact}<Icon size={16} aria-hidden="true" />{/if}
+					{compact && i === 1 ? 'Фото' : s.label}
+					{#if !display.phone && i < 2}<small
+							>{i === 0
+								? sheet.results.length + ' / ' + sheet.template.items.length
+								: sheet.photos.length}</small
+						>{/if}
+				</button>
+			{/each}
+		</div>
+		{#if older}<Callout tone="warning"
+				>Эта проверка сохранена до последнего приёма устройства.
+				{#snippet actions()}{#if !readonly}<Button
+							size="sm"
+							onclick={() => {
+								const old = sheet;
+								update({
+									...blank(sheet.template),
+									note: order?.received_by
+										? 'Повторный приём от ' + formatFull(order.received_by.at)
+										: ''
+								});
+								undo = old;
+								step = 0;
+							}}>Начать заново</Button
+						>{/if}{/snippet}
+			</Callout>{/if}
+		{#if !loading && !readonly && !original && !previous && !changes && suggested.ambiguous}
+			<Callout tone="info">
+				Для этой модели есть несколько шаблонов. Сейчас открыта общая форма.
+				{#snippet actions()}<Button size="sm" onclick={() => (showTemplates = true)}>Выбрать</Button
+					>{/snippet}
+			</Callout>
+		{/if}
+		{#if listError}
+			<Callout tone="warning"
+				>Не удалось загрузить шаблоны мастерской. {listError}
+				{#snippet actions()}<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button
+					>{/snippet}
+			</Callout>
+		{/if}
+		{#if loading}<p class="wait">{ru.common.loading}</p>
+		{:else if step === 0}
+			{#if !readonly || display.narrow}
+				<div class="quick" aria-label="Действия с проверками" role="group">
+					{#if display.narrow}
+						<DropdownMenu items={sections} label="Разделы проверки">
+							{#snippet trigger(props)}<Button {...props} iconEnd={ChevronDown} size="sm"
+									>Разделы</Button
+								>{/snippet}
+						</DropdownMenu>
+					{/if}
+					{#if readonly}
+						<span>{sheet.results.length} из {sheet.template.items.length}</span>
+					{:else if undo}
+						<span>Отметки обновлены</span>
+						<Button
+							size="sm"
+							onclick={() => {
+								if (undo) update(undo);
+							}}>Отменить</Button
+						>
+					{:else if remaining && display.narrow}
+						<DropdownMenu items={reasons} label="Причина пропуска">
+							{#snippet trigger(props)}<Button
+									{...props}
+									aria-label="Пропустить остальные"
+									iconEnd={ChevronDown}
+									size="sm">{compact ? 'Пропустить' : 'Пропустить остальные'}</Button
+								>{/snippet}
+						</DropdownMenu>
+					{:else if remaining}
+						<span>Пропустить остальные</span>
+						{#each skipOptions as reason (reason)}
+							<Button
+								size="sm"
+								disabled={sheet.note.length + reason.length + 1 > 300}
+								onclick={() => skip(reason)}>{reason}</Button
+							>
+						{/each}
+					{:else}
+						<span>Все пункты отмечены</span>
+					{/if}
+				</div>
+			{/if}
+			{#key stage + sheet.template.id}
+				<CheckRows
+					bind:this={checks}
+					onposition={(item) => (port = item)}
+					{sheet}
+					{previous}
+					{readonly}
+					onchange={update}
+				/>
+			{/key}
+		{:else if step === 1}
+			<div class="scroll">
+				<DefectPhotos
+					{media}
+					{uploadsBlocked}
+					{readonly}
+					photos={sheet.photos}
+					onchange={(photos) => update({ ...sheet, photos })}
+					{onadd}
+				/>
+			</div>
+		{:else}
+			<div class="scroll">
+				<div class="summary">
+					<div class="stats">
+						<strong class="ok">Исправно · {stats.ok}</strong>
+						<strong class="defect">Дефекты · {stats.defect}</strong>
+						<span>Пропущено · {stats.skipped}</span><span>Нет в модели · {stats.absent}</span><span
+							>Не проверено · {stats.pending}</span
+						>
+					</div>
+					<Textarea
+						label="Комментарий для клиента"
+						maxlength={300}
+						disabled={readonly}
+						bind:value={() => sheet.note, (value) => update({ ...sheet, note: value })}
+						placeholder="Условия проверки, ограничения, замечания"
+					/>
+					<div class="print-note">
+						Сводка на одном листе A4{sheet.photos.length
+							? ' · Листов с фото ещё ' + Math.ceil(sheet.photos.length / 2)
+							: ''}. Длинные примечания в печатной версии могут сокращаться.
+					</div>
+					<table>
+						<thead
+							><tr
+								><th>Проверка</th>{#if previous}<th>Приём</th>{/if}<th
+									>{previous ? 'Выдача' : 'Результат'}</th
+								></tr
+							></thead
+						>
+						<tbody>
+							{#each rows as row (row.item.key)}
+								<tr
+									><td>{row.item.label}</td>
+									{#if previous}<td class={row.before?.status}
+											>{row.before ? labels[row.before.status] : '—'}{#if row.before?.note}<small
+													>{row.before.note}</small
+												>{/if}</td
+										>{/if}
+									<td class={row.answer?.status}
+										>{row.answer
+											? labels[row.answer.status]
+											: 'Не проверено'}{#if row.answer?.note}<small>{row.answer.note}</small
+											>{/if}</td
+									></tr
+								>
+							{/each}
+						</tbody>
+					</table>
+					{#if original && !readonly}<div>
+							<Button variant="ghost" onclick={removeSheet}>Убрать чек-лист</Button>
+						</div>{/if}
+				</div>
+			</div>
+		{/if}
+	</div>
+	{#snippet footer()}
+		{#if error}<div class="failure" role="alert">{error}</div>{/if}
+		<div class="footer" class:compact>
+			{#if display.phone && order && (original || !readonly)}
+				{#if original && !dirty}
+					<IconButton
+						icon={Printer}
+						variant="secondary"
+						label="Печать и PDF"
+						onclick={() => {
+							onclose();
+							openPreview('intake_act', { orderId: order.id, checklist: stage }, undefined, 1);
+						}}
+					/>
+				{:else}<IconButton
+						icon={Printer}
+						variant="secondary"
+						label="Сохранить и печатать"
+						disabled={!canSave}
+						onclick={() => void save(true)}
+					/>{/if}
+			{:else if order && original && !dirty}
+				<Button
+					icon={Printer}
+					onclick={() => {
+						onclose();
+						openPreview('intake_act', { orderId: order.id, checklist: stage }, undefined, 1);
+					}}>Печать и PDF</Button
+				>
+			{:else if order && !readonly}
+				<Button icon={Printer} disabled={!canSave} onclick={() => void save(true)}
+					>Сохранить и печатать</Button
+				>
+			{:else if !order && !display.narrow}<span>Печать будет доступна после приёма</span>
+			{/if}
+			<div class="buttons">
+				{#if step > 0}
+					{#if display.phone}<IconButton
+							icon={ArrowLeft}
+							label="К предыдущему шагу"
+							onclick={() => step--}
+						/>
+					{:else}<Button variant="ghost" onclick={() => step--}>Назад</Button>{/if}
+				{/if}
+				{#if !readonly}
+					<Button
+						variant={step === 2 ? 'primary' : 'secondary'}
+						disabled={!canSave}
+						{busy}
+						onclick={() => void save()}>Сохранить</Button
+					>
+				{:else}<Button onclick={onclose}>Закрыть</Button>{/if}
+				{#if compact && step < 2}<Button
+						aria-label="Далее"
+						iconEnd={ArrowRight}
+						size="sm"
+						variant="primary"
+						onclick={() => step++}
+					/>
+				{:else if step < 2}<Button iconEnd={ArrowRight} variant="primary" onclick={() => step++}
+						>Далее</Button
+					>{/if}
+			</div>
+		</div>
+	{/snippet}
+</Dialog>
+{#if port}
+	<PortPositions
+		item={port}
+		items={sheet.template.items}
+		onapply={(items) => select({ ...sheet.template, items }, true)}
+		onclose={() => (port = null)}
+	/>
+{/if}
+{#if showTemplates}
+	<TemplateLibrary
+		current={sheet.template}
+		{device}
+		{templates}
+		{library}
+		onchange={(next) => {
+			if (!changes) changes = sheet;
+			library = next;
+		}}
+		onselect={select}
+		onclose={() => (showTemplates = false)}
+	/>
+{/if}
+{#if confirm}
+	{@const question = confirm}
+	<ConfirmDialog
+		bind:open={
+			() => true,
+			(v) => {
+				if (!v) confirm = null;
+			}
+		}
+		title={question.title}
+		description={question.description}
+		confirmLabel={question.label}
+		onconfirm={() => {
+			confirm = null;
+			question.run();
+		}}
+	/>
+{/if}
+
+<style>
+	.wizard {
+		height: min(74dvh, calc(var(--panel-width) + var(--sidebar-width)));
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.bar,
+	.steps,
+	.stage,
+	.footer,
+	.buttons,
+	.quick,
+	.stats {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.bar,
+	.quick {
+		padding: var(--space-3) var(--space-4);
+		flex-wrap: wrap;
+	}
+	.bar {
+		background: var(--surface-2);
+		gap: var(--space-3);
+	}
+	.name {
+		flex: 1;
+		overflow-wrap: anywhere;
+		font-size: var(--text-lg);
+	}
+	.stage {
+		gap: var(--space-0-5);
+		padding: var(--space-0-5);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface-3);
+	}
+	.stage button,
+	.steps button {
+		font: inherit;
+		font-weight: 500;
+		cursor: pointer;
+		border: 0;
+		background: transparent;
+		color: var(--text-2);
+		min-height: var(--control-md);
+		padding: 0 var(--space-3);
+	}
+	.stage button {
+		border-radius: var(--radius-sm);
+	}
+	.stage button[aria-pressed='true'] {
+		background: var(--surface);
+		color: var(--text);
+		box-shadow: var(--shadow-xs);
+	}
+	.steps {
+		border-bottom: 1px solid var(--border);
+		gap: 0;
+	}
+	.steps button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex: 1;
+		gap: var(--space-2);
+		border-bottom: 2px solid transparent;
+		min-height: var(--topbar-height);
+	}
+	.steps button:hover,
+	.stage button:hover {
+		color: var(--accent-text);
+	}
+	.steps button[aria-pressed='true'] {
+		border-color: var(--accent);
+		color: var(--accent-text);
+		font-weight: 600;
+	}
+	.steps small {
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		background: var(--surface-3);
+		padding: var(--space-0-5) var(--space-2);
+		border-radius: var(--radius-full);
+	}
+	.steps button[aria-pressed='true'] small {
+		background: var(--accent-soft);
+	}
+	.quick,
+	.by,
+	.footer span,
+	.print-note {
+		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+	.quick {
+		border-bottom: 1px solid var(--border);
+		padding-block: var(--space-2);
+	}
+	.by {
+		max-width: 40%;
+		overflow-wrap: anywhere;
+	}
+	.footer {
+		width: 100%;
+		justify-content: space-between;
+		flex-wrap: wrap;
+	}
+	.buttons {
+		margin-left: auto;
+	}
+	.failure {
+		width: 100%;
+		color: var(--danger-text);
+	}
+	.scroll {
+		min-height: calc(var(--space-12) * 3);
+		overflow: auto;
+		flex: 1;
+		padding: var(--space-4);
+	}
+	.summary {
+		display: grid;
+		gap: var(--space-3);
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.stats {
+		gap: var(--space-4);
+		flex-wrap: wrap;
+		justify-content: space-between;
+		padding: var(--space-3);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		table-layout: fixed;
+		overflow-wrap: anywhere;
+	}
+	td,
+	th {
+		text-align: left;
+		padding: var(--space-2);
+		vertical-align: top;
+		border-bottom: 1px solid var(--border);
+	}
+	td small {
+		display: block;
+		color: var(--text-2);
+		font-size: var(--text-sm);
+		font-weight: 400;
+	}
+	.ok {
+		color: var(--success-text);
+	}
+	.defect {
+		color: var(--danger-text);
+		font-weight: 600;
+	}
+	.wait {
+		padding: var(--space-4);
+	}
+	:global([data-width='xs']) .wizard {
+		height: 100%;
+	}
+	:global([data-width='xs']) .bar {
+		padding: var(--space-2);
+		gap: var(--space-1);
+	}
+	:global([data-width='xs']) .bar .name {
+		order: -1;
+		min-width: 70%;
+		font-size: var(--text-md);
+	}
+	:global([data-width='xs']) .bar {
+		justify-content: space-between;
+	}
+	:global([data-width='xs']) .steps button {
+		padding: 0 var(--space-1);
+		gap: var(--space-1);
+		font-size: var(--text-sm);
+	}
+	:global([data-width='xs']) .quick {
+		justify-content: space-between;
+		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .quick :global(button) {
+		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .quick > span {
+		font-weight: 500;
+		color: var(--text-2);
+	}
+	:global([data-width='xs']) .bar .by {
+		order: -1;
+	}
+	:global([data-width='xs']) .bar .name {
+		max-width: 72%;
+	}
+	:global([data-width='xs']) .bar .stage {
+		order: 0;
+	}
+	:global([data-width='xs']) .buttons :global(.btn) {
+		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .buttons {
+		gap: var(--space-1);
+	}
+	:global([data-width='xs']) .scroll {
+		padding: var(--space-3);
+	}
+	:global([data-width='xs']) .compact .quick :global(button),
+	:global([data-width='xs']) .compact .buttons :global(.btn) {
+		padding-inline: var(--space-1);
+		font-size: var(--text-sm);
+	}
+	.compact.footer {
+		gap: var(--space-1);
+	}
+</style>

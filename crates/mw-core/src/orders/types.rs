@@ -5,7 +5,7 @@ use mw_domain::payment::PaymentMethod;
 use mw_domain::warranty::{WarrantyTerm, WarrantyUnit, parse_warranty_term};
 use serde::{Deserialize, Serialize};
 
-use crate::{NewClient, StockCellRef};
+use crate::{Checklist, ChecklistStamp, NewClient, StockCellRef};
 
 /// Клиент заказа: существующий или новый (создаётся в той же транзакции).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -125,7 +125,7 @@ pub struct IssueRequest {
     pub expected_paid: Option<Money>,
 }
 
-/// Данные приёма устройства.
+/// Данные приёма устройства. Чек-лист необязателен. Фото в нём должны принадлежать этому черновику.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewOrder {
@@ -213,9 +213,13 @@ pub struct NewOrder {
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
     pub request_key: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub checklist: Option<Checklist>,
 }
 
-/// Частичная правка заказа: не переданное поле не меняется; `null` очищает необязательное поле.
+/// Частичная правка заказа. Не переданное поле не меняется, `null` очищает необязательное поле.
+/// Проверки при приёме (`checklist`) и перед выдачей (`outgoing_checklist`) меняются независимо.
 #[derive(Clone, Default, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
@@ -333,9 +337,14 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub need_parts: Option<bool>,
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub checklist: Option<Option<Checklist>>,
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub outgoing_checklist: Option<Option<Checklist>>,
 }
 
-/// Заказ (все колонки, кроме `search_text`). Номер заказа = `id`.
+/// Номер заказа — `id`. Снимки проверок при приёме (`checklist`) и перед выдачей
+/// (`outgoing_checklist`) сопровождаются отметкой об авторе и времени последней правки.
 #[derive(Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct Order {
     #[schema(required = true)]
@@ -443,6 +452,14 @@ pub struct Order {
     pub deleted_at: Option<NaiveDateTime>,
     /// Версия записи для проверки конфликтов правок.
     pub version: i64,
+    #[schema(required = true)]
+    pub checklist: Option<Checklist>,
+    #[schema(required = true)]
+    pub checklist_stamp: Option<ChecklistStamp>,
+    #[schema(required = true)]
+    pub outgoing_checklist: Option<Checklist>,
+    #[schema(required = true)]
+    pub outgoing_checklist_stamp: Option<ChecklistStamp>,
 }
 
 pub(super) fn storage_cell(m: &order::Model) -> Option<StockCellRef> {
@@ -457,7 +474,14 @@ impl From<order::Model> for Order {
     fn from(m: order::Model) -> Self {
         let money = |v: i64| Money::from_kopecks(v);
         let term = warranty_term(&m);
+        let (checklist, checklist_stamp) = crate::checklists::read(m.checklist.as_deref());
+        let (outgoing_checklist, outgoing_checklist_stamp) =
+            crate::checklists::read(m.outgoing_checklist.as_deref());
         Self {
+            checklist,
+            checklist_stamp,
+            outgoing_checklist,
+            outgoing_checklist_stamp,
             settlement: (m.settlement_kind != "open").then(|| super::OrderSettlement::read(&m)),
             paid: money(m.prepayment),
             id: m.id,
@@ -693,6 +717,8 @@ mod tests {
             completeness: String::new(),
             device_condition: String::new(),
             client_part: None,
+            checklist: None,
+            outgoing_checklist: None,
             malfunction: String::new(),
             work_done: String::new(),
             internal_comment: String::new(),

@@ -1211,3 +1211,107 @@ fn service_terms_start_at_the_same_indent_in_both_copies() {
         }
     }
 }
+
+#[test]
+fn checklist_summary_keeps_every_result_and_both_signatures_on_one_a4()
+-> Result<(), crate::DocsError> {
+    use crate::checklist::{ChecklistRow, ChecklistSheet, Outcome};
+
+    let mut sheet = ChecklistSheet {
+        number: 512,
+        outgoing: false,
+        template: "Смартфон".into(),
+        firm: "Мастерская".into(),
+        contact: "8 800 555-00-00".into(),
+        client: "Иван Петров".into(),
+        phone: "8 800 555-00-11".into(),
+        device: "Телефон Тест".into(),
+        serial: "A120".into(),
+        saved: "15.12.2026 10:28".into(),
+        employee: "Пётр".into(),
+        note: "#pagebreak() Не включается".into(),
+        rows: vec![
+            ChecklistRow {
+                group: "Звук".into(),
+                label: "Динамик".into(),
+                status: Outcome::Defect,
+                note: "Нет звука".into(),
+            },
+            ChecklistRow {
+                group: "Связь".into(),
+                label: "Bluetooth".into(),
+                status: Outcome::Skipped,
+                note: "Нет наушников".into(),
+            },
+            ChecklistRow {
+                group: "Связь".into(),
+                label: "Wi-Fi".into(),
+                status: Outcome::Ok,
+                note: String::new(),
+            },
+            ChecklistRow {
+                group: "Связь".into(),
+                label: "Антенна".into(),
+                status: Outcome::Absent,
+                note: String::new(),
+            },
+            ChecklistRow {
+                group: "Связь".into(),
+                label: "SIM".into(),
+                status: Outcome::Pending,
+                note: String::new(),
+            },
+        ],
+        photos: Vec::new(),
+    };
+    let doc = sheet.render()?;
+    assert_eq!(doc.page_count(), 1);
+    let (w, h) = doc.page_size_mm();
+    assert!((w - 210.).abs() < 0.01 && (h - 297.).abs() < 0.01);
+    let text = doc.text().replace('\n', " ");
+    for expected in [
+        "512",
+        "Мастерская",
+        "Иван Петров",
+        "Нет звука",
+        "Антенна",
+        "Не проверено",
+        "Дефект",
+        "#pagebreak()",
+        "Сотрудник",
+        "Клиент",
+    ] {
+        assert!(text.contains(expected), "Нет {expected} в {text}");
+    }
+
+    sheet.outgoing = true;
+    sheet.client = "Длинное имя\n".repeat(100);
+    sheet.serial = "0".repeat(250);
+    sheet.firm = "Очень длинное название фирмы ".repeat(100);
+    sheet.contact = "Адрес ".repeat(200);
+    sheet.note = "Ю".repeat(300);
+    sheet.employee = "Я".repeat(100);
+    for i in 6..=48 {
+        sheet.rows.push(ChecklistRow {
+            group: "Ш".repeat(32),
+            label: format!("Пункт-{i} {}", "Щ".repeat(31)),
+            status: Outcome::Defect,
+            note: "Ы".repeat(100),
+        });
+    }
+    let doc = sheet.render()?;
+    assert_eq!(doc.page_count(), 1);
+    let text = doc.text().replace('\n', " ");
+    for i in 6..=48 {
+        assert!(text.contains(&format!("Пункт-{i} ")), "{i}: {text}");
+    }
+    assert!(text.contains("Сотрудник") && text.contains("Клиент"));
+    assert!(text.contains("Пропущено"), "{text}");
+    assert!(text.contains("Длинное имя"), "{text}");
+    assert!(
+        !text.contains(&"Ю".repeat(160)),
+        "Слитный текст не должен выходить за поле"
+    );
+    assert!(doc.pdf()?.starts_with(b"%PDF-"));
+    Ok(())
+}

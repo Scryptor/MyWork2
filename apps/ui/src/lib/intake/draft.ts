@@ -1,5 +1,7 @@
 // The intake form without the view (spec 6.5): the draft kept on this device, what is required, the new
 // order it becomes, and the checks of the right column.
+import type { Checklist } from '$api/Checklist';
+import { readChecklist } from '#lib/checklists/inspection.js';
 import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
@@ -63,6 +65,7 @@ export interface IntakeDraft {
 	pattern: string;
 	completeness: string[];
 	condition: string[];
+	checklist: Checklist | null;
 	/** null — своей детали нет, пустая строка — принесли без уточнения. */
 	clientPart: string | null;
 	/** Выбранные подсказки сохраняются, даже если справочник поменяют до следующего открытия. */
@@ -146,6 +149,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		pattern: '',
 		completeness: [],
 		condition: [],
+		checklist: null,
 		clientPart: null,
 		malfunctionChips: [],
 		malfunction: '',
@@ -282,6 +286,7 @@ export function parseDraft(
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
 		completeness: readChips(o, 'completeness'),
 		condition: readChips(o, 'condition'),
+		checklist: key === o.key ? readChecklist(o.checklist) : null,
 		clientPart: typeof o.clientPart === 'string' ? o.clientPart : null,
 		malfunctionChips,
 		malfunction: missingChips.length ? joinChips([...missingChips, malfunction]) : malfunction,
@@ -545,6 +550,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 		need_call: false,
 		need_parts: false,
 		// Последний снимок с телефона уже может быть на сервере, пока уведомление ещё в пути.
+		...(d.checklist ? { checklist: d.checklist } : {}),
 		attachment_draft: d.key,
 		request_key: d.key
 	};

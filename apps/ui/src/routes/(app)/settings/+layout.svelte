@@ -59,7 +59,7 @@
 		</nav>
 	{/if}
 	{#if showContent}
-		<div class="content">
+		<div class="content" class:checklists={current?.id === 'checklists'}>
 			{#if display.phone}
 				<a class="back" href={ROOT}>
 					<ArrowLeft size={16} aria-hidden="true" />
@@ -140,6 +140,9 @@
 		gap: var(--space-3);
 		min-width: 0;
 		max-width: 44rem;
+	}
+	.content.checklists {
+		max-width: calc(2 * var(--panel-width));
 	}
 	.back {
 		align-self: flex-start;

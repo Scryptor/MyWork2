@@ -19,11 +19,13 @@
 	import FileDrop from '#lib/ui/FileDrop.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
 	import PhotoStrip from '#lib/ui/PhotoStrip.svelte';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import PhotoViewer from '#lib/ui/PhotoViewer.svelte';
 	import Section from '#lib/ui/Section.svelte';
 
 	let {
 		media,
+		used = [],
 		locked = false,
 		reason = null,
 		onadd
@@ -34,6 +36,7 @@
 		 * Nothing is added or removed: the order is on its way, or may already be there — then its photos
 		 * are what the draft had, and `reason` says why.
 		 */
+		used?: number[];
 		locked?: boolean;
 		reason?: 'accepted' | 'unanswered' | null;
 		/** Photos are on their way to the draft: it is worth keeping now. */
@@ -68,6 +71,11 @@
 		onadd?.();
 		void media.add(fit);
 	}
+	function remove(id: number) {
+		if (used.includes(id))
+			toast.show({ message: 'Сначала уберите фрагменты этого фото из чек-листа', tone: 'danger' });
+		else void media.remove(id);
+	}
 </script>
 
 {#snippet picture(photo: { id: string; alt: string })}
@@ -100,7 +108,7 @@
 				);
 				viewerOpen = true;
 			}}
-			onremove={locked ? undefined : (id) => void media.remove(Number(id))}
+			onremove={locked ? undefined : (id) => remove(Number(id))}
 		/>
 		<div class="actions">
 			<Button size="sm" icon={Camera} disabled={locked || room === 0} onclick={() => camera?.show()}
@@ -153,7 +161,7 @@
 	bind:open={viewerOpen}
 	readonly={locked}
 	oncaption={(id, text) => void media.caption(id, text)}
-	ondelete={(id) => void media.remove(id)}
+	ondelete={remove}
 />
 
 {#if !locked}

@@ -15,9 +15,18 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import { canPrintDirectly } from './platform.js';
 	import { intakeCopyItems, type IntakeCopies } from './intake-copies.js';
-	import { documentName, menuDocuments, printTarget, shortcutKind } from './print.svelte.js';
+	import {
+		checklistTitle,
+		documentName,
+		menuDocuments,
+		printTarget,
+		shortcutKind
+	} from './print.svelte.js';
 
 	let {
+		intakeCheck = false,
+		outgoingCheck = false,
+		oncheck,
 		issued,
 		wasIssued,
 		boughtOut = false,
@@ -27,6 +36,9 @@
 		onpreview
 	}: {
 		/** The order is issued: Ctrl/⌘P prints its issue act, not the intake act. */
+		intakeCheck?: boolean;
+		outgoingCheck?: boolean;
+		oncheck?: (stage: 'intake' | 'outgoing') => void;
 		issued: boolean;
 		/** It has a date of issue: the warranty acts are there too. */
 		wasIssued: boolean;
@@ -60,6 +72,18 @@
 			...kinds.filter((k) => k !== 'intake_act' && !warranty.includes(k)).map(item),
 			{ separator: true },
 			...warranty.map(item),
+			...(intakeCheck
+				? [{ icon: FileText, label: checklistTitle('intake'), onselect: () => oncheck?.('intake') }]
+				: []),
+			...(outgoingCheck
+				? [
+						{
+							icon: FileText,
+							label: checklistTitle('outgoing'),
+							onselect: () => oncheck?.('outgoing')
+						}
+					]
+				: []),
 			{ label: t.previewItem, icon: Eye, onselect: () => onpreview(main, kinds) }
 		];
 	});

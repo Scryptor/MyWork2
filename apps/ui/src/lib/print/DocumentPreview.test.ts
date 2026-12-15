@@ -531,3 +531,39 @@ describe('the preview', () => {
 		});
 	});
 });
+
+it('при недоступной фотографии открывает, сохраняет и печатает только сводку проверки', async () => {
+	const target = { orderId: 42, checklist: 'outgoing' } as const;
+	const save = vi.fn(async () => {});
+	const print = vi.fn();
+	const load = async (
+		_kind: DocumentKind,
+		t: DocumentTarget,
+		_signal: AbortSignal,
+		selection?: string
+	) => {
+		if (t.orderId === 42 && selection !== '1')
+			throw new ApiError(422, 'validation', 'Фото не найдено', null);
+		return { ...pages(selection === '1' ? 1 : 2), layout: 'one_per_page' as const };
+	};
+	const view = render(DocumentPreview, {
+		request: request({ target }),
+		load,
+		print,
+		save,
+		onclose: vi.fn()
+	});
+	await screen.findByText('Фото не найдено');
+	expect(screen.getByRole('button', { name: 'Сохранить PDF' })).toBeDisabled();
+	expect(screen.getByRole('button', { name: 'Печать' })).toBeDisabled();
+	await userEvent.click(screen.getByRole('button', { name: 'Открыть только сводку' }));
+	await screen.findByRole('img', { name: 'Страница 1 из 1' });
+	expect(screen.getByText('Сводка без фотографий')).toBeInTheDocument();
+	await userEvent.click(screen.getByRole('button', { name: 'Сохранить PDF' }));
+	expect(save).toHaveBeenCalledWith('intake_act', target, '1');
+	await userEvent.click(screen.getByRole('button', { name: 'Печать' }));
+	expect(print).toHaveBeenCalledWith('intake_act', target, { noPreview: true, pages: '1' });
+	await view.rerender({ request: request({ target: { orderId: 43, checklist: 'outgoing' } }) });
+	await screen.findByRole('img', { name: 'Страница 2 из 2' });
+	expect(screen.queryByText('Сводка без фотографий')).toBeNull();
+});

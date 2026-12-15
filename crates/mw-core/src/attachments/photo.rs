@@ -108,9 +108,8 @@ fn map_error(e: &ImageError) -> PhotoError {
     }
 }
 
-/// Приводит картинку к JPEG: формат по сигнатуре, поворот по EXIF, белый фон под прозрачностью,
-/// длинная сторона не больше 2560 px, метаданных в выходе нет; плюс миниатюра 320 px.
-pub fn process_photo(bytes: &[u8]) -> Result<ProcessedPhoto, PhotoError> {
+/// Формат по сигнатуре, поворот по EXIF, белый фон под прозрачностью.
+fn decode_photo(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
     if is_heic(bytes) {
         return Err(PhotoError::Unsupported {
             format: Some("heic".into()),
@@ -139,7 +138,13 @@ pub fn process_photo(bytes: &[u8]) -> Result<ProcessedPhoto, PhotoError> {
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    let mut img = flatten(img);
+    Ok(flatten(img))
+}
+
+/// Приводит картинку к JPEG: длинная сторона не больше 2560 px,
+/// метаданных в выходе нет; плюс миниатюра 320 px.
+pub fn process_photo(bytes: &[u8]) -> Result<ProcessedPhoto, PhotoError> {
+    let mut img = decode_photo(bytes)?;
     if img.width().max(img.height()) > MAX_SIDE {
         img = img.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
     }
@@ -284,4 +289,50 @@ pub(crate) fn prepare_upload(name: &str, bytes: Vec<u8>) -> Result<Prepared, cra
             })
         }
     }
+}
+
+/// Координаты относятся к фото после поворота по EXIF. В PDF уходят только
+/// выбранные пиксели, восстановить остальное из файла документа нельзя.
+pub(crate) fn checklist_crop(
+    path: &std::path::Path,
+    crop: &crate::ChecklistPhoto,
+) -> Result<String, crate::CoreError> {
+    use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
+    use std::io::Read;
+    let failure = || {
+        upload_error(
+            "invalid",
+            "Не удалось прочитать фото чек-листа. Проверьте вложения заказа",
+        )
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            f.take(MAX_ATTACHMENT_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| failure())?;
+    check_size(&bytes)?;
+    let image = decode_photo(&bytes).map_err(|_| failure())?;
+    let axis = |pixels: u32, from: f64, size: f64| {
+        let start = ((from * f64::from(pixels)).round() as u32).min(pixels - 1);
+        let end = (((from + size) * f64::from(pixels)).round() as u32).clamp(start + 1, pixels);
+        (start, end - start)
+    };
+    let (x, width) = axis(image.width(), crop.x, crop.width);
+    let (y, height) = axis(image.height(), crop.y, crop.height);
+    let mut detail = image.crop_imm(x, y, width, height);
+    // На листе шириной 186 мм — около 165 dpi.
+    if width.max(height) > 1200 {
+        detail = detail.thumbnail(1200, 1200);
+    }
+    // Передаём в data.json одну строку вместо массива чисел, который движок
+    // раскладывал бы по отдельному значению на каждый байт всех фотографий.
+    // В SVG попадают только размеры и закодированные байты повторно сжатого JPEG.
+    let jpeg = encode_jpeg(&detail, PHOTO_QUALITY).map_err(|_| failure())?;
+    let (w, h) = (detail.width(), detail.height());
+    let data = percent_encode(&jpeg, NON_ALPHANUMERIC);
+    Ok(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}"><image width="{w}" height="{h}" xlink:href="data:image/jpeg,{data}"/></svg>"#
+    ))
 }

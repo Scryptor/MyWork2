@@ -3,6 +3,8 @@
 //! Значения полей (`mw_docs::fields`) собираются здесь как текст; в разметку Typst они не попадают —
 //! генератор читает их из `data.json` внутри документа.
 
+mod checklist;
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

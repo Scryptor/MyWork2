@@ -144,6 +144,10 @@ fn meta_routes() -> OpenApiRouter<AppState> {
 fn catalog_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(catalogs::get_settings, catalogs::update_settings))
+        .routes(routes!(
+            catalogs::checklist_templates,
+            catalogs::save_checklist_templates
+        ))
         .routes(routes!(catalogs::list_statuses, catalogs::create_status))
         .routes(routes!(catalogs::update_status))
         .routes(routes!(catalogs::reorder_statuses))
@@ -339,6 +343,7 @@ fn export_routes() -> OpenApiRouter<AppState> {
 fn document_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(documents::order_document))
+        .routes(routes!(documents::checklist_document))
         .routes(routes!(documents::sample_document))
         .routes(routes!(documents::batch_document))
         .routes(routes!(document_templates::list_templates))

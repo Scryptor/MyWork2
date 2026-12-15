@@ -9,6 +9,7 @@
 //! documents of one template, within limits of pages, pixels and time.
 
 mod barcode;
+pub mod checklist;
 pub mod fields;
 mod fonts;
 mod job;

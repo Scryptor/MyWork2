@@ -35,7 +35,8 @@
 	} from '#lib/orders/masters.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import { createDraftMedia, type Media } from '#lib/orders/photos.svelte.js';
-	import { printDocuments } from '#lib/print/print.svelte.js';
+	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
+	import { printDocuments, openPreview } from '#lib/print/print.svelte.js';
 	import { printSettings } from '#lib/print/settings.svelte.js';
 	import { intakeCopyItems, type IntakeCopies } from '#lib/print/intake-copies.js';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
@@ -188,6 +189,7 @@
 	 * at the next opening of the same draft.
 	 */
 	let media = $state.raw<Media | null>(null);
+	let printChecklist = $state(false);
 	let mediaKey = '';
 	/** Keys whose photos need no deletion: sent with an order, or deleted already. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, nothing renders it
@@ -238,6 +240,7 @@
 	}
 
 	function startDraft(next: IntakeDraft) {
+		printChecklist = false;
 		intakeCopies = undefined;
 		next.owner = app.me.user_id;
 		// В черновике или настройках мог остаться другой мастер.
@@ -301,6 +304,8 @@
 		if (photosMayBeOrders(draft)) settled.add(old);
 		release(old);
 		draft.key = newDraftKey();
+		draft.checklist = null;
+		printChecklist = false;
 		draft.attempt = null;
 		draft.acceptedAs = null;
 		photosOf(draft.key);
@@ -601,6 +606,7 @@
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
 		const documents = intakeDocuments(printSettings.onIntake);
 		const copies = intakeCopies;
+		const checkPreview = printChecklist && !!form.checklist;
 		const photos = media;
 		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
 		// The form is inert until the answer (`intake.formLocked`): the field it was sent from loses focus.
@@ -666,8 +672,12 @@
 		}
 		// The switches «Акт приёма» and «Наклейка»: the order is saved, a failure to print is only told.
 		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen), replayed);
-		if (printing !== null)
-			void printDocuments(documents, { orderId: id, intakeCopies: copies }, printing);
+		if (printing !== null) {
+			void printDocuments(documents, { orderId: id, intakeCopies: copies }, printing).then(() => {
+				if (checkPreview && order.checklist)
+					openPreview('intake_act', { orderId: id, checklist: 'intake' }, undefined, 1);
+			});
+		}
 	}
 
 	/** Focus lost while the form was inert goes back where it was, if the sheet is still open. */
@@ -739,6 +749,25 @@
 			<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
 
 			<Section title={t.device}>
+				{#snippet actions()}
+					{#if media}
+						<ChecklistButton
+							{media}
+							draft={draft.checklist}
+							device={draft.deviceType}
+							brand={draft.brand}
+							model={draft.model}
+							locked={intake.submitting || draft.acceptedAs !== null}
+							uploadsBlocked={photosBlocked() ?? undefined}
+							onadd={keep}
+							ondraft={(value) => {
+								draft.checklist = value;
+								if (!value) printChecklist = false;
+								keep();
+							}}
+						/>
+					{/if}
+				{/snippet}
 				<div class="grid three names">
 					<Combobox
 						id={FIELDS.deviceType}
@@ -853,6 +882,7 @@
 
 			{#if media}
 				<IntakePhotos
+					used={draft.checklist?.photos.map((p) => p.attachment_id) ?? []}
 					{media}
 					locked={intake.submitting || photoLock(draft) !== null}
 					reason={photoLock(draft)}
@@ -991,6 +1021,7 @@
 						(v) => printSettings.set({ onIntake: { sticker: v } })
 					}
 				/>
+				{#if draft.checklist}<Switch label="Чек-лист" bind:checked={printChecklist} />{/if}
 				<HelpHint title={ru.print.afterIntake} text={ru.help.intake.print} />
 			</div>
 			{#if !app.me.open_mode}<span class="receiver">{t.receiver(app.me.name)}</span>{/if}

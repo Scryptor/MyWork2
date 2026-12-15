@@ -6,6 +6,7 @@ pub mod attachments;
 mod audit;
 mod auth;
 pub mod backups;
+mod checklists;
 mod clients;
 mod clients_merge;
 mod clock;
@@ -54,6 +55,10 @@ pub use backups::{
     BackupCopy, BackupJob, BackupKind, BackupLegacyChoice, BackupLegacySettings, BackupOverview,
     BackupRestorePending, BackupRestoreRequest, BackupRestoreResult, BackupSettings,
     BackupSettingsPatch,
+};
+pub use checklists::{
+    Checklist, ChecklistDevice, ChecklistItem, ChecklistPhoto, ChecklistResult, ChecklistStamp,
+    ChecklistStatus, ChecklistTemplate, ChecklistTemplates,
 };
 pub use clients::{
     Client, ClientFilter, ClientListItem, ClientPatch, ClientPhone, ClientSort, ClientSortField,

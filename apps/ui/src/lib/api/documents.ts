@@ -33,6 +33,7 @@ export type PdfOptions = Omit<DocumentOptions, 'dpi'> & { dpi?: never };
  */
 export interface DocumentTarget {
 	orderId?: number;
+	checklist?: 'intake' | 'outgoing';
 	/** Разовая раскладка акта приёма. Без выбора действует шаблон предприятия. */
 	intakeCopies?: 1 | 2;
 	rackId?: number;
@@ -42,6 +43,8 @@ export interface DocumentTarget {
 }
 
 function path(kind: DocumentKind, target: DocumentTarget): string {
+	if (target.checklist && target.orderId !== undefined)
+		return '/orders/' + target.orderId + '/checklist/' + target.checklist + '/document';
 	if (target.rackId !== undefined) {
 		const rack = `/stock/racks/${target.rackId}`;
 		return target.shelf !== undefined && target.cell !== undefined
@@ -88,7 +91,11 @@ export async function documentPdf(
 	opts: PdfOptions = {}
 ): Promise<DocumentPdf> {
 	const file = await requestFile(path(kind, target), {
-		query: documentQuery('pdf', opts, kind === 'intake_act' ? target.intakeCopies : undefined)
+		query: documentQuery(
+			'pdf',
+			opts,
+			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined
+		)
 	});
 	return { blob: file.blob, filename: file.filename ?? UNNAMED_PDF };
 }
@@ -104,7 +111,11 @@ export const documentPages = async (
 	signal?: AbortSignal
 ): Promise<DocumentPages> =>
 	request<DocumentPages>('GET', path(kind, target), {
-		query: documentQuery('png', opts, kind === 'intake_act' ? target.intakeCopies : undefined),
+		query: documentQuery(
+			'png',
+			opts,
+			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined
+		),
 		signal
 	});
 

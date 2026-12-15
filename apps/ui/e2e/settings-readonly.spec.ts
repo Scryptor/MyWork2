@@ -147,6 +147,13 @@ test('without «settings_manage» every section opens read-only, without failure
 	await expect(page.getByRole('main').getByText(COUNT)).toHaveCount(0);
 	await quiet();
 
+	await page.goto('/settings/checklists');
+	await expect(callout(page)).toBeVisible();
+	await expect(page.getByText('Ноутбук', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Новый шаблон' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Редактировать Ноутбук/ })).toHaveCount(0);
+	await quiet();
+
 	await page.goto('/settings/statuses');
 	await expect(callout(page)).toBeVisible();
 	const kinds = page.getByRole('main').getByRole('combobox', { name: /^Вид статуса/ });

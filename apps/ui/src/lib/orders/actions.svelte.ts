@@ -1,6 +1,7 @@
 // What the panel and the full card do with their open order (spec 6.2–6.4): the status with «Отменить»,
 // «Выдать», «Вернуть в работу», «Принять по гарантии». Every write goes through the order's editor.
 import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import type { DocumentKind } from '$api/DocumentKind';
 import type { NewWarrantyCase } from '$api/NewWarrantyCase';
@@ -11,7 +12,6 @@ import { ApiError, errorMessage } from '#lib/api/client.js';
 import {
 	acceptWarrantyCase,
 	changeStatus,
-	deleteOrder,
 	getOrder,
 	issueOrder,
 	updateOrder
@@ -34,6 +34,7 @@ import { printSettings } from '#lib/print/settings.svelte.js';
 import type { IntakeCopies } from '#lib/print/intake-copies.js';
 import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { canDeleteOrder, deletionConflict, prepareOrderDelete } from './deletion.js';
 import { revertIssue, revertStatus, saveErrorText, type OrderEditor } from './editor.svelte.js';
 import { emitOrderChanged } from './events.js';
 import type { OrderPartsState } from './parts.svelte.js';
@@ -148,7 +149,7 @@ export class OrderActions {
 		return app.can('orders_edit');
 	}
 	get canDelete(): boolean {
-		return this.editor?.order.deleted_at === null && !this.boughtOut && app.can('orders_delete');
+		return !!this.editor && canDeleteOrder(this.editor.order);
 	}
 
 	get deleteMenuItems(): MenuItem[] {
@@ -167,55 +168,46 @@ export class OrderActions {
 	async prepareDelete(parts: OrderPartsState) {
 		const ed = this.editor;
 		const payments = this.payments;
-		const changed = () => new ApiError(409, 'conflict', t.deletion.changed, null);
-		if (!ed || !payments || !this.canDelete) throw changed();
+		if (!ed || !payments || !this.canDelete) throw deletionConflict();
 		const context = writeContext(() => this.editor === ed && this.deleteOpen && this.canDelete);
 		if (!(await ed.flush())) throw new ApiError(422, 'validation', unsavedText(ed), null);
 		const { id, version } = ed.order;
-		// Платежи и склад меняются независимо от версии заказа. Читаем их и при открытии,
-		// и перед отправкой DELETE. При ошибке не подменяем неизвестные суммы и позиции нулями.
 		const read = async () => {
-			if (!context.active()) throw changed();
 			await Promise.all([payments.load(), parts.load()]);
 			if (payments.error || parts.error)
 				throw new ApiError(0, 'network', payments.error || parts.error!, null);
 			if (
-				!context.active() ||
-				ed.order.version !== version ||
-				ed.unsaved ||
-				payments.orderVersion !== version ||
 				!paymentsReady(payments) ||
 				parts.loading ||
 				parts.adding ||
 				parts.parts.some((p) => parts.isReturning(p.id))
 			)
-				throw changed();
+				throw deletionConflict();
 			return {
+				orderVersion: payments.orderVersion,
 				paid: payments.paid,
 				prepayment: payments.prepayment,
 				payments: payments.payments,
 				parts: parts.parts
 			};
 		};
-		const shown = await read();
+		const shown = await prepareOrderDelete(
+			ed.order,
+			read,
+			() => context.active() && ed.order.version === version && !ed.unsaved
+		);
 		return {
-			...shown,
+			rows: new SvelteMap([[id, shown]]),
 			confirm: async () => {
 				await ed.run(
-					async (v) => {
-						if (!sameValue(shown, await read())) throw changed();
-						await deleteOrder(id, {
-							version: v,
-							expected_paid: shown.paid,
-							expected_part_ids: shown.parts.map((part) => part.id)
-						});
+					async () => {
+						await shown.confirm();
 						return ed.order;
 					},
 					{ expectedVersion: version }
 				);
 				emitOrderChanged(ed.order, 'deleted');
 				if (!context.active()) return false;
-				this.deleteOpen = false;
 				toast.show({ message: t.deletion.deleted(id) });
 				return true;
 			}
@@ -516,7 +508,11 @@ export class OrderActions {
 	 * The preview of a document of the order shown, after the save; it can switch to the others. Over a
 	 * save that failed it opens all the same, with a notice: it shows the order as saved.
 	 */
-	async preview(kind: DocumentKind, kinds: readonly DocumentKind[]): Promise<void> {
+	async preview(
+		kind: DocumentKind,
+		kinds: readonly DocumentKind[],
+		checklist?: 'intake' | 'outgoing'
+	): Promise<void> {
 		const ed = this.editor;
 		if (!ed) return;
 		if (!(await ed.flush())) {
@@ -526,6 +522,10 @@ export class OrderActions {
 			});
 		}
 		if (this.boughtOut && isIssueAct(kind)) return;
+		if (checklist) {
+			openPreview(kind, { orderId: ed.order.id, checklist }, kinds, 1);
+			return;
+		}
 		openPreview(
 			kind,
 			{ orderId: ed.order.id },

@@ -1,0 +1,390 @@
+<script lang="ts">
+	import type { Checklist } from '$api/Checklist';
+	import type { ChecklistItem } from '$api/ChecklistItem';
+	import Check from '@lucide/svelte/icons/check';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import Minus from '@lucide/svelte/icons/minus';
+	import Ban from '@lucide/svelte/icons/ban';
+	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import TextInput from '#lib/ui/TextInput.svelte';
+	import { display } from '#lib/design/prefs.svelte.js';
+	import CheckIcon from './CheckIcon.svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { isPort } from './positions.js';
+	import { previousResult, labels, mark, statuses, type Status } from './inspection.js';
+	import { hintFor } from './catalog.js';
+	let {
+		sheet,
+		previous,
+		readonly,
+		onposition,
+		onchange
+	}: {
+		sheet: Checklist;
+		previous?: Checklist | null;
+		readonly: boolean;
+		onposition: (item: ChecklistItem) => void;
+		onchange: (sheet: Checklist) => void;
+	} = $props();
+	const icons = { ok: Check, defect: TriangleAlert, skipped: Minus, absent: Ban };
+	const short = { ok: 'Исправно', defect: 'Дефект', skipped: 'Пропуск', absent: 'Нет в модели' };
+	const groups = $derived([...new Set(sheet.template.items.map((i) => i.group))]);
+	const results = $derived(new Map(sheet.results.map((r) => [r.key, r])));
+	let writing = $state('');
+	let selected = $state('');
+	let list = $state<HTMLDivElement>();
+	function choose(item: ChecklistItem, status: Status) {
+		const { key, group } = item;
+		selected = group;
+		const old = results.get(key);
+		writing = '';
+		onchange(mark(sheet, key, old?.status === status ? null : status, old?.note ?? ''));
+	}
+	export function jump(group: string) {
+		const header = Array.from(list?.querySelectorAll('h4') ?? []).find(
+			(el) => el.textContent?.trim() === group
+		);
+		if (!list || !header) return;
+		list.scrollTop += header.getBoundingClientRect().top - list.getBoundingClientRect().top;
+		selected = group;
+	}
+	function follow() {
+		if (!list) return;
+		const top = list.getBoundingClientRect().top;
+		const bottom = top + list.clientHeight;
+		let seen = groups[0] ?? '';
+		if (list.scrollTop < 2) {
+			selected = seen;
+			return;
+		}
+		const coverage: Record<string, number> = Object.fromEntries(groups.map((group) => [group, 0]));
+		for (const el of list.querySelectorAll<HTMLElement>('[data-section]')) {
+			const rect = el.getBoundingClientRect();
+			if (rect.top > bottom) break;
+			if (rect.bottom <= top) continue;
+			const group = el.dataset.section!;
+			const visible = Math.min(bottom, rect.bottom) - Math.max(top, rect.top);
+			coverage[group] = (coverage[group] ?? 0) + visible;
+		}
+		for (const header of list.querySelectorAll('h4')) {
+			if (Math.abs(header.getBoundingClientRect().top - top) < 2) {
+				selected = header.textContent?.trim() ?? seen;
+				return;
+			}
+		}
+		for (const group of groups) if ((coverage[group] ?? 0) > (coverage[seen] ?? 0)) seen = group;
+		selected =
+			list.scrollHeight - list.scrollTop - list.clientHeight < 2 ? (groups.at(-1) ?? seen) : seen;
+	}
+</script>
+
+<div class="checks" class:compact={display.phone && display.value.layoutWidth < 320}>
+	{#if !display.narrow}
+		<nav aria-label="Разделы проверки">
+			{#each groups as group (group)}
+				{@const items = sheet.template.items.filter((i) => i.group === group)}
+				{@const answered = items.filter((i) => results.has(i.key)).length}
+				<button
+					type="button"
+					class:current={(selected || groups[0]) === group}
+					aria-current={(selected || groups[0]) === group ? 'location' : undefined}
+					onclick={() => jump(group)}
+				>
+					<span>{group}</span>
+					<small class:complete={answered === items.length}>{answered}/{items.length}</small>
+				</button>
+			{/each}
+		</nav>
+	{/if}
+	<div class="items" bind:this={list} onscroll={follow}>
+		{#each sheet.template.items as item, index (item.key)}
+			{@const answer = results.get(item.key)}
+			{@const old = previousResult(previous, item)}
+			{@const hint = hintFor(item.key) || hintFor(item.icon)}
+			{#if sheet.template.items[index - 1]?.group !== item.group}
+				<h4>{item.group}</h4>
+			{/if}
+			<div class="row" data-section={item.group} role="group" aria-label={item.label}>
+				<div class="line">
+					<div class="name">
+						<span class="symbol"><CheckIcon icon={item.icon} /></span>
+						{#if !readonly && isPort(item)}
+							<button
+								type="button"
+								class="location"
+								aria-label={'Расположение — ' + item.label}
+								title="Указать сторону и количество разъёмов"
+								onclick={() => onposition(item)}
+								><span>{item.label}</span><ChevronDown size={14} aria-hidden="true" /></button
+							>
+						{:else}<span>{item.label}</span>{/if}
+						{#if hint}<HelpHint title={item.label} text={hint} />{/if}
+					</div>
+					<div class="picks">
+						{#each statuses as status (status)}
+							{@const Icon = icons[status]}
+							<button
+								type="button"
+								class={status}
+								aria-label={labels[status]}
+								title={labels[status]}
+								aria-pressed={answer?.status === status}
+								disabled={readonly}
+								onclick={() => choose(item, status)}
+							>
+								{#if !display.narrow}<Icon size={14} aria-hidden="true" />{/if}
+								{display.narrow ? short[status] : labels[status]}
+							</button>
+						{/each}
+						{#if !readonly}
+							<IconButton
+								icon={MessageSquarePlus}
+								label={'Примечание — ' + item.label}
+								disabled={!answer}
+								pressed={writing === item.key}
+								onclick={() => (writing = writing === item.key ? '' : item.key)}
+							/>
+						{/if}
+					</div>
+				</div>
+				{#if old}<div class="before">
+						При приёме · {labels[old.status]}{old.note ? ' · ' + old.note : ''}
+					</div>{/if}
+				{#if answer && (answer.status === 'defect' || answer.note || writing === item.key)}
+					<div class="note">
+						<TextInput
+							ariaLabel={'Примечание — ' + item.label}
+							value={answer.note}
+							{readonly}
+							maxlength={100}
+							placeholder={answer.status === 'defect'
+								? 'Опишите дефект и его расположение'
+								: 'Примечание для клиента'}
+							oninput={(text) => onchange(mark(sheet, item.key, answer.status, text))}
+						/>
+					</div>
+				{/if}
+			</div>
+		{/each}
+	</div>
+</div>
+
+<style>
+	.checks {
+		min-height: calc(var(--space-12) * 4);
+		display: flex;
+		flex: 1;
+	}
+	nav {
+		background: var(--surface-2);
+		border-right: 1px solid var(--border);
+		width: calc(var(--sidebar-width) - var(--space-4));
+		padding: var(--space-3) var(--space-2);
+		overflow: auto;
+		flex: none;
+	}
+	nav button,
+	.picks button {
+		display: flex;
+		align-items: center;
+		font: inherit;
+		color: var(--text-2);
+		border: 0;
+		cursor: pointer;
+		background: transparent;
+	}
+	nav button {
+		gap: var(--space-2);
+		justify-content: space-between;
+		text-align: left;
+		width: 100%;
+		border-radius: var(--radius-sm);
+		padding: var(--space-2);
+		margin-bottom: var(--space-1);
+		overflow-wrap: anywhere;
+		min-height: var(--control-lg);
+	}
+	nav button.current {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+		font-weight: 600;
+	}
+	nav small {
+		color: var(--text-3);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.complete {
+		color: var(--success-text);
+	}
+	.items {
+		overflow: auto;
+		min-width: 0;
+		flex: 1;
+		scrollbar-gutter: stable;
+		padding: 0 var(--space-4) var(--space-10);
+	}
+	h4 {
+		background: var(--surface);
+		margin: 0;
+		padding: var(--space-4) 0 var(--space-2);
+		font-size: var(--text-lg);
+		border-bottom: 1px solid var(--border-strong);
+		overflow-wrap: anywhere;
+	}
+	.row {
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.name,
+	.line,
+	.picks,
+	.symbol {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.name {
+		font-weight: 500;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.location {
+		border: 0;
+		background: transparent;
+		font: inherit;
+		color: var(--accent-text);
+		display: inline-flex;
+		text-align: left;
+		align-items: center;
+		gap: var(--space-1);
+		cursor: pointer;
+		min-width: 0;
+		min-height: var(--control-md);
+		padding: 0;
+		overflow-wrap: anywhere;
+	}
+	.location:hover span {
+		text-decoration: underline;
+	}
+	.location :global(svg) {
+		flex: none;
+	}
+	.symbol {
+		color: var(--accent-text);
+		flex: none;
+	}
+	.line {
+		justify-content: space-between;
+	}
+	.picks {
+		gap: var(--space-1);
+		flex: none;
+	}
+	.picks button {
+		border: 1px solid var(--border);
+		min-height: var(--control-md);
+		font-weight: 500;
+		gap: var(--space-1);
+		font-size: var(--text-sm);
+		justify-content: center;
+		padding: 0 var(--space-1-5);
+		border-radius: var(--radius-sm);
+		white-space: nowrap;
+	}
+	.picks button:disabled {
+		cursor: default;
+	}
+	nav button:hover,
+	.picks button:hover:not(:disabled) {
+		background: var(--surface-3);
+		border-color: var(--border-strong);
+	}
+	.picks button[aria-pressed='true'] {
+		background: var(--tone);
+		color: var(--ink);
+		border-color: currentColor;
+		box-shadow: inset 0 0 0 1px var(--tone);
+	}
+	.ok {
+		--tone: var(--success-soft);
+		--ink: var(--success-text);
+	}
+	.defect {
+		--tone: var(--danger-soft);
+		--ink: var(--danger-text);
+	}
+	.absent {
+		--tone: var(--surface-3);
+		--ink: var(--text);
+	}
+	.skipped {
+		--tone: var(--warning-soft);
+		--ink: var(--warning-text);
+	}
+	.note,
+	.before {
+		margin: var(--space-2) 0 0 calc(var(--space-5) + var(--space-2));
+	}
+	.before {
+		font-size: var(--text-sm);
+		color: var(--text-2);
+		overflow-wrap: anywhere;
+	}
+	:global([data-width='xs']) .line {
+		align-items: stretch;
+		flex-direction: column;
+	}
+	:global([data-width='xs']) .items {
+		padding-inline: var(--space-3);
+	}
+	:global([data-width='xs']) .picks button {
+		flex: 1 0 min-content;
+		padding: var(--space-0-5);
+		white-space: normal;
+		min-height: var(--control-lg);
+		font-size: var(--text-sm);
+		line-height: var(--leading-tight);
+	}
+	:global([data-width='xs']) .picks {
+		flex-wrap: wrap;
+		align-items: stretch;
+	}
+
+	:global([data-width='xs']) .picks :global(.ib) {
+		align-self: center;
+	}
+	.name :global(.ib) {
+		flex: none;
+	}
+	.name :global(.ib svg) {
+		flex: none;
+	}
+	.name :global(.ib) {
+		color: var(--text-3);
+	}
+
+	:global([data-width='xs']) .note,
+	:global([data-width='xs']) .before {
+		margin-left: 0;
+	}
+	.compact .line {
+		position: relative;
+	}
+	.compact .name {
+		padding-right: var(--control-lg);
+		min-height: var(--control-md);
+	}
+	.compact .picks {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.compact .picks :global(.ib) {
+		position: absolute;
+		right: 0;
+		top: 0;
+	}
+</style>

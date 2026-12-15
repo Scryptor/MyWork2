@@ -12,7 +12,7 @@
 	import { untrack } from 'svelte';
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentPages } from '$api/DocumentPages';
-	import { errorMessage } from '#lib/api/client.js';
+	import { errorMessage, errorReason } from '#lib/api/client.js';
 	import type { DocumentTarget } from '#lib/api/documents.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -50,7 +50,12 @@
 		/** What is shown; null: the preview is closed. */
 		request: PreviewRequest | null;
 		/** The pages of a document (the server's by default; the showcase has its own). */
-		load?: (kind: DocumentKind, target: Target, signal: AbortSignal) => Promise<DocumentPages>;
+		load?: (
+			kind: DocumentKind,
+			target: Target,
+			signal: AbortSignal,
+			pages?: string
+		) => Promise<DocumentPages>;
 		/** «Сохранить PDF» of the checked pages (`undefined` — all of them); throws what to say. */
 		save?: (kind: DocumentKind, target: Target, pages?: string) => Promise<void>;
 		/** «Печать»: only where the program prints by itself; null — no button. */
@@ -92,8 +97,11 @@
 	/** The check boxes of the pages shown, a page each; every page is checked when it comes. */
 	let checked = $state<boolean[]>([]);
 	/** The checked pages for the server: null — all of them, '' — none (nothing to print). */
-	const selection = $derived(pageSelection(checked));
+	let summaryOnly = $state(false);
+	const selection = $derived(summaryOnly ? '1' : pageSelection(checked));
 	const nothingChecked = $derived(selection === '');
+	const checklist = $derived(!!request?.target.checklist);
+	const unavailable = $derived(nothingChecked || (checklist && !shown));
 	let error = $state<string | null>(null);
 	/** «Повторить» asks again. */
 	let attempt = $state(0);
@@ -114,7 +122,7 @@
 		const free = () => {
 			for (const url of urls.splice(0)) URL.revokeObjectURL(url);
 		};
-		load(k, r.target, controller.signal).then(
+		load(k, r.target, controller.signal, summaryOnly ? '1' : undefined).then(
 			(doc) => {
 				if (controller.signal.aborted) return;
 				try {
@@ -136,7 +144,8 @@
 				};
 			},
 			(e: unknown) => {
-				if (!controller.signal.aborted) error = errorMessage(e);
+				if (!controller.signal.aborted)
+					error = r.target.checklist ? errorReason(e) : errorMessage(e);
 			}
 		);
 		return () => {
@@ -166,12 +175,13 @@
 	$effect.pre(() => {
 		void request;
 		void kind;
-		untrack(() => (saveError = null));
+		summaryOnly = false;
+		saveError = null;
 	});
 
 	async function saveShown() {
 		const r = request;
-		if (!r || saving || nothingChecked) return;
+		if (!r || saving || unavailable) return;
 		saving = true;
 		saveError = null;
 		try {
@@ -185,7 +195,7 @@
 
 	function printShown() {
 		const r = request;
-		if (!r || !print || nothingChecked) return;
+		if (!r || !print || unavailable) return;
 		const k = kind;
 		const pages = selection;
 		const options: PrintOptions = { noPreview: true };
@@ -214,11 +224,24 @@
 	{#if error}
 		<Callout tone="danger">
 			{error}
-			{#snippet actions()}
+			<div class="retry">
 				<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button>
-			{/snippet}
+				{#if checklist}
+					<Button size="sm" variant="primary" onclick={() => (summaryOnly = !summaryOnly)}
+						>{summaryOnly ? 'Повторить с фото' : 'Открыть только сводку'}</Button
+					>
+				{/if}
+			</div>
 		</Callout>
 	{:else if shown}
+		{#if summaryOnly}
+			<Callout tone="warning"
+				>Сводка без фотографий
+				<div class="retry">
+					<Button size="sm" onclick={() => (summaryOnly = false)}>Повторить с фото</Button>
+				</div>
+			</Callout>
+		{/if}
 		{#if shown.standardFallback}<Callout tone="warning">{t.standardFallback}</Callout>{/if}
 		{#if shown.barcodeTextOnly}<Callout tone="warning">{t.barcodeTextOnly}</Callout>{/if}
 		{#if shown.qrMinSizeMm !== null}
@@ -230,8 +253,8 @@
 			<div class="copies">
 				{#if print && !exactIntake}
 					<QuantityInput
-						label={t.actCopies}
-						help={t.oneJob}
+						label={checklist ? 'Копий чек-листа' : t.actCopies}
+						help={checklist ? 'Одна копия включает все выбранные листы чек-листа.' : t.oneJob}
 						min={COPIES.min}
 						max={COPIES.max}
 						bind:value={copies}
@@ -272,7 +295,7 @@
 	{#snippet footer()}
 		{#if saveError}<p class="failed" role="alert">{saveError}</p>{/if}
 		{#if nothingChecked}<p class="none">{t.noPagesChecked}</p>{/if}
-		<Button icon={Download} busy={saving} disabled={nothingChecked} onclick={() => void saveShown()}
+		<Button icon={Download} busy={saving} disabled={unavailable} onclick={() => void saveShown()}
 			>{t.savePdf}</Button
 		>
 		{#if print}
@@ -280,7 +303,7 @@
 				variant="primary"
 				icon={Printer}
 				{...shortcutHint(workspaceKeys.value.printAct)}
-				disabled={nothingChecked}
+				disabled={unavailable}
 				onclick={printShown}>{t.printButton}</Button
 			>
 		{/if}
@@ -288,6 +311,13 @@
 </Sheet>
 
 <style>
+	.retry {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+		margin-block-start: var(--space-2);
+	}
+
 	.copies {
 		display: flex;
 		flex-wrap: wrap;

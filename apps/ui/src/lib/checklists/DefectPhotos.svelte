@@ -1,0 +1,243 @@
+<script lang="ts">
+	import type { ChecklistPhoto } from '$api/ChecklistPhoto';
+	import type { Media } from '#lib/orders/photos.svelte.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import Camera from '@lucide/svelte/icons/camera';
+	import Upload from '@lucide/svelte/icons/upload';
+	import Crop from '@lucide/svelte/icons/crop';
+	import X from '@lucide/svelte/icons/x';
+	import AttachmentImage from '#lib/ui/AttachmentImage.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import CameraDialog from '#lib/ui/CameraDialog.svelte';
+	import FileDrop from '#lib/ui/FileDrop.svelte';
+	import CropPhoto from './CropPhoto.svelte';
+	import { whole } from './inspection.js';
+
+	let {
+		uploadsBlocked,
+		photos,
+		media,
+		readonly,
+		onchange,
+		onadd
+	}: {
+		photos: ChecklistPhoto[];
+		media: Media;
+		uploadsBlocked?: string;
+		readonly: boolean;
+		onchange: (next: ChecklistPhoto[]) => void;
+		onadd?: () => void;
+	} = $props();
+	let drop = $state<FileDrop>();
+	let camera = $state<CameraDialog>();
+	let cameraOpen = $state(false);
+	let uploading = $state(false);
+	let edit = $state<{ index: number; photo: ChecklistPhoto } | null>(null);
+	const full = $derived(photos.length >= 12);
+	const gallery = $derived(media.photos.filter((p) => !p.missing));
+	function select(id: number) {
+		edit = { index: photos.length, photo: { attachment_id: id, ...whole, description: '' } };
+	}
+	async function upload(files: File[]) {
+		const file = files[0];
+		if (!file || uploading || full) return;
+		uploading = true;
+		onadd?.();
+		try {
+			const added = await media.addPhoto(file);
+			if (added && !edit) select(added.id);
+		} finally {
+			uploading = false;
+		}
+	}
+	function apply(photo: ChecklistPhoto) {
+		if (!edit) return;
+		const next = [...photos];
+		next[edit.index] = photo;
+		onchange(next);
+		edit = null;
+	}
+</script>
+
+<div class="block">
+	{#if !readonly}
+		{#if uploadsBlocked}<p>{uploadsBlocked}</p>{:else}<FileDrop
+				bind:this={drop}
+				label="Фото дефекта"
+				showChoose={false}
+				multiple={false}
+				disabled={uploading || full}
+				onfiles={upload}
+			>
+				<div class="buttons">
+					<Button icon={Upload} busy={uploading} disabled={full} onclick={() => drop?.open()}
+						>Загрузить фото</Button
+					>
+					<Button icon={Camera} disabled={full || uploading} onclick={() => camera?.show()}
+						>Снять камерой</Button
+					>
+				</div>
+				<p>
+					{full
+						? 'В чек-листе уже 12 фрагментов. Уберите один, чтобы добавить новый.'
+						: 'Снимок останется в заказе. На дополнительном листе будет только выбранный фрагмент с описанием.'}
+				</p>
+			</FileDrop>
+			<CameraDialog
+				bind:this={camera}
+				bind:open={cameraOpen}
+				max={1}
+				oncapture={(file) => {
+					cameraOpen = false;
+					void upload([file]);
+				}}
+			/>
+		{/if}
+		{#if media.error}
+			<p role="alert">
+				{ru.media.loadFailed}
+				<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
+			</p>
+		{:else if media.loading}<p>{ru.common.loading}</p>{/if}
+		{#if gallery.length}
+			<strong>Выбрать из фото заказа</strong>
+			<div class="gallery">
+				{#each gallery as a, i (a.id)}
+					<button
+						type="button"
+						disabled={full || uploading}
+						aria-label={'Добавить фото ' + (i + 1)}
+						title={a.caption || a.name}
+						onclick={() => select(a.id)}
+					>
+						<AttachmentImage id={a.id} variant="thumb" alt={a.caption || a.name} />
+					</button>
+				{/each}
+			</div>
+		{/if}
+	{/if}
+	<strong>К печати · {photos.length} из 12</strong>
+	{#each photos as p, i (i)}
+		{@const original = media.photos.find((a) => a.id === p.attachment_id)}
+		{@const ratio = ((original?.width || 1) * p.width) / ((original?.height || 1) * p.height)}
+		<div class="row">
+			<div class="shot">
+				<div class="sample" style:--aspect={ratio}>
+					<div
+						style:width={100 / p.width + '%'}
+						style:left={(-100 * p.x) / p.width + '%'}
+						style:top={(-100 * p.y) / p.height + '%'}
+					>
+						<AttachmentImage
+							id={p.attachment_id}
+							variant="thumb"
+							alt={p.description}
+							missing={original?.missing}
+						/>
+					</div>
+				</div>
+			</div>
+			<span>{i + 1}. {p.description}</span>
+			{#if !readonly}
+				<IconButton
+					icon={Crop}
+					label={'Изменить фрагмент ' + (i + 1)}
+					disabled={uploading}
+					onclick={() => (edit = { index: i, photo: p })}
+				/>
+				<IconButton
+					icon={X}
+					label={'Убрать фрагмент ' + (i + 1)}
+					onclick={() => onchange(photos.filter((_, idx) => idx !== i))}
+				/>
+			{/if}
+		</div>
+	{:else}<p>Без фото сводка займёт один лист A4.</p>{/each}
+</div>
+{#if edit}<CropPhoto initial={edit.photo} oncancel={() => (edit = null)} onapply={apply} />{/if}
+
+<style>
+	.block {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+	.buttons,
+	.row,
+	.gallery {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.buttons {
+		justify-content: center;
+		flex-wrap: wrap;
+	}
+	p {
+		margin: 0;
+		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+	.buttons + p {
+		text-align: center;
+		margin: var(--space-2) auto 0;
+		max-width: var(--panel-width);
+	}
+	.gallery {
+		overflow: auto;
+		padding: var(--space-1);
+	}
+	.gallery button,
+	.shot {
+		flex: none;
+		padding: 0;
+		width: calc(2 * var(--space-12));
+		height: calc(2 * var(--space-8));
+		border-radius: var(--radius-sm);
+		overflow: hidden;
+		background: var(--bg);
+		border: 1px solid var(--border);
+	}
+	.gallery button {
+		cursor: pointer;
+	}
+	.gallery button:hover {
+		border-color: var(--accent);
+	}
+	.gallery button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.gallery :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.shot {
+		display: grid;
+		place-items: center;
+	}
+	.sample {
+		position: relative;
+		overflow: hidden;
+		aspect-ratio: var(--aspect);
+		width: min(100%, 2 * var(--space-8) * var(--aspect));
+	}
+	.sample div {
+		position: absolute;
+	}
+	.sample :global(img) {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+	.row {
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-2);
+	}
+	.row span {
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+</style>

@@ -1269,6 +1269,86 @@
         ]
       }
     },
+    "/api/v1/checklist-templates": {
+      "get": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Шаблоны чек-листов предприятия, включая изменения встроенных.",
+        "operationId": "checklist_templates",
+        "responses": {
+          "200": {
+            "description": "Версия и шаблоны",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecklistTemplates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Обновление библиотеки шаблонов с проверкой версии (право settings_manage).",
+        "operationId": "save_checklist_templates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChecklistTemplates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранённая версия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecklistTemplates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/clients": {
       "get": {
         "tags": [
@@ -5488,6 +5568,164 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/checklist/{stage}/document": {
+      "get": {
+        "tags": [
+          "Документы"
+        ],
+        "summary": "Чек-лист заказа. Сводка помещается на один лист A4, фрагменты фото идут приложением.",
+        "operationId": "checklist_document",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "path",
+            "description": "Этап проверки — intake при приёме, outgoing при выдаче",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "intake_copies",
+            "in": "query",
+            "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`pdf` или `png`; по умолчанию `pdf`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DocumentFormat"
+            }
+          },
+          {
+            "name": "dpi",
+            "in": "query",
+            "description": "Разрешение растра PNG, точек на дюйм (72–600); по умолчанию 110. Только для `png`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "printer_dpi",
+            "in": "query",
+            "description": "Разрешение принтера, точек на дюйм (72–600): ширина штрихкода подгоняется под целое число\nточек принтера, без него модуль штрихкода 0,33 мм. Годится с обоими форматами.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "label_w_mm",
+            "in": "query",
+            "description": "Ширина наклейки, мм (15–200); только вместе с `label_h_mm`.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "label_h_mm",
+            "in": "query",
+            "description": "Высота наклейки, мм (15–200); только вместе с `label_w_mm`.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "offset_x_mm",
+            "in": "query",
+            "description": "Сдвиг содержимого вправо, мм (от −10 до 10); по умолчанию 0.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "offset_y_mm",
+            "in": "query",
+            "description": "Сдвиг содержимого вниз, мм (от −10 до 10); по умолчанию 0.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "pages",
+            "in": "query",
+            "description": "Какие страницы выгрузить: номера и диапазоны через запятую, `1,3-4` (пробелы и «–»\nдопускаются); без параметра или пусто — все. Неверная запись — 422 `pages`/`invalid`,\nстраницы нет в документе — 422 `pages`/`out_of_range`. Годится с обоими форматами.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF или, для format=png, страницы PNG",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPages"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет заказа или сохранённого чек-листа на этом этапе"
           },
           "default": {
             "description": "Ошибка",
@@ -12306,6 +12544,222 @@
         },
         "additionalProperties": false
       },
+      "Checklist": {
+        "type": "object",
+        "description": "Шаблон копируется целиком, поскольку справочник можно изменить после приёма.\nОтсутствие результата означает, что пункт ещё не заполняли.",
+        "required": [
+          "template",
+          "results",
+          "photos",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecklistPhoto"
+            }
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecklistResult"
+            }
+          },
+          "template": {
+            "$ref": "#/components/schemas/ChecklistTemplate"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistDevice": {
+        "type": "object",
+        "description": "Для одной и той же модели можно сохранить несколько вариантов осмотра.",
+        "required": [
+          "device_type",
+          "brand",
+          "model"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "device_type": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistItem": {
+        "type": "object",
+        "description": "Ключ пункта внутри шаблона уникален, в том числе у повторяющихся разъёмов.",
+        "required": [
+          "key",
+          "label",
+          "group",
+          "icon"
+        ],
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistPhoto": {
+        "type": "object",
+        "description": "Прямоугольник в долях ширины и высоты фото, отсчёт от левого верхнего угла.",
+        "required": [
+          "attachment_id",
+          "description",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "attachment_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "description": {
+            "type": "string"
+          },
+          "height": {
+            "type": "number",
+            "format": "double"
+          },
+          "width": {
+            "type": "number",
+            "format": "double"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistResult": {
+        "type": "object",
+        "required": [
+          "key",
+          "status",
+          "note"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChecklistStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistStamp": {
+        "type": "object",
+        "description": "Кто и когда сохранил эту проверку в последний раз.",
+        "required": [
+          "at",
+          "by"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "by": {
+            "type": "string"
+          }
+        }
+      },
+      "ChecklistStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "defect",
+          "skipped",
+          "absent"
+        ]
+      },
+      "ChecklistTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "items"
+        ],
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/ChecklistDevice",
+            "description": "У универсальных шаблонов привязка отсутствует."
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecklistItem"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChecklistTemplates": {
+        "type": "object",
+        "description": "Пользовательские шаблоны и правки встроенных шаблонов. Начальная версия — 0.",
+        "required": [
+          "version",
+          "templates"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecklistTemplate"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "Client": {
         "type": "object",
         "description": "Клиент.",
@@ -14625,7 +15079,7 @@
       },
       "NewOrder": {
         "type": "object",
-        "description": "Данные приёма устройства.",
+        "description": "Данные приёма устройства. Чек-лист необязателен. Фото в нём должны принадлежать этому черновику.",
         "required": [
           "client",
           "service_point_id",
@@ -14662,6 +15116,16 @@
           "brand": {
             "type": "string",
             "description": "Бренд."
+          },
+          "checklist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Checklist"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "client": {
             "$ref": "#/components/schemas/ClientRef",
@@ -15187,7 +15651,7 @@
       },
       "Order": {
         "type": "object",
-        "description": "Заказ (все колонки, кроме `search_text`). Номер заказа = `id`.",
+        "description": "Номер заказа — `id`. Снимки проверок при приёме (`checklist`) и перед выдачей\n(`outgoing_checklist`) сопровождаются отметкой об авторе и времени последней правки.",
         "required": [
           "paid",
           "settlement",
@@ -15233,7 +15697,11 @@
           "created_at",
           "updated_at",
           "deleted_at",
-          "version"
+          "version",
+          "checklist",
+          "checklist_stamp",
+          "outgoing_checklist",
+          "outgoing_checklist_stamp"
         ],
         "properties": {
           "barcode": {
@@ -15243,6 +15711,26 @@
           "brand": {
             "type": "string",
             "description": "Бренд."
+          },
+          "checklist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Checklist"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checklist_stamp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChecklistStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "client_id": {
             "type": "integer",
@@ -15396,6 +15884,26 @@
           "need_parts": {
             "type": "boolean",
             "description": "Нужны запчасти."
+          },
+          "outgoing_checklist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Checklist"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outgoing_checklist_stamp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChecklistStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "paid": {
             "$ref": "#/components/schemas/Money"
@@ -15933,11 +16441,21 @@
       },
       "OrderPatch": {
         "type": "object",
-        "description": "Частичная правка заказа: не переданное поле не меняется; `null` очищает необязательное поле.",
+        "description": "Частичная правка заказа. Не переданное поле не меняется, `null` очищает необязательное поле.\nПроверки при приёме (`checklist`) и перед выдачей (`outgoing_checklist`) меняются независимо.",
         "properties": {
           "brand": {
             "type": "string",
             "description": "Бренд."
+          },
+          "checklist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Checklist"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "client_id": {
             "type": "integer",
@@ -16056,6 +16574,16 @@
           "need_parts": {
             "type": "boolean",
             "description": "Нужны запчасти."
+          },
+          "outgoing_checklist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Checklist"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pickup_point_id": {
             "type": [

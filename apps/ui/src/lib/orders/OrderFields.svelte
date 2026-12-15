@@ -98,6 +98,7 @@
 		onflashend,
 		onopenclient,
 		comments,
+		checklist,
 		warrantyCases,
 		onwarranty
 	}: {
@@ -134,6 +135,7 @@
 		onopenclient?: (e: MouseEvent) => void;
 		/** Записи мастеров идут рядом с внутренней заметкой. */
 		comments?: Snippet;
+		checklist?: Snippet;
 		warrantyCases: WarrantyCases;
 		onwarranty: (e: MouseEvent) => void;
 	} = $props();
@@ -930,6 +932,7 @@
 			</section>
 			{@render deviceSummary()}
 		{/if}
+		{#if checklist}<div class="inspection">{@render checklist()}</div>{/if}
 	</Card>
 	{#if order.client_part !== null}
 		<Callout tone="info"
@@ -1043,6 +1046,9 @@
 {/if}
 
 <style>
+	.inspection {
+		margin-top: var(--space-2);
+	}
 	.fields.panel {
 		gap: var(--space-2);
 	}

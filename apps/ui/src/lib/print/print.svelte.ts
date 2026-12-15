@@ -56,9 +56,11 @@ export const forOrder = (kind: DocumentKind): boolean =>
 
 export const documentName = (kind: DocumentKind): string => ru.print.documents[kind];
 
+export const checklistTitle = (stage: 'intake' | 'outgoing') =>
+	stage === 'intake' ? 'Чек-лист при приёме' : 'Чек-лист при выдаче';
 /** The title of a document: of the order, a sample of a document of an order, or the document itself. */
 export function documentTitle(kind: DocumentKind, target: DocumentTarget): string {
-	const name = documentName(kind);
+	const name = target.checklist ? checklistTitle(target.checklist) : documentName(kind);
 	if (kind === 'cell_sticker' && target.rackId !== undefined)
 		return target.shelf !== undefined && target.cell !== undefined
 			? ru.print.cellSticker(target.code ?? '')
@@ -150,6 +152,7 @@ export interface PreviewRequest {
  * being sent tell their documents apart by it.
  */
 export function targetKey(t: DocumentTarget): string {
+	if (t.checklist) return 'o' + t.orderId + ':checklist:' + t.checklist;
 	if (t.orderId !== undefined)
 		return t.intakeCopies ? `o${t.orderId}:intake${t.intakeCopies}` : `o${t.orderId}`;
 	if (t.rackId === undefined) return '';
@@ -210,9 +213,15 @@ export function openPreview(
 export function previewPages(
 	kind: DocumentKind,
 	target: DocumentTarget,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	pages?: string
 ): Promise<DocumentPages> {
-	return documentPages(kind, target, { ...documentOptions(kind), dpi: PREVIEW_DPI }, signal);
+	return documentPages(
+		kind,
+		target,
+		withPages({ ...documentOptions(kind), dpi: PREVIEW_DPI }, pages),
+		signal
+	);
 }
 
 /** The options of a document with the pages chosen in the preview; none chosen — the whole document. */

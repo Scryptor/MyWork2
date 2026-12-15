@@ -139,3 +139,87 @@ it.each(['order.payment_added', 'order.payment_removed', 'order.settlement_chang
 		expect(historyItems([entry(3, action)])[0]?.icon).toBe(Banknote);
 	}
 );
+
+describe('Изменения чек-листа в истории заказа', () => {
+	const sheet = {
+		template: {
+			id: 'local',
+			name: 'Скрытое название формы',
+			items: ['Wi-Fi', 'Корпус', 'Экран'].map((label, i) => ({
+				key: String(i),
+				label,
+				group: 'Тест',
+				icon: 'screen'
+			}))
+		},
+		results: [
+			{ key: '0', status: 'ok', note: '' },
+			{ key: '1', status: 'skipped', note: '' },
+			{ key: '2', status: 'defect', note: 'Личное пояснение' }
+		],
+		photos: [
+			{ attachment_id: 4597, description: 'Скрытое описание', x: 0, y: 0, width: 1, height: 1 }
+		],
+		note: 'Скрытое примечание'
+	};
+
+	it('при приёме в первую очередь показывает дефект и ограничивает число пунктов', () => {
+		const created = {
+			...entry(1, 'order.created', { checklist: sheet }),
+			summary: 'Заказ № 7 принят, заполнен чек-лист при приёме'
+		};
+		const [item] = historyItems([created]);
+		expect(item?.who).toBe('Администратор');
+		expect(item?.text).toBe(
+			created.summary + ' · Экран — Дефект, Wi-Fi — Исправно, ещё 1 · 1 фото'
+		);
+		expect(statusTimeline([created])[0]?.text).toBe(created.summary);
+	});
+
+	it('различает этапы, снятие отдельной отметки и удаление всей проверки', () => {
+		const changed = {
+			...sheet,
+			results: [{ ...sheet.results[0]! }, { key: '2', status: 'ok', note: '' }],
+			photos: []
+		};
+		const updated = entry(3, 'order.updated', {
+			changes: {
+				checklist: [sheet, changed],
+				outgoing_checklist: [sheet, null]
+			}
+		});
+		expect(historyItems([updated])[0]?.text).toBe(
+			'Запись 3 · Приём · Корпус — Пропущено → отметка снята, Экран — Дефект → Исправно · Фото 1 → 0 · Выдача · проверка удалена'
+		);
+	});
+
+	it('при замене пункта с тем же ключом не приписывает новому пункту прежний результат', () => {
+		const changed = {
+			...sheet,
+			template: {
+				...sheet.template,
+				items: sheet.template.items.map((i) => (i.key === '2' ? { ...i, label: 'Камера' } : i))
+			},
+			results: sheet.results.filter((r) => r.key !== '2')
+		};
+		const updated = entry(3, 'order.updated', {
+			changes: { outgoing_checklist: [sheet, changed] }
+		});
+		const text = historyItems([updated])[0]?.text;
+		expect(text).toContain('Экран — пункт удалён');
+		expect(text).not.toContain('Камера — Дефект');
+	});
+
+	it('игнорирует повреждённые данные и не выводит содержание пояснений и идентификаторы фото', () => {
+		const cases: AuditEntry['details'][] = [
+			{ checklist: [sheet, {}] },
+			{ checklist: [sheet] },
+			{ checklist: [true, null] },
+			{ outgoing_checklist: [sheet, { ...sheet, note: 'Другое пояснение' }] },
+			{ checklist: [sheet, { ...sheet, results: [...sheet.results].reverse() }] }
+		];
+		for (const changes of cases) {
+			expect(historyItems([entry(3, 'order.updated', { changes })])[0]?.text).toBe('Запись 3');
+		}
+	});
+});

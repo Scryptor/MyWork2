@@ -266,3 +266,13 @@ describe('cell and rack stickers', () => {
 		expect(sent(fn).path).toBe('/api/v1/stock/racks/3/stickers');
 	});
 });
+
+it('разделяет печать проверки при приёме и при выдаче и передаёт выбор листов', async () => {
+	const png = stubFetch(() => Response.json({ pages: [] }));
+	await documentPages('intake_act', { orderId: 37, checklist: 'outgoing' }, { dpi: 110 });
+	expect(sent(png).path).toMatch(/\/orders\/37\/checklist\/outgoing\/document$/);
+	const pdf = stubFetch(() => new Response('%PDF'));
+	await documentPdf('intake_act', { orderId: 37, checklist: 'intake' }, { pages: '1' });
+	expect(sent(pdf).path).toMatch(/\/orders\/37\/checklist\/intake\/document$/);
+	expect(sent(pdf).params).toEqual({ format: 'pdf', pages: '1' });
+});

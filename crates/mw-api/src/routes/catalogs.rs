@@ -3,9 +3,9 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use mw_core::{
-    AppSettings, CatalogUsage, DictionaryItem, DictionaryItemPatch, DictionaryMerge,
-    DictionaryRename, DictionaryStockPreview, NewStatus, RewriteResult, ServicePoint,
-    ServicePointPatch, SettingsPatch, Status, StatusPatch,
+    AppSettings, CatalogUsage, ChecklistTemplates, DictionaryItem, DictionaryItemPatch,
+    DictionaryMerge, DictionaryRename, DictionaryStockPreview, NewStatus, RewriteResult,
+    ServicePoint, ServicePointPatch, SettingsPatch, Status, StatusPatch,
 };
 use mw_domain::dictionary::DictionaryKind;
 
@@ -47,6 +47,40 @@ pub(super) async fn update_settings(
     Json(patch): Json<SettingsPatch>,
 ) -> Result<Json<AppSettings>, ApiError> {
     Ok(Json(state.core.update_settings(&actor, patch).await?))
+}
+
+/// Шаблоны чек-листов предприятия, включая изменения встроенных.
+#[utoipa::path(
+    get,
+    path = "/api/v1/checklist-templates",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    responses((status = 200, description = "Версия и шаблоны", body = ChecklistTemplates))
+)]
+pub(super) async fn checklist_templates(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Json<ChecklistTemplates>, ApiError> {
+    Ok(Json(state.core.checklist_templates(&actor).await?))
+}
+
+/// Обновление библиотеки шаблонов с проверкой версии (право settings_manage).
+#[utoipa::path(
+    put,
+    path = "/api/v1/checklist-templates",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    request_body = ChecklistTemplates,
+    responses((status = 200, description = "Сохранённая версия", body = ChecklistTemplates))
+)]
+pub(super) async fn save_checklist_templates(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Json(data): Json<ChecklistTemplates>,
+) -> Result<Json<ChecklistTemplates>, ApiError> {
+    Ok(Json(
+        state.core.save_checklist_templates(&actor, data).await?,
+    ))
 }
 
 /// Список статусов заказов в заданном порядке.

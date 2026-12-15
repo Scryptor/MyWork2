@@ -59,6 +59,12 @@ function onKeydown(e: KeyboardEvent) {
 
 /** Stack of open overlays: tells hotkeys to stand down and closes the top panel on Esc. */
 export const layers = {
+	dismissPopups() {
+		for (const entry of [...stack].reverse()) {
+			if (entry.kind !== 'popup') break;
+			entry.close();
+		}
+	},
 	/** `element`: of a modal or a panel, read when needed (it may render after the layer opens). */
 	open(kind: LayerKind, close: () => void, element?: () => Element | null): () => void {
 		if (!listening) {

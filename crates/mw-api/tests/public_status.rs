@@ -40,12 +40,27 @@ async fn only_current_status_is_visible_with_an_enabled_link() {
     for api in apis(Listen::Network).await {
         let auth = api.admin_token().await;
         let admin = Actor::unrestricted("Тест");
-        let created = create_order(
-            &api,
-            &auth,
-            new_order("ТестовоеИмя", "", "НевидимаяМарка", "СкрытаяМодель"),
-        )
-        .await;
+        let mut input = new_order("ТестовоеИмя", "", "НевидимаяМарка", "СкрытаяМодель");
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(20, 20)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        let photo = api
+            .core
+            .add_draft_attachment(&admin, "private", "private-image.png", picture.into_inner())
+            .await
+            .unwrap();
+        input["attachment_draft"] = json!("private");
+        input["checklist"] = json!({
+            "template":{"id":"phone","name":"СкрытыйШаблон","items":[
+                {"key":"screen","label":"Экран","group":"Корпус","icon":"display"}
+            ]},
+            "results":[{"key":"screen","status":"defect","note":"СкрытаяПроверка"}],
+            "note":"СкрытаяЗаметка",
+            "photos":[{"attachment_id":photo.id,"description":"СкрытыйДефект","x":0.0,"y":0.0,"width":1.0,"height":1.0}]
+        });
+        let created = create_order(&api, &auth, input).await;
+        assert_eq!(created["checklist"]["photos"][0]["attachment_id"], photo.id);
         let id = created["id"].as_i64().unwrap();
         let key = order::Entity::find_by_id(id)
             .one(api.core.db())
@@ -102,6 +117,13 @@ async fn only_current_status_is_visible_with_an_enabled_link() {
             "ТестовоеИмя",
             "НевидимаяМарка",
             "СкрытаяМодель",
+            "СкрытыйШаблон",
+            "СкрытаяПроверка",
+            "СкрытаяЗаметка",
+            "СкрытыйДефект",
+            "private-image.png",
+            "checklist",
+            "attachment_id",
         ] {
             assert!(!html.contains(private));
         }

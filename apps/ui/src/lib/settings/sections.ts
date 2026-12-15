@@ -5,6 +5,7 @@ import FileText from '@lucide/svelte/icons/file-text';
 import FolderInput from '@lucide/svelte/icons/folder-input';
 import Info from '@lucide/svelte/icons/info';
 import Keyboard from '@lucide/svelte/icons/keyboard';
+import ListChecks from '@lucide/svelte/icons/list-checks';
 import ListOrdered from '@lucide/svelte/icons/list-ordered';
 import MapPin from '@lucide/svelte/icons/map-pin';
 import Network from '@lucide/svelte/icons/network';
@@ -31,6 +32,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{ id: 'appearance', label: ru.settings.appearance, icon: Palette, href: 'settings/appearance' },
 	{ id: 'shortcuts', label: ru.shortcuts.settings, icon: Keyboard, href: 'settings/shortcuts' },
 	{ id: 'orders', label: ru.settings.ordersTitle, icon: ListOrdered, href: 'settings/orders' },
+	{
+		id: 'checklists',
+		label: ru.settings.checklists,
+		icon: ListChecks,
+		href: 'settings/checklists'
+	},
 	{ id: 'documents', label: ru.settings.documents, icon: FileText, href: 'settings/documents' },
 	{ id: 'print', label: ru.settings.print, icon: Printer, href: 'settings/print' },
 	{

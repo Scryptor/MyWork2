@@ -688,3 +688,11 @@ describe('createStockMedia', () => {
 		expect(messages()).toContain('У позиции не больше 3 фото');
 	});
 });
+
+it('для разметки возвращает именно загруженный снимок, даже когда параллельно пришёл другой', async () => {
+	const m = createOrderMedia(7, fakeApi());
+	const selected = m.addPhoto(file('скол.png'));
+	await m.add([file('следующий.png')]);
+	expect((await selected)?.name).toBe('скол.png');
+	expect(m.photos.at(-1)?.name).toBe('следующий.png');
+});

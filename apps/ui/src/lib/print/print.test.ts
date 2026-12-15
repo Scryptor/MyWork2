@@ -38,6 +38,7 @@ import {
 	menuDocuments,
 	openPreview,
 	preview,
+	previewPages,
 	printDocument,
 	printDocuments,
 	batch,
@@ -900,4 +901,29 @@ describe('the sticker of a cell', () => {
 		preview.close();
 		expect(preview.current).toBeNull();
 	});
+});
+
+it('различает акт и два чек-листа одного заказа в очереди печати', () => {
+	const target = { orderId: 15 };
+	openPreview('intake_act', target);
+	openPreview('intake_act', { ...target, checklist: 'intake' });
+	openPreview('intake_act', { ...target, checklist: 'outgoing' });
+	preview.close();
+	expect(preview.current?.target.checklist).toBe('intake');
+	preview.close();
+	expect(preview.current?.target.checklist).toBe('outgoing');
+	expect(documentTitle('intake_act', preview.current!.target)).toMatch(/Чек-лист.*выдач.*15/);
+	preview.reset();
+});
+
+it('запрашивает только первую страницу при предпросмотре сводки без фотографий', async () => {
+	const controller = new AbortController();
+	const target = { orderId: 42, checklist: 'intake' } as const;
+	await previewPages('intake_act', target, controller.signal, '1');
+	expect(documents.documentPages).toHaveBeenCalledWith(
+		'intake_act',
+		target,
+		expect.objectContaining({ pages: '1' }),
+		controller.signal
+	);
 });

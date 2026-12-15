@@ -1,0 +1,251 @@
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/svelte';
+import { Tooltip } from 'bits-ui';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { ChecklistDevice } from '$api/ChecklistDevice';
+import type { ChecklistTemplate } from '$api/ChecklistTemplate';
+import type { ChecklistTemplates } from '$api/ChecklistTemplates';
+import { ApiError } from '#lib/api/client.js';
+import { loadTemplates, saveTemplates } from '#lib/api/checklists.js';
+import { builtins } from './catalog.js';
+import TemplateLibrary from './TemplateLibrary.svelte';
+
+const can = vi.hoisted(() => vi.fn());
+vi.mock('#lib/app/context.svelte.js', () => ({ app: { can } }));
+vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn(async () => []) }));
+vi.mock('#lib/api/checklists.js', () => ({ loadTemplates: vi.fn(), saveTemplates: vi.fn() }));
+
+const original: ChecklistTemplate = { id: 'a', name: 'Киоск', items: [builtins[0]!.items[0]!] };
+const other = { ...original, id: 'b', name: 'Браслет' };
+const conflict = new ApiError(409, 'conflict', 'Версия изменилась', null);
+function show(
+	settings = true,
+	current: ChecklistTemplate = original,
+	device?: ChecklistDevice,
+	stored: ChecklistTemplate[] = [original]
+) {
+	const onchange = vi.fn<(v: ChecklistTemplates) => void>();
+	const onselect = vi.fn<(v: ChecklistTemplate) => void>();
+	render(
+		TemplateLibrary,
+		{
+			settings,
+			device,
+			library: { templates: stored, version: 1 },
+			current,
+			templates: [...builtins, ...stored],
+			onchange,
+			onselect,
+			onclose: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	return { onchange, onselect };
+}
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	can.mockReturnValue(true);
+	Element.prototype.scrollIntoView ??= () => {};
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.releasePointerCapture ??= () => {};
+	vi.mocked(saveTemplates).mockImplementation(async (data) => ({
+		...data,
+		version: data.version + 1
+	}));
+});
+
+async function rename() {
+	const calls = show();
+	await fireEvent.click(await screen.findByLabelText('Редактировать Киоск'));
+	await fireEvent.input(await screen.findByLabelText('Название шаблона'), {
+		target: { value: 'Киоск новый' }
+	});
+	return calls;
+}
+const submit = async () =>
+	fireEvent.click(await screen.findByRole('button', { name: 'Сохранить шаблон' }));
+
+it('обозначает текущий шаблон и считает результаты фильтра', async () => {
+	show(false);
+	expect(await screen.findByLabelText('Применить шаблон Киоск')).toHaveAttribute(
+		'aria-current',
+		'true'
+	);
+	await fireEvent.input(screen.getByLabelText('Найти шаблон'), { target: { value: 'КИОСК' } });
+	expect(screen.getByText('1 из 12')).toBeInTheDocument();
+	expect(screen.queryByLabelText('Применить шаблон Ноутбук')).toBeNull();
+});
+
+it('при конфликте другой формы сохраняет обе правки и использует свежую версию', async () => {
+	const { onchange, onselect } = await rename();
+	vi.mocked(saveTemplates).mockRejectedValueOnce(conflict);
+	vi.mocked(loadTemplates).mockResolvedValueOnce({ templates: [original, other], version: 2 });
+	await submit();
+	await waitFor(() => expect(onchange).toHaveBeenCalled());
+	expect(onselect).not.toHaveBeenCalled();
+	expect(onchange).toHaveBeenLastCalledWith({
+		version: 3,
+		templates: expect.arrayContaining([other, { ...original, name: 'Киоск новый' }])
+	});
+	expect(saveTemplates).toHaveBeenLastCalledWith({
+		version: 2,
+		templates: expect.arrayContaining([other, { ...original, name: 'Киоск новый' }])
+	});
+});
+
+it('при одновременной правке одной формы предлагает отдельную копию и сохраняет чужую версию', async () => {
+	const { onselect, onchange } = await rename();
+	const remote = { ...original, name: 'Вторая смена' };
+	vi.mocked(saveTemplates).mockRejectedValueOnce(conflict);
+	vi.mocked(loadTemplates).mockResolvedValueOnce({ templates: [remote], version: 2 });
+	await submit();
+	const copy = await screen.findByRole('button', { name: 'Сохранить копию' });
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Киоск новый');
+	expect(onselect).not.toHaveBeenCalled();
+	await fireEvent.click(copy);
+	await waitFor(() => expect(onchange).toHaveBeenCalledTimes(2));
+	const value = onchange.mock.calls[1]![0].templates[1]!;
+	expect(value.id).not.toBe('a');
+	expect(value.name).toContain('Киоск новый');
+	expect(saveTemplates).toHaveBeenLastCalledWith({ version: 2, templates: [remote, value] });
+});
+
+it('повтор после обрыва связи не теряет черновик и не дублирует запись', async () => {
+	const { onselect, onchange } = await rename();
+	vi.mocked(saveTemplates).mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+	await submit();
+	expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи');
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Киоск новый');
+	await submit();
+	await waitFor(() => expect(onchange).toHaveBeenCalled());
+	expect(onselect).not.toHaveBeenCalled();
+	expect(vi.mocked(saveTemplates).mock.calls[0]).toEqual(vi.mocked(saveTemplates).mock.calls[1]);
+});
+
+it('не удаляет заново изменённую форму и отменяет подтверждение без записи', async () => {
+	const { onchange } = show();
+	await fireEvent.click(await screen.findByLabelText('Удалить Киоск'));
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отмена' })
+	);
+	expect(saveTemplates).not.toHaveBeenCalled();
+	await fireEvent.click(await screen.findByLabelText('Удалить Киоск'));
+	const latest = { version: 2, templates: [{ ...original, name: 'Правка мастера' }] };
+	vi.mocked(saveTemplates).mockRejectedValueOnce(conflict);
+	vi.mocked(loadTemplates).mockResolvedValueOnce(latest);
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Удалить' })
+	);
+	expect(await screen.findByRole('alert')).toHaveTextContent(/измен/);
+	expect(onchange).toHaveBeenCalledWith(latest);
+	expect(saveTemplates).toHaveBeenCalledTimes(1);
+});
+
+const device: ChecklistDevice = { device_type: 'Ноутбук', brand: 'Орион', model: 'Серия 3' };
+const linked: ChecklistTemplate = { ...original, device };
+const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+
+it('предлагает готовые шаблоны для модели первым разделом, ищет по бренду и модели', async () => {
+	show(false, original, device, [other, linked]);
+	expect(await screen.findByRole('heading', { name: 'Для Орион Серия 3' })).toBeVisible();
+	expect(screen.getAllByLabelText(/^Применить шаблон /)[0]).toHaveAccessibleName(
+		'Применить шаблон Киоск'
+	);
+	expect(screen.queryByLabelText('Редактировать Киоск')).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Новый шаблон' })).toBeNull();
+	await fireEvent.input(screen.getByLabelText('Найти шаблон'), {
+		target: { value: 'сеРИя оРИОН' }
+	});
+	expect(screen.getByText('1 из 13')).toBeVisible();
+	expect(screen.getByLabelText('Применить шаблон Киоск')).toBeVisible();
+});
+
+it('делает отдельный шаблон с текущими разъёмами и привязкой к модели заказа', async () => {
+	const items = [{ key: 'usb-a-left-1', icon: 'usb-a', label: 'USB-A · слева', group: 'Разъёмы' }];
+	const { onselect } = show(false, { ...original, items }, device);
+	await click('Сохранить как шаблон');
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Орион Серия 3');
+	expect(screen.getByRole('checkbox', { name: 'Предлагать для Орион Серия 3' })).toBeChecked();
+	await submit();
+	await waitFor(() => expect(onselect).toHaveBeenCalled());
+	const value = onselect.mock.calls[0]![0];
+	expect(value.id).not.toBe(original.id);
+	expect(value).toMatchObject({ name: 'Орион Серия 3', items, device });
+	expect(saveTemplates).toHaveBeenCalledWith({ version: 1, templates: [original, value] });
+});
+
+it('не связывает копию с другой моделью и позволяет отключить предложение', async () => {
+	const { onselect } = show(false, { ...linked, device: { ...device, brand: 'Иная' } }, device);
+	await click('Сохранить как шаблон');
+	await fireEvent.click(screen.getByRole('checkbox', { name: 'Предлагать для Орион Серия 3' }));
+	await submit();
+	await waitFor(() => expect(onselect).toHaveBeenCalled());
+	expect(onselect.mock.calls[0]![0].device).toBeUndefined();
+});
+
+it('сохраняет локальную привязку без права менять общие шаблоны', async () => {
+	can.mockReturnValue(false);
+	const { onselect } = show(false, linked, { ...device, model: 'Новая' });
+	await screen.findByLabelText('Найти шаблон');
+	expect(screen.queryByRole('button', { name: 'Сохранить как шаблон' })).toBeNull();
+	await click('Изменить только в заказе');
+	expect(screen.queryByRole('checkbox', { name: /Предлагать/ })).toBeNull();
+	await click('Применить к заказу');
+	expect(onselect).toHaveBeenCalledWith(linked);
+	expect(saveTemplates).not.toHaveBeenCalled();
+});
+
+it('открывает список в настройках без диалога, даёт просмотреть состав без прав записи', async () => {
+	can.mockReturnValue(false);
+	show(true, original, undefined, [linked]);
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(
+		screen.queryByRole('button', {
+			name: /Изменить только|Сохранить как|Новый шаблон|Копировать|Удалить|Редактировать/
+		})
+	).toBeNull();
+	await click('Посмотреть Киоск');
+	const view = within(await screen.findByRole('dialog'));
+	expect(view.getByText(original.items[0]!.label)).toBeVisible();
+	expect(view.queryByRole('button', { name: 'Сохранить шаблон' })).toBeNull();
+});
+
+it('копирование из настроек не назначает второй шаблон для той же модели без явного выбора', async () => {
+	show(true, original, undefined, [linked]);
+	await click('Копировать Киоск');
+	expect(await screen.findByRole('checkbox', { name: 'Предлагать для модели' })).not.toBeChecked();
+	await submit();
+	await waitFor(() => expect(saveTemplates).toHaveBeenCalled());
+	expect(vi.mocked(saveTemplates).mock.calls[0]![0].templates[1]!.device).toBeUndefined();
+});
+
+it('не меняет порядок при сохранении ранее созданного шаблона', async () => {
+	show(true, original, undefined, [original, other]);
+	await click('Редактировать Киоск');
+	await submit();
+	expect(saveTemplates).toHaveBeenCalledWith({ version: 1, templates: [original, other] });
+});
+
+it('при лимите мастерской позволяет менять сохранённые шаблоны, а встроенные открывает для просмотра', async () => {
+	const stored = Array.from({ length: 64 }, (_, i) => ({
+		...original,
+		id: 'saved' + i,
+		name: 'Тест ' + i
+	}));
+	show(true, original, undefined, stored);
+	expect(screen.getByRole('button', { name: 'Новый шаблон' })).toBeDisabled();
+	expect(screen.getByLabelText('Копировать Тест 0')).toBeDisabled();
+	expect(screen.getByLabelText('Редактировать Тест 0')).toBeEnabled();
+	expect(screen.getByLabelText('Посмотреть Телефон')).toBeEnabled();
+	expect(screen.getByRole('status')).toHaveTextContent('64');
+});
+
+it('при неполных данных о модели сохраняет выбранный состав как универсальный', async () => {
+	const { onselect } = show(false, linked);
+	await click('Сохранить как шаблон');
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Киоск');
+	expect(screen.queryByRole('checkbox', { name: /Предлагать/ })).toBeNull();
+	await submit();
+	await waitFor(() => expect(onselect).toHaveBeenCalled());
+	expect(onselect.mock.calls[0]![0].device).toBeUndefined();
+});

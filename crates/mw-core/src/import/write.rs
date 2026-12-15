@@ -568,6 +568,8 @@ async fn write_orders(
             completeness: o.completeness.clone(),
             device_condition: o.device_condition.clone(),
             client_part: None,
+            checklist: None,
+            outgoing_checklist: None,
             malfunction: o.malfunction.clone(),
             work_done: o.work_done.clone(),
             internal_comment: o.internal_comment.clone(),

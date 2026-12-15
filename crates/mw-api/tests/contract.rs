@@ -212,8 +212,11 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 181, "{ops:#?}");
+    assert_eq!(ops.len(), 184, "{ops:#?}");
     for expected in [
+        "GET /api/v1/checklist-templates",
+        "PUT /api/v1/checklist-templates",
+        "GET /api/v1/orders/{id}/checklist/{stage}/document",
         "GET /api/v1/orders/handoff-people",
         "GET /api/v1/reports/handoffs",
         "GET /api/v1/reports/handoffs/details",

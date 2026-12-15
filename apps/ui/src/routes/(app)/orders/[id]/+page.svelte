@@ -63,6 +63,7 @@
 	import { createOrderMedia, type OrderMedia } from '#lib/orders/photos.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
 	import { deviceOf } from '#lib/orders/view.js';
+	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -435,6 +436,13 @@
 			ontake={(f) => ed.take(f)}
 			onflashend={(f) => ed.endFlash(f)}
 		>
+			{#snippet checklist()}
+				{#if media}<ChecklistButton
+						editor={ed}
+						{media}
+						readonly={!canEdit || !!ed.order.deleted_at}
+					/>{/if}
+			{/snippet}
 			{#snippet comments()}
 				<OrderComments
 					orderId={ed.order.id}
@@ -654,6 +662,9 @@
 							>
 						{/if}
 						<PrintMenu
+							intakeCheck={!!order.checklist}
+							outgoingCheck={!!order.outgoing_checklist}
+							oncheck={(stage) => void orderActions.preview('intake_act', ['intake_act'], stage)}
 							{issued}
 							boughtOut={orderActions.boughtOut}
 							wasIssued={order.issued_at !== null}
@@ -661,7 +672,9 @@
 							onprint={(kind, copies) => void orderActions.print(kind, copies)}
 							onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}
 						/>
-						{#if !display.narrow}<DeleteOrderButton actions={orderActions} />{/if}
+						{#if !display.narrow && orderActions.canDelete}
+							<DeleteOrderButton onclick={() => (orderActions.deleteOpen = true)} />
+						{/if}
 						{#if menu.length > 0}
 							<DropdownMenu items={menu} label={t.moreActions}>
 								{#snippet trigger(props)}

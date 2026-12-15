@@ -3,6 +3,8 @@ import MapPin from '@lucide/svelte/icons/map-pin';
 import Warehouse from '@lucide/svelte/icons/warehouse';
 import type { Component } from 'svelte';
 import type { AuditEntry } from '$api/AuditEntry';
+import type { Checklist } from '$api/Checklist';
+import { labels, readChecklist } from '#lib/checklists/inspection.js';
 
 /** Entries that move things between the stock and an order: they carry the warehouse icon. */
 const STOCK_ACTIONS = ['order.part_added', 'order.part_returned', 'order.costs_split'];
@@ -16,18 +18,73 @@ function actionIcon(action: string): Component | undefined {
 	return undefined;
 }
 
-/** History lines for `Timeline`: the server writes the text of each entry in Russian. */
-export function historyItems(entries: readonly AuditEntry[]): {
-	id: number;
-	at: string;
-	who: string;
-	text: string;
-	icon?: Component;
-}[] {
-	return entries.map((e) => {
-		const icon = actionIcon(e.action);
-		return { id: e.id, at: e.at, who: e.user_name, text: e.summary, ...(icon ? { icon } : {}) };
-	});
+/** В истории показываем только суть правки. Текст пояснений и описания фото остаются в форме. */
+function checklistDelta(before: Checklist | null, after: Checklist): string {
+	const old = new Map(before?.results.map((r) => [r.key, r.status]));
+	const current = new Map(after.results.map((r) => [r.key, r.status]));
+	const changes: string[] = [];
+	const defects: string[] = [];
+	for (const item of before?.template.items ?? []) {
+		if (!after.template.items.some((i) => i.key === item.key && i.label === item.label)) {
+			changes.push(`${item.label} — пункт удалён`);
+			old.delete(item.key);
+		}
+	}
+	for (const { key, label } of after.template.items) {
+		const previous = old.get(key);
+		const status = current.get(key);
+		if (previous === status) continue;
+		const from = previous ? labels[previous] + ' → ' : '';
+		const to = status ? labels[status] : 'отметка снята';
+		const list = status === 'defect' ? defects : changes;
+		list.push(`${label} — ${from}${to}`);
+	}
+	const all = [...defects, ...changes];
+	const short = all.slice(0, 2);
+	if (all.length > 2) short.push(`ещё ${all.length - 2}`);
+	const count = after.photos.length;
+	const details = [short.join(', ')];
+	if (before && count !== before.photos.length)
+		details.push(`Фото ${before.photos.length} → ${count}`);
+	else if (!before && count) details.push(`${count} фото`);
+	return details.filter(Boolean).join(' · ');
+}
+
+function historyText(e: AuditEntry): string {
+	const d = e.details;
+	if (!d || typeof d !== 'object' || Array.isArray(d)) return e.summary;
+	if (e.action === 'order.created') {
+		const sheet = readChecklist(d.checklist);
+		return sheet ? [e.summary, checklistDelta(null, sheet)].filter(Boolean).join(' · ') : e.summary;
+	}
+	const edits = d.changes;
+	if (e.action !== 'order.updated' || !edits || typeof edits !== 'object' || Array.isArray(edits))
+		return e.summary;
+	const parts = [e.summary];
+	const both = edits.checklist && edits.outgoing_checklist;
+	for (const [key, stage] of [
+		['checklist', 'Приём'],
+		['outgoing_checklist', 'Выдача']
+	] as const) {
+		const pair = edits[key];
+		if (!Array.isArray(pair) || pair.length !== 2) continue;
+		const before = readChecklist(pair[0]);
+		const after = readChecklist(pair[1]);
+		if ((!before && pair[0] !== null) || (!after && pair[1] !== null) || (!before && !after))
+			continue;
+		const text = after ? checklistDelta(before, after) : 'проверка удалена';
+		if (text) parts.push(both ? `${stage} · ${text}` : text);
+	}
+	return parts.join(' · ');
+}
+
+function historyLine(e: AuditEntry, text: string) {
+	const icon = actionIcon(e.action);
+	return { id: e.id, at: e.at, who: e.user_name, text, ...(icon ? { icon } : {}) };
+}
+
+export function historyItems(entries: readonly AuditEntry[]) {
+	return entries.map((e) => historyLine(e, historyText(e)));
 }
 
 function statusMove(e: AuditEntry): { from: number; to: number } | null {
@@ -64,7 +121,9 @@ const TIMELINE_ACTIONS = [
 ];
 
 export function statusTimeline(entries: readonly AuditEntry[]) {
-	return historyItems(entries.filter((e) => TIMELINE_ACTIONS.includes(e.action)));
+	return entries
+		.filter((e) => TIMELINE_ACTIONS.includes(e.action))
+		.map((e) => historyLine(e, e.summary));
 }
 
 /** A fresh first page over the entries shown: new ones on top, each entry once, newest first. */

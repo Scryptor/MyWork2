@@ -155,3 +155,22 @@ it('закрытие диалога посреди обработки Esc не �
 		panel();
 	}
 });
+
+it('перед мастером закрывает подсказки полей текущей формы, не затрагивая саму форму', () => {
+	const closed: string[] = [];
+	const panel = layers.open('panel', () => closed.push('panel'));
+	const hidden = layers.open('popup', () => closed.push('hidden'));
+	const form = layers.open('modal', () => closed.push('form'));
+	const a = layers.open('popup', () => closed.push('type'));
+	const b = layers.open('popup', () => closed.push('brand'));
+	try {
+		layers.dismissPopups();
+		expect(closed).toEqual(['brand', 'type']);
+	} finally {
+		b();
+		a();
+		form();
+		hidden();
+		panel();
+	}
+});

@@ -54,6 +54,8 @@ const NULLABLE: &[(&str, &str)] = &[
     ("OrderPatch", "master_user_id"),
     ("OrderPatch", "issued_at"),
     ("OrderPatch", "client_part"),
+    ("OrderPatch", "checklist"),
+    ("OrderPatch", "outgoing_checklist"),
     ("OrderPatch", "estimate_from"),
     ("OrderPatch", "estimate_to"),
     ("OrderPatch", "final_price"),
@@ -305,7 +307,14 @@ where
     let mut expected = props.clone();
     let decl = T::decl(&cfg());
     if name == "NewOrder" {
-        // Прежние клиенты API присылают заказы без отметки о запчасти.
+        // Прежние клиенты API не передают чек-лист и отметку о запчасти.
+        assert!(expected.remove("checklist"));
+        assert_eq!(ts_field_type(&decl, "checklist"), "Checklist | null");
+        assert!(
+            schema["properties"]["checklist"]
+                .to_string()
+                .contains("\"null\"")
+        );
         assert!(expected.remove("client_part"));
         assert_eq!(ts_field_type(&decl, "client_part"), "string | null");
         assert!(
@@ -447,7 +456,7 @@ fn request_bodies_agree_on_required_fields() {
         "estimate_to": null,
         "prepayment": 1000, "payment_method": "cash", "payment_time": "11:15:00",
         "warranty": "30 дней", "need_call": false, "need_parts": false,
-        "attachment_draft": null, "request_key": null
+        "attachment_draft": null, "request_key": null, "checklist": null
     }));
 }
 

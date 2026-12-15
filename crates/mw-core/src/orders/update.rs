@@ -484,6 +484,38 @@ impl Core {
         apply!(d, m, need_call, "нужно позвонить", patch.need_call);
         apply!(d, m, need_parts, "требует заказа", patch.need_parts);
 
+        let now = self.now();
+        for (field, label, column, change) in [
+            (
+                "checklist",
+                "чек-лист при приёме",
+                &mut m.checklist,
+                patch.checklist,
+            ),
+            (
+                "outgoing_checklist",
+                "чек-лист при выдаче",
+                &mut m.outgoing_checklist,
+                patch.outgoing_checklist,
+            ),
+        ] {
+            let Some(new) = change else {
+                continue;
+            };
+            let old = crate::checklists::previous(column.as_deref())?;
+            match (&old, &new) {
+                (None, None) => continue,
+                (Some(before), Some(after)) if before.unchanged(after) => continue,
+                _ => {}
+            }
+            if let Some(c) = &new {
+                c.check(self, tx, field, crate::checklists::PhotoOwner::Order(id))
+                    .await?;
+            }
+            d.note(field, label, json!(old), json!(new));
+            *column = new.as_ref().map(|c| c.snapshot(actor, now)).transpose()?;
+        }
+
         if d.changes.is_empty() && moved.is_none() {
             return Ok((current.into(), false));
         }
@@ -608,7 +640,6 @@ impl Core {
             );
         }
 
-        let now = self.now();
         m.search_text = order_search_text(&m);
         set_order_keys(&mut m);
 
@@ -686,6 +717,11 @@ impl Core {
             )
             .col_expr(order::Column::NeedCall, Expr::value(m.need_call))
             .col_expr(order::Column::NeedParts, Expr::value(m.need_parts))
+            .col_expr(order::Column::Checklist, Expr::value(m.checklist))
+            .col_expr(
+                order::Column::OutgoingChecklist,
+                Expr::value(m.outgoing_checklist),
+            )
             .col_expr(
                 order::Column::SearchText,
                 Expr::value(m.search_text.clone()),

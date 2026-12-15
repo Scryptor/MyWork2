@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 pub use drafts::MAX_DRAFT_ATTACHMENTS;
 pub(crate) use drafts::valid_key;
 pub use logo::FirmLogo;
+pub(crate) use photo::checklist_crop;
 pub use photo::{MAX_ATTACHMENT_BYTES, PhotoError, ProcessedPhoto, process_photo};
 pub(crate) use store::remove_files;
 pub use store::resolve;
@@ -340,6 +341,11 @@ impl Core {
             .filter(|m| m.kind != LOGO_KIND)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
         require_edit(actor, &current)?;
+        if let Some(order_id) = current.order_id
+            && kind_of(&current) == AttachmentKind::Photo
+        {
+            crate::checklists::guard_photo(&tx, order_id, id).await?;
+        }
         attachment::Entity::delete_by_id(id).exec(&tx).await?;
         write_audit(
             &tx,

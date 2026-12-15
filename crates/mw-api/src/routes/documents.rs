@@ -295,3 +295,60 @@ fn file_name(kind: DocumentKind, order_number: Option<i64>) -> String {
         None => format!("{base}.pdf"),
     }
 }
+
+/// Чек-лист заказа. Сводка помещается на один лист A4, фрагменты фото идут приложением.
+#[utoipa::path(
+    get,
+    path = "/api/v1/orders/{id}/checklist/{stage}/document",
+    tag = "Документы",
+    security(("bearer" = [])),
+    params(
+        ("id" = i64, Path, description = "Номер заказа"),
+        ("stage" = String, Path, description = "Этап проверки — intake при приёме, outgoing при выдаче"),
+        DocumentQuery
+    ),
+    responses(
+        (status = 200, description = "PDF или, для format=png, страницы PNG", content(
+            (Vec<u8> = "application/pdf"),
+            (DocumentPages = "application/json")
+        )),
+        (status = 404, description = "Нет заказа или сохранённого чек-листа на этом этапе")
+    )
+)]
+pub(super) async fn checklist_document(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path((id, stage)): Path<(i64, String)>,
+    Query(q): Query<DocumentQuery>,
+) -> Result<Response, ApiError> {
+    let outgoing = match stage.as_str() {
+        "intake" => false,
+        "outgoing" => true,
+        _ => {
+            return Err(ApiError::bad_request(
+                "Укажите этап проверки intake или outgoing",
+            ));
+        }
+    };
+    let parsed = parse_query(&q, None)?;
+    let (file, actual) = state
+        .core
+        .export_checklist(
+            &actor,
+            id,
+            outgoing,
+            parsed.options,
+            parsed.pages,
+            parsed.output,
+        )
+        .await?;
+    Ok(no_store(match actual {
+        DocumentOutput::Pdf => {
+            let DocumentBytes::Pdf(pdf) = file.bytes else {
+                return Err(CoreError::Internal("Чек-лист вернул не PDF".into()).into());
+            };
+            pdf_response(pdf, &format!("checklist-{stage}-{id}.pdf"))
+        }
+        DocumentOutput::Png { dpi } => png_response(file, dpi)?,
+    }))
+}

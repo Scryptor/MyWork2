@@ -35,8 +35,11 @@
 	} from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import BulkIssuedDateDialog from '#lib/orders/BulkIssuedDateDialog.svelte';
-	import { performBulk, type BulkChange } from '#lib/orders/bulk.js';
+	import { failureText, performBulk, type BulkChange, type BulkResult } from '#lib/orders/bulk.js';
 	import { orderColumns } from '#lib/orders/columns.js';
+	import DeleteOrderButton from '#lib/orders/DeleteOrderButton.svelte';
+	import DeleteOrderDialog from '#lib/orders/DeleteOrderDialog.svelte';
+	import { canDeleteOrder, prepareSelectedDelete } from '#lib/orders/deletion.js';
 	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import ExportOrdersButton from '#lib/export/ExportOrdersButton.svelte';
 	import FiltersMenu from '#lib/orders/FiltersMenu.svelte';
@@ -125,6 +128,7 @@
 		untrack(() => {
 			list.load(query);
 			selected = new Set();
+			deleteOpen = false;
 		});
 	});
 	// A page more that failed keeps the rows; the toast offers to ask again.
@@ -143,6 +147,8 @@
 	$effect(() => summary.refresh(app.point));
 	$effect(() =>
 		onOrderChanged((o, change) => {
+			// После удаления из списка перечитываем строки один раз для всей группы.
+			if (change === 'deleted' && deleteOpen) return;
 			// A new order (intake) may belong to the view: the rows come again, the old ones stay meanwhile.
 			if (byHandoff || change === 'deleted') list.refresh();
 			else if (change === 'created') list.load(query);
@@ -153,6 +159,7 @@
 	$effect(() => {
 		const stop = watchListChanges('orders', () => list.refresh());
 		return () => {
+			deleteOpen = false;
 			stop();
 			list.dispose();
 		};
@@ -234,11 +241,15 @@
 		toast.show({ message: t.viewSaved(name.trim()), tone: 'success' });
 	}
 
-	// Bulk actions of the selection bar (spec 6.1): one order after another, one «Отменить» for all.
+	// Действия над выбранными строками выполняются по одному заказу за раз.
 	const canEdit = $derived(app.can('orders_edit'));
 	const canAssignMaster = $derived(canEdit && app.can('order_master_assign'));
 	const anySelected = $derived(selected.size > 0);
+	const selectedOrders = $derived(list.rows.filter((r) => selected.has(r.id)));
+	const printProgress = $derived(batch.progress);
 	let bulkBusy = $state(false);
+	let deleteOpen = $state(false);
+	const selectionLocked = $derived(bulkBusy || deleteOpen || printProgress !== null);
 	let masters = $state.raw<MasterUser[]>([]);
 	// The active masters, asked when a selection starts: they may have changed.
 	$effect(() => {
@@ -256,8 +267,8 @@
 			current = false;
 		};
 	});
-	async function bulk(change: BulkChange, items = selectedOrders()) {
-		if (bulkBusy || printProgress || items.length === 0) return;
+	async function bulk(change: BulkChange, items = selectedOrders) {
+		if (selectionLocked || items.length === 0) return;
 		bulkBusy = true;
 		try {
 			const r = await performBulk(items, change, {
@@ -274,13 +285,55 @@
 			bulkBusy = false;
 		}
 	}
+	const canDeleteSelected = $derived(
+		anySelected && selectedOrders.length === selected.size && selectedOrders.every(canDeleteOrder)
+	);
+	let deleteItems = $state.raw<OrderListItem[]>([]);
+	async function openDelete() {
+		if (!canDeleteSelected || selectionLocked) return;
+		// Панель может содержать ещё не сохранённые правки выбранной строки.
+		if (orderPanel.id !== null && selected.has(orderPanel.id)) {
+			bulkBusy = true;
+			try {
+				if (!(await orderPanel.close())) return;
+			} finally {
+				bulkBusy = false;
+			}
+		}
+		if (!canDeleteSelected) return;
+		deleteItems = selectedOrders;
+		deleteOpen = true;
+	}
+	async function prepareDelete(current: () => boolean) {
+		try {
+			return await prepareSelectedDelete(deleteItems, current);
+		} catch (e) {
+			if (current()) list.refresh();
+			throw e;
+		}
+	}
+	function deletionResult({ done, failed }: BulkResult) {
+		list.refresh();
+		if (deleteItems.length === 1 && failed[0]) throw failed[0].error;
+		selected = new Set(failed.map((f) => f.id));
+		deleteOpen = false;
+		const d = ru.order.deletion;
+		if (done[0]) {
+			toast.show({
+				message:
+					done.length === 1
+						? d.deleted(done[0].id)
+						: d.bulkDeleted(countLabel(done.length, t.forms))
+			});
+		}
+		if (failed.length) toast.show({ message: failureText(failed, d.bulkFailed), tone: 'danger' });
+	}
+
 	// «Печать ▾» of the selection: a batch to the printer (one at a time, «Остановить» ends it after the
 	// order being sent) or one PDF.
-	const printProgress = $derived(batch.progress);
-	const selectedOrders = () => list.rows.filter((r) => selected.has(r.id));
 	async function printSelected(kind: DocumentKind) {
-		const orders = selectedOrders();
-		if (printProgress || bulkBusy || orders.length === 0) return;
+		const orders = selectedOrders;
+		if (selectionLocked || orders.length === 0) return;
 		showBatchResult(
 			await printBatch(
 				kind,
@@ -289,8 +342,8 @@
 		);
 	}
 	async function savePdfSelected(kind: DocumentKind) {
-		const orders = selectedOrders();
-		if (printProgress || bulkBusy || orders.length === 0) return;
+		const orders = selectedOrders;
+		if (selectionLocked || orders.length === 0) return;
 		bulkBusy = true;
 		try {
 			await savePdfBatch(
@@ -309,7 +362,7 @@
 	let issuedItems = $state.raw<OrderListItem[]>([]);
 	function bulkStatus(s: Status) {
 		if (s.kind !== 'issued') return void bulk({ kind: 'status', statusId: s.id });
-		issuedItems = selectedOrders();
+		issuedItems = selectedOrders;
 		issuedTo = s;
 		issuedOpen = true;
 	}
@@ -627,7 +680,7 @@
 				sort={view.sort}
 				onsortchange={(sort) => change((v) => ({ ...v, sort }))}
 				selectable
-				selectionLocked={bulkBusy || printProgress !== null}
+				{selectionLocked}
 				bind:selected
 				bind:activeId
 				onopen={(o) => openOrder(o.id)}
@@ -636,10 +689,9 @@
 				{empty}
 			/>
 			<div class="selection">
-				<!-- Printing is there without the right to edit orders; the other actions need it. -->
 				<SelectionBar
 					count={selected.size}
-					locked={bulkBusy || printProgress !== null}
+					locked={selectionLocked}
 					onclear={() => (selected = new Set())}
 				>
 					{#if canEdit && !printProgress}
@@ -650,7 +702,7 @@
 						{@render bulkMenu(markItems, ru.bulk.changeMarks, ru.bulk.marks)}
 					{/if}
 					<BulkPrintMenu
-						hasBuyout={selectedOrders().some((o) => o.settlement?.kind === 'buyout')}
+						hasBuyout={selectedOrders.some((o) => o.settlement?.kind === 'buyout')}
 						count={selected.size}
 						progress={printProgress}
 						busy={bulkBusy}
@@ -658,11 +710,23 @@
 						onsave={(kind) => void savePdfSelected(kind)}
 						onstop={stopBatch}
 					/>
+					{#if canDeleteSelected && !printProgress}
+						<DeleteOrderButton compact disabled={bulkBusy} onclick={openDelete} />
+					{/if}
 				</SelectionBar>
 			</div>
 		</div>
 	{/if}
 </div>
+
+{#if deleteOpen}
+	<DeleteOrderDialog
+		bind:open={deleteOpen}
+		items={deleteItems}
+		prepare={prepareDelete}
+		onresult={deletionResult}
+	/>
+{/if}
 
 <BulkIssuedDateDialog
 	bind:open={issuedOpen}
@@ -755,6 +819,7 @@
 		bottom: var(--space-3);
 		left: 50%;
 		z-index: var(--z-sticky);
+		width: max-content;
 		max-width: calc(100% - 2 * var(--space-3));
 		transform: translateX(-50%);
 	}

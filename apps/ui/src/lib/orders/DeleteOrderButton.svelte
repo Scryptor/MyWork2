@@ -2,17 +2,21 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
-	import type { OrderActions } from './actions.svelte.js';
 
-	let { actions }: { actions: OrderActions } = $props();
+	let {
+		compact = false,
+		disabled = false,
+		onclick
+	}: { compact?: boolean; disabled?: boolean; onclick: () => void } = $props();
 </script>
 
-{#if actions.canDelete}
-	<Button
-		icon={Trash2}
-		style="color: var(--danger-text)"
-		onclick={() => (actions.deleteOpen = true)}
-	>
-		{ru.order.deletion.button}
-	</Button>
-{/if}
+<Button
+	icon={Trash2}
+	variant={compact ? 'ghost' : 'secondary'}
+	size={compact ? 'sm' : 'md'}
+	style={disabled ? undefined : 'color: var(--danger-text)'}
+	{disabled}
+	{onclick}
+>
+	{ru.order.deletion.button}
+</Button>

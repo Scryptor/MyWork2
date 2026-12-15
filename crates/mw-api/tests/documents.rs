@@ -406,3 +406,200 @@ async fn batch_needs_a_signed_in_user() {
         assert_eq!(r.status, 401, "{}", t.label);
     }
 }
+
+#[tokio::test]
+async fn checklist_document_uses_the_saved_stage_and_only_the_selected_photo_crop() {
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use serde_json::json;
+
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let mut body = new_order("Клиент", "", "Марка", "Модель");
+        let mut sheet = json!({
+            "template":{"id":"phone","name":"Телефон","items":[
+                {"key":"screen","label":"Экран","group":"Корпус","icon":"display"}
+            ]},
+            "results":[{"key":"screen","status":"defect","note":"Полоса"}],
+            "note":"Проверка экрана",
+            "photos":[]
+        });
+        body["checklist"] = sheet.clone();
+        let order = create_order(&t, &token, body).await;
+        let id = order["id"].as_i64().unwrap();
+        let path = format!("/api/v1/orders/{id}");
+        let intake = format!("{path}/checklist/intake/document");
+        let outgoing = format!("{path}/checklist/outgoing/document");
+        assert_eq!(t.get(&intake, None).await.status, 401);
+        assert_eq!(t.get(&outgoing, Some(&token)).await.status, 404);
+        let (status, headers, pdf) = t.get_raw(&intake, &token).await;
+        assert_eq!(status, 200, "{}", t.label);
+        assert_eq!(headers["content-type"], "application/pdf");
+        assert_eq!(headers["cache-control"], "private, no-store");
+        assert!(pdf.starts_with(b"%PDF-"));
+
+        let img = image::RgbImage::from_fn(160, 80, |x, _| {
+            image::Rgb(if x < 80 { [255, 0, 0] } else { [0, 255, 0] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let req = Request::post(format!("{path}/attachments?name=detail.png"))
+            .header("host", "127.0.0.1:8080")
+            .header("content-type", "application/octet-stream")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(bytes.into_inner()))
+            .unwrap();
+        let photo = t.request(req).await;
+        assert_eq!(photo.status, 201);
+        sheet["photos"] = json!([{
+            "attachment_id":photo.body["id"], "description":"Правый край",
+            "x":0.5, "y":0.0, "width":0.5, "height":1.0
+        }]);
+        let patch = t
+            .send(
+                Method::PATCH,
+                &format!("{path}?version=1"),
+                Some(&token),
+                Some(json!({"outgoing_checklist":sheet})),
+            )
+            .await;
+        assert_eq!(patch.status, 200, "{}: {}", t.label, patch.body);
+        for (url, count) in [(&intake, 1), (&outgoing, 2)] {
+            let r = t
+                .get(&format!("{url}?format=png&dpi=72"), Some(&token))
+                .await;
+            assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+            assert_eq!(r.body["layout"], "one_per_page");
+            assert_eq!(r.body["pages"].as_array().unwrap().len(), count);
+            assert!((r.body["width_mm"].as_f64().unwrap() - 210.).abs() < 0.01);
+            assert!((r.body["height_mm"].as_f64().unwrap() - 297.).abs() < 0.01);
+            if count == 2 {
+                let png = base64::engine::general_purpose::STANDARD
+                    .decode(r.body["pages"][1].as_str().unwrap())
+                    .unwrap();
+                let page = image::load_from_memory(&png).unwrap().to_rgb8();
+                assert!(page.pixels().filter(|p| p[1] > 220 && p[0] < 30).count() > 10000);
+                assert!(!page.pixels().any(|p| p[0] > 220 && p[1] < 30));
+            }
+        }
+        sheet["photos"] = serde_json::Value::Array(vec![sheet["photos"][0].clone(); 12]);
+        let updated = t
+            .send(
+                Method::PATCH,
+                &format!("{path}?version=2"),
+                Some(&token),
+                Some(json!({"outgoing_checklist":sheet})),
+            )
+            .await;
+        assert_eq!(updated.status, 200);
+        let raster = t
+            .get(&format!("{outgoing}?format=png&dpi=300"), Some(&token))
+            .await;
+        assert_eq!(raster.status, 200);
+        let dpi = raster.body["dpi"].as_u64().unwrap();
+        assert_eq!(raster.body["pages"].as_array().unwrap().len(), 7);
+        assert!((140..300).contains(&dpi));
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(raster.body["pages"][0].as_str().unwrap())
+            .unwrap();
+        let (width, height) = png_size(&raw);
+        assert!(width * height * 7 * 4 < 64 * 1024 * 1024);
+        assert!((f64::from(width) - 210.0 / 25.4 * dpi as f64).abs() < 1.0);
+        let (status, _, pdf) = t.get_raw(&format!("{outgoing}?pages=2"), &token).await;
+        assert_eq!(status, 200);
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert_eq!(
+            t.get(&format!("{intake}?pages=2"), Some(&token))
+                .await
+                .status,
+            422
+        );
+    }
+}
+
+#[tokio::test]
+async fn checklist_prints_a_summary_or_individual_pages_without_reading_other_photos() {
+    use axum::http::Method;
+    use mw_core::{Actor, AttachmentVariant};
+    use serde_json::json;
+
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let order = create_order(&t, &token, new_order("Клиент", "", "Марка", "Модель")).await;
+        let id = order["id"].as_i64().unwrap();
+        let path = format!("/api/v1/orders/{id}");
+        let url = format!("{path}/checklist/intake/document");
+        let actor = Actor::unrestricted("Тест");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(80, 60)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let original = t
+            .core
+            .add_order_attachment(&actor, id, "missing.png", bytes.get_ref().clone())
+            .await
+            .unwrap();
+        let present = t
+            .core
+            .add_order_attachment(&actor, id, "ok.png", bytes.into_inner())
+            .await
+            .unwrap();
+        let crop = |attachment_id: i64| json!({"attachment_id":attachment_id,"description":"Скол","x":0.0,"y":0.0,"width":1.0,"height":1.0});
+        let sheet = json!({
+            "template":{"id":"phone","name":"Телефон","items":[
+                {"key":"screen","label":"Экран","group":"Корпус","icon":"display"}
+            ]},
+            "results":[],
+            "note":"",
+            "photos":[crop(original.id),crop(original.id),crop(present.id)]
+        });
+        let saved = t
+            .send(
+                Method::PATCH,
+                &format!("{path}?version=1"),
+                Some(&token),
+                Some(json!({"checklist":sheet})),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let before = t
+            .get(&format!("{url}?format=png&dpi=72"), Some(&token))
+            .await;
+        assert_eq!(before.status, 200);
+        let file = t
+            .core
+            .attachment_file(&actor, original.id, AttachmentVariant::Full)
+            .await
+            .unwrap();
+        std::fs::rename(&file.path, file.path.with_extension("missing")).unwrap();
+
+        let (status, _, pdf) = t.get_raw(&format!("{url}?pages=1"), &token).await;
+        assert_eq!(status, 200, "{}", t.label);
+        assert!(pdf.starts_with(b"%PDF-"));
+        for (selection, indices) in [("1", vec![0]), ("3", vec![2]), ("1,3", vec![0, 2])] {
+            let r = t
+                .get(
+                    &format!("{url}?format=png&dpi=72&pages={selection}"),
+                    Some(&token),
+                )
+                .await;
+            assert_eq!(r.status, 200, "{} {selection}", t.label);
+            let pages = r.body["pages"].as_array().unwrap();
+            assert_eq!(pages.len(), indices.len());
+            for (page, index) in pages.iter().zip(indices) {
+                assert!(
+                    page == &before.body["pages"][index],
+                    "Сохраняются номера листов и фото"
+                );
+            }
+        }
+        for suffix in ["", "?pages=2"] {
+            assert_eq!(
+                t.get(&format!("{url}{suffix}"), Some(&token)).await.status,
+                422,
+                "{}",
+                t.label
+            );
+        }
+    }
+}

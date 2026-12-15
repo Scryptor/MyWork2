@@ -77,6 +77,7 @@ fn time_limit(method: &Method, path: &str, ordinary: Duration) -> Duration {
         (
             &Method::GET,
             ["orders", _, "documents", _]
+                | ["orders", _, "checklist", "intake" | "outgoing", "document"]
                 | ["documents", _]
                 | ["stock", "racks", _, "stickers"]
                 | ["stock", "racks", _, "cells", _, _, "sticker"]
@@ -281,6 +282,27 @@ mod tests {
                 Method::GET,
                 "/api/v1/orders/3/documents/intake_act?format=png",
                 200,
+            ),
+            (
+                Method::GET,
+                "/api/v1/orders/3/checklist/intake/document?format=png",
+                200,
+            ),
+            (
+                Method::GET,
+                "/api/v1/orders/3/checklist/outgoing/document",
+                200,
+            ),
+            (
+                Method::POST,
+                "/api/v1/orders/3/checklist/intake/document",
+                503,
+            ),
+            (Method::GET, "/api/v1/orders/3/checklist/intake", 503),
+            (
+                Method::GET,
+                "/api/v1/orders/3/checklist/unknown/document",
+                503,
             ),
             (Method::GET, "/api/v1/documents/intake_act", 200),
             (Method::POST, "/api/v1/documents/intake_act/batch", 200),

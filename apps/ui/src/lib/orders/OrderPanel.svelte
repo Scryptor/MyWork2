@@ -21,6 +21,7 @@
 	import { clientHref } from '#lib/clients/view.js';
 	import { dialNumber } from '#lib/format/phone.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -314,6 +315,9 @@
 
 {#snippet printMenu(o: NonNullable<typeof order>, compact: boolean)}
 	<PrintMenu
+		intakeCheck={!!o.checklist}
+		outgoingCheck={!!o.outgoing_checklist}
+		oncheck={(stage) => void orderActions.preview('intake_act', ['intake_act'], stage)}
 		{issued}
 		boughtOut={orderActions.boughtOut}
 		wasIssued={o.issued_at !== null}
@@ -404,6 +408,13 @@
 					{warrantyCases}
 					onwarranty={(e) => void openCard(e, true)}
 				>
+					{#snippet checklist()}
+						{#if media}<ChecklistButton
+								editor={ed}
+								{media}
+								readonly={!canEdit || !!ed.order.deleted_at}
+							/>{/if}
+					{/snippet}
 					{#snippet comments()}
 						<OrderComments
 							orderId={ed.order.id}
@@ -481,7 +492,9 @@
 		{:else}
 			{@render moreMenu('secondary')}
 			{#if order}{@render printMenu(order, false)}{/if}
-			{#if order?.id === orderPanel.id}<DeleteOrderButton actions={orderActions} />{/if}
+			{#if order?.id === orderPanel.id && orderActions.canDelete}
+				<DeleteOrderButton onclick={() => (orderActions.deleteOpen = true)} />
+			{/if}
 			<span class="grow"></span>
 			{#if order && !issued}
 				<Button

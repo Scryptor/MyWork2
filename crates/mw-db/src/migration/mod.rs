@@ -45,6 +45,7 @@ mod m20261213_000003_stock_balances;
 mod m20261214_000001_payment_requests;
 mod m20261214_000002_legacy_issues;
 mod m20261214_000003_order_settlements;
+mod m20261215_000001_checklists;
 
 pub struct Migrator;
 
@@ -93,6 +94,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261214_000001_payment_requests::Migration),
             Box::new(m20261214_000002_legacy_issues::Migration),
             Box::new(m20261214_000003_order_settlements::Migration),
+            Box::new(m20261215_000001_checklists::Migration),
         ]
     }
 }

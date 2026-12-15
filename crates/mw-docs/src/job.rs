@@ -195,22 +195,43 @@ pub fn run_job_with_fonts(
         Err(docs) => merge(docs),
     };
     let pages = job.pages.as_ref();
+    let label_dpi = job
+        .options
+        .dpi
+        .filter(|&dpi| dpi > 0 && job.template.kind.is_label());
+    export_rendered(
+        doc,
+        pages,
+        job.output,
+        limits,
+        check_time,
+        barcode_text_only,
+        label_dpi,
+    )
+}
+
+/// Для шаблонов и фиксированных форм действуют одни пределы и правила выбора страниц.
+pub(crate) fn export_rendered(
+    doc: crate::Rendered,
+    pages: Option<&PageSelection>,
+    output: JobOutput,
+    limits: &JobLimits,
+    check_time: impl Fn() -> Result<(), DocsError>,
+    barcode_text_only: bool,
+    label_dpi: Option<u32>,
+) -> Result<JobResult, DocsError> {
     doc.check_pages(pages)?;
     let first = pages
         .and_then(|p| p.as_slice().first())
         .map_or(1, |&page| usize::from(page));
     let page_size_mm = doc.page_size_mm_of(first);
     // У растра предпросмотра своё разрешение, по нему оценивать наклейку нельзя.
-    let qr_min_size_mm = job
-        .options
-        .dpi
-        .filter(|&dpi| dpi > 0 && job.template.kind.is_label())
-        .and_then(|dpi| doc.qr_min_size_mm(pages, dpi));
+    let qr_min_size_mm = label_dpi.and_then(|dpi| doc.qr_min_size_mm(pages, dpi));
     check_time()?;
-    let bytes = match job.output {
+    let bytes = match output {
         JobOutput::Pdf => JobBytes::Pdf(doc.pdf_selected(pages)?),
         JobOutput::Png { dpi } => {
-            JobBytes::Png(doc.png_checked(dpi, pages, limits.max_raster_pixels, check_time)?)
+            JobBytes::Png(doc.png_checked(dpi, pages, limits.max_raster_pixels, &check_time)?)
         }
     };
     check_time()?;

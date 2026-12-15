@@ -27,7 +27,17 @@
 </script>
 
 {#if actions.deleteOpen && actions.editor && parts}
-	<DeleteOrderDialog {actions} {parts} {client} {ondeleted} />
+	<DeleteOrderDialog
+		bind:open={actions.deleteOpen}
+		items={[{ ...actions.editor.order, client_name: client?.full_name }]}
+		prepare={() => actions.prepareDelete(parts!)}
+		onresult={(deleted) => {
+			if (deleted) {
+				actions.deleteOpen = false;
+				ondeleted();
+			}
+		}}
+	/>
 {/if}
 
 <IssueDialog

@@ -812,3 +812,31 @@ it('сохраняет способ и время внесения предоп�
 	});
 	expect(toNewOrder({ ...restored, prepayment: null }, null)).not.toHaveProperty('payment_method');
 });
+
+it('сохраняет чек-лист только своего черновика и различает повтор после его изменения', () => {
+	const draft = empty();
+	expect(toNewOrder(draft, null)).not.toHaveProperty('checklist');
+	const attempt = attemptOf(draft);
+	draft.checklist = {
+		template: {
+			id: 'phone',
+			name: 'Телефон',
+			items: [{ key: 'glass', label: 'Стекло', group: 'Осмотр', icon: 'glass' }]
+		},
+		results: [{ key: 'glass', status: 'defect', note: 'Скол' }],
+		photos: [
+			{ attachment_id: 5, description: 'Скол у угла', x: 0.1, y: 0, width: 0.5, height: 0.6 }
+		],
+		note: 'Не включается'
+	};
+	const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+	expect(toNewOrder(restored, null).checklist).toEqual(draft.checklist);
+	expect(attemptOf(restored)).not.toEqual(attempt);
+	expect(
+		parseDraft(JSON.stringify({ ...draft, key: '!' }), SETTINGS, STATUS_LIST).checklist
+	).toBeNull();
+	expect(
+		parseDraft(JSON.stringify({ ...draft, checklist: { template: null } }), SETTINGS, STATUS_LIST)
+			.checklist
+	).toBeNull();
+});

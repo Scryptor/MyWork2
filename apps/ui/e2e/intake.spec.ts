@@ -1653,3 +1653,28 @@ test('выбор из справочника по адресу и приём з�
 	await expect(panelOf(page, id)).toContainText('Запчасть предоставил клиент');
 	await expect(panelOf(page, id)).toContainText('Дисплей');
 });
+
+test('после потери ответа можно уточнить чек-лист без загрузки новых фото и без дубля заказа', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Проверка');
+	const late = await acceptWithoutAnswer(page, request, marker);
+	try {
+		const sheet = sheetOf(page);
+		const start = sheet.getByRole('button', { name: 'Чек-лист', exact: true });
+		await expect(start).toBeEnabled();
+		await start.click();
+		const check = page.getByRole('dialog', { name: 'Чек-лист устройства' });
+		await check.getByRole('button', { name: 'Исправно', exact: true }).first().click();
+		await check.getByRole('button', { name: /Фото дефектов/ }).click();
+		await expect(check.getByRole('button', { name: 'Загрузить фото' })).toHaveCount(0);
+		await check.getByRole('button', { name: 'Сохранить', exact: true }).click();
+		await expect(check).toBeHidden();
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await expect(acceptedNote(page)).toBeVisible();
+		expect(await ordersWith(request, marker)).toBe(1);
+	} finally {
+		late.letGo();
+	}
+});

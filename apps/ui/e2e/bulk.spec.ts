@@ -193,6 +193,7 @@ test('the bulk menus are unavailable while a batch is running', async ({ page, r
 	const menus = barOf(page).locator('button[aria-haspopup="menu"]');
 	await expect(menus).toHaveCount(4);
 	for (const menu of await menus.all()) await expect(menu).toBeDisabled();
+	await expect(barOf(page).getByRole('button', { name: 'Удалить' })).toBeDisabled();
 	release();
 	await expect(toastsOf(page)).toContainText(`Мастер «${master}» у 2 заказов`);
 	await expect(barOf(page)).toBeHidden();

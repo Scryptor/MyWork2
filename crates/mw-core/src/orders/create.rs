@@ -81,29 +81,26 @@ impl Core {
                 )]));
             }
         }
-        let Some(key) = new.request_key.clone() else {
-            return Ok((self.create_order_once(actor, new).await?, false));
-        };
-        if let Some(found) = self.order_by_request_key(&key).await? {
+        let key = new.request_key.clone();
+        let result = self.create_order_once(actor, new).await;
+        // Связь с БД могла прерваться при подтверждении уже записанного приёма.
+        if let (Err(CoreError::Db(_)), Some(key)) = (&result, key)
+            && let Some(found) = Self::order_by_request_key(&self.db, &key).await?
+        {
             return Ok((found, true));
         }
-        match self.create_order_once(actor, new).await {
-            Ok(created) => Ok((created, false)),
-            // Параллельный приём с тем же ключом: победитель уже записан.
-            Err(e @ CoreError::Db(_)) => match self.order_by_request_key(&key).await? {
-                Some(found) => Ok((found, true)),
-                None => Err(e),
-            },
-            Err(e) => Err(e),
-        }
+        result
     }
 
     /// Заказ по ключу приёма. Удалённый заказ держит ключ: повтор не возвращает его
     /// и не создаёт новый, а просит начать приём заново.
-    async fn order_by_request_key(&self, key: &str) -> Result<Option<Order>, CoreError> {
+    async fn order_by_request_key(
+        conn: &impl ConnectionTrait,
+        key: &str,
+    ) -> Result<Option<Order>, CoreError> {
         let found = order::Entity::find()
             .filter(order::Column::RequestKey.eq(key))
-            .one(&self.db)
+            .one(conn)
             .await?;
         match found {
             Some(m) if m.deleted_at.is_some() => {
@@ -113,12 +110,25 @@ impl Core {
                     "Этот приём уже был удалён — начните новый",
                 )]))
             }
-            Some(m) => with_handoffs(&self.db, m.into()).await.map(Some),
+            Some(m) => with_handoffs(conn, m.into()).await.map(Some),
             None => Ok(None),
         }
     }
 
-    async fn create_order_once(&self, actor: &Actor, new: NewOrder) -> Result<Order, CoreError> {
+    async fn create_order_once(
+        &self,
+        actor: &Actor,
+        new: NewOrder,
+    ) -> Result<(Order, bool), CoreError> {
+        let tx = self.begin_write().await?;
+        // Первый запрос мог перенести все фото из черновика, пока второй ждал
+        // блокировку. Ищем повтор внутри транзакции до проверки вложений.
+        if let Some(key) = new.request_key.as_deref()
+            && let Some(found) = Self::order_by_request_key(&tx, key).await?
+        {
+            tx.commit().await?;
+            return Ok((found, true));
+        }
         if new.master_user_id.is_some() {
             require_master_assignment(actor, None, new.master_user_id)?;
         }
@@ -129,7 +139,6 @@ impl Core {
         let malfunction = trimmed(&new.malfunction);
         let device_pattern = trimmed(&new.device_pattern);
 
-        let tx = self.begin_write().await?;
         let mut errors: Vec<FieldError> = Vec::new();
         if required {
             for (field, value) in [
@@ -222,6 +231,16 @@ impl Core {
             return Err(CoreError::Validation(errors));
         }
 
+        if let Some(checklist) = &new.checklist {
+            checklist
+                .check(
+                    self,
+                    &tx,
+                    "checklist",
+                    crate::checklists::PhotoOwner::Draft(new.attachment_draft.as_deref()),
+                )
+                .await?;
+        }
         let now = self.now();
         let client_id = match new.client {
             ClientRef::Existing(id) => id,
@@ -263,6 +282,12 @@ impl Core {
             completeness: Set(trimmed(&new.completeness)),
             device_condition: Set(trimmed(&new.device_condition)),
             client_part: Set(new.client_part.as_deref().map(trimmed)),
+            checklist: Set(new
+                .checklist
+                .as_ref()
+                .map(|c| c.snapshot(actor, now))
+                .transpose()?),
+            outgoing_checklist: Set(None),
             malfunction: Set(malfunction),
             work_done: Set(String::new()),
             internal_comment: Set(trimmed(&new.internal_comment)),
@@ -320,6 +345,10 @@ impl Core {
 
         let mut summary = format!("Заказ № {} принят", model.id);
         let mut details = json!({ "order_id": model.id, "client_id": client_id });
+        if let Some(checklist) = &new.checklist {
+            summary.push_str(", заполнен чек-лист при приёме");
+            details["checklist"] = json!(checklist);
+        }
         if prepayment > 0 {
             let payment = insert_payment(
                 &tx,
@@ -389,7 +418,7 @@ impl Core {
         if !moved.is_empty() {
             self.move_draft_files(created.id, moved).await;
         }
-        Ok(created)
+        Ok((created, false))
     }
 
     /// Заказ по номеру, включая удалённый (с `deleted_at`).

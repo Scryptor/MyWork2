@@ -229,7 +229,7 @@ function createMedia<K>(
 		return add([file]);
 	}
 
-	async function send(file: File, tile: PendingUpload): Promise<void> {
+	async function send(file: File, tile: PendingUpload): Promise<Attachment | undefined> {
 		try {
 			const saved = await api.upload(owner, file);
 			if (expired()) return;
@@ -238,6 +238,7 @@ function createMedia<K>(
 				? attachments
 				: [...attachments, saved];
 			added[saved.kind] += 1;
+			return saved;
 		} catch (e) {
 			if (!expired()) fail(file, e);
 		} finally {
@@ -288,7 +289,7 @@ function createMedia<K>(
 	}
 
 	/** Uploads the files one by one; resolves when all of them are done or have failed. */
-	function add(files: File[]): Promise<void> {
+	function add(files: File[], onadded?: (saved: Attachment) => void): Promise<void> {
 		const list = fitting(files);
 		if (list.length === 0) return Promise.resolve();
 		const batch = list.map((file) => ({
@@ -319,7 +320,8 @@ function createMedia<K>(
 						continue;
 					}
 				}
-				await send(file, tile);
+				const saved = await send(file, tile);
+				if (saved) onadded?.(saved);
 			}
 		});
 		tail = run;
@@ -443,6 +445,13 @@ function createMedia<K>(
 			return error;
 		},
 		add,
+		async addPhoto(file: File): Promise<Attachment | null> {
+			let photo: Attachment | null = null;
+			await add([file], (a) => {
+				if (a.kind === 'photo') photo = a;
+			});
+			return photo;
+		},
 		idle,
 		flushDeletes,
 		prepareIntake,
