@@ -258,9 +258,7 @@ pub fn run() {
                     _ => {}
                 }
             }
-            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
-                geometry::flush(app);
-            }
+            geometry::on_event(app, &event);
             if let RunEvent::Exit = event {
                 shut_down(app);
             }
@@ -353,8 +351,7 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             _ => true,
         })
         .build()?;
-    geometry::restore_and_track(&window, data_dir);
-    window.show()?;
+    geometry::restore_and_track(&window, data_dir)?;
     Ok(())
 }
 
