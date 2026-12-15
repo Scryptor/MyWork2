@@ -8,7 +8,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repository = 'Scryptor/MyWork2';
+export const repository = 'Scryptor/MyWork2';
 const mib = 1024 * 1024;
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?$/;
 
@@ -40,7 +40,7 @@ export function releaseConfig({ repository: repo, ref, sha, tagSha, version, tag
 	return { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: publicKey } } };
 }
 
-async function fileHash(path, algorithm) {
+export async function fileHash(path, algorithm) {
 	const hash = createHash(algorithm);
 	for await (const chunk of createReadStream(path)) hash.update(chunk);
 	return hash.digest();
@@ -75,7 +75,7 @@ async function checkedSignature(file, version, key, signedFile = file) {
 }
 
 // Номера файлов и их русские названия одинаковы у стабильных выпусков и предрелизов.
-function formats(version) {
+export function formats(version) {
 	check(semver.test(version), 'Неверный формат версии');
 	const base = 'MyWork_' + version + '_';
 	return {
@@ -190,6 +190,21 @@ export function checkNotesFile(path, notesHash) {
 	check(sha256(readFileSync(path)) === notesHash, 'Содержимое файла заметок изменилось перед сборкой');
 }
 
+// Linux получает готовый архив как данные. Сверяем его с описью доверенного Mac до и после подписи.
+export async function signMacArchive({ path, sha256, version, publicKey, env = process.env }) {
+	check(basename(path) === '90-MyWork.app.tar.gz' && semver.test(version), 'Неверное имя архива или версия Mac');
+	check(!existsSync(path + '.sig'), 'Архив Mac уже подписан');
+	const key = readPublicKey(publicKey);
+	packageSize(path);
+	const matches = async () => (await fileHash(path, 'sha256')).toString('hex') === sha256;
+	check(await matches(), 'Архив обновления Mac изменился');
+	const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
+	execFileSync(process.execPath, [tauri, 'signer', 'sign', '--app-version', version, path], { env, stdio: 'ignore' });
+	const signature = await checkedSignature(path, version, key);
+	check(await matches(), 'Архив обновления Mac изменился во время подписи');
+	return signature;
+}
+
 // Проверенный образ и подпись связываются с той же версией, что и настольная программа.
 // Сам закрытый ключ не поступает в задание сборки Docker.
 async function describeVps(image, version, postgres) {
@@ -226,22 +241,28 @@ export async function verifyVps({ image, version, publicKey, signed }) {
 	return expected;
 }
 
+export async function manifestFiles({ root, version, publicKey, body, vps, pubDate }) {
+	check(new Date(pubDate).toISOString() === pubDate, 'Неверное время выпуска');
+	const { platforms, files } = await packages(root, version, publicKey);
+	if (vps) {
+		const data = await verifyVps({ ...vps, version, publicKey });
+		files.push({ path: vps.image, name: data.name, label: '13 · Образ сервера для Docker на Linux x64 (.tar.gz)' });
+		files.sort((a, b) => a.name.localeCompare(b.name));
+	}
+	const json = JSON.stringify({ version, notes: body, pub_date: pubDate, platforms, vps: vps?.signed }, null, 2);
+	check(Buffer.byteLength(json) <= mib, 'Манифест больше 1 МиБ');
+	const manifest = join(root, 'latest.json');
+	writeFileSync(manifest, json, { flag: 'wx' });
+	files.push({ path: manifest, name: 'latest.json', label: 'Служебный файл обновлений MyWork (latest.json)' });
+	return files;
+}
+
 export async function prepareDraft({ root, version, publicKey, notesHash, readDraft, upload, vps }) {
 	const draft = await readDraft();
 	const { id } = draft;
 	const body = draftNotes(draft, version);
 	check(sha256(body) === notesHash, 'Текст заметок не совпадает с версией внутри приложения');
-	const { platforms, files } = await packages(root, version, publicKey);
-	if (vps) {
-		const data = await verifyVps({ ...vps, version, publicKey });
-		files.push({ path: vps.image, name: data.name, label: '13 · Образ сервера MyWork для Docker на Linux x64' });
-		files.sort((a, b) => a.name.localeCompare(b.name));
-	}
-	const json = JSON.stringify({ version, notes: body, pub_date: new Date().toISOString(), platforms, vps: vps?.signed }, null, 2);
-	check(Buffer.byteLength(json) <= mib, 'Манифест больше 1 МиБ');
-	const manifest = join(root, 'latest.json');
-	writeFileSync(manifest, json, { flag: 'wx' });
-	files.push({ path: manifest, name: 'latest.json', label: 'Служебный файл обновлений MyWork (latest.json)' });
+	const files = await manifestFiles({ root, version, publicKey, body, vps, pubDate: new Date().toISOString() });
 	const sent = new Map();
 	for (const { path, name, label } of files) {
 		const current = await readDraft();

@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchain from rust-toolchain.toml
@@ -141,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: apps/ui
@@ -167,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     defaults:
       run:
         working-directory: apps/desktop/src-tauri
@@ -214,6 +214,12 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/desktop
         run: npm run licenses
+      - name: Проверить сценарии выпуска на временных пакетах
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          npm ci --ignore-scripts
+          node --test scripts/*.test.mjs
 
   # The server is built once; both browsers take the binary as an artifact. With it goes make_fixture, which
   # writes the synthetic MyWork 2 folder of the import tests (the artifact keeps the paths below target/debug).

@@ -75,10 +75,6 @@ jobs:
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb,appimage
-          - platform: macos-universal
-            os: macos-latest
-            target: universal-apple-darwin
-            bundle: app,dmg
           - platform: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -111,9 +107,6 @@ jobs:
       - name: Установить Rust
         shell: bash
         run: rustup toolchain install
-      - name: Установить цели Rust для универсальной сборки macOS
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: npm ci
         working-directory: apps/ui
       - run: npm ci
@@ -121,21 +114,9 @@ jobs:
       - name: Проверить выпуск с одноразовой тестовой подписью
         if: runner.os == 'Linux'
         run: node --test apps/desktop/scripts/update-release.test.mjs
-      # Apple принимает три числа для версии приложения и отдельный возрастающий номер сборки.
-      - name: Подготовить версию приложения для macOS
-        if: runner.os == 'macOS'
-        working-directory: apps/desktop/src-tauri
-        shell: bash
-        run: |
-          version=$(node -p "require('./tauri.conf.json').version.split(/[+-]/)[0]")
-          test -f Info.plist || plutil -create xml1 Info.plist
-          plutil -replace CFBundleShortVersionString -string "$version" Info.plist
-          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" Info.plist
       - name: Собрать установщики без механизма обновления
         if: inputs.mode == 'manual'
         working-directory: apps/desktop
-        env:
-          APPLE_SIGNING_IDENTITY: '-'
         run: npm run tauri build -- --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} -- --locked
       - uses: actions/download-artifact@v6
         if: inputs.mode == 'draft'
@@ -163,7 +144,6 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          APPLE_SIGNING_IDENTITY: '-'
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_PLATFORM: ${{ matrix.platform }}
           RELEASE_TARGET: ${{ matrix.target }}
@@ -189,8 +169,6 @@ jobs:
           name: mywork-${{ matrix.platform }}
           path: |
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe*
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz*
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb*
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage*
           if-no-files-found: error
@@ -201,69 +179,3 @@ jobs:
     uses: ./.github/workflows/server-release.yml
     with:
       tag: ${{ inputs.tag }}
-
-  vps-sign:
-    name: Подписать описание проверенного образа VPS
-    needs: server-packages
-    environment: desktop-updates
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-        working-directory: apps/desktop
-      - uses: actions/download-artifact@v6
-        with:
-          name: mywork-server-docker-amd64
-          path: ${{ runner.temp }}/packages/mywork-vps
-      - name: Подписать описание отдельным шагом
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-          MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          export POSTGRES_IMAGE="$(cat "$RUNNER_TEMP/packages/mywork-vps/postgres-image.txt")"
-          node apps/desktop/scripts/update-release.mjs vps
-      - uses: actions/upload-artifact@v5
-        with:
-          name: mywork-vps
-          path: ${{ runner.temp }}/packages/mywork-vps/
-          compression-level: 0
-          if-no-files-found: error
-
-  draft:
-    name: Прикрепить проверенные пакеты к черновику
-    needs: [notes, bundle, vps-sign]
-    if: inputs.mode == 'draft' && github.repository == 'Scryptor/MyWork2' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    environment: desktop-updates
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@v6
-        with:
-          pattern: 'mywork-*'
-          path: ${{ runner.temp }}/packages
-      - name: Сверить подписи и загрузить файлы без публикации
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-          RELEASE_DRAFT_ID: ${{ needs.notes.outputs.id }}
-          RELEASE_NOTES_SHA256: ${{ needs.notes.outputs.sha256 }}
-          MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: node apps/desktop/scripts/update-release.mjs draft

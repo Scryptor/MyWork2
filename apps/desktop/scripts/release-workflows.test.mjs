@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const root = new URL('../../../.github/workflows/', import.meta.url);
+
+function workflow(file) {
+	const input = readFileSync(new URL(file, root));
+	const json = execFileSync('ruby', ['-ryaml', '-rjson', '-e', 'puts JSON.generate(YAML.load(STDIN.read))'], { input });
+	return JSON.parse(json);
+}
+
+test('ни одно задание GitHub не требует Mac, включая ручные сборки и проверку тега', () => {
+	for (const file of readdirSync(root).filter(name => /\.ya?ml$/.test(name))) {
+		const { jobs } = workflow(file);
+		for (const [name, job] of Object.entries(jobs)) {
+			if (job.uses) continue;
+			const runner = job['runs-on'];
+			// Разрешены только два вида фиксированных машин и матрицы из них.
+			const matrix = job.strategy?.matrix;
+			const os = runner === '${{ matrix.os }}'
+				? (matrix.os ?? matrix.include.map(item => item.os))
+				: [runner];
+			assert.ok(os.length);
+			for (const machine of os) assert.match(machine, /^(windows|ubuntu)-(latest|\d+(?:\.\d+)?)$/, file + ' / ' + name + ' / ' + machine);
+		}
+	}
+});
+
+test('матрица CI и обе сборки сохраняют Windows и Linux', () => {
+	const ci = workflow('ci.yml').jobs;
+	for (const name of ['rust', 'desktop', 'ui']) {
+		assert.deepEqual(ci[name].strategy.matrix.os, [name === 'desktop' ? 'ubuntu-24.04' : 'ubuntu-latest', 'windows-latest']);
+	}
+	const desktop = workflow('desktop-release.yml').jobs;
+	const server = workflow('server-release.yml').jobs;
+	assert.deepEqual(desktop.bundle.strategy.matrix.include.map(i => i.platform).sort(), ['linux-x64', 'windows-x64']);
+	assert.deepEqual(server.binary.strategy.matrix.include.map(i => i.platform).sort(), ['linux_x64', 'windows_x64']);
+	assert.equal(desktop['server-packages'].uses, './.github/workflows/server-release.yml');
+	assert.ok(server.docker);
+	assert.ok(server.binary.steps.some(s => s.run?.includes('apps/desktop/scripts/package-server.py')));
+	assert.ok(!desktop.draft && !desktop['vps-sign']);
+	assert.ok(ci.desktop.steps.some(s => s.run?.includes('node --test scripts/*.test.mjs')));
+});
+
+test('локальная сборка проверяет тег, поддерживает Intel и Apple Silicon и не получает закрытый ключ', () => {
+	const path = fileURLToPath(new URL('build-macos.sh', import.meta.url));
+	execFileSync('bash', ['-n', path]);
+	const script = readFileSync(path, 'utf8');
+	for (const text of ['git rev-parse', 'universal-apple-darwin', 'aarch64-apple-darwin', 'x86_64-apple-darwin',
+		'MW_UPDATER_PUBLIC_KEY', 'MW_RELEASE_NOTES_FILE', 'package-server.py', 'verify-macos.sh']) assert.ok(script.includes(text), text);
+	assert.doesNotMatch(script, /\$\{?TAURI_SIGNING_PRIVATE_KEY|signer sign|mywork\.key[^.]/);
+});
+
+test('упаковщик берёт сервер из временной сборки, проверяет версию и исключает секреты и личные пути', () => {
+	const pack = fileURLToPath(new URL('package-server.py', import.meta.url));
+	const repo = fileURLToPath(new URL('../../../', import.meta.url));
+	const code = String.raw`
+import os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+from pathlib import Path
+src, pack = Path(sys.argv[1]), Path(sys.argv[2])
+with tempfile.TemporaryDirectory() as name:
+    base = Path(name)
+    (base / "docs").mkdir()
+    shutil.copy(src / "docs/server-deploy.md", base / "docs")
+    shutil.copy(src / "LICENSE", base)
+    ui = base / "apps/ui/build"
+    (ui / "licenses").mkdir(parents=True)
+    (ui / "licenses/README.txt").write_text("ok")
+    (ui / "index.html").write_text("<html>")
+    binary = base / "local/release/mw-server"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\necho 'mw-server 0.1.9'\n")
+    binary.chmod(0o755)
+    def run(version):
+        with tempfile.TemporaryDirectory() as stage:
+            r = subprocess.run([sys.executable,str(pack)], cwd=base, capture_output=True,
+                env=dict(os.environ, PLATFORM="macos_arm64", VERSION=version,
+                         RUNNER_TEMP=stage, CARGO_TARGET_DIR=str(base/"local")))
+            if r.returncode: return False
+            with tarfile.open(Path(stage) / "MyWork-Server_0.1.9_macos_arm64.tar.gz") as tar:
+                files = {Path(m.name).as_posix():m for m in tar.getmembers() if m.isfile()}
+                assert set(files) == {"mw-server","ui/index.html","ui/licenses/README.txt","README.md","LICENSE"}
+                assert files["mw-server"].mode & 0o111
+                assert all(not m.uname and not m.gname for m in files.values())
+                assert b"MyWork 0.1.9" in tar.extractfile(files["README.md"]).read()
+            return True
+    assert run("0.1.9")
+    assert not run("0.1.8")
+    (base / "deploy/windows").mkdir(parents=True)
+    for name in ["windows/MyWork.xml","windows/backup.ps1","mywork.service","mywork-backup.service","mywork-backup.timer","backup.sh"]:
+        shutil.copy(src / "deploy" / name, base / "deploy" / name)
+    shutil.copy(binary, binary.with_suffix(".exe"))
+    for platform in ["linux_x64", "windows_x64"]:
+        with tempfile.TemporaryDirectory() as stage:
+            subprocess.run([sys.executable,str(pack)], cwd=base, check=True,
+                env=dict(os.environ, PLATFORM=platform, VERSION="0.1.9", RUNNER_TEMP=stage, CARGO_TARGET_DIR=str(base/"local")))
+            prefix = Path(stage) / ("MyWork-Server_0.1.9_" + platform)
+            if platform == "windows_x64":
+                with zipfile.ZipFile(str(prefix)+".zip") as z:
+                    assert {"MyWork.xml","backup.ps1","mw-server.exe","ui/index.html","ui/licenses/README.txt"} <= set(z.namelist())
+                    assert b"MyWork 0.1.9" in z.read("README.md")
+            else:
+                with tarfile.open(str(prefix)+".tar.gz") as tar:
+                    names = {Path(m.name).as_posix() for m in tar.getmembers() if m.isfile()}
+                    assert {"mw-server","deploy/mywork.service","deploy/backup.sh","ui/index.html","ui/licenses/README.txt"} <= names
+                    assert b"MyWork 0.1.9" in tar.extractfile("./README.md").read()
+    (ui / ".env").write_text("example")
+    assert not run("0.1.9")
+`;
+	execFileSync('python3', ['-c', code, repo, pack]);
+});
+
+test('один Linux-процесс подписи на main разделяет токен и ключ и отдаёт только подписи', () => {
+	const config = workflow('sign-release.yml');
+	assert.deepEqual(Object.keys(config.on ?? config.true), ['workflow_dispatch']);
+	assert.deepEqual(Object.keys(config.jobs), ['sign']);
+	const job = config.jobs.sign;
+	assert.equal(job['runs-on'], 'ubuntu-24.04');
+	assert.equal(job.environment, 'desktop-updates');
+	assert.ok(job.if.includes("github.repository == 'Scryptor/MyWork2'"));
+	assert.ok(job.if.includes("github.ref == 'refs/heads/main'"));
+	assert.equal(config.concurrency.group, 'desktop-updates');
+	assert.equal(job.steps.find(s => s.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
+	const verify = job.steps.findIndex(s => s.run?.endsWith('sign-release.mjs verify'));
+	const sign = job.steps.findIndex(s => s.run?.endsWith('sign-release.mjs sign'));
+	assert.ok(sign > verify && verify > 0);
+	assert.ok(job.steps[verify].env.GH_TOKEN);
+	assert.equal(job.steps[sign].env.GH_TOKEN, undefined);
+	assert.equal(job.env?.GH_TOKEN, undefined);
+	assert.equal(config.env?.GH_TOKEN, undefined);
+	assert.ok(job.steps[sign].env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
+	assert.ok(job.steps[sign].env.TAURI_SIGNING_PRIVATE_KEY);
+	for (const [i, step] of job.steps.entries()) {
+		if (i !== sign) assert.ok(!JSON.stringify(step).includes('secrets.'));
+		assert.doesNotMatch(step.run ?? '', /inputs[.]/);
+	}
+	const uploads = job.steps.filter(s => s.uses?.startsWith('actions/upload-artifact@'));
+	assert.equal(uploads.length, 1);
+	assert.equal(uploads[0].with.name, 'mywork-release-signatures');
+	assert.equal(uploads[0].with.path, '${{ runner.temp }}/mywork-sign/signatures.json');
+});
+
+test('обновление Mac не переносит имя разработчика и атрибуты его файловой системы', () => {
+	const build = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
+	const verify = readFileSync(new URL('verify-macos.sh', import.meta.url), 'utf8');
+	execFileSync('bash', ['-n', fileURLToPath(new URL('verify-macos.sh', import.meta.url))]);
+	assert.ok(build.includes('--uid 0 --gid 0 --uname root --gname wheel'));
+	assert.ok(build.includes('--no-xattrs'));
+	assert.ok(verify.includes('pax_headers') && verify.includes('member.uname'));
+});

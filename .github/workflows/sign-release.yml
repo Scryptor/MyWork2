@@ -1,0 +1,70 @@
+name: Подпись готового обновления и описания VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Тег проверенного выпуска
+        type: string
+        required: true
+      build:
+        description: ID сборки Windows, Linux и Docker
+        type: string
+        required: true
+      draft:
+        description: ID черновика с файлами 02, 12 и 90
+        type: string
+        required: true
+      fingerprint:
+        description: SHA-256 описи, полученная при подготовке на Mac
+        type: string
+        required: true
+
+concurrency:
+  group: desktop-updates
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  # GitHub показывает черновики только токенам с правом записи.
+  contents: write
+
+jobs:
+  sign:
+    name: Сверка и подпись готовых файлов
+    if: github.repository == 'Scryptor/MyWork2' && github.ref == 'refs/heads/main'
+    environment: desktop-updates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      BUILD_RUN_ID: ${{ inputs.build }}
+      DRAFT_ID: ${{ inputs.draft }}
+      MAC_FINGERPRINT: ${{ inputs.fingerprint }}
+      MW_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Подготовить Tauri CLI из зафиксированных зависимостей
+        working-directory: apps/desktop
+        run: npm ci --ignore-scripts
+      - name: Сверить исходный запуск и загрузить проверенные файлы без ключа
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/sign-release.mjs verify
+      - name: Подписать готовый архив и описание образа без токена GitHub
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node apps/desktop/scripts/sign-release.mjs sign
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mywork-release-signatures
+          path: ${{ runner.temp }}/mywork-sign/signatures.json
+          if-no-files-found: error
+          retention-days: 7

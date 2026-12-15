@@ -279,3 +279,212 @@ test('комплект VPS подписан с точным тегом, имен
     writeFileSync(image, 'Синтетический обраЗ');
     await assert.rejects(verifyVps({ image, version, publicKey, signed }));
 });
+
+test('Linux подписывает только проверенный архив обновления Mac, не выполняя его', async () => {
+	const { signMacArchive, fileHash } = await import('./update-release.mjs');
+	const path = join(dir, '90-MyWork.app.tar.gz');
+	writeFileSync(path, 'Вымышленный архив Mac');
+	const sha256 = (await fileHash(path, 'sha256')).toString('hex');
+	const args = { path, sha256, version, publicKey, env: signingEnv };
+	await assert.rejects(signMacArchive({ ...args, sha256: '0'.repeat(64) }), /архив/i);
+	await assert.rejects(signMacArchive({ ...args, path: join(dir, 'другое') }), /архив/i);
+	const signature = await signMacArchive(args);
+	assert.equal(signature, readFileSync(path + '.sig', 'utf8'));
+	const message = Buffer.from(signature, 'base64').toString('utf8');
+	assert.ok(message.includes('file:90-MyWork.app.tar.gz\tversion:' + version));
+	await assert.rejects(signMacArchive(args), /подпис/i);
+});
+
+test('Linux подписывает именно сверенный архив и описание образа, секреты отделены от загрузки', async () => {
+	const { signVerified, checkEnvironment } = await import('./sign-release.mjs');
+	const { fingerprint, hash, macFiles } = await import('./release-inputs.mjs');
+	const input = { ...source, build: 108, publicKey, notes: body };
+	const archive = 'Локальная сборка';
+	const docker = 'Вымышленный образ';
+	const postgres = 'postgres:17-bookworm@sha256:' + 'b'.repeat(64);
+	const snapshot = { ...draft, assets: macFiles(version).map(({ name, label }, i) => ({
+		name, label, size: Buffer.byteLength(archive), digest: 'sha256:' + hash(archive), state: 'uploaded', id: 33 + i
+	})) };
+	const receipt = { input, draft: snapshot, imageHash: hash(docker), postgres };
+	const env = { GITHUB_REPOSITORY: source.repository, GITHUB_REF: source.ref, GITHUB_SHA: 'b'.repeat(40),
+		GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '210', RUNNER_OS: 'Linux', RELEASE_TAG: tag,
+		BUILD_RUN_ID: '108', DRAFT_ID: '8', MAC_FINGERPRINT: fingerprint(input, snapshot),
+		MW_UPDATER_PUBLIC_KEY: publicKey, PATH: process.env.PATH,
+		TAURI_SIGNING_PRIVATE_KEY_PASSWORD: signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+		TAURI_SIGNING_PRIVATE_KEY: signingEnv.TAURI_SIGNING_PRIVATE_KEY };
+	checkEnvironment(env, 'sign');
+	for (const bad of [{ GITHUB_REF: 'refs/heads/test' }, { GITHUB_REPOSITORY: 'other' }, { GH_TOKEN: 'test' },
+		{ RUNNER_OS: 'macOS' }, { MAC_FINGERPRINT: 'oops' }, { GITHUB_EVENT_NAME: 'push' }]) {
+		assert.throws(() => checkEnvironment({ ...env, ...bad }, 'sign'));
+	}
+	assert.throws(() => checkEnvironment({ ...env, GH_TOKEN: 'test' }, 'verify'));
+	const attempt = (changes = {}, local = archive, image = docker) => {
+		const folder = mkdtempSync(join(dir, 'sign-'));
+		mkdirSync(join(folder, 'docker'));
+		writeFileSync(join(folder, '90-MyWork.app.tar.gz'), local);
+		writeFileSync(join(folder, 'docker', 'MyWork-Server_' + version + '_docker_amd64.tar.gz'), image);
+		return signVerified(folder, receipt, { ...env, ...changes });
+	};
+	for (const bad of [{ BUILD_RUN_ID: '109' }, { DRAFT_ID: '7' }, { RELEASE_TAG: 'v0.1.1' },
+		{ MW_UPDATER_PUBLIC_KEY: 'other' }, { MAC_FINGERPRINT: 'e'.repeat(64) }]) {
+		await assert.rejects(attempt(bad));
+	}
+	await assert.rejects(attempt({}, 'замена'));
+	await assert.rejects(attempt({}, archive, 'другой образ'));
+	const signed = await attempt();
+	assert.equal(signed.fingerprint, env.MAC_FINGERPRINT);
+	assert.equal(signed.run, 210);
+	assert.equal(signed.draft, 8);
+	assert.equal(signed.build, 108);
+	assert.equal(signed.sha, source.sha);
+	assert.equal(signed.tag, tag);
+	assert.equal(JSON.parse(signed.vps.payload).sha256, hash(docker));
+	assert.equal(JSON.parse(signed.vps.payload).postgres, postgres);
+	assert.ok(Buffer.from(signed.mac, 'base64').toString().includes('file:90-MyWork.app.tar.gz'));
+	assert.equal(new Date(signed.pubDate).toISOString(), signed.pubDate);
+	assert.ok(!JSON.stringify(signed).includes(env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD));
+});
+
+test('полный выпуск содержит 15 файлов, четыре проверяемых подписи и повторяемый манифест', async () => {
+	const { cpSync } = await import('node:fs');
+	const { assemble } = await import('./release-files.mjs');
+	const { hash, macFiles, serverFiles } = await import('./release-inputs.mjs');
+	const { signVps } = await import('./update-release.mjs');
+	const input = { version, tag, sha: source.sha, build: 108, publicKey, notes: body };
+	const staged = macFiles(version).map(item => {
+		const path = item.name.startsWith('12-') ? join(dir, item.name) : join(root, 'mywork-macos-universal', item.name);
+		if (item.name.startsWith('12-')) writeFileSync(path, 'Сервер Mac');
+		const bytes = readFileSync(path);
+		return { ...item, path, digest: 'sha256:' + hash(bytes), size: bytes.length };
+	});
+	const docker = mkdtempSync(join(dir, 'vps-test-'));
+	const name = 'MyWork-Server_' + version + '_docker_amd64.tar.gz';
+	const image = join(docker, name);
+	const postgres = 'postgres:17-bookworm@sha256:' + 'c'.repeat(64);
+	writeFileSync(image, 'Образ для сервера');
+	const vps = await signVps({ image, version, postgres, publicKey, env: signingEnv });
+	const signed = { mac: readFileSync(paths[2] + '.sig', 'utf8'), vps, pubDate: '2026-12-15T13:02:01.123Z' };
+	const attempt = (changes = {}, modify = () => {}) => {
+		const folder = mkdtempSync(join(dir, 'final-'));
+		for (const [i, platform] of ['windows_x64', 'linux_x64'].entries()) {
+			const pkg = 'mywork-' + platform.replace('_', '-');
+			cpSync(join(root, pkg), join(folder, pkg), { recursive: true });
+			const server = join(folder, 'mywork-server-' + platform);
+			mkdirSync(server);
+			writeFileSync(join(server, serverFiles(version)[i].name.slice(3)), 'Сервер ' + platform);
+		}
+		mkdirSync(join(folder, 'mywork-vps'));
+		cpSync(image, join(folder, 'mywork-vps', name));
+		writeFileSync(join(folder, 'mywork-vps', 'postgres-image.txt'), postgres + '\n');
+		modify(folder);
+		return assemble(input, staged, { ...signed, ...changes }, folder);
+	};
+	const packages = await attempt();
+	assert.equal(packages.length, 15);
+	assert.deepEqual(packages.map(f => f.name.slice(0, 2)).sort(),
+		['01','02','03','04','10','11','12','13','90','91','92','93','94','99','la']);
+	const sums = readFileSync(packages.find(f => f.name.startsWith('99-')).path, 'utf8');
+	assert.equal(sums.trimEnd().split('\n').length, 14);
+	for (const file of packages) {
+		assert.equal(basename(file.path), file.name);
+		assert.match(file.label, /[а-яА-Я]/);
+		assert.equal(file.digest, 'sha256:' + hash(readFileSync(file.path)));
+		assert.equal(sums.includes(file.digest.slice(7) + '  ' + file.name + '\n'), !file.name.startsWith('99-'));
+	}
+	const manifest = JSON.parse(readFileSync(packages.find(f => f.name === 'latest.json').path, 'utf8'));
+	assert.equal(manifest.pub_date, signed.pubDate);
+	assert.deepEqual(manifest.vps, vps);
+	assert.equal(manifest.notes, body);
+	assert.equal(manifest.platforms['darwin-x86_64'].signature, signed.mac);
+	assert.deepEqual((await attempt()).map(f => f.digest), packages.map(f => f.digest));
+	await assert.rejects(attempt({ mac: readFileSync(paths[0] + '.sig', 'utf8') }));
+	await assert.rejects(attempt({}, folder => writeFileSync(join(folder, 'mywork-vps', name), 'другой образ')));
+	await assert.rejects(attempt({}, folder => writeFileSync(join(folder, 'mywork-vps/postgres-image.txt'), 'другая версия')));
+	await assert.rejects(attempt({}, folder => writeFileSync(join(folder, 'mywork-windows-x64', files[1][1]), 'замена')));
+});
+
+test('клиент от подготовки Mac до дозагрузки того же выпуска с тем же запуском подписи', async () => {
+	const { cpSync, readdirSync } = await import('node:fs');
+	const { runRelease } = await import('./mac-release.mjs');
+	const { macFiles, hash, serverFiles } = await import('./release-inputs.mjs');
+	const { signVps } = await import('./update-release.mjs');
+	const input = { ...source, build: 115, run: { id: 115, run_number: 4 }, notes: body, publicKey };
+	const work = mkdtempSync(join(dir, 'cli-'));
+	mkdirSync(join(work, 'source/docs/releases'), { recursive: true });
+	writeFileSync(join(work, 'commit'), input.sha);
+	writeFileSync(join(work, 'source/docs/releases', version + '.md'), body);
+	writeFileSync(join(work, 'updater.json'), JSON.stringify({ plugins: { updater: { pubkey: publicKey } },
+		bundle: { macOS: { bundleVersion: '4' } } }));
+	mkdirSync(join(work, 'mac'));
+	const checksums = macFiles(version).map(({ name }) => {
+		const file = join(work, 'mac', name);
+		if (name.startsWith('12-')) writeFileSync(file, 'Сервер Mac');
+		else cpSync(join(root, 'mywork-macos-universal', name), file);
+		return hash(readFileSync(file)) + '  ./' + name + '\n';
+	});
+	writeFileSync(join(work, 'mac.sha256'), checksums.join(''));
+	const image = join(work, 'MyWork-Server_' + version + '_docker_amd64.tar.gz');
+	const postgres = 'postgres:17-bookworm@sha256:' + 'b'.repeat(64);
+	writeFileSync(image, 'Образ для сервера');
+	const vps = await signVps({ image, version, postgres, publicKey, env: signingEnv });
+	const remote = { ...draft, assets: [] };
+	let signed, failed = false;
+	const github = {
+		localContext(t, b) { assert.equal(t, tag); assert.equal(b, 115); return input; },
+		findDraft: () => structuredClone(remote),
+		getDraft: () => structuredClone(remote),
+		getSigningRun: (_, n) => ({ id: n }),
+		artifacts: () => [],
+		verifyNotes: () => {},
+		unpack(run, entries, name, expected, cache, target) {
+			mkdirSync(target);
+			if (name === 'mywork-release-signatures') {
+				assert.equal(run.id, 116);
+				writeFileSync(join(target, 'signatures.json'), JSON.stringify(signed));
+			} else {
+				assert.equal(run.id, 115);
+				if (name === 'mywork-server-docker-amd64') {
+					cpSync(image, join(target, basename(image)));
+					writeFileSync(join(target, 'postgres-image.txt'), postgres);
+				} else if (name.startsWith('mywork-server-')) {
+					const key = name.endsWith('windows_x64') ? 0 : 1;
+					writeFileSync(join(target, serverFiles(version)[key].name.slice(3)), name);
+				} else {
+					cpSync(join(root, name), target, { recursive: true });
+				}
+			}
+			assert.deepEqual(readdirSync(target).sort(), [...expected].sort());
+		},
+		upload(_, { path, name, label }) {
+			assert.ok(!remote.assets.some(a => a.name === name));
+			if (!failed && remote.assets.length === 9) {
+				failed = true;
+				throw Error('обрыв соединения');
+			}
+			const bytes = readFileSync(path);
+			remote.assets.push({ id: 100 + remote.assets.length, name, label, size: bytes.length,
+				digest: 'sha256:' + hash(bytes), state: 'uploaded' });
+		}
+	};
+	const stage = () => runRelease(['stage', tag, '115', work], github);
+	const complete = () => runRelease(['complete', tag, '115', work, '116'], github);
+	await assert.rejects(runRelease(['complete', tag, '115', work], github));
+	await assert.rejects(runRelease(['unknown', tag, '115', work], github));
+	const { fingerprint, command } = await stage();
+	assert.equal(remote.assets.length, 3);
+	assert.equal((await stage()).fingerprint, fingerprint);
+	assert.ok(command.includes('--ref main') && command.includes('draft=8') && command.includes('build=115'));
+	signed = { tag, sha: input.sha, build: 115, draft: 8, run: 116, fingerprint: hash('другой'),
+		pubDate: new Date().toISOString(), mac: readFileSync(paths[2] + '.sig', 'utf8'), vps };
+	await assert.rejects(complete());
+	assert.equal(remote.assets.length, 3);
+	signed.fingerprint = fingerprint;
+	await assert.rejects(complete(), /обрыв/);
+	assert.equal(remote.assets.length, 9);
+	const finished = await complete();
+	assert.equal(remote.assets.length, 15);
+	assert.deepEqual(finished.draft, remote);
+	assert.equal(readdirSync(join(finished.root, 'files')).length, 15);
+	assert.deepEqual((await complete()).draft, remote);
+	await assert.rejects(stage());
+});

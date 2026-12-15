@@ -1,0 +1,177 @@
+// Общий вход на доверенном Mac и в задании Linux. Для скачивания закрытый ключ не нужен.
+import { execFileSync } from 'node:child_process';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileHash, releaseConfig, repository } from './update-release.mjs';
+import { check, verifyBuild, verifyChanges, verifyDraft } from './release-inputs.mjs';
+
+const base = 'repos/' + repository + '/';
+const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8', maxBuffer: 32 * 1024 ** 2 });
+const git = (...args) => command('git', ...args);
+const api = path => JSON.parse(command('gh', 'api', '--hostname', 'github.com', base + path));
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const commit = s => /^[a-f0-9]{40}$/.test(s);
+const validDigest = s => /^sha256:[a-f0-9]{64}$/.test(s);
+
+export function id(value) {
+	check(/^[1-9][0-9]*$/.test(value) && positive(Number(value)), 'Укажите положительный целый номер');
+	return Number(value);
+}
+
+export function verifyHead(sha, head, read = git) {
+	check(commit(sha) && commit(head), 'Неизвестен коммит инструментов выпуска');
+	read('merge-base', '--is-ancestor', sha, head);
+	verifyChanges(read('diff', '--name-only', '-z', '--no-renames', sha, head, '--').split('\0').filter(Boolean));
+}
+
+export function signingRun(run, number) {
+	check(run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
+		run.id === number && run.head_branch === 'main' && commit(run.head_sha) &&
+		run.event === 'workflow_dispatch' && run.path === '.github/workflows/sign-release.yml' &&
+		run.status === 'completed' && run.conclusion === 'success', 'Не подтверждён запуск подписи из main');
+}
+
+export function getSigningRun(input, number) {
+	const run = api('actions/runs/' + id(number));
+	signingRun(run, number);
+	verifyHead(input.sha, run.head_sha);
+	return run;
+}
+
+export function context({ tag, build, publicKey, head }) {
+	check(/^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$/.test(tag), 'Ожидается тег выпуска');
+	const sha = git('rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}').trim();
+	const current = git('rev-parse', 'HEAD').trim();
+	check(current === head, 'Версия инструментов не соответствует коммиту main');
+	verifyHead(sha, current);
+	let ref = api('git/ref/tags/' + tag).object;
+	if (ref.type === 'tag') ref = api('git/tags/' + ref.sha).object;
+	check(ref.type === 'commit' && ref.sha === sha, 'Локальный тег отличается от GitHub');
+	const { version } = JSON.parse(git('show', sha + ':apps/desktop/src-tauri/tauri.conf.json'));
+	const run = api('actions/runs/' + id(build));
+	const { jobs, total_count } = api('actions/runs/' + build + '/jobs?per_page=100');
+	check(jobs.length === total_count && positive(run.run_number), 'Неполный список заданий сборки');
+	const input = { tag, version, publicKey, sha, build, run,
+		notes: git('show', sha + ':docs/releases/' + version + '.md') };
+	verifyBuild(input, run, jobs);
+	releaseConfig({ repository: run.repository.full_name, ref: 'refs/heads/' + run.head_branch, sha: run.head_sha,
+		tagSha: sha, version, tag, publicKey });
+	return input;
+}
+
+export function localContext(tag, build) {
+	const head = api('git/ref/heads/main').object.sha;
+	const publicKey = command('gh', 'variable', 'get', 'TAURI_SIGNING_PUBLIC_KEY', '-R', repository).trim();
+	return context({ tag, build, head, publicKey });
+}
+
+export function getDraft(input, number) {
+	const draft = api('releases/' + id(number));
+	check(draft.id === number, 'Номер черновика изменился');
+	verifyDraft(input, draft);
+	return draft;
+}
+
+export function findDraft(input) {
+	for (let page = 1; ; page++) {
+		const releases = api('releases?per_page=100&page=' + page);
+		const matches = releases.filter(r => r.tag_name === input.tag);
+		if (matches.length) {
+			check(matches.length === 1, 'Найдено несколько выпусков с одним тегом');
+			verifyDraft(input, matches[0]);
+			return matches[0];
+		}
+		check(releases.length === 100, 'Нет черновика выпуска ' + input.tag);
+	}
+}
+
+export function upload(input, { path, label }) {
+	// Без --clobber. До и после каждой отправки проверяем номер черновика и всю опись.
+	execFileSync('gh', ['release', 'upload', input.tag, '-R', repository, path + '#' + label], { stdio: 'inherit' });
+}
+
+export function artifact(run, entries, name) {
+	const found = entries.filter(a => a.name === name);
+	check(found.length === 1, 'Ожидается ровно один артефакт ' + name);
+	const [a] = found;
+	check(a.expired === false && a.workflow_run?.id === run.id && a.workflow_run.head_sha === run.head_sha &&
+		positive(a.id) && positive(a.size_in_bytes) && a.size_in_bytes <= 1024 ** 3 && validDigest(a.digest),
+		'Не подтверждено происхождение артефакта ' + name);
+	return a;
+}
+
+export function artifacts(run) {
+	const list = api('actions/runs/' + id(run.id) + '/artifacts?per_page=100');
+	check(list.total_count === list.artifacts.length, 'Неполный список артефактов');
+	return list.artifacts;
+}
+
+// Архивы GitHub содержат только плоский набор файлов. Имена определяет код выпуска.
+// Проверка идёт до распаковки. Не восстанавливаем пути, ссылки и права на исполнение из ZIP.
+export function extract(zip, target, expected) {
+	execFileSync('python3', ['-c', String.raw`
+import re, shutil, stat, sys, zipfile
+from pathlib import Path
+src, target, *names = sys.argv[1:]
+with zipfile.ZipFile(src) as z:
+    if sorted(z.namelist()) != sorted(names) or len(set(names)) != len(names):
+        raise SystemExit("Неожиданный состав ZIP")
+    for item in z.infolist():
+        if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", item.filename)
+                or not 0 < item.file_size <= 512 * 1024**2
+                or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)):
+            raise SystemExit("Неверное имя, размер или тип файла")
+    Path(target).mkdir()
+    for name in names:
+        with z.open(name) as source, (Path(target) / name).open("xb") as dest:
+            shutil.copyfileobj(source, dest)
+`, zip, target, ...expected], { stdio: 'pipe' });
+}
+
+export function downloadArgs(endpoint) {
+	const headers = endpoint.startsWith('releases/assets/') ? ['-H', 'Accept: application/octet-stream'] : [];
+	return ['api', '--hostname', 'github.com', ...headers, base + endpoint];
+}
+
+async function download(endpoint, path, size, digest) {
+	const valid = async file => lstatSync(file).isFile() && lstatSync(file).size === size &&
+		'sha256:' + (await fileHash(file, 'sha256')).toString('hex') === digest;
+	if (existsSync(path)) {
+		check(await valid(path), 'Локальная копия отличается от GitHub — ' + path);
+		return;
+	}
+	const tmp = path + '.part-' + process.pid;
+	const fd = openSync(tmp, 'wx', 0o600);
+	try {
+		execFileSync('gh', downloadArgs(endpoint),
+			{ stdio: ['ignore', fd, 'inherit'] });
+	} finally {
+		closeSync(fd);
+	}
+	check(await valid(tmp), 'Неверный размер или SHA-256 файла ' + path);
+	renameSync(tmp, path);
+}
+
+export async function downloadAsset(asset, path) {
+	await download('releases/assets/' + id(asset.id), path, asset.size, asset.digest);
+}
+
+export async function unpack(run, entries, name, files, cache, target) {
+	const a = artifact(run, entries, name);
+	const zip = join(cache, name + '-' + a.id + '.zip');
+	await download('actions/artifacts/' + a.id + '/zip', zip, a.size_in_bytes, a.digest);
+	extract(zip, target, files);
+}
+
+export async function verifyNotes(input, entries, folder) {
+	const prefix = 'release-notes-' + input.build + '-';
+	const notes = entries.filter(a => a.name.startsWith(prefix));
+	check(notes.length > 0, 'Нет исходного текста заметок сборки');
+	for (const { name } of notes) {
+		check(/^[1-9]\d*$/.test(name.slice(prefix.length)), 'Неверный номер попытки');
+		const target = join(folder, name);
+		await unpack(input.run, entries, name, ['release-notes.md'], folder, target);
+		check(readFileSync(join(target, 'release-notes.md'), 'utf8') === input.notes,
+			'Заметки исходной сборки отличаются от тега');
+	}
+}

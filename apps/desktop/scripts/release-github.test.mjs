@@ -1,0 +1,83 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { artifact, downloadArgs, extract, id, signingRun, verifyHead } from './release-github.mjs';
+
+const sha = 'a'.repeat(40);
+const repo = { full_name: 'Scryptor/MyWork2' };
+const run = { id: 35, repository: repo, head_repository: repo, head_branch: 'main', head_sha: sha,
+	path: '.github/workflows/sign-release.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success' };
+const item = { id: 907, name: 'mywork-release-signatures', digest: 'sha256:' + 'b'.repeat(64),
+	size_in_bytes: 123, expired: false, workflow_run: { id: run.id, head_sha: sha } };
+
+test('в команду принимаются только целые номера запуска и черновика', () => {
+	assert.equal(id('76'), 76);
+	for (const value of ['3e2', '1.0', '00', '0', '-1', '1/2', '3 ', '9007199254740992', undefined]) {
+		assert.throws(() => id(value));
+	}
+});
+
+test('проверяем подписавший запуск, включая репозиторий исходной ветки и сам сценарий', () => {
+	signingRun(run, run.id);
+	for (const change of [{ id: 55 }, { repository: {} }, { head_repository: {} }, { head_branch: 'test' },
+		{ head_sha: 'abc' }, { path: 'other' }, { status: 'running' }, { conclusion: 'failure' }, { event: 'push' }]) {
+		assert.throws(() => signingRun({ ...run, ...change }, run.id));
+	}
+});
+
+test('используем только подписывающий коммит, содержащий исходный тег без правок программы', () => {
+	const head = 'f'.repeat(40);
+	const git = (...args) => {
+		if (args[0] === 'merge-base') {
+			assert.deepEqual(args, ['merge-base', '--is-ancestor', sha, head]);
+			return '';
+		}
+		assert.deepEqual(args, ['diff', '--name-only', '-z', '--no-renames', sha, head, '--']);
+		return 'AGENTS.md\0';
+	};
+	verifyHead(sha, head, git);
+	assert.throws(() => verifyHead(sha, 'not-a-commit', git));
+	assert.throws(() => verifyHead(sha, head, () => { throw Error('вне истории'); }));
+	assert.throws(() => verifyHead(sha, head, () => 'AGENTS.md\0apps/ui/src/ui.ts\0'));
+});
+
+test('запрещаем пропуски, дубликаты и непроверенные артефакты GitHub', () => {
+	const pick = items => artifact(run, items, item.name);
+	assert.equal(pick([item]), item);
+	for (const items of [[], [item, item]]) assert.throws(() => pick(items));
+	for (const change of [{ expired: true }, { name: 'other' }, { digest: 'bad' }, { size_in_bytes: 0 },
+		{ workflow_run: { id: 5, head_sha: sha } }, { workflow_run: { id: run.id, head_sha: 'b'.repeat(40) } }]) {
+		assert.throws(() => pick([{ ...item, ...change }]));
+	}
+});
+
+test('из архива действий берём только обычные файлы с ожидаемыми именами', t => {
+	const dir = mkdtempSync(join(tmpdir(), 'mywork-zip-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const zip = join(dir, 'test.zip');
+	const fixture = names => execFileSync('python3', ['-c', [
+		'import sys,zipfile',
+		'with zipfile.ZipFile(sys.argv[1], "w") as archive:',
+		'    for name in sys.argv[2:]: archive.writestr(name, "ok")'
+	].join('\n'), zip, ...names], { stdio: 'ignore' });
+	const expected = ['x.bin'];
+	for (const names of [['../x.bin'], ['x.bin', 'y.bin'], ['x.bin', 'x.bin'], ['inner/x.bin']]) {
+		fixture(names);
+		assert.throws(() => extract(zip, join(dir, 'wrong'), expected));
+	}
+	fixture(expected);
+	extract(zip, join(dir, 'good'), expected);
+	assert.equal(readFileSync(join(dir, 'good/x.bin'), 'utf8'), 'ok');
+});
+
+test('для артефактов Actions нужен обычный запрос, для вложений черновика — бинарный', () => {
+	const zip = downloadArgs('actions/artifacts/8/zip');
+	const file = downloadArgs('releases/assets/8');
+	assert.ok(!zip.includes('Accept: application/octet-stream'));
+	assert.ok(file.includes('Accept: application/octet-stream'));
+	assert.equal(zip.at(-1), 'repos/Scryptor/MyWork2/actions/artifacts/8/zip');
+	assert.equal(file.at(-1), 'repos/Scryptor/MyWork2/releases/assets/8');
+});
