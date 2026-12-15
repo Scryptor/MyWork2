@@ -478,3 +478,99 @@ it('блокирует дату и время до ответа и после к
 		expect(screen.getByRole('textbox', { name: 'Процент мастера' })).toHaveValue('37')
 	);
 });
+
+it.each(['в окне', 'после закрытия'])(
+	'после отказа повторной записи нет прежнего подтверждения, повторяется только чтение %s',
+	async (where) => {
+		const initial = schedule(history.now, at, 50);
+		const saved = { ...schedule(history.now, history.now, 43), version: 4 };
+		api.getMasterRates.mockResolvedValue(initial);
+		api.changeMasterRate
+			.mockResolvedValueOnce(saved)
+			.mockRejectedValueOnce(new ApiError(500, 'internal', 'Запись ставки отклонена', null));
+		context.refreshCatalogs
+			.mockRejectedValueOnce(new ApiError(503, 'network', 'Сбой сети', null))
+			.mockImplementation(async () => settings.set('percent', '43'));
+		const { container } = render(General);
+		await fireEvent.click(button('История ставок'));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Общая ставка' }));
+		const input = await dialog.findByRole('textbox', { name: 'Процент' });
+		const save = button('Сохранить ставку');
+		await fireEvent.input(input, { target: { value: '43' } });
+		await fireEvent.click(save);
+		expect(await dialog.findByRole('alert')).toHaveTextContent('Ставка сохранена');
+		expect(input).toHaveValue('');
+		api.getMasterRates.mockResolvedValue(saved);
+		await fireEvent.input(input, { target: { value: '69' } });
+		await fireEvent.click(save);
+		expect(input).toHaveValue('69');
+		if (where === 'после закрытия') {
+			await fireEvent.click(dialog.getByRole('button', { name: 'Закрыть' }));
+		} else {
+			expect(dialog.getByRole('alert')).toHaveTextContent('Запись ставки отклонена');
+		}
+		const view = where === 'после закрытия' ? within(container) : dialog;
+		expect(view.getByRole('alert')).not.toHaveTextContent('Ставка сохранена');
+		const reads = api.getMasterRates.mock.calls.length;
+		await fireEvent.click(view.getByRole('button', { name: 'Повторить' }));
+		await waitFor(() => expect(view.queryByRole('button', { name: 'Повторить' })).toBeNull());
+		expect(api.getMasterRates).toHaveBeenCalledTimes(reads + 1);
+		expect(api.changeMasterRate).toHaveBeenCalledTimes(2);
+		if (where === 'после закрытия') {
+			expect(screen.getByRole('textbox', { name: 'Процент мастера' })).toHaveValue('43');
+		} else {
+			expect(dialog.getByRole('alert')).toHaveTextContent('Запись ставки отклонена');
+			expect(input).toHaveValue('69');
+		}
+	}
+);
+
+it.each(['GET', 'PUT'])(
+	'перепроверяет снимок, если осенний перевод случился во время %s',
+	async (method) => {
+		clockAt('2026-10-25T00:59:59Z');
+		const start = '2026-10-25T02:30:00';
+		const before = schedule('2026-10-25T02:59:59', start, 42);
+		let current = method === 'GET' ? before : { ...schedule(before.now, start, 41), version: 2 };
+		settings.set('timezone', 'Europe/Berlin');
+		settings.set('percent', String(current.current_percent));
+		serverClock.sync(before.now, 'Europe/Berlin');
+		context.refreshCatalogs.mockImplementation(async () => {
+			settings.set('percent', String(current.current_percent));
+		});
+		const delayed = Promise.withResolvers<MasterRateHistory>();
+		api.getMasterRates.mockImplementation(async () => ({ ...current }));
+		render(General);
+		await vi.advanceTimersByTimeAsync(0);
+		if (method === 'GET') api.getMasterRates.mockReturnValueOnce(delayed.promise);
+		await fireEvent.click(button('История ставок'));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Общая ставка' }));
+		if (method === 'PUT') {
+			api.changeMasterRate.mockReturnValue(delayed.promise);
+			await fireEvent.click(button(/Изменить.*02:30/));
+			const input = dialog.getByRole('textbox', { name: 'Процент' });
+			await fireEvent.input(input, { target: { value: '42' } });
+			await fireEvent.click(button('Сохранить ставку'));
+			await fireEvent.click(button('Подтвердить'));
+			expect(api.changeMasterRate).toHaveBeenCalledOnce();
+		}
+		vi.setSystemTime(new Date('2026-10-25T01:00:00Z'));
+		current = schedule('2026-10-25T02:00:00', start, 42);
+		const reads = api.getMasterRates.mock.calls.length;
+		delayed.resolve(before);
+		await vi.advanceTimersByTimeAsync(0);
+		const draft = await dialog.findByRole('textbox', { name: 'Процент' });
+		await fireEvent.input(draft, { target: { value: '61' } });
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(dialog.getByText('Сейчас · 50 %')).toBeVisible();
+		expect(dialog.getByText('Запланировано')).toBeVisible();
+		expect(api.getMasterRates).toHaveBeenCalledTimes(reads + 1);
+		expect(draft).toHaveValue('61');
+		vi.setSystemTime(new Date('2026-10-25T01:29:59Z'));
+		current = schedule(start, start, 42);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(dialog.getByText('Сейчас · 42 %')).toBeVisible();
+		expect(api.getMasterRates).toHaveBeenCalledTimes(reads + 2);
+		expect(draft).toHaveValue('61');
+	}
+);

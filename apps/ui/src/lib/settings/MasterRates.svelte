@@ -92,10 +92,11 @@
 	}
 
 	const clock = () => localDateTimeValue(serverClock.now());
+	const startRequest = () => ({ zone, time: clock() });
 
 	async function receive(
 		result: MasterRateHistory,
-		requestedZone: string,
+		requested: { zone: string; time: string },
 		{
 			saved = false,
 			signal,
@@ -109,7 +110,7 @@
 		let failure = '';
 		const refreshPercent =
 			!personal && (saved || app.settings.master_percent !== result.current_percent);
-		if (zone === requestedZone && (syncClock || refreshPercent)) {
+		if (zone === requested.zone && (syncClock || refreshPercent)) {
 			try {
 				await app.refreshCatalogs({ syncClock });
 				if (early && clock() >= boundary) failure = t.clockMismatch;
@@ -118,9 +119,9 @@
 			}
 		}
 		if (signal?.aborted) return;
-		// Если зона поменялась во время запроса, сверим результат с новой зоной.
-		loadedZone = requestedZone;
-		observedTime = clock();
+		// Перевод часов возможен и между отправкой запроса и получением ответа.
+		loadedZone = requested.zone;
+		observedTime = requested.time;
 		retrying = false;
 		loadError = failure;
 		history = result;
@@ -128,7 +129,7 @@
 
 	async function load(signal: AbortSignal, version?: number, boundary?: string) {
 		try {
-			const requestedZone = untrack(() => zone);
+			const requested = untrack(startRequest);
 			const result = await getMasterRates(masterId, signal);
 			if (signal.aborted) return;
 			// Не подменяем версию под уже начатой правкой.
@@ -136,7 +137,7 @@
 				conflict();
 				return;
 			}
-			await receive(result, requestedZone, { signal, boundary });
+			await receive(result, requested, { signal, boundary });
 		} catch (reason) {
 			if (signal.aborted) return;
 			retrying = false;
@@ -238,11 +239,13 @@
 	async function save(change: MasterRateChange) {
 		busy = true;
 		error = '';
+		// Повтор чтения остаётся доступен, подтверждение относилось к прошлой записи.
+		if (loadError === t.refreshFailed) loadError = t.loadFailed;
 		try {
-			const requestedZone = zone;
+			const requested = startRequest();
 			const result = await changeMasterRate(masterId, change);
 			edit();
-			await receive(result, requestedZone, { saved: true });
+			await receive(result, requested, { saved: true });
 		} catch (reason) {
 			if (reason instanceof ApiError && reason.status === 409) {
 				conflict();
@@ -300,7 +303,8 @@
 <Dialog bind:open title={personal ? t.personal : t.general} description={name} dismissible={!busy}>
 	<div class="stack">
 		{#if loadError || error}
-			<Callout tone="danger">{loadError || error}</Callout>
+			<Callout tone="danger">{error || loadError}</Callout>
+			{#if error && loadError}<p>{loadError}</p>{/if}
 			{#if stale || loadError}<div>
 					<Button onclick={retry} disabled={busy || retrying}
 						>{stale ? t.reload : ru.common.retry}</Button
