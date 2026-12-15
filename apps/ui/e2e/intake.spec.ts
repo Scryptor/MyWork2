@@ -381,7 +381,7 @@ test('repeat intake uses only the device from the chosen past order', async ({ p
 	await expect(page.getByText('Предоплата: 100 ₽', { exact: true })).toBeVisible();
 	await page.mouse.move(0, 0);
 	await expect(page.getByText('Итог: 600 ₽', { exact: true })).toBeHidden();
-	const reuse = entry.getByRole('button', { name: 'Принять это устройство', exact: true });
+	const reuse = entry.getByRole('button', { name: 'Скопировать модель', exact: true });
 	await expect(reuse).toBeVisible();
 	await malfunctionOf(page).fill('Не работает камера');
 	await reuse.click();
@@ -459,7 +459,7 @@ test('a late history response cannot replace the selected client’s orders', as
 	await pending.fulfill({ response });
 	await expect(history.getByRole('listitem')).toHaveCount(1);
 	await expect(history).not.toContainText(oldOrder.model);
-	await history.getByRole('button', { name: 'Принять это устройство' }).click();
+	await history.getByRole('button', { name: 'Скопировать модель' }).click();
 	await expect(sheetOf(page).getByRole('combobox', { name: /^Модель/ })).toHaveValue(current.model);
 });
 
@@ -1323,10 +1323,13 @@ test('«Этот IMEI уже был» marks a past order under warranty', async 
 	const seen = summaryOf(page).getByRole('list', { name: 'Этот IMEI уже был' });
 	await expect(seen).toContainText(`№ ${past.id}`);
 	await expect(seen).toContainText(/на гарантии до \d{2}\.\d{2}\.\d{4}/);
-	// A click opens the order; the draft waits for the next N.
+	// При поиске нового клиента личные сведения чужого обращения скрыты.
 	await seen.getByRole('button', { name: new RegExp(`№ ${past.id}(?!\\d)`) }).click();
-	await expect(sheetOf(page)).toBeHidden();
-	await expect(panelOf(page, past.id)).toBeVisible();
+	const history = page.getByRole('dialog', { name: 'История устройства' });
+	await expect(history).toContainText('Другой клиент');
+	await expect(history).not.toContainText('Замена разъёма');
+	await history.getByRole('button', { name: 'Выбрать это устройство' }).click();
+	await expect(sheetOf(page).getByRole('combobox', { name: /^Модель/ })).toHaveValue(past.model);
 });
 
 test('typing right after opening keeps the caret in WebKit', async ({ page }) => {
@@ -1677,4 +1680,37 @@ test('после потери ответа можно уточнить чек-л
 	} finally {
 		late.letGo();
 	}
+});
+
+test('черновик только с фото нельзя использовать при новом приёме из истории', async ({
+	page,
+	request
+}) => {
+	const next = await createOrder(request, { model: uniq('Другой аппарат') });
+	await openOrders(page);
+	await openIntake(page);
+	await photoZoneOf(page).locator('input[type=file]').setInputFiles(png('other.png', 104));
+	await expect(photoTilesOf(page)).toHaveCount(1);
+	await page.keyboard.press('Escape');
+	await expect(sheetOf(page)).toBeHidden();
+	await page.goto(`/orders/${next.id}`);
+	await page.getByRole('main').getByRole('button', { name: 'История устройства' }).click();
+	await page
+		.getByRole('dialog', { name: 'История устройства' })
+		.getByRole('button', { name: 'Принять повторно' })
+		.click();
+	const form = sheetOf(page);
+	await expect(photoTilesOf(page)).toHaveCount(1);
+	await expect(form).toContainText('незавершённый приём');
+	await expect(form.getByRole('combobox', { name: /^Модель/ })).toHaveValue('');
+	await expect(form.getByRole('button', { name: 'Снять привязку' })).toHaveCount(0);
+	await form.getByRole('button', { name: 'Отмена', exact: true }).click();
+	await expect(form).toBeHidden();
+	await page.getByRole('main').getByRole('button', { name: 'История устройства' }).click();
+	await page
+		.getByRole('dialog', { name: 'История устройства' })
+		.getByRole('button', { name: 'Принять повторно' })
+		.click();
+	await expect(form.getByRole('combobox', { name: /^Модель/ })).toHaveValue(next.model);
+	await expect(photoTilesOf(page)).toHaveCount(0);
 });

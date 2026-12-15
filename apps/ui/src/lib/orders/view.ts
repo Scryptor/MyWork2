@@ -528,9 +528,11 @@ export function isNoWarranty(o: { warranty_term: WarrantyTerm | null }): boolean
 
 /** The warranty «Выдать» starts with: the order's own, the default of the settings when it has none. */
 export function issueWarranty(
-	o: { warranty: string; warranty_term: WarrantyTerm | null },
+	o: { warranty: string; warranty_term: WarrantyTerm | null; device?: Order['device'] },
 	fallback: string
 ): string {
+	if (o.device?.warranty_state === 'covered' || o.device?.warranty_state === 'extras')
+		return o.warranty;
 	return o.warranty.trim() !== '' || isNoWarranty(o) ? o.warranty : fallback;
 }
 

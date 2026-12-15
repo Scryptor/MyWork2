@@ -1,0 +1,782 @@
+//! Финансы, документы и история первичного ремонта не меняются при повторном приёме.
+#![allow(clippy::unwrap_used)]
+mod common;
+use common::{admin, cores, make_master, sample_new_order};
+use mw_core::{Core, CoreError, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch};
+use mw_domain::money::Money;
+
+fn pay(rubles: i64) -> IssueRequest {
+    IssueRequest {
+        expected_paid: Some(Money::ZERO),
+        payment: Some(Money::from_rubles(rubles)),
+        ..Default::default()
+    }
+}
+
+async fn repaired(c: &Core, o: &Order, master: i64, price: i64) -> Result<Order, CoreError> {
+    c.update_order(
+        &admin(),
+        o.id,
+        o.version,
+        OrderPatch {
+            final_price: Some(Some(Money::from_rubles(price))),
+            master_user_id: Some(Some(master)),
+            work_done: Some("Заменили дисплей".into()),
+            warranty: Some("30 дней".into()),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn sale(c: &Core) -> Result<Order, CoreError> {
+    let master = make_master(c, "Мастер экрана").await;
+    let o = c
+        .create_order(
+            &admin(),
+            NewOrder {
+                serial: "SCREEN-1".into(),
+                color: "Синий".into(),
+                device_password: "ПервыйПин".into(),
+                internal_comment: "Только в первом заказе".into(),
+                ..sample_new_order()
+            },
+        )
+        .await?;
+    let o = repaired(c, &o, master, 5000).await?;
+    c.issue_order_with(&admin(), o.id, o.version, pay(5000))
+        .await
+}
+
+fn complaint(source: &Order) -> NewWarrantyCase {
+    let d = source.device.as_ref().unwrap();
+    NewWarrantyCase {
+        complaint: "  Нет изображения  ".into(),
+        at: None,
+        request_key: "repeat-one".into(),
+        device_id: d.device_id.clone(),
+        device_version: d.device_version,
+        confirm_open: false,
+    }
+}
+
+#[tokio::test]
+async fn linked_warranty_keeps_the_first_sale() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let original = c.list_order_payments(a, source.id).await?;
+        t.clock.advance(chrono::Duration::days(7));
+        let next = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        assert_ne!(
+            next.id, source.id,
+            "У гарантийного приёма собственный номер"
+        );
+        assert_eq!(next.malfunction, "Нет изображения");
+        assert_eq!(next.paid, Money::ZERO);
+        assert!(
+            next.work_done.is_empty()
+                && next.internal_comment.is_empty()
+                && next.device_password.is_empty()
+        );
+        assert_eq!(next.device.as_ref().unwrap().warranty_state, Some(Pending));
+        assert_eq!(
+            next.device.as_ref().unwrap().related_order_id,
+            Some(source.id)
+        );
+        assert_eq!(next.received_by.as_ref().unwrap().at, c.now());
+        assert_eq!(next.serial, source.serial);
+        assert!(next.warranty.is_empty() && next.issued_at.is_none());
+        assert_eq!(
+            c.accept_warranty_case(a, source.id, source.version, complaint(&source))
+                .await?,
+            next
+        );
+        assert!(
+            c.issue_order_with(a, next.id, next.version, decline())
+                .await
+                .is_err()
+        );
+        let next = decide(c, &next, Rejected).await?;
+        let done = c
+            .issue_order_with(a, next.id, next.version, decline())
+            .await?;
+        assert_eq!(done.paid, Money::ZERO);
+        assert_eq!(done.final_price, Some(Money::ZERO));
+        assert!(c.list_order_payments(a, next.id).await?.payments.is_empty());
+        assert_eq!(c.list_order_payments(a, source.id).await?, original);
+        let mut after = c.get_order(a, source.id).await?;
+        after.device.as_mut().unwrap().device_version =
+            source.device.as_ref().unwrap().device_version;
+        assert_eq!(source, after);
+        let cases = c.order_warranty_cases(a, source.id).await?;
+        assert_eq!(cases[0].order_id, Some(done.id));
+        assert_eq!(cases[0].warranty_state, Some(Rejected));
+        assert!(!cases[0].active);
+        assert_eq!(c.device_history(a, source.id).await?.visits.len(), 2);
+    }
+    Ok(())
+}
+
+use common::{actor_with, status_id_by_name};
+use mw_core::{NewOrderPayment, NoRepairOutcome, WarrantyDecision, WithoutRepair};
+use mw_domain::{
+    permission::Permission,
+    status::StatusKind,
+    warranty::WarrantyState::{self, *},
+};
+
+fn decline() -> IssueRequest {
+    IssueRequest {
+        expected_paid: Some(Money::ZERO),
+        without_repair: Some(WithoutRepair {
+            outcome: NoRepairOutcome::Declined,
+            reason: "Отказ от платного ремонта".into(),
+            diagnostic_price: Money::ZERO,
+            master_user_id: None,
+        }),
+        ..Default::default()
+    }
+}
+async fn decide(c: &Core, o: &Order, state: WarrantyState) -> Result<Order, CoreError> {
+    c.decide_warranty(
+        &admin(),
+        o.id,
+        o.version,
+        WarrantyDecision {
+            state,
+            conclusion: "  Итог осмотра  ".into(),
+        },
+    )
+    .await
+}
+fn deposit(c: &Core) -> NewOrderPayment {
+    NewOrderPayment {
+        expected_version: None,
+        expected_paid: None,
+        expected_decision: None,
+        day: c.now().date(),
+        payment_time: None,
+        payment_method: None,
+        amount: Money::from_rubles(100),
+        received_by: String::new(),
+        request_key: "deposit".into(),
+    }
+}
+
+#[tokio::test]
+async fn decision_guards_status_payments_and_stale_clients() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        for p in [Permission::OrdersEdit, Permission::OrdersCreate] {
+            assert!(matches!(
+                c.accept_warranty_case(
+                    &actor_with(&[p]),
+                    source.id,
+                    source.version,
+                    complaint(&source)
+                )
+                .await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        let mut wrong = complaint(&source);
+        wrong.at = Some(c.now() - chrono::Duration::days(1));
+        assert!(
+            c.accept_warranty_case(a, source.id, source.version, wrong)
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            c.accept_warranty_case(a, source.id, source.version - 1, complaint(&source))
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        let o = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let mut other = complaint(&source);
+        other.request_key = "another-desk".into();
+        assert!(matches!(
+            c.accept_warranty_case(a, source.id, source.version, other)
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        assert!(c.add_order_payment(a, o.id, deposit(c)).await.is_err());
+        assert!(
+            c.update_status(
+                a,
+                o.status_id,
+                mw_core::StatusPatch {
+                    kind: Some(StatusKind::Issued),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+        );
+        let o = c
+            .change_status(
+                a,
+                o.id,
+                o.version,
+                status_id_by_name(c, "Диагностика").await,
+            )
+            .await?;
+        assert_eq!(o.device.as_ref().unwrap().warranty_state, Some(Pending));
+        let o = repaired(c, &o, source.master_user_id.unwrap(), 0).await?;
+        assert!(
+            c.change_status(a, o.id, o.version, source.status_id)
+                .await
+                .is_err()
+        );
+        assert!(c.issue_order(a, o.id, o.version).await.is_err());
+        assert!(matches!(
+            c.decide_warranty(
+                &actor_with(&[]),
+                o.id,
+                o.version,
+                WarrantyDecision {
+                    state: Rejected,
+                    conclusion: "Итог".into()
+                }
+            )
+            .await,
+            Err(CoreError::Forbidden(_))
+        ));
+        assert!(
+            c.decide_warranty(
+                a,
+                o.id,
+                o.version,
+                WarrantyDecision {
+                    state: Rejected,
+                    conclusion: "  ".into()
+                }
+            )
+            .await
+            .is_err()
+        );
+        let covered = decide(c, &o, Covered).await?;
+        assert_eq!(decide(c, &o, Covered).await?, covered);
+        assert!(matches!(
+            decide(c, &o, Rejected).await,
+            Err(CoreError::Conflict { .. })
+        ));
+        assert!(c.add_order_payment(a, o.id, deposit(c)).await.is_err());
+        assert!(
+            c.issue_order_with(a, o.id, covered.version, pay(1))
+                .await
+                .is_err()
+        );
+        assert!(
+            repaired(c, &covered, source.master_user_id.unwrap(), 1)
+                .await
+                .is_err()
+        );
+        let issued = c.issue_order(a, o.id, covered.version).await?;
+        assert!(decide(c, &issued, Rejected).await.is_err());
+        assert!(c.add_order_payment(a, o.id, deposit(c)).await.is_err());
+        assert_eq!(c.get_order(a, o.id).await?.paid, Money::ZERO);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejection_extras_and_paid_diagnostics_have_only_their_own_price() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let master = source.master_user_id.unwrap();
+        for (state, price) in [(Rejected, 4000), (Extras, 700), (NoFault, 300)] {
+            let original = c.get_order(a, source.id).await?;
+            let mut req = complaint(&original);
+            req.request_key = state.as_str().replace('_', "-");
+            let o = c
+                .accept_warranty_case(a, source.id, source.version, req)
+                .await?;
+            let o = decide(c, &o, state).await?;
+            let mut issue = pay(price);
+            let o = if state == NoFault {
+                issue.without_repair = Some(WithoutRepair {
+                    outcome: NoRepairOutcome::Diagnostics,
+                    reason: "Дефект не проявился".into(),
+                    diagnostic_price: Money::from_rubles(price),
+                    master_user_id: Some(master),
+                });
+                o
+            } else {
+                repaired(c, &o, master, price).await?
+            };
+            let done = c.issue_order_with(a, o.id, o.version, issue).await?;
+            assert_eq!(done.final_price, Some(Money::from_rubles(price)));
+            assert_eq!(done.paid, Money::from_rubles(price));
+            assert_eq!(
+                c.get_order(a, source.id).await?.paid,
+                Money::from_rubles(5000)
+            );
+        }
+        let totals = c.order_report(a, &Default::default()).await?.totals;
+        assert_eq!(
+            (
+                totals.warranty_cases,
+                totals.warranty_covered,
+                totals.warranty_rejected,
+                totals.warranty_no_fault
+            ),
+            (3, 1, 1, 1)
+        );
+        assert_eq!(totals.warranty_extras, Money::from_rubles(700));
+        assert_eq!(totals.revenue, Money::from_rubles(10000));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn covered_part_is_a_cost_this_month_not_a_deduction_from_last_month() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let original = c.order_report(a, &Default::default()).await?.totals;
+        t.clock.advance(chrono::Duration::days(23));
+        let o = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let covered = decide(c, &o, Covered).await?;
+        assert_eq!(covered.final_price, Some(Money::ZERO));
+        let o = repaired(c, &covered, source.master_user_id.unwrap(), 0).await?;
+        let item = c
+            .create_stock_item(
+                a,
+                mw_core::NewStockItem {
+                    name: "Модуль".into(),
+                    quantity: 2,
+                    price: Money::from_rubles(1200),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        c.add_order_part(
+            a,
+            o.id,
+            mw_core::NewOrderPart {
+                stock_item_id: item.id,
+                service_point_id: None,
+                quantity: 1,
+                request_key: "part".into(),
+            },
+        )
+        .await?;
+        let o = c.get_order(a, o.id).await?;
+        c.issue_order(a, o.id, o.version).await?;
+        assert_eq!(c.get_stock_item(a, item.id).await?.quantity, 1);
+        assert!(c.list_order_parts(a, source.id).await?.parts.is_empty());
+        assert_eq!(
+            c.order_report(
+                a,
+                &mw_core::ReportFilter {
+                    to: Some(source.received_at.date()),
+                    ..Default::default()
+                }
+            )
+            .await?
+            .totals,
+            original
+        );
+        let filter = mw_core::ReportFilter {
+            from: Some(c.now().date()),
+            ..Default::default()
+        };
+        let result = c.order_report(a, &filter).await?;
+        assert_eq!(result.totals.profit, Money::from_rubles(-1200));
+        assert_eq!(result.totals.revenue, Money::ZERO);
+        assert_eq!(result.totals.master_pay, Money::ZERO);
+        assert_eq!(result.totals.warranty_cases, 1);
+        assert_eq!(result.totals.warranty_covered, 1);
+        assert_eq!(result.totals.warranty_costs, Money::from_rubles(1200));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_intake_wins_and_dates_cannot_cross_the_source_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        t.clock.advance(chrono::Duration::days(7));
+        let req = complaint(&source);
+        let mut b = req.clone();
+        b.request_key = "second-desk".into();
+        let (one, two) = tokio::join!(
+            c.accept_warranty_case(a, source.id, source.version, req),
+            c.accept_warranty_case(a, source.id, source.version, b)
+        );
+        let next = match (one, two) {
+            (Ok(order), Err(CoreError::Conflict { .. }))
+            | (Err(CoreError::Conflict { .. }), Ok(order)) => order,
+            other => panic!("Ожидался один заказ и один конфликт, получено {other:?}"),
+        };
+        let early = source.received_at - chrono::Duration::days(1);
+        assert!(
+            c.update_order(
+                a,
+                next.id,
+                next.version,
+                OrderPatch {
+                    received_at: Some(early),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+        );
+        t.clock.advance(chrono::Duration::days(2));
+        assert!(
+            c.update_order(
+                a,
+                source.id,
+                source.version,
+                OrderPatch {
+                    issued_at: Some(Some(c.now())),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(c.device_history(a, source.id).await?.visits.len(), 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn full_intake_can_select_an_older_sale_from_another_client_but_not_charge_while_pending()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let link = source.device.as_ref().unwrap();
+        let mut next = NewOrder {
+            request_key: Some("second".into()),
+            device: Some(mw_core::DeviceSelection {
+                device_id: link.device_id.clone(),
+                device_version: link.device_version,
+                related_order_id: None,
+                related_version: None,
+                confirm_open: false,
+                warranty: false,
+            }),
+            ..sample_new_order()
+        };
+        let middle = c.create_order(a, next.clone()).await?;
+        let middle = repaired(c, &middle, source.master_user_id.unwrap(), 1000).await?;
+        c.issue_order_with(a, middle.id, middle.version, pay(1000))
+            .await?;
+        let select = next.device.as_mut().unwrap();
+        select.related_order_id = Some(source.id);
+        select.related_version = Some(source.version);
+        select.device_version = c
+            .get_order(a, source.id)
+            .await?
+            .device
+            .unwrap()
+            .device_version;
+        select.warranty = true;
+        next.malfunction = "Жалоба нового владельца".into();
+        next.request_key = Some("third".into());
+        next.prepayment = Money::from_rubles(10);
+        assert!(c.create_order(a, next.clone()).await.is_err());
+        next.prepayment = Money::ZERO;
+        let child = c.create_order(a, next).await?;
+        let row = child.device.as_ref().unwrap();
+        assert_eq!(
+            (row.related_order_id, row.warranty_state),
+            (Some(source.id), Some(Pending))
+        );
+        assert!(c.order_warranty_cases(a, source.id).await?.is_empty());
+        let history = c.device_history(a, source.id).await?;
+        assert_eq!(history.visits.len(), 3);
+        assert!(history.visits[0].details.is_none());
+        assert!(
+            c.change_device(
+                a,
+                source.id,
+                source.version,
+                mw_core::DeviceChange {
+                    device_id: row.device_id.clone(),
+                    device_version: row.device_version,
+                    action: mw_core::DeviceAction::Detach
+                }
+            )
+            .await
+            .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn warranty_extras_need_a_positive_total_after_discount() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let child = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let child = decide(c, &child, Extras).await?;
+        let child = repaired(c, &child, source.master_user_id.unwrap(), 700).await?;
+        let discounted = c
+            .update_order(
+                a,
+                child.id,
+                child.version,
+                OrderPatch {
+                    discount: Some(Money::from_rubles(700)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(
+            matches!(c.issue_order(a,discounted.id,discounted.version).await,Err(CoreError::Validation(fields)) if fields.iter().any(|f| f.field=="warranty_state"))
+        );
+        assert!(c.get_order(a, child.id).await?.issued_at.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn warranty_on_an_earlier_repair_uses_the_current_identification() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let original = source.device.as_ref().unwrap();
+        t.clock.advance(chrono::Duration::days(1));
+        let next = c
+            .create_order(
+                a,
+                NewOrder {
+                    client: mw_core::ClientRef::Existing(source.client_id),
+                    device: Some(mw_core::DeviceSelection {
+                        device_id: original.device_id.clone(),
+                        device_version: original.device_version,
+                        confirm_open: false,
+                        related_order_id: None,
+                        related_version: None,
+                        warranty: false,
+                    }),
+                    serial: "BOARD-2".into(),
+                    color: "Чёрный".into(),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let next = repaired(c, &next, source.master_user_id.unwrap(), 400).await?;
+        c.issue_order_with(a, next.id, next.version, pay(400))
+            .await?;
+        let older = c.get_order(a, source.id).await?;
+        let again = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&older))
+            .await?;
+        assert_eq!(again.serial, "BOARD-2");
+        assert_eq!(again.color, "Чёрный");
+        assert_eq!(again.device.unwrap().related_order_id, Some(source.id));
+        assert_eq!(c.get_order(a, source.id).await?.serial, "SCREEN-1");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn transferred_warranty_keeps_the_first_payment_and_finishes_in_the_copy()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("мастерская");
+        std::fs::create_dir(&data).unwrap();
+        let copy = root.path().join("копия");
+        let c = t.core.with_attachments_dir(data);
+        let a = &admin();
+        let sale = sale(&c).await?;
+        let initial = c.list_order_payments(a, sale.id).await?;
+        t.clock.advance(chrono::Duration::days(7));
+        let next = c
+            .accept_warranty_case(a, sale.id, sale.version, complaint(&sale))
+            .await?;
+        let before = c.device_history(a, next.id).await?;
+        c.export_workshop(a, &copy).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let restored = Core::open(db.clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(restored.device_history(a, sale.id).await?, before);
+        assert_eq!(restored.list_order_payments(a, sale.id).await?, initial);
+        assert_eq!(
+            restored.list_order_payments(a, next.id).await?.paid,
+            Money::ZERO
+        );
+        let next = decide(&restored, &next, Rejected).await?;
+        let next = repaired(&restored, &next, sale.master_user_id.unwrap(), 4000).await?;
+        let done = restored
+            .issue_order_with(a, next.id, next.version, pay(4000))
+            .await?;
+        assert_eq!(done.paid, Money::from_rubles(4000));
+        assert_eq!(restored.list_order_payments(a, sale.id).await?, initial);
+        let receipts = restored.receipts_report(a, None, None, None).await?;
+        assert_eq!(receipts.totals.total, Money::from_rubles(9000));
+        let newest = restored
+            .accept_warranty_case(
+                a,
+                done.id,
+                done.version,
+                NewWarrantyCase {
+                    request_key: "third-in-copy".into(),
+                    ..complaint(&done)
+                },
+            )
+            .await?;
+        assert_eq!(restored.device_history(a, newest.id).await?.visits.len(), 3);
+        assert_eq!(c.device_history(a, sale.id).await?, before);
+        drop(restored);
+        db.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn undo_return_of_no_fault_restores_only_the_unmodified_issue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        let child = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let checked = decide(c, &child, NoFault).await?;
+        let issued = c
+            .issue_order_with(
+                a,
+                child.id,
+                checked.version,
+                IssueRequest {
+                    without_repair: Some(WithoutRepair {
+                        outcome: NoRepairOutcome::Diagnostics,
+                        reason: "Изображение не пропадает".into(),
+                        diagnostic_price: Money::from_rubles(500),
+                        master_user_id: source.master_user_id,
+                    }),
+                    ..pay(500)
+                },
+            )
+            .await?;
+        let mut paid = c.list_order_payments(a, child.id).await?.payments;
+        assert_eq!(paid.len(), 1);
+        assert_eq!(paid[0].stage, mw_domain::payment::PaymentStage::AtIssue);
+        let open_status = status_id_by_name(c, "Диагностика").await;
+        let open = c
+            .change_status(a, child.id, issued.version, open_status)
+            .await?;
+        // По общему правилу все уже внесённые деньги при возврате остаются предоплатой.
+        paid[0].stage = mw_domain::payment::PaymentStage::BeforeIssue;
+        assert_eq!(c.list_order_payments(a, child.id).await?.payments, paid);
+        assert!(c.issue_order(a, child.id, open.version).await.is_err());
+        let again = c
+            .change_status_with(a, child.id, open.version, issued.status_id, false)
+            .await?;
+        assert_eq!(again.issued_at, issued.issued_at);
+        // У восстановления своя запись журнала. Все условия расчёта должны совпадать.
+        let mut previous = issued.settlement.unwrap();
+        let restored = again.settlement.unwrap();
+        assert!(restored.decision_id > previous.decision_id);
+        previous.decision_id = restored.decision_id;
+        assert_eq!(restored, previous);
+        let totals = c.order_report(a, &Default::default()).await?.totals;
+        assert_eq!(totals.warranty_no_fault, 1);
+        assert_eq!(totals.revenue, Money::from_rubles(5500));
+        assert_eq!(
+            c.receipts_report(a, None, None, None).await?.totals.total,
+            Money::from_rubles(5500)
+        );
+        assert_eq!(again.work_done, issued.work_done);
+        assert_eq!(c.list_order_payments(a, child.id).await?.payments, paid);
+        let back = c
+            .change_status(a, child.id, again.version, open_status)
+            .await?;
+        let modified = c
+            .update_order(
+                a,
+                child.id,
+                back.version,
+                OrderPatch {
+                    work_done: Some("Другой результат".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(
+            c.change_status_with(a, child.id, modified.version, issued.status_id, false)
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn issued_extras_cannot_lose_the_price_after_discount_or_correction() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let original = sale(c).await?;
+        let order = c
+            .accept_warranty_case(a, original.id, original.version, complaint(&original))
+            .await?;
+        let checked = decide(c, &order, Extras).await?;
+        let repair = repaired(c, &checked, original.master_user_id.unwrap(), 700).await?;
+        let done = c
+            .issue_order_with(a, repair.id, repair.version, pay(700))
+            .await?;
+        for patch in [
+            OrderPatch {
+                discount: Some(Money::from_rubles(700)),
+                ..Default::default()
+            },
+            OrderPatch {
+                final_price: Some(Some(Money::ZERO)),
+                ..Default::default()
+            },
+            OrderPatch {
+                final_price: Some(None),
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                matches!(
+                    c.update_order(a, done.id, done.version, patch).await,
+                    Err(CoreError::Validation(_))
+                ),
+                "{}",
+                t.label
+            );
+            assert_eq!(c.get_order(a, done.id).await?, done);
+        }
+        assert_eq!(
+            c.order_report(a, &Default::default())
+                .await?
+                .totals
+                .warranty_extras,
+            Money::from_rubles(700)
+        );
+    }
+    Ok(())
+}

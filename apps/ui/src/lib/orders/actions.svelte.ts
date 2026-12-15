@@ -85,6 +85,7 @@ export function closeEditor(ed: OrderEditor): void {
 export class OrderActions {
 	readonly #editor: () => OrderEditor | null;
 	readonly #payments?: () => OrderPaymentsState | null;
+	readonly #openCreated?: (id: number) => void | Promise<unknown>;
 	/** A status picked a moment ago, shown until the server answers. */
 	#picked = $state.raw<{ ed: OrderEditor; id: number } | null>(null);
 	issueOpen = $state(false);
@@ -114,7 +115,12 @@ export class OrderActions {
 	}
 
 	/** `editor`: the editor of the order shown now, read at every action and every «Отменить». */
-	constructor(editor: () => OrderEditor | null, payments?: () => OrderPaymentsState | null) {
+	constructor(
+		editor: () => OrderEditor | null,
+		payments?: () => OrderPaymentsState | null,
+		openCreated?: (id: number) => void | Promise<unknown>
+	) {
+		this.#openCreated = openCreated;
 		this.#editor = editor;
 		this.#payments = payments;
 	}
@@ -147,6 +153,18 @@ export class OrderActions {
 	}
 	get canEdit(): boolean {
 		return app.can('orders_edit');
+	}
+	get canAcceptWarranty(): boolean {
+		return (
+			this.issued &&
+			!this.boughtOut &&
+			this.canEdit &&
+			app.can('orders_create') &&
+			!this.editor?.order.deleted_at
+		);
+	}
+	get pendingWarranty(): boolean {
+		return this.editor?.order.device?.warranty_state === 'pending';
 	}
 	get canDelete(): boolean {
 		return !!this.editor && canDeleteOrder(this.editor.order);
@@ -216,11 +234,20 @@ export class OrderActions {
 	/** Statuses of the status control: not archived, and the order's own. */
 	get pickable(): Status[] {
 		const own = this.editor?.order.status_id;
-		return app.statuses.filter((s) => !s.archived || s.id === own);
+		return app.statuses.filter(
+			(s) =>
+				s.id === own ||
+				(!s.archived && (!s.warranty_intake || !!this.editor?.order.device?.warranty_state))
+		);
 	}
 	/** Statuses «Вернуть в работу» offers: not issued, not archived. */
 	get backToWork(): Status[] {
-		return app.statuses.filter((s) => !s.archived && s.kind !== 'issued');
+		return app.statuses.filter(
+			(s) =>
+				!s.archived &&
+				s.kind !== 'issued' &&
+				(!s.warranty_intake || !!this.editor?.order.device?.warranty_state)
+		);
 	}
 	/** The status the control shows: the one just picked, or the order's. */
 	get statusValue(): number {
@@ -234,7 +261,9 @@ export class OrderActions {
 		if (!this.issued || this.boughtOut) return [];
 		return [
 			{ label: t.returnToWork, disabled: !this.canEdit, onselect: () => (this.returnOpen = true) },
-			{ label: t.warrantyCase, disabled: !this.canEdit, onselect: () => (this.warrantyOpen = true) }
+			...(this.canAcceptWarranty
+				? [{ label: t.warrantyCase, onselect: () => (this.warrantyOpen = true) }]
+				: [])
 		];
 	}
 
@@ -278,6 +307,13 @@ export class OrderActions {
 
 	openIssue(statusId: number | null = null): void {
 		if (!this.editor || this.issued || !this.canEdit) return;
+		if (this.pendingWarranty) {
+			toast.show({
+				message: 'Сначала укажите решение по гарантии и заключение мастера',
+				tone: 'neutral'
+			});
+			return;
+		}
 		const p = this.payments;
 		if (p && !p.loading) void p.load();
 		this.#issueOrder = this.editor.current;
@@ -422,10 +458,14 @@ export class OrderActions {
 		undo.push(t.statusChanged(id, app.statusById(o.status_id)?.name ?? ''), () =>
 			this.#undoIssue(id, o.version, before.status, stampedAt, values.payment)
 		);
-		// Печатаем один раз после подтверждения выдачи. Гарантийный акт выбирается по прежнему статусу.
+		// У старых гарантийных приёмов до обновления сохранился только статус.
 		if (values.printAct) {
+			const result = shown.device?.warranty_state;
 			const kind = issueKind(
-				!values.without_repair && app.statusById(before.status)?.warranty_intake
+				!values.without_repair &&
+					(result
+						? result === 'covered' || result === 'extras'
+						: app.statusById(before.status)?.warranty_intake)
 			);
 			if (values.copies === undefined) void printDocument(kind, { orderId: id });
 			else void printDocument(kind, { orderId: id }, { copies: values.copies });
@@ -472,18 +512,56 @@ export class OrderActions {
 		);
 	}
 
-	/** «Принять» of the warranty case: the status «Принят по гарантии» and a case in the history. */
-	async acceptWarranty(c: NewWarrantyCase): Promise<void> {
+	/** Сервер возвращает другой заказ. Редактор и платежи прежней выдачи остаются у исходной карточки. */
+	async acceptWarranty(c: NewWarrantyCase, expectedVersion?: number): Promise<void> {
 		const ed = this.editor;
-		if (!ed || this.boughtOut) return;
-		const id = ed.order.id;
-		await ed.run((v) => acceptWarrantyCase(id, v, c));
-		void this.#reloadPayments(id);
+		if (!ed || !this.canAcceptWarranty)
+			throw new ApiError(403, 'forbidden', 'Нет права на повторный приём', null);
+		const context = writeContext(() => this.editor === ed && this.canAcceptWarranty);
+		if (!(await ed.flush())) throw new ApiError(422, 'validation', unsavedText(ed), null);
+		if (
+			!context.active() ||
+			(expectedVersion !== undefined && expectedVersion !== ed.order.version)
+		)
+			throw new ApiError(
+				409,
+				'conflict',
+				'Заказ изменился. Откройте приём ещё раз и сверьте данные',
+				null
+			);
+		const { id, version } = ed.order;
+		const created = await acceptWarrantyCase(id, version, c);
+		if (!context.active()) return;
+		// Даже при ответе 2xx соединение может оборваться до получения JSON.
+		// До подтверждения номера оставляем форму и прежний ключ повтора.
+		if (
+			!Number.isSafeInteger(created?.id) ||
+			created.id <= 0 ||
+			created.id === id ||
+			!created.device?.warranty_state ||
+			created.device.related_order_id !== id
+		)
+			throw new ApiError(0, 'network', 'Не удалось получить номер гарантийного заказа', null);
 		this.warrantyOpen = false;
+		emitOrderChanged(created, 'created');
+		const print = printSettings.onIntake.act;
+		// После перехода активен уже новый редактор. Сеанс всё ещё должен быть прежним.
+		const session = writeContext(() => true);
 		await tick();
-		toast.show({ message: t.warrantyAccepted(id), tone: 'success' });
-		// «Печатать акт приёма по гарантии» (the switch of the intake act): the case is saved already.
-		if (printSettings.onIntake.act) void printDocument('warranty_intake_act', { orderId: id });
+		if (!session.active()) return;
+		try {
+			await this.#openCreated?.(created.id);
+			if (session.active())
+				toast.show({ message: t.warrantyAccepted(created.id), tone: 'success' });
+		} catch {
+			if (session.active())
+				toast.show({
+					message: `Заказ № ${created.id} принят. Не удалось открыть его автоматически.`,
+					tone: 'danger'
+				});
+		}
+		if (print && session.active())
+			void printDocument('warranty_intake_act', { orderId: created.id });
 	}
 
 	/**
@@ -539,7 +617,15 @@ export class OrderActions {
 	 */
 	printShortcut(when: () => boolean = () => true): (() => void) | undefined {
 		if (!this.editor) return;
-		return printShortcut(() => void this.print(shortcutKind(this.issued && !this.boughtOut)), when);
+		return printShortcut(() => {
+			const state = this.editor?.order.device?.warranty_state;
+			const kind = state
+				? this.issued
+					? issueKind(state === 'covered' || state === 'extras')
+					: 'warranty_intake_act'
+				: shortcutKind(this.issued && !this.boughtOut);
+			void this.print(kind);
+		}, when);
 	}
 
 	/**

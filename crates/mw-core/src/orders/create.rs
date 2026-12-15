@@ -35,6 +35,7 @@ async fn default_status_id(conn: &impl ConnectionTrait) -> Result<Option<i64>, C
         let found = status::Entity::find()
             .filter(status::Column::Kind.eq(kind.as_str()))
             .filter(status::Column::Archived.eq(false))
+            .filter(status::Column::WarrantyIntake.eq(false))
             .order_by_asc(status::Column::SortOrder)
             .order_by_asc(status::Column::Id)
             .one(conn)
@@ -67,6 +68,14 @@ impl Core {
         new: NewOrder,
     ) -> Result<(Order, bool), CoreError> {
         actor.require(Permission::OrdersCreate)?;
+        if new.device.as_ref().is_some_and(|s| s.warranty) {
+            actor.require(Permission::OrdersEdit)?;
+            if new.request_key.is_none() {
+                return Err(CoreError::Validation(vec![FieldError::required(
+                    "request_key",
+                )]));
+            }
+        }
         if new.received_at.is_some() {
             actor.require(Permission::OrderDatesEdit)?;
         }
@@ -84,6 +93,7 @@ impl Core {
             }
         }
         let key = new.request_key.clone();
+        let selection = new.device.clone();
         let result = self.create_order_once(actor, new).await;
         // Связь с БД могла прерваться при подтверждении уже записанного приёма.
         if let (Err(CoreError::Db(_)), Some(key)) = (&result, key) {
@@ -91,6 +101,7 @@ impl Core {
             let found = Self::order_by_request_key(&tx, &key).await?;
             tx.rollback().await?;
             if let Some(order) = found {
+                super::devices::warranty::check_replay(selection.as_ref(), &order)?;
                 return Ok((order, true));
             }
         }
@@ -131,6 +142,7 @@ impl Core {
         if let Some(key) = new.request_key.as_deref()
             && let Some(found) = Self::order_by_request_key(&tx, key).await?
         {
+            super::devices::warranty::check_replay(new.device.as_ref(), &found)?;
             tx.commit().await?;
             return Ok((found, true));
         }
@@ -213,24 +225,43 @@ impl Core {
             }),
             None => String::new(),
         };
-        let status_id = match new.status_id {
-            Some(id) => {
-                let ok = status::Entity::find_by_id(id)
-                    .one(&tx)
-                    .await?
-                    .is_some_and(|s| !s.archived && s.kind != StatusKind::Issued.as_str());
-                if !ok {
-                    errors.push(FieldError::new("status_id", "invalid"));
-                }
-                id
+        let now = self.now();
+        let received_at = new.received_at.map_or(now, |at| at.trunc_subsecs(0));
+        let warranty = new.device.as_ref().is_some_and(|s| s.warranty);
+        let status_id = if warranty {
+            // Назначение скидки на прежнем ремонте не должно образовать отрицательную цену.
+            discount = Money::ZERO;
+            discount_bps = None;
+            super::devices::warranty::intake_status(&tx, &new, received_at).await?
+        } else {
+            if let Some(selected) = &new.device
+                && let Some(id) = selected.related_order_id
+            {
+                super::devices::warranty::check_source(&tx, selected, id, received_at).await?;
             }
-            None => match default_status_id(&tx).await? {
-                Some(id) => id,
-                None => {
-                    errors.push(FieldError::new("status_id", "invalid"));
-                    0
+            match new.status_id {
+                Some(id) => {
+                    let ok = status::Entity::find_by_id(id)
+                        .one(&tx)
+                        .await?
+                        .is_some_and(|s| {
+                            !s.archived
+                                && !s.warranty_intake
+                                && s.kind != StatusKind::Issued.as_str()
+                        });
+                    if !ok {
+                        errors.push(FieldError::new("status_id", "invalid"));
+                    }
+                    id
                 }
-            },
+                None => match default_status_id(&tx).await? {
+                    Some(id) => id,
+                    None => {
+                        errors.push(FieldError::new("status_id", "invalid"));
+                        0
+                    }
+                },
+            }
         };
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
@@ -246,8 +277,6 @@ impl Core {
                 )
                 .await?;
         }
-        let now = self.now();
-        let received_at = new.received_at.map_or(now, |at| at.trunc_subsecs(0));
         if received_at.with_second(0) > now.with_second(0) {
             return Err(CoreError::Validation(vec![FieldError::with_message(
                 "received_at",
@@ -356,8 +385,18 @@ impl Core {
         .update(&tx)
         .await?;
 
+        super::devices::attach(&tx, &model, new.device.as_ref()).await?;
         let mut summary = format!("Заказ № {} принят", model.id);
         let mut details = json!({ "order_id": model.id, "client_id": client_id });
+        if let Some(source) = new.device.as_ref().and_then(|d| d.related_order_id) {
+            details["related_order_id"] = json!(source);
+            details["warranty"] = json!(warranty);
+            summary.push_str(&if warranty {
+                format!(" на проверку гарантии по заказу № {source}")
+            } else {
+                format!(", повтор неисправности из заказа № {source}")
+            });
+        }
         if new.received_at.is_some() {
             details["received_at"] = json!(received_at);
         }
@@ -406,7 +445,12 @@ impl Core {
             },
         )
         .await?;
-        record(&tx, audit_id, &model, HandoffKind::Intake, now).await?;
+        let (kind, at) = if warranty {
+            (HandoffKind::Warranty, received_at)
+        } else {
+            (HandoffKind::Intake, now)
+        };
+        record(&tx, audit_id, &model, kind, at).await?;
         let moved = match &new.attachment_draft {
             Some(key) => {
                 let rows = attachment::Entity::find()
@@ -434,6 +478,9 @@ impl Core {
         let created = with_handoffs(&tx, model.into()).await?;
         tx.commit().await?;
         self.order_creations.send_replace(());
+        if new.device.is_some() {
+            self.order_updates.send_replace(());
+        }
         if !moved.is_empty() {
             self.move_draft_files(created.id, moved).await;
         }

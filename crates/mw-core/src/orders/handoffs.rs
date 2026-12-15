@@ -206,6 +206,7 @@ pub(super) async fn with_handoffs(
         .remove(&order.id)
         .unwrap_or_default()
         .paid;
+    order.device = super::devices::reference(db, order.id).await?;
     order.received_by = pair.received_by;
     order.issued_by = pair.issued_by;
     order.status_dates = super::dates::times(db, order.id)

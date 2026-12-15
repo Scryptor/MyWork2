@@ -150,6 +150,7 @@ fn mywork2_preset_has_the_rows_of_the_spec() {
     ];
     let mut warranty: Vec<&str> = intake.to_vec();
     warranty.insert(9, "Гарантия");
+    warranty.insert(9, "Исходный заказ");
     let issue = [
         "Номер заказа",
         "Акт приёма",
@@ -158,6 +159,8 @@ fn mywork2_preset_has_the_rows_of_the_spec() {
         "Телефон клиента",
         "Устройство",
         "Серийный номер",
+        "Исходный заказ",
+        "Решение по гарантии",
         "Выполненные работы",
         "Гарантия",
         "Стоимость",

@@ -34,6 +34,7 @@ async fn handoffs_are_cleared_on_replace() -> Result<(), CoreError> {
                 id
             );
         }
+        let old_device = core.get_order(&admin(), 5).await?.device.unwrap().device_id;
         assert_eq!(order_handoff::Entity::find().count(core.db()).await?, 5);
         core.import_bundle(
             &admin(),
@@ -46,6 +47,7 @@ async fn handoffs_are_cleared_on_replace() -> Result<(), CoreError> {
         .await?;
         assert_eq!(order_handoff::Entity::find().count(core.db()).await?, 0);
         let imported = core.get_order(&admin(), 5).await?;
+        assert_ne!(imported.device.unwrap().device_id, old_device);
         assert!(imported.received_by.is_none() && imported.issued_by.is_none());
     }
     Ok(())

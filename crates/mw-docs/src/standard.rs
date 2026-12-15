@@ -83,7 +83,21 @@ pub fn sample_data(kind: DocumentKind) -> DocumentData {
     };
     let samples = || {
         fields_for(kind)
-            .map(|f| (f.key.to_owned(), f.sample.to_owned()))
+            .map(|f| {
+                let value = match f.key {
+                    "order.warranty_source"
+                        if !matches!(
+                            kind,
+                            DocumentKind::WarrantyIntakeAct | DocumentKind::WarrantyIssueAct
+                        ) =>
+                    {
+                        ""
+                    }
+                    "order.warranty_decision" if kind != DocumentKind::WarrantyIssueAct => "",
+                    _ => f.sample,
+                };
+                (f.key.to_owned(), value.to_owned())
+            })
             .chain(links())
     };
     match kind {
@@ -223,7 +237,8 @@ fn intake_rows(warranty: bool) -> Vec<FieldRow> {
         row("Неисправность", "{заказ.неисправность}"),
     ];
     if warranty {
-        rows.push(row("Гарантия", "{заказ.гарантия}"));
+        rows.push(optional_row("Исходный заказ", "{заказ.основание_гарантии}"));
+        rows.push(optional_row("Гарантия", "{заказ.гарантия}"));
     }
     rows.extend([
         row("Предварительная стоимость", "{заказ.оценка}"),
@@ -240,6 +255,8 @@ fn issue_rows() -> Vec<FieldRow> {
         row("Устройство", "{заказ.устройство}"),
         row("Серийный номер", "{заказ.серийный_номер}"),
         row("Неисправность", "{заказ.неисправность}"),
+        optional_row("Исходный заказ", "{заказ.основание_гарантии}"),
+        optional_row("Решение по гарантии", "{заказ.решение_по_гарантии}"),
         row("Выполненные работы", "{заказ.работы}"),
         optional_row("Мастер", "{заказ.мастер}"),
         row("Гарантия", "{заказ.гарантия}"),

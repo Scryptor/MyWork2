@@ -8,8 +8,8 @@ use common::{
     last_audit, role_id_by_name, sample_new_order, status_id_by_kind, status_id_by_name,
 };
 use mw_core::{
-    Actor, CoreError, IssueRequest, NewOrder, NewOrderPayment, NewStatus, NewWarrantyCase, Order,
-    OrderPatch, SettingsPatch,
+    Actor, CoreError, IssueRequest, LegacyWarrantyCase, NewOrder, NewOrderPayment, NewStatus,
+    Order, OrderPatch, SettingsPatch,
 };
 use mw_db::entity::order_payment;
 use mw_domain::money::Money;
@@ -770,11 +770,11 @@ async fn reissue_after_return_to_work_counts_every_payment() -> Result<(), CoreE
         // Тот же перевод через приём по гарантии.
         let warranty = t
             .core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 o.id,
                 again.version,
-                NewWarrantyCase {
+                LegacyWarrantyCase {
                     complaint: "Снова".into(),
                     at: None,
                 },
@@ -795,11 +795,11 @@ async fn warranty_case_restages_at_issue_payments() -> Result<(), CoreError> {
             .issue_order_with(&admin(), o.id, o.version, with_payment(3000))
             .await?;
         t.core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 o.id,
                 issued.version,
-                NewWarrantyCase {
+                LegacyWarrantyCase {
                     complaint: "Снова".into(),
                     at: None,
                 },

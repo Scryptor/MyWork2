@@ -134,6 +134,10 @@ fn acts_have_their_own_rows_terms_and_signatures() {
         DocumentKind::WarrantyIssueAct,
     ] {
         let out = sample(kind).text();
+        assert_eq!(out.matches("Исходный заказ№ 1200").count(), 2, "{out:?}");
+        if kind == DocumentKind::WarrantyIssueAct {
+            assert!(out.contains("Дефект дисплея"));
+        }
         assert_eq!(
             out.matches("Гарантия30 дней").count(),
             2,
@@ -344,7 +348,16 @@ fn sample_data_comes_from_the_field_samples() {
     for field in mw_docs::fields::fields_for(DocumentKind::IntakeAct) {
         assert_eq!(
             data.values.get(field.key).map(String::as_str),
-            Some(field.sample),
+            Some(
+                if matches!(
+                    field.key,
+                    "order.warranty_source" | "order.warranty_decision"
+                ) {
+                    ""
+                } else {
+                    field.sample
+                }
+            ),
             "{}",
             field.key
         );

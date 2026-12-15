@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { Status } from '$api/Status';
-import { item, STATUSES } from '#lib/app/fixtures.test-helper.js';
+import { device, item, STATUSES } from '#lib/app/fixtures.test-helper.js';
 import {
 	acceptedAnswer,
+	applyDevice,
+	unlinkDevice,
 	attemptOf,
 	claimDraft,
 	checkTemplateDevice,
@@ -1037,4 +1039,93 @@ it('восстанавливает выбор сохранения шаблон�
 	expect(
 		restore({ ...draft, templateChange: { source: {}, enabled: true } }).templateChange
 	).toBeNull();
+});
+
+describe('повторный приём того же аппарата', () => {
+	it('в новый заказ переходят только аппарат и клиент, связь сохраняется при перезагрузке', () => {
+		const card = {
+			...device(),
+			device_password: 'Секрет',
+			internal_comment: 'Личное',
+			work_done: 'Дисплей',
+			prepayment: 500000
+		};
+		const d = withPrefill(empty(), { clientId: 15, device: card }, SETTINGS, STATUS_LIST);
+		const request = toNewOrder(d, null);
+		expect(request.device?.device_id).toBe(card.id);
+		expect(request).toMatchObject({
+			device_type: card.device_type,
+			brand: card.brand,
+			model: card.model,
+			color: card.color,
+			serial: card.serial,
+			device_password: '',
+			internal_comment: '',
+			malfunction: '',
+			prepayment: 0,
+			client: { existing: 15 }
+		});
+		expect(d.checklist).toBeNull();
+		expect(d.deviceAnchor).toBe(18);
+		expect(toNewOrder(parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST), null)).toEqual(request);
+		expect(toNewOrder({ ...empty(), clientId: 15 }, null).device).toBeUndefined();
+	});
+	it('повтор дефекта и гарантия ссылаются на конкретную версию заказа', () => {
+		const d = filled({ clientId: 3 });
+		applyDevice(d, device({ open_order_id: 42 }));
+		expect(d.openDeviceOrder).toBe(42);
+		expect(d.device?.confirm_open).toBe(false);
+		d.device = { ...d.device!, related_order_id: 12, related_version: 5, confirm_open: true };
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null).device).toMatchObject({
+			warranty: false,
+			related_order_id: 12,
+			related_version: 5
+		});
+		restored.device!.warranty = true;
+		const request = toNewOrder(restored, null);
+		expect(request.device).toMatchObject({
+			warranty: true,
+			related_order_id: 12,
+			confirm_open: true
+		});
+		expect(request.warranty).toBe('');
+		expect(request.status_id).toBeNull();
+		unlinkDevice(restored);
+		expect(toNewOrder(restored, null).device).toBeUndefined();
+		expect(restored.model).toBe('Модель А');
+		expect(restored.openDeviceOrder).toBeNull();
+	});
+	it('оставляет непустой черновик с другим заказом и игнорирует повреждённую связь', () => {
+		for (const draft of [
+			filled({ clientId: 20, password: 'Черновик' }),
+			filled({ clientId: 15 }),
+			filled({ clientId: null })
+		]) {
+			expect(withPrefill(draft, { clientId: 15, device: device() }, SETTINGS, STATUS_LIST)).toEqual(
+				draft
+			);
+		}
+		const broken = parseDraft(
+			JSON.stringify({ ...empty(), deviceAnchor: 9, device: { device_id: 'bad' } }),
+			SETTINGS,
+			STATUS_LIST
+		);
+		expect(broken.device).toBeNull();
+	});
+	it('сохраняет незаконченный выбор исходного ремонта при перезапуске и очищает при отвязке', () => {
+		const draft = filled({ clientId: 15 });
+		applyDevice(draft, device());
+		draft.device!.warranty = true;
+		draft.needsSource = true;
+		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+		expect(restored.device?.warranty).toBe(true);
+		expect(restored.needsSource).toBe(true);
+		unlinkDevice(restored);
+		expect(restored.needsSource).toBe(false);
+	});
+	it('рабочий статус проверки гарантии нельзя выставить без основания', () => {
+		const statuses = [...STATUS_LIST, { ...STATUS_LIST[0]!, id: 57, warranty_intake: true }];
+		expect(intakeStatuses(statuses).some((s) => s.id === 57)).toBe(false);
+	});
 });

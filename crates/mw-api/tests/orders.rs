@@ -716,6 +716,64 @@ async fn patching_the_point_moves_the_order() {
 }
 
 /// Список обращений виден читателю заказа без права на журнал или изменение заказа.
+fn new_case(order: &Value, complaint: &str, key: &str) -> Value {
+    json!({"request_key":key,"complaint":complaint,"device_id":order["device"]["device_id"],
+           "device_version":order["device"]["device_version"],"confirm_open":false})
+}
+
+#[tokio::test]
+async fn devices_are_scoped_and_changes_need_a_version_and_permission() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let reader = t.token_with("reader", &[]).await;
+        let mut req = new_order("Пример", "", "Сигма", "Про");
+        req["serial"] = json!("TEST-12345");
+        req["device_password"] = json!("ЧужойПин");
+        let o = create_order(&t, &token, req).await;
+        let path = format!("/api/v1/orders/{}/device", o["id"]);
+        let list = "/api/v1/devices?q=test-12345&serial_only=true";
+        assert_eq!(t.get(list, None).await.status, 401);
+        let page = t.get(list, Some(&reader)).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(page.body["total"], 1);
+        assert_eq!(page.body["items"][0]["id"], o["device"]["device_id"]);
+        assert_eq!(t.get(&path, None).await.status, 401);
+        let h = t.get(&format!("{path}?client_id=0"), Some(&reader)).await;
+        assert_eq!(h.status, 200);
+        assert!(!h.body.to_string().contains("ЧужойПин"));
+        assert!(h.body["visits"][0]["details"].is_null());
+        let path = format!("{path}?version={}", o["version"]);
+        let mut change = json!({"device_id":o["device"]["device_id"],"device_version":o["device"]["device_version"],
+            "action":{"kind":"note","text":"Синяя крышка"}});
+        assert_eq!(
+            t.send(Method::POST, &path, Some(&reader), Some(change.clone()))
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            t.send(Method::POST, &path, Some(&token), Some(change.clone()))
+                .await
+                .status,
+            200
+        );
+        change["action"]["text"] = json!("Ещё");
+        assert_eq!(
+            t.send(Method::POST, &path, Some(&token), Some(change.clone()))
+                .await
+                .status,
+            409
+        );
+        change["action"]["extra"] = json!(true);
+        assert_eq!(
+            t.send(Method::POST, &path, Some(&token), Some(change))
+                .await
+                .status,
+            400
+        );
+    }
+}
+
 #[tokio::test]
 async fn order_warranty_cases_for_signed_in_readers() {
     for t in apis(Listen::Network).await {
@@ -745,7 +803,7 @@ async fn order_warranty_cases_for_signed_in_readers() {
                 Method::POST,
                 &format!("/api/v1/orders/{id}/warranty-case?version={version}"),
                 Some(&admin),
-                Some(json!({ "complaint": complaint })),
+                Some(new_case(&issue.body, complaint, "reader-case")),
             )
             .await;
         assert_eq!(accepted.status, 200, "{}: {}", t.label, accepted.body);
@@ -756,7 +814,7 @@ async fn order_warranty_cases_for_signed_in_readers() {
         assert!(case_id > 0);
         assert_eq!(
             cases.body,
-            json!([{"id": case_id, "at": t.core.now(), "complaint": complaint, "active": true}]),
+            json!([{"id": case_id,"order_id":accepted.body["id"],"warranty_state":"pending","at": t.core.now(), "complaint": complaint, "active": false}]),
             "{}",
             t.label
         );
@@ -785,12 +843,24 @@ async fn warranty_case_and_unstamped_issue() {
             r.body
         );
         let version = r.body["version"].as_i64().unwrap();
+        let accept = format!("/api/v1/orders/{id}/warranty-case?version={version}");
+        let legacy = t
+            .send(
+                Method::POST,
+                &accept,
+                Some(&token),
+                Some(json!({"complaint":"Старая программа"})),
+            )
+            .await;
+        assert_eq!(legacy.status, 400);
+        let original = t.get(&format!("/api/v1/orders/{id}"), Some(&token)).await;
+        assert_eq!(original.body, r.body);
         let w = t
             .send(
                 Method::POST,
-                &format!("/api/v1/orders/{id}/warranty-case?version={version}"),
+                &accept,
                 Some(&token),
-                Some(json!({ "complaint": "Снова не заряжается" })),
+                Some(new_case(&r.body, "Снова не заряжается", "one-case")),
             )
             .await;
         assert_eq!(w.status, 200, "{}: {}", t.label, w.body);
@@ -798,13 +868,20 @@ async fn warranty_case_and_unstamped_issue() {
             w.body["status_id"],
             json!(status_id_by_name(&t.core, "Принят по гарантии").await)
         );
+        let original_id = id;
+        let id = w.body["id"].as_i64().unwrap();
+        assert_ne!(id, original_id);
         let h = t
             .get(
                 &format!("/api/v1/orders/{id}/history?limit=1"),
                 Some(&token),
             )
             .await;
-        assert_eq!(h.body["items"][0]["action"], json!("order.warranty_case"));
+        assert_eq!(h.body["items"][0]["action"], json!("order.created"));
+        assert_eq!(
+            h.body["items"][0]["details"]["related_order_id"],
+            original_id
+        );
         let version = w.body["version"].as_i64().unwrap();
         let bad = t
             .send(
@@ -820,15 +897,48 @@ async fn warranty_case_and_unstamped_issue() {
                 Method::POST,
                 &format!("/api/v1/orders/{id}/warranty-case?version={version}"),
                 Some(&token),
-                Some(json!({ "complaint": "x" })),
+                Some(new_case(&w.body, "x", "wrong-case")),
             )
             .await;
         assert_eq!(
             (not_issued.status, &not_issued.body["fields"][0]["message"]),
-            (
-                422,
-                &json!("Принять по гарантии можно только выданный заказ")
+            (422, &json!("Основанием может быть только выданный ремонт"))
+        );
+        let reader = t.token_with("reader", &[]).await;
+        let decide = format!("/api/v1/orders/{id}/warranty-decision?version={version}");
+        let decision = json!({"state":"rejected","conclusion":"Следы жидкости"});
+        assert_eq!(
+            t.send(Method::POST, &decide, Some(&reader), Some(decision.clone()))
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &decide,
+                Some(&token),
+                Some(json!({"state":"extras","conclusion":""}))
             )
+            .await
+            .status,
+            422
+        );
+        let result = t
+            .send(Method::POST, &decide, Some(&token), Some(decision))
+            .await;
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(result.body["device"]["warranty_state"], "rejected");
+        assert_eq!(
+            t.send(
+                Method::POST,
+                &decide,
+                Some(&token),
+                Some(json!({"state":"covered","conclusion":"Другое"}))
+            )
+            .await
+            .status,
+            409
         );
     }
 }

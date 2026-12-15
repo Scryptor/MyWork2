@@ -3,6 +3,7 @@
 mod comments;
 mod create;
 mod dates;
+pub(crate) mod devices;
 mod handoff_write;
 pub(crate) mod handoffs;
 mod history;
@@ -21,6 +22,10 @@ mod types;
 mod update;
 
 pub use comments::{NewOrderComment, OrderComment};
+pub use devices::{
+    DeviceAction, DeviceChange, DeviceFilter, DeviceHistory, DeviceReference, DeviceSelection,
+    DeviceSummary, DeviceVisit, DeviceVisitDetails, DeviceWarranty, WarrantyDecision,
+};
 pub use handoffs::{HandoffActor, HandoffKind, HandoffPerson, HandoffStamp};
 pub use history::OrderWarrantyCase;
 pub use list::{IssuedFilter, OrderFilter, OrderListItem, OrderSort, OrderSortField};
@@ -32,6 +37,8 @@ pub use payments::{
 pub(crate) use payments::{PaymentSums, payment_sums_by_order};
 pub(crate) use public_status::new_status_token;
 pub use summary::{OrderSummary, OrderValueField, StatusCount};
+#[cfg(feature = "testing")]
+pub use types::LegacyWarrantyCase;
 pub(crate) use types::warranty_columns;
 pub use types::{
     ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, StatusChange,

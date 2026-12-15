@@ -388,7 +388,7 @@ pub(super) async fn order_warranty_cases(
     Ok(Json(state.core.order_warranty_cases(&actor, id).await?))
 }
 
-/// Приём выданного заказа по гарантии: статус «Принят по гарантии» и запись в истории.
+/// Создать отдельный заказ проверки гарантии. Номер в ответе принадлежит новому заказу.
 #[utoipa::path(
     post,
     path = "/api/v1/orders/{id}/warranty-case",
@@ -396,7 +396,7 @@ pub(super) async fn order_warranty_cases(
     security(("bearer" = [])),
     params(("id" = i64, Path, description = "Номер заказа"), VersionParam),
     request_body = NewWarrantyCase,
-    responses((status = 200, description = "Заказ после приёма по гарантии", body = Order))
+    responses((status = 200, description = "Новый заказ по гарантии или его повтор по ключу", body = Order))
 )]
 pub(super) async fn accept_warranty_case(
     State(state): State<AppState>,

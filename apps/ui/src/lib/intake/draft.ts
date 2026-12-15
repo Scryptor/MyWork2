@@ -1,5 +1,7 @@
 // The intake form without the view (spec 6.5): the draft kept on this device, what is required, the new
 // order it becomes, and the checks of the right column.
+import type { DeviceSelection } from '$api/DeviceSelection';
+import type { DeviceSummary } from '$api/DeviceSummary';
 import type { Checklist } from '$api/Checklist';
 import { readChecklist, readTemplate } from '#lib/checklists/inspection.js';
 import type { TemplateChange } from '#lib/checklists/intake-template.js';
@@ -66,6 +68,11 @@ export interface IntakeDraft {
 	phones: ClientPhone[];
 	source: string;
 	address: string;
+	device: DeviceSelection | null;
+	deviceAnchor: number | null;
+	openDeviceOrder: number | null;
+	/** Есть несколько оснований. Сотрудник ещё не выбрал конкретный ремонт. */
+	needsSource: boolean;
 	deviceType: string;
 	brand: string;
 	model: string;
@@ -119,7 +126,9 @@ const byOrder = (a: Status, b: Status) => a.sort_order - b.sort_order || a.id - 
 /** A new order starts in work: the open and diagnostics statuses that are not archived, in their order. */
 export function intakeStatuses(statuses: readonly Status[]): Status[] {
 	return statuses
-		.filter((s) => !s.archived && (s.kind === 'open' || s.kind === 'diagnostics'))
+		.filter(
+			(s) => !s.archived && !s.warranty_intake && (s.kind === 'open' || s.kind === 'diagnostics')
+		)
 		.sort(byOrder);
 }
 
@@ -154,6 +163,10 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		phones: [blankPhone()],
 		source: '',
 		address: '',
+		device: null,
+		deviceAnchor: null,
+		openDeviceOrder: null,
+		needsSource: false,
 		deviceType: '',
 		brand: '',
 		model: '',
@@ -222,6 +235,35 @@ export function readRecord(raw: string | null): Stored | null {
 const positiveId = (v: unknown) =>
 	Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : null;
 
+function savedDevice(data: Stored): DeviceSelection | null {
+	const d = data.device as Partial<DeviceSelection> | null;
+	if (
+		!d ||
+		typeof d.device_id !== 'string' ||
+		!/^[a-f0-9]{32}$/.test(d.device_id) ||
+		!positiveId(data.deviceAnchor) ||
+		!positiveId(d.device_version) ||
+		typeof d.confirm_open !== 'boolean' ||
+		typeof d.warranty !== 'boolean'
+	)
+		return null;
+	const related = positiveId(d.related_order_id);
+	const version = positiveId(d.related_version);
+	if (
+		(d.related_order_id !== null && !related) ||
+		(d.warranty && (related ? !version : data.needsSource !== true))
+	)
+		return null;
+	return {
+		device_id: d.device_id,
+		device_version: d.device_version!,
+		confirm_open: d.confirm_open,
+		related_order_id: related,
+		...(related && version ? { related_version: version } : {}),
+		warranty: d.warranty
+	};
+}
+
 /** A mark of the draft's own key, or none: a mark of 5.1 (a bare number) has no key to belong to. */
 function readMark(v: unknown, key: string): AcceptedMark | null {
 	if (typeof v !== 'object' || v === null) return null;
@@ -287,6 +329,7 @@ export function parseDraft(
 	const source = readTemplate(change?.source);
 	const receivedAt = parseLocalDateTime(readText(o, 'receivedAt'));
 	const time = readText(o, 'paymentTime');
+	const device = savedDevice(o);
 	return {
 		owner: positiveId(o.owner),
 		key,
@@ -298,6 +341,10 @@ export function parseDraft(
 		phones: readPhones(o),
 		source: readText(o, 'source'),
 		address: readText(o, 'address'),
+		device,
+		deviceAnchor: device ? positiveId(o.deviceAnchor) : null,
+		openDeviceOrder: device ? positiveId(o.openDeviceOrder) : null,
+		needsSource: !!device && device.related_order_id === null && o.needsSource === true,
 		deviceType: readText(o, 'deviceType'),
 		brand: readText(o, 'brand'),
 		model: readText(o, 'model'),
@@ -470,6 +517,32 @@ export function startsAnotherOrder(
 	return !client.phones.some((p) => keys.includes(phoneKey(p.phone)));
 }
 
+/** Заполняем только идентификационные данные. Пароль, осмотр, жалоба и деньги относятся к приёму. */
+export function applyDevice(d: IntakeDraft, device: DeviceSummary) {
+	d.device = {
+		device_id: device.id,
+		device_version: device.version,
+		confirm_open: false,
+		related_order_id: null,
+		warranty: false
+	};
+	d.deviceAnchor = device.anchor_id;
+	d.openDeviceOrder = device.open_order_id;
+	d.needsSource = false;
+	d.deviceType = device.device_type;
+	d.brand = device.brand;
+	d.model = device.model;
+	d.color = device.color;
+	d.serial = device.serial;
+}
+
+export function unlinkDevice(d: IntakeDraft) {
+	d.device = null;
+	d.deviceAnchor = null;
+	d.openDeviceOrder = null;
+	d.needsSource = false;
+}
+
 /**
  * Intake for a client (from the client's card): their draft stays, a draft of anyone else is replaced,
  * and so is a draft already accepted.
@@ -478,9 +551,25 @@ export function withPrefill(
 	d: IntakeDraft,
 	prefill: IntakePrefill,
 	settings: AppSettings,
-	statuses: readonly Status[]
+	statuses: readonly Status[],
+	storedKey: string | null = null
 ): IntakeDraft {
 	const id = prefill.clientId;
+	if (prefill.device) {
+		const fresh = emptyDraft(settings, statuses);
+		// Даже у пустой сохранённой формы по ключу могут быть фото или незавершённая загрузка.
+		if (
+			!d.acceptedAs &&
+			(d.key === storedKey ||
+				(d.clientId !== null && d.clientId !== id) ||
+				JSON.stringify({ ...d, owner: null, key: fresh.key, clientId: null }) !==
+					JSON.stringify(fresh))
+		)
+			return d;
+		const next = { ...fresh, clientId: id ?? null };
+		applyDevice(next, prefill.device);
+		return next;
+	}
 	if (id === undefined || (d.clientId === id && d.acceptedAs === null)) return d;
 	return { ...emptyDraft(settings, statuses), clientId: id };
 }
@@ -615,7 +704,8 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 					},
 		service_point_id: pointId,
 		...(d.receivedAt ? { received_at: d.receivedAt } : {}),
-		status_id: d.statusId,
+		...(d.device ? { device: d.device } : {}),
+		status_id: d.device?.warranty ? null : d.statusId,
 		device_type: d.deviceType.trim(),
 		brand: d.brand.trim(),
 		model: d.model.trim(),
@@ -635,7 +725,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 		...(d.prepayment
 			? { payment_method: d.paymentMethod, payment_time: paymentTime(d.paymentTime) }
 			: {}),
-		warranty: d.warranty.trim(),
+		warranty: d.device?.warranty ? '' : d.warranty.trim(),
 		need_call: false,
 		need_parts: false,
 		// Последний снимок с телефона уже может быть на сервере, пока уведомление ещё в пути.

@@ -280,9 +280,16 @@ async fn issue_requires_the_default_set_and_keeps_first_issue_date() -> Result<(
         assert_eq!(first.issued_at.unwrap().to_string(), "2026-11-11 09:00:00");
         t.clock.advance(Duration::days(10));
         let warranty = status_id_by_name(&t.core, "Принят по гарантии").await;
+        assert!(
+            t.core
+                .change_status(&admin(), o.id, first.version, warranty)
+                .await
+                .is_err()
+        );
+        let diagnostics = status_id_by_name(&t.core, "Диагностика").await;
         let back = t
             .core
-            .change_status(&admin(), o.id, first.version, warranty)
+            .change_status(&admin(), o.id, first.version, diagnostics)
             .await?;
         assert_eq!(back.issued_at, first.issued_at);
         t.clock.advance(Duration::days(2));
@@ -291,7 +298,7 @@ async fn issue_requires_the_default_set_and_keeps_first_issue_date() -> Result<(
         assert_eq!(again.issued_at, first.issued_at);
         assert_eq!(
             last_audit(&t.core, o.id).await.summary,
-            "Статус: «Принят по гарантии» → «Выдан» · остаток в долг"
+            "Статус: «Диагностика» → «Выдан» · остаток в долг"
         );
         let same = t
             .core

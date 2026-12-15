@@ -291,3 +291,26 @@ export async function uploadPhoto(
 		})
 	);
 }
+
+/** Отдельный приём на том же аппарате. В каждой новой попытке берём актуальную версию карточки. */
+export async function warrantyIntake(
+	request: APIRequestContext,
+	id: number,
+	complaint: string,
+	at?: string
+): Promise<Order> {
+	const source = await fetchOrder(request, id);
+	const { device_id, device_version } = source.device!;
+	return json<Order>(
+		await request.post(`/api/v1/orders/${id}/warranty-case?version=${source.version}`, {
+			data: {
+				request_key: crypto.randomUUID(),
+				device_id,
+				device_version,
+				confirm_open: false,
+				complaint,
+				at
+			}
+		})
+	);
+}

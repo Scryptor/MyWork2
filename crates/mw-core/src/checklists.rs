@@ -415,6 +415,7 @@ fn parse(text: &str) -> Result<StoredChecklist, CoreError> {
 
 /// Дата гарантийного обращения может быть раньше времени осмотра. Отмечаем
 /// границу обращения в той же записи, сохраняя исходные результаты и подпись.
+#[cfg(feature = "testing")]
 pub(crate) fn mark_previous_intake(text: &str) -> Result<Option<String>, CoreError> {
     let mut saved = match parse(text) {
         Ok(saved) => saved,

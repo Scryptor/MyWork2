@@ -1,3 +1,6 @@
+import type { DeviceSummary } from '$api/DeviceSummary';
+import type { DeviceListQuery } from '$api/DeviceListQuery';
+import type { DevicePage } from '$api/DevicePage';
 import type { Client } from '$api/Client';
 import type { ClientListItem } from '$api/ClientListItem';
 import type { ClientListQuery } from '$api/ClientListQuery';
@@ -49,6 +52,7 @@ function clientCommand(c: ClientListItem): CommandItem {
 }
 
 export interface PaletteInput {
+	devices?: DeviceSummary[];
 	query: string;
 	orders: OrderListItem[];
 	/** The order whose number is the query, if there is one. */
@@ -89,6 +93,21 @@ export function paletteGroups(input: PaletteInput): CommandGroup[] {
 			title: ru.palette.orders,
 			items: orders.map((o) => orderCommand(o, statusOf))
 		},
+		...(input.devices?.length
+			? [
+					{
+						id: 'devices',
+						title: ru.devices.group,
+						items: input.devices.map((d) => ({
+							id: `device:${d.anchor_id}`,
+							label: deviceOf(d) || ru.intake.device,
+							hint: [d.color, d.serial, ru.devices.visits(d.visit_count)]
+								.filter(Boolean)
+								.join(' · ')
+						}))
+					}
+				]
+			: []),
 		{ id: 'clients', title: ru.palette.clients, items: input.clients.map(clientCommand) },
 		{
 			id: 'stock',
@@ -116,6 +135,7 @@ export function exactNumber(query: string): number | null {
 }
 
 export interface PaletteResults {
+	devices: DeviceSummary[];
 	query: string;
 	orders: OrderListItem[];
 	exact: Order | null;
@@ -124,6 +144,7 @@ export interface PaletteResults {
 }
 
 export interface PaletteDeps {
+	listDevices(q: DeviceListQuery, signal?: AbortSignal): Promise<DevicePage>;
 	listOrders(q: OrderListQuery, signal?: AbortSignal): Promise<OrderPage>;
 	getOrder(id: number, signal?: AbortSignal): Promise<Order>;
 	listClients(q: ClientListQuery, signal?: AbortSignal): Promise<ClientPage>;
@@ -159,7 +180,7 @@ export function createPaletteSearch(
 	async function run(query: string, c: AbortController, access: SearchAccess) {
 		const n = exactNumber(query);
 		const page = { query, limit: LIMIT };
-		const [orders, exact, clients, stock] = await Promise.allSettled([
+		const [orders, exact, clients, stock, devices] = await Promise.allSettled([
 			deps.listOrders(page, c.signal).then((p) => p.items),
 			n === null
 				? null
@@ -168,7 +189,8 @@ export function createPaletteSearch(
 						throw e;
 					}),
 			access.clients ? deps.listClients(page, c.signal).then((p) => p.items) : [],
-			access.stock ? deps.listStock(page, c.signal).then((p) => p.items) : []
+			access.stock ? deps.listStock(page, c.signal).then((p) => p.items) : [],
+			deps.listDevices({ q: query, limit: LIMIT }, c.signal).then((p) => p.items)
 		]);
 		if (c.signal.aborted) return;
 		controller = null;
@@ -177,9 +199,10 @@ export function createPaletteSearch(
 			orders: orders.status === 'fulfilled' ? orders.value : [],
 			exact: exact.status === 'fulfilled' ? exact.value : null,
 			clients: clients.status === 'fulfilled' ? clients.value : [],
+			devices: devices.status === 'fulfilled' ? devices.value : [],
 			stock: stock.status === 'fulfilled' ? stock.value : []
 		});
-		const failure = [orders, exact, clients, stock].find((r) => r.status === 'rejected');
+		const failure = [orders, exact, clients, stock, devices].find((r) => r.status === 'rejected');
 		if (failure && !isAbort(failure.reason)) on.error(failure.reason, query);
 	}
 

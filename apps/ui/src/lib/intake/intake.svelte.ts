@@ -1,3 +1,4 @@
+import type { DeviceSummary } from '$api/DeviceSummary';
 import type { DocumentKind } from '$api/DocumentKind';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { canPrintDirectly } from '#lib/print/platform.js';
@@ -7,6 +8,7 @@ import type { PrintSettings } from '#lib/print/settings.svelte.js';
 export interface IntakePrefill {
 	/** Intake for this client (from the client's card). */
 	clientId?: number;
+	device?: DeviceSummary;
 }
 
 /** How long «Принять» waits for the server before the sheet can be used again. */
@@ -141,9 +143,9 @@ export const intake = new Intake();
 onSessionReset(() => intake.reset());
 
 /** What is printed once an order is taken in: the switches of the intake, the act before the sticker. */
-export function intakeDocuments(on: PrintSettings['onIntake']): DocumentKind[] {
+export function intakeDocuments(on: PrintSettings['onIntake'], warranty = false): DocumentKind[] {
 	return [
-		...(on.act ? (['intake_act'] as const) : []),
+		...(on.act ? ([warranty ? 'warranty_intake_act' : 'intake_act'] as const) : []),
 		...(on.sticker ? (['sticker'] as const) : [])
 	];
 }

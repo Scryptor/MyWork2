@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stockItem } from '#lib/stock/places.test-helper.js';
 import { ApiError } from '#lib/api/client.js';
 import type { CommandItem } from '#lib/ui/commands.js';
-import { STATUSES, client, clientListItem, item, order } from './fixtures.test-helper.js';
+import { STATUSES, device, client, clientListItem, item, order } from './fixtures.test-helper.js';
 import {
 	PALETTE_DELAY_MS,
 	createPaletteSearch,
@@ -120,6 +120,7 @@ describe('createPaletteSearch', () => {
 	function setup() {
 		const signals: AbortSignal[] = [];
 		const deps = {
+			listDevices: vi.fn(async () => ({ items: [device()], total: 1 })),
 			listOrders: vi.fn(async (_q: unknown, signal?: AbortSignal) => {
 				if (signal) signals.push(signal);
 				return { items: [item(104)], total: 1 };
@@ -165,9 +166,25 @@ describe('createPaletteSearch', () => {
 				orders: [item(104)],
 				exact: order(104),
 				clients: [clientListItem(7)],
-				stock: [stockItem()]
+				stock: [stockItem()],
+				devices: [device()]
 			}
 		]);
+	});
+
+	it('аппараты находятся отдельно по полному серийному номеру', async () => {
+		const { deps, results, search } = setup();
+		search.search('IMEI-00551', allSources);
+		await vi.advanceTimersByTimeAsync(PALETTE_DELAY_MS);
+		expect(deps.listDevices).toHaveBeenCalledWith(
+			{ q: 'IMEI-00551', limit: 5 },
+			expect.any(AbortSignal)
+		);
+		const groups = paletteGroups({ ...results[0]!, commands: [], recent: [] });
+		expect(groups.find((g) => g.id === 'devices')?.items[0]).toMatchObject({
+			id: 'device:18',
+			label: 'Тест Модель А'
+		});
 	});
 
 	it('only searches the sources available to this employee', async () => {

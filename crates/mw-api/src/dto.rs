@@ -1015,6 +1015,34 @@ pub struct NextOrderNumber {
     pub next: i64,
 }
 
+/// Выбор аппарата при приёме и в общем поиске.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DeviceListQuery {
+    pub q: Option<String>,
+    pub client_id: Option<i64>,
+    pub serial_only: Option<bool>,
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DeviceHistoryQuery {
+    /// Клиент, для которого оформляется новый приём. Ноль для нового клиента.
+    pub client_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS, ToSchema)]
+pub struct DevicePage {
+    pub items: Vec<mw_core::DeviceSummary>,
+    pub total: u64,
+}
+
 /// Страница заказов.
 #[derive(Debug, Clone, Serialize, Deserialize, TS, ToSchema)]
 pub struct OrderPage {

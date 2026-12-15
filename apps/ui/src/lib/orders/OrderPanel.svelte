@@ -82,7 +82,8 @@
 	/** Status, «Выдать», «Вернуть в работу», «Принять по гарантии» of the order shown. */
 	const orderActions = new OrderActions(
 		() => editor,
-		() => payments
+		() => payments,
+		(id) => orderPanel.open(id)
 	);
 	const order = $derived(editor?.order ?? null);
 	const warrantyCases = createWarrantyCases(() => (orderPanel.id === order?.id ? order : null));
@@ -138,8 +139,7 @@
 		const id = orderPanel.warrantyFor;
 		if (id === null || order?.id !== id || orderPanel.id !== id) return;
 		orderPanel.warrantyFor = null;
-		if (issued && !orderActions.boughtOut && canEdit && !order.deleted_at)
-			orderActions.warrantyOpen = true;
+		if (orderActions.canAcceptWarranty) orderActions.warrantyOpen = true;
 	});
 
 	let token = 0;
@@ -297,7 +297,7 @@
 
 	const menu = $derived<MenuItem[]>([
 		...orderActions.menuItems,
-		...(!issued && display.phone && canEdit
+		...(!issued && display.phone && canEdit && !orderActions.pendingWarranty
 			? [{ label: t.issueMenu, onselect: () => orderActions.openIssue() }]
 			: []),
 		{ label: t.openCard, onselect: () => void openCard() },
@@ -320,7 +320,7 @@
 		oncheck={(stage) => void orderActions.preview('intake_act', ['intake_act'], stage)}
 		{issued}
 		boughtOut={orderActions.boughtOut}
-		wasIssued={o.issued_at !== null}
+		wasIssued={o.issued_at !== null || !!o.device?.warranty_state}
 		{compact}
 		variant={compact ? 'ghost' : 'secondary'}
 		onprint={(kind, copies) => void orderActions.print(kind, copies)}
@@ -370,7 +370,7 @@
 				{#if editor}<SaveIndicator {editor} />{/if}
 			</p>
 			{#if !display.phone}{@render statusPicker()}{/if}
-			{#if issued && !orderActions.boughtOut && canEdit && !order.deleted_at && orderPanel.id === order.id}
+			{#if orderActions.canAcceptWarranty && orderPanel.id === order.id}
 				<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
 					>{t.warrantyCase}</Button
 				>
@@ -390,6 +390,7 @@
 					/>
 				{/if}
 				<OrderFields
+					editor={ed}
 					order={ed.order}
 					autosave={ed.autosave}
 					onresolve={settlementHandler(ed)}
@@ -500,7 +501,7 @@
 				<Button
 					variant={status?.kind === 'ready' ? 'primary' : 'secondary'}
 					shortcut="Mod+Enter"
-					disabled={!canEdit}
+					disabled={!canEdit || orderActions.pendingWarranty}
 					onclick={() => orderActions.openIssue()}>{t.issue}</Button
 				>
 			{/if}

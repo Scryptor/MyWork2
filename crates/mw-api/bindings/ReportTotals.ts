@@ -14,6 +14,22 @@ orders: number,
  */
 without_repair: number, 
 /**
+ * Повторы неисправности вне проверки гарантии.
+ */
+repeat_defects: number, warranty_cases: number, 
+/**
+ * Подтверждённая гарантия, включая согласованные допработы.
+ */
+warranty_covered: number, warranty_rejected: number, warranty_no_fault: number, 
+/**
+ * Затраты обращений с подтверждённой гарантией. Уже входят в общие затраты.
+ */
+warranty_costs: Money, 
+/**
+ * Выручка по согласованным допработам. Уже входит в общую выручку.
+ */
+warranty_extras: Money, 
+/**
  * Выручка за услуги с учётом срочности, скидок и уступок.
  */
 revenue: Money, 

@@ -210,7 +210,10 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 
         let orders = book.worksheet_range("Заказы").unwrap();
         let head: Vec<String> = orders.rows().next().unwrap().iter().map(text).collect();
-        assert_eq!(head.len(), 24);
+        assert_eq!(head.len(), 26);
+        assert_eq!(head[24], "Исходный заказ");
+        assert_eq!(head[25], "Обращение");
+        assert_eq!(money("Затраты по гарантии"), 0.0);
         assert_eq!(head[0], "№ заказа");
         assert_eq!(head[3], "Дней в сервисе");
         assert_eq!(head[20], "Без ремонта");

@@ -2100,6 +2100,89 @@
         ]
       }
     },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Страница устройств с совпадениями по старым и новым номерам.",
+        "operationId": "list_devices",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "serial_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Устройства",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/dictionaries/{kind}": {
       "get": {
         "tags": [
@@ -5982,6 +6065,140 @@
         ]
       }
     },
+    "/api/v1/orders/{id}/device": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "История устройства с подробностями по выбранному клиенту.",
+        "operationId": "device_history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "Клиент, для которого оформляется новый приём. Ноль для нового клиента.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Карточка устройства",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Сохранить заметку, исправить привязку или объединить две карточки.",
+        "operationId": "change_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Заказ с актуальной привязкой",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Заказ или устройство изменились",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/orders/{id}/documents/{kind}": {
       "get": {
         "tags": [
@@ -7166,7 +7383,7 @@
         "tags": [
           "Заказы"
         ],
-        "summary": "Приём выданного заказа по гарантии: статус «Принят по гарантии» и запись в истории.",
+        "summary": "Создать отдельный заказ проверки гарантии. Номер в ответе принадлежит новому заказу.",
         "operationId": "accept_warranty_case",
         "parameters": [
           {
@@ -7202,7 +7419,7 @@
         },
         "responses": {
           "200": {
-            "description": "Заказ после приёма по гарантии",
+            "description": "Новый заказ по гарантии или его повтор по ключу",
             "content": {
               "application/json": {
                 "schema": {
@@ -7274,6 +7491,84 @@
           },
           "404": {
             "description": "Заказ не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/warranty-decision": {
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Зафиксировать результат проверки гарантии и заключение мастера.",
+        "operationId": "decide_warranty",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер обращения",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WarrantyDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Обращение с решением",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Заказ изменился",
             "content": {
               "application/json": {
                 "schema": {
@@ -13432,6 +13727,438 @@
           }
         }
       },
+      "DeviceAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "note"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "detach"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "target_id",
+              "target_version",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "move"
+                ]
+              },
+              "target_id": {
+                "type": "string"
+              },
+              "target_version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "target_id",
+              "target_version",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "merge"
+                ]
+              },
+              "target_id": {
+                "type": "string"
+              },
+              "target_version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "DeviceChange": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "device_version",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DeviceAction"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeviceHistory": {
+        "type": "object",
+        "required": [
+          "device",
+          "note",
+          "visits"
+        ],
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/DeviceSummary"
+          },
+          "note": {
+            "type": "string"
+          },
+          "visits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceVisit"
+            }
+          }
+        }
+      },
+      "DevicePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceSummary"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DeviceReference": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "device_version",
+          "related_order_id",
+          "warranty_state",
+          "conclusion"
+        ],
+        "properties": {
+          "conclusion": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "related_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "warranty_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WarrantyState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DeviceSelection": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "device_version",
+          "confirm_open",
+          "related_order_id",
+          "warranty"
+        ],
+        "properties": {
+          "confirm_open": {
+            "type": "boolean",
+            "description": "Сотрудник видел открытый заказ и всё равно хочет ещё один."
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "related_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "related_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warranty": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeviceSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "anchor_id",
+          "visit_count",
+          "received_at",
+          "device_type",
+          "brand",
+          "model",
+          "color",
+          "serial",
+          "previous_serials",
+          "open_order_id",
+          "active_warranties"
+        ],
+        "properties": {
+          "active_warranties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceWarranty"
+            }
+          },
+          "anchor_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Заказ, из которого можно открыть историю в контексте выбранного клиента."
+          },
+          "brand": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "open_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "previous_serials": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "received_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "visit_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DeviceVisit": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "version",
+          "received_at",
+          "issued_at",
+          "status",
+          "other_client",
+          "can_reference",
+          "warranty_until",
+          "related_order_id",
+          "warranty_state",
+          "details"
+        ],
+        "properties": {
+          "can_reference": {
+            "type": "boolean"
+          },
+          "details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceVisitDetails",
+                "description": "Свободный текст и стоимость только в истории этого заказчика."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "order_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other_client": {
+            "type": "boolean"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "related_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warranty_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WarrantyState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warranty_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "DeviceVisitDetails": {
+        "type": "object",
+        "required": [
+          "malfunction",
+          "work_done",
+          "warranty",
+          "conclusion",
+          "price"
+        ],
+        "properties": {
+          "conclusion": {
+            "type": "string"
+          },
+          "malfunction": {
+            "type": "string"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warranty": {
+            "type": "string"
+          },
+          "work_done": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceWarranty": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "until"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "DictionaryItem": {
         "type": "object",
         "description": "Значение справочника.",
@@ -15374,6 +16101,10 @@
             "type": "string",
             "description": "Комплектность."
           },
+          "device": {
+            "$ref": "#/components/schemas/DeviceSelection",
+            "description": "Явный выбор ранее принятого аппарата. Без него создаётся новая карточка."
+          },
           "device_condition": {
             "type": "string",
             "description": "Внешнее состояние устройства."
@@ -15839,23 +16570,38 @@
       },
       "NewWarrantyCase": {
         "type": "object",
-        "description": "Приём выданного заказа по гарантии.",
+        "description": "Новое обращение на основании выданного заказа.",
         "required": [
+          "request_key",
+          "device_id",
+          "device_version",
+          "confirm_open",
           "complaint"
         ],
         "properties": {
           "at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "format": "local-date-time",
-            "description": "Когда клиент обратился; пусто — сейчас.",
+            "description": "Когда клиент обратился. Без даты используется текущее время предприятия.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
           },
           "complaint": {
             "type": "string",
             "description": "Жалоба клиента; не пустая."
+          },
+          "confirm_open": {
+            "type": "boolean"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "request_key": {
+            "type": "string",
+            "description": "Ключ одной попытки. Старый клиент без ключа не должен открыть прежний заказ в работу."
           }
         },
         "additionalProperties": false
@@ -15887,6 +16633,7 @@
         "type": "object",
         "description": "Номер заказа — `id`. Снимки проверок при приёме (`checklist`) и перед выдачей\n(`outgoing_checklist`) сопровождаются отметкой об авторе и времени последней правки.",
         "required": [
+          "device",
           "paid",
           "settlement",
           "id",
@@ -16001,6 +16748,16 @@
             "format": "local-date-time",
             "description": "Когда удалено (местное время предприятия); пусто, если не удалено.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "device": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "device_condition": {
             "type": "string",
@@ -17199,6 +17956,8 @@
         "type": "object",
         "description": "Обращение по гарантии из истории заказа.",
         "required": [
+          "order_id",
+          "warranty_state",
           "id",
           "at",
           "complaint",
@@ -17223,6 +17982,24 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер записи журнала."
+          },
+          "order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Отдельный заказ обращения. У записей прежней программы такого номера нет."
+          },
+          "warranty_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WarrantyState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17483,6 +18260,8 @@
         "type": "object",
         "description": "Заказ в расшифровке столбика отчёта.",
         "required": [
+          "related_order_id",
+          "warranty_state",
           "id",
           "issued_at",
           "client_name",
@@ -17540,6 +18319,13 @@
             "$ref": "#/components/schemas/Money",
             "description": "Прибыль до оплаты мастеру."
           },
+          "related_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "revenue": {
             "$ref": "#/components/schemas/Money",
             "description": "Выручка за услуги с учётом срочности, скидки и уступки."
@@ -17551,6 +18337,16 @@
           "waiver": {
             "$ref": "#/components/schemas/Money",
             "description": "Уступка по соглашению с клиентом, отдельно от скидки."
+          },
+          "warranty_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WarrantyState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "work_done": {
             "type": "string",
@@ -17686,6 +18482,13 @@
         "required": [
           "orders",
           "without_repair",
+          "repeat_defects",
+          "warranty_cases",
+          "warranty_covered",
+          "warranty_rejected",
+          "warranty_no_fault",
+          "warranty_costs",
+          "warranty_extras",
           "revenue",
           "waiver",
           "buyout",
@@ -17721,6 +18524,12 @@
             "$ref": "#/components/schemas/Money",
             "description": "Прибыль: выручка минус затраты."
           },
+          "repeat_defects": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Повторы неисправности вне проверки гарантии.",
+            "minimum": 0
+          },
           "revenue": {
             "$ref": "#/components/schemas/Money",
             "description": "Выручка за услуги с учётом срочности, скидок и уступок."
@@ -17728,6 +18537,35 @@
           "waiver": {
             "$ref": "#/components/schemas/Money",
             "description": "Уступка по соглашению с клиентом, отдельно от скидки."
+          },
+          "warranty_cases": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "warranty_costs": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Затраты обращений с подтверждённой гарантией. Уже входят в общие затраты."
+          },
+          "warranty_covered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Подтверждённая гарантия, включая согласованные допработы.",
+            "minimum": 0
+          },
+          "warranty_extras": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Выручка по согласованным допработам. Уже входит в общую выручку."
+          },
+          "warranty_no_fault": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "warranty_rejected": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "without_repair": {
             "type": "integer",
@@ -19553,6 +20391,32 @@
           "client_files_orphan",
           "stock_imported",
           "next_number"
+        ]
+      },
+      "WarrantyDecision": {
+        "type": "object",
+        "required": [
+          "state",
+          "conclusion"
+        ],
+        "properties": {
+          "conclusion": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WarrantyState"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WarrantyState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "covered",
+          "extras",
+          "rejected",
+          "no_fault"
         ]
       },
       "WarrantyTerm": {

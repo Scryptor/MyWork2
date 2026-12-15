@@ -1,4 +1,6 @@
-use chrono::{NaiveDateTime, SubsecRound};
+use chrono::NaiveDateTime;
+#[cfg(feature = "testing")]
+use chrono::SubsecRound;
 use mw_db::entity::{audit_log, order, order_part, service_point, status};
 use mw_domain::issue::{IssueRequirement, NoRepairOutcome};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
@@ -21,7 +23,7 @@ use super::master::{available_master, master_unavailable, require_master_assignm
 use super::payments::{
     PaymentRow, insert_payment, payment_details, received_by_of, restage_payments,
 };
-use super::types::{IssueRequest, NewWarrantyCase, OrderPatch, warranty_columns};
+use super::types::{IssueRequest, OrderPatch, warranty_columns};
 use super::{OrderSettlement, dates, settlement};
 use crate::audit::write_audit_id;
 use crate::clients::find_live;
@@ -36,9 +38,12 @@ const MASK: &str = "***";
 #[derive(Clone, Copy)]
 enum StatusIntent {
     Edit,
+    #[cfg(feature = "testing")]
     Warranty,
     Issue,
-    UndoIssue { issue_version: i64 },
+    UndoIssue {
+        issue_version: i64,
+    },
 }
 
 pub(super) fn deleted_error() -> CoreError {
@@ -623,6 +628,12 @@ impl Core {
         if recalculated || m.master_user_id != current.master_user_id {
             settlement::guard_buyout(&current)?;
         }
+        if recalculated
+            || m.discount_bps != current.discount_bps
+            || m.urgency_bps != current.urgency_bps
+        {
+            super::devices::warranty::guard_price(tx, &m).await?;
+        }
         if recalculated && current.settlement_kind != "open" {
             let calc = OrderSettlement::read(&m);
             if calc.waiver > Money::ZERO
@@ -754,6 +765,19 @@ impl Core {
             .await?;
         check_affected(tx, res.rows_affected, id).await?;
 
+        if current.serial != m.serial
+            || current.received_at != m.received_at
+            || current.client_id != m.client_id
+            || current.device_type != m.device_type
+            || current.brand != m.brand
+            || current.model != m.model
+            || current.color != m.color
+        {
+            super::devices::touch(tx, id).await?;
+        }
+        if current.serial != m.serial {
+            super::devices::remember_serial(tx, id, &m.serial).await?;
+        }
         if !d.changes.is_empty() {
             let mut summary = format!("Изменено: {}", d.labels.join(", "));
             let mut details = json!({ "changes": d.changes });
@@ -892,12 +916,13 @@ impl Core {
 
     /// Приём выданного заказа по гарантии: статус «Принят по гарантии» (дата выдачи остаётся)
     /// и запись журнала `order.warranty_case` — в одной транзакции.
-    pub async fn accept_warranty_case(
+    #[cfg(feature = "testing")]
+    pub async fn accept_legacy_warranty_case(
         &self,
         actor: &Actor,
         id: i64,
         expected_version: i64,
-        case: NewWarrantyCase,
+        case: super::LegacyWarrantyCase,
     ) -> Result<Order, CoreError> {
         actor.require(Permission::OrdersEdit)?;
         let complaint = case.complaint.trim().to_owned();
@@ -1131,6 +1156,7 @@ impl Core {
             .exec(&tx)
             .await?;
         check_affected(&tx, res.rows_affected, id).await?;
+        super::devices::touch(&tx, id).await?;
         write_audit(
             &tx,
             now,
@@ -1225,6 +1251,31 @@ impl Core {
         let from_issued = old_status
             .as_ref()
             .is_some_and(|s| s.kind == StatusKind::Issued.as_str());
+        // Отмена возврата восстанавливает ровно прежнюю выдачу. Проверяем журнал и версию до
+        // проверки нового решения, чтобы не требовать повторной диагностики и оплаты.
+        let restored = if to_issued
+            && !from_issued
+            && matches!(intent, StatusIntent::Edit)
+            && request.stamp_issued_at == Some(false)
+        {
+            settlement::undo_return(tx, &current, new_status.id).await?
+        } else {
+            None
+        };
+        if to_issued && !from_issued {
+            super::devices::warranty::guard_issue(tx, &current, &request, restored.is_some())
+                .await?;
+        }
+        if new_status.warranty_intake
+            && matches!(intent, StatusIntent::Edit)
+            && (from_issued || !super::devices::warranty::has_case(tx, &current).await?)
+        {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "status_id",
+                "invalid",
+                "Создайте отдельное обращение через «Принять по гарантии»",
+            )]));
+        }
         if from_issued
             && (request.payment.is_some()
                 || request.without_repair.is_some()
@@ -1331,12 +1382,6 @@ impl Core {
             None
         };
         let decision = if to_issued && !from_issued {
-            let restored =
-                if matches!(intent, StatusIntent::Edit) && request.stamp_issued_at == Some(false) {
-                    settlement::undo_return(tx, &current, new_status.id).await?
-                } else {
-                    None
-                };
             if let Some(prior) = restored {
                 Some(prior)
             } else {
@@ -1360,6 +1405,7 @@ impl Core {
                 current.issued_at
             };
         let mut transition = order::Entity::update_many();
+        #[cfg(feature = "testing")]
         if matches!(intent, StatusIntent::Warranty) {
             for (column, snapshot) in [
                 (order::Column::Checklist, current.checklist.as_deref()),
@@ -1397,6 +1443,7 @@ impl Core {
             .await?;
         check_affected(tx, res.rows_affected, id).await?;
         if from_issued != to_issued {
+            super::devices::touch(tx, id).await?;
             restage_payments(tx, id).await?;
         }
         let title = if undo_id.is_some() {
@@ -1412,7 +1459,9 @@ impl Core {
             "from_kind": old_status.map(|s| s.kind), "to_kind": new_status.kind,
             "from_issued": from_issued, "to_issued": to_issued,
             "intent": match intent {
-                StatusIntent::Edit | StatusIntent::Warranty => "edit",
+                StatusIntent::Edit => "edit",
+                #[cfg(feature="testing")]
+                StatusIntent::Warranty => "edit",
                 StatusIntent::Issue => "issue",
                 StatusIntent::UndoIssue { .. } => "undo_issue",
             },

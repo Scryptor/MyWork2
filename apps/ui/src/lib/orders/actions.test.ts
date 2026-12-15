@@ -3,6 +3,7 @@ import type { Order } from '$api/Order';
 import type { ServerInfo } from '$api/ServerInfo';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { resetSession } from '#lib/app/session-reset.js';
 import { undo } from '#lib/app/undo.svelte.js';
 import { app } from '#lib/app/context.svelte.js';
 import { order, POINTS, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
@@ -19,6 +20,20 @@ import {
 import type { OrderPaymentsState } from './payments.svelte.js';
 import { settlement } from './payments.test-helper.js';
 
+const complaint = {
+	complaint: 'Снова не включается',
+	request_key: '1'.repeat(32),
+	device_id: '1'.repeat(32),
+	device_version: 1,
+	confirm_open: false
+};
+const pending = {
+	device_id: complaint.device_id,
+	device_version: 2,
+	related_order_id: 9,
+	warranty_state: 'pending' as const,
+	conclusion: ''
+};
 const orders = vi.hoisted(() => ({
 	issueOrder: vi.fn(),
 	updateOrder: vi.fn(),
@@ -96,7 +111,7 @@ describe('printing an order', () => {
 	beforeEach(() => {
 		app.set({
 			server: {} as ServerInfo,
-			me: user({ permissions: ['orders_edit'] }),
+			me: user({ permissions: ['orders_edit', 'orders_create'] }),
 			statuses: STATUSES,
 			points: POINTS,
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
@@ -111,7 +126,7 @@ describe('printing an order', () => {
 	});
 
 	/** An editor of `o` whose saves are done; `run` answers with `after` (the issued order). */
-	function shown(o: Order, after: Order = o) {
+	function shown(o: Order, after: Order = o, open = vi.fn()) {
 		const flush = vi.fn(async () => true);
 		const ed = {
 			order: o,
@@ -122,7 +137,7 @@ describe('printing an order', () => {
 			run: vi.fn(async () => after),
 			dispose: vi.fn()
 		} as unknown as OrderEditor;
-		return { actions: new OrderActions(() => ed), flush };
+		return { actions: new OrderActions(() => ed, undefined, open), flush, open };
 	}
 	const ctrlP = () =>
 		document.body.dispatchEvent(
@@ -230,7 +245,7 @@ describe('printing an order', () => {
 	const withWarranty = (name: string) =>
 		app.set({
 			server: {} as ServerInfo,
-			me: user({ permissions: ['orders_edit'] }),
+			me: user({ permissions: ['orders_edit', 'orders_create'] }),
 			statuses: [
 				...STATUSES,
 				{
@@ -293,16 +308,78 @@ describe('printing an order', () => {
 		expect(print.printDocument).toHaveBeenCalledExactlyOnceWith('issue_act', { orderId: 8 });
 	});
 
+	it('у гарантийного обращения после диагностики печатается акт по решению', async () => {
+		for (const state of ['covered', 'extras', 'rejected'] as const) {
+			const o = order(19, { status_id: 3, device: { ...pending, warranty_state: state } });
+			await shown(o, { ...o, status_id: ISSUED, version: 2 }).actions.issue(issueValues);
+			await settle();
+			expect(print.printDocument).toHaveBeenLastCalledWith(
+				state === 'rejected' ? 'issue_act' : 'warranty_issue_act',
+				{ orderId: 19 }
+			);
+		}
+	});
+	it('в ожидании решения закрыта выдача, по Ctrl+P печатается гарантийный приём', async () => {
+		const { actions } = shown(order(19, { status_id: 3, device: pending }));
+		actions.openIssue();
+		expect(actions.issueOpen).toBe(false);
+		const stop = actions.printShortcut();
+		ctrlP();
+		await settle();
+		expect(print.printDocument).toHaveBeenLastCalledWith('warranty_intake_act', { orderId: 19 });
+		stop?.();
+	});
+	it('без права нового приёма остаётся только возврат в работу', () => {
+		app.set({
+			server: {} as ServerInfo,
+			me: user({ permissions: ['orders_edit'] }),
+			statuses: STATUSES,
+			points: POINTS,
+			settings: {} as AppSettings
+		});
+		const { actions } = shown(order(9, { status_id: ISSUED }));
+		expect(actions.menuItems.map((it) => ('label' in it ? it.label : ''))).not.toContain(
+			'Принять по гарантии…'
+		);
+	});
+
+	it('не печатает акт предыдущего сотрудника после смены сеанса при переходе', async () => {
+		const o = order(9, { status_id: ISSUED });
+		const target = shown(
+			o,
+			o,
+			vi.fn(async () => resetSession())
+		);
+		orders.acceptWarrantyCase.mockResolvedValueOnce(order(19, { device: pending }));
+		await target.actions.acceptWarranty(complaint);
+		expect(target.open).toHaveBeenCalledWith(19);
+		expect(print.printDocument).not.toHaveBeenCalled();
+	});
+
+	it('сбой перехода после приёма показывает номер созданного заказа без повтора записи', async () => {
+		const o = order(9, { status_id: ISSUED });
+		const target = shown(o, o, vi.fn().mockRejectedValue(new Error('Не удалось перейти')));
+		orders.acceptWarrantyCase.mockResolvedValueOnce(order(19, { device: pending }));
+		await target.actions.acceptWarranty(complaint);
+		expect(orders.acceptWarrantyCase).toHaveBeenCalledTimes(1);
+		expect(toast.items.some((i) => i.tone === 'danger' && i.message.includes('№ 19'))).toBe(true);
+		expect(print.printDocument).toHaveBeenCalledWith('warranty_intake_act', { orderId: 19 });
+	});
+
 	it('the warranty case prints its intake act when «Печатать акт приёма по гарантии» is on', async () => {
 		const o = order(9, { status_id: ISSUED, issued_at: '2026-11-20T12:00:00' });
 		const on = shown(o);
-		await on.actions.acceptWarranty({ complaint: 'Снова не включается' });
+		const child = order(19, { device: pending });
+		orders.acceptWarrantyCase.mockResolvedValueOnce(child).mockResolvedValueOnce(child);
+		await on.actions.acceptWarranty(complaint);
+		expect(on.open).toHaveBeenCalledWith(19);
+		expect(orders.acceptWarrantyCase).toHaveBeenCalledWith(o.id, o.version, complaint);
 		await settle();
-		expect(print.printDocument).toHaveBeenCalledWith('warranty_intake_act', { orderId: 9 });
+		expect(print.printDocument).toHaveBeenCalledWith('warranty_intake_act', { orderId: 19 });
 
 		vi.clearAllMocks();
 		printSettings.set({ onIntake: { act: false } });
-		await shown(o).actions.acceptWarranty({ complaint: 'Снова не включается' });
+		await shown(o).actions.acceptWarranty(complaint);
 		await settle();
 		expect(print.printDocument).not.toHaveBeenCalled();
 	});
@@ -325,7 +402,7 @@ describe('payments at issue', () => {
 	beforeEach(() => {
 		app.set({
 			server: {} as ServerInfo,
-			me: user({ permissions: ['orders_edit'] }),
+			me: user({ permissions: ['orders_edit', 'orders_create'] }),
 			statuses: STATUSES,
 			points: POINTS,
 			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
@@ -764,11 +841,14 @@ describe('payments at issue', () => {
 		expect(load).toHaveBeenCalledOnce();
 	});
 
-	it('refreshes payments when an issued order returns under warranty', async () => {
-		const { actions, load } = setup(issued);
-		orders.acceptWarrantyCase.mockResolvedValueOnce({ ...issued, status_id: 3, version: 3 });
-		await actions.acceptWarranty({ complaint: 'Снова не включается' });
-		expect(load).toHaveBeenCalledOnce();
+	it('приём нового заказа не меняет редактор и расчёт выданного ремонта', async () => {
+		const { actions, ed, load } = setup(issued);
+		orders.acceptWarrantyCase.mockResolvedValueOnce(
+			order(19, { device: { ...pending, related_order_id: issued.id } })
+		);
+		await actions.acceptWarranty(complaint);
+		expect(load).not.toHaveBeenCalled();
+		expect(ed.order).toEqual(issued);
 	});
 
 	it('a payment changing while issue waits for autosave needs a new confirmation', async () => {

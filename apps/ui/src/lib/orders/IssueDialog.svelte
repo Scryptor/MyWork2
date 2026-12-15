@@ -125,9 +125,16 @@
 	let copies = $state(1);
 	type Outcome = 'repaired' | 'buyout' | NoRepairOutcome;
 	const canSettle = $derived(app.can('cash') && app.can('orders_edit'));
+	const result = $derived(order?.device?.warranty_state);
+	const free = $derived(result === 'covered');
 	const outcomes = $derived(
 		(Object.keys(t.issueOutcomes) as Outcome[])
-			.filter((value) => value !== 'buyout' || canSettle)
+			.filter((value) => {
+				if (value === 'buyout') return canSettle && !result;
+				if (result === 'no_fault') return value !== 'repaired';
+				if (result === 'extras') return value === 'repaired';
+				return true;
+			})
 			.map((value) => ({
 				value,
 				label: t.issueOutcomes[value]
@@ -281,8 +288,8 @@
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
-			outcome = 'repaired';
-			reason = '';
+			outcome = result === 'no_fault' ? 'diagnostics' : 'repaired';
+			reason = result === 'no_fault' ? (order?.device?.conclusion ?? '') : '';
 			buyoutAmount = null;
 			buyoutInvalid = false;
 			buyoutReason = '';
@@ -524,6 +531,9 @@
 	{:else if order}
 		<div class="issue">
 			{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
+			{#if result}
+				<Callout tone="info">{ru.devices[result]} · {order.device?.conclusion}</Callout>
+			{/if}
 			<Select
 				label={t.issueResult}
 				items={outcomes}
@@ -617,6 +627,7 @@
 			{#if repaired}
 				<MoneyInput
 					id={IDS.price}
+					disabled={free}
 					label={t.finalPrice}
 					required={needs.price}
 					bind:value={
@@ -634,6 +645,7 @@
 					<div class="amount">
 						<AdjustmentInput
 							id={IDS.discount}
+							disabled={free}
 							label={t.discount}
 							price={priceInvalid ? null : price}
 							bind:value={
@@ -651,6 +663,7 @@
 					<div class="amount">
 						<AdjustmentInput
 							id={IDS.urgency}
+							disabled={free}
 							label={t.urgency}
 							price={priceInvalid ? null : price}
 							urgency
@@ -670,6 +683,7 @@
 			{:else}
 				<MoneyInput
 					id={IDS.price}
+					disabled={free}
 					label={t.diagnosticPrice}
 					required
 					bind:value={

@@ -6,7 +6,8 @@ use chrono::{Duration, TimeZone, Utc};
 use common::*;
 use mw_core::{
     Actor, CoreError, HandoffActor, HandoffFilter, HandoffKind, HandoffSelection, HandoffSide,
-    IssueRequest, NewWarrantyCase, OrderFilter, OrderPatch, OrderSort, PageRequest, SettingsPatch,
+    IssueRequest, LegacyWarrantyCase, OrderFilter, OrderPatch, OrderSort, PageRequest,
+    SettingsPatch,
 };
 use mw_domain::permission::{Permission, PermissionSet};
 
@@ -107,11 +108,11 @@ async fn handoffs_use_event_day_and_point() -> Result<(), CoreError> {
         t.clock.advance(Duration::days(2));
         let at = core.now() - Duration::days(1);
         let reopened = core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &issuer,
                 o.id,
                 o.version,
-                NewWarrantyCase {
+                LegacyWarrantyCase {
                     complaint: "Повтор".into(),
                     at: Some(at),
                 },

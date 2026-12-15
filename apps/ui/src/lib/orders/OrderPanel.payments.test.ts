@@ -190,6 +190,8 @@ it('после отмены пароля перечитывает отложен
 
 const current: OrderWarrantyCase = {
 	id: 77,
+	order_id: null,
+	warranty_state: null,
 	at: '2026-12-11T00:00:00',
 	complaint: 'Экран снова гаснет',
 	active: true

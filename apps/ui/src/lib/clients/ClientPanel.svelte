@@ -17,6 +17,8 @@
 	import { countLabel, dialNumber, displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
+	import DeviceList from '#lib/devices/DeviceList.svelte';
+	import { deviceWindow } from '#lib/devices/history.svelte.js';
 	import { intake } from '#lib/intake/intake.svelte.js';
 	import { orderPanel, type PanelOptions } from '#lib/orders/panel.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
@@ -349,6 +351,13 @@
 					onkeep={(f) => ed.keep(f)}
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
+				/>
+				{@const owner = client.id}
+				<DeviceList
+					title={ru.devices.clientDevices}
+					clientId={owner}
+					onopen={(d) => deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
+					onpick={canIntake ? (device) => intake.open({ clientId: owner, device }) : undefined}
 				/>
 				<ClientOrders clientId={client.id} onopen={openOrder} />
 				{#if app.can('clients_view')}

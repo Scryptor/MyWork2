@@ -76,6 +76,12 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     StatusChange::export_all(&cfg)?;
     PageQuery::export_all(&cfg)?;
     HistoryQuery::export_all(&cfg)?;
+    crate::DeviceListQuery::export_all(&cfg)?;
+    crate::DeviceHistoryQuery::export_all(&cfg)?;
+    crate::DevicePage::export_all(&cfg)?;
+    mw_core::DeviceHistory::export_all(&cfg)?;
+    mw_core::DeviceChange::export_all(&cfg)?;
+    mw_core::WarrantyDecision::export_all(&cfg)?;
     mw_core::NewWarrantyCase::export_all(&cfg)?;
     mw_core::OrderWarrantyCase::export_all(&cfg)?;
     mw_core::IssueRequest::export_all(&cfg)?;

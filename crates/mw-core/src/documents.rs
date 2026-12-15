@@ -863,7 +863,8 @@ impl Core {
                         }
                         _ => String::new(),
                     };
-                    let order = Order::from(row);
+                    let mut order = Order::from(row);
+                    order.device = crate::orders::devices::reference(&self.db, id).await?;
                     let client = self.get_client(actor, order.client_id).await?;
                     let point_id = match req.kind {
                         DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
@@ -1051,9 +1052,23 @@ fn order_data(
         .iter()
         .map(|p| format_phone(&p.phone))
         .collect();
+    let warranty = order.device.as_ref().filter(|d| d.warranty_state.is_some());
+    let source = warranty
+        .and_then(|d| d.related_order_id)
+        .map(|id| format!("№ {id}"))
+        .unwrap_or_default();
+    let decision = warranty
+        .and_then(|d| {
+            d.warranty_state
+                .filter(|s| *s != mw_domain::warranty::WarrantyState::Pending)
+                .map(|s| format!("{}. {}", s.label(), d.conclusion))
+        })
+        .unwrap_or_default();
     let mut values = own_values(settings, point, today);
     values.extend(
         [
+            ("order.warranty_source", source),
+            ("order.warranty_decision", decision),
             ("order.number", order.id.to_string()),
             ("order.barcode", order.barcode.clone()),
             ("order.received", date_ru(order.received_at.date())),
@@ -1580,6 +1595,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn linked_warranty_acts_take_only_the_new_complaint_and_decision() -> Result<(), CoreError>
+    {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let c = core_on_22_november(db).await;
+            let a = &admin();
+            c.update_settings(
+                a,
+                crate::SettingsPatch {
+                    issue_required: Some(vec![]),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            let first = c
+                .create_order(
+                    a,
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тест".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Тест".into(),
+                        model: "Тест".into(),
+                        malfunction: "Разбит экран".into(),
+                        device_password: "ПинА".into(),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let first = c.issue_order(a, first.id, first.version).await?;
+            let device = first.device.as_ref().unwrap();
+            let order = c
+                .accept_warranty_case(
+                    a,
+                    first.id,
+                    first.version,
+                    crate::NewWarrantyCase {
+                        complaint: "Нет изображения".into(),
+                        at: None,
+                        request_key: "new-case".into(),
+                        device_id: device.device_id.clone(),
+                        device_version: device.device_version,
+                        confirm_open: false,
+                    },
+                )
+                .await?;
+            let fields = c
+                .document_data(a, &request(DocumentKind::WarrantyIntakeAct, Some(order.id)))
+                .await?
+                .values;
+            assert_eq!(fields["order.malfunction"], "Нет изображения");
+            assert_eq!(fields["order.number"], order.id.to_string());
+            assert_eq!(fields["order.warranty_source"], format!("№ {}", first.id));
+            assert_eq!(fields["order.warranty_decision"], "");
+            assert_eq!(fields["order.password"], "");
+            let order = c
+                .decide_warranty(
+                    a,
+                    order.id,
+                    order.version,
+                    crate::WarrantyDecision {
+                        state: mw_domain::warranty::WarrantyState::Rejected,
+                        conclusion: "Следы жидкости".into(),
+                    },
+                )
+                .await?;
+            let fields = c
+                .document_data(a, &request(DocumentKind::IssueAct, Some(order.id)))
+                .await?
+                .values;
+            assert_eq!(
+                fields["order.warranty_decision"],
+                "Негарантийный случай. Следы жидкости"
+            );
+            assert_eq!(fields["order.warranty_source"], format!("№ {}", first.id));
+            let original = c
+                .document_data(a, &request(DocumentKind::IssueAct, Some(first.id)))
+                .await?
+                .values;
+            assert_eq!(original["order.warranty_source"], "");
+            assert_eq!(original["order.malfunction"], "Разбит экран");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn no_repair_act_names_result_warranty_and_overpayment() -> Result<(), CoreError> {
         for (label, db) in mw_db::testing::all_backends().await {
             let core = core_on_22_november(db).await;
@@ -1781,6 +1883,8 @@ mod tests {
             let url = format!("https://shop.example/status?key={key}");
             let expected = BTreeMap::from([
                 ("order.number", "1"),
+                ("order.warranty_source", ""),
+                ("order.warranty_decision", ""),
                 ("order.barcode", "200000000011"),
                 ("order.status_url", url.as_str()),
                 ("order.received", "22 ноября 2026"),
@@ -1878,6 +1982,8 @@ mod tests {
             let mut expected = empty_own_fields();
             expected.extend([
                 ("order.number", "1"),
+                ("order.warranty_source", ""),
+                ("order.warranty_decision", ""),
                 ("order.barcode", "200000000011"),
                 ("order.status_url", ""),
                 ("order.received", "22 ноября 2026"),

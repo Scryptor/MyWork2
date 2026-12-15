@@ -2,6 +2,7 @@
 import type { Client } from '$api/Client';
 import type { ClientListItem } from '$api/ClientListItem';
 import type { CurrentUser } from '$api/CurrentUser';
+import type { DeviceSummary } from '$api/DeviceSummary';
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { ServicePoint } from '$api/ServicePoint';
@@ -47,6 +48,7 @@ export function item(id: number, over: Partial<OrderListItem> = {}): OrderListIt
 export function order(id: number, over: Partial<Order> = {}): Order {
 	return {
 		id,
+		device: null,
 		client_id: id + 1000,
 		service_point_id: null,
 		pickup_point_id: null,
@@ -182,6 +184,25 @@ export function clientListItem(id: number, over: Partial<ClientListItem> = {}): 
 		blacklisted: c.blacklisted,
 		orders_count: 0,
 		last_order_at: null,
+		...over
+	};
+}
+
+export function device(over: Partial<DeviceSummary> = {}): DeviceSummary {
+	return {
+		id: '0123456789abcdef0123456789abcdef',
+		version: 2,
+		anchor_id: 18,
+		visit_count: 3,
+		received_at: '2026-10-10T12:00:00',
+		device_type: 'Телефон',
+		brand: 'Тест',
+		model: 'Модель А',
+		serial: 'IMEI-00551',
+		color: 'Синий',
+		previous_serials: ['OLD-001'],
+		open_order_id: null,
+		active_warranties: [],
 		...over
 	};
 }

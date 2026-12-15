@@ -368,7 +368,7 @@
 	}
 	const statusItems = $derived<MenuItem[]>(
 		app.statuses
-			.filter((s) => !s.archived)
+			.filter((s) => !s.archived && !s.warranty_intake)
 			.map((s) => ({ label: s.name, onselect: () => bulkStatus(s) }))
 	);
 	const masterItems = $derived<MenuItem[]>([
@@ -455,7 +455,7 @@
 {#snippet malfunctionCell(o: OrderListItem)}{o.malfunction}{/snippet}
 {#snippet statusCell(o: OrderListItem)}
 	{@const s = app.statusById(o.status_id)}
-	{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit')}
+	{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit') && app.can('orders_create')}
 		<IconButton
 			icon={ShieldCheck}
 			size="sm"
@@ -660,7 +660,7 @@
 						· {handoffLabel(t.issuer, o.issued_by, o.issued_at)}
 					{/snippet}
 				</ListCard>
-				{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit')}
+				{#if s?.kind === 'issued' && o.settlement?.kind !== 'buyout' && app.can('orders_edit') && app.can('orders_create')}
 					<Button size="sm" icon={ShieldCheck} onclick={() => openOrder(o.id, true)}
 						>{ru.order.warrantyCase}</Button
 					>

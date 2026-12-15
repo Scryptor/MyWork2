@@ -489,6 +489,7 @@ impl Core {
             });
         }
         super::settlement::guard_buyout(&order)?;
+        super::devices::warranty::guard_payment(&tx, order_id).await?;
         let verified = order.settlement_kind == "verified_history";
         if new
             .expected_decision

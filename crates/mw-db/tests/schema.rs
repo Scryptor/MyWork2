@@ -644,3 +644,57 @@ async fn migrate_orders_preserves_renamed_builtin_warranty_status() {
         assert_eq!(o.client_part, None);
     }
 }
+
+#[tokio::test]
+async fn device_migration_keeps_even_identical_orders_separate() {
+    for (label, db) in mw_db::testing::all_backends_up_to(43).await {
+        let client_id = insert_client_row(&db, None).await;
+        for serial in [" AA-15151 ", "aa-15151", "", ""] {
+            let id = insert_order_row(&db, client_id).await.unwrap();
+            order::ActiveModel {
+                id: Set(id),
+                serial: Set(serial.to_owned()),
+                final_price: Set(Some(500_000)),
+                ..Default::default()
+            }
+            .update(&db)
+            .await
+            .unwrap();
+        }
+        let before = order::Entity::find()
+            .order_by_asc(order::Column::Id)
+            .all(&db)
+            .await
+            .unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let count = |sql: &str| Statement::from_string(db.get_database_backend(), sql.to_owned());
+        for (sql, expected) in [
+            ("SELECT COUNT(*) FROM devices", 4),
+            ("SELECT COUNT(*) FROM order_devices", 4),
+            ("SELECT COUNT(DISTINCT device_id) FROM order_devices", 4),
+            (
+                "SELECT COUNT(*) FROM device_serials WHERE serial_key = 'aa-15151'",
+                2,
+            ),
+        ] {
+            let result: i64 = db
+                .query_one_raw(count(sql))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get_by_index(0)
+                .unwrap();
+            assert_eq!(result, expected, "{label}: {sql}");
+        }
+        assert_eq!(
+            order::Entity::find()
+                .order_by_asc(order::Column::Id)
+                .all(&db)
+                .await
+                .unwrap(),
+            before
+        );
+        mw_db::transfer::check_schema(&db).await.unwrap();
+    }
+}

@@ -3,6 +3,7 @@ import {
 	createOrder,
 	fetchOrder,
 	issueOnCredit,
+	warrantyIntake,
 	patchOrder,
 	statusId,
 	tinyPng,
@@ -46,12 +47,15 @@ test('при повторном приёме выдача начинается �
 			final_price: 120000
 		})
 	);
-	await expect(
-		await request.post('/api/v1/orders/' + o.id + '/warranty-case?version=' + issued.version, {
-			data: { complaint: 'Повторное обращение', at: issued.issued_at!.slice(0, 10) + 'T00:00:00' }
-		})
-	).toBeOK();
-	const current = await patchOrder(request, o.id, {
+	const child = await warrantyIntake(
+		request,
+		issued.id,
+		'Повторное обращение',
+		issued.issued_at!.slice(0, 10) + 'T00:00:00'
+	);
+	expect(child.checklist).toBeNull();
+	expect(child.outgoing_checklist).toBeNull();
+	const current = await patchOrder(request, child.id, {
 		checklist: {
 			template: {
 				id: 'ports',
@@ -63,22 +67,18 @@ test('при повторном приёме выдача начинается �
 			photos: []
 		}
 	});
-	await page.goto('/orders/' + o.id);
+	await page.goto('/orders/' + child.id);
 	await inspect(page);
 	const dialog = wizard(page);
 	await expect(item(page, 'HDMI')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Выдача', exact: true }).click();
-	await expect(item(page, 'Экран')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Начать заново' }).click();
+	await expect(item(page, 'Экран')).toHaveCount(0);
 	await expect(item(page, 'HDMI').getByText(/При приёме.*Нет сигнала/)).toBeVisible();
 	await item(page, 'HDMI').getByRole('button', { name: 'Исправно' }).click();
 	await save(page);
-	await page
-		.getByRole('alertdialog', { name: 'Заменить прошлую проверку?' })
-		.getByRole('button', { name: 'Заменить' })
-		.click();
 	await expect(dialog).toBeHidden();
-	const updated = await fetchOrder(request, o.id);
+	const updated = await fetchOrder(request, child.id);
+	expect((await fetchOrder(request, o.id)).outgoing_checklist).toEqual(issued.outgoing_checklist);
 	expect(updated.checklist).toEqual(current.checklist);
 	expect(updated.outgoing_checklist?.results).toEqual([{ key: 'hdmi', status: 'ok', note: '' }]);
 	expect(updated.outgoing_checklist_stamp?.previous_intake).toBe(false);

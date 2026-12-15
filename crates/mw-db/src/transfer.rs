@@ -49,6 +49,9 @@ fn tables() -> Vec<Table> {
         table(stock_place::Entity),
         table(stock_balance::Entity),
         table(order::Entity),
+        table(device::Entity),
+        table(order_device::Entity),
+        table(device_serial::Entity),
         table(order_comment::Entity),
         table(order_payment::Entity),
         table(payment_request::Entity),
@@ -201,8 +204,12 @@ impl Table {
         }
         for key in &self.keys {
             let expr = if db.get_database_backend() == DbBackend::Postgres
-                && matches!(*key, "key" | "kind" | "request_key")
-            {
+                && matches!(
+                    (self.name, *key),
+                    (_, "key" | "kind" | "request_key")
+                        | ("device_serials", "serial_key")
+                        | ("devices", "id")
+                ) {
                 Expr::cust(format!("\"{key}\" COLLATE \"C\""))
             } else {
                 Expr::col(Alias::new(*key))

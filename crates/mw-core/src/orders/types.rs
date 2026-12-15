@@ -23,14 +23,33 @@ impl Default for ClientRef {
     }
 }
 
-/// Приём выданного заказа по гарантии.
+/// Фикстура прежнего приёма в том же заказе для проверки старых баз.
+#[cfg(feature = "testing")]
+#[derive(Debug, Clone)]
+pub struct LegacyWarrantyCase {
+    pub complaint: String,
+    pub at: Option<NaiveDateTime>,
+}
+
+/// Новое обращение на основании выданного заказа.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct NewWarrantyCase {
+    /// Ключ одной попытки. Старый клиент без ключа не должен открыть прежний заказ в работу.
+    pub request_key: String,
+    pub device_id: String,
+    pub device_version: i64,
+    pub confirm_open: bool,
     /// Жалоба клиента; не пустая.
     pub complaint: String,
-    /// Когда клиент обратился; пусто — сейчас.
+    /// Когда клиент обратился. Без даты используется текущее время предприятия.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
     pub at: Option<NaiveDateTime>,
 }
 
@@ -129,6 +148,15 @@ pub struct IssueRequest {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewOrder {
+    /// Явный выбор ранее принятого аппарата. Без него создаётся новая карточка.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub device: Option<super::DeviceSelection>,
     /// Фактическое время приёма. Когда опущено, используется время сохранения заказа.
     #[serde(
         default,
@@ -370,6 +398,9 @@ pub struct OrderPatch {
 /// (`outgoing_checklist`) сопровождаются отметкой об авторе и времени последней правки.
 #[derive(Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct Order {
+    #[serde(default)]
+    #[schema(required = true)]
+    pub device: Option<super::DeviceReference>,
     #[schema(required = true)]
     pub paid: Money,
     #[schema(required = true)]
@@ -505,6 +536,7 @@ impl From<order::Model> for Order {
         let (outgoing_checklist, outgoing_checklist_stamp) =
             crate::checklists::read(m.outgoing_checklist.as_deref());
         Self {
+            device: None,
             checklist,
             checklist_stamp,
             outgoing_checklist,

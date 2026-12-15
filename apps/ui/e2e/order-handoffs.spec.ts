@@ -9,6 +9,7 @@ import {
 	E2E_ADMIN_PASSWORD,
 	fetchOrder,
 	issueOnCredit,
+	warrantyIntake,
 	patchOrder,
 	sessionToken,
 	statusId,
@@ -145,11 +146,8 @@ test('на телефоне гарантийное обращение входи
 		status_id: await statusId(request, 'Готов')
 	});
 	const issued = await issueOnCredit(request, await prepare(request, order));
-	await expect(
-		await request.post(`/api/v1/orders/${order.id}/warranty-case?version=${issued.version}`, {
-			data: { complaint: 'Не заряжается' }
-		})
-	).toBeOK();
+	const child = await warrantyIntake(request, issued.id, 'Не заряжается');
+	expect(child.id).not.toBe(order.id);
 	await page.goto(reportUrl(type));
 	await page.getByRole('radio', { name: 'Приём 2' }).check();
 	await expect(actions(page).getByRole('button')).toHaveCount(2);

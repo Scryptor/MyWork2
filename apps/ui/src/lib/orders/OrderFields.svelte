@@ -77,10 +77,15 @@
 	import type { OrderPaymentsState, ResolveSettlement } from './payments.svelte.js';
 	import { patternText } from './pattern.js';
 	import { formatDate } from '#lib/format/date.js';
+	import WarrantyDecision from './WarrantyDecision.svelte';
 	import type { WarrantyCases } from './warranty-cases.svelte.js';
 	import { estimateText, isNoWarranty, orderTotal } from './view.js';
 
+	import type { OrderEditor } from './editor.svelte.js';
+	import { deviceWindow } from '#lib/devices/history.svelte.js';
+	import History from '@lucide/svelte/icons/history';
 	let {
+		editor,
 		order,
 		autosave,
 		onresolve,
@@ -103,6 +108,7 @@
 		onwarranty
 	}: {
 		order: Order;
+		editor?: OrderEditor;
 		autosave: Autosave<OrderValues>;
 		payments: OrderPaymentsState | null;
 		onresolve?: ResolveSettlement;
@@ -228,6 +234,7 @@
 			toast.show({ message: rejected.message, tone: 'danger' });
 		});
 	});
+	const freeWarranty = $derived(order.device?.warranty_state === 'covered');
 	const warrantyItems = $derived(dictionaries.warranty.map((value) => ({ value })));
 
 	/** «Без точки» in the select of points: selects take numbers, an order takes `null` (ids start at 1). */
@@ -752,6 +759,9 @@
 
 {#snippet repair()}
 	<Section title={t.repair} icon={Wrench} region>
+		{#if order.device?.warranty_state}
+			{#key order.id}<WarrantyDecision {order} {editor} {readonly} />{/key}
+		{/if}
 		{#if app.statusById(order.status_id)?.kind !== 'issued'}
 			{#if warrantyCases.failed}
 				<Callout tone="warning">
@@ -770,6 +780,10 @@
 						<time class="num" datetime={current.at}>{formatDate(current.at)}</time>
 					</div>
 					<p>{current.complaint}</p>
+					<p>
+						Обращение принято до обновления. У него общий расчёт с прежним ремонтом. Проверьте сумму
+						перед выдачей.
+					</p>
 					<a href={resolve(`orders/${order.id}#warranty-cases`)} onclick={onwarranty}
 						>{t.allWarrantyCases}</a
 					>
@@ -831,7 +845,7 @@
 							urgency={f === 'urgency_rule'}
 							bind:invalid={invalid[f]}
 							oninvalid={() => autosave.discard(f)}
-							disabled={readonly || buyout}
+							disabled={readonly || buyout || freeWarranty}
 							bind:value={() => shown(f), (v) => autosave.edit(f, v)}
 						/>
 					{:else}
@@ -840,7 +854,7 @@
 							label={LABELS[f]}
 							help={HELP[f]}
 							nullable={f === 'final_price'}
-							disabled={readonly || (buyout && f === 'final_price')}
+							disabled={readonly || ((buyout || freeWarranty) && f === 'final_price')}
 							bind:invalid={invalid[f]}
 							bind:value={() => money(f), (v) => setMoney(f, v)}
 						/>
@@ -931,6 +945,20 @@
 				<div class="contact-actions">{@render clientActions()}</div>
 			</section>
 			{@render deviceSummary()}
+		{/if}
+		{#if order.device && !order.deleted_at}
+			<div class="device-history">
+				<Button
+					icon={History}
+					size="sm"
+					variant="ghost"
+					onclick={() => deviceWindow.open({ id: order.id, clientId: order.client_id, editor })}
+					>{ru.devices.history}</Button
+				>
+				{#if order.device.related_order_id && !order.device.warranty_state}
+					<span>{ru.devices.repeated} · № {order.device.related_order_id}</span>
+				{/if}
+			</div>
 		{/if}
 		{#if checklist}<div class="inspection">{@render checklist()}</div>{/if}
 	</Card>
@@ -1046,6 +1074,15 @@
 {/if}
 
 <style>
+	.device-history {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1);
+		margin-top: var(--space-1);
+		font-size: var(--text-sm);
+		color: var(--text-2);
+	}
 	.inspection {
 		margin-top: var(--space-2);
 	}

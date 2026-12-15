@@ -89,6 +89,22 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
         money("Прибыль", t.profit),
         money("Оплата мастерам", t.master_pay),
         vec![
+            text("Повтор неисправности без проверки гарантии"),
+            count(t.repeat_defects),
+        ],
+        vec![text("Проверки гарантии"), count(t.warranty_cases)],
+        vec![text("Гарантия подтверждена"), count(t.warranty_covered)],
+        vec![text("Негарантийные случаи"), count(t.warranty_rejected)],
+        vec![
+            text("Неисправность не обнаружена"),
+            count(t.warranty_no_fault),
+        ],
+        money("Затраты по гарантии", t.warranty_costs),
+        money(
+            "Выручка за дополнительные работы по гарантии",
+            t.warranty_extras,
+        ),
+        vec![
             text("Процент мастера"),
             Cell::Text(format!("{} %", report.master_percent)),
         ],
@@ -174,6 +190,8 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
             "Уступка",
             "Согласовано к выплате за выкуп",
             "Выручка",
+            "Исходный заказ",
+            "Обращение",
         ]
         .map(Column::new)
         .into(),
@@ -211,6 +229,14 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                     Cell::Money(r.waiver),
                     Cell::Money(r.buyout),
                     Cell::Money(r.revenue),
+                    r.related_order_id.map_or(Cell::Empty, Cell::Int),
+                    if let Some(state) = r.warranty_state {
+                        text(state.label())
+                    } else if r.related_order_id.is_some() {
+                        text("Повтор неисправности")
+                    } else {
+                        Cell::Empty
+                    },
                 ]
             })
             .collect(),

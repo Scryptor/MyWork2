@@ -352,7 +352,10 @@ where
         ],
         "IssueSettlement" => &[("reason", "string")],
         "SettlementRequest" => &[("amount", "Money")],
+        "DeviceSelection" => &[("related_version", "number")],
+        "NewWarrantyCase" => &[("at", "string")],
         "NewOrder" => &[
+            ("device", "DeviceSelection"),
             ("received_at", "string"),
             ("payment_method", "PaymentMethod"),
             ("payment_time", "string"),
@@ -459,7 +462,18 @@ fn request_bodies_agree_on_required_fields() {
     check_new::<StockMove>(json!({
         "from": { "rack_id": 1, "shelf": 1, "cell": 1 },
         "to": { "rack_id": 1, "shelf": 1, "cell": 2 }, "quantity": 1 }));
+    let device = json!({"device_id":"test","device_version":1,"confirm_open":false,"related_order_id":1,"related_version":2,"warranty":false});
+    check_new::<mw_core::DeviceSelection>(device.clone());
+    check_new::<mw_core::DeviceChange>(
+        json!({"device_id":"test","device_version":1,"action":{"kind":"detach"}}),
+    );
+    check_new::<mw_core::WarrantyDecision>(json!({"state":"rejected","conclusion":"Залитие"}));
+    check_new::<mw_core::NewWarrantyCase>(
+        json!({"request_key":"request","device_id":"test","device_version":1,
+        "confirm_open":false,"complaint":"Нет изображения","at":"2026-11-10T19:50:00"}),
+    );
     check_new::<NewOrder>(json!({
+        "device":device,
         "received_at":"2026-11-10T19:50:00",
         "client": { "existing": 1 }, "service_point_id": null, "status_id": null,
         "device_type": "", "brand": "", "model": "", "serial": "", "color": "",
@@ -536,6 +550,11 @@ where
 
 #[test]
 fn code_enums_use_wire_codes_everywhere() {
+    use mw_domain::warranty::WarrantyState as W;
+    check_code_enum(
+        &[W::Pending, W::Covered, W::Extras, W::Rejected, W::NoFault],
+        &["pending", "covered", "extras", "rejected", "no_fault"],
+    );
     use mw_core::NoRepairOutcome as Outcome;
     check_code_enum(
         &[Outcome::Declined, Outcome::Diagnostics, Outcome::Impossible],

@@ -3,7 +3,7 @@ mod common;
 use chrono::{Duration, NaiveDateTime};
 use common::*;
 use mw_core::{
-    Actor, CoreError, ImportMode, NewWarrantyCase, Order, OrderFilter, OrderPatch, PageRequest,
+    Actor, CoreError, ImportMode, LegacyWarrantyCase, Order, OrderFilter, OrderPatch, PageRequest,
     SettlementAction, SettlementRequest, StatusDatePatch,
 };
 use mw_domain::money::Money;
@@ -461,11 +461,11 @@ async fn payment_and_warranty_limit_only_the_day() -> Result<(), CoreError> {
         let day = c.now();
         t.clock.advance(Duration::days(2));
         let warranty = c
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &a,
                 o.id,
                 issued.version,
-                NewWarrantyCase {
+                LegacyWarrantyCase {
                     complaint: "Снова не включается".into(),
                     at: Some(day),
                 },
@@ -510,13 +510,13 @@ async fn reissue_after_undated_warranty_uses_only_later_cases() -> Result<(), Co
         let first = c
             .change_status_with(&a, order.id, order.version, target, false)
             .await?;
-        let case = |at| NewWarrantyCase {
+        let case = |at| LegacyWarrantyCase {
             complaint: "Снова не включается".into(),
             at,
         };
         t.clock.advance(Duration::days(1));
         let warranty = c
-            .accept_warranty_case(&a, order.id, first.version, case(None))
+            .accept_legacy_warranty_case(&a, order.id, first.version, case(None))
             .await?;
         t.clock.advance(Duration::days(1));
         let again = c.issue_order(&a, order.id, warranty.version).await?;
@@ -529,7 +529,7 @@ async fn reissue_after_undated_warranty_uses_only_later_cases() -> Result<(), Co
         assert_eq!(saved.issued_at, Some(chosen));
         t.clock.advance(Duration::days(2));
         let next = c
-            .accept_warranty_case(&a, order.id, saved.version, case(Some(day)))
+            .accept_legacy_warranty_case(&a, order.id, saved.version, case(Some(day)))
             .await?;
         let later = day + Duration::days(1);
         assert_validation(

@@ -2,7 +2,7 @@ mod common;
 
 use chrono::{Duration, NaiveDateTime};
 use common::*;
-use mw_core::{CoreError, NewWarrantyCase, OrderPatch, PageRequest};
+use mw_core::{CoreError, LegacyWarrantyCase, OrderPatch, PageRequest};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use sea_orm::{ActiveModelTrait, Set};
@@ -26,8 +26,8 @@ async fn issued_order(t: &TestCore) -> Result<mw_core::Order, CoreError> {
     common::settlements::issue_on_credit(&t.core, &admin(), o.id, o.version).await
 }
 
-fn case(complaint: &str) -> NewWarrantyCase {
-    NewWarrantyCase {
+fn case(complaint: &str) -> LegacyWarrantyCase {
+    LegacyWarrantyCase {
         complaint: complaint.to_owned(),
         at: None,
     }
@@ -65,11 +65,11 @@ async fn backdated_warranty_keeps_both_checks_in_the_previous_intake() -> Result
             .unwrap();
         let received = t
             .core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 issued.id,
                 saved.version,
-                NewWarrantyCase {
+                LegacyWarrantyCase {
                     at: Some(day),
                     ..case("Повторное обращение")
                 },
@@ -174,7 +174,7 @@ async fn warranty_case_moves_an_issued_order_and_writes_history() -> Result<(), 
         t.clock.advance(Duration::days(3));
         let w = t
             .core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 issued.id,
                 issued.version,
@@ -218,26 +218,26 @@ async fn warranty_case_rejects_wrong_input() -> Result<(), CoreError> {
         let o = t.core.create_order(&admin(), sample_new_order()).await?;
         assert_validation(
             t.core
-                .accept_warranty_case(&admin(), o.id, o.version, case("Сломалось"))
+                .accept_legacy_warranty_case(&admin(), o.id, o.version, case("Сломалось"))
                 .await,
             &[("status", "invalid")],
         );
         let issued = issued_order(&t).await?;
         assert_validation(
             t.core
-                .accept_warranty_case(&admin(), issued.id, issued.version, case("  "))
+                .accept_legacy_warranty_case(&admin(), issued.id, issued.version, case("  "))
                 .await,
             &[("complaint", "required")],
         );
         assert!(matches!(
             t.core
-                .accept_warranty_case(&actor_with(&[]), issued.id, issued.version, case("x"))
+                .accept_legacy_warranty_case(&actor_with(&[]), issued.id, issued.version, case("x"))
                 .await,
             Err(CoreError::Forbidden(Permission::OrdersEdit))
         ));
         assert!(matches!(
             t.core
-                .accept_warranty_case(&admin(), issued.id, issued.version + 5, case("x"))
+                .accept_legacy_warranty_case(&admin(), issued.id, issued.version + 5, case("x"))
                 .await,
             Err(CoreError::Conflict { .. })
         ));
@@ -252,7 +252,7 @@ async fn warranty_case_rejects_wrong_input() -> Result<(), CoreError> {
         .unwrap();
         assert_validation(
             t.core
-                .accept_warranty_case(&admin(), issued.id, issued.version, case("Сломалось"))
+                .accept_legacy_warranty_case(&admin(), issued.id, issued.version, case("Сломалось"))
                 .await,
             &[("status", "invalid")],
         );
@@ -262,8 +262,8 @@ async fn warranty_case_rejects_wrong_input() -> Result<(), CoreError> {
 
 /// Жалоба с датой обращения; строки дат заданы в тесте руками.
 #[allow(clippy::unwrap_used)]
-fn case_on(at: &str) -> NewWarrantyCase {
-    NewWarrantyCase {
+fn case_on(at: &str) -> LegacyWarrantyCase {
+    LegacyWarrantyCase {
         complaint: "Сломалось".to_owned(),
         at: Some(NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S").unwrap()),
     }
@@ -276,7 +276,13 @@ async fn handoffs_record_only_real_warranty_cases() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;
         let issued = issued_order(&t).await?;
-        let status = status_id_by_name(c, "Принят по гарантии").await;
+        let warranty = status_id_by_name(c, "Принят по гарантии").await;
+        assert!(
+            c.change_status(&admin(), issued.id, issued.version, warranty)
+                .await
+                .is_err()
+        );
+        let status = status_id_by_name(c, "Диагностика").await;
         let manual = c
             .change_status(&admin(), issued.id, issued.version, status)
             .await?;
@@ -289,7 +295,7 @@ async fn handoffs_record_only_real_warranty_cases() -> Result<(), CoreError> {
         let case = case_on("2026-11-12T00:00:00");
         let at = case.at.unwrap();
         let reopened = c
-            .accept_warranty_case(&admin(), issued.id, restored.version, case)
+            .accept_legacy_warranty_case(&admin(), issued.id, restored.version, case)
             .await?;
         let rows = order_handoff::Entity::find()
             .order_by_asc(order_handoff::Column::AuditId)
@@ -318,7 +324,7 @@ async fn handoffs_undo_reopens_only_a_warranty_closed_by_that_issue() -> Result<
         let order = issued_order(&t).await?;
         let id = order.id;
         let warranty = c
-            .accept_warranty_case(&who, id, order.version, case("Шум"))
+            .accept_legacy_warranty_case(&who, id, order.version, case("Шум"))
             .await?;
         let issued = common::settlements::issue_on_credit(c, &who, id, warranty.version).await?;
         assert!(!c.order_warranty_cases(&who, id).await?[0].active);
@@ -331,7 +337,12 @@ async fn handoffs_undo_reopens_only_a_warranty_closed_by_that_issue() -> Result<
         // выдачи не должна открыть жалобу, закрытую предыдущей.
         let issued = common::settlements::issue_on_credit(c, &who, id, undone.version).await?;
         let returned = c
-            .change_status(&who, id, issued.version, warranty.status_id)
+            .change_status(
+                &who,
+                id,
+                issued.version,
+                status_id_by_kind(c, StatusKind::Ready).await,
+            )
             .await?;
         assert!(!c.order_warranty_cases(&who, id).await?[0].active);
         let later = common::settlements::issue_on_credit(c, &who, id, returned.version).await?;
@@ -358,7 +369,7 @@ async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work
         // Одно и то же время в журнале. День повторного обращения указан вручную с полуночи.
         let first = t
             .core
-            .accept_warranty_case(&admin(), id, order.version, case("Шум"))
+            .accept_legacy_warranty_case(&admin(), id, order.version, case("Шум"))
             .await?;
         let ready = status_id_by_kind(&t.core, StatusKind::Ready).await;
         let repaired = t
@@ -374,10 +385,15 @@ async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work
         let issued =
             common::settlements::issue_on_credit(&t.core, &admin(), id, repaired.version).await?;
         assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
-        // Обычный возврат даже в статус приёма по гарантии не открывает старую жалобу.
+        // Обычный возврат в работу не открывает старую жалобу.
         let back = t
             .core
-            .change_status(&admin(), id, issued.version, first.status_id)
+            .change_status(
+                &admin(),
+                id,
+                issued.version,
+                status_id_by_kind(&t.core, StatusKind::Ready).await,
+            )
             .await?;
         assert!(!t.core.order_warranty_cases(&reader, id).await?[0].active);
         let issued =
@@ -385,7 +401,7 @@ async fn warranty_cases_follow_intake_order_and_stay_closed_after_return_to_work
         let second = case_on("2026-11-11T00:00:00");
         let at = second.at;
         t.core
-            .accept_warranty_case(&admin(), id, issued.version, second)
+            .accept_legacy_warranty_case(&admin(), id, issued.version, second)
             .await?;
         let cases = t.core.order_warranty_cases(&reader, id).await?;
         assert_eq!(cases.len(), 2);
@@ -406,7 +422,7 @@ async fn warranty_cases_keep_the_issue_boundary_after_a_status_kind_edit() -> Re
         let id = order.id;
         let first = t
             .core
-            .accept_warranty_case(&admin(), id, order.version, case("Шум"))
+            .accept_legacy_warranty_case(&admin(), id, order.version, case("Шум"))
             .await?;
         let other = t
             .core
@@ -438,7 +454,12 @@ async fn warranty_cases_keep_the_issue_boundary_after_a_status_kind_edit() -> Re
             )
             .await?;
         t.core
-            .change_status(&admin(), id, issued.version, first.status_id)
+            .change_status(
+                &admin(),
+                id,
+                issued.version,
+                status_id_by_kind(&t.core, StatusKind::Ready).await,
+            )
             .await?;
         t.core
             .update_status(
@@ -482,14 +503,14 @@ async fn warranty_case_day_lies_between_the_issue_and_now() -> Result<(), CoreEr
         ] {
             assert_validation(
                 t.core
-                    .accept_warranty_case(&admin(), first.id, first.version, case_on(at))
+                    .accept_legacy_warranty_case(&admin(), first.id, first.version, case_on(at))
                     .await,
                 &[("at", "invalid")],
             );
         }
         // Окно выбирает день: день выдачи годится и с полуночи.
         t.core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 first.id,
                 first.version,
@@ -497,7 +518,7 @@ async fn warranty_case_day_lies_between_the_issue_and_now() -> Result<(), CoreEr
             )
             .await?;
         t.core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 second.id,
                 second.version,
@@ -512,7 +533,7 @@ async fn warranty_case_day_lies_between_the_issue_and_now() -> Result<(), CoreEr
         );
         // Без даты выдачи проверяется только «не позже сейчас».
         t.core
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &admin(),
                 undated.id,
                 undated.version,
@@ -645,7 +666,7 @@ async fn renamed_warranty_status_keeps_its_role_even_when_the_old_name_is_reused
         assert!(!other.warranty_intake);
         let after = t
             .core
-            .accept_warranty_case(&admin(), issued.id, issued.version, case("Повтор"))
+            .accept_legacy_warranty_case(&admin(), issued.id, issued.version, case("Повтор"))
             .await?;
         assert_eq!(after.status_id, id);
         assert_eq!(after.issued_at, issued.issued_at);
@@ -660,7 +681,7 @@ async fn cancelled_buyout_keeps_active_warranty_complaint() -> Result<(), CoreEr
         let a = admin();
         let issued = issued_order(&t).await?;
         let warranty = c
-            .accept_warranty_case(
+            .accept_legacy_warranty_case(
                 &a,
                 issued.id,
                 issued.version,
@@ -689,6 +710,40 @@ async fn cancelled_buyout_keeps_active_warranty_complaint() -> Result<(), CoreEr
         )
         .await?;
         assert!(c.order_warranty_cases(&a, issued.id).await?[0].active);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn closed_legacy_warranty_cannot_reopen_from_an_old_client_status_edit()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let first = issued_order(&t).await?;
+        let id = first.id;
+        let warranty = c
+            .accept_legacy_warranty_case(a, id, first.version, case("Сбой"))
+            .await?;
+        let ready = status_id_by_kind(c, StatusKind::Ready).await;
+        let repaired = c.change_status(a, id, warranty.version, ready).await?;
+        let active = c
+            .change_status(a, id, repaired.version, warranty.status_id)
+            .await?;
+        assert!(c.order_warranty_cases(a, id).await?[0].active);
+        let done = common::settlements::issue_on_credit(c, a, id, active.version).await?;
+        assert!(matches!(
+            c.change_status(a, id, done.version, warranty.status_id)
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+        let back = c.change_status(a, id, done.version, ready).await?;
+        assert!(matches!(
+            c.change_status(a, id, back.version, warranty.status_id)
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+        assert!(!c.order_warranty_cases(a, id).await?[0].active);
     }
     Ok(())
 }

@@ -60,5 +60,7 @@
 <WarrantyCaseDialog
 	bind:open={actions.warrantyOpen}
 	order={actions.editor?.order ?? null}
-	onaccept={(c) => actions.acceptWarranty(c)}
+	onprepare={async () => (await actions.editor?.flush()) ?? false}
+	onreview={(fresh) => actions.editor?.receive(fresh)}
+	onaccept={(c, version) => actions.acceptWarranty(c, version)}
 />

@@ -65,7 +65,12 @@
 	);
 	const buyout = $derived(settlement?.kind === 'buyout');
 	const cash = $derived(canEdit && order.deleted_at === null);
-	const editable = $derived(cash && !buyout);
+	const editable = $derived(
+		cash &&
+			!buyout &&
+			order.device?.warranty_state !== 'pending' &&
+			order.device?.warranty_state !== 'covered'
+	);
 	const total = $derived(gross === null ? null : gross - (settlement?.waiver ?? 0));
 	const paid = $derived(paymentsReady(payments) ? payments.paid : null);
 	const balance = $derived(settlementBalance(total, paid, settlement));

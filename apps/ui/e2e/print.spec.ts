@@ -7,6 +7,8 @@ import {
 	fetchOrder,
 	fetchPayments,
 	issueOnCredit,
+	warrantyIntake,
+	setStatus,
 	patchOrder,
 	statusId,
 	uniq,
@@ -490,9 +492,12 @@ test('«Принять по гарантии» with its switch opens the warrant
 	await dialog.getByRole('textbox', { name: /^Жалоба/ }).fill('Снова не заряжается');
 	// Ctrl/⌘+Enter from the switch too: it accepts, the switch is not toggled.
 	await printAct.focus();
+	const made = page.waitForResponse((r) => r.url().includes(`/orders/${o.id}/warranty-case?`));
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeHidden();
-	await expectPage(previewOf(page, `Акт приёма по гарантии · № ${o.id}`));
+	const child = (await (await made).json()) as { id: number };
+	expect(child.id).not.toBe(o.id);
+	await expectPage(previewOf(page, `Акт приёма по гарантии · № ${child.id}`));
 });
 
 test('«Выдать и напечатать» после гарантийного приёма открывает акт выдачи после гарантии', async ({
@@ -506,17 +511,24 @@ test('«Выдать и напечатать» после гарантийног
 		final_price: 150000
 	});
 	const issued = await issueOnCredit(request, filled);
-	const warranty = await request.post(
-		`/api/v1/orders/${o.id}/warranty-case?version=${issued.version}`,
-		{ data: { complaint: 'Снова не заряжается' } }
-	);
-	expect(warranty.ok()).toBe(true);
-	const panel = await openPanel(page, m, o.id);
+	const child = await warrantyIntake(request, issued.id, 'Снова не заряжается');
+	await setStatus(request, child.id, await statusId(request, 'Диагностика'));
+	const ready = await patchOrder(request, child.id, {
+		work_done: 'Исправили контакт',
+		master_user_id: o.master_user_id
+	});
+	await expect(
+		await request.post(`/api/v1/orders/${child.id}/warranty-decision?version=${ready.version}`, {
+			data: { state: 'covered', conclusion: 'Плохой контакт' }
+		})
+	).toBeOK();
+	const panel = await openPanel(page, m, child.id);
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
-	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
+	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${child.id}` });
+	await expect(dialog.getByRole('textbox', { name: 'Базовая цена' })).toBeDisabled();
 	await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 	await expect(dialog).toBeHidden();
-	await expectPage(previewOf(page, `Акт выдачи после гарантии · № ${o.id}`));
+	await expectPage(previewOf(page, `Акт выдачи после гарантии · № ${child.id}`));
 });
 
 test('Ctrl F «Пустой акт приёма» opens the blank act', async ({ page }) => {

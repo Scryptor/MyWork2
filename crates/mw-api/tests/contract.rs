@@ -217,7 +217,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 185, "{ops:#?}");
+    assert_eq!(ops.len(), 189, "{ops:#?}");
     for expected in [
         "GET /api/v1/checklist-templates",
         "GET /api/v1/checklist-templates/usage",
@@ -272,6 +272,10 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/orders/{id}/history",
         "GET /api/v1/orders/{id}/comments",
         "POST /api/v1/orders/{id}/comments",
+        "GET /api/v1/devices",
+        "GET /api/v1/orders/{id}/device",
+        "POST /api/v1/orders/{id}/device",
+        "POST /api/v1/orders/{id}/warranty-decision",
         "POST /api/v1/orders/{id}/warranty-case",
         "GET /api/v1/orders/{id}/warranty-cases",
         "PUT /api/v1/orders/next-number",

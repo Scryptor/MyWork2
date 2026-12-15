@@ -184,3 +184,85 @@ async fn legacy_files(
     }
     Ok(added)
 }
+
+/// Внутренний номер карточки не зависит от номера заказа, клиента и серийного номера.
+pub fn device_id() -> Result<String, DbErr> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| DbErr::Custom(e.to_string()))?;
+    Ok(hex::encode(bytes))
+}
+
+/// Сохраняем исходную строку в заказе. Ограничиваем только индекс, чтобы длинная запись
+/// старой программы не превысила допустимый размер ключа PostgreSQL.
+pub fn device_serial_key(serial: &str) -> String {
+    mw_domain::search::normalize_search(serial)
+        .chars()
+        .take(256)
+        .collect()
+}
+
+/// И при обновлении, и при импорте одноимённые аппараты остаются независимыми.
+pub async fn devices(db: &impl ConnectionTrait) -> Result<(), DbErr> {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
+    let a = Alias::new;
+    let mut last = None::<i64>;
+    loop {
+        let mut q = Query::select();
+        q.columns([a("id"), a("serial")])
+            .from(a("orders"))
+            .and_where(
+                Expr::col(a("id")).not_in_subquery(
+                    Query::select()
+                        .column(a("order_id"))
+                        .from(a("order_devices"))
+                        .to_owned(),
+                ),
+            )
+            .order_by(a("id"), Order::Asc)
+            .limit(256);
+        if let Some(id) = last {
+            q.and_where(Expr::col(a("id")).gt(id));
+        }
+        let rows = db.query_all(&q).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut devices = Query::insert();
+        devices.into_table(a("devices")).columns([a("id")]);
+        let mut links = Query::insert();
+        links
+            .into_table(a("order_devices"))
+            .columns([a("order_id"), a("device_id")]);
+        let mut serials = Query::insert();
+        serials.into_table(a("device_serials")).columns([
+            a("order_id"),
+            a("serial_key"),
+            a("serial"),
+        ]);
+        let mut any_serial = false;
+        for row in rows {
+            let id: i64 = row.try_get_by_index(0)?;
+            let serial: String = row.try_get_by_index(1)?;
+            let device = device_id()?;
+            devices
+                .values([device.clone().into()])
+                .map_err(|e| DbErr::Migration(e.to_string()))?;
+            links
+                .values([id.into(), device.into()])
+                .map_err(|e| DbErr::Migration(e.to_string()))?;
+            let key = device_serial_key(&serial);
+            if !key.is_empty() {
+                serials
+                    .values([id.into(), key.into(), serial.trim().into()])
+                    .map_err(|e| DbErr::Migration(e.to_string()))?;
+                any_serial = true;
+            }
+            last = Some(id);
+        }
+        db.execute(&devices).await?;
+        db.execute(&links).await?;
+        if any_serial {
+            db.execute(&serials).await?;
+        }
+    }
+}

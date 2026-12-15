@@ -101,6 +101,35 @@
 		</div>
 	</section>
 
+	{#if totals.warranty_cases || totals.repeat_defects}
+		<section class="summary" aria-label="Повторные обращения">
+			<h2>Повторные обращения</h2>
+			<dl class="agreements">
+				{@render metric(
+					'Повтор неисправности',
+					String(totals.repeat_defects),
+					'без проверки гарантии'
+				)}
+				{#if totals.warranty_cases}
+					{@render metric(
+						'Проверок гарантии',
+						String(totals.warranty_cases),
+						`Подтверждено — ${totals.warranty_covered} · Отклонено — ${totals.warranty_rejected} · Дефект не выявлен — ${totals.warranty_no_fault}`
+					)}
+					{@render metric(
+						'Затраты по гарантии',
+						formatMoney(totals.warranty_costs),
+						'уже включены в затраты'
+					)}
+					{@render metric(
+						'Платные допработы',
+						formatMoney(totals.warranty_extras),
+						'уже включены в выручку'
+					)}
+				{/if}
+			</dl>
+		</section>
+	{/if}
 	{#if totals.orders === 0}
 		<EmptyState title={t.empty} />
 	{:else}

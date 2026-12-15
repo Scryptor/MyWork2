@@ -588,6 +588,7 @@ pub(crate) async fn reclassify(
     issued: bool,
 ) -> Result<(), CoreError> {
     use order::Column as C;
+    super::devices::warranty::guard_reclassify(tx, status_id).await?;
     if order::Entity::find()
         .filter(C::StatusId.eq(status_id))
         .filter(C::SettlementKind.eq(SettlementKind::Buyout.as_str()))
@@ -597,6 +598,7 @@ pub(crate) async fn reclassify(
     {
         return Err(invalid("В этом статусе есть выкупленные устройства"));
     }
+    super::devices::touch_status(tx, status_id).await?;
     order::Entity::update_many()
         .col_expr(C::LegacyIssue, Expr::value(false))
         .col_expr(

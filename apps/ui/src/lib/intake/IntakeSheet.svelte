@@ -78,6 +78,8 @@
 	import CompatibleParts from './CompatibleParts.svelte';
 	import {
 		acceptedAnswer,
+		applyDevice,
+		unlinkDevice,
 		attemptOf,
 		emptyDraft,
 		claimDraft,
@@ -104,6 +106,8 @@
 		type IntakeDraft,
 		type RequiredKey
 	} from './draft.js';
+	import type { DeviceSummary } from '$api/DeviceSummary';
+	import DeviceChoice from './DeviceChoice.svelte';
 	import IntakeAside from './IntakeAside.svelte';
 	import IntakePhotos, { MAX_INTAKE_PHOTOS } from './IntakePhotos.svelte';
 	import { intake, intakeDocuments, intakePrintOptions, printSheet } from './intake.svelte.js';
@@ -213,6 +217,7 @@
 	 */
 	let pending = $state<Record<ListKey, string>>({ completeness: '', condition: '' });
 	let submitError = $state<string | null>(null);
+	let deviceRevision = $state(0);
 	/** The draft as it was when `submitError` was shown: any edit since then hides it. */
 	let errorFor = '';
 	/**
@@ -259,7 +264,13 @@
 		if (!app.can('cash')) stored.prepayment = null;
 		if (stored.prepayment && !stored.paymentTime)
 			stored.paymentTime = suggestPaymentTime(stored, serverClock.now());
-		const next = withPrefill(stored, intake.prefill, app.settings, app.statuses);
+		const next = withPrefill(
+			stored,
+			intake.prefill,
+			app.settings,
+			app.statuses,
+			storedKey(claimed)
+		);
 		const before = storedKey(raw);
 		if (before !== null && before !== next.key) {
 			if (photosMayBeOrders(stored)) settled.add(before);
@@ -267,7 +278,8 @@
 		}
 		startDraft(next);
 		// Принятый черновик заменяем сразу, чтобы не предложить его при следующем открытии.
-		if (next !== stored && stored.acceptedAs !== null) keep();
+		if (next !== stored && (stored.acceptedAs !== null || intake.prefill.device)) keep();
+		if (intake.prefill.device && next === stored) showError(ru.devices.blocked);
 	}
 
 	function startDraft(next: IntakeDraft) {
@@ -554,7 +566,15 @@
 		draft[field] = value;
 		checkTemplateDevice(draft, previousDevice);
 	}
+	function selectDevice(device: DeviceSummary) {
+		applyDevice(draft, device);
+		checkTemplateDevice(draft, previousDevice);
+		rememberDevice();
+		keep();
+		void focusField(missing[0] ?? 'malfunction');
+	}
 	function reuseDevice(order: Pick<OrderListItem, 'device_type' | 'brand' | 'model'>) {
+		unlinkDevice(draft);
 		draft.deviceType = order.device_type;
 		draft.brand = order.brand;
 		draft.model = order.model;
@@ -682,6 +702,24 @@
 		// В раскрытом выборе обе комбинации с Enter подтверждают только дату.
 		if (editingDate) return applyDate(dateValue);
 		if (intake.submitting) return;
+		if (draft.device && draft.needsSource) {
+			showError('Выберите исходный заказ для этого обращения');
+			document.getElementById('intake-device-source')?.focus();
+			return;
+		}
+		if (draft.device && draft.openDeviceOrder && !draft.device.confirm_open) {
+			showError(
+				`Подтвердите новый приём. По этому устройству открыт заказ № ${draft.openDeviceOrder}`
+			);
+			return;
+		}
+		if (
+			draft.device?.warranty &&
+			(!draft.device.related_order_id || !draft.malfunction.trim() || draft.prepayment)
+		) {
+			showError('Укажите исходный заказ и жалобу. Проверка гарантии оформляется без предоплаты.');
+			return;
+		}
 		if (draft.prepayment && !paymentTime(draft.paymentTime)) {
 			void focusField('paymentTime');
 			return;
@@ -705,7 +743,7 @@
 		const request = toNewOrder(form, point);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
-		const documents = intakeDocuments(printSettings.onIntake);
+		const documents = intakeDocuments(printSettings.onIntake, !!form.device?.warranty);
 		const copies = intakeCopies;
 		const checkPreview = printChecklist && !!form.checklist;
 		const templateChange = app.can('settings_manage') ? form.templateChange : null;
@@ -830,6 +868,21 @@
 	 */
 	function refused(e: unknown, current: boolean, timedOut: boolean, form: IntakeDraft) {
 		const retry = continuing ? t.nextDevice : t.accept;
+		if (
+			current &&
+			form.device &&
+			draft.key === form.key &&
+			e instanceof ApiError &&
+			e.code === 'conflict'
+		) {
+			// Перечитаем только историю. Версию привязки и повторную отправку подтверждает сотрудник.
+			deviceRevision++;
+			showError(
+				'Заказ не создан. Сведения об устройстве изменились. Сверьте привязку в разделе «Устройство».'
+			);
+			document.getElementById('intake-device-choice')?.scrollIntoView({ block: 'center' });
+			return;
+		}
 		// Прокси или чтение тела ответа могут дать сбой после создания заказа.
 		const uncertain =
 			timedOut ||
@@ -912,6 +965,11 @@
 						/>
 					{/if}
 				{/snippet}
+				{#if draft.device}<DeviceChoice
+						bind:draft
+						revision={deviceRevision}
+						onopen={openOrder}
+					/>{/if}
 				<div class="grid three names">
 					<Combobox
 						id={FIELDS.deviceType}
@@ -1066,22 +1124,26 @@
 						disabled={masterOptions.disabled}
 						bind:value={() => masterValue(draft.masterId), (v) => (draft.masterId = masterOf(v))}
 					/>
-					<Select
-						id={FIELDS.status}
-						label={t.status}
-						help={ru.help.intake.status}
-						items={statusItems}
-						bind:value={draft.statusId}
-						error={errors.status}
-					/>
-					<Combobox
-						label={t.warranty}
-						help={ru.help.order.warranty}
-						items={warrantyItems}
-						bind:value={draft.warranty}
-					/>
+					{#if draft.device?.warranty}
+						<span>{ru.devices.pending}</span>
+					{:else}
+						<Select
+							id={FIELDS.status}
+							label={t.status}
+							help={ru.help.intake.status}
+							items={statusItems}
+							bind:value={draft.statusId}
+							error={errors.status}
+						/>
+						<Combobox
+							label={t.warranty}
+							help={ru.help.order.warranty}
+							items={warrantyItems}
+							bind:value={draft.warranty}
+						/>
+					{/if}
 					{#each MONEY_KEYS as key (key)}
-						{#if key !== 'prepayment' || app.can('cash')}
+						{#if key !== 'prepayment' || (app.can('cash') && !draft.device?.warranty)}
 							<MoneyInput
 								id={MONEY_FIELDS[key].id}
 								label={MONEY_FIELDS[key].label}
@@ -1130,6 +1192,10 @@
 			locked={intake.formLocked}
 			onopen={openOrder}
 			onreuse={reuseDevice}
+			onpick={selectDevice}
+			selected={draft.device?.device_id}
+			needsSource={draft.needsSource}
+			needsConfirmation={!!draft.openDeviceOrder && !draft.device?.confirm_open}
 		/>
 	</div>
 {/snippet}
@@ -1237,13 +1303,20 @@
 			<!-- Before the buttons, so Tab comes to them first; Ctrl/⌘+Enter on a switch still accepts. -->
 			<div class="print" role="group" aria-label={ru.print.afterIntake}>
 				<Switch
-					label={ru.print.documents.intake_act}
+					label={draft.device?.warranty
+						? ru.print.documents.warranty_intake_act
+						: ru.print.documents.intake_act}
 					bind:checked={
 						() => printSettings.onIntake.act, (v) => printSettings.set({ onIntake: { act: v } })
 					}
 				/>
 				{#if printSettings.onIntake.act}
-					<DropdownMenu items={copyItems} label={ru.print.documents.intake_act}>
+					<DropdownMenu
+						items={copyItems}
+						label={draft.device?.warranty
+							? ru.print.documents.warranty_intake_act
+							: ru.print.documents.intake_act}
+					>
 						{#snippet trigger(props)}
 							<Button
 								{...props}

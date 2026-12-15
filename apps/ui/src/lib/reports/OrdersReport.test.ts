@@ -16,6 +16,13 @@ const rub = (r: number) => r * 100;
 const totals = (over: Partial<ReportTotals> = {}): ReportTotals => ({
 	orders: 2,
 	without_repair: 1,
+	repeat_defects: 0,
+	warranty_cases: 0,
+	warranty_covered: 0,
+	warranty_rejected: 0,
+	warranty_no_fault: 0,
+	warranty_costs: 0,
+	warranty_extras: 0,
 	revenue: rub(1400),
 	discounts: rub(100),
 	waiver: 0,
@@ -66,6 +73,28 @@ describe('OrdersReport', () => {
 		expect(within(screen.getByRole('dialog')).getByText(/до оплаты мастерам/i)).toBeVisible();
 	});
 
+	it('отделяет повтор дефекта от гарантии и отмечает суммы, уже включённые в итог', () => {
+		show(
+			report({
+				totals: totals({
+					orders: 4,
+					repeat_defects: 1,
+					warranty_cases: 3,
+					warranty_covered: 1,
+					warranty_rejected: 1,
+					warranty_no_fault: 1,
+					warranty_costs: rub(230),
+					warranty_extras: rub(120)
+				})
+			})
+		);
+		const section = screen.getByRole('region', { name: 'Повторные обращения' });
+		expect(section).toHaveTextContent('Проверок гарантии');
+		expect(section).toHaveTextContent('Повтор неисправности');
+		expect(section).toHaveTextContent(formatMoney(rub(230)));
+		expect(section).toHaveTextContent(formatMoney(rub(120)));
+		expect(section).toHaveTextContent('уже включены');
+	});
 	it('the scrolling table is a named region the keyboard can reach', () => {
 		show(report());
 		const region = screen.getByRole('region', { name: /Итоги по группам/ });

@@ -229,6 +229,7 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 costs: rub(300),
                 profit: rub(1100),
                 master_pay: rub(300),
+                ..Default::default()
             },
             "{}",
             t.label

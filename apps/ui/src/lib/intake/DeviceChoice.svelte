@@ -1,0 +1,225 @@
+<script lang="ts">
+	import type { DeviceHistory } from '$api/DeviceHistory';
+	import { deviceHistory } from '#lib/api/devices.js';
+	import { errorReason } from '#lib/api/client.js';
+	import { app } from '#lib/app/context.svelte.js';
+	import { formatDate, isoDay } from '#lib/format/date.js';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import { deviceOf } from '#lib/orders/view.js';
+	import { deviceWindow } from '#lib/devices/history.svelte.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import { unlinkDevice, type IntakeDraft } from './draft.js';
+
+	let {
+		draft = $bindable(),
+		revision,
+		onopen
+	}: { draft: IntakeDraft; revision: number; onopen: (id: number) => void } = $props();
+	let history = $state.raw<DeviceHistory | null>(null);
+	let error = $state('');
+	let retry = $state(0);
+	const anchor = $derived(draft.deviceAnchor);
+	const client = $derived(draft.clientId ?? 0);
+	const t = ru.devices;
+	$effect(() => {
+		const id = anchor;
+		const clientId = client;
+		void revision;
+		void retry;
+		history = null;
+		error = '';
+		if (!id) return;
+		const ctl = new AbortController();
+		deviceHistory(id, { client_id: clientId }, ctl.signal).then(
+			(h) => {
+				if (!ctl.signal.aborted) history = h;
+			},
+			(e) => {
+				if (!ctl.signal.aborted) error = errorReason(e);
+			}
+		);
+		return () => ctl.abort();
+	});
+	const card = $derived(history?.device);
+	const stale = $derived(
+		card && (card.id !== draft.device?.device_id || card.version !== draft.device.device_version)
+	);
+	const edited = $derived(
+		card &&
+			(card.serial !== draft.serial ||
+				card.model !== draft.model ||
+				card.brand !== draft.brand ||
+				card.device_type !== draft.deviceType ||
+				card.color !== draft.color)
+	);
+	const choices = $derived((history?.visits ?? []).filter((v) => v.can_reference));
+	const options = $derived(
+		choices.map((v) => ({
+			value: v.order_id,
+			label: [
+				`№ ${v.order_id}`,
+				formatDate(v.issued_at ?? v.received_at),
+				v.details?.work_done || v.details?.malfunction || v.status
+			].join(' · ')
+		}))
+	);
+	const selected = $derived(choices.find((v) => v.order_id === draft.device?.related_order_id));
+	const modes = $derived([
+		{ value: 'separate', label: 'Новый ремонт' },
+		{ value: 'repeat', label: t.repeated, disabled: !choices.length },
+		...(app.can('orders_edit')
+			? [{ value: 'warranty', label: t.pending, disabled: !choices.length || !!draft.prepayment }]
+			: [])
+	]);
+	const mode = $derived(
+		draft.device?.warranty
+			? 'warranty'
+			: draft.device?.related_order_id || draft.needsSource
+				? 'repeat'
+				: 'separate'
+	);
+
+	function changeMode(value: string | null) {
+		if (!draft.device || !value) return;
+		draft.device.warranty = value === 'warranty';
+		if (value === 'separate') {
+			relate(null);
+			draft.needsSource = false;
+		} else if (!selected) relate(choices.length === 1 ? choices[0]!.order_id : null);
+	}
+
+	function relate(id: number | null) {
+		const d = draft.device;
+		if (!d) return;
+		const visit = choices.find((v) => v.order_id === id);
+		d.related_order_id = visit?.order_id ?? null;
+		draft.needsSource = !visit;
+		if (visit) d.related_version = visit.version;
+		else delete d.related_version;
+	}
+	function refresh() {
+		if (!card || card.id !== draft.device?.device_id) return;
+		draft.device.device_version = card.version;
+		draft.openDeviceOrder = card.open_order_id;
+		draft.device.confirm_open = false;
+		if (selected) relate(selected.order_id);
+		else if (mode !== 'separate') relate(null);
+	}
+</script>
+
+{#if draft.device && anchor}
+	<div class="choice" id="intake-device-choice" role="region" aria-label="Выбранное устройство">
+		<div class="row">
+			<strong>Повторный приём · {card ? deviceOf(card) : '№ ' + anchor}</strong>
+			<div class="tools">
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() =>
+						deviceWindow.open({ id: anchor!, clientId: client, onopen, viewOnly: true })}
+					>{t.history}</Button
+				>
+				<Button size="sm" onclick={() => unlinkDevice(draft)}>Снять привязку</Button>
+			</div>
+		</div>
+		{#if error}
+			<Callout tone="danger"
+				>{error}
+				{#snippet actions()}<Button size="sm" onclick={() => retry++}>{ru.common.retry}</Button
+					>{/snippet}
+			</Callout>
+		{:else if !history}<span role="status">{ru.common.loading}</span>
+		{:else}
+			{#if stale || (draft.device.related_order_id && selected?.version !== draft.device.related_version)}
+				<Callout tone="warning"
+					>Карточка изменилась. Сверьте сведения.
+					{#if card?.id === draft.device.device_id}
+						{#if card?.open_order_id}Открыт заказ № {card.open_order_id}.{/if}
+						<Button size="sm" onclick={refresh}>Обновить привязку</Button>
+					{:else}
+						Снимите привязку и выберите устройство заново.
+					{/if}
+				</Callout>
+			{:else if edited}
+				<p>
+					Данные изменились. Заказ останется в истории выбранного аппарата. Если это другой
+					экземпляр, снимите привязку.
+				</p>
+			{/if}
+			{#if draft.openDeviceOrder}
+				<Checkbox
+					label={`Создать ещё один заказ, хотя № ${draft.openDeviceOrder} ещё открыт`}
+					bind:checked={draft.device.confirm_open}
+				/>
+			{/if}
+			{#if choices.length || mode !== 'separate'}
+				<Select label="Причина обращения" items={modes} bind:value={() => mode, changeMode} />
+				{#if draft.prepayment}<span
+						>Чтобы оформить проверку гарантии, сначала уберите предоплату.</span
+					>{/if}
+				{#if mode !== 'separate'}
+					<Select
+						label="Исходный заказ"
+						required
+						placeholder="Выберите ремонт"
+						id="intake-device-source"
+						items={options}
+						bind:value={() => draft.device?.related_order_id ?? null, relate}
+					/>
+					{#if selected}
+						{#if selected.warranty_until}
+							<span
+								>{selected.warranty_until < isoDay(serverClock.now())
+									? 'Гарантия истекла'
+									: 'Гарантия до'}
+								{formatDate(selected.warranty_until + 'T00:00:00')}</span
+							>
+						{:else if mode === 'warranty'}
+							<span
+								>{selected.details?.warranty ||
+									'Срок не определён. Проверьте условия исходного ремонта.'}</span
+							>
+						{/if}
+					{/if}
+				{/if}
+				{#if mode === 'warranty'}<span
+						>После диагностики укажите решение в новом заказе. Оплата пока закрыта.</span
+					>{/if}
+			{/if}
+		{/if}
+	</div>
+{/if}
+
+<style>
+	.choice {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+		background: var(--accent-soft);
+		padding: var(--space-3);
+		border-radius: var(--radius-md);
+		color: var(--text);
+		overflow-wrap: anywhere;
+	}
+	.row,
+	.tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	strong {
+		color: var(--accent-text);
+	}
+	p,
+	span {
+		margin: 0;
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+</style>

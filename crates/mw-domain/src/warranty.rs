@@ -9,6 +9,29 @@ code_enum! {
     WarrantyUnit { Days => "days", Months => "months" }
 }
 
+code_enum! {
+    /// Заключение по конкретному обращению, не зависит от рабочего статуса заказа.
+    WarrantyState {
+        Pending => "pending",
+        Covered => "covered",
+        Extras => "extras",
+        Rejected => "rejected",
+        NoFault => "no_fault",
+    }
+}
+
+impl WarrantyState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Проверка гарантии",
+            Self::Covered => "Гарантия подтверждена",
+            Self::Extras => "Гарантия с платными дополнительными работами",
+            Self::Rejected => "Негарантийный случай",
+            Self::NoFault => "Неисправность не обнаружена",
+        }
+    }
+}
+
 /// Наибольший срок в днях.
 pub const MAX_WARRANTY_DAYS: u16 = 3650;
 /// Наибольший срок в месяцах.

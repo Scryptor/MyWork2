@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
-use mw_db::entity::{client, client_phone, order, order_part, service_point, status, user};
+use mw_db::entity::{
+    client, client_phone, order, order_device, order_part, service_point, status, user,
+};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::report::{is_without_repair, master_pay};
@@ -15,6 +17,7 @@ use mw_domain::search::normalize_search;
 use mw_domain::settlement::{SettlementInput, calculate_settlement};
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
+use mw_domain::warranty::WarrantyState;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, EntityTrait, StatementBuilder};
 use serde::{Deserialize, Serialize};
@@ -97,6 +100,17 @@ pub struct ReportTotals {
     pub orders: u64,
     /// Из них закрыто без ремонта.
     pub without_repair: u64,
+    /// Повторы неисправности вне проверки гарантии.
+    pub repeat_defects: u64,
+    pub warranty_cases: u64,
+    /// Подтверждённая гарантия, включая согласованные допработы.
+    pub warranty_covered: u64,
+    pub warranty_rejected: u64,
+    pub warranty_no_fault: u64,
+    /// Затраты обращений с подтверждённой гарантией. Уже входят в общие затраты.
+    pub warranty_costs: Money,
+    /// Выручка по согласованным допработам. Уже входит в общую выручку.
+    pub warranty_extras: Money,
     /// Выручка за услуги с учётом срочности, скидок и уступок.
     pub revenue: Money,
     /// Уступка по соглашению с клиентом, отдельно от скидки.
@@ -151,6 +165,10 @@ pub struct OrderReport {
 /// Заказ в расшифровке столбика отчёта.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct ReportDetailRow {
+    #[schema(required = true)]
+    pub related_order_id: Option<i64>,
+    #[schema(required = true)]
+    pub warranty_state: Option<WarrantyState>,
     /// Номер заказа.
     pub id: i64,
     /// Дата и время выдачи по местному времени предприятия.
@@ -192,6 +210,8 @@ pub struct OrderReportDetails {
 /// Заказ отчёта со всем, что нужно листу «Заказы» в Excel.
 #[derive(Debug, Clone)]
 pub(crate) struct ReportOrderRow {
+    pub related_order_id: Option<i64>,
+    pub warranty_state: Option<WarrantyState>,
     pub id: i64,
     pub received_at: NaiveDateTime,
     /// `None` — выдан без даты выдачи (в шкалу времени не попадает).
@@ -257,6 +277,23 @@ pub(super) fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
 impl ReportTotals {
     fn add_row(&mut self, row: &ReportOrderRow) -> Result<(), CoreError> {
         self.orders += 1;
+        if let Some(state) = row.warranty_state {
+            self.warranty_cases += 1;
+            match state {
+                WarrantyState::Covered | WarrantyState::Extras => {
+                    self.warranty_covered += 1;
+                    self.warranty_costs = add(self.warranty_costs, row.costs)?;
+                    if state == WarrantyState::Extras {
+                        self.warranty_extras = add(self.warranty_extras, row.revenue)?;
+                    }
+                }
+                WarrantyState::Rejected => self.warranty_rejected += 1,
+                WarrantyState::NoFault => self.warranty_no_fault += 1,
+                WarrantyState::Pending => {}
+            }
+        } else if row.related_order_id.is_some() {
+            self.repeat_defects += 1;
+        }
         self.without_repair += u64::from(row.without_repair);
         self.revenue = add(self.revenue, row.revenue)?;
         self.discounts = add(self.discounts, row.discount)?;
@@ -371,7 +408,14 @@ impl Core {
         .column(o(order::Column::UrgencyFee))
         .column(o(order::Column::SettlementWaiver))
         .column(o(order::Column::SettlementBuyout))
-        .from(order::Entity);
+        .column((order_device::Entity, order_device::Column::RelatedOrderId))
+        .column((order_device::Entity, order_device::Column::WarrantyState))
+        .from(order::Entity)
+        .left_join(
+            order_device::Entity,
+            Expr::col(o(order::Column::Id))
+                .equals((order_device::Entity, order_device::Column::OrderId)),
+        );
         order_status_join(&mut q)
             .inner_join(
                 client::Entity,
@@ -456,8 +500,18 @@ impl Core {
             )?;
             let profit = sub(revenue, costs)?;
             let has_master = master_user_id.is_some() || !master_key.is_empty();
+            let warranty_state = crate::orders::devices::state(
+                &r.try_get::<Option<String>>("", "warranty_state")?
+                    .unwrap_or_default(),
+            )?;
+            let covered = matches!(
+                warranty_state,
+                Some(WarrantyState::Covered | WarrantyState::Extras)
+            );
             rows.push(ReportOrderRow {
                 id,
+                related_order_id: r.try_get("", "related_order_id")?,
+                warranty_state,
                 received_at: r.try_get_by_index(1)?,
                 issued_at,
                 client_name: r.try_get_by_index(17)?,
@@ -496,7 +550,14 @@ impl Core {
                 costs,
                 profit,
                 master_pay: if has_master && (buyout == Money::ZERO || revenue > Money::ZERO) {
-                    master_pay(profit, percent)
+                    master_pay(
+                        if covered {
+                            profit.max(Money::ZERO)
+                        } else {
+                            profit
+                        },
+                        percent,
+                    )
                 } else {
                     Money::ZERO
                 },
@@ -574,6 +635,8 @@ impl Core {
             totals.add_row(&order)?;
             rows.push(ReportDetailRow {
                 id: order.id,
+                related_order_id: order.related_order_id,
+                warranty_state: order.warranty_state,
                 issued_at: order.issued_at,
                 client_name: order.client_name,
                 device: device_line(&order.device_type, &order.brand, &order.model),

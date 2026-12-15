@@ -115,7 +115,8 @@
 
 	const orderActions = new OrderActions(
 		() => editor,
-		() => payments
+		() => payments,
+		(created) => goto(resolve(`orders/${created}`))
 	);
 	const order = $derived(editor?.order ?? null);
 	const issued = $derived(orderActions.issued);
@@ -418,6 +419,7 @@
 			/>
 		{/if}
 		<OrderFields
+			editor={ed}
 			bind:this={orderFields}
 			order={ed.order}
 			autosave={ed.autosave}
@@ -508,13 +510,24 @@
 							{:else if !warrantyCases.items}
 								<p class="muted">{ru.common.loading}</p>
 							{:else if warrantyCases.items.length === 0}
-								<p class="muted">{c.noWarrantyCases}</p>
+								<p class="muted">
+									{order?.device?.warranty_state
+										? 'По этому ремонту повторных обращений пока нет'
+										: c.noWarrantyCases}
+								</p>
 							{:else}
 								<ul class="cases">
-									{#each warrantyCases.items as w (w.id)}
+									{#each warrantyCases.items as w (w.order_id ?? -w.id)}
 										<li>
 											<time class="num muted" datetime={w.at}>{formatDate(w.at)}</time>
-											<span>{w.complaint}</span>
+											<span
+												>{#if w.order_id}
+													<a href={resolve(`orders/${w.order_id}`)}>№ {w.order_id}</a>
+													{#if w.warranty_state}
+														· {ru.devices[w.warranty_state]}{/if}
+													<br />
+												{/if}{w.complaint}</span
+											>
 										</li>
 									{/each}
 								</ul>
@@ -594,7 +607,7 @@
 
 {#snippet dates(ed: OrderEditor)}
 	<div class="meta num">
-		{#if issued && !orderActions.boughtOut && canEdit && !ed.order.deleted_at}
+		{#if orderActions.canAcceptWarranty}
 			<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}>
 				{t.warrantyCase}
 			</Button>
@@ -648,7 +661,7 @@
 							<Button
 								variant={orderActions.status?.kind === 'ready' ? 'primary' : 'secondary'}
 								shortcut={display.phone ? undefined : 'Mod+Enter'}
-								disabled={!canEdit}
+								disabled={!canEdit || orderActions.pendingWarranty}
 								onclick={() => orderActions.openIssue()}>{t.issue}</Button
 							>
 						{/if}
@@ -658,7 +671,7 @@
 							oncheck={(stage) => void orderActions.preview('intake_act', ['intake_act'], stage)}
 							{issued}
 							boughtOut={orderActions.boughtOut}
-							wasIssued={order.issued_at !== null}
+							wasIssued={order.issued_at !== null || !!order.device?.warranty_state}
 							compact={display.phone}
 							onprint={(kind, copies) => void orderActions.print(kind, copies)}
 							onpreview={(kind, kinds) => void orderActions.preview(kind, kinds)}

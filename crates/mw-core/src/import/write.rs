@@ -324,6 +324,15 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     order_payment::Entity::delete_many().exec(conn).await?;
     stock_balance::Entity::delete_many().exec(conn).await?;
     stock_place::Entity::delete_many().exec(conn).await?;
+    mw_db::entity::device_serial::Entity::delete_many()
+        .exec(conn)
+        .await?;
+    mw_db::entity::order_device::Entity::delete_many()
+        .exec(conn)
+        .await?;
+    mw_db::entity::device::Entity::delete_many()
+        .exec(conn)
+        .await?;
     order::Entity::delete_many().exec(conn).await?;
     stock_item::Entity::delete_many().exec(conn).await?;
     stock_category::Entity::delete_many().exec(conn).await?;
@@ -639,6 +648,7 @@ async fn write_orders(
     let tracking_count = tracking.len() as u64;
     let payment_count = payments.len() as u64;
     insert_chunked::<order::Entity>(conn, orders).await?;
+    mw_db::backfill::devices(conn).await?;
     insert_chunked::<order_tracking::Entity>(conn, tracking).await?;
     insert_chunked::<order_payment::Entity>(conn, payments).await?;
     Ok((tracking_count, payment_count))

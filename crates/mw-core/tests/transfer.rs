@@ -22,7 +22,30 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
         fs::create_dir(&data).unwrap();
         let core = t.core.with_attachments_dir(data);
         let who = admin();
-        let order = core.create_order(&who, sample_new_order()).await?;
+        let order = core
+            .create_order(
+                &who,
+                mw_core::NewOrder {
+                    serial: "Тест-781".into(),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let reference = order.device.as_ref().unwrap();
+        let order = core
+            .change_device(
+                &who,
+                order.id,
+                order.version,
+                mw_core::DeviceChange {
+                    device_id: reference.device_id.clone(),
+                    device_version: reference.device_version,
+                    action: mw_core::DeviceAction::Note {
+                        text: "Старая плата".into(),
+                    },
+                },
+            )
+            .await?;
         core.update_settings(
             &who,
             mw_core::SettingsPatch {
@@ -62,6 +85,22 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
             .await?;
         core.export_workshop(&who, &copy).await?;
         let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let device = mw_db::entity::device::Entity::find_by_id(order.device.unwrap().device_id);
+        assert_eq!(device.one(&db).await?.unwrap().note, "Старая плата");
+        assert_eq!(
+            mw_db::entity::device_serial::Entity::find()
+                .one(&db)
+                .await?
+                .unwrap()
+                .serial,
+            "Тест-781"
+        );
+        assert_eq!(
+            mw_db::entity::order_device::Entity::find().one(&db).await?,
+            mw_db::entity::order_device::Entity::find()
+                .one(core.db())
+                .await?
+        );
         let times =
             order_event_time::Entity::find().order_by_asc(order_event_time::Column::AuditId);
         let stored = times.all(&db).await?;
@@ -524,6 +563,54 @@ async fn payment_between_upgrades_preserves_review_option() -> Result<(), CoreEr
             .await,
             Err(CoreError::Validation(_))
         ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_serial_numbers_transfer_across_database_collations() -> Result<(), CoreError> {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("копия");
+        let data = root.path().join("мастерская");
+        fs::create_dir(&data).unwrap();
+        let c = t.core.with_attachments_dir(data);
+        let a = &admin();
+        let mut o = c
+            .create_order(
+                a,
+                mw_core::NewOrder {
+                    serial: "Ä1234".into(),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        for serial in ["Z1234", "A-XY1", "AB-12", "NEW01"] {
+            o = c
+                .update_order(
+                    a,
+                    o.id,
+                    o.version,
+                    mw_core::OrderPatch {
+                        serial: Some(serial.into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+        }
+        let history = c.device_history(a, o.id).await?;
+        assert_eq!(history.device.previous_serials.len(), 4);
+        c.export_workshop(a, &copy).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let restored = Core::open(db.clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(
+            restored.device_history(a, o.id).await?,
+            history,
+            "{}",
+            t.label
+        );
+        drop(restored);
+        db.close().await?;
     }
     Ok(())
 }

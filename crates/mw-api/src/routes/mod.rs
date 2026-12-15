@@ -13,6 +13,7 @@ mod auth;
 mod backups;
 mod catalogs;
 mod clients;
+mod devices;
 mod document_templates;
 mod documents;
 mod exports;
@@ -53,6 +54,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(stock_balance_routes())
         .merge(stock_map_routes())
         .merge(order_routes())
+        .merge(device_routes())
         .merge(order_event_routes())
         .merge(order_payment_routes())
         .merge(document_routes())
@@ -270,6 +272,14 @@ fn stock_map_routes() -> OpenApiRouter<AppState> {
 }
 
 /// Заказы, их журнал, комментарии и запчасти.
+#[inline(never)]
+fn device_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(devices::list_devices))
+        .routes(routes!(devices::device_history, devices::change_device))
+        .routes(routes!(devices::decide_warranty))
+}
+
 #[inline(never)]
 fn order_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()

@@ -46,6 +46,8 @@ test('bulk issue without date leaves the issue date empty', async ({ page, reque
 	await selectAll(page, m, [a.id, b.id]);
 
 	await barOf(page).getByRole('button', { name: 'Статус' }).click();
+	await expect(page.getByRole('menuitem', { name: 'Выдан' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Принят по гарантии' })).toHaveCount(0);
 	await page.getByRole('menuitem', { name: 'Выдан' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Дата выдачи' });
 	await expect(dialog).toBeVisible();

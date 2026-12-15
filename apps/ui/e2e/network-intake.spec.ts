@@ -3,7 +3,17 @@ import type { LoginResponse } from '$api/LoginResponse';
 import type { OrderPage } from '$api/OrderPage';
 import type { StockItem } from '$api/StockItem';
 import type { Role } from '$api/Role';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, uniq, uniqPhone } from './support/api';
+import {
+	E2E_ADMIN_LOGIN,
+	E2E_ADMIN_PASSWORD,
+	uniq,
+	uniqPhone,
+	createOrder,
+	patchOrder,
+	issueOnCredit,
+	createClient,
+	warrantyIntake
+} from './support/api';
 
 const origin = 'http://127.0.0.1:4174';
 test.use({ baseURL: origin });
@@ -132,4 +142,47 @@ test('список склада показывает изменение оста
 	await expect(result).toBeOK();
 	await expect(row.getByRole('gridcell', { name: '11', exact: true })).toBeVisible();
 	await expect(filter).toHaveValue(name);
+});
+
+test('Открытая карточка видит связанную гарантию и убирает жалобу после смены клиента на другом компьютере', async ({
+	page,
+	request,
+	playwright
+}) => {
+	const login = await request.post('/api/v1/auth/login', {
+		data: { login: E2E_ADMIN_LOGIN, password: E2E_ADMIN_PASSWORD, device_label: 'Приёмщик' }
+	});
+	await expect(login).toBeOK();
+	const { token }: LoginResponse = await login.json();
+	const other = await playwright.request.newContext({
+		baseURL: origin,
+		extraHTTPHeaders: { Authorization: `Bearer ${token}` }
+	});
+	try {
+		const parent = await createOrder(other, { model: uniq('Замена'), master: uniq('Сотрудник') });
+		const first = await issueOnCredit(
+			other,
+			await patchOrder(other, parent.id, { work_done: 'Дисплей', final_price: 500000 })
+		);
+		const client = await createClient(other);
+		await signIn(page, E2E_ADMIN_LOGIN);
+		await page.goto(`/orders/${parent.id}`);
+		const history = page.getByRole('region', { name: 'Гарантийные случаи', exact: true });
+		await expect(history).toContainText('Гарантийных случаев не было');
+		const message = uniq('Обращение клиента');
+		const child = await warrantyIntake(other, first.id, message);
+		await expect(history).toContainText(message);
+		const decision = await other.post(
+			`/api/v1/orders/${child.id}/warranty-decision?version=${child.version}`,
+			{ data: { state: 'covered', conclusion: 'Брак дисплея' } }
+		);
+		await expect(decision).toBeOK();
+		await expect(history).toContainText('Гарантия подтверждена');
+		await patchOrder(other, child.id, { client_id: client.id });
+		await expect(history).toContainText('Гарантийных случаев не было');
+		await expect(history).not.toContainText(message);
+		await expect(history.getByRole('link', { name: `№ ${child.id}` })).toHaveCount(0);
+	} finally {
+		await other.dispose();
+	}
 });

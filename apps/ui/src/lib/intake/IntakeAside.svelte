@@ -4,11 +4,13 @@
 	import { getAbortSignal } from 'svelte';
 	import type { OrderListItem } from '$api/OrderListItem';
 	import { errorMessage } from '#lib/api/client.js';
-	import { getOrder, listOrders } from '#lib/api/orders.js';
-	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { deviceWindow } from '#lib/devices/history.svelte.js';
+	import DeviceList from '#lib/devices/DeviceList.svelte';
+	import type { DeviceSummary } from '$api/DeviceSummary';
+	import { listOrders } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { createPagedList, type Paged } from '#lib/app/paged-list.svelte.js';
-	import { formatDay, formatDate } from '#lib/format/date.js';
+	import { formatDate } from '#lib/format/date.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { deviceOf } from '#lib/orders/view.js';
@@ -16,17 +18,10 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import HoverCard from '#lib/ui/HoverCard.svelte';
 	import Button from '#lib/ui/Button.svelte';
-	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import StatusBadge from '#lib/ui/StatusBadge.svelte';
-	import {
-		REQUIRED_LABELS,
-		serialHits,
-		serialQuery,
-		underWarranty,
-		type RequiredKey
-	} from './draft.js';
+	import { REQUIRED_LABELS, serialQuery, type RequiredKey } from './draft.js';
 
 	let {
 		missing,
@@ -35,7 +30,11 @@
 		serial,
 		locked,
 		onopen,
-		onreuse
+		onreuse,
+		onpick,
+		needsSource,
+		needsConfirmation,
+		selected
 	}: {
 		missing: RequiredKey[];
 		/** Labels of the money fields holding text that is not an amount. */
@@ -46,12 +45,14 @@
 		/** An order of the column was clicked. */
 		onopen: (id: number) => void;
 		onreuse: (order: OrderListItem) => void;
+		onpick: (device: DeviceSummary) => void;
+		selected?: string;
+		needsSource: boolean;
+		needsConfirmation: boolean;
 	} = $props();
 
 	const t = ru.intake;
 	const SHOWN = 5;
-	/** Pause after the last character of the serial before the check. */
-	const LOOKUP_MS = 300;
 
 	// У каждого клиента свой список: поздний ответ не добавит строки к истории другого клиента.
 	const pastOrders = $derived.by(() => {
@@ -67,51 +68,9 @@
 	});
 	$effect(() => pastOrders?.load({}));
 
-	interface Seen {
-		order: OrderListItem;
-		/** «на гарантии до …»: the end of a warranty still running. */
-		until: string | null;
-	}
-	let seen = $state.raw<{ query: string; hits: Seen[] } | null>(null);
 	const query = $derived(serialQuery(serial));
-	$effect(() => {
-		const q = query;
-		if (q === null) return;
-		const controller = new AbortController();
-		const timer = setTimeout(() => void check(q, controller.signal), LOOKUP_MS);
-		return () => {
-			clearTimeout(timer);
-			controller.abort();
-		};
-	});
-	const seenHits = $derived(seen !== null && seen.query === query ? seen.hits : []);
-
-	async function check(q: string, signal: AbortSignal) {
-		let orders: OrderListItem[];
-		try {
-			orders = serialHits((await listOrders({ query: q, limit: SHOWN }, signal)).items, q);
-		} catch {
-			return;
-		}
-		const now = serverClock.now();
-		// The list has no warranty term: the issued orders are read in full.
-		const hits = await Promise.all(
-			orders.map(async (order): Promise<Seen> => {
-				if (order.issued_at === null) return { order, until: null };
-				const full = await getOrder(order.id, signal).catch(() => null);
-				const until = full && underWarranty(order.issued_at, full.warranty_term, now);
-				return { order, until: until ? formatDay(until) : null };
-			})
-		);
-		if (!signal.aborted) seen = { query: q, hits };
-	}
-
-	function seenNote(s: Seen): string {
-		const issued = s.order.issued_at;
-		if (issued === null) return t.inService;
-		return [t.issued(formatDate(issued)), s.until ? t.warrantyUntil(s.until) : '']
-			.filter(Boolean)
-			.join(', ');
+	function preview(d: DeviceSummary) {
+		deviceWindow.open({ id: d.anchor_id, clientId: clientId ?? 0, onpick, onopen });
 	}
 </script>
 
@@ -124,27 +83,34 @@
 			{#if wrong.length > 0}
 				<p class="missing">{t.wrongSum(wrong.join(', '))}</p>
 			{/if}
-			{#if missing.length === 0 && wrong.length === 0}
+			{#if needsSource}<p class="missing">Укажите исходный ремонт</p>{/if}
+			{#if needsConfirmation}<p class="missing">Проверьте открытый заказ</p>{/if}
+			{#if missing.length === 0 && wrong.length === 0 && !needsSource && !needsConfirmation}
 				<p class="ready">{t.ready}</p>
 			{/if}
 		</Section>
 	</Card>
 
-	{#if seenHits.length > 0}
-		<Callout tone="warning" title={t.seenSerial}>
-			<ul class="orders" aria-label={t.seenSerial}>
-				{#each seenHits as s (s.order.id)}
-					<li>
-						<button type="button" class="order" onclick={() => onopen(s.order.id)}>
-							<span class="num">№ {s.order.id}</span>
-							<span>{deviceOf(s.order)}</span>
-							<span class="muted">{t.received(formatDate(s.order.received_at))}</span>
-						</button>
-						<span class="mark" class:warranty={s.until !== null}>{seenNote(s)}</span>
-					</li>
-				{/each}
-			</ul>
-		</Callout>
+	{#if query}
+		<DeviceList
+			title={t.seenSerial}
+			{query}
+			serialOnly
+			{locked}
+			exclude={selected}
+			onopen={preview}
+			{onpick}
+		/>
+	{/if}
+	{#if clientId !== null}
+		<DeviceList
+			title={ru.devices.clientDevices}
+			{clientId}
+			{locked}
+			exclude={selected}
+			onopen={preview}
+			{onpick}
+		/>
 	{/if}
 
 	{#if pastOrders && (pastOrders.rows.length || pastOrders.loading || pastOrders.error)}
@@ -260,9 +226,6 @@
 		text-decoration: underline;
 		text-underline-offset: 2px;
 		cursor: pointer;
-	}
-	.mark.warranty {
-		font-weight: 600;
 	}
 	:global(:is([data-width='xs'], [data-width='sm'])) .aside {
 		position: static;

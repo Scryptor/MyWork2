@@ -131,6 +131,12 @@
 							{#if row.issued_at}{@render field(ru.orders.issuedAt, formatFull(row.issued_at))}{/if}
 							{#if row.client_name}{@render field(ru.order.client, row.client_name)}{/if}
 							{#if row.master}{@render field(ru.order.master, row.master)}{/if}
+							{#if row.related_order_id}
+								{@render field(
+									row.warranty_state ? ru.devices[row.warranty_state] : ru.devices.repeated,
+									ru.devices.source(row.related_order_id)
+								)}
+							{/if}
 							{#if row.work_done}{@render field(ru.order.workDone, row.work_done)}{/if}
 							{#if row.urgency_fee}{@render field(
 									ru.order.urgency,

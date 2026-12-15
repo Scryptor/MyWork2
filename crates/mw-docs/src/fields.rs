@@ -80,7 +80,7 @@ pub const LINK_SAMPLES: [(&str, &str); 5] = [
     ("google_maps", "https://maps.google.com/?q=example"),
 ];
 
-static FIELDS: [FieldDef; 47] = [
+static FIELDS: [FieldDef; 49] = [
     field("order.number", "заказ.номер", "Номер заказа", "1234", ""),
     field(
         "order.barcode",
@@ -211,6 +211,20 @@ static FIELDS: [FieldDef; 47] = [
     field("order.due", "заказ.к_оплате", "К оплате", "1 400 руб.", ""),
     field("order.paid", "заказ.оплачено", "Оплачено", "1 900 руб.", ""),
     field("order.remaining", "заказ.остаток", "Остаток", "0 руб.", ""),
+    field(
+        "order.warranty_source",
+        "заказ.основание_гарантии",
+        "Исходный заказ",
+        "№ 1200",
+        "",
+    ),
+    field(
+        "order.warranty_decision",
+        "заказ.решение_по_гарантии",
+        "Решение по гарантии",
+        "Гарантия подтверждена. Дефект дисплея",
+        "",
+    ),
     field(
         "order.warranty",
         "заказ.гарантия",
@@ -406,7 +420,7 @@ mod tests {
 
     #[test]
     fn link_fields_are_not_static() {
-        assert_eq!(FIELDS.len(), 47);
+        assert_eq!(FIELDS.len(), 49);
         assert_eq!(
             field_by_placeholder("заказ.ссылка_статуса").map(|f| f.key),
             Some("order.status_url")
@@ -618,6 +632,18 @@ mod tests {
         ("order.due", "заказ.к_оплате", "К оплате", "1 400 руб."),
         ("order.paid", "заказ.оплачено", "Оплачено", "1 900 руб."),
         ("order.remaining", "заказ.остаток", "Остаток", "0 руб."),
+        (
+            "order.warranty_source",
+            "заказ.основание_гарантии",
+            "Исходный заказ",
+            "№ 1200",
+        ),
+        (
+            "order.warranty_decision",
+            "заказ.решение_по_гарантии",
+            "Решение по гарантии",
+            "Гарантия подтверждена. Дефект дисплея",
+        ),
         ("order.warranty", "заказ.гарантия", "Гарантия", "30 дней"),
         (
             "client.name",
@@ -775,6 +801,18 @@ mod tests {
                         key.starts_with("point.") || key.starts_with("firm.") || key == "doc.date"
                     }
                     _ => !key.starts_with("cell."),
+                };
+                let sample = match key {
+                    "order.warranty_source"
+                        if !matches!(
+                            kind,
+                            DocumentKind::WarrantyIntakeAct | DocumentKind::WarrantyIssueAct
+                        ) =>
+                    {
+                        ""
+                    }
+                    "order.warranty_decision" if kind != DocumentKind::WarrantyIssueAct => "",
+                    _ => sample,
                 };
                 included.then_some((key, sample))
             });

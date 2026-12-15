@@ -30,6 +30,9 @@
 	import { ApiError, errorMessage, setUnauthenticatedHandler } from '#lib/api/client.js';
 	import { getClient, listClients } from '#lib/api/clients.js';
 	import { listStock } from '#lib/api/stock.js';
+	import { listDevices } from '#lib/api/devices.js';
+	import { deviceWindow } from '#lib/devices/history.svelte.js';
+	import DeviceHistoryDialog from '#lib/devices/DeviceHistoryDialog.svelte';
 	import { getOrder, listOrders, ordersByBarcode } from '#lib/api/orders.js';
 	import {
 		clearToken,
@@ -230,7 +233,7 @@
 	let results = $state.raw<PaletteResults | null>(null);
 	let recent = $state.raw<OrderListItem[]>([]);
 	const search = createPaletteSearch(
-		{ listOrders, getOrder, listClients, listStock },
+		{ listOrders, getOrder, listClients, listStock, listDevices },
 		{
 			result: (r) => (results = r),
 			// Results from the other sections stay available when one request fails.
@@ -298,6 +301,7 @@
 		paletteGroups({
 			query: paletteQuery,
 			orders: current?.orders ?? [],
+			devices: current?.devices ?? [],
 			exact: current?.exact ?? null,
 			clients: current?.clients ?? [],
 			stock: current?.stock ?? [],
@@ -310,6 +314,7 @@
 	function onselect(item: CommandItem, opts: { alt: boolean }) {
 		const [kind, ...rest] = item.id.split(':');
 		const value = rest.join(':');
+		if (kind === 'device') return deviceWindow.open({ id: Number(value) });
 		if (kind === 'order') {
 			const id = Number(value);
 			if (!opts.alt) return void orderPanel.open(id);
@@ -472,6 +477,9 @@
 </div>
 
 <OrderPanel />
+{#if deviceWindow.source}
+	{#key deviceWindow.source}<DeviceHistoryDialog source={deviceWindow.source} />{/key}
+{/if}
 <DisputeDialog />
 <UpdateNotices />
 

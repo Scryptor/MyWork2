@@ -4,9 +4,9 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use chrono::{NaiveDate, NaiveDateTime, SubsecRound, Timelike};
-use mw_db::entity::{audit_log, order, order_event_time as event, order_payment};
+use mw_db::entity::{audit_log, order, order_device, order_event_time as event, order_payment};
 use mw_domain::validation::FieldError;
-use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::sea_query::{Expr, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -251,6 +251,16 @@ impl Dates {
 
         if receipt_changed {
             check_future("received_at", self.received_at, now)?;
+            if let Some(link) = order_device::Entity::find_by_id(current.id).one(tx).await?
+                && let Some(source) = link.related_order_id
+                && let Some(parent) = order::Entity::find_by_id(source).one(tx).await?
+                && self.received_at.date() < parent.issued_at.unwrap_or(parent.received_at).date()
+            {
+                return Err(invalid(
+                    "received_at",
+                    format!("Дата обращения раньше выдачи заказа № {source}"),
+                ));
+            }
             let first_payment = order_payment::Entity::find()
                 .select_only()
                 .column(order_payment::Column::Day)
@@ -267,6 +277,40 @@ impl Dates {
                     format!(
                         "Дата приёма не может быть позже первого платежа от {}",
                         dmy(day)
+                    ),
+                ));
+            }
+        }
+        if issue_changed || (receipt_changed && self.issued_at.is_none()) {
+            let first = order::Entity::find()
+                .select_only()
+                .column(order::Column::ReceivedAt)
+                .filter(
+                    order::Column::Id.in_subquery(
+                        Query::select()
+                            .column(order_device::Column::OrderId)
+                            .from(order_device::Entity)
+                            .and_where(order_device::Column::RelatedOrderId.eq(current.id))
+                            .to_owned(),
+                    ),
+                )
+                .filter(order::Column::DeletedAt.is_null())
+                .order_by_asc(order::Column::ReceivedAt)
+                .into_tuple::<NaiveDateTime>()
+                .one(tx)
+                .await?;
+            if let Some(day) = first
+                && self.issued_at.unwrap_or(self.received_at).date() > day.date()
+            {
+                return Err(invalid(
+                    if issue_changed {
+                        issue_field
+                    } else {
+                        "received_at"
+                    },
+                    format!(
+                        "Выдача не может быть позже повторного обращения от {}",
+                        dmy(day.date())
                     ),
                 ));
             }

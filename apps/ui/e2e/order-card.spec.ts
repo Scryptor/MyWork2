@@ -301,6 +301,7 @@ test('warranty case on an issued order', async ({ page, request }) => {
 		'aria-invalid',
 		'true'
 	);
+	const made = page.waitForResponse((r) => r.url().includes(`/orders/${o.id}/warranty-case?`));
 	await dialog.getByRole('textbox', { name: /^Жалоба/ }).fill('Снова не заряжается');
 	await page.keyboard.press(`${await mod(page)}+Enter`);
 	await expect(dialog).toBeHidden();
@@ -310,13 +311,17 @@ test('warranty case on an issued order', async ({ page, request }) => {
 			.getByRole('radiogroup', { name: 'Статус' })
 			.getByRole('radio', { name: 'Принят по гарантии' })
 	).toBeChecked();
-	await expect(regionOf(page, 'Гарантийные случаи')).toContainText('Снова не заряжается');
-	await expect(regionOf(page, 'Статусы и сроки')).toContainText(
-		'Принят по гарантии: Снова не заряжается'
+	const child = (await (await made).json()) as { id: number };
+	expect(child.id).not.toBe(o.id);
+	await expect(page).toHaveURL(new RegExp(`/orders/${child.id}$`));
+	await expect(card.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(
+		'Снова не заряжается'
 	);
 	const after = await fetchOrder(request, o.id);
-	expect(after.status_id).toBe(await statusId(request, 'Принят по гарантии'));
+	expect(after.status_id).toBe(await statusId(request, 'Выдан'));
 	expect(after.issued_at).toBe(issuedAt);
+	await openCard(page, o.id);
+	await expect(regionOf(page, 'Гарантийные случаи')).toContainText('Снова не заряжается');
 });
 
 test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', async ({

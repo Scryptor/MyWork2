@@ -823,7 +823,12 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Выдан`);
-	await expect(panel.getByRole('button', { name: 'Ещё: Выдан' })).toBeVisible();
+	// В обычном заказе нет ручного статуса гарантийного приёма. Выдача может поместиться в строке.
+	await expect(
+		statusesOf(page, o.id)
+			.getByRole('radio', { name: 'Выдан', checked: true })
+			.or(panel.getByRole('button', { name: 'Ещё: Выдан' }))
+	).toBeVisible();
 	await expect(panel.getByRole('button', { name: /^Выдать/ })).toHaveCount(0);
 	const after = await fetchOrder(request, o.id);
 	expect(after.status_id).toBe(issued);
