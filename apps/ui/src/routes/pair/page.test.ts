@@ -20,6 +20,13 @@ vi.mock('#lib/api/mobile.js', () => api);
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/paths', () => ({ resolve: (s: string) => '/' + s }));
 const key = 'a3'.repeat(32);
+
+async function renderPair() {
+	render(Pair);
+	// Первый импорт формы в CI может занять больше секунды. Заголовок есть и у страницы проверки.
+	await screen.findByRole('heading', { level: 1 }, { timeout: 4000 });
+}
+
 afterEach(() => {
 	vi.clearAllMocks();
 	clearToken();
@@ -28,7 +35,7 @@ afterEach(() => {
 it('сохраняет отдельный вход и передаёт шесть цифр с нулями только по нажатию', async () => {
 	history.replaceState(null, '', '/pair#' + key);
 	api.redeemLogin.mockResolvedValue({ token: 'phone', user: { login: 'test', id: 10 } });
-	render(Pair);
+	await renderPair();
 	const field = await screen.findByLabelText('Код с компьютера');
 	expect(location.hash).toBe('');
 	expect(api.redeemLogin).not.toHaveBeenCalled();
@@ -45,7 +52,7 @@ it('сохраняет отдельный вход и передаёт шест�
 it('после ошибки открывает новый QR в той же вкладке и снова ждёт ввод PIN', async () => {
 	history.replaceState(null, '', '/pair#' + key);
 	api.redeemLogin.mockRejectedValueOnce(new Error('unauthorized'));
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '000001');
 	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 	await screen.findByText(/Не удалось войти/);
@@ -68,7 +75,7 @@ it('отказ не отменяет прежний вход и предлага
 	setToken('previous', false, 2);
 	history.replaceState(null, '', '/pair#' + key);
 	api.redeemLogin.mockRejectedValue(new Error('unauthorized'));
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '000000');
 	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 	expect(await screen.findByRole('alert')).toHaveTextContent('новый QR-код');
@@ -77,7 +84,7 @@ it('отказ не отменяет прежний вход и предлага
 	expect(screen.queryByLabelText('Код с компьютера')).toBeNull();
 });
 it('перезагрузка после погашения ссылки ведёт к обычному входу', async () => {
-	render(Pair);
+	await renderPair();
 	expect(await screen.findByRole('link', { name: 'Войти по паролю' })).toHaveAttribute(
 		'href',
 		'/login'
@@ -88,7 +95,7 @@ it('при замене сохранённого входа на временн�
 	setToken('previous', true, 10);
 	history.replaceState(null, '', '/pair#' + key);
 	api.redeemLogin.mockResolvedValue({ token: 'new-tab', user: { login: 'test', id: 10 } });
-	render(Pair);
+	await renderPair();
 	expect(await screen.findByText(/уже есть сохранённый вход/)).toBeVisible();
 	expect(screen.getByRole('checkbox')).not.toBeChecked();
 	await userEvent.type(screen.getByLabelText('Код с компьютера'), '000001');
@@ -104,7 +111,7 @@ it('на сетевом HTTP отдельный вход по коду по ум
 	try {
 		history.replaceState(null, '', '/pair#' + key);
 		api.redeemLogin.mockResolvedValue({ token: 'lan', user: { login: 'test', id: 10 } });
-		render(Pair);
+		await renderPair();
 		await userEvent.type(await screen.findByLabelText('Код с компьютера'), '012345');
 		expect(screen.getByText(/без шифрования/)).toBeVisible();
 		expect(screen.getByRole('checkbox')).not.toBeChecked();
@@ -123,7 +130,7 @@ it('проверяет доступность страницы без чтени
 	const read = vi.spyOn(session, 'getToken');
 	try {
 		history.replaceState(null, '', '/pair?check=1#' + key);
-		render(Pair);
+		await renderPair();
 		expect(await screen.findByRole('heading', { name: 'Страница открылась' })).toBeVisible();
 		expect(location.hash).toBe('');
 		expect(read).not.toHaveBeenCalled();
@@ -140,7 +147,7 @@ it('проверяет доступность страницы без чтени
 it('при 429 подсказывает время ожидания и не повторяет обмен автоматически', async () => {
 	history.replaceState(null, '', '/pair#' + key);
 	api.redeemLogin.mockRejectedValueOnce(new ApiError(429, 'too_many_attempts', '', null));
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '000001');
 	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 	expect(await screen.findByRole('alert')).toHaveTextContent('Слишком много попыток');
@@ -153,7 +160,7 @@ it.each(['001 120', '001-120', '001—120'])(
 	async (value) => {
 		history.replaceState(null, '', '/pair#' + key);
 		api.redeemLogin.mockResolvedValue({ token: 'phone', user: { login: 'test', id: 10 } });
-		render(Pair);
+		await renderPair();
 		await userEvent.type(await screen.findByLabelText('Код с компьютера'), value);
 		await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 		expect(api.redeemLogin).toHaveBeenCalledExactlyOnceWith(key, '001120');
@@ -162,7 +169,7 @@ it.each(['001 120', '001-120', '001—120'])(
 
 it('при переходе по новому QR в той же вкладке сбрасывает неполный ввод', async () => {
 	history.replaceState(null, '', '/pair#' + key);
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '001');
 	history.replaceState(null, '', '/pair#' + '1d'.repeat(32));
 	window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -172,7 +179,7 @@ it('при переходе по новому QR в той же вкладке �
 
 it('повторное сканирование того же QR сбрасывает видимые цифры и кнопку', async () => {
 	history.replaceState(null, '', '/pair#' + key);
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '001120');
 	expect(screen.getByRole('button', { name: 'Войти' })).toBeEnabled();
 	history.replaceState(null, '', '/pair#' + key);
@@ -187,7 +194,7 @@ it('ответ на прежнее приглашение после новог�
 	const old = Promise.withResolvers<{ token: string; user: { login: string; id: number } }>();
 	api.redeemLogin.mockReturnValueOnce(old.promise);
 	history.replaceState(null, '', '/pair#' + key);
-	render(Pair);
+	await renderPair();
 	await userEvent.type(await screen.findByLabelText('Код с компьютера'), '001120');
 	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 	history.replaceState(null, '', '/pair#' + '1d'.repeat(32));
