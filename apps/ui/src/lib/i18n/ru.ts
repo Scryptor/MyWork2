@@ -1341,6 +1341,13 @@ export const ru = {
 	},
 	intake: {
 		title: 'Новый заказ',
+		editReceivedAt: 'Изменить дату и время приёма',
+		receivedAtHint:
+			'Если оформляете заказ позже, укажите, когда клиент передал устройство. Эта дата попадёт в акт приёма. В истории останется время создания заказа.',
+		now: 'Сейчас',
+		resetReceivedAt: 'Вернуть автоматическое время',
+		apply: 'Применить',
+		paymentDate: (day: string) => `Дата оплаты — ${day}`,
 		client: 'Клиент',
 		phone: 'Телефон',
 		/** The phones after the first: «Номер 2», «Номер 3». */
@@ -1432,8 +1439,8 @@ export const ru = {
 		/** «Принять» waits for the photos still on their way. */
 		uploadingPhotos: 'Загружаю фото…',
 		/** «Принять» again is the same attempt (its key): the server does not make a second order. */
-		noAnswer: (retry: string) =>
-			`Не удалось принять: нет ответа от сервера. Введённое сохранено — нажмите «${retry}» ещё раз, второго заказа не будет`,
+		noAnswer: (retry: string, reason = 'нет ответа от сервера') =>
+			`Не удалось принять: ${reason}. Введённое сохранено — нажмите «${retry}» ещё раз, второго заказа не будет`,
 		/**
 		 * The order of an earlier «Принять» of this draft (its answer came late, or a repeat got it back)
 		 * while the draft was changed since: the changes are not in it.

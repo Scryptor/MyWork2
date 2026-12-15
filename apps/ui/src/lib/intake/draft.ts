@@ -10,10 +10,17 @@ import type { ClientRef } from '$api/ClientRef';
 import type { ClientPhone } from '$api/ClientPhone';
 import type { PaymentMethod } from '$api/PaymentMethod';
 import type { NewOrder } from '$api/NewOrder';
+import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { Status } from '$api/Status';
 import type { WarrantyTerm } from '$api/WarrantyTerm';
-import { parseLocalDateTime, paymentTime, type LocalDateTime } from '#lib/format/date.js';
+import {
+	formatTime,
+	localDateTimeValue,
+	parseLocalDateTime,
+	paymentTime,
+	type LocalDateTime
+} from '#lib/format/date.js';
 import { removeStorage } from '#lib/design/storage.js';
 import { correctPersonalName } from '#lib/format/name.js';
 import { phoneDigits, phoneKey } from '#lib/format/phone.js';
@@ -46,6 +53,8 @@ export interface IntakeDraft {
 	 * the attempt (`request_key`), so «Принять» sent again gets the same order. A new draft, a new key.
 	 */
 	key: string;
+	/** null — «Сейчас». Время определит сервер при создании заказа. */
+	receivedAt: string | null;
 	/** The client chosen among the found ones; null — a new client from the fields below. */
 	clientId: number | null;
 	/** «Новый клиент» was pressed although clients with this phone were found. */
@@ -82,6 +91,7 @@ export interface IntakeDraft {
 	prepayment: number | null;
 	paymentMethod: PaymentMethod;
 	paymentTime: string;
+	paymentTimeEdited: boolean;
 	warranty: string;
 	comment: string;
 	/**
@@ -136,6 +146,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 	return {
 		owner: null,
 		key: newDraftKey(),
+		receivedAt: null,
 		clientId: null,
 		newClient: false,
 		fullName: '',
@@ -164,6 +175,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		prepayment: null,
 		paymentMethod: 'cash',
 		paymentTime: '',
+		paymentTimeEdited: false,
 		warranty: settings.default_warranty,
 		comment: '',
 		attempt: null,
@@ -273,9 +285,12 @@ export function parseDraft(
 	const checklist = key === o.key ? readChecklist(o.checklist) : null;
 	const change = o.templateChange as Partial<TemplateChange> | null;
 	const source = readTemplate(change?.source);
+	const receivedAt = parseLocalDateTime(readText(o, 'receivedAt'));
+	const time = readText(o, 'paymentTime');
 	return {
 		owner: positiveId(o.owner),
 		key,
+		receivedAt: receivedAt && localDateTimeValue(receivedAt) === o.receivedAt ? o.receivedAt : null,
 		clientId: positiveId(o.clientId),
 		newClient: o.newClient === true,
 		fullName: readText(o, 'fullName'),
@@ -313,12 +328,25 @@ export function parseDraft(
 		prepayment: readMoney(o, 'prepayment'),
 		paymentMethod:
 			o.paymentMethod === 'card' || o.paymentMethod === 'transfer' ? o.paymentMethod : 'cash',
-		paymentTime: readText(o, 'paymentTime'),
+		paymentTime: time,
+		// В прежних версиях предложенное время не отличалось от введённого кассиром.
+		paymentTimeEdited: o.paymentTimeEdited === true || (!('paymentTimeEdited' in o) && !!time),
 		warranty: readText(o, 'warranty', base.warranty),
 		comment: readText(o, 'comment'),
 		attempt,
 		acceptedAs: readMark(o.acceptedAs, key)
 	};
+}
+
+export function suggestPaymentTime(draft: IntakeDraft, now: LocalDateTime): string {
+	return formatTime(parseLocalDateTime(draft.receivedAt ?? '') ?? now);
+}
+
+/** После смены даты обновляем только предложенное время предоплаты. */
+export function setReceivedAt(draft: IntakeDraft, value: string | null, now: LocalDateTime) {
+	draft.receivedAt = value;
+	if (!draft.paymentTimeEdited)
+		draft.paymentTime = draft.prepayment ? suggestPaymentTime(draft, now) : '';
 }
 
 /** Заполнение пропуска разрешено. Замена уже указанного устройства требует нового согласия. */
@@ -359,11 +387,15 @@ export function prepareTemplatePublication(draft: IntakeDraft, allowed: boolean)
  * there is now. `close`: it is the very draft that was sent, it goes. `mark`: the same draft (its key)
  * edited since then, whatever was edited — it stays, marked as accepted. `other`: a draft begun after it.
  */
-export function lateAnswer(now: IntakeDraft, sent: IntakeDraft): 'close' | 'mark' | 'other' {
+export function lateAnswer(
+	now: IntakeDraft,
+	sent: IntakeDraft,
+	replayedOrder: Pick<Order, 'received_at' | 'created_at'> | null
+): 'close' | 'mark' | 'other' {
 	// A repeat of «Принять» after no answer, of a draft changed since the first attempt: the order is
 	// that of the first one, without the changes — marked, not closed.
 	if (JSON.stringify(now) === JSON.stringify(sent))
-		return acceptedAnswer(now) === 'keep' ? 'mark' : 'close';
+		return acceptedAnswer(now, replayedOrder) === 'keep' ? 'mark' : 'close';
 	return now.key === sent.key ? 'mark' : 'other';
 }
 
@@ -396,7 +428,15 @@ export function photosMayBeOrders(d: IntakeDraft): boolean {
  * an earlier attempt of this key and the draft was changed since, so the changes are not in it — the
  * sheet stays and says so.
  */
-export function acceptedAnswer(d: IntakeDraft): 'close' | 'keep' {
+export function acceptedAnswer(
+	d: IntakeDraft,
+	replayedOrder: Pick<Order, 'received_at' | 'created_at'> | null
+): 'close' | 'keep' {
+	// После обрыва связи первая попытка могла не дойти до сервера.
+	if (replayedOrder === null) return 'close';
+	// После нескольких обрывов заказ мог создать любой из повторов, а в черновике остался первый.
+	// В режиме «Сейчас» сервер ставит время создания, даже если ответ пришёл на другой день.
+	if ((d.receivedAt ?? replayedOrder.created_at) !== replayedOrder.received_at) return 'keep';
 	return d.attempt !== null && d.attempt !== attemptOf(d) ? 'keep' : 'close';
 }
 
@@ -574,6 +614,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 						}
 					},
 		service_point_id: pointId,
+		...(d.receivedAt ? { received_at: d.receivedAt } : {}),
 		status_id: d.statusId,
 		device_type: d.deviceType.trim(),
 		brand: d.brand.trim(),

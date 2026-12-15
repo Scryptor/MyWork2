@@ -1,13 +1,25 @@
 <!-- Приёмка. Черновик хранится на этом устройстве, фотографии — на сервере под ключом черновика.
      «Ещё устройство» принимает заказ и оставляет того же клиента в новой форме. -->
 <script lang="ts">
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import History from '@lucide/svelte/icons/history';
+	import Info from '@lucide/svelte/icons/info';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { shortcutHint, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { tick, untrack } from 'svelte';
+	import { on } from 'svelte/events';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
-	import { formatTime, paymentTime } from '#lib/format/date.js';
+	import {
+		formatDay,
+		formatTime,
+		localDateTimeValue,
+		parseLocalDateTime,
+		paymentTime
+	} from '#lib/format/date.js';
+	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
 	import type { Client } from '$api/Client';
 	import type { DictionaryKind } from '$api/DictionaryKind';
@@ -21,7 +33,7 @@
 	import { createOrder, orderValues } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
-	import { registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { isTextComposition, registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js';
@@ -83,7 +95,9 @@
 		prepareTemplatePublication,
 		readRecord,
 		selectedMalfunctions,
+		setReceivedAt,
 		startsAnotherOrder,
+		suggestPaymentTime,
 		toNewOrder,
 		updateMalfunctionChips,
 		withPrefill,
@@ -127,6 +141,7 @@
 
 	/** The fields that can show an error, in the order of the form, with the element to focus. */
 	const FIELDS = {
+		receivedAt: 'intake-received-at',
 		contact: PHONE_ID,
 		phones: PHONE_ID,
 		client: PHONE_ID,
@@ -145,6 +160,7 @@
 	type FieldKey = keyof typeof FIELDS;
 	/** The fields of the server's validation errors. */
 	const SERVER_FIELDS: Record<string, FieldKey> = {
+		received_at: 'receivedAt',
 		full_name: 'contact',
 		phones: 'phones',
 		client_id: 'client',
@@ -179,6 +195,12 @@
 		Object.fromEntries(KINDS.map((k) => [k, [] as string[]])) as Record<Kind, string[]>;
 
 	let draft = $state<IntakeDraft>(emptyDraft(app.settings, app.statuses));
+	const canEditDate = $derived(app.can('orders_create') && app.can('order_dates_edit'));
+	const received = $derived(draft.receivedAt ? parseLocalDateTime(draft.receivedAt) : null);
+	let dateTrigger = $state<HTMLButtonElement>();
+	let editingDate = $state(false);
+	let dateValue = $state('');
+	let invalidDate = $state(false);
 	let formElement: HTMLDivElement;
 	let continuing = $state(false);
 	let previous = $state.raw<{ id: number; clientId: number; message: string } | null>(null);
@@ -236,7 +258,7 @@
 		const stored = parseDraft(claimed, app.settings, app.statuses);
 		if (!app.can('cash')) stored.prepayment = null;
 		if (stored.prepayment && !stored.paymentTime)
-			stored.paymentTime = formatTime(serverClock.now());
+			stored.paymentTime = suggestPaymentTime(stored, serverClock.now());
 		const next = withPrefill(stored, intake.prefill, app.settings, app.statuses);
 		const before = storedKey(raw);
 		if (before !== null && before !== next.key) {
@@ -249,6 +271,7 @@
 	}
 
 	function startDraft(next: IntakeDraft) {
+		editingDate = false;
 		printChecklist = false;
 		intakeCopies = undefined;
 		next.owner = app.me.user_id;
@@ -264,6 +287,55 @@
 		wrongMoney = { estimateFrom: false, estimateTo: false, prepayment: false };
 		openDictionaries();
 		photosOf(draft.key);
+	}
+
+	// Право могли снять после сохранения черновика или во время приёма.
+	$effect.pre(() => {
+		if (!intake.isOpen || canEditDate) return;
+		editingDate = false;
+		if (draft.receivedAt) untrack(() => setReceivedAt(draft, null, serverClock.now()));
+	});
+
+	function closeDate() {
+		editingDate = false;
+		dateTrigger?.focus({ preventScroll: true });
+	}
+
+	function toggleDate() {
+		if (editingDate) return closeDate();
+		// Подсказки полей формы иначе продолжат принимать клавиши поверх выбора даты.
+		layers.dismissPopups();
+		dateValue = draft.receivedAt ?? localDateTimeValue(serverClock.now());
+		invalidDate = false;
+		editingDate = true;
+	}
+
+	function applyDate(value: string | null) {
+		if (!canEditDate || intake.formLocked || (value !== null && invalidDate)) return;
+		setReceivedAt(draft, value, serverClock.now());
+		closeDate();
+	}
+
+	// В WebKit после касания кнопки фокус может остаться на самом окне. Сначала
+	// даём сетке закрыться по Escape, потом перехватываем клавишу до диалога.
+	function dateKeys(node: HTMLElement) {
+		node.scrollIntoView?.({ block: 'start' });
+		node.focus({ preventScroll: true });
+		const sheet = node.closest<HTMLElement>('[role="dialog"]') ?? node;
+		return on(sheet, 'keydown', (event) => {
+			if (event.defaultPrevented || isTextComposition(event) || !layers.takesInput(node)) return;
+			const confirm =
+				event.key === 'Enter' &&
+				event.target instanceof HTMLInputElement &&
+				!event.ctrlKey &&
+				!event.metaKey;
+			if (!confirm && event.key !== 'Escape') return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.repeat) return;
+			if (confirm) applyDate(dateValue);
+			else closeDate();
+		});
 	}
 
 	/** The key of a stored draft, if it has one. */
@@ -413,13 +485,13 @@
 	 * then stays, marked as accepted: the sheet says so at every opening until «Отмена», «Принять» or
 	 * another client. A draft begun meanwhile is left alone.
 	 */
-	function settleLate(sent: string, order: Order) {
+	function settleLate(sent: string, order: Order, replayed: boolean) {
 		const open = intake.isOpen;
 		const json = open ? JSON.stringify(draft) : readStorage(INTAKE_DRAFT_KEY);
 		if (json === null) return;
 		const now = parseDraft(json, app.settings, app.statuses);
 		const before = parseDraft(sent, app.settings, app.statuses);
-		const answer = lateAnswer(now, before);
+		const answer = lateAnswer(now, before, replayed ? order : null);
 		if (answer === 'close') {
 			discard();
 			if (open) intake.close();
@@ -427,7 +499,7 @@
 		}
 		if (answer === 'other') return;
 		const mark = { id: order.id, key: before.key, clientId: order.client_id };
-		const attempt = now.attempt ?? attemptOf(before);
+		const attempt = (replayed ? before.attempt : null) ?? attemptOf(before);
 		if (open) {
 			draft.attempt = attempt;
 			draft.acceptedAs = mark;
@@ -606,7 +678,10 @@
 
 	/** Обе кнопки отправляют один и тот же заказ. Продолжить можно только в отправившей его форме. */
 	async function accept(after: 'close' | 'next' = 'close') {
-		if (intake.submitting || !formElement || !layers.takesInput(formElement)) return;
+		if (!formElement || !layers.takesInput(formElement)) return;
+		// В раскрытом выборе обе комбинации с Enter подтверждают только дату.
+		if (editingDate) return applyDate(dateValue);
+		if (intake.submitting) return;
 		if (draft.prepayment && !paymentTime(draft.paymentTime)) {
 			void focusField('paymentTime');
 			return;
@@ -661,12 +736,22 @@
 			return;
 		}
 		const { order, replayed } = answer.value;
+		// При обрыве с неполным JSON успешный статус ещё не даёт прочитать заказ.
+		if (!order?.id) {
+			refused(null, answer.current, false, form);
+			return;
+		}
+		const replayedOrder = replayed ? order : null;
 		const id = order.id;
 		const message = replayed ? t.alreadyAccepted(id) : t.accepted(id);
 		// The photos of the draft went with the order.
 		settled.add(form.key);
 		emitOrderChanged(order, 'created');
-		if (templateChange?.enabled && epoch === sessionEpoch() && acceptedAnswer(form) === 'close') {
+		if (
+			templateChange?.enabled &&
+			epoch === sessionEpoch() &&
+			acceptedAnswer(form, replayedOrder) === 'close'
+		) {
 			// Не задерживаем следующий приём и печать. Ошибка шаблона не отменяет созданный заказ.
 			void saveIntakeTemplate(order, templateChange, replayed ? request : undefined).then(
 				(name) => {
@@ -689,11 +774,11 @@
 		}
 		let sheet: 'close' | 'other' | 'next' = 'close';
 		if (!answer.current) {
-			settleLate(sent, order);
+			settleLate(sent, order, replayed);
 		} else if (draft.key !== form.key) {
 			// Another order is typed meanwhile (another client): it stays, the toast tells about this one.
 			sheet = 'other';
-		} else if (acceptedAnswer(draft) === 'keep') {
+		} else if (acceptedAnswer(draft, replayedOrder) === 'keep') {
 			// The order an earlier attempt made: the changes since are not in it, the sheet says so. Nothing
 			// is printed: the paper would lack them (the order's «Печать» prints it once they are in).
 			draft.acceptedAs = { id: order.id, key: form.key, clientId: order.client_id };
@@ -745,10 +830,18 @@
 	 */
 	function refused(e: unknown, current: boolean, timedOut: boolean, form: IntakeDraft) {
 		const retry = continuing ? t.nextDevice : t.accept;
-		// No answer in time: the server may have made the order all the same.
-		if (timedOut) unanswered(form);
-		if (timedOut || !current) {
-			const message = timedOut ? t.noAnswer(retry) : t.failed(lowerFirst(errorMessage(e)), retry);
+		// Прокси или чтение тела ответа могут дать сбой после создания заказа.
+		const uncertain =
+			timedOut ||
+			!(e instanceof ApiError) ||
+			e.code === 'network' ||
+			e.status === 408 ||
+			e.status >= 500;
+		if (uncertain) unanswered(form);
+		if (uncertain || !current) {
+			const message = uncertain
+				? t.noAnswer(retry, e instanceof ApiError ? lowerFirst(errorMessage(e)) : undefined)
+				: t.failed(lowerFirst(errorMessage(e)), retry);
 			// Closed while it was on its way: the draft waits, the toast says why.
 			if (intake.isOpen) showError(message);
 			else toast.show({ message, tone: 'danger' });
@@ -792,7 +885,7 @@
 </script>
 
 {#snippet fields()}
-	<div class="layout">
+	<div class="layout" inert={editingDate}>
 		<div class="form" bind:this={formElement} inert={intake.formLocked}>
 			<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
 
@@ -959,7 +1052,7 @@
 				<IntakePhotos
 					used={draft.checklist?.photos.map((p) => p.attachment_id) ?? []}
 					{media}
-					locked={intake.submitting || photoLock(draft) !== null}
+					locked={editingDate || intake.submitting || photoLock(draft) !== null}
 					reason={photoLock(draft)}
 					onadd={keep}
 				/>
@@ -997,7 +1090,7 @@
 									() => draft[key],
 									(value) => {
 										if (key === 'prepayment' && !draft.prepayment && value && !draft.paymentTime)
-											draft.paymentTime = formatTime(serverClock.now());
+											draft.paymentTime = suggestPaymentTime(draft, serverClock.now());
 										draft[key] = value;
 									}
 								}
@@ -1008,10 +1101,19 @@
 					{/each}
 				</div>
 				{#if app.can('cash') && draft.prepayment}
+					{#if received}
+						<span class="payment-date num">{t.paymentDate(formatDay(received))}</span>
+					{/if}
 					<PaymentFields
 						id={FIELDS.paymentTime}
 						bind:method={draft.paymentMethod}
-						bind:time={draft.paymentTime}
+						bind:time={
+							() => draft.paymentTime,
+							(value) => {
+								if (value !== draft.paymentTime) draft.paymentTimeEdited = true;
+								draft.paymentTime = value;
+							}
+						}
 						disabled={intake.submitting}
 						error={errors.paymentTime}
 					/>
@@ -1043,6 +1145,36 @@
 	onclose={leave}
 >
 	{#snippet header()}
+		{#if canEditDate}
+			<button
+				type="button"
+				class="date-trigger"
+				class:manual={!!received}
+				id={FIELDS.receivedAt}
+				bind:this={dateTrigger}
+				aria-label={t.editReceivedAt}
+				aria-describedby="intake-date-value"
+				aria-expanded={editingDate}
+				aria-controls={editingDate ? 'intake-date-editor' : undefined}
+				disabled={intake.formLocked}
+				onclick={toggleDate}
+				onkeydown={(event) => {
+					// После «Применить» фокус здесь. Удержание Ctrl/⌘+Enter не принимает заказ.
+					if (event.key === 'Enter' && event.repeat) {
+						event.preventDefault();
+						event.stopPropagation();
+					}
+				}}
+			>
+				<CalendarClock size={16} aria-hidden="true" />
+				<span>{ru.order.dates.received}</span>
+				<strong id="intake-date-value" class="num" aria-live="polite">
+					{received ? `${formatDay(received)} ${formatTime(received)}` : t.now}
+				</strong>
+				<Pencil size={14} aria-hidden="true" />
+			</button>
+			{#if errors.receivedAt}<span class="date-error" role="alert">{errors.receivedAt}</span>{/if}
+		{/if}
 		{#if previous && previous.clientId === draft.clientId}
 			{@const accepted = previous}
 			<div class="accepted" role="status">
@@ -1052,6 +1184,40 @@
 			</div>
 		{/if}
 	{/snippet}
+
+	{#if editingDate && canEditDate}
+		<div
+			class="date-editor"
+			id="intake-date-editor"
+			role="region"
+			aria-label={t.editReceivedAt}
+			tabindex="-1"
+			{@attach dateKeys}
+		>
+			<OrderDateTime
+				label={ru.order.dates.received}
+				bind:value={dateValue}
+				bind:invalid={invalidDate}
+				disabled={intake.formLocked}
+			/>
+			<div class="date-hint">
+				<Info size={16} aria-hidden="true" />
+				{t.receivedAtHint}
+			</div>
+			<div class="actions date-actions">
+				<Button
+					variant="ghost"
+					icon={History}
+					aria-label={t.resetReceivedAt}
+					onclick={() => applyDate(null)}>{t.now}</Button
+				>
+				<Button onclick={closeDate}>{t.cancel}</Button>
+				<Button variant="primary" disabled={invalidDate} onclick={() => applyDate(dateValue)}
+					>{t.apply}</Button
+				>
+			</div>
+		</div>
+	{/if}
 
 	<!-- Сбрасываем и внутреннее состояние полей (включая показ пароля), обновляем историю клиента. -->
 	{#key draft}
@@ -1130,6 +1296,94 @@
 </Sheet>
 
 <style>
+	:global(.mw-dialog-head):has(.date-trigger) {
+		flex-flow: row wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-4);
+	}
+	.date-trigger {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		max-width: 100%;
+		min-height: var(--control-md);
+		padding: var(--space-1) var(--space-3);
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-md);
+		background: var(--surface-3);
+		color: var(--text-2);
+		font: inherit;
+		cursor: pointer;
+	}
+	.date-trigger.manual,
+	.date-trigger[aria-expanded='true'] {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+	.date-trigger:hover:not(:disabled) {
+		border-color: var(--accent);
+	}
+	.date-trigger strong {
+		color: var(--accent-text);
+		font-weight: 550;
+	}
+	.date-trigger :global(svg:last-child),
+	.date-hint :global(svg) {
+		flex: none;
+		color: var(--accent-text);
+	}
+	.date-trigger:disabled {
+		cursor: not-allowed;
+	}
+	.date-error {
+		flex-basis: 100%;
+		color: var(--danger-text);
+	}
+	/* Окно выбора прокручивается вместе с формой, в том числе над экранной клавиатурой. */
+	.date-editor {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
+		margin-block-end: var(--space-4);
+		padding-block: var(--space-4);
+		border-block: 1px solid var(--border);
+		outline: none;
+	}
+	:global(.mw-dialog-body):has(.date-editor) + :global(.mw-dialog-foot) {
+		display: none;
+	}
+	.date-hint {
+		display: flex;
+		gap: var(--space-2);
+		color: var(--text-2);
+	}
+	.date-hint :global(svg) {
+		margin-top: var(--space-0-5);
+	}
+	.date-actions :global(.btn.ghost) {
+		margin-inline-end: auto;
+		padding-inline-start: var(--space-1);
+		color: var(--accent-text);
+	}
+	.payment-date {
+		color: var(--text-2);
+	}
+	:global([data-width='xs'] .mw-dialog-head):has(.date-trigger) {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+	:global([data-width='xs']) .date-trigger {
+		gap: var(--space-1-5);
+		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .date-trigger.manual span {
+		display: none;
+	}
+	:global([data-width='xs']) .date-actions :global(.btn) {
+		padding-inline: var(--space-1-5);
+	}
+
 	.layout {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);

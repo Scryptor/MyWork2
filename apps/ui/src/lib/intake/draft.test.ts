@@ -24,7 +24,9 @@ import {
 	startsAnotherOrder,
 	serialQuery,
 	selectedMalfunctions,
+	setReceivedAt,
 	splitChips,
+	suggestPaymentTime,
 	toNewOrder,
 	underWarranty,
 	updateMalfunctionChips,
@@ -33,6 +35,7 @@ import {
 	type IntakeDraft
 } from './draft.js';
 
+const replay = { received_at: '2026-12-14T19:50:15', created_at: '2026-12-14T19:50:15' };
 const SETTINGS: AppSettings = {
 	currency_symbol: '₽',
 	master_percent: 40,
@@ -157,7 +160,7 @@ describe('toNewOrder', () => {
 		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
 		expect(restored.nameCase).toBe('original');
 		expect(toNewOrder(restored, null).client).toMatchObject({ new: { full_name: fullName } });
-		expect(acceptedAnswer(restored)).toBe('close');
+		expect(acceptedAnswer(restored, replay)).toBe('close');
 	});
 
 	it('потеря фокуса после Ctrl+Enter не превращает отправленный черновик в изменённый', () => {
@@ -166,7 +169,7 @@ describe('toNewOrder', () => {
 		const sent = structuredClone(draft);
 		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
 		expect(finishClientName(restored)).toBe(false);
-		expect(lateAnswer(restored, sent)).toBe('close');
+		expect(lateAnswer(restored, sent, null)).toBe('close');
 		expect(toNewOrder(restored, null).client).toMatchObject({
 			new: { full_name: 'Иванов Иван Иванович' }
 		});
@@ -177,7 +180,7 @@ describe('toNewOrder', () => {
 		const raw = JSON.stringify({ ...draft, attempt: attemptOf(draft), nameCase: undefined });
 		const restored = parseDraft(raw, SETTINGS, STATUS_LIST);
 		expect(toNewOrder(restored, null).client).toMatchObject({ new: { full_name: 'Иванов иВАН' } });
-		expect(acceptedAnswer(restored)).toBe('close');
+		expect(acceptedAnswer(restored, replay)).toBe('close');
 	});
 
 	it('builds a new client order with kopecks and trimmed text', () => {
@@ -652,7 +655,7 @@ describe('lateAnswer', () => {
 	const sent = filled({ fullName: 'Тестов', brand: 'Тест', model: 'М1', serial: '356789' });
 
 	it('the very draft that was sent goes', () => {
-		expect(lateAnswer(structuredClone(sent), sent)).toBe('close');
+		expect(lateAnswer(structuredClone(sent), sent, null)).toBe('close');
 	});
 
 	it('the draft changed since then is marked as accepted, whatever was changed', () => {
@@ -663,7 +666,7 @@ describe('lateAnswer', () => {
 			{ ...sent, deviceType: 'Ноутбук', model: 'М2', serial: '356780' },
 			{ ...sent, comment: 'Позвонить вечером', prepayment: 50_000 }
 		]) {
-			expect(lateAnswer(now, sent), JSON.stringify(now)).toBe('mark');
+			expect(lateAnswer(now, sent, null), JSON.stringify(now)).toBe('mark');
 		}
 	});
 
@@ -671,14 +674,14 @@ describe('lateAnswer', () => {
 		const first = filled({ comment: '' });
 		// «Принять» pressed again after an edit, then Esc: the repeat's answer comes to a closed sheet.
 		const repeat = { ...first, comment: 'Позвонить вечером', attempt: attemptOf(first) };
-		expect(lateAnswer(structuredClone(repeat), repeat)).toBe('mark');
+		expect(lateAnswer(structuredClone(repeat), repeat, replay)).toBe('mark');
 		// Nothing changed since the first attempt: it goes.
 		const same = { ...first, attempt: attemptOf(first) };
-		expect(lateAnswer(structuredClone(same), same)).toBe('close');
+		expect(lateAnswer(structuredClone(same), same, replay)).toBe('close');
 	});
 
 	it('a draft begun after it (another key) is left alone', () => {
-		expect(lateAnswer({ ...sent, key: newDraftKey() }, sent)).toBe('other');
+		expect(lateAnswer({ ...sent, key: newDraftKey() }, sent, null)).toBe('other');
 	});
 });
 
@@ -710,18 +713,18 @@ describe('an earlier «Принять» of the draft that may have made the orde
 	it('the order it made closes the sheet, unless the draft was changed since', () => {
 		const d = filled({ fullName: 'Тестов', model: 'М1' });
 		// No earlier attempt: whatever came is this draft's order.
-		expect(acceptedAnswer(d)).toBe('close');
+		expect(acceptedAnswer(d, null)).toBe('close');
 		const sent = { ...d, attempt: attemptOf(d) };
-		expect(acceptedAnswer(sent)).toBe('close');
+		expect(acceptedAnswer(sent, replay)).toBe('close');
 		// Only what goes to the server counts: spaces around a value are no change.
-		expect(acceptedAnswer({ ...sent, model: ' М1 ' })).toBe('close');
+		expect(acceptedAnswer({ ...sent, model: ' М1 ' }, replay)).toBe('close');
 		for (const changed of [
 			{ ...sent, comment: 'Позвонить вечером' },
 			{ ...sent, fullName: 'Тестов Пётр' },
 			{ ...sent, model: 'М2' },
 			{ ...sent, prepayment: 100_000 }
 		]) {
-			expect(acceptedAnswer(changed), JSON.stringify(changed)).toBe('keep');
+			expect(acceptedAnswer(changed, replay), JSON.stringify(changed)).toBe('keep');
 		}
 	});
 
@@ -803,6 +806,115 @@ it.each([null, '', 'Дисплей'])(
 		expect(toNewOrder(restored, null).client_part).toBe(clientPart);
 	}
 );
+
+describe('Дата приёма', () => {
+	const now = { year: 2026, month: 12, day: 15, hour: 9, minute: 23, second: 18 };
+	const restore = (draft: unknown) => parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+
+	it('не фиксирует время в новом, старом и повреждённом черновике', () => {
+		for (const draft of [
+			empty(),
+			restore({ deviceType: 'Телефон' }),
+			restore({ receivedAt: '2026-02-29T10:05:00' }),
+			restore({ receivedAt: '2026-12-14' }),
+			restore({ receivedAt: 123 })
+		]) {
+			expect(draft.receivedAt).toBeNull();
+			expect(toNewOrder(draft, null)).not.toHaveProperty('received_at');
+		}
+	});
+
+	it('после потери ответа повторяет ручную дату и различает правку только времени', () => {
+		const draft = filled({ receivedAt: '2026-12-14T19:50:15' });
+		const first = toNewOrder(draft, null);
+		expect(first).toHaveProperty('received_at', '2026-12-14T19:50:15');
+		draft.attempt = attemptOf(draft);
+		const restored = restore(draft);
+		expect(toNewOrder(restored, null)).toEqual(first);
+		expect(acceptedAnswer(restored, replay)).toBe('close');
+		restored.receivedAt = '2026-12-14T19:51:00';
+		expect(acceptedAnswer(restored, replay)).toBe('keep');
+		expect(lateAnswer(restored, draft, replay)).toBe('mark');
+		expect(lateAnswer(restore(restored), restored, replay)).toBe('mark');
+	});
+
+	it('проверяет фактическую дату при повторе без снимка попытки и после двух потерянных ответов', () => {
+		const draft = filled({ receivedAt: '2026-12-14T19:50:00' });
+		const saved = { ...replay, received_at: '2026-12-14T19:51:00' };
+		for (const attempt of [null, attemptOf(draft)]) {
+			const current = { ...draft, attempt };
+			expect(acceptedAnswer(current, saved)).toBe('keep');
+			expect(lateAnswer(restore(current), current, saved)).toBe('mark');
+			const same = { ...replay, received_at: '2026-12-14T19:50:00' };
+			expect(acceptedAnswer(current, same)).toBe('close');
+			expect(lateAnswer(restore(current), current, same)).toBe('close');
+		}
+	});
+
+	it('после двух обрывов возврат к «Сейчас» отличается от принятого вчера заказа', () => {
+		const draft = filled({ receivedAt: null, prepayment: null });
+		draft.attempt = attemptOf(draft);
+		const saved = { ...replay, created_at: '2026-12-15T09:23:00' };
+		expect(acceptedAnswer(draft, saved)).toBe('keep');
+		expect(lateAnswer(restore(draft), draft, saved)).toBe('mark');
+		expect(acceptedAnswer(draft, replay)).toBe('close');
+	});
+
+	it('если первая отправка не дошла, успешный приём после правки закрывает и переоткрытую форму', () => {
+		const draft = filled({ receivedAt: '2026-12-14T19:50:00' });
+		draft.attempt = attemptOf(draft);
+		draft.receivedAt = '2026-12-14T19:51:00';
+		expect(acceptedAnswer(draft, null)).toBe('close');
+		expect(lateAnswer(restore(draft), draft, null)).toBe('close');
+		expect(lateAnswer({ ...draft, receivedAt: null }, draft, null)).toBe('mark');
+	});
+
+	it('предлагает время приёма и для новой, и для уже заполненной в форме предоплаты', () => {
+		const draft = filled();
+		setReceivedAt(draft, '2026-12-14T19:50:15', now);
+		expect(suggestPaymentTime(draft, now)).toBe('19:50');
+		draft.prepayment = 50000;
+		draft.paymentTime = '19:50';
+		const restored = restore(draft);
+		setReceivedAt(restored, '2026-12-14T20:05:00', now);
+		expect(toNewOrder(restored, null).payment_time).toBe('20:05:00');
+		setReceivedAt(restored, null, now);
+		expect(toNewOrder(restored, null)).not.toHaveProperty('received_at');
+		expect(toNewOrder(restored, null).payment_time).toBe('09:23:00');
+	});
+
+	it('оставляет время кассира, в том числе из черновика без признака ручного ввода', () => {
+		for (const data of [
+			{ prepayment: 50000, paymentTime: '19:56' },
+			filled({ prepayment: 50000, paymentTime: '19:56', paymentTimeEdited: true })
+		]) {
+			const draft = restore(data);
+			setReceivedAt(draft, '2026-12-14T19:50:00', now);
+			expect(toNewOrder(draft, null)).toMatchObject({
+				received_at: '2026-12-14T19:50:00',
+				payment_time: '19:56:00'
+			});
+			setReceivedAt(draft, null, now);
+			expect(toNewOrder(draft, null).payment_time).toBe('19:56:00');
+		}
+	});
+
+	it('начинает следующий заказ того же клиента с автоматическим временем', () => {
+		const draft = filled({
+			clientId: 7,
+			receivedAt: '2026-12-14T19:50:00',
+			prepayment: 50000,
+			paymentTime: '19:56',
+			paymentTimeEdited: true
+		});
+		draft.acceptedAs = { key: draft.key, clientId: 7, id: 8 };
+		const next = withPrefill(draft, { clientId: 7 }, SETTINGS, STATUS_LIST);
+		expect(next.clientId).toBe(7);
+		expect(next.paymentTimeEdited).toBe(false);
+		expect(next.paymentTime).toBe('');
+		expect(toNewOrder(next, null)).not.toHaveProperty('received_at');
+	});
+});
 
 it('сохраняет способ и время внесения предоплаты в черновике', () => {
 	const draft = filled({ prepayment: 12345, paymentMethod: 'transfer', paymentTime: '8:17' });
@@ -889,7 +1001,7 @@ it('дополнение пустой модели с нормализацией
 	const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
 	prepareTemplatePublication(restored, true);
 	expect(toNewOrder(restored, null)).toEqual(first);
-	expect(acceptedAnswer(restored)).toBe('close');
+	expect(acceptedAnswer(restored, replay)).toBe('close');
 });
 
 it('не отправляет старую привязку без права записи или при обновлении формы единственной модели', () => {
