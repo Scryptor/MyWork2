@@ -9,7 +9,7 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { catalog, groupName } from './catalog.js';
 	import CheckIcon from './CheckIcon.svelte';
-	import { duplicateCheck } from './positions.js';
+	import { duplicateCheck, portName, isPort } from './positions.js';
 
 	let {
 		item,
@@ -23,7 +23,8 @@
 		onsave: (item: ChecklistItem) => void;
 	} = $props();
 
-	let label = $state(untrack(() => item.label));
+	const base = untrack(() => portName(item));
+	let label = $state(base);
 	let group = $state(untrack(() => item.group));
 	let icon = $state(untrack(() => item.icon));
 	const editing = $derived(items.some((entry) => entry.key === item.key));
@@ -35,11 +36,25 @@
 		{ icon: 'custom-port', label: 'Разъём' },
 		...catalog
 	];
-	const candidate = $derived({ key: item.key, label: label.trim(), group: group.trim(), icon });
+	const positioned = $derived(isPort({ ...item, icon }));
+	const suffix = $derived(positioned ? item.label.slice(base.length) : '');
+	const candidate = $derived({
+		key: item.key,
+		label: label.trim() + suffix,
+		group: group.trim(),
+		icon,
+		...(editing && positioned && item.position ? { position: item.position } : {})
+	});
 	const duplicate = $derived(
 		items.some((other) => other.key !== item.key && duplicateCheck(other, candidate))
 	);
-	const valid = $derived(label.trim() && group.trim() && group.trim().length <= 32 && !duplicate);
+	const valid = $derived(
+		label.trim() &&
+			Array.from(candidate.label).length <= 40 &&
+			group.trim() &&
+			group.trim().length <= 32 &&
+			!duplicate
+	);
 	// Ctrl+Enter в поле названия проходит через onenter и через сочетание всего окна.
 	let submitted = false;
 	function apply() {
@@ -67,10 +82,11 @@
 	<div class="fields">
 		<TextInput
 			label="Название пункта"
-			maxlength={40}
+			maxlength={40 - suffix.length}
 			bind:value={label}
 			placeholder="Например, USB-C справа"
 			error={duplicate ? 'В разделе уже есть такой пункт' : undefined}
+			hint={suffix ? 'В чек-листе — ' + candidate.label : undefined}
 			onenter={apply}
 		/>
 		<Combobox

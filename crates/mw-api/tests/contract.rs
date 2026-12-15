@@ -173,7 +173,12 @@ fn parameters_match_their_paths() {
                     }
                     "query" => {
                         let required = p["required"].as_bool().unwrap_or(false);
-                        if (path == "/api/v1/reports/orders/details"
+                        if path == "/api/v1/checklist-templates/usage" {
+                            assert!(
+                                required && matches!(name, "device_type" | "brand" | "model"),
+                                "{at}: для подбора шаблона нужен параметр {name}"
+                            );
+                        } else if (path == "/api/v1/reports/orders/details"
                             && matches!(name, "from" | "to"))
                             || (path == "/api/v1/reports/handoffs/details" && name == "person")
                         {
@@ -212,9 +217,10 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 184, "{ops:#?}");
+    assert_eq!(ops.len(), 185, "{ops:#?}");
     for expected in [
         "GET /api/v1/checklist-templates",
+        "GET /api/v1/checklist-templates/usage",
         "PUT /api/v1/checklist-templates",
         "GET /api/v1/orders/{id}/checklist/{stage}/document",
         "GET /api/v1/orders/handoff-people",

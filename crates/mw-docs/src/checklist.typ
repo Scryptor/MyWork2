@@ -15,10 +15,11 @@
 #let stripe = rgb("#f2f6f7")
 #let line = 0.4pt + rule
 #let clean(s) = s.split(regex("\\s+")).join(" ").trim()
+#let port-suffix = regex(" · (слева|справа|сверху|снизу|спереди|сзади)( [1-9][0-9]?)?$")
 
 // Длинный текст ограничиваем целыми графемами и показываем многоточие.
 // Одна строка измеряется без переноса, многострочное поле — по высоте.
-#let field(s, h, size: 10pt, color: ink, bold: false, wrap: false) = layout(area => {
+#let field(s, h, size: 10pt, color: ink, bold: false, wrap: false, keep: none) = layout(area => {
   let styled(value, pt) = text(size: pt, fill: color, weight: if bold { "bold" } else { "regular" }, value)
   let w = area.width - 0.6pt
   let label = clean(s)
@@ -37,13 +38,18 @@
     pt = calc.min(size, 8pt)
   }
   if not fits(label, pt) {
+    // У разъёмов оставляем место для стороны и номера при каждом замере.
+    let suffix = if keep != none { label.match(keep) }
+    let tail = if suffix == none { "…" } else { "…" + suffix.text }
+    if suffix != none { label = label.slice(0, suffix.start) }
     let chars = label.clusters()
+    let shortened(n) = chars.slice(0, n).join(default: "").trim(at: end) + tail
     let (a, b) = (0, chars.len())
     while a < b {
       let mid = calc.div-euclid(a + b + 1, 2)
-      if fits(chars.slice(0,mid).join(default: "") + "…", pt) { a = mid } else { b = mid - 1 }
+      if fits(shortened(mid), pt) { a = mid } else { b = mid - 1 }
     }
-    label = chars.slice(0,a).join(default: "").trim(at: end) + "…"
+    label = shortened(a)
   }
   block(width: 100%, height: h, clip: true, align(horizon + left, styled(label, pt)))
 })
@@ -80,11 +86,11 @@
   let (result, color) = statuses.at(r.status)
   let bad = r.status == "defect"
   let shade = if bad { rgb("#fdf0eb") } else if calc.even(i) { stripe } else { white }
-  let cell(s, size: type-size, color: ink, bold: false) = field(s, row-height, size: size, color: color, bold: bold, wrap: row-height >= 6.5mm)
+  let cell(s, size: type-size, ..options) = field(s, row-height, size: size, wrap: row-height >= 6.5mm, ..options)
   block(width: 100%, height: row-height, fill: shade, stroke: (top: if first { line } else { none }), inset: (x: 2mm),
     grid(columns: columns, column-gutter: 2mm,
       cell(if first { r.group } else { "" }, color: muted, size: type-size * 0.9),
-      cell(r.label, bold: bad),
+      cell(r.label, bold: bad, keep: port-suffix),
       cell(result, color: color, bold: true, size: type-size * 0.9),
       cell(r.note, size: type-size * 0.92)))
 }

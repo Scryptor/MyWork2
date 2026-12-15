@@ -3,6 +3,7 @@
 import type { Checklist } from '$api/Checklist';
 import { readChecklist, readTemplate } from '#lib/checklists/inspection.js';
 import type { TemplateChange } from '#lib/checklists/intake-template.js';
+import { modelDevice, publicationMode, sameComposition } from '#lib/checklists/suggestions.js';
 import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
@@ -295,7 +296,11 @@ export function parseDraft(
 		checklist,
 		templateChange:
 			source && source.id === checklist?.template.id && typeof change?.enabled === 'boolean'
-				? { source, enabled: change.enabled }
+				? {
+						source,
+						enabled: change.enabled,
+						...(!change.enabled && change.deviceChanged === true ? { deviceChanged: true } : {})
+					}
 				: null,
 		clientPart: typeof o.clientPart === 'string' ? o.clientPart : null,
 		malfunctionChips,
@@ -314,6 +319,39 @@ export function parseDraft(
 		attempt,
 		acceptedAs: readMark(o.acceptedAs, key)
 	};
+}
+
+/** Заполнение пропуска разрешено. Замена уже указанного устройства требует нового согласия. */
+export function checkTemplateDevice(
+	draft: IntakeDraft,
+	before: Pick<IntakeDraft, 'deviceType' | 'brand' | 'model'>
+) {
+	if (!draft.templateChange?.enabled) return;
+	for (const key of ['deviceType', 'brand', 'model'] as const) {
+		const previous = normalizeSearch(before[key]);
+		if (previous && normalizeSearch(draft[key]) !== previous) {
+			draft.templateChange = { ...draft.templateChange, enabled: false, deviceChanged: true };
+			return;
+		}
+	}
+}
+
+/** До отправки сохраняем ключ копии в самом снимке. Повтор после потери ответа использует тот же ключ. */
+export function prepareTemplatePublication(draft: IntakeDraft, allowed: boolean) {
+	const { checklist, templateChange: change } = draft;
+	if (!checklist) return;
+	const device = modelDevice(draft.deviceType, draft.brand, draft.model);
+	if (
+		allowed &&
+		device &&
+		change?.enabled &&
+		change.source.id === checklist.template.id &&
+		!sameComposition(change.source, checklist.template) &&
+		publicationMode(change.source, device) !== 'update'
+	) {
+		// В старой версии запрос уже мог уйти без нового поля.
+		if (draft.attempt === null) checklist.published_template_id ??= newDraftKey();
+	} else delete checklist.published_template_id;
 }
 
 /**

@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { Tooltip } from 'bits-ui';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import type { Checklist } from '$api/Checklist';
+import type { ChecklistTemplateUsage } from '$api/ChecklistTemplateUsage';
+import { loadTemplates, loadTemplateUsage, saveTemplates } from '#lib/api/checklists.js';
 import { createDraftMedia } from '#lib/orders/photos.svelte.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
@@ -11,9 +15,367 @@ import { blank, mark } from './inspection.js';
 import { builtins } from './catalog.js';
 
 vi.mock('#lib/api/checklists.js', () => ({
-	loadTemplates: async () => ({ version: 0, templates: [] })
+	loadTemplates: vi.fn(),
+	loadTemplateUsage: vi.fn(),
+	saveTemplates: vi.fn()
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => true } }));
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	vi.mocked(loadTemplates).mockResolvedValue({ version: 0, templates: [] });
+	vi.mocked(loadTemplateUsage).mockResolvedValue([]);
+	Element.prototype.scrollIntoView ??= () => {};
+});
+
+const port = { key: 'one', label: 'USB-C', icon: 'usb-c', group: 'Разъёмы' };
+const basePort = { id: 'my', name: 'Проверка портов', items: [port] };
+const mediaForTest = () =>
+	createDraftMedia('draft', {
+		list: async () => [],
+		upload: vi.fn(),
+		caption: vi.fn(),
+		remove: vi.fn()
+	});
+const click = async (name: string | RegExp) =>
+	fireEvent.click(await screen.findByRole('button', { name }));
+const model = { device: 'Ноутбук', brand: 'Lenovo', model: 'X550' };
+function show(draft?: Checklist) {
+	const ondraft = vi.fn();
+	render(
+		ChecklistButton,
+		{ media: mediaForTest(), ...model, draft, ondraft },
+		{ wrapper: Tooltip.Provider }
+	);
+	return ondraft;
+}
+
+it('только при открытии подбирает форму по истории модели и даёт одно объяснение', async () => {
+	vi.mocked(loadTemplateUsage).mockResolvedValue([{ id: 'my', count: 4 }]);
+	vi.mocked(loadTemplates).mockResolvedValue({ version: 1, templates: [basePort] });
+	show();
+	expect(loadTemplateUsage).not.toHaveBeenCalled();
+	expect(loadTemplates).not.toHaveBeenCalled();
+	await click('Чек-лист');
+	expect(loadTemplateUsage).toHaveBeenCalledWith({
+		device_type: 'Ноутбук',
+		brand: 'Lenovo',
+		model: 'X550'
+	});
+	expect(await screen.findByText('Проверка портов')).toBeVisible();
+	expect(screen.getByText('Для Lenovo X550 применяли 4 раза')).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Дефект' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('поздняя рекомендация не вытесняет набранное примечание в общей форме', async () => {
+	const usage = Promise.withResolvers<ChecklistTemplateUsage[]>();
+	vi.mocked(loadTemplateUsage).mockReturnValue(usage.promise);
+	const ondraft = show();
+	await click('Чек-лист');
+	await click('Итоги');
+	await fireEvent.input(screen.getByLabelText('Комментарий для клиента'), {
+		target: { value: 'Поверхностный осмотр' }
+	});
+	usage.resolve([{ id: 'phone', count: 1 }]);
+	await tick();
+	expect(loadTemplateUsage).toHaveBeenCalledOnce();
+	expect(screen.getByText('Ноутбук')).toBeVisible();
+	await click('Сохранить');
+	expect(ondraft.mock.calls[0]![0]).toMatchObject({
+		note: 'Поверхностный осмотр',
+		results: [],
+		template: { id: 'laptop' }
+	});
+});
+
+it('поздний ответ оставляет выбранную вручную форму и доступен в библиотеке', async () => {
+	const usage = Promise.withResolvers<ChecklistTemplateUsage[]>();
+	vi.mocked(loadTemplateUsage).mockReturnValue(usage.promise);
+	show();
+	await click('Чек-лист');
+	await click('Шаблоны');
+	await click('Применить шаблон Универсальный');
+	usage.resolve([{ id: 'phone', count: 2 }]);
+	await tick();
+	expect(screen.getByText('Универсальный')).toBeVisible();
+	await click('Шаблоны');
+	expect(screen.getByText(/Применяли 2 раза/)).toBeVisible();
+	expect(loadTemplateUsage).toHaveBeenCalledOnce();
+});
+
+it('в черновике загружает историю только для открытой библиотеки и не подменяет текущий состав', async () => {
+	vi.mocked(loadTemplateUsage).mockResolvedValue([{ id: 'phone', count: 3 }]);
+	show(mark(blank(basePort), 'one', 'defect', 'Люфт'));
+	await click('Чек-лист');
+	expect(screen.getByRole('textbox')).toHaveValue('Люфт');
+	expect(loadTemplateUsage).not.toHaveBeenCalled();
+	await click('Шаблоны');
+	const library = screen.getByRole('dialog', { name: /Шаблоны чек-листов/ });
+	expect(await within(library).findByText(/Применяли 3 раза/)).toBeVisible();
+	await fireEvent.click(within(library).getByRole('button', { name: 'Закрыть' }));
+	expect(screen.getByRole('textbox')).toHaveValue('Люфт');
+	expect(screen.getByText('Проверка портов')).toBeVisible();
+});
+
+it('при отказе истории можно работать с общей формой, пустое сохранение не создаёт черновик', async () => {
+	vi.mocked(loadTemplateUsage).mockRejectedValue(new Error('Ошибка истории'));
+	const ondraft = show();
+	await click('Чек-лист');
+	expect(await screen.findByText('Ноутбук')).toBeVisible();
+	await click('Сохранить');
+	expect(ondraft).not.toHaveBeenCalled();
+	await click('Итоги');
+	await fireEvent.input(screen.getByLabelText('Комментарий для клиента'), {
+		target: { value: 'По просьбе клиента' }
+	});
+	await click('Сохранить');
+	expect(ondraft.mock.calls[0]![0].note).toBe('По просьбе клиента');
+});
+
+it('не записывает новую пустую выдачу даже через сочетание клавиш', async () => {
+	const onsave = vi.fn();
+	render(
+		ChecklistWizard,
+		{
+			order: order(11, { checklist: blank(basePort) }),
+			media: mediaForTest(),
+			deviceType: 'Ноутбук',
+			brand: 'Lenovo',
+			model: 'X550',
+			readonly: false,
+			onsave,
+			onclose: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Выдача');
+	expect(await screen.findByRole('group', { name: 'USB-C' })).toBeVisible();
+	await fireEvent.keyDown(window, { key: 'Enter', metaKey: isMac(), ctrlKey: !isMac() });
+	expect(onsave).not.toHaveBeenCalled();
+	expect(loadTemplateUsage).not.toHaveBeenCalled();
+});
+
+it('при уточнении расположения из черновика сохраняет ключ, силуэт, ответ, фокус и предупреждение о смене модели', async () => {
+	const draft = mark(blank(basePort), 'one', 'defect', 'Люфт');
+	const ondraft = vi.fn();
+	render(
+		ChecklistButton,
+		{
+			...model,
+			draft,
+			media: mediaForTest(),
+			ondraft,
+			templateChange: { source: basePort, enabled: false, deviceChanged: true }
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Чек-лист');
+	await click('Расположение — USB-C');
+	await click('Добавить слева');
+	await click('Применить');
+	const row = screen.getByRole('group', { name: 'USB-C · слева' });
+	expect(row.contains(document.activeElement)).toBe(true);
+	expect(within(row).getByRole('textbox')).toHaveValue('Люфт');
+	expect(screen.getByText(/Устройство изменилось/)).toBeVisible();
+	expect(screen.getByRole('checkbox')).not.toBeChecked();
+	await click('Сохранить');
+	expect(loadTemplateUsage).not.toHaveBeenCalled();
+	const [result, change] = ondraft.mock.calls[0]!;
+	expect(result.template).toMatchObject({
+		outline: 'laptop',
+		items: [{ key: 'one', position: { side: 'left' } }]
+	});
+	expect(change).toMatchObject({ enabled: false, deviceChanged: true });
+});
+
+it('удаление проверенного гнезда требует подтверждения с названием, статусом и пояснением', async () => {
+	const draft = mark(blank(basePort), 'one', 'defect', 'Люфт');
+	show(draft);
+	await click('Чек-лист');
+	await click('Расположение — USB-C');
+	await click('Добавить слева');
+	await click('Добавить слева');
+	await click('Применить');
+	const dialog = await screen.findByRole('alertdialog');
+	expect(dialog).toHaveTextContent('USB-C');
+	expect(dialog).toHaveTextContent('Дефект');
+	expect(dialog).toHaveTextContent('Люфт');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+	expect(screen.getByRole('textbox')).toHaveValue('Люфт');
+});
+
+it('сохранение как нового шаблона из заказа оставляет дефект на прежнем гнезде', async () => {
+	vi.mocked(saveTemplates).mockImplementation(async (data) => ({ ...data, version: 1 }));
+	const draft = mark(blank(basePort), 'one', 'defect', 'Люфт');
+	const ondraft = show(draft);
+	await click('Чек-лист');
+	await click('Шаблоны');
+	await click('Сохранить как шаблон');
+	await click('Сохранить шаблон');
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(screen.getByRole('textbox')).toHaveValue('Люфт');
+	await click('Добавить разъём');
+	await click('Добавить HDMI');
+	expect(screen.getByRole('checkbox', { name: /Обновить шаблон/ })).toBeChecked();
+	await click('Сохранить');
+	const [saved, change] = ondraft.mock.calls[0]!;
+	const published = vi.mocked(saveTemplates).mock.calls[0]![0].templates[0]!;
+	expect(saved.template.id).toBe(published.id);
+	expect(saved.published_template_id).toBeUndefined();
+	expect(change).toEqual({ source: published, enabled: true });
+});
+
+it.each(['Приём', 'Выдача'])(
+	'после сохранения шаблона из стадии «%s» повторно открытая выдача видит один исправленный дефект',
+	async (stage) => {
+		const intake = mark(blank(basePort), 'one', 'defect', 'Люфт');
+		const outgoing = mark(blank(basePort), 'one', 'ok');
+		const onsave = vi.fn();
+		function open(checklist: Checklist, outgoing_checklist: Checklist) {
+			return render(
+				ChecklistWizard,
+				{
+					order: order(13, { checklist, outgoing_checklist }),
+					media: mediaForTest(),
+					deviceType: 'Ноутбук',
+					brand: 'Lenovo',
+					model: 'X550',
+					readonly: false,
+					onsave,
+					onclose: vi.fn()
+				},
+				{ wrapper: Tooltip.Provider }
+			);
+		}
+		vi.mocked(saveTemplates).mockImplementation(async (data) => ({ ...data, version: 1 }));
+		const first = open(intake, outgoing);
+		if (stage === 'Приём') await click('Приём');
+		await click('Шаблоны');
+		await click('Сохранить как шаблон');
+		await click('Сохранить шаблон');
+		await click('Сохранить');
+		const saved: Checklist = onsave.mock.calls[0]![1];
+		const library = vi.mocked(saveTemplates).mock.calls[0]![0];
+		const published = library.templates[0]!;
+		first.unmount();
+		vi.mocked(loadTemplates).mockResolvedValue(library);
+		if (stage === 'Приём') open(saved, outgoing);
+		else open(intake, saved);
+		await click('Итоги');
+		expect(screen.queryByText('Не перепроверено')).toBeNull();
+		const row = screen.getByRole('row', { name: /USB-C/ });
+		expect(row).toHaveTextContent('Люфт');
+		expect(row).toHaveTextContent('Исправно');
+		expect(saved.template.id).toBe(basePort.id);
+		expect(saved.published_template_id).toBe(published.id);
+		if (stage === 'Приём') await click('Приём');
+		await click('Шаблоны');
+		const current = screen.getByRole('button', { name: 'Применить шаблон ' + published.name });
+		expect(current).toHaveAttribute('aria-current', 'true');
+		await fireEvent.click(current);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		await click('Расположение — USB-C');
+		await click('Добавить справа');
+		await click('Применить');
+		await click('Сохранить');
+		expect(onsave.mock.calls[1]![1]).toMatchObject({
+			template: { id: basePort.id, items: [{ key: 'one', label: 'USB-C · справа' }] },
+			published_template_id: published.id,
+			results: saved.results
+		});
+	}
+);
+
+it('возврат к опубликованной форме при выдаче восстанавливает сравнение с приёмом без ответов чужой формы', async () => {
+	const published = { ...basePort, id: 'saved', name: 'Осмотр модели' };
+	const other = { ...basePort, id: 'other', name: 'Другой осмотр' };
+	vi.mocked(loadTemplates).mockResolvedValue({ version: 1, templates: [published, other] });
+	const onsave = vi.fn();
+	const checklist = {
+		...mark(blank({ ...published, id: basePort.id }), 'one', 'defect', 'Люфт'),
+		published_template_id: 'saved'
+	};
+	render(
+		ChecklistWizard,
+		{
+			order: order(13, { checklist }),
+			media: mediaForTest(),
+			deviceType: 'Ноутбук',
+			brand: 'Lenovo',
+			model: 'X550',
+			readonly: false,
+			onsave,
+			onclose: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Выдача');
+	expect(screen.getByRole('button', { name: 'Дефект' })).toHaveAttribute('aria-pressed', 'false');
+	await click('Шаблоны');
+	const current = screen.getByRole('button', { name: 'Применить шаблон Осмотр модели' });
+	expect(current).toHaveAttribute('aria-current', 'true');
+	await click('Применить шаблон Другой осмотр');
+	expect(screen.queryByText(/При приёме.*Люфт/)).toBeNull();
+	await click('Дефект');
+	await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Повреждён корпус' } });
+	await click('Шаблоны');
+	await click('Применить шаблон Осмотр модели');
+	expect(screen.getByRole('alertdialog')).toHaveTextContent('Повреждён корпус');
+	await click('Заменить');
+	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.getByText(/При приёме.*Люфт/)).toBeVisible();
+	await click('Исправно');
+	await click('Итоги');
+	expect(screen.queryByText('Не перепроверено')).toBeNull();
+	expect(screen.getByRole('row', { name: /USB-C/ })).toHaveTextContent('Люфт');
+	await click('Сохранить');
+	expect(onsave.mock.calls[0]![1].results).toEqual([{ key: 'one', status: 'ok', note: '' }]);
+});
+
+it('в итогах выдачи различает прежнее место перемещённого гнезда и исключённый дефект', async () => {
+	const old = { ...port, label: 'USB-C · слева' };
+	const missing = { ...port, key: 'hdmi', icon: 'hdmi', label: 'HDMI · справа' };
+	const moved = {
+		...port,
+		label: 'USB-C · сзади',
+		position: { side: 'back' as const, offset: 3000 }
+	};
+	const intake = mark(
+		mark(blank({ ...basePort, items: [old, missing] }), 'one', 'defect', 'Люфт'),
+		'hdmi',
+		'defect',
+		'Нет сигнала'
+	);
+	const outgoing = mark(blank({ ...basePort, items: [moved] }), 'one', 'ok');
+	render(
+		ChecklistWizard,
+		{
+			order: order(12, { checklist: intake, outgoing_checklist: outgoing }),
+			media: mediaForTest(),
+			deviceType: 'Ноутбук',
+			brand: 'Lenovo',
+			model: 'X550',
+			readonly: false,
+			onsave: vi.fn(),
+			onclose: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Итоги');
+	const row = screen.getByRole('row', { name: /USB-C · сзади/ });
+	expect(row).toHaveTextContent('USB-C · слева');
+	expect(row).toHaveTextContent('Люфт');
+	const removed = screen.getByRole('row', { name: /HDMI · справа/ });
+	expect(removed).toHaveTextContent('Нет сигнала');
+	expect(removed).toHaveTextContent('Не перепроверено');
+	expect(screen.getByText('Проверено · 1')).toBeVisible();
+});
+
+it('счётчик «Проверено» на кнопке не включает пропуски и отсутствующие пункты', () => {
+	const sheet = mark(blank(basePort), 'one', 'skipped');
+	show(sheet);
+	expect(screen.getByText(/Проверено · 0 из 1/)).toBeVisible();
+});
 
 it('перед возвратом к исходному шаблону спрашивает о потере добавленного пункта без отметки', async () => {
 	const base = builtins.find((t) => t.id === 'laptop')!;
@@ -143,6 +505,28 @@ it('после повторного приёма задним числом вы�
 	await fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
 	expect(screen.getByRole('group', { name: 'Звук' })).toBeVisible();
 	expect(screen.getByRole('button', { name: 'Исправно' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('начало новой выдачи по гарантии переносит только состав без служебного комментария и не затирает прошлый осмотр', async () => {
+	const { onsave } = reopen();
+	await click('Выдача');
+	await click('Начать заново');
+	await click('Итоги');
+	const note = screen.getByLabelText('Комментарий для клиента');
+	expect(note).toHaveValue('');
+	expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+	await fireEvent.keyDown(window, { key: 'Enter', metaKey: isMac(), ctrlKey: !isMac() });
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(onsave).not.toHaveBeenCalled();
+	await fireEvent.input(note, { target: { value: 'Ограниченный осмотр' } });
+	await click('Сохранить');
+	await click('Заменить');
+	expect(onsave.mock.calls[0]![1]).toMatchObject({
+		template: { id: 'one' },
+		results: [],
+		photos: [],
+		note: 'Ограниченный осмотр'
+	});
 });
 
 it('Ctrl/⌘+Enter в окне камеры не закрывает мастер под ним', async () => {

@@ -1,6 +1,6 @@
 import type { ChecklistItem } from '$api/ChecklistItem';
 import { sameValue } from '#lib/orders/merge.js';
-import { samePortPosition } from './positions.js';
+import { isPort, outlines, portName, samePortPosition, sides } from './positions.js';
 import { parseLocalDateTime, dayNumber } from '#lib/format/date.js';
 import type { Order } from '$api/Order';
 import type { Checklist } from '$api/Checklist';
@@ -24,6 +24,12 @@ export const blank = (template: ChecklistTemplate): Checklist => ({
 	note: ''
 });
 
+export function restartInspection(source: Checklist): Checklist {
+	const next = blank(source.template);
+	if (source.published_template_id) next.published_template_id = source.published_template_id;
+	return next;
+}
+
 export function summary(sheet: Checklist) {
 	const counts = {
 		ok: 0,
@@ -33,12 +39,22 @@ export function summary(sheet: Checklist) {
 		pending: sheet.template.items.length - sheet.results.length
 	};
 	for (const r of sheet.results) counts[r.status]++;
-	return counts;
+	return { ...counts, checked: counts.ok + counts.defect };
 }
 
-export function mark(sheet: Checklist, key: string, status: Status | null, note = ''): Checklist {
+export function mark(
+	sheet: Checklist,
+	key: string,
+	status: Status | null,
+	note?: string
+): Checklist {
 	const results = sheet.results.filter((r) => r.key !== key);
-	if (status) results.push({ key, status, note });
+	if (status)
+		results.push({
+			key,
+			status,
+			note: note ?? sheet.results.find((r) => r.key === key)?.note ?? ''
+		});
 	return { ...sheet, results };
 }
 
@@ -52,12 +68,27 @@ export function skipRemaining(sheet: Checklist, reason: string): Checklist {
 	};
 }
 
-function sameItem(a: ChecklistItem, b: ChecklistItem) {
-	return a.key === b.key && (a.label === b.label || samePortPosition(a, b));
+function sameItem(a: ChecklistItem, b: ChecklistItem, sameTemplate: boolean) {
+	if (a.key !== b.key || a.group !== b.group || a.icon !== b.icon) return false;
+	if (!isPort(a)) return a.label === b.label;
+	if (!sameTemplate) return false;
+	// Точное место меняется при перестановке, ключ остаётся у гнезда. Для старых форм
+	// без координат сохраняем сопоставление по стороне и номеру.
+	return a.position || b.position
+		? portName(a) === portName(b)
+		: a.label === b.label || samePortPosition(a, b);
 }
 
-export function previousResult(previous: Checklist | null | undefined, item: ChecklistItem) {
-	if (previous?.template.items.some((i) => sameItem(i, item)))
+export function previousResult(
+	previous: Checklist | null | undefined,
+	item: ChecklistItem,
+	templateId = previous?.template.id
+) {
+	if (!previous) return;
+	// После смены формы на выдаче связь с опубликованной копией остаётся в приёме.
+	const sameTemplate =
+		previous.template.id === templateId || previous.published_template_id === templateId;
+	if (previous.template.items.some((i) => sameItem(i, item, sameTemplate)))
 		return previous.results.find((r) => r.key === item.key);
 }
 
@@ -72,6 +103,7 @@ export function currentIntake(
 export function sameInspection(a: Checklist, b: Checklist) {
 	return (
 		sameValue(a.template, b.template) &&
+		a.published_template_id === b.published_template_id &&
 		a.note === b.note &&
 		sameValue(a.photos, b.photos) &&
 		a.results.length === b.results.length &&
@@ -84,16 +116,47 @@ export function sameInspection(a: Checklist, b: Checklist) {
 	);
 }
 
-export function changeTemplate(sheet: Checklist, template: ChecklistTemplate): Checklist {
+export type TemplateAction = 'local' | 'position' | 'library' | 'published';
+
+export function changeTemplate(
+	sheet: Checklist,
+	template: ChecklistTemplate,
+	action: TemplateAction | 'publishDraft' = 'local'
+): Checklist {
+	// Опубликованный из заказа шаблон имеет свой идентификатор в библиотеке.
+	// Обе проверки должны сохранить общий исходный идентификатор для сравнения гнёзд.
+	const linked = action === 'published' || template.id === sheet.published_template_id;
+	const sameTemplate = linked || action === 'publishDraft' || sheet.template.id === template.id;
 	const results = sheet.results.filter((r) =>
 		template.items.some(
-			(i) => i.key === r.key && sheet.template.items.some((old) => sameItem(old, i))
+			(i) => i.key === r.key && sheet.template.items.some((old) => sameItem(old, i, sameTemplate))
 		)
 	);
-	return { ...sheet, template, results };
+	if (linked)
+		return {
+			...sheet,
+			template: { ...template, id: sheet.template.id },
+			published_template_id: template.id,
+			results
+		};
+	const next = { ...sheet, template, results };
+	if (!sameTemplate || action === 'library' || action === 'publishDraft')
+		delete next.published_template_id;
+	return next;
 }
 
 const text = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+
+function validPosition({ position }: ChecklistItem) {
+	return (
+		position === undefined ||
+		(!!position &&
+			sides.some((s) => s.key === position.side) &&
+			Number.isInteger(position.offset) &&
+			position.offset >= 0 &&
+			position.offset <= 10000)
+	);
+}
 
 export function readTemplate(raw: unknown): ChecklistTemplate | null {
 	if (!raw || typeof raw !== 'object') return null;
@@ -101,12 +164,16 @@ export function readTemplate(raw: unknown): ChecklistTemplate | null {
 	if (
 		!text(t.id) ||
 		!text(t.name) ||
-		(t.device !== undefined &&
-			(!t.device || ![t.device.device_type, t.device.brand, t.device.model].every(text))) ||
+		(t.outline !== undefined && !Object.hasOwn(outlines, t.outline)) ||
+		(t.other_devices !== undefined &&
+			(!Array.isArray(t.other_devices) || (t.other_devices.length > 0 && !t.device))) ||
+		![...(t.device === undefined ? [] : [t.device]), ...(t.other_devices ?? [])].every(
+			(d) => d && [d.device_type, d.brand, d.model].every(text)
+		) ||
 		!Array.isArray(t.items) ||
 		!t.items.length ||
 		t.items.length > 48 ||
-		!t.items.every((i) => i && [i.key, i.label, i.group, i.icon].every(text))
+		!t.items.every((i) => i && [i.key, i.label, i.group, i.icon].every(text) && validPosition(i))
 	)
 		return null;
 	if (new Set(t.items.map((i) => i.key)).size !== t.items.length) return null;
@@ -122,6 +189,8 @@ export function readChecklist(raw: unknown): Checklist | null {
 	const keys = new Set(t.items.map((i) => i.key));
 	if (
 		typeof s.note !== 'string' ||
+		(s.published_template_id !== undefined &&
+			(!text(s.published_template_id) || Array.from(s.published_template_id).length > 64)) ||
 		!Array.isArray(s.results) ||
 		!s.results.every(
 			(r) => r && keys.delete(r.key) && statuses.includes(r.status) && typeof r.note === 'string'
@@ -130,6 +199,7 @@ export function readChecklist(raw: unknown): Checklist | null {
 		return null;
 	if (
 		!Array.isArray(s.photos) ||
+		s.photos.length > 12 ||
 		!s.photos.every(
 			(p) =>
 				p &&

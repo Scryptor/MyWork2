@@ -1,12 +1,14 @@
 import { render, screen, within, fireEvent, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ChecklistDevice } from '$api/ChecklistDevice';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 import type { ChecklistTemplates } from '$api/ChecklistTemplates';
+import type { ChecklistTemplateUsage } from '$api/ChecklistTemplateUsage';
 import { ApiError } from '#lib/api/client.js';
-import { loadTemplates, saveTemplates } from '#lib/api/checklists.js';
+import { loadTemplates, loadTemplateUsage, saveTemplates } from '#lib/api/checklists.js';
 import { builtins } from './catalog.js';
 import { combineTemplates } from './suggestions.js';
 import TemplateLibrary from './TemplateLibrary.svelte';
@@ -14,7 +16,11 @@ import TemplateLibrary from './TemplateLibrary.svelte';
 const can = vi.hoisted(() => vi.fn());
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can } }));
 vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn(async () => []) }));
-vi.mock('#lib/api/checklists.js', () => ({ loadTemplates: vi.fn(), saveTemplates: vi.fn() }));
+vi.mock('#lib/api/checklists.js', () => ({
+	loadTemplates: vi.fn(),
+	saveTemplates: vi.fn(),
+	loadTemplateUsage: vi.fn()
+}));
 
 const original: ChecklistTemplate = { id: 'a', name: 'Киоск', items: [builtins[0]!.items[0]!] };
 const other = { ...original, id: 'b', name: 'Браслет' };
@@ -23,15 +29,17 @@ function show(
 	settings = true,
 	current: ChecklistTemplate = original,
 	device?: ChecklistDevice,
-	stored: ChecklistTemplate[] = [original]
+	stored: ChecklistTemplate[] = [original],
+	usage?: ChecklistTemplateUsage[]
 ) {
 	const onchange = vi.fn<(v: ChecklistTemplates) => void>();
-	const onselect = vi.fn<(v: ChecklistTemplate) => void>();
+	const onselect = vi.fn<(v: ChecklistTemplate, mode?: 'local' | 'published') => void>();
 	render(
 		TemplateLibrary,
 		{
 			settings,
 			device,
+			usage,
 			library: { templates: stored, version: 1 },
 			current,
 			templates: combineTemplates(stored),
@@ -382,4 +390,115 @@ it('при неполных данных о модели сохраняет вы
 	await submit();
 	await waitFor(() => expect(onselect).toHaveBeenCalled());
 	expect(onselect.mock.calls[0]![0].device).toBeUndefined();
+});
+
+it('показывает назначения до истории и число применений, находит вторую модель', async () => {
+	const shared = { ...linked, other_devices: [{ ...device, brand: 'Lenovo', model: 'X550' }] };
+	show(
+		false,
+		original,
+		shared.other_devices[0],
+		[other, shared],
+		[
+			{ id: 'b', count: 7 },
+			{ id: 'a', count: 2 }
+		]
+	);
+	const choices = await screen.findAllByLabelText(/^Применить шаблон /);
+	expect(choices[0]).toHaveAccessibleName('Применить шаблон Киоск');
+	expect(choices[0]).toHaveTextContent(/Назначен.*2 раза/);
+	expect(choices[0]).toHaveTextContent('Lenovo X550');
+	expect(choices[1]).toHaveAccessibleName('Применить шаблон Браслет');
+	expect(choices[1]).toHaveTextContent(/применяли 7 раз/i);
+	await fireEvent.input(screen.getByLabelText('Найти шаблон'), {
+		target: { value: 'x550 lenovo' }
+	});
+	expect(screen.getByText('1 из 13')).toBeVisible();
+	expect(screen.getByLabelText('Применить шаблон Киоск')).toBeVisible();
+	await fireEvent.input(screen.getByLabelText('Найти шаблон'), {
+		target: { value: 'x550 Орион' }
+	});
+	expect(screen.getByText('0 из 13')).toBeVisible();
+});
+
+it('явная копия в настройках сохраняет силуэт и точку, даёт гнезду собственный ключ', async () => {
+	const item = {
+		key: 'port',
+		icon: 'hdmi',
+		group: 'Разъёмы',
+		label: 'HDMI · слева',
+		position: { side: 'left' as const, offset: 222 }
+	};
+	const source = { ...linked, outline: 'desktop' as const, items: [item] };
+	const { onchange } = show(true, original, undefined, [source]);
+	await click('Копировать Киоск');
+	await submit();
+	await waitFor(() => expect(onchange).toHaveBeenCalled());
+	const copy = onchange.mock.calls[0]![0].templates[1]!;
+	expect(copy.outline).toBe('desktop');
+	expect(copy.items[0]).toMatchObject({ position: item.position, label: item.label });
+	expect(copy.items[0]!.key).not.toBe(item.key);
+	expect(copy.device).toBeUndefined();
+});
+
+it('сохранение состава заказа сохраняет точки и силуэт, не меняет связь гнезда с ответом', async () => {
+	const item = {
+		key: 'port',
+		icon: 'hdmi',
+		group: 'Разъёмы',
+		label: 'HDMI · слева',
+		position: { side: 'left' as const, offset: 123 }
+	};
+	const { onselect } = show(false, { ...original, items: [item], outline: 'tablet' }, device);
+	await click('Сохранить как шаблон');
+	await submit();
+	await waitFor(() => expect(onselect).toHaveBeenCalled());
+	expect(onselect).toHaveBeenCalledWith(
+		expect.objectContaining({ outline: 'tablet', items: [item], device }),
+		'published'
+	);
+});
+
+it('в настройках запрашивает частоту только после выбора модели и не подменяет ответ запоздалым', async () => {
+	const second = { ...device, model: 'X560' };
+	const first = Promise.withResolvers<ChecklistTemplateUsage[]>();
+	vi.mocked(loadTemplateUsage)
+		.mockReturnValueOnce(first.promise)
+		.mockResolvedValueOnce([{ id: 'a', count: 11 }]);
+	show(true, original, undefined, [
+		{ ...linked, other_devices: [second] },
+		{ ...other, device: { ...second, brand: 'ОРИОН' } }
+	]);
+	expect(loadTemplateUsage).not.toHaveBeenCalled();
+	const select = screen.queryByRole('combobox', { name: 'Применения по модели' });
+	expect(select).toBeVisible();
+	const choose = async (label: string) => {
+		select!.focus();
+		await userEvent.keyboard('{Enter}');
+		const options = await screen.findAllByRole('option', { hidden: true });
+		expect(options).toHaveLength(3);
+		await userEvent.click(options.find((o) => o.textContent?.includes(label))!);
+	};
+	await choose('Серия 3');
+	await choose('X560');
+	expect(loadTemplateUsage).toHaveBeenLastCalledWith(second);
+	const card = () => screen.getByLabelText('Редактировать Киоск');
+	await waitFor(() => expect(card()).toHaveTextContent(/применяли 11 раз/i));
+	first.resolve([{ id: 'a', count: 1 }]);
+	await first.promise;
+	await tick();
+	expect(card()).toHaveTextContent(/применяли 11 раз/i);
+	await choose('Все модели');
+	expect(card()).not.toHaveTextContent(/применяли/i);
+	expect(loadTemplateUsage).toHaveBeenCalledTimes(2);
+});
+
+it('при копировании встроенного шаблона сохраняет его силуэт под новым идентификатором', async () => {
+	const { onchange } = show();
+	await click('Копировать Ноутбук');
+	await submit();
+	await waitFor(() => expect(onchange).toHaveBeenCalled());
+	const copy = onchange.mock.calls[0]![0].templates[1]!;
+	expect(copy.outline).toBe('laptop');
+	expect(copy.items.find((i) => i.icon === 'usb-c')?.key).not.toBe('usb-c');
 });

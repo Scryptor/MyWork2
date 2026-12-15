@@ -3,6 +3,7 @@
 mod common;
 
 use axum::http::Method;
+use chrono::Duration;
 use common::{Listen, apis, create_order, new_order};
 use mw_domain::permission::Permission;
 use serde_json::{Value, json};
@@ -26,6 +27,244 @@ fn model_template() -> Value {
     form["id"] = json!("phone-a");
     form["device"] = json!({"device_type":"Телефон","brand":"Марка","model":"Модель А"});
     form
+}
+
+#[tokio::test]
+async fn checklist_layout_roundtrip() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let put = async |token: &str, version: u64, form: &Value| {
+            t.send(
+                Method::PUT,
+                PATH,
+                Some(token),
+                Some(json!({"version":version,"templates":[template(),form]})),
+            )
+            .await
+        };
+        let mut form = model_template();
+        form["outline"] = json!("phone");
+        form["other_devices"] =
+            json!([{"device_type":"Телефон","brand":"Марка","model":"Модель Б"}]);
+        form["items"][0]["position"] = json!({"side":"left","offset":2500});
+        assert_eq!(put(&clerk, 0, &form).await.status, 403);
+        let saved = put(&admin, 0, &form).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        assert_eq!(saved.body["templates"], json!([template(), form]));
+        assert_eq!(put(&admin, 0, &form).await.body, saved.body);
+        let library = t.get(PATH, Some(&clerk)).await.body;
+        assert_eq!(library, saved.body);
+        assert_eq!(
+            library["templates"][1]["items"][0]["position"]["offset"],
+            2500
+        );
+
+        let mut input = new_order("Тестов", "", "Марка", "Модель Б");
+        input["checklist"] = checklist();
+        input["checklist"]["template"] = form.clone();
+        let order = create_order(&t, &clerk, input.clone()).await;
+        assert_eq!(order["checklist"], input["checklist"]);
+        let post = async |data: &Value| {
+            t.send(
+                Method::POST,
+                "/api/v1/orders",
+                Some(&clerk),
+                Some(data.clone()),
+            )
+            .await
+            .status
+        };
+        let mut duplicate = form.clone();
+        duplicate["other_devices"][0]["model"] = json!("   мОДЕЛЬ   а ");
+        assert_eq!(put(&admin, 1, &duplicate).await.status, 422);
+        input["checklist"]["template"] = duplicate;
+        assert_eq!(post(&input).await, 422);
+        input["checklist"]["template"] = form.clone();
+        input["checklist"]["published_template_id"] = json!(" ");
+        assert_eq!(post(&input).await, 422);
+        let mut orphan = form.clone();
+        orphan.as_object_mut().unwrap().remove("device");
+        assert_eq!(put(&admin, 1, &orphan).await.status, 422);
+        let mut incomplete = form.clone();
+        incomplete["other_devices"][0]["brand"] = json!(" ");
+        assert_eq!(put(&admin, 1, &incomplete).await.status, 422);
+        let mut invalid = form.clone();
+        invalid["outline"] = json!("unknown");
+        assert_eq!(put(&admin, 1, &invalid).await.status, 400);
+        for (position, status) in [
+            (json!({"side":"middle","offset":5}), 400),
+            (json!({"side":"left","offset":-1}), 400),
+            (json!({"side":"left","offset":1.5}), 400),
+            (json!({"side":"right","offset":10001}), 422),
+            (Value::Null, 400),
+        ] {
+            let mut bad = form.clone();
+            bad["items"][0]["position"] = position;
+            assert_eq!(put(&admin, 1, &bad).await.status, status);
+        }
+        for (version, offset) in [(1, 0), (2, 10000)] {
+            form["items"][0]["position"]["offset"] = json!(offset);
+            assert_eq!(
+                put(&admin, version, &form).await.body["version"],
+                version + 1
+            );
+        }
+        let url = format!("/api/v1/orders/{}", order["id"]);
+        assert_eq!(
+            t.get(&url, Some(&clerk)).await.body["checklist"],
+            order["checklist"]
+        );
+    }
+}
+
+const USAGE: &str =
+    "/api/v1/checklist-templates/usage?device_type=+Laptop+&brand=LENOVO&model=+X550";
+
+fn laptop_order(id: &str) -> Value {
+    let mut data = new_order("Тестов", "", "Lenovo", "x550");
+    data["device_type"] = json!("laptop");
+    data["checklist"] = checklist();
+    data["checklist"]["template"] = laptop_template(id);
+    data
+}
+
+fn laptop_template(id: &str) -> Value {
+    let mut form = template();
+    form["name"] = json!("Ноутбук");
+    form["id"] = json!(id);
+    form
+}
+
+#[tokio::test]
+async fn model_usage_follows_saved_orders() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        assert_eq!(t.get(USAGE, None).await.status, 401);
+        let usage = async || {
+            let response = t.get(USAGE, Some(&clerk)).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            response.body
+        };
+        assert_eq!(usage().await, json!([]));
+        assert_eq!(
+            t.get(
+                "/api/v1/checklist-templates/usage?brand=Lenovo&model=X550",
+                Some(&clerk)
+            )
+            .await
+            .status,
+            400
+        );
+        assert_eq!(
+            t.get(&USAGE.replace("X550", ""), Some(&clerk)).await.status,
+            422
+        );
+        let fast = laptop_template("fast");
+        let library = json!({"version":0,"templates":[fast,laptop_template("full")]});
+        assert_eq!(
+            t.send(Method::PUT, PATH, Some(&admin), Some(library))
+                .await
+                .status,
+            200
+        );
+        let first = create_order(&t, &clerk, laptop_order("fast")).await;
+        t.clock.advance(Duration::minutes(1));
+        let complete = create_order(&t, &clerk, laptop_order("full")).await;
+        let by_date = json!([{"id":"full","count":1},{"id":"fast","count":1}]);
+        assert_eq!(usage().await, by_date);
+        let mut data = laptop_order("fast");
+        data["request_key"] = json!("repeated");
+        let repeated = create_order(&t, &clerk, data.clone()).await;
+        assert_eq!(create_order(&t, &clerk, data).await["id"], repeated["id"]);
+
+        for (field, value) in [
+            ("model", "X550A"),
+            ("brand", "Другая"),
+            ("device_type", "Планшет"),
+        ] {
+            let mut other = laptop_order("full");
+            other[field] = json!(value);
+            create_order(&t, &clerk, other).await;
+        }
+        let by_count = json!([{"id":"fast","count":2},{"id":"full","count":1}]);
+        assert_eq!(usage().await, by_count);
+        let patch = async |order: &Value, data: Value| {
+            let url = format!(
+                "/api/v1/orders/{}?version={}",
+                order["id"], order["version"]
+            );
+            let saved = t.send(Method::PATCH, &url, Some(&admin), Some(data)).await;
+            assert_eq!(saved.status, 200, "{}", saved.body);
+            saved.body
+        };
+        let outgoing = json!({"outgoing_checklist":complete["checklist"]});
+        let updated = patch(&first, outgoing.clone()).await;
+        assert_eq!(patch(&first, outgoing).await, updated);
+        assert_eq!(usage().await, by_count);
+        patch(&repeated, json!({"model":"X550A"})).await;
+        assert_eq!(usage().await, by_date);
+        patch(&updated, json!({"checklist":complete["checklist"]})).await;
+        assert_eq!(usage().await, json!([{"id":"full","count":2}]));
+        let url = format!("/api/v1/orders/{}?version=1", complete["id"]);
+        assert_eq!(
+            t.send(Method::DELETE, &url, Some(&admin), None)
+                .await
+                .status,
+            204
+        );
+        assert_eq!(usage().await, json!([{"id":"full","count":1}]));
+        let saved = json!({"version":1,"templates":[fast]});
+        assert_eq!(
+            t.send(Method::PUT, PATH, Some(&admin), Some(saved))
+                .await
+                .status,
+            200
+        );
+        // Удалённую форму не заменяем другой с тем же названием.
+        assert_eq!(usage().await, json!([]));
+    }
+}
+
+#[tokio::test]
+async fn published_copy_counts_only_after_successful_publication() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let mut input = laptop_order("laptop");
+        input["checklist"]["published_template_id"] = json!("copy");
+        input["request_key"] = json!("copy-intake");
+        let order = create_order(&t, &clerk, input.clone()).await;
+        assert_eq!(order["checklist"], input["checklist"]);
+        let source = json!([{"id":"laptop","count":1}]);
+        assert_eq!(t.get(USAGE, Some(&clerk)).await.body, source);
+        let library = json!({"version":0,"templates":[laptop_template("copy")]});
+        let publish = async |token: &str| {
+            t.send(Method::PUT, PATH, Some(token), Some(library.clone()))
+                .await
+        };
+        assert_eq!(publish(&clerk).await.status, 403);
+        assert_eq!(
+            t.get(PATH, Some(&admin)).await.body,
+            json!({"version":0,"templates":[]})
+        );
+        assert_eq!(t.get(USAGE, Some(&clerk)).await.body, source);
+        assert_eq!(publish(&admin).await.status, 200);
+        assert_eq!(create_order(&t, &clerk, input).await["id"], order["id"]);
+        assert_eq!(
+            t.get(USAGE, Some(&clerk)).await.body,
+            json!([{"id":"copy","count":1}])
+        );
+        let empty = json!({"version":1,"templates":[]});
+        assert_eq!(
+            t.send(Method::PUT, PATH, Some(&admin), Some(empty))
+                .await
+                .status,
+            200
+        );
+        assert_eq!(t.get(USAGE, Some(&clerk)).await.body, source);
+    }
 }
 
 #[tokio::test]

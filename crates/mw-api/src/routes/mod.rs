@@ -148,6 +148,7 @@ fn catalog_routes() -> OpenApiRouter<AppState> {
             catalogs::checklist_templates,
             catalogs::save_checklist_templates
         ))
+        .routes(routes!(catalogs::checklist_template_usage))
         .routes(routes!(catalogs::list_statuses, catalogs::create_status))
         .routes(routes!(catalogs::update_status))
         .routes(routes!(catalogs::reorder_statuses))

@@ -69,6 +69,7 @@
 		attemptOf,
 		emptyDraft,
 		claimDraft,
+		checkTemplateDevice,
 		finishClientName,
 		INTAKE_DRAFT_KEY,
 		intakeStatuses,
@@ -79,6 +80,7 @@
 		parseDraft,
 		photoLock,
 		photosMayBeOrders,
+		prepareTemplatePublication,
 		readRecord,
 		selectedMalfunctions,
 		startsAnotherOrder,
@@ -254,6 +256,7 @@
 		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
 		written = JSON.stringify(next);
 		draft = next;
+		rememberDevice();
 		attempted = false;
 		pending = { completeness: '', condition: '' };
 		submitError = null;
@@ -468,10 +471,23 @@
 		leave();
 		void orderPanel.open(id);
 	}
+	// Первое заполнение пустого поля — один ввод, сколько бы букв ни набрал сотрудник.
+	type DeviceField = 'deviceType' | 'brand' | 'model';
+	let previousDevice: Pick<IntakeDraft, DeviceField>;
+	function rememberDevice() {
+		const { deviceType, brand, model } = draft;
+		previousDevice = { deviceType, brand, model };
+	}
+	function editDevice(field: DeviceField, value: string) {
+		draft[field] = value;
+		checkTemplateDevice(draft, previousDevice);
+	}
 	function reuseDevice(order: Pick<OrderListItem, 'device_type' | 'brand' | 'model'>) {
 		draft.deviceType = order.device_type;
 		draft.brand = order.brand;
 		draft.model = order.model;
+		checkTemplateDevice(draft, previousDevice);
+		rememberDevice();
 		void focusField(missing[0] ?? 'malfunction');
 	}
 
@@ -606,7 +622,8 @@
 		submitError = null;
 		serverErrors = {};
 		// What is sent is what this device keeps: Esc right now leaves the same draft.
-		if (finishClientName(draft)) keep();
+		prepareTemplatePublication(draft, app.can('settings_manage'));
+		if (finishClientName(draft) || draft.checklist) keep();
 		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
@@ -795,6 +812,7 @@
 							ondraft={(value, change) => {
 								draft.checklist = value;
 								draft.templateChange = change;
+								rememberDevice();
 								if (!value) printChecklist = false;
 								keep();
 							}}
@@ -807,7 +825,9 @@
 						label={t.deviceType}
 						required
 						items={typeItems}
-						bind:value={draft.deviceType}
+						bind:value={() => draft.deviceType, (v) => editDevice('deviceType', v)}
+						onblur={rememberDevice}
+						onselect={rememberDevice}
 						error={errors.deviceType}
 					/>
 					<Combobox
@@ -815,7 +835,9 @@
 						label={t.brand}
 						required={strict}
 						items={brandItems}
-						bind:value={draft.brand}
+						bind:value={() => draft.brand, (v) => editDevice('brand', v)}
+						onblur={rememberDevice}
+						onselect={rememberDevice}
 						error={errors.brand}
 					/>
 					<Combobox
@@ -823,7 +845,9 @@
 						label={t.model}
 						required={strict}
 						items={modelItems}
-						bind:value={draft.model}
+						bind:value={() => draft.model, (v) => editDevice('model', v)}
+						onblur={rememberDevice}
+						onselect={rememberDevice}
 						error={errors.model}
 					/>
 				</div>
@@ -833,8 +857,16 @@
 							draft.templateChange.source,
 							modelDevice(draft.deviceType, draft.brand, draft.model)
 						)}
-						hint="Для всей мастерской. Отметки, комментарии и фото останутся в заказе."
-						bind:checked={draft.templateChange.enabled}
+						hint={draft.templateChange.deviceChanged
+							? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
+							: 'Для всей мастерской. Отметки, комментарии и фото останутся в заказе.'}
+						bind:checked={
+							() => !!draft.templateChange?.enabled,
+							(enabled) => {
+								if (draft.templateChange)
+									draft.templateChange = { source: draft.templateChange.source, enabled };
+							}
+						}
 					/>
 				{/if}
 				{#if intake.isOpen && draft.model.trim() && app.can('stock_view')}

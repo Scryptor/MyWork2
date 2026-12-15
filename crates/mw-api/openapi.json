@@ -1349,6 +1349,77 @@
         ]
       }
     },
+    "/api/v1/checklist-templates/usage": {
+      "get": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Применения шаблонов при приёме указанной модели, по частоте и дате приёма.",
+        "operationId": "checklist_template_usage",
+        "parameters": [
+          {
+            "name": "device_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Шаблоны и число применений",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChecklistTemplateUsage"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/clients": {
       "get": {
         "tags": [
@@ -12606,7 +12677,7 @@
       },
       "Checklist": {
         "type": "object",
-        "description": "Шаблон копируется целиком, поскольку справочник можно изменить после приёма.\nОтсутствие результата означает, что пункт ещё не заполняли.",
+        "description": "Шаблон копируется целиком, поскольку справочник можно изменить после приёма.\nОтсутствие результата означает, что пункт ещё не заполняли.\nПри публикации отдельной копии после приёма её идентификатор передают в published_template_id.",
         "required": [
           "template",
           "results",
@@ -12622,6 +12693,11 @@
             "items": {
               "$ref": "#/components/schemas/ChecklistPhoto"
             }
+          },
+          "published_template_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
           },
           "results": {
             "type": "array",
@@ -12683,9 +12759,29 @@
           },
           "label": {
             "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/ChecklistPosition"
           }
         },
         "additionalProperties": false
+      },
+      "ChecklistOutline": {
+        "type": "string",
+        "description": "Имена силуэтов совпадают с идентификаторами встроенных шаблонов.",
+        "enum": [
+          "phone",
+          "laptop",
+          "tablet",
+          "console",
+          "desktop",
+          "display",
+          "watch",
+          "headphones",
+          "speaker",
+          "camera",
+          "universal"
+        ]
       },
       "ChecklistPhoto": {
         "type": "object",
@@ -12725,6 +12821,26 @@
         },
         "additionalProperties": false
       },
+      "ChecklistPosition": {
+        "type": "object",
+        "description": "Координата вдоль стороны в направлении нумерации гнёзд.",
+        "required": [
+          "side",
+          "offset"
+        ],
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 0
+          },
+          "side": {
+            "$ref": "#/components/schemas/ChecklistSide"
+          }
+        },
+        "additionalProperties": false
+      },
       "ChecklistResult": {
         "type": "object",
         "required": [
@@ -12744,6 +12860,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChecklistSide": {
+        "type": "string",
+        "enum": [
+          "left",
+          "right",
+          "front",
+          "back",
+          "top",
+          "bottom"
+        ]
       },
       "ChecklistStamp": {
         "type": "object",
@@ -12787,7 +12914,7 @@
         "properties": {
           "device": {
             "$ref": "#/components/schemas/ChecklistDevice",
-            "description": "У универсальных шаблонов привязка отсутствует."
+            "description": "Первая модель, остальные перечислены в other_devices.\nУ универсальных шаблонов привязка отсутствует."
           },
           "id": {
             "type": "string"
@@ -12800,9 +12927,36 @@
           },
           "name": {
             "type": "string"
+          },
+          "other_devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecklistDevice"
+            }
+          },
+          "outline": {
+            "$ref": "#/components/schemas/ChecklistOutline"
           }
         },
         "additionalProperties": false
+      },
+      "ChecklistTemplateUsage": {
+        "type": "object",
+        "description": "Число действующих заказов с осмотром по этой форме при приёме.",
+        "required": [
+          "id",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          }
+        }
       },
       "ChecklistTemplates": {
         "type": "object",

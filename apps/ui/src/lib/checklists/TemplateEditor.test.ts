@@ -3,7 +3,9 @@ import { Tooltip } from 'bits-ui';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
+import { display } from '#lib/design/prefs.svelte.js';
 import { builtins, catalog } from './catalog.js';
+import { portPositions } from './positions.js';
 import TemplateEditor from './TemplateEditor.svelte';
 import CheckIcon from './CheckIcon.svelte';
 
@@ -50,8 +52,43 @@ it('добавляет порт из справочника и сохраняе�
 		['USB-C справа', 'usb-c']
 	]);
 	expect(new Set(saved.items.map((i) => i.key)).size).toBe(2);
-	expect(saved.items[0]).toEqual({ key: 'usb-c', label: 'USB-C', icon: 'usb-c', group: 'Разъёмы' });
+	expect(saved.items[0]).toEqual({
+		key: expect.any(String),
+		label: 'USB-C',
+		icon: 'usb-c',
+		group: 'Разъёмы'
+	});
+	expect(saved.items[0]!.key).not.toBe('usb-c');
 });
+
+it.each([
+	[1, 2, 3],
+	[2, 3, 1]
+])(
+	'при копировании USB-C № %i рядом с № %i даёт копии свободный номер %i на той же стороне',
+	async (first, second, free) => {
+		const items = [first, second].map((number) => ({
+			key: 'port-' + number,
+			label: 'USB-C · слева ' + number,
+			icon: 'usb-c',
+			group: 'Разъёмы',
+			position: { side: 'left' as const, offset: number * 2000 }
+		}));
+		const save = editor({ id: 'my', name: 'Порты', items });
+		await click('Копировать USB-C · слева ' + first);
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Добавить' })
+		);
+		await fireEvent.click(button('Сохранить шаблон'));
+		const saved = save.mock.calls[0]![0].items;
+		const copy = saved[1]!;
+		expect(copy.label).toBe('USB-C · слева ' + free);
+		expect(copy.position).toBeUndefined();
+		expect(portPositions(saved).get(copy.key)?.side).toBe('left');
+		expect(new Set(saved.map((i) => i.key)).size).toBe(3);
+		expect([saved[0], saved[2]]).toEqual(items);
+	}
+);
 
 it('создаёт свою проверку, не пропускает пустое имя и позволяет выбрать значок', async () => {
 	const user = userEvent.setup();
@@ -201,4 +238,109 @@ it('сохраняет встроенный шаблон без привязки
 		{ wrapper: Tooltip.Provider }
 	);
 	expect(screen.queryByRole('checkbox', { name: /Предлагать/ })).toBeNull();
+});
+
+const x550 = { device_type: 'Ноутбук', brand: 'Lenovo', model: 'X550' };
+const x560 = { ...x550, model: 'X560' };
+function linkedEditor(other_devices?: ChecklistTemplate['other_devices']) {
+	const onsave = vi.fn<(t: ChecklistTemplate) => void>();
+	render(
+		TemplateEditor,
+		{
+			template: { id: 'my', name: 'Проверка', items: [catalog[0]!], device: x550, other_devices },
+			onsave,
+			oncancel: vi.fn(),
+			busy: false,
+			settings: true
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	return onsave;
+}
+
+it('добавляет вторую модель, исключая точные повторы без учёта регистра и пробелов', async () => {
+	const save = linkedEditor();
+	expect(screen.queryByRole('button', { name: 'Добавить модель' })).toBeEnabled();
+	await fireEvent.click(button('Добавить модель'));
+	expect(button('Сохранить шаблон')).toBeDisabled();
+	await fireEvent.input(screen.getByRole('combobox', { name: /Модель/ }), {
+		target: { value: ' x550  ' }
+	});
+	expect(button('Сохранить шаблон')).toBeDisabled();
+	expect(screen.getByText(/уже назначена/i)).toBeVisible();
+	await fireEvent.input(screen.getByRole('combobox', { name: /Модель/ }), {
+		target: { value: ' X560 ' }
+	});
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(save.mock.calls[0]![0]).toMatchObject({ device: x550, other_devices: [x560] });
+});
+
+it('удаление первого назначения делает основным оставшееся', async () => {
+	const save = linkedEditor([x560]);
+	expect(screen.queryByRole('button', { name: 'Убрать модель Lenovo X550' })).toBeEnabled();
+	await fireEvent.click(button('Убрать модель Lenovo X550'));
+	await fireEvent.click(button('Сохранить шаблон'));
+	const value = save.mock.calls[0]![0];
+	expect(value.device).toEqual(x560);
+	expect(value.other_devices).toBeUndefined();
+});
+
+it('на узком экране различает одноимённые модели разных типов и редактирует выбранную', async () => {
+	const narrow = vi.spyOn(display, 'narrow', 'get').mockReturnValue(true);
+	try {
+		const tablet = { ...x550, device_type: 'Планшет' };
+		const save = linkedEditor([tablet]);
+		const models = screen.queryAllByRole('button', { name: /^(Планшет|Ноутбук) · Lenovo X550$/ });
+		expect(models).toHaveLength(2);
+		await fireEvent.click(button('Планшет · Lenovo X550'));
+		expect(screen.getByRole('combobox', { name: /Тип устройства/ })).toHaveValue('Планшет');
+		await fireEvent.input(screen.getByRole('combobox', { name: /Модель/ }), {
+			target: { value: 'X555' }
+		});
+		await fireEvent.click(button('Сохранить шаблон'));
+		expect(save.mock.calls[0]![0]).toMatchObject({
+			device: x550,
+			other_devices: [{ ...tablet, model: 'X555' }]
+		});
+	} finally {
+		narrow.mockRestore();
+	}
+});
+
+it('при разовой правке сохраняет силуэт, положение и все назначения', async () => {
+	const onsave = vi.fn();
+	const port = {
+		key: 'first',
+		label: 'HDMI · слева',
+		group: 'Разъёмы',
+		icon: 'hdmi',
+		position: { side: 'left' as const, offset: 122 }
+	};
+	const template = {
+		id: 'local',
+		name: 'Проверка',
+		items: [port],
+		device: x550,
+		other_devices: [x560],
+		outline: 'tablet' as const
+	};
+	render(
+		TemplateEditor,
+		{ template, onsave, oncancel: vi.fn(), busy: false, local: true },
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Изменить HDMI · слева');
+	await fireEvent.click(
+		within(await screen.findByRole('dialog')).getByRole('button', { name: 'Готово' })
+	);
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(onsave).toHaveBeenCalledWith(template);
+});
+
+it('после удаления и повторного добавления гнезда выделяет другой ключ', async () => {
+	const save = editor({ id: 'my', name: 'Порты', items: [catalog.find((i) => i.key === 'hdmi')!] });
+	await click('Убрать HDMI');
+	await click('Добавить HDMI');
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(save.mock.calls[0]![0].items[0]!.key).not.toBe('hdmi');
 });

@@ -1,6 +1,8 @@
 import type { ChecklistItem } from '$api/ChecklistItem';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 import { normalizeSearch } from '#lib/format/search.js';
+import { compact } from './devices.js';
+export { suggestTemplate } from './devices.js';
 import { duplicateCheck, isPort, portName } from './positions.js';
 
 interface Check {
@@ -231,17 +233,17 @@ const checks = {
 	),
 	'usb-a': port(
 		'USB-A',
-		'Проверьте распознавание устройства в каждом гнезде. Разделите стороны на отдельные пункты при необходимости.',
+		'Подключите исправное устройство и проверьте, распознаётся ли оно в этом гнезде.',
 		'usb type a юсб а усб'
 	),
 	'usb-c': port(
 		'USB-C',
-		'Проверьте передачу данных в обеих ориентациях штекера. Отдельно отметьте зарядку, если она поддерживается.',
+		'Проверьте гнездо в обеих ориентациях штекера. Если оно работает частично, уточните это в пояснении.',
 		'usb type-c тайп си юсб с усб'
 	),
 	'micro-usb': port(
 		'Micro-USB',
-		'Проверьте фиксацию штекера, питание и передачу данных.',
+		'Проверьте фиксацию штекера и устойчивость соединения.',
 		'микро юсб'
 	),
 	'mini-usb': port('Mini-USB', 'Проверьте соединение и обмен данными с компьютером.', 'мини юсб'),
@@ -380,10 +382,6 @@ export function insertionIndex(items: ChecklistItem[], group: string, after?: st
 
 export function hintFor(key: string): string {
 	return entries.get(key)?.hint ?? '';
-}
-
-function compact(text: string): string {
-	return normalizeSearch(text).replace(/[^a-zа-я0-9]/g, '');
 }
 
 export type CatalogFilter = 'all' | 'functions' | 'ports';
@@ -584,33 +582,3 @@ export const builtins = [
 	]),
 	preset('universal', 'Универсальный', ['body', 'buttons', 'kit', 'power', 'adapter'])
 ];
-
-const devices: [RegExp, string][] = [
-	[/^(телефон|смартфон|мобильныйтелефон|сотовыйтелефон|айфон|iphone|smartphone|phone)/, 'phone'],
-	[
-		/^(ноут|игровойноут|нетбук|ультрабук|макбук|хромбук|laptop|notebook|netbook|macbook|chromebook)/,
-		'laptop'
-	],
-	[/^(планшет|айпад|ipad|tablet)/, 'tablet'],
-	[
-		/^(пк$|компьютер|персональныйкомп|системн|моноблок|неттоп|минипк|desktop|imac|macmini|pc$)/,
-		'desktop'
-	],
-	[
-		/^(приставк|игроваяприставк|игроваяконсоль|консоль|playstation|ps[1-5]|xbox|nintendo)/,
-		'console'
-	],
-	[/^(монитор|телевизор|тв$|monitor|tv$)/, 'display'],
-	[/^(часы|смартчасы|умныечасы|applewatch|smartwatch)/, 'watch'],
-	[/^(наушник|гарнитур|беспроводныенаушник|airpods|tws)/, 'headphones'],
-	[/^(колонк|акустика|портативнаяколонк|блютузколонк|bluetoothколонк)/, 'speaker'],
-	[
-		/^(камер|фотоаппарат|фотокамер|видеокамер|видеорегистратор|регистратор|экшнкамер|gopro)/,
-		'camera'
-	]
-];
-
-export function suggestTemplate(deviceType: string): string {
-	const type = compact(deviceType);
-	return devices.find(([pattern]) => pattern.test(type))?.[1] ?? 'universal';
-}

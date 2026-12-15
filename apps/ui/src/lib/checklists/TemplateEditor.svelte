@@ -8,6 +8,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 	import type { ChecklistItem } from '$api/ChecklistItem';
+	import type { ChecklistOutline } from '$api/ChecklistOutline';
 	import type { ChecklistDevice } from '$api/ChecklistDevice';
 	import { orderValues } from '#lib/api/orders.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -24,13 +25,13 @@
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import SortableList from '#lib/ui/SortableList.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
-	import { modelDevice } from './suggestions.js';
+	import { assignedDevices, bindings, modelDevice, sameDevice } from './suggestions.js';
 	import CheckCatalog from './CheckCatalog.svelte';
 	import { builtins, insertionIndex, type CatalogFilter } from './catalog.js';
 	import CheckIcon from './CheckIcon.svelte';
 	import CheckItemDialog from './CheckItemDialog.svelte';
 	import PortPositions from './PortPositions.svelte';
-	import { isPort, itemLimit as limit } from './positions.js';
+	import { isPort, itemLimit as limit, outlineFor, portCopyLabel } from './positions.js';
 
 	let {
 		template,
@@ -39,6 +40,7 @@
 		busy,
 		settings = false,
 		local = false,
+		deviceType,
 		saveLabel
 	}: {
 		template: ChecklistTemplate;
@@ -47,6 +49,7 @@
 		busy: boolean;
 		settings?: boolean;
 		local?: boolean;
+		deviceType?: string;
 		saveLabel?: string;
 	} = $props();
 
@@ -55,10 +58,20 @@
 	const rowFor = (item: ChecklistItem) => ({ id: nextId++, item });
 	let rows = $state.raw(untrack(() => template.items.map(rowFor)));
 	let name = $state(untrack(() => template.name));
+	let outline = $state(untrack(() => template.outline));
 	let linked = $state(untrack(() => !!template.device));
-	let device = $state<ChecklistDevice>(
-		untrack(() => ({ device_type: '', brand: '', model: '', ...template.device }))
+	const emptyDevice = () => ({ device_type: '', brand: '', model: '' });
+	let devices = $state<ChecklistDevice[]>(
+		untrack(() =>
+			template.device ? assignedDevices(template).map((d) => ({ ...d })) : [emptyDevice()]
+		)
 	);
+	let active = $state(0);
+	const device = $derived(devices[active]!);
+	const mixedTypes = $derived(
+		devices.some((d) => normalizeSearch(d.device_type) !== normalizeSearch(device.device_type))
+	);
+	const modelField = $props.id();
 	let editing = $state.raw<{ item: ChecklistItem; after?: string } | null>(null);
 	let positioning = $state.raw<ChecklistItem | null>(null);
 	let restoring = $state(false);
@@ -69,22 +82,43 @@
 	const standard = $derived(builtins.find((t) => t.id === template.id));
 	const items = $derived(rows.map((row) => row.item));
 	const full = $derived(items.length >= limit);
-	const target = $derived(
-		local
-			? template.device
-			: standard || !linked
-				? undefined
-				: modelDevice(device.device_type, device.brand, device.model)
+	const targets = $derived(
+		!linked || (standard && !local)
+			? []
+			: devices
+					.map((d) => modelDevice(d.device_type, d.brand, d.model))
+					.filter((d) => d !== undefined)
 	);
-	const valid = $derived(!linked || !!standard || !!target);
+	const duplicate = $derived(
+		linked && devices.some((d, index) => index !== active && sameDevice(d, device))
+	);
+	const valid = $derived(!linked || (targets.length === devices.length && !duplicate));
 	const canSave = $derived(!busy && !!name.trim() && items.length > 0 && valid);
+
+	async function addDevice() {
+		devices.push({ ...device, model: '' });
+		active = devices.length - 1;
+		await tick();
+		document.getElementById(modelField)?.focus();
+	}
+
+	function removeDevice(index: number) {
+		devices.splice(index, 1);
+		if (!devices.length) {
+			linked = false;
+			devices = [emptyDevice()];
+		}
+		if (index < active) active--;
+		else active = Math.min(active, devices.length - 1);
+	}
 
 	export function hasChanges() {
 		return (
 			!valid ||
 			name.trim() !== template.name.trim() ||
+			outline !== template.outline ||
 			!sameValue(items, template.items) ||
-			!sameValue(target, template.device)
+			!sameValue(targets, assignedDevices(template))
 		);
 	}
 
@@ -119,12 +153,19 @@
 
 	function save() {
 		if (canSave && !editing && !restoring && !positioning)
-			onsave({ id: template.id, name: name.trim(), items, ...(target ? { device: target } : {}) });
+			onsave({
+				id: template.id,
+				name: name.trim(),
+				items,
+				...(outline ? { outline } : {}),
+				...bindings(targets)
+			});
 	}
 	$effect(() => submitShortcut(save));
 
-	function arrange(updated: ChecklistItem[]) {
+	function arrange(updated: ChecklistItem[], shape: ChecklistOutline) {
 		rows = updated.map((item) => rows.find((row) => row.item === item) ?? rowFor(item));
+		outline = shape;
 		positioning = null;
 	}
 
@@ -132,6 +173,7 @@
 		if (!standard) return;
 		rows = standard.items.map(rowFor);
 		name = standard.name;
+		outline = standard.outline;
 		pane = 'list';
 	}
 
@@ -140,7 +182,9 @@
 		if (ordered.length === rows.length && ordered.every((row) => row !== undefined)) rows = ordered;
 	}
 
-	function copy(item: ChecklistItem) {
+	function copyLabel(item: ChecklistItem) {
+		const positioned = portCopyLabel(item, items);
+		if (positioned) return positioned;
 		const base = item.label.replace(/ (?:[2-9]|[1-9]\d+)$/, '');
 		let suffix = 2;
 		let label: string;
@@ -148,7 +192,11 @@
 			const number = ' ' + suffix++;
 			label = base.slice(0, 40 - number.length).trimEnd() + number;
 		} while (items.some((entry) => normalizeSearch(entry.label) === normalizeSearch(label)));
-		editing = { item: { ...item, label, key: newDraftKey() }, after: item.key };
+		return label;
+	}
+
+	function copy(item: ChecklistItem) {
+		editing = { item: { ...item, label: copyLabel(item), key: newDraftKey() }, after: item.key };
 	}
 
 	function create() {
@@ -166,6 +214,7 @@
 		const after = editing?.after;
 		const fromCatalog = !editing;
 		editing = null;
+		if (fromCatalog && isPort(item)) item = { ...item, key: newDraftKey() };
 		if (items.some((entry) => entry.key === item.key)) {
 			rows = rows.map((row) => (row.item.key === item.key ? { ...row, item } : row));
 			return;
@@ -216,9 +265,43 @@
 				/>
 			</div>
 			{#if settings && linked}
+				<Button
+					size="sm"
+					icon={Plus}
+					aria-label="Добавить модель"
+					onclick={addDevice}
+					disabled={busy || !valid}>{display.phone ? 'Модель' : 'Добавить модель'}</Button
+				>
+				{#if devices.length > 1}
+					<div class="models">
+						{#each devices as entry, index (entry)}
+							{@const model =
+								(mixedTypes ? entry.device_type + ' · ' : '') +
+								[entry.brand, entry.model].join(' ').trim()}
+							<div class="model" class:active={active === index}>
+								<button
+									type="button"
+									aria-pressed={active === index}
+									disabled={busy || !valid}
+									onclick={() => (active = index)}
+								>
+									{entry.model.trim() ? model : 'Новая модель'}
+								</button>
+								<IconButton
+									size="sm"
+									icon={X}
+									label={'Убрать модель ' + (model || String(index + 1))}
+									disabled={busy}
+									onclick={() => removeDevice(index)}
+								/>
+							</div>
+						{/each}
+					</div>
+				{/if}
 				<div class="model-fields">
 					{#each fields as field (field.key)}
 						<Combobox
+							id={field.key === 'model' ? modelField : undefined}
 							label={field.label}
 							bind:value={device[field.key]}
 							items={field.choices()}
@@ -226,7 +309,9 @@
 							required
 							error={Array.from(device[field.key].trim()).length > 256
 								? 'До 256 символов'
-								: undefined}
+								: field.key === 'model' && duplicate
+									? 'Эта модель уже назначена'
+									: undefined}
 						/>
 					{/each}
 				</div>
@@ -343,6 +428,7 @@
 	<PortPositions
 		item={positioning}
 		{items}
+		outline={outline ?? outlineFor(template, deviceType || (linked ? device.device_type : ''))}
 		onclose={() => (positioning = null)}
 		onapply={arrange}
 	/>
@@ -403,8 +489,41 @@
 		flex-basis: 100%;
 		min-width: 0;
 	}
-	:global([data-width='xs']) .link-model {
+	.models,
+	.model {
+		display: flex;
+		align-items: center;
+	}
+	.models {
+		gap: var(--space-1);
+		flex-wrap: wrap;
 		flex-basis: 100%;
+		max-height: calc(2 * var(--control-lg));
+		overflow-y: auto;
+	}
+	.model {
+		max-width: 100%;
+		border-radius: var(--radius-md);
+		background: var(--surface-3);
+		padding-right: var(--space-1);
+	}
+	.model button {
+		font-size: var(--text-sm);
+		padding-inline: var(--space-2);
+		min-height: var(--control-md);
+		overflow-wrap: anywhere;
+	}
+	.model.active,
+	.model.active button {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	:global([data-width='xs']) .top:has(.link-model) > :global(.field) {
+		flex-basis: 100%;
+	}
+	:global([data-width='xs']) .link-model {
+		flex: 1;
+		min-width: 0;
 		max-width: 100%;
 	}
 	:global([data-width='xs']) .model-fields {
@@ -417,7 +536,7 @@
 		flex: 1;
 		display: grid;
 		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-		min-height: 0;
+		min-height: calc(3 * var(--control-lg));
 	}
 	section {
 		display: flex;
@@ -544,10 +663,22 @@
 	}
 	:global([data-width='xs']) .editor {
 		height: calc(100dvh - var(--space-12) - var(--space-4));
-		min-height: 30rem;
+		min-height: 0;
 	}
 	:global([data-width='xs']) .top {
+		min-height: 0;
+		overflow-y: auto;
 		padding-inline: var(--space-3);
+	}
+	:global([data-width='xs']) .foot {
+		flex: none;
+		padding-inline: var(--space-3);
+	}
+	:global([data-width='xs']) .foot :global(.btn) {
+		max-width: 100%;
+	}
+	:global([data-width='xs']) .panes:not(:has(.catalog)) {
+		min-height: calc(2 * var(--control-lg) + var(--space-4));
 	}
 	:global([data-width='xs']) .switcher {
 		flex-basis: 100%;

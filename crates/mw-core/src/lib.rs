@@ -57,8 +57,9 @@ pub use backups::{
     BackupSettingsPatch,
 };
 pub use checklists::{
-    Checklist, ChecklistDevice, ChecklistItem, ChecklistPhoto, ChecklistResult, ChecklistStamp,
-    ChecklistStatus, ChecklistTemplate, ChecklistTemplates,
+    Checklist, ChecklistDevice, ChecklistItem, ChecklistOutline, ChecklistPhoto, ChecklistPosition,
+    ChecklistResult, ChecklistSide, ChecklistStamp, ChecklistStatus, ChecklistTemplate,
+    ChecklistTemplateUsage, ChecklistTemplates,
 };
 pub use clients::{
     Client, ClientFilter, ClientListItem, ClientPatch, ClientPhone, ClientSort, ClientSortField,

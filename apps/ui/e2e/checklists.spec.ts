@@ -301,7 +301,9 @@ test('выбор из галереи и добавление порта для �
 	await expect(wizard(page)).toBeHidden();
 	const current = await fetchOrder(request, o.id);
 	expect(current.checklist?.photos[0]?.attachment_id).toBe(photo.id);
-	expect(current.checklist?.results[0]?.key).toBe('hdmi');
+	const hdmi = current.checklist!.template.items.find((i) => i.icon === 'hdmi');
+	expect(hdmi?.label).toBe('HDMI');
+	expect(current.checklist!.results).toEqual([{ key: hdmi!.key, status: 'ok', note: '' }]);
 	const other = await createOrder(request, { device_type: 'Телефон', model: uniq() });
 	await page.goto('/orders/' + other.id);
 	await inspect(page);

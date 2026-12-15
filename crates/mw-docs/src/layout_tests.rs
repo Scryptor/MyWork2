@@ -1313,5 +1313,42 @@ fn checklist_summary_keeps_every_result_and_both_signatures_on_one_a4()
         "Слитный текст не должен выходить за поле"
     );
     assert!(doc.pdf()?.starts_with(b"%PDF-"));
+    // У одинаковых разъёмов важны край корпуса и номер, даже если на листе 48 строк.
+    let locations = [
+        "слева 1",
+        "слева 2",
+        "справа 1",
+        "сверху",
+        "снизу",
+        "спереди 12",
+        "сзади",
+    ];
+    let (positioned, custom) = sheet.rows.split_at_mut(locations.len());
+    for (row, side) in positioned.iter_mut().zip(locations) {
+        row.label = format!("USB-C {} · {side}", "Ш".repeat(20));
+    }
+    // В своём названии из 40 символов длинная серия цифр не должна вытеснять «USB-C».
+    custom[0].label = format!("USB-C · слева {}", "1".repeat(26));
+    let invalid_numbers = ["0", "01", "100", "1２"];
+    for (row, number) in custom[1..].iter_mut().zip(invalid_numbers) {
+        row.label = format!("{} · справа {number}", "Ш".repeat(26));
+    }
+    let ports = sheet.render()?;
+    assert_eq!(ports.page_count(), 1);
+    assert_eq!(ports.page_size_mm(), doc.page_size_mm());
+    let text = ports.text().replace('\n', " ");
+    assert_eq!(text.matches("USB-C Ш").count(), locations.len());
+    for side in locations {
+        assert!(
+            text.contains(&format!("… · {side}")),
+            "Не видно расположение {side}"
+        );
+    }
+    assert!(text.contains("USB-C · слева 111"));
+    assert!(!text.contains(&"1".repeat(26)));
+    for number in invalid_numbers {
+        assert!(!text.contains(&format!("… · справа {number}")));
+    }
+    assert!(ports.pdf()?.starts_with(b"%PDF-"));
     Ok(())
 }

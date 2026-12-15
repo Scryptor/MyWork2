@@ -6,6 +6,7 @@ import {
 	acceptedAnswer,
 	attemptOf,
 	claimDraft,
+	checkTemplateDevice,
 	emptyDraft,
 	finishClientName,
 	intakeStatuses,
@@ -16,6 +17,7 @@ import {
 	newDraftKey,
 	parseDraft,
 	photoLock,
+	prepareTemplatePublication,
 	photosMayBeOrders,
 	REQUIRED_LABELS,
 	serialHits,
@@ -839,6 +841,71 @@ it('сохраняет чек-лист только своего чернови�
 		parseDraft(JSON.stringify({ ...draft, checklist: { template: null } }), SETTINGS, STATUS_LIST)
 			.checklist
 	).toBeNull();
+});
+
+function configuredDraft() {
+	const source = {
+		id: 'laptop',
+		name: 'Ноутбук',
+		items: [{ key: 'hdmi', group: 'Разъёмы', label: 'HDMI', icon: 'hdmi' }]
+	};
+	return filled({
+		deviceType: 'Ноутбук',
+		brand: 'Lenovo',
+		model: 'X550',
+		checklist: {
+			template: { ...source, outline: 'tablet' },
+			results: [],
+			photos: [],
+			note: 'Осмотр'
+		},
+		templateChange: { source, enabled: true }
+	});
+}
+
+it.each(['deviceType', 'brand', 'model'] as const)(
+	'замена заполненного поля %s снимает согласие, в том числе после перезапуска',
+	(field) => {
+		const draft = configuredDraft();
+		const before = { ...draft };
+		draft[field] += 'A';
+		checkTemplateDevice(draft, before);
+		const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+		expect(restored.templateChange).toMatchObject({ enabled: false, deviceChanged: true });
+		prepareTemplatePublication(restored, true);
+		expect(toNewOrder(restored, null).checklist).not.toHaveProperty('published_template_id');
+	}
+);
+
+it('дополнение пустой модели с нормализацией остальных полей разрешает публикацию с неизменным ключом после потери ответа', () => {
+	const draft = configuredDraft();
+	checkTemplateDevice(draft, { deviceType: 'ноутбук ', brand: ' LENOVO ', model: '' });
+	prepareTemplatePublication(draft, true);
+	const first = toNewOrder(draft, null);
+	expect(first.checklist?.published_template_id).toMatch(UUID);
+	expect(first.checklist?.published_template_id).not.toBe(draft.key);
+	expect(first.checklist?.template.id).toBe('laptop');
+	draft.attempt = attemptOf(draft);
+	const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+	prepareTemplatePublication(restored, true);
+	expect(toNewOrder(restored, null)).toEqual(first);
+	expect(acceptedAnswer(restored)).toBe('close');
+});
+
+it('не отправляет старую привязку без права записи или при обновлении формы единственной модели', () => {
+	const draft = configuredDraft();
+	prepareTemplatePublication(draft, true);
+	expect(toNewOrder(draft, null).checklist?.published_template_id).toMatch(UUID);
+	prepareTemplatePublication(draft, false);
+	expect(toNewOrder(draft, null).checklist).not.toHaveProperty('published_template_id');
+	draft.templateChange!.source.device = { device_type: 'Ноутбук', brand: 'Lenovo', model: 'X550' };
+	prepareTemplatePublication(draft, true);
+	expect(toNewOrder(draft, null).checklist).not.toHaveProperty('published_template_id');
+	draft.templateChange!.source.other_devices = [
+		{ device_type: 'Ноутбук', brand: 'Lenovo', model: 'X560' }
+	];
+	prepareTemplatePublication(draft, true);
+	expect(toNewOrder(draft, null).checklist?.published_template_id).toMatch(UUID);
 });
 
 it('восстанавливает выбор сохранения шаблона только с его чек-листом, не передаёт его в заказ', () => {

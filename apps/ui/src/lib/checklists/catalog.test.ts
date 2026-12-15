@@ -3,6 +3,11 @@ import { builtins, catalog, hintFor, searchCatalog, suggestTemplate } from './ca
 import { portShapes } from './ports.js';
 
 describe('Справочник проверок', () => {
+	it('для USB не требует отдельных результатов для зарядки и других функций', () => {
+		for (const port of searchCatalog('USB', 'ports'))
+			expect(hintFor(port.key)).not.toMatch(/отдельно отметьте|отметьте отдельно/i);
+	});
+
 	it.each([
 		['телефон', 'phone'],
 		['СМАРТФОН', 'phone'],

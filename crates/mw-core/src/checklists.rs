@@ -1,10 +1,10 @@
 //! Общие шаблоны проверок и независимые снимки в заказе.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDateTime;
 use mw_db::entity::{attachment, order, setting};
-use mw_domain::{permission::Permission, validation::FieldError};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use mw_domain::{permission::Permission, search::normalize_search, validation::FieldError};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -24,6 +24,7 @@ pub struct ChecklistTemplate {
     pub id: String,
     pub name: String,
     pub items: Vec<ChecklistItem>,
+    /// Первая модель, остальные перечислены в other_devices.
     /// У универсальных шаблонов привязка отсутствует.
     #[serde(
         default,
@@ -33,18 +34,90 @@ pub struct ChecklistTemplate {
     #[ts(optional)]
     #[schema(nullable = false)]
     pub device: Option<ChecklistDevice>,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub other_devices: Option<Vec<ChecklistDevice>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub outline: Option<ChecklistOutline>,
+}
+
+/// Имена силуэтов совпадают с идентификаторами встроенных шаблонов.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecklistOutline {
+    Phone,
+    Laptop,
+    Tablet,
+    Console,
+    Desktop,
+    Display,
+    Watch,
+    Headphones,
+    Speaker,
+    Camera,
+    Universal,
 }
 
 /// Для одной и той же модели можно сохранить несколько вариантов осмотра.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema, utoipa::IntoParams,
+)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct ChecklistDevice {
     #[schema(min_length = 1, max_length = 256)]
+    #[param(min_length = 1, max_length = 256)]
     pub device_type: String,
     #[schema(min_length = 1, max_length = 256)]
+    #[param(min_length = 1, max_length = 256)]
     pub brand: String,
     #[schema(min_length = 1, max_length = 256)]
+    #[param(min_length = 1, max_length = 256)]
     pub model: String,
+}
+
+/// Число действующих заказов с осмотром по этой форме при приёме.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct ChecklistTemplateUsage {
+    pub id: String,
+    pub count: u64,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecklistSide {
+    Left,
+    Right,
+    Front,
+    Back,
+    Top,
+    Bottom,
+}
+
+/// Координата вдоль стороны в направлении нумерации гнёзд.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct ChecklistPosition {
+    pub side: ChecklistSide,
+    #[schema(minimum = 0, maximum = 10000)]
+    pub offset: u16,
 }
 
 /// Ключ пункта внутри шаблона уникален, в том числе у повторяющихся разъёмов.
@@ -55,10 +128,19 @@ pub struct ChecklistItem {
     pub label: String,
     pub group: String,
     pub icon: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub position: Option<ChecklistPosition>,
 }
 
 /// Шаблон копируется целиком, поскольку справочник можно изменить после приёма.
 /// Отсутствие результата означает, что пункт ещё не заполняли.
+/// При публикации отдельной копии после приёма её идентификатор передают в published_template_id.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Checklist {
@@ -66,6 +148,14 @@ pub struct Checklist {
     pub results: Vec<ChecklistResult>,
     pub photos: Vec<ChecklistPhoto>,
     pub note: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false, min_length = 1, max_length = 64)]
+    pub published_template_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -128,6 +218,19 @@ fn note(value: &str, max: usize) -> bool {
     value.chars().count() <= max && !value.contains('\0')
 }
 
+impl ChecklistDevice {
+    fn key(&self, field: &str) -> Result<[String; 3], CoreError> {
+        let fields = [&self.device_type, &self.brand, &self.model];
+        if fields.iter().any(|value| !label(value, 256)) {
+            return Err(invalid(
+                field,
+                "Укажите тип устройства, марку и модель, до 256 знаков в каждом поле",
+            ));
+        }
+        Ok(fields.map(|value| normalize_search(value)))
+    }
+}
+
 impl ChecklistTemplate {
     fn validate(&self, field: &str) -> Result<HashSet<&str>, CoreError> {
         if !label(&self.id, 64) || !label(&self.name, 48) || !(1..=48).contains(&self.items.len()) {
@@ -136,18 +239,27 @@ impl ChecklistTemplate {
                 "Укажите название шаблона до 48 знаков и от 1 до 48 пунктов",
             ));
         }
-        if let Some(device) = &self.device
-            && [&device.device_type, &device.brand, &device.model]
-                .iter()
-                .any(|value| !label(value, 256))
-        {
+        let others = self.other_devices.as_deref().unwrap_or_default();
+        if self.device.is_none() && !others.is_empty() {
             return Err(invalid(
                 field,
-                "Укажите тип устройства, марку и модель, до 256 знаков в каждом поле",
+                "Укажите первую модель перед добавлением других",
             ));
+        }
+        let mut devices = HashSet::new();
+        for device in self.device.iter().chain(others) {
+            if !devices.insert(device.key(field)?) {
+                return Err(invalid(field, "Такая модель уже назначена этому шаблону"));
+            }
         }
         let mut keys = HashSet::new();
         for item in &self.items {
+            if item.position.is_some_and(|p| p.offset > 10_000) {
+                return Err(invalid(
+                    field,
+                    "Координата гнезда должна быть от 0 до 10 000",
+                ));
+            }
             if !label(&item.key, 64)
                 || !label(&item.icon, 64)
                 || !label(&item.group, 32)
@@ -169,6 +281,7 @@ impl Checklist {
     /// У сохранённого чек-листа ключи результатов уже проверены на уникальность.
     pub(crate) fn unchanged(&self, candidate: &Self) -> bool {
         self.template == candidate.template
+            && self.published_template_id == candidate.published_template_id
             && self.note == candidate.note
             && self.photos == candidate.photos
             && self.results.len() == candidate.results.len()
@@ -180,6 +293,13 @@ impl Checklist {
 
     fn validate(&self, field: &str) -> Result<(), CoreError> {
         let mut available = self.template.validate(field)?;
+        if self
+            .published_template_id
+            .as_ref()
+            .is_some_and(|id| !label(id, 64))
+        {
+            return Err(invalid(field, "Проверьте идентификатор копии шаблона"));
+        }
         for result in &self.results {
             if !available.remove(result.key.as_str()) || !note(&result.note, 100) {
                 return Err(invalid(
@@ -209,6 +329,21 @@ impl Checklist {
             }
         }
         Ok(())
+    }
+
+    fn used_template(self, saved: &HashSet<String>) -> Option<String> {
+        if self.results.is_empty() && self.photos.is_empty() && self.note.trim().is_empty() {
+            return None;
+        }
+        self.validate("checklist").ok()?;
+        if let Some(id) = self.published_template_id.filter(|id| saved.contains(id)) {
+            return Some(id);
+        }
+        // Встроенные формы есть и без пользовательских настроек. Сравниваем
+        // именно идентификатор, у нескольких шаблонов может быть один силуэт.
+        let id = self.template.id;
+        let name = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&id);
+        (saved.contains(&id) || ChecklistOutline::deserialize(name).is_ok()).then_some(id)
     }
 
     pub(crate) fn snapshot(&self, actor: &Actor, at: NaiveDateTime) -> Result<String, CoreError> {
@@ -351,6 +486,51 @@ impl Core {
         load(&self.db).await
     }
 
+    /// Один голос за действующий шаблон с каждого неудалённого заказа.
+    /// Выдача и повторная запись результата не влияют на частоту и дату приёма.
+    pub async fn checklist_template_usage(
+        &self,
+        actor: &Actor,
+        device: &ChecklistDevice,
+    ) -> Result<Vec<ChecklistTemplateUsage>, CoreError> {
+        let [device_type, brand, model] = device.key("device")?;
+        let saved = self
+            .checklist_templates(actor)
+            .await?
+            .templates
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        let rows = order::Entity::find()
+            .select_only()
+            .columns([order::Column::ReceivedAt, order::Column::Checklist])
+            .filter(order::Column::DeletedAt.is_null())
+            .filter(order::Column::Checklist.is_not_null())
+            .filter(order::Column::DeviceTypeKey.eq(device_type))
+            .filter(order::Column::BrandKey.eq(brand))
+            .filter(order::Column::ModelKey.eq(model))
+            .into_tuple::<(NaiveDateTime, String)>()
+            .all(&self.db)
+            .await?;
+        let mut counts = HashMap::new();
+        for (received_at, text) in rows {
+            let Ok(snapshot) = parse(&text) else { continue };
+            if let Some(id) = snapshot.checklist.used_template(&saved) {
+                let (count, latest) = counts.entry(id).or_insert((0, received_at));
+                *count += 1;
+                *latest = (*latest).max(received_at);
+            }
+        }
+        let mut sorted: Vec<_> = counts.into_iter().collect();
+        sorted.sort_unstable_by(|(id_a, usage_a), (id_b, usage_b)| {
+            usage_b.cmp(usage_a).then_with(|| id_a.cmp(id_b))
+        });
+        Ok(sorted
+            .into_iter()
+            .map(|(id, (count, _))| ChecklistTemplateUsage { id, count })
+            .collect())
+    }
+
     pub async fn save_checklist_templates(
         &self,
         actor: &Actor,
@@ -401,5 +581,76 @@ impl Core {
         .await?;
         tx.commit().await?;
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::{ClientRef, NewClient, NewOrder, SystemClock};
+    use sea_orm::sea_query::Expr;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn usage_recovers_with_orders_and_skips_corrupt_snapshots() -> Result<(), CoreError> {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let core = Core::open(db, Arc::new(SystemClock), "UTC").await?;
+            let who = Actor::unrestricted("Мастер");
+            let device = ChecklistDevice {
+                device_type: "Ноутбук".into(),
+                brand: "Тест".into(),
+                model: "X550".into(),
+            };
+            let data = json!({
+                "template":{"id":"laptop","name":"Ноутбук","items":[
+                    {"key":"screen","label":"Экран","group":"Корпус","icon":"display"}
+                ]},
+                "results":[],"photos":[],"note":"Проверить при выдаче"
+            });
+            let new = NewOrder {
+                client: ClientRef::New(NewClient {
+                    full_name: "Тест".into(),
+                    ..Default::default()
+                }),
+                device_type: device.device_type.clone(),
+                brand: device.brand.clone(),
+                model: device.model.clone(),
+                malfunction: "Экран".into(),
+                checklist: Some(serde_json::from_value(data.clone()).unwrap()),
+                ..Default::default()
+            };
+            let restored = core.create_order(&who, new.clone()).await?;
+            core.delete_order(&who, restored.id, restored.version)
+                .await?;
+            assert!(
+                core.checklist_template_usage(&who, &device)
+                    .await?
+                    .is_empty()
+            );
+            let mut broken = json!({"checklist":data,"stamp":restored.checklist_stamp});
+            broken["checklist"]["results"] = json!([{"key":"lost","status":"ok","note":""}]);
+            for text in ["{".to_owned(), broken.to_string()] {
+                let damaged = core.create_order(&who, new.clone()).await?;
+                let tx = core.begin_write().await?;
+                order::Entity::update_many()
+                    .col_expr(order::Column::Checklist, Expr::value(text))
+                    .filter(order::Column::Id.eq(damaged.id))
+                    .exec(&tx)
+                    .await?;
+                tx.commit().await?;
+            }
+            let tx = core.begin_write().await?;
+            order::Entity::update_many()
+                .col_expr(order::Column::DeletedAt, Expr::value(None::<NaiveDateTime>))
+                .filter(order::Column::Id.eq(restored.id))
+                .exec(&tx)
+                .await?;
+            tx.commit().await?;
+            let usage = core.checklist_template_usage(&who, &device).await?;
+            assert_eq!(json!(usage), json!([{"id":"laptop","count":1}]));
+        }
+        Ok(())
     }
 }

@@ -2,14 +2,16 @@
 	import type { ChecklistDevice } from '$api/ChecklistDevice';
 	import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 	import type { ChecklistTemplates } from '$api/ChecklistTemplates';
+	import type { ChecklistTemplateUsage } from '$api/ChecklistTemplateUsage';
 	import { app } from '#lib/app/context.svelte.js';
-	import { loadTemplates, saveTemplates } from '#lib/api/checklists.js';
+	import { loadTemplates, loadTemplateUsage, saveTemplates } from '#lib/api/checklists.js';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { sameValue } from '#lib/orders/merge.js';
 	import { display } from '#lib/design/prefs.svelte.js';
@@ -34,8 +36,17 @@
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { countLabel } from '#lib/format/plural.js';
 	import { matchesQuery } from '#lib/format/search.js';
-	import { builtins, suggestTemplate } from './catalog.js';
-	import { matchesDevice, modelTemplateName } from './suggestions.js';
+	import { builtins } from './catalog.js';
+	import {
+		assignedDevices,
+		knownDevices,
+		matchesDevice,
+		modelTemplateName,
+		recommendations,
+		sameDevice
+	} from './suggestions.js';
+	import { copyTemplateItems } from './intake-template.js';
+	import { outlineFor } from './positions.js';
 	import CheckIcon from './CheckIcon.svelte';
 	import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -45,6 +56,8 @@
 		library,
 		settings = false,
 		device,
+		deviceType,
+		usage,
 		current,
 		templates,
 		onchange,
@@ -54,10 +67,12 @@
 		library: ChecklistTemplates;
 		settings?: boolean;
 		device?: ChecklistDevice;
+		deviceType?: string;
+		usage?: ChecklistTemplateUsage[];
 		current?: ChecklistTemplate;
 		templates: ChecklistTemplate[];
 		onchange: (next: ChecklistTemplates) => void;
-		onselect?: (template: ChecklistTemplate, mode?: 'local') => void;
+		onselect?: (template: ChecklistTemplate, mode?: 'local' | 'published') => void;
 		onclose?: () => void;
 	} = $props();
 	const devices = new Map<string, typeof ClipboardList>([
@@ -89,19 +104,68 @@
 	let preview = $state.raw<ChecklistTemplate | null>(null);
 	const modelLabel = (d: ChecklistDevice) => d.brand + ' ' + d.model;
 	const deviceLabel = (d: ChecklistDevice) => d.device_type + ' · ' + modelLabel(d);
+	const models = $derived(knownDevices(settings ? templates : []));
+	const options = $derived([
+		{ value: 'all', label: 'Все модели' },
+		...Array.from(models, ([value, d]) => ({ value, label: deviceLabel(d) }))
+	]);
+	let selectedModel = $state<string | null>(null);
+	const selectedDevice = $derived(selectedModel ? models.get(selectedModel) : undefined);
+	let history = $state.raw<ChecklistTemplateUsage[]>();
+	let unavailable = $state(false);
+	$effect(() => {
+		const selected = selectedDevice;
+		history = undefined;
+		unavailable = false;
+		if (!selected) return;
+		let active = true;
+		loadTemplateUsage(selected).then(
+			(rows) => {
+				if (active) history = rows;
+			},
+			() => {
+				if (active) unavailable = true;
+			}
+		);
+		return () => {
+			active = false;
+		};
+	});
+
+	const model = $derived(settings ? selectedDevice : device);
+	const counts = $derived(settings ? history : usage);
+	function displayedDevice(t: ChecklistTemplate) {
+		const assignments = assignedDevices(t);
+		const matching = assignments.filter((d) => matchesQuery(t.name + ' ' + deviceLabel(d), query));
+		const current = model;
+		return (current && matching.find((d) => sameDevice(d, current))) || matching[0];
+	}
 	const filtered = $derived(
-		templates.filter((t) =>
-			matchesQuery(t.name + ' ' + (t.device ? deviceLabel(t.device) : ''), query)
-		)
+		templates.filter((t) => matchesQuery(t.name, query) || displayedDevice(t))
 	);
-	const matched = $derived(settings ? [] : filtered.filter((t) => matchesDevice(t, device)));
+	const matched = $derived(recommendations(filtered, model, counts).map((entry) => entry.template));
 	const others = $derived(filtered.filter((t) => !matched.includes(t)));
 	const copyName = (name: string) => Array.from(name).slice(0, 40).join('').trimEnd() + ' (копия)';
+
+	function copyTemplate(t: ChecklistTemplate, id = newDraftKey()) {
+		return {
+			id,
+			name: copyName(t.name),
+			outline: outlineFor(t),
+			items: copyTemplateItems(t, id)
+		};
+	}
 
 	function fromOrder() {
 		if (!current || !admin) return;
 		const name = device ? modelTemplateName(device) : current.name;
-		begin({ id: newDraftKey(), name, items: current.items, ...(device ? { device } : {}) });
+		begin({
+			id: newDraftKey(),
+			name,
+			items: current.items,
+			outline: outlineFor(current, deviceType ?? device?.device_type),
+			...(device ? { device } : {})
+		});
 	}
 	function choose(t: ChecklistTemplate, editable: boolean) {
 		if (!settings) onselect?.(t);
@@ -176,13 +240,13 @@
 	}
 	async function save(t: ChecklistTemplate) {
 		if (busy || discard || !editing) return;
-		const value = copyId ? { ...t, id: copyId, name: copyName(t.name) } : t;
+		const value = copyId ? { ...t, ...copyTemplate(t, copyId) } : t;
 		const reset = settings && builtins.some((standard) => sameValue(standard, value));
 		if (local || (await store(value.id, reset ? null : value))) {
 			editing = null;
 			query = '';
 			if (local) onselect?.(value, 'local');
-			else if (!settings) onselect?.(value);
+			else if (!settings) onselect?.(value, 'published');
 		}
 	}
 	async function confirmRemoval() {
@@ -208,8 +272,12 @@
 			{@const basic = builtins.some((b) => b.id === t.id)}
 			{@const changed = library.templates.some((b) => b.id === t.id)}
 			{@const editable = admin && (!full || changed)}
+			{@const linked = displayedDevice(t)}
 			{@const Device =
-				devices.get(t.device ? suggestTemplate(t.device.device_type) : t.id) ?? ClipboardList}
+				devices.get(t.outline || linked ? outlineFor(t, linked?.device_type) : t.id) ??
+				ClipboardList}
+			{@const assigned = matchesDevice(t, model)}
+			{@const count = counts?.find((row) => row.id === t.id)?.count}
 			{@const selected = !settings && current?.id === t.id && sameValue(current, t)}
 			<div class="template" class:selected>
 				<button
@@ -226,15 +294,27 @@
 					<span class="device"><Device size={20} aria-hidden="true" /></span>
 					<span class="details">
 						<strong>{t.name}</strong>
-						<span
-							>{countLabel(t.items.length, ['пункт', 'пункта', 'пунктов'])} · {t.device
-								? deviceLabel(t.device)
-								: basic
-									? changed
-										? 'Изменённый'
-										: 'Встроенный'
-									: 'Свой'}</span
-						>
+						{#if model && (assigned || count)}
+							<span class="reason">
+								{#if assigned}Назначен для модели{/if}
+								{#if count}{assigned ? ' · ' : ''}Применяли {countLabel(count, [
+										'раз',
+										'раза',
+										'раз'
+									])}
+								{:else if counts}
+									· Ещё не применяли{/if}
+							</span>
+						{/if}
+						<span>
+							{countLabel(t.items.length, ['пункт', 'пункта', 'пунктов'])} ·
+							{#if linked}
+								{deviceLabel(linked)}{#if t.other_devices?.length}
+									и ещё {t.other_devices.length}{/if}
+							{:else}
+								{basic ? (changed ? 'Изменённый' : 'Встроенный') : 'Свой'}
+							{/if}
+						</span>
 					</span>
 					{#if selected}<Check size={16} aria-hidden="true" />
 					{:else if settings && editable}<Pencil size={16} aria-hidden="true" />
@@ -246,7 +326,7 @@
 						label={'Копировать ' + t.name}
 						disabled={full}
 						icon={Copy}
-						onclick={() => begin({ id: newDraftKey(), name: copyName(t.name), items: t.items })}
+						onclick={() => begin(copyTemplate(t))}
 					/>
 					{#if changed}<IconButton
 							label={(basic ? 'Восстановить ' : 'Удалить ') + t.name}
@@ -274,6 +354,14 @@
 					>{/snippet}
 			</TextInput>
 			{#if settings}
+				{#if models.size}
+					<Select
+						ariaLabel="Применения по модели"
+						placeholder="Применения по модели"
+						items={options}
+						bind:value={selectedModel}
+					/>
+				{/if}
 				{#if admin}<Button
 						variant="primary"
 						icon={Plus}
@@ -288,6 +376,9 @@
 					>{/if}
 			{/if}
 		</div>
+		{#if unavailable}<p role="status">
+				Не удалось загрузить число применений. Шаблоны доступны.
+			</p>{/if}
 		{#if full && admin}
 			<p role="status">
 				Сохранено 64 шаблона. Чтобы добавить новый, удалите один из своих шаблонов или восстановите
@@ -305,8 +396,8 @@
 			</p>
 		{/if}
 		{#if !filtered.length}<p>Шаблонов по этому запросу нет.</p>{/if}
-		{#if matched.length && device}
-			<h3>Для {modelLabel(device)}</h3>
+		{#if matched.length && model}
+			<h3>Для {modelLabel(model)}</h3>
 			{@render cards(matched)}
 			{#if others.length}<h3>Остальные шаблоны</h3>{/if}
 		{/if}
@@ -342,6 +433,7 @@
 				{busy}
 				{settings}
 				{local}
+				deviceType={deviceType ?? device?.device_type}
 				saveLabel={local ? 'Применить к заказу' : copyId ? 'Сохранить копию' : undefined}
 				oncancel={close}
 				onsave={save}
@@ -355,7 +447,7 @@
 	<Dialog
 		open
 		title={preview.name}
-		description={preview.device ? deviceLabel(preview.device) : undefined}
+		description={assignedDevices(preview).map(deviceLabel).join(', ') || undefined}
 		onclose={() => (preview = null)}
 	>
 		{#each preview.items as entry, index (entry.key)}
@@ -483,6 +575,9 @@
 	}
 	.details strong {
 		font-weight: 600;
+	}
+	.details .reason {
+		color: var(--accent-text);
 	}
 	.device {
 		justify-content: center;

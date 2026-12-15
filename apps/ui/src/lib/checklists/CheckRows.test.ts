@@ -51,12 +51,81 @@ it('добавляет разъём в конец его раздела, сох�
 		...sheet,
 		template: {
 			...sheet.template,
-			items: [item('hdmi'), item('thunderbolt'), item('power')]
+			items: [item('hdmi'), { ...item('thunderbolt'), key: expect.any(String) }, item('power')]
 		}
 	});
 	await view.rerender({ sheet: next });
 	await fireEvent.click(button('Расположение — Thunderbolt'));
-	expect(onposition).toHaveBeenCalledWith(item('thunderbolt'));
+	expect(next.template.items[1]!.key).not.toBe('thunderbolt');
+	expect(onposition).toHaveBeenCalledWith(next.template.items[1]);
+});
+
+it('после удаления и нового добавления из каталога тот же разъём получает новый ключ', async () => {
+	const { onchange, sheet, view } = rows([item('power')]);
+	for (let n = 0; n < 2; n++) {
+		const dialog = await open();
+		await fireEvent.click(dialog.getByLabelText('Добавить USB-C'));
+		await view.rerender({ sheet: onchange.mock.calls[n]![0] });
+		expect(button('Расположение — USB-C')).toBeVisible();
+		await view.rerender({ sheet });
+	}
+	const [first, second] = onchange.mock.calls.map(([next]) => next.template.items[1]!);
+	expect(first!.key).not.toBe(second!.key);
+	expect(first!.icon).toBe('usb-c');
+});
+
+it('при разрыве раздела своим пунктом открывает одну схему рядом с первым гнездом', async () => {
+	const usb = { ...item('usb-c'), label: 'USB-C · слева' };
+	rows([{ ...item('power'), group: 'Разъёмы' }, item('glass'), usb]);
+	await fireEvent.click(button('Схема разъёмов'));
+	expect(screen.queryByRole('group', { name: /Схема разъёмов/ })).toBeNull();
+});
+
+it('маркер ведёт к нужному гнезду, фокус строки выделяет маркер, схему можно свернуть без смены ответа', async () => {
+	const usb = { ...item('usb-c'), label: 'USB-C · слева' };
+	const second = { ...usb, label: 'USB-C · справа', key: 'other' };
+	const { onchange } = rows([usb, second]);
+	const marker = button('Показать USB-C · слева · Дефект');
+	await fireEvent.click(marker);
+	const row = screen.getByRole('group', { name: usb.label });
+	expect(row.contains(document.activeElement)).toBe(true);
+	expect(marker).toHaveAttribute('aria-pressed', 'true');
+	const next = within(screen.getByRole('group', { name: second.label })).getByRole('button', {
+		name: 'Исправно'
+	});
+	await fireEvent.focusIn(next);
+	expect(button('Показать USB-C · справа')).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(button('Схема разъёмов'));
+	expect(screen.queryByRole('button', { name: /Показать USB-C/ })).toBeNull();
+	expect(onchange).not.toHaveBeenCalled();
+	await fireEvent.click(next);
+	expect(onchange.mock.calls[0]![0].results).toEqual([
+		{ key: 'usb-c', status: 'defect', note: 'Скол' },
+		{ key: 'other', status: 'ok', note: '' }
+	]);
+});
+
+it('до выбора первого места предлагает открыть расположение без пустого рисунка', async () => {
+	const { onposition } = rows([item('hdmi')]);
+	expect(screen.queryByRole('group', { name: /Схема разъёмов/ })).toBeNull();
+	await fireEvent.click(button('Расположение'));
+	expect(onposition).toHaveBeenCalledWith(item('hdmi'));
+});
+
+it('позволяет отменить снятие результата с пояснением и сохранить его при смене статуса', async () => {
+	const { onchange } = rows([item('usb-c')]);
+	await fireEvent.click(button('Дефект'));
+	const confirm = within(screen.getByRole('alertdialog'));
+	expect(confirm.getByText(/Скол/)).toBeVisible();
+	await fireEvent.click(confirm.getByRole('button', { name: 'Отмена' }));
+	expect(onchange).not.toHaveBeenCalled();
+	await fireEvent.click(button('Исправно'));
+	expect(onchange.mock.calls[0]![0].results).toEqual([
+		{ key: 'usb-c', status: 'ok', note: 'Скол' }
+	]);
+	await fireEvent.click(button('Дефект'));
+	await fireEvent.click(button('Снять отметку'));
+	expect(onchange.mock.calls[1]![0].results).toEqual([]);
 });
 
 it('для повторного USB-A предлагает изменить количество имеющихся разъёмов без дубликата', async () => {

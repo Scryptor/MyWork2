@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import type { ChecklistItem } from '$api/ChecklistItem';
 	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -7,18 +7,21 @@
 	import type { Checklist } from '$api/Checklist';
 	import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 	import type { ChecklistTemplates } from '$api/ChecklistTemplates';
+	import type { ChecklistTemplateUsage } from '$api/ChecklistTemplateUsage';
 	import type { Order } from '$api/Order';
 	import type { Media } from '#lib/orders/photos.svelte.js';
-	import { loadTemplates } from '#lib/api/checklists.js';
+	import { loadTemplates, loadTemplateUsage } from '#lib/api/checklists.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { sameValue } from '#lib/orders/merge.js';
 	import {
 		hasTemplateChanges,
+		sameComposition,
 		templateChangeLabel,
 		type TemplateChange
 	} from './intake-template.js';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { formatFull } from '#lib/format/date.js';
+	import { countLabel } from '#lib/format/plural.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
@@ -39,7 +42,8 @@
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Printer from '@lucide/svelte/icons/printer';
-	import { combineTemplates, modelDevice, suggestion } from './suggestions.js';
+	import { combineTemplates, matchesDevice, modelDevice, suggestion } from './suggestions.js';
+	import { outlineFor, portName } from './positions.js';
 	import {
 		ChecklistConflict,
 		olderThanIntake,
@@ -47,7 +51,9 @@
 		previousResult,
 		sameInspection,
 		blank,
+		restartInspection,
 		changeTemplate,
+		type TemplateAction,
 		labels,
 		skipRemaining,
 		summary
@@ -57,7 +63,6 @@
 	import CheckRows from './CheckRows.svelte';
 
 	type Stage = 'intake' | 'outgoing';
-	type TemplateAction = 'library' | 'local' | 'position';
 	let {
 		uploadsBlocked,
 		order,
@@ -109,6 +114,10 @@
 	let wizard = $state<HTMLDivElement>();
 	let loading = $state(true);
 	let library = $state.raw<ChecklistTemplates>({ version: 0, templates: [] });
+	let usage = $state.raw<ChecklistTemplateUsage[]>();
+	let initialUsage = $state.raw<ChecklistTemplateUsage[]>();
+	let loadingUsage = false;
+	let started = false;
 	let listError = $state('');
 	let busy = $state(false);
 	let error = $state('');
@@ -119,13 +128,14 @@
 		title: string;
 		description: string;
 		label: string;
+		lost?: string[];
 		run: () => void;
 	} | null>(null);
 	let undo = $state.raw<Checklist | null>(null);
 	const detail = $derived([order ? '№ ' + order.id : '', brand, model].filter(Boolean).join(' '));
 	const device = $derived(modelDevice(deviceType, brand, model));
 	const templates = $derived(combineTemplates(library.templates));
-	const suggested = $derived(suggestion(templates, deviceType, device));
+	const suggested = $derived(suggestion(templates, deviceType, device, initialUsage));
 	const original = $derived(
 		stage === 'outgoing' ? order?.outgoing_checklist : (order?.checklist ?? draft)
 	);
@@ -138,9 +148,32 @@
 			? currentIntake(order?.checklist, order?.checklist_stamp, order?.received_by?.at)
 			: null
 	);
-	const base = $derived(original ?? blank(previous?.template ?? suggested.template));
+	const base = $derived(
+		original ?? (previous ? restartInspection(previous) : blank(suggested.template))
+	);
+	const waiting = $derived(loading && !original && !previous);
 	let changes = $state.raw<Checklist | null>(null);
 	const sheet = $derived(changes ?? base);
+	const libraryTemplate = $derived(
+		order && sheet.published_template_id
+			? { ...sheet.template, id: sheet.published_template_id }
+			: sheet.template
+	);
+	const explanation = $derived.by(() => {
+		if (
+			loading ||
+			original ||
+			previous ||
+			!device ||
+			suggested.ambiguous ||
+			sheet.template !== suggested.template
+		)
+			return '';
+		const target = device.brand + ' ' + device.model;
+		const count = initialUsage?.find((entry) => entry.id === sheet.template.id)?.count;
+		if (count) return 'Для ' + target + ' применяли ' + countLabel(count, ['раз', 'раза', 'раз']);
+		return matchesDevice(sheet.template, device) ? 'Шаблон назначен для ' + target : '';
+	});
 	let pendingTemplate = $state<TemplateChange | null>(
 		untrack(() => templateChange && { ...templateChange })
 	);
@@ -149,7 +182,15 @@
 			!!pendingTemplate?.enabled !== !!templateChange?.enabled
 	);
 	const stats = $derived(summary(sheet));
-	const canSave = $derived(!readonly && !busy && !loading && !media.pending.length);
+	const hasContent = $derived(
+		(!!original && !older) ||
+			sheet.results.length > 0 ||
+			sheet.photos.length > 0 ||
+			!!sheet.note.trim() ||
+			(!order && !sameValue(sheet.template, base.template))
+	);
+	const canEdit = $derived(!readonly && !busy && !waiting && !media.pending.length);
+	const canSave = $derived(canEdit && hasContent);
 	const remaining = $derived(stats.pending);
 	const skipOptions = ['Не включается', 'Нет доступа', 'По просьбе клиента'];
 	const sections = $derived(
@@ -166,11 +207,22 @@
 		}))
 	);
 	const rows = $derived(
-		sheet.template.items.map((item) => ({
-			item,
-			answer: sheet.results.find((r) => r.key === item.key),
-			before: previousResult(previous, item)
-		}))
+		sheet.template.items.map((item) => {
+			const before = previousResult(previous, item, sheet.template.id);
+			const oldLabel = before && previous?.template.items.find((i) => i.key === item.key)?.label;
+			return {
+				item,
+				answer: sheet.results.find((r) => r.key === item.key),
+				before,
+				oldLabel: oldLabel !== item.label ? oldLabel : undefined
+			};
+		})
+	);
+	const missingDefects = $derived(
+		previous?.template.items.flatMap((item) => {
+			const defect = previous.results.find((r) => r.key === item.key && r.status === 'defect');
+			return defect && !rows.some((r) => r.before === defect) ? [{ item, defect }] : [];
+		}) ?? []
 	);
 	async function load() {
 		loading = true;
@@ -183,22 +235,50 @@
 			loading = false;
 		}
 	}
+	async function loadUsage() {
+		if (!device || usage || loadingUsage) return;
+		loadingUsage = true;
+		try {
+			// Ответ истории не блокирует форму. После начала осмотра обновляем только список шаблонов.
+			usage = await loadTemplateUsage(device);
+			if (!started && !changes && !original && !previous && !port) initialUsage = usage;
+		} catch {
+			// Если история недоступна, остаются назначения и общая форма.
+		} finally {
+			loadingUsage = false;
+		}
+	}
+
+	function openLibrary() {
+		started = true;
+		showTemplates = true;
+		void loadUsage();
+	}
+
 	onMount(() => {
 		void load();
+		if (!readonly && !original && !previous) void loadUsage();
 	});
+
+	function publication(source: ChecklistTemplate, enabled: boolean): TemplateChange {
+		if (!enabled && pendingTemplate?.deviceChanged && pendingTemplate.source.id === source.id)
+			return { source, enabled, deviceChanged: true };
+		return { source, enabled };
+	}
+
 	function update(next: Checklist, action?: TemplateAction) {
-		if (action === 'library') {
+		if (action === 'library' || action === 'published') {
 			// Повторный выбор той же формы не отменяет отказ от общей записи.
 			pendingTemplate =
 				pendingTemplate?.enabled === false && pendingTemplate.source.id === next.template.id
-					? { source: next.template, enabled: false }
+					? publication(next.template, false)
 					: null;
 		} else if (!order && next.template !== sheet.template && app.can('settings_manage')) {
 			// Даже при временном возврате к исходному составу помним «только в заказе».
 			const source = pendingTemplate?.source ?? sheet.template;
 			const enabled = action !== 'local' && (pendingTemplate?.enabled ?? true);
 			pendingTemplate =
-				enabled && sameValue(source.items, next.template.items) ? null : { source, enabled };
+				enabled && sameComposition(source, next.template) ? null : publication(source, enabled);
 		}
 		changes = next;
 		undo = null;
@@ -206,29 +286,50 @@
 	}
 	function select(t: ChecklistTemplate, action: TemplateAction = 'library') {
 		const positioning = action === 'position';
+		const opener = port;
 		port = null;
 		showTemplates = false;
-		const next = changeTemplate(sheet, t);
+		// В черновике выдачи ещё нет. Новая форма сразу становится источником
+		// последующих правок и сохранения при приёме.
+		const next = changeTemplate(
+			sheet,
+			t,
+			action === 'published' && !order ? 'publishDraft' : action
+		);
 		function apply() {
 			update(next, action);
 			step = 0;
+			if (opener) {
+				const row =
+					t.items.find((i) => i.key === opener.key) ??
+					t.items.find(
+						(i) =>
+							i.icon === opener.icon && i.group === opener.group && portName(i) === portName(opener)
+					);
+				if (row) void tick().then(() => checks?.focusRow(row.key));
+			}
 		}
-		const losesAnswers = next.results.length !== sheet.results.length;
+		const lost = sheet.results
+			.filter((r) => !next.results.includes(r))
+			.map((r) =>
+				[sheet.template.items.find((i) => i.key === r.key)?.label, labels[r.status], r.note]
+					.filter(Boolean)
+					.join(' · ')
+			);
 		const replacesCustomItems =
 			action === 'library' &&
-			!sameValue(
-				sheet.template.items,
-				templates.find((entry) => entry.id === sheet.template.id)?.items
+			!sameComposition(
+				sheet.template,
+				templates.find((entry) => entry.id === libraryTemplate.id)
 			) &&
-			!sameValue(sheet.template.items, t.items);
-		if (losesAnswers || replacesCustomItems) {
+			!sameComposition(sheet.template, t);
+		if (lost.length || replacesCustomItems) {
 			confirm = {
 				title: positioning ? 'Изменить расположение разъёмов?' : 'Заменить форму?',
-				description: positioning
-					? 'Для удалённых или перемещённых разъёмов отметки и примечания будут сброшены. Остальные результаты сохранятся.'
-					: losesAnswers
-						? 'В новой форме нет части заполненных проверок. Их ответы будут убраны из этого чек-листа. Фото и общий комментарий сохранятся.'
-						: 'Состав проверок в заказе отличается от шаблона. При замене можно потерять добавленные пункты и расположение разъёмов. Отметки, фото и общий комментарий сохранятся.',
+				description: lost.length
+					? 'Следующие отметки и примечания будут удалены. Остальные результаты, фото и общий комментарий сохранятся.'
+					: 'Состав проверок в заказе отличается от шаблона. При замене можно потерять добавленные пункты и расположение разъёмов. Отметки, фото и общий комментарий сохранятся.',
+				lost,
 				label: positioning ? 'Изменить' : 'Заменить',
 				run: apply
 			};
@@ -262,7 +363,7 @@
 		undo = old;
 	}
 	async function save(print = false, remove = false, replaceVersion?: number) {
-		if (!canSave || showTemplates || port || confirm) return;
+		if (!canEdit || (!remove && !hasContent) || showTemplates || port || confirm) return;
 		if (older && !remove && !dirty) {
 			error =
 				'Результаты совпадают с прошлым обращением. Для новой проверки добавьте комментарий в разделе «Итоги».';
@@ -345,7 +446,18 @@
 	size="xl"
 	dismissible={!busy}
 >
-	<div class="wizard" bind:this={wizard} class:compact inert={busy}>
+	<div
+		class="wizard"
+		bind:this={wizard}
+		class:compact
+		inert={busy}
+		onpointerdowncapture={() => {
+			started = true;
+		}}
+		onkeydowncapture={() => {
+			started = true;
+		}}
+	>
 		<div class="bar">
 			{#if order}
 				<div class="stage">
@@ -356,9 +468,11 @@
 					{/each}
 				</div>
 			{/if}
-			<strong class="name">{sheet.template.name}</strong>
-			{#if display.phone}<span class="by"
-					>{sheet.results.length} из {sheet.template.items.length}</span
+			<div class="name">
+				<strong>{sheet.template.name}</strong>
+				{#if explanation}<div class="explanation">{explanation}</div>{/if}
+			</div>
+			{#if display.phone}<span class="by">{stats.checked} из {sheet.template.items.length}</span
 				>{/if}
 			{#if stamp && (!display.narrow || older)}<span class="by"
 					>{[stamp.by, formatFull(stamp.at)].filter(Boolean).join(' · ')}</span
@@ -369,13 +483,11 @@
 					label="Шаблоны"
 					variant="secondary"
 					disabled={loading || !!listError}
-					onclick={() => (showTemplates = true)}
+					onclick={openLibrary}
 				/>
 			{:else if !readonly}
-				<Button
-					icon={SlidersHorizontal}
-					disabled={loading || !!listError}
-					onclick={() => (showTemplates = true)}>Шаблоны</Button
+				<Button icon={SlidersHorizontal} disabled={loading || !!listError} onclick={openLibrary}
+					>Шаблоны</Button
 				>
 			{/if}
 		</div>
@@ -392,7 +504,7 @@
 					{compact && i === 1 ? 'Фото' : s.label}
 					{#if !display.phone && i < 2}<small
 							>{i === 0
-								? sheet.results.length + ' / ' + sheet.template.items.length
+								? stats.checked + ' / ' + sheet.template.items.length
 								: sheet.photos.length}</small
 						>{/if}
 				</button>
@@ -404,12 +516,7 @@
 							size="sm"
 							onclick={() => {
 								const old = sheet;
-								update({
-									...blank(previous?.template ?? sheet.template),
-									note: order?.received_by
-										? 'Повторный приём от ' + formatFull(order.received_by.at)
-										: ''
-								});
+								update(restartInspection(previous ?? sheet));
 								undo = old;
 								step = 0;
 							}}>Начать заново</Button
@@ -418,8 +525,7 @@
 		{#if !loading && !readonly && !original && !previous && !changes && suggested.ambiguous}
 			<Callout tone="info">
 				Для этой модели есть несколько шаблонов. Сейчас открыта общая форма.
-				{#snippet actions()}<Button size="sm" onclick={() => (showTemplates = true)}>Выбрать</Button
-					>{/snippet}
+				{#snippet actions()}<Button size="sm" onclick={openLibrary}>Выбрать</Button>{/snippet}
 			</Callout>
 		{/if}
 		{#if listError}
@@ -429,7 +535,7 @@
 					>{/snippet}
 			</Callout>
 		{/if}
-		{#if loading}<p class="wait">{ru.common.loading}</p>
+		{#if waiting}<p class="wait">{ru.common.loading}</p>
 		{:else if step === 0}
 			{#if !readonly || display.narrow}
 				<div class="quick" aria-label="Действия с проверками" role="group">
@@ -441,7 +547,7 @@
 						</DropdownMenu>
 					{/if}
 					{#if readonly}
-						<span>{sheet.results.length} из {sheet.template.items.length}</span>
+						<span>Проверено · {stats.checked} из {sheet.template.items.length}</span>
 					{:else if undo}
 						<span>Отметки обновлены</span>
 						<Button
@@ -478,6 +584,7 @@
 					bind:this={checks}
 					onposition={(item) => (port = item)}
 					{sheet}
+					{deviceType}
 					{previous}
 					{readonly}
 					onchange={update}
@@ -498,10 +605,11 @@
 			<div class="scroll">
 				<div class="summary">
 					<div class="stats">
+						<strong>Проверено · {stats.checked}</strong>
 						<strong class="ok">Исправно · {stats.ok}</strong>
 						<strong class="defect">Дефекты · {stats.defect}</strong>
 						<span>Пропущено · {stats.skipped}</span><span>Нет в модели · {stats.absent}</span><span
-							>Не проверено · {stats.pending}</span
+							>Осталось · {stats.pending}</span
 						>
 					</div>
 					<Textarea
@@ -529,17 +637,30 @@
 								<tr
 									><td>{row.item.label}</td>
 									{#if previous}<td class={row.before?.status}
-											>{row.before ? labels[row.before.status] : '—'}{#if row.before?.note}<small
-													>{row.before.note}</small
-												>{/if}</td
+											>{row.before ? labels[row.before.status] : '—'}{#if row.oldLabel}<small
+													>{row.oldLabel}</small
+												>{/if}{#if row.before?.note}<small>{row.before.note}</small>{/if}</td
 										>{/if}
 									<td class={row.answer?.status}
 										>{row.answer
 											? labels[row.answer.status]
-											: 'Не проверено'}{#if row.answer?.note}<small>{row.answer.note}</small
+											: row.before?.status === 'defect'
+												? 'Не перепроверено'
+												: 'Не проверено'}{#if row.answer?.note}<small>{row.answer.note}</small
+											>{/if}{#if row.before?.status === 'defect' && (row.answer?.status === 'absent' || row.answer?.status === 'skipped')}<small
+												>Не перепроверено</small
 											>{/if}</td
 									></tr
 								>
+							{/each}
+							{#each missingDefects as { item, defect } (item.key)}
+								<tr>
+									<td>{item.label}</td>
+									<td class="defect"
+										>{labels.defect}{#if defect.note}<small>{defect.note}</small>{/if}</td
+									>
+									<td>Не перепроверено</td>
+								</tr>
 							{/each}
 						</tbody>
 					</table>
@@ -587,7 +708,15 @@
 				<div class="template-option">
 					<Checkbox
 						label={templateChangeLabel(pendingTemplate.source, device)}
-						bind:checked={pendingTemplate.enabled}
+						hint={pendingTemplate.deviceChanged && !pendingTemplate.enabled
+							? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
+							: undefined}
+						bind:checked={
+							() => !!pendingTemplate?.enabled,
+							(enabled) => {
+								if (pendingTemplate) pendingTemplate = publication(pendingTemplate.source, enabled);
+							}
+						}
 					/>
 				</div>
 			{:else if !order && !display.narrow}<span>Печать будет доступна после приёма</span>
@@ -627,14 +756,17 @@
 	<PortPositions
 		item={port}
 		items={sheet.template.items}
-		onapply={(items) => select({ ...sheet.template, items }, 'position')}
+		outline={outlineFor(sheet.template, deviceType)}
+		onapply={(items, outline) => select({ ...sheet.template, items, outline }, 'position')}
 		onclose={() => (port = null)}
 	/>
 {/if}
 {#if showTemplates}
 	<TemplateLibrary
-		current={sheet.template}
+		current={libraryTemplate}
 		{device}
+		{deviceType}
+		{usage}
 		{templates}
 		{library}
 		onchange={(next) => {
@@ -662,7 +794,15 @@
 			confirm = null;
 			run();
 		}}
-	/>
+	>
+		{#snippet details()}
+			{#if question.lost?.length}
+				<ul class="lost">
+					{#each question.lost as text, index (index)}<li>{text}</li>{/each}
+				</ul>
+			{/if}
+		{/snippet}
+	</ConfirmDialog>
 {/if}
 
 <style>
@@ -696,6 +836,14 @@
 		flex: 1;
 		overflow-wrap: anywhere;
 		font-size: var(--text-lg);
+	}
+	.explanation {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+	.lost {
+		padding-left: var(--space-4);
+		overflow-wrap: anywhere;
 	}
 	.stage {
 		gap: var(--space-0-5);

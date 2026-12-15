@@ -57,7 +57,7 @@
 					editor?.order.received_by?.at
 				)
 	);
-	const defects = $derived(current ? summary(current).defect : 0);
+	const stats = $derived(current ? summary(current) : null);
 	async function start() {
 		layers.dismissPopups();
 		if (editor) {
@@ -109,12 +109,12 @@
 			disabled={locked}
 			onclick={start}>Чек-лист</Button
 		>
-		{#if current}
+		{#if current && stats}
 			<span
-				>{editor ? (recentOutgoing ? 'Выдача' : 'Приём') + ' · ' : ''}{current.results.length} из {current
+				>{editor ? (recentOutgoing ? 'Выдача' : 'Приём') + ' · ' : ''}Проверено · {stats.checked} из {current
 					.template.items.length}</span
 			>
-			{#if defects}<strong>Дефекты · {defects}</strong>{/if}
+			{#if stats.defect}<strong>Дефекты · {stats.defect}</strong>{/if}
 		{:else if editor?.order.checklist || editor?.order.outgoing_checklist}
 			<span>Прошлое обращение</span>
 		{/if}

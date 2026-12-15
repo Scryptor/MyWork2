@@ -3,9 +3,9 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use mw_core::{
-    AppSettings, CatalogUsage, ChecklistTemplates, DictionaryItem, DictionaryItemPatch,
-    DictionaryMerge, DictionaryRename, DictionaryStockPreview, NewStatus, RewriteResult,
-    ServicePoint, ServicePointPatch, SettingsPatch, Status, StatusPatch,
+    AppSettings, CatalogUsage, ChecklistDevice, ChecklistTemplateUsage, ChecklistTemplates,
+    DictionaryItem, DictionaryItemPatch, DictionaryMerge, DictionaryRename, DictionaryStockPreview,
+    NewStatus, RewriteResult, ServicePoint, ServicePointPatch, SettingsPatch, Status, StatusPatch,
 };
 use mw_domain::dictionary::DictionaryKind;
 
@@ -62,6 +62,25 @@ pub(super) async fn checklist_templates(
     CurrentActor(actor): CurrentActor,
 ) -> Result<Json<ChecklistTemplates>, ApiError> {
     Ok(Json(state.core.checklist_templates(&actor).await?))
+}
+
+/// Применения шаблонов при приёме указанной модели, по частоте и дате приёма.
+#[utoipa::path(
+    get,
+    path = "/api/v1/checklist-templates/usage",
+    tag = "Настройки и справочники",
+    security(("bearer" = [])),
+    params(ChecklistDevice),
+    responses((status = 200, description = "Шаблоны и число применений", body = Vec<ChecklistTemplateUsage>))
+)]
+pub(super) async fn checklist_template_usage(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(device): Query<ChecklistDevice>,
+) -> Result<Json<Vec<ChecklistTemplateUsage>>, ApiError> {
+    Ok(Json(
+        state.core.checklist_template_usage(&actor, &device).await?,
+    ))
 }
 
 /// Обновление библиотеки шаблонов с проверкой версии (право settings_manage).

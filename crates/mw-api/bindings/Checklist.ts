@@ -6,5 +6,6 @@ import type { ChecklistTemplate } from "./ChecklistTemplate";
 /**
  * Шаблон копируется целиком, поскольку справочник можно изменить после приёма.
  * Отсутствие результата означает, что пункт ещё не заполняли.
+ * При публикации отдельной копии после приёма её идентификатор передают в published_template_id.
  */
-export type Checklist = { template: ChecklistTemplate, results: Array<ChecklistResult>, photos: Array<ChecklistPhoto>, note: string, };
+export type Checklist = { template: ChecklistTemplate, results: Array<ChecklistResult>, photos: Array<ChecklistPhoto>, note: string, published_template_id?: string, };

@@ -8,10 +8,12 @@
 	import Ban from '@lucide/svelte/icons/ban';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import Plus from '@lucide/svelte/icons/plus';
+	import MapPin from '@lucide/svelte/icons/map-pin';
 	import { newDraftKey } from '#lib/intake/draft.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -20,17 +22,20 @@
 	import CheckCatalog from './CheckCatalog.svelte';
 	import CheckItemDialog from './CheckItemDialog.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { isPort, itemLimit } from './positions.js';
+	import PortMap from './PortMap.svelte';
+	import { hasPosition, isPort, itemLimit, outlineFor } from './positions.js';
 	import { previousResult, labels, mark, statuses, type Status } from './inspection.js';
 	import { hintFor, insertionIndex, isPortGroup, portGroup } from './catalog.js';
 	let {
 		sheet,
+		deviceType,
 		previous,
 		readonly,
 		onposition,
 		onchange
 	}: {
 		sheet: Checklist;
+		deviceType?: string;
 		previous?: Checklist | null;
 		readonly: boolean;
 		onposition: (item: ChecklistItem) => void;
@@ -39,6 +44,15 @@
 	const icons = { ok: Check, defect: TriangleAlert, skipped: Minus, absent: Ban };
 	const short = { ok: 'Исправно', defect: 'Дефект', skipped: 'Пропуск', absent: 'Нет в модели' };
 	const items = $derived(sheet.template.items);
+	const firstPortIndex = $derived(items.findIndex(isPort));
+	const firstPort = $derived(items[firstPortIndex]);
+	const portHeader = $derived(
+		items.findLastIndex((item, i) => i <= firstPortIndex && items[i - 1]?.group !== item.group)
+	);
+	const positioned = $derived(items.some(hasPosition));
+	let expanded = $state(true);
+	let selectedPort = $state('');
+	let clearing = $state.raw<ChecklistItem>();
 	const groups = $derived([...new Set(items.map((i) => i.group))]);
 	const full = $derived(items.length >= itemLimit);
 	const compact = $derived(display.phone && display.value.layoutWidth < 320);
@@ -69,15 +83,30 @@
 		const updated = [...items.slice(0, at), item, ...items.slice(at)];
 		onchange({ ...sheet, template: { ...sheet.template, items: updated } });
 		await tick();
-		list?.querySelectorAll('[data-section]')[at]?.scrollIntoView({ block: 'nearest' });
+		focusRow(item.key);
+	}
+
+	export function focusRow(key: string) {
+		const row = Array.from(list?.querySelectorAll<HTMLElement>('[data-key]') ?? []).find(
+			(el) => el.dataset.key === key
+		);
+		if (!row) return;
+		selectedPort = items.some((i) => i.key === key && isPort(i)) ? key : '';
+		row.focus({ preventScroll: true });
+		row.scrollIntoView({ block: 'nearest' });
 	}
 
 	function choose(item: ChecklistItem, status: Status) {
 		const { key, group } = item;
 		selected = group;
+		selectedPort = isPort(item) ? key : '';
 		const old = results.get(key);
+		if (old?.status === status && old.note.trim()) {
+			clearing = item;
+			return;
+		}
 		writing = '';
-		onchange(mark(sheet, key, old?.status === status ? null : status, old?.note ?? ''));
+		onchange(mark(sheet, key, old?.status === status ? null : status));
 	}
 	export function jump(group: string) {
 		const header = Array.from(list?.querySelectorAll<HTMLElement>('[data-heading]') ?? []).find(
@@ -152,15 +181,61 @@
 	<div class="items" bind:this={list} onscroll={follow}>
 		{#each items as item, index (item.key)}
 			{@const answer = results.get(item.key)}
-			{@const old = previousResult(previous, item)}
+			{@const old = previousResult(previous, item, sheet.template.id)}
 			{@const hint = hintFor(item.key) || hintFor(item.icon)}
 			{#if items[index - 1]?.group !== item.group}
 				<div class="heading" data-heading={item.group}>
 					<h4>{item.group}</h4>
+					{#if firstPort && index === portHeader}
+						{#if positioned}
+							<Button
+								size="sm"
+								variant="ghost"
+								icon={MapPin}
+								aria-expanded={expanded}
+								onclick={() => (expanded = !expanded)}>Схема разъёмов</Button
+							>
+						{:else if !readonly}
+							{#if display.narrow}
+								<IconButton
+									icon={MapPin}
+									label="Расположение"
+									onclick={() => onposition(firstPort!)}
+								/>
+							{:else}
+								<Button
+									size="sm"
+									variant="ghost"
+									icon={MapPin}
+									onclick={() => onposition(firstPort!)}>Расположение</Button
+								>
+							{/if}
+						{/if}
+					{/if}
 					{#if !readonly}{@render addButton(item.group)}{/if}
 				</div>
 			{/if}
-			<div class="row" data-section={item.group} role="group" aria-label={item.label}>
+			{#if item === firstPort && positioned && expanded}
+				<div class="map" data-section={item.group}>
+					<PortMap
+						{items}
+						results={sheet.results}
+						outline={outlineFor(sheet.template, deviceType)}
+						selected={selectedPort}
+						onselect={focusRow}
+					/>
+				</div>
+			{/if}
+			<div
+				class="row"
+				class:highlight={positioned && selectedPort === item.key}
+				data-section={item.group}
+				data-key={item.key}
+				tabindex="-1"
+				onfocusin={() => (selectedPort = isPort(item) ? item.key : '')}
+				role="group"
+				aria-label={item.label}
+			>
 				<div class="line">
 					<div class="name">
 						<span class="symbol"><CheckIcon icon={item.icon} /></span>
@@ -235,7 +310,7 @@
 				{items}
 				bind:query
 				group={isPortGroup(adding) ? portGroup : adding}
-				onadd={add}
+				onadd={(item) => add(isPort(item) ? { ...item, key: newDraftKey() } : item)}
 				onposition={(item) => {
 					adding = '';
 					onposition(item);
@@ -249,6 +324,28 @@
 	</Dialog>
 {:else if custom}
 	<CheckItemDialog item={custom} {items} onclose={() => (custom = undefined)} onsave={add} />
+{/if}
+{#if clearing}
+	{@const target = clearing}
+	<ConfirmDialog
+		bind:open={
+			() => true,
+			(value) => {
+				if (!value) clearing = undefined;
+			}
+		}
+		title="Снять отметку?"
+		description={'Вместе с отметкой «' +
+			target.label +
+			'» удалится примечание «' +
+			results.get(target.key)?.note +
+			'».'}
+		confirmLabel="Снять отметку"
+		onconfirm={() => {
+			writing = '';
+			onchange(mark(sheet, target.key, null));
+		}}
+	/>
 {/if}
 
 <style>
@@ -337,6 +434,15 @@
 	.row {
 		padding: var(--space-2) 0;
 		border-bottom: 1px solid var(--border);
+	}
+	.map {
+		padding-block: var(--space-2);
+		border-bottom: 1px solid var(--border);
+	}
+	.row.highlight {
+		background: var(--accent-soft);
+		box-shadow: 0 0 0 var(--space-1) var(--accent-soft);
+		border-radius: var(--radius-sm);
 	}
 	.name,
 	.line,

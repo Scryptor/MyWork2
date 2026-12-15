@@ -9,6 +9,8 @@ import {
 	resizeCrop,
 	zoomCrop,
 	summary,
+	previousResult,
+	sameInspection,
 	readChecklist
 } from './inspection.js';
 
@@ -85,6 +87,98 @@ it('изменение числа портов сохраняет отметку
 	expect(
 		changeTemplate(sheet, { ...template, items: [{ ...port, label: 'USB-A · справа' }] }).results
 	).toEqual([]);
+});
+
+const port = { key: 'first', icon: 'usb-c', group: 'Разъёмы', label: 'USB-C · слева 1' };
+const moved = {
+	...port,
+	label: 'USB-C · справа 2',
+	position: { side: 'right' as const, offset: 5700 }
+};
+const intake = mark(blank({ ...template, items: [port] }), port.key, 'defect', 'Пропадает контакт');
+
+it('после переноса на другую сторону с перенумерацией результат остаётся у того же гнезда', () => {
+	expect(previousResult(intake, moved)?.note).toBe('Пропадает контакт');
+	expect(changeTemplate(intake, { ...template, items: [moved] }).results).toEqual(intake.results);
+	expect(previousResult(intake, { ...moved, key: 'other' })).toBeUndefined();
+});
+
+it('после уточнения места в приёме выдача без координат всё ещё относится к тому же гнезду', () => {
+	const corrected = { ...intake, template: { ...template, items: [moved] } };
+	expect(previousResult(corrected, port, template.id)?.note).toBe('Пропадает контакт');
+	expect(previousResult(corrected, { ...port, label: 'USB-C' }, template.id)?.note).toBe(
+		'Пропадает контакт'
+	);
+	expect(previousResult(corrected, port, 'другая форма')).toBeUndefined();
+	expect(previousResult(corrected, { ...port, key: 'other' }, template.id)).toBeUndefined();
+	expect(changeTemplate(corrected, intake.template).results).toEqual(intake.results);
+});
+
+it('уточнение места одного гнезда сохраняет ответ и комментарий при смене статуса', () => {
+	const simple = { ...intake, template: { ...template, items: [{ ...port, label: 'USB-C' }] } };
+	const positioned = changeTemplate(simple, { ...template, items: [moved] });
+	expect(positioned.results).toEqual(intake.results);
+	expect(mark(positioned, port.key, 'ok').results).toEqual([
+		{ key: 'first', status: 'ok', note: 'Пропадает контакт' }
+	]);
+});
+
+it.each([
+	{ ...port, icon: 'usb-a' },
+	{ ...port, group: 'Док-станция' },
+	{ ...moved, label: 'Питание · справа 2' }
+])(
+	'замена гнезда с прежним ключом не переносит результат при изменении $icon, $group или $label',
+	(replacement) => {
+		expect(previousResult(intake, replacement)).toBeUndefined();
+		expect(changeTemplate(intake, { ...template, items: [replacement] }).results).toEqual([]);
+	}
+);
+
+it('при смене формы совпадения ключа и номера не хватает для переноса дефекта и ссылки на копию', () => {
+	const published = { ...intake, published_template_id: 'copy' };
+	expect(readChecklist(published)).toEqual(published);
+	expect(mark(published, port.key, 'ok').published_template_id).toBe('copy');
+	const next = changeTemplate(published, { ...published.template, id: 'other' });
+	expect(next.results).toEqual([]);
+	expect(next.published_template_id).toBeUndefined();
+	expect(sameInspection(published, intake)).toBe(false);
+});
+
+it('выдача сопоставляет гнездо с опубликованной при приёме формой, но не с посторонней', () => {
+	const published = { ...intake, published_template_id: 'copy' };
+	expect(previousResult(published, moved, 'other')).toBeUndefined();
+	expect(previousResult(published, { ...moved, key: 'other' }, 'copy')).toBeUndefined();
+	expect(previousResult(published, moved, 'copy')?.note).toBe('Пропадает контакт');
+});
+
+it('при чтении черновика отклоняет недопустимые координаты, силуэт, назначения и идентификатор', () => {
+	const custom = { ...template, outline: 'laptop', items: [moved] };
+	const saved = { ...intake, template: custom };
+	expect(readChecklist(saved)).toEqual(saved);
+	for (const position of [
+		{ side: 'unknown', offset: 10 },
+		{ side: 'left', offset: -1 },
+		{ side: 'left', offset: 10001 },
+		{ side: 'back', offset: 0.1 }
+	]) {
+		expect(
+			readChecklist({ ...intake, template: { ...custom, items: [{ ...port, position }] } })
+		).toBeNull();
+	}
+	expect(readChecklist({ ...intake, template: { ...custom, outline: 'unknown' } })).toBeNull();
+	expect(readChecklist({ ...intake, template: { ...custom, other_devices: [null] } })).toBeNull();
+	expect(readChecklist({ ...saved, published_template_id: 1 })).toBeNull();
+});
+
+it('проверенными считает только исправные и дефектные пункты', () => {
+	const partial = mark(
+		mark(mark(blank(template), 'power', 'ok'), 'glass', 'skipped'),
+		'sound',
+		'absent'
+	);
+	expect(summary(partial)).toMatchObject({ checked: 1, skipped: 1, absent: 1, pending: 0 });
+	expect(summary(intake)).toMatchObject({ checked: 1, defect: 1 });
 });
 
 it('сравнение при выдаче исключает прошлое обращение, а повтор тех же отметок не меняет подпись', async () => {

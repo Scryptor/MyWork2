@@ -1,6 +1,16 @@
 import { expect, it } from 'vitest';
 import type { ChecklistItem } from '$api/ChecklistItem';
-import { arrangePorts, isPort, samePortPosition, portCounts } from './positions.js';
+import {
+	arrangePorts,
+	changeSide,
+	portPositions,
+	movePort,
+	hasPosition,
+	outlineFor,
+	isPort,
+	samePortPosition,
+	portCounts
+} from './positions.js';
 
 const usb: ChecklistItem = { key: 'usb-a', label: 'USB-A', icon: 'usb-a', group: 'Разъёмы' };
 const hdmi: ChecklistItem = { key: 'hdmi', label: 'HDMI', icon: 'hdmi', group: 'Разъёмы' };
@@ -103,4 +113,128 @@ it('добавление на той же грани сохраняет гнез
 		{ left: 1 }
 	);
 	expect(reduced.updated).toEqual([third]);
+});
+
+it('уточняет расположение единственного гнезда с сохранением его ключа', () => {
+	const { updated } = arrangePorts(usb, [usb], { left: 1 });
+	expect(updated).toEqual([
+		{ ...usb, label: 'USB-A · слева', position: { side: 'left', offset: 5000 } }
+	]);
+});
+
+it('не возвращает ключ удалённого гнезда при повторном добавлении на то же место', () => {
+	const first = arrangePorts(usb, [usb], { left: 2 }).updated;
+	const removed = arrangePorts(first[0]!, first, { left: 1 }).updated;
+	const again = arrangePorts(removed[0]!, removed, { left: 2 }).updated;
+	expect(again[0]!.key).toBe(first[0]!.key);
+	expect(again[1]!.key).not.toBe(first[1]!.key);
+});
+
+it('при чтении восстанавливает порядок старых номеров, не трогает произвольные подписи и снимок', () => {
+	const first = { ...usb, key: 'first', label: 'USB-A · справа 1' };
+	const third = { ...usb, key: 'third', label: 'USB-A · справа 3' };
+	const custom = { ...hdmi, label: 'HDMI справа' };
+	const items = [third, custom, first];
+	const map = portPositions(items);
+	expect(map.get('first')!.offset).toBeLessThan(map.get('third')!.offset);
+	expect(map.get('third')!.side).toBe('right');
+	expect(hasPosition(custom)).toBe(false);
+	expect(map.has('hdmi')).toBe(false);
+	expect(items.every((i) => i.position === undefined)).toBe(true);
+	expect(labels(items)).toEqual(['USB-A · справа 3', 'HDMI справа', 'USB-A · справа 1']);
+});
+
+it('перенумеровывает по расположению только перемещённый тип, оставляя ключи на самих гнёздах', () => {
+	const usbC = { ...usb, icon: 'usb-c', label: 'USB-C', group: 'Разъёмы' };
+	const items = [
+		{ ...usbC, key: 'upper', label: 'USB-C · слева 2', position: { side: 'left', offset: 7000 } },
+		{ ...usbC, key: 'lower', label: 'USB-C · слева 1', position: { side: 'left', offset: 2000 } },
+		{ ...hdmi, label: 'HDMI · слева 3' }
+	] satisfies ChecklistItem[];
+	const moved = movePort(items, 'lower', { side: 'left', offset: 9400 });
+	expect(moved.find((i) => i.key === 'lower')?.label).toBe('USB-C · слева 2');
+	expect(moved.find((i) => i.key === 'upper')?.label).toBe('USB-C · слева 1');
+	expect(moved.find((i) => i.key === 'hdmi')).toEqual(items[2]);
+	expect(items[1]!.label).toBe('USB-C · слева 1');
+	const across = movePort(moved, 'lower', { side: 'back', offset: 500 });
+	expect(across.find((i) => i.key === 'lower')?.label).toBe('USB-C · сзади');
+	expect(across.find((i) => i.key === 'upper')?.label).toBe('USB-C · слева');
+});
+
+it('выбирает силуэт по явной настройке, встроенной форме или типу устройства', () => {
+	const template = { id: 'custom', name: 'Колонка', items: [usb] };
+	expect(outlineFor(template, 'Системный блок')).toBe('desktop');
+	expect(outlineFor({ ...template, id: 'tablet' }, 'Системный блок')).toBe('tablet');
+	expect(outlineFor({ ...template, id: 'tablet', outline: 'camera' }, 'Системный блок')).toBe(
+		'camera'
+	);
+	expect(outlineFor(template)).toBe('universal');
+});
+
+it('вставляет новый порт между уже расставленными и не меняет порядок остальных', () => {
+	const low = {
+		...usb,
+		key: 'first',
+		label: 'USB-A · слева 1',
+		position: { side: 'left', offset: 2000 }
+	} as const;
+	const high = {
+		...usb,
+		key: 'third',
+		label: 'USB-A · слева 3',
+		position: { side: 'left', offset: 8000 }
+	} as const;
+	const monitor = {
+		...hdmi,
+		label: 'HDMI · слева',
+		position: { side: 'left', offset: 9400 }
+	} as const;
+	const { updated } = arrangePorts(low, [low, high, monitor], { left: 3 });
+	expect(updated).toContainEqual(low);
+	expect(updated).toContainEqual(high);
+	expect(updated).toContainEqual(monitor);
+	const added = updated.find((i) => i.label === 'USB-A · слева 2')!;
+	expect(added.position!.offset).toBeGreaterThan(2000);
+	expect(added.position!.offset).toBeLessThan(8000);
+});
+
+it('не ставит новое гнездо поверх соседнего разъёма другого типа', () => {
+	const neighbor = {
+		...hdmi,
+		label: 'HDMI · справа',
+		position: { side: 'right', offset: 10000 }
+	} as const;
+	const { updated } = arrangePorts(usb, [neighbor, usb], { right: 1 });
+	expect(updated[0]).toEqual(neighbor);
+	expect(updated[1]!.position!.offset).toBeLessThan(9000);
+});
+
+it('при наращивании ряда через счётчик все гнёзда различимы вплоть до лимита', () => {
+	let draft = [usb];
+	for (let n = 1; n <= 48; n++) draft = arrangePorts(draft[0]!, draft, { left: n }, [usb]).updated;
+	const offsets = draft.map((i) => i.position!.offset);
+	expect(new Set(offsets).size).toBe(48);
+	expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+	expect(offsets.at(-1)).toBeLessThan(10000);
+});
+
+it('смена поверхности с боковой на верхнюю не теряет ключ и не занимает место соседа', () => {
+	const port = {
+		...usb,
+		label: 'USB-A · слева',
+		position: { side: 'left', offset: 8200 }
+	} satisfies ChecklistItem;
+	const other = {
+		...hdmi,
+		label: 'HDMI · сверху',
+		position: { side: 'top', offset: 5000 }
+	} satisfies ChecklistItem;
+	const next = changeSide([port, other], port.key, 'top');
+	expect(next[0]).toMatchObject({
+		key: usb.key,
+		label: 'USB-A · сверху',
+		position: { side: 'top' }
+	});
+	expect(next[0]?.position?.offset).not.toBe(5000);
+	expect(next[1]).toEqual(other);
 });

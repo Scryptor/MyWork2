@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use mw_core::{CoreError, NewOrder, OrderPatch};
+use mw_core::{ChecklistDevice, CoreError, NewOrder, OrderPatch};
 use serde_json::{Value, json};
 use std::io::Cursor;
 
@@ -30,6 +30,52 @@ fn intake(data: Value, draft: &str) -> NewOrder {
 
 fn patch(data: Value) -> OrderPatch {
     serde_json::from_value(data).unwrap()
+}
+
+#[tokio::test]
+async fn usage_includes_photos_or_notes_but_skips_empty_and_outgoing_checks()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = t.core.with_attachments_dir(dir.path().to_path_buf());
+        let who = admin();
+        let pic = core
+            .add_draft_attachment(&who, "draft-a", "photo.png", photo())
+            .await?;
+        let mut data = checklist(pic.id);
+        data["template"]["id"] = json!("tablet");
+        core.create_order(&who, intake(data.clone(), "draft-a"))
+            .await?;
+        data["photos"] = json!([]);
+        data["template"]["id"] = json!("phone");
+        data["note"] = json!("Проверить при выдаче");
+        core.create_order(&who, intake(data.clone(), "draft-b"))
+            .await?;
+
+        let outgoing = data.clone();
+        data["note"] = json!("  ");
+        let empty = core.create_order(&who, intake(data, "draft-c")).await?;
+        core.update_order(
+            &who,
+            empty.id,
+            1,
+            patch(json!({"outgoing_checklist":outgoing})),
+        )
+        .await?;
+        let device = ChecklistDevice {
+            device_type: "ТЕЛЕФОН".into(),
+            brand: "Samsung".into(),
+            model: "A52".into(),
+        };
+        let usage = core.checklist_template_usage(&who, &device).await?;
+        // Время приёма совпадает, стабильный порядок определяется идентификатором.
+        assert_eq!(
+            json!(usage),
+            json!([{"id":"phone","count":1},{"id":"tablet","count":1}])
+        );
+        assert_eq!(count_audit(&core, "checklist_templates.updated").await, 0);
+    }
+    Ok(())
 }
 
 #[tokio::test]
