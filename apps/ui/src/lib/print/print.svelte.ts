@@ -201,6 +201,11 @@ export function openPreview(
 	kinds: readonly DocumentKind[] = [kind],
 	copies?: number
 ): void {
+	// После отказа в печати устаревшей версии открываем актуальный документ.
+	if (target.checklistVersion !== undefined) {
+		target = { ...target };
+		delete target.checklistVersion;
+	}
 	preview.open({
 		kind,
 		target,

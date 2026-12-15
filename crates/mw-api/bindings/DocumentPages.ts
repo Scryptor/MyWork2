@@ -6,6 +6,10 @@ import type { Layout } from "./Layout";
  */
 export type DocumentPages = { 
 /**
+ * Версия заказа, по которой построен чек-лист. Для других документов — null.
+ */
+checklist_version: number | null, 
+/**
  * Хотя бы один штрихкод не поместился, на его месте напечатан текст.
  */
 barcode_text_only: boolean, 

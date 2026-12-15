@@ -4,6 +4,7 @@ import { samePortPosition } from './positions.js';
 import { parseLocalDateTime, dayNumber } from '#lib/format/date.js';
 import type { Order } from '$api/Order';
 import type { Checklist } from '$api/Checklist';
+import type { ChecklistStamp } from '$api/ChecklistStamp';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 import type { ChecklistPhoto } from '$api/ChecklistPhoto';
 import type { ChecklistResult } from '$api/ChecklistResult';
@@ -60,8 +61,12 @@ export function previousResult(previous: Checklist | null | undefined, item: Che
 		return previous.results.find((r) => r.key === item.key);
 }
 
-export function currentIntake(sheet: Checklist | null | undefined, at?: string, received?: string) {
-	return olderThanIntake(at, received) ? null : sheet;
+export function currentIntake(
+	sheet: Checklist | null | undefined,
+	stamp?: ChecklistStamp | null,
+	received?: string
+) {
+	return olderThanIntake(stamp, received) ? null : sheet;
 }
 
 export function sameInspection(a: Checklist, b: Checklist) {
@@ -88,25 +93,34 @@ export function changeTemplate(sheet: Checklist, template: ChecklistTemplate): C
 	return { ...sheet, template, results };
 }
 
-/** Черновик хранится между запусками. Поломанные данные не должны блокировать приём. */
-export function readChecklist(raw: unknown): Checklist | null {
+const text = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+
+export function readTemplate(raw: unknown): ChecklistTemplate | null {
 	if (!raw || typeof raw !== 'object') return null;
-	const s = raw as Partial<Checklist>;
-	const t = s.template;
-	const text = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+	const t = raw as Partial<ChecklistTemplate>;
 	if (
-		!t ||
 		!text(t.id) ||
 		!text(t.name) ||
+		(t.device !== undefined &&
+			(!t.device || ![t.device.device_type, t.device.brand, t.device.model].every(text))) ||
 		!Array.isArray(t.items) ||
 		!t.items.length ||
 		t.items.length > 48 ||
 		!t.items.every((i) => i && [i.key, i.label, i.group, i.icon].every(text))
 	)
 		return null;
+	if (new Set(t.items.map((i) => i.key)).size !== t.items.length) return null;
+	return raw as ChecklistTemplate;
+}
+
+/** Черновик хранится между запусками. Поломанные данные не должны блокировать приём. */
+export function readChecklist(raw: unknown): Checklist | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const s = raw as Partial<Checklist>;
+	const t = readTemplate(s.template);
+	if (!t) return null;
 	const keys = new Set(t.items.map((i) => i.key));
 	if (
-		keys.size !== t.items.length ||
 		typeof s.note !== 'string' ||
 		!Array.isArray(s.results) ||
 		!s.results.every(
@@ -163,8 +177,10 @@ export function zoomCrop(p: ChecklistPhoto, zoom: number): ChecklistPhoto {
 	return moveCrop({ ...p, width, height }, (p.width - width) / 2, (p.height - height) / 2);
 }
 
-export function olderThanIntake(at?: string, intake?: string) {
-	const a = at && parseLocalDateTime(at);
+export function olderThanIntake(stamp?: ChecklistStamp | null, intake?: string) {
+	if (stamp?.previous_intake) return true;
+	// Ранее сохранённые проверки могут содержать только время и имя мастера.
+	const a = stamp && parseLocalDateTime(stamp.at);
 	const b = intake && parseLocalDateTime(intake);
 	if (!a || !b) return false;
 	const seconds = (value: typeof a) =>

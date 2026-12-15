@@ -34,6 +34,83 @@ fn case(complaint: &str) -> NewWarrantyCase {
 }
 
 #[tokio::test]
+async fn backdated_warranty_keeps_both_checks_in_the_previous_intake() -> Result<(), CoreError> {
+    for t in cores().await {
+        let issued = issued_order(&t).await?;
+        let sheet = serde_json::json!({
+            "template":{"id":"a","name":"ПК","items":[
+                {"key":"hdmi","label":"HDMI","group":"Разъёмы","icon":"hdmi"}
+            ]},
+            "results":[{"key":"hdmi","status":"defect","note":"Люфт"}],
+            "note":"","photos":[]
+        });
+        let save = |changes| serde_json::from_value(changes).unwrap();
+        let saved = t
+            .core
+            .update_order(
+                &admin(),
+                issued.id,
+                issued.version,
+                save(serde_json::json!({
+                    "checklist":sheet,"outgoing_checklist":sheet
+                })),
+            )
+            .await?;
+        t.clock.advance(Duration::days(1));
+        let day = issued
+            .issued_at
+            .unwrap()
+            .date()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let received = t
+            .core
+            .accept_warranty_case(
+                &admin(),
+                issued.id,
+                saved.version,
+                NewWarrantyCase {
+                    at: Some(day),
+                    ..case("Повторное обращение")
+                },
+            )
+            .await?;
+        assert_eq!(received.received_by.as_ref().unwrap().at, day);
+        assert_eq!(received.version, saved.version + 1);
+        let stored = t.core.get_order(&admin(), issued.id).await?;
+        for order in [&received, &stored] {
+            assert_eq!(order.checklist, saved.checklist);
+            assert_eq!(order.outgoing_checklist, saved.outgoing_checklist);
+            let result = serde_json::to_value(order).unwrap();
+            for key in ["checklist_stamp", "outgoing_checklist_stamp"] {
+                assert_eq!(result[key]["previous_intake"], true, "{key}");
+                assert_eq!(
+                    result[key]["at"],
+                    serde_json::to_value(&saved).unwrap()[key]["at"]
+                );
+            }
+        }
+        let mut current = sheet;
+        current["note"] = serde_json::json!("Повторный осмотр");
+        let edited = t
+            .core
+            .update_order(
+                &admin(),
+                issued.id,
+                received.version,
+                save(serde_json::json!({
+                    "checklist":current
+                })),
+            )
+            .await?;
+        let result = serde_json::to_value(edited).unwrap();
+        assert_eq!(result["checklist_stamp"]["previous_intake"], false);
+        assert_eq!(result["outgoing_checklist_stamp"]["previous_intake"], true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn order_history_needs_no_audit_permission() -> Result<(), CoreError> {
     for t in cores().await {
         let o = t.core.create_order(&admin(), sample_new_order()).await?;

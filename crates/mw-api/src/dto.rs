@@ -1154,6 +1154,8 @@ pub enum DocumentFormat {
 #[ts(optional_fields)]
 #[into_params(parameter_in = Query)]
 pub struct DocumentQuery {
+    /// Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.
+    pub checklist_version: Option<i64>,
     /// Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.
     /// Без параметра действует раскладка сохранённого шаблона.
     #[param(minimum = 1, maximum = 2)]
@@ -1246,6 +1248,9 @@ pub struct TemplatePreview {
 /// Документ как страницы PNG.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, ToSchema)]
 pub struct DocumentPages {
+    /// Версия заказа, по которой построен чек-лист. Для других документов — null.
+    #[schema(required = true)]
+    pub checklist_version: Option<i64>,
     /// Хотя бы один штрихкод не поместился, на его месте напечатан текст.
     pub barcode_text_only: bool,
     /// Рекомендуемая сторона QR-кода в мм, если на наклейке меньше трёх точек принтера на модуль.

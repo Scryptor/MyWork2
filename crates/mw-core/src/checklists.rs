@@ -104,6 +104,10 @@ pub struct ChecklistPhoto {
 pub struct ChecklistStamp {
     pub at: NaiveDateTime,
     pub by: String,
+    /// После проверки устройство повторно приняли по гарантии, в том числе задним числом.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub previous_intake: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -213,6 +217,7 @@ impl Checklist {
             stamp: ChecklistStamp {
                 at,
                 by: actor.name().to_owned(),
+                previous_intake: false,
             },
         };
         serde_json::to_string(&row).map_err(|e| CoreError::Internal(e.to_string()))
@@ -271,6 +276,25 @@ pub(crate) enum PhotoOwner<'a> {
 fn parse(text: &str) -> Result<StoredChecklist, CoreError> {
     serde_json::from_str(text)
         .map_err(|_| CoreError::Internal("Не удалось прочитать сохранённый чек-лист".into()))
+}
+
+/// Дата гарантийного обращения может быть раньше времени осмотра. Отмечаем
+/// границу обращения в той же записи, сохраняя исходные результаты и подпись.
+pub(crate) fn mark_previous_intake(text: &str) -> Result<Option<String>, CoreError> {
+    let mut saved = match parse(text) {
+        Ok(saved) => saved,
+        Err(error) => {
+            tracing::warn!(%error);
+            return Ok(None);
+        }
+    };
+    if saved.stamp.previous_intake {
+        return Ok(None);
+    }
+    saved.stamp.previous_intake = true;
+    serde_json::to_string(&saved)
+        .map(Some)
+        .map_err(|e| CoreError::Internal(e.to_string()))
 }
 
 pub(crate) fn read(text: Option<&str>) -> (Option<Checklist>, Option<ChecklistStamp>) {

@@ -7,16 +7,17 @@ use crate::{ChecklistStatus, attachments, checklists::PhotoOwner};
 
 impl Core {
     /// Права на просмотр как у актов заказа. Печатается один сохранённый снимок,
-    /// включая шаблон и имя сотрудника на тот момент.
+    /// включая шаблон и имя сотрудника на тот момент. Версию для сверки при
+    /// печати берём из того же заказа, по которому строится предпросмотр.
     pub async fn export_checklist(
         &self,
         actor: &Actor,
-        id: i64,
+        (id, expected_version): (i64, Option<i64>),
         outgoing: bool,
         options: RenderOptions,
         pages: Option<PageSelection>,
         output: DocumentOutput,
-    ) -> Result<(DocumentFile, DocumentOutput), CoreError> {
+    ) -> Result<(DocumentFile, DocumentOutput, i64), CoreError> {
         check_options(&options)?;
         if let DocumentOutput::Png { dpi } = output
             && !RASTER_DPI.contains(&dpi)
@@ -27,6 +28,14 @@ impl Core {
             )]));
         }
         let order = Order::from(self.get_order_model(actor, id).await?);
+        let version = order.version;
+        if expected_version.is_some_and(|expected| expected != version) {
+            return Err(CoreError::Conflict {
+                entity: "заказ",
+                id,
+                current_version: version,
+            });
+        }
         let (sheet, stamp, point, kind) = if outgoing {
             (
                 order.outgoing_checklist,
@@ -156,7 +165,13 @@ impl Core {
                     });
                 }
                 form.export(output.into(), pages.as_ref(), job_limits(MAX_PAGES))
-                    .map(|job| (DocumentFile::from_job(job, Layout::OnePerPage), output))
+                    .map(|job| {
+                        (
+                            DocumentFile::from_job(job, Layout::OnePerPage),
+                            output,
+                            version,
+                        )
+                    })
                     .map_err(|e| docs_error(e, kind))
             })
             .await?

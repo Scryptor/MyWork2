@@ -12,7 +12,7 @@
 	import { untrack } from 'svelte';
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentPages } from '$api/DocumentPages';
-	import { errorMessage, errorReason } from '#lib/api/client.js';
+	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import type { DocumentTarget } from '#lib/api/documents.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -86,6 +86,7 @@
 	const act = $derived(!isLabel(kind));
 
 	interface Shown {
+		target: Target;
 		layout: DocumentPages['layout'];
 		urls: string[];
 		widthMm: number;
@@ -101,7 +102,8 @@
 	const selection = $derived(summaryOnly ? '1' : pageSelection(checked));
 	const nothingChecked = $derived(selection === '');
 	const checklist = $derived(!!request?.target.checklist);
-	const unavailable = $derived(nothingChecked || (checklist && !shown));
+	let stale = $state(false);
+	const unavailable = $derived(nothingChecked || (checklist && (!shown || stale)));
 	let error = $state<string | null>(null);
 	/** «Повторить» asks again. */
 	let attempt = $state(0);
@@ -135,6 +137,10 @@
 				}
 				checked = urls.map(() => true);
 				shown = {
+					target:
+						r.target.checklist && doc.checklist_version != null
+							? { ...r.target, checklistVersion: doc.checklist_version }
+							: r.target,
 					urls,
 					widthMm: doc.width_mm,
 					layout: doc.layout,
@@ -153,6 +159,7 @@
 			free();
 			// Opened again or on another document, it starts from nothing: no freed page, no old failure.
 			shown = null;
+			stale = false;
 			checked = [];
 			error = null;
 		};
@@ -182,12 +189,15 @@
 	async function saveShown() {
 		const r = request;
 		if (!r || saving || unavailable) return;
+		const document = shown;
 		saving = true;
 		saveError = null;
 		try {
-			await save(kind, r.target, selection ?? undefined);
+			await save(kind, document?.target ?? r.target, selection ?? undefined);
 		} catch (e) {
-			saveError = errorMessage(e);
+			if (document !== shown || request !== r) return;
+			if (r.target.checklist && e instanceof ApiError && e.status === 409) stale = true;
+			else saveError = errorMessage(e);
 		} finally {
 			saving = false;
 		}
@@ -201,8 +211,9 @@
 		const options: PrintOptions = { noPreview: true };
 		if (pages !== null) options.pages = pages;
 		if (act && !exactIntake && copies !== printTarget(k).copies) options.copies = copies;
+		const target = shown?.target ?? r.target;
 		onclose();
-		print(k, r.target, options);
+		print(k, target, options);
 	}
 
 	const title = $derived(request ? documentTitle(kind, request.target) : '');
@@ -221,7 +232,14 @@
 		{/if}
 	{/snippet}
 
-	{#if error}
+	{#if stale}
+		<Callout tone="warning">
+			Заказ изменился. Перед печатью или сохранением PDF проверьте новую версию чек-листа.
+			<div class="retry">
+				<Button size="sm" onclick={() => attempt++}>Обновить предпросмотр</Button>
+			</div>
+		</Callout>
+	{:else if error}
 		<Callout tone="danger">
 			{error}
 			<div class="retry">

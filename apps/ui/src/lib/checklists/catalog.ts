@@ -1,6 +1,7 @@
 import type { ChecklistItem } from '$api/ChecklistItem';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 import { normalizeSearch } from '#lib/format/search.js';
+import { duplicateCheck, isPort, portName } from './positions.js';
 
 interface Check {
 	group: string;
@@ -26,7 +27,8 @@ const camera = category('Камеры');
 const network = category('Связь');
 const sensor = category('Датчики');
 const hardware = category('Компоненты');
-const portGroup = 'Разъёмы';
+export const portGroup = 'Разъёмы';
+export const isPortGroup = (group: string) => normalizeSearch(group) === normalizeSearch(portGroup);
 const port = category(portGroup);
 
 // Ключи хранятся в заказе. Названия и порядок в новых наборах можно менять независимо от старых проверок.
@@ -354,6 +356,27 @@ const item = (key: Key): ChecklistItem => ({
 	icon: key
 });
 export const catalog = (Object.keys(checks) as Key[]).map(item);
+
+export function existingCheck(items: ChecklistItem[], choice: ChecklistItem) {
+	const label = normalizeSearch(choice.label);
+	return items.find(
+		(entry) =>
+			(entry.key === choice.key && normalizeSearch(entry.label) === label) ||
+			(entry.icon === choice.icon && isPort(entry) && normalizeSearch(portName(entry)) === label) ||
+			duplicateCheck(entry, choice)
+	);
+}
+
+export function groupName(items: ChecklistItem[], group: string) {
+	const normalized = normalizeSearch(group);
+	return items.find((entry) => normalizeSearch(entry.group) === normalized)?.group ?? group;
+}
+
+// Копии остаются рядом, новый пункт попадает в конец своего раздела.
+export function insertionIndex(items: ChecklistItem[], group: string, after?: string) {
+	const last = items.findLastIndex((i) => (after ? i.key === after : i.group === group));
+	return last === -1 ? items.length : last + 1;
+}
 
 export function hintFor(key: string): string {
 	return entries.get(key)?.hint ?? '';

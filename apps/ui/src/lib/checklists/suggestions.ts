@@ -26,6 +26,11 @@ export function matchesDevice(template: ChecklistTemplate, device?: ChecklistDev
 	);
 }
 
+export function modelTemplateName(device: ChecklistDevice) {
+	const name = [device.device_type, device.brand, device.model].join(' ').replace(/\s+/g, ' ');
+	return Array.from(name).slice(0, 48).join('').trimEnd();
+}
+
 export function combineTemplates(saved: ChecklistTemplate[]): ChecklistTemplate[] {
 	const overrides = new Map(saved.map((t) => [t.id, t]));
 	return [

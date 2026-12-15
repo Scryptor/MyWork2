@@ -37,6 +37,17 @@ export function samePortPosition(a: ChecklistItem, b: ChecklistItem) {
 	return !!x && !!y && x.name === y.name && x.side === y.side && x.number === y.number;
 }
 
+// Общее название заменяется конкретными гнёздами. Без номера на стороне подразумевается первое.
+export function duplicateCheck(a: ChecklistItem, b: ChecklistItem) {
+	if (normalizeSearch(a.group) !== normalizeSearch(b.group)) return false;
+	if (normalizeSearch(a.label) === normalizeSearch(b.label)) return true;
+	if (!isPort(a) || !isPort(b) || normalizeSearch(portName(a)) !== normalizeSearch(portName(b)))
+		return false;
+	const x = position(a);
+	const y = position(b);
+	return !x || !y || (x.side === y.side && x.number === y.number);
+}
+
 function related(item: ChecklistItem, items: ChecklistItem[]) {
 	const name = portName(item);
 	return items.filter(
@@ -80,8 +91,14 @@ export function arrangePorts(item: ChecklistItem, items: ChecklistItem[], counts
 			preview.push(...previous);
 			continue;
 		}
-		for (let number = 1; number <= count; number++) {
-			const label = name + ' · ' + side.title.toLowerCase() + (count > 1 ? ' ' + number : '');
+		// Заполняем свободные номера, при уменьшении убираем последние. Если остался только
+		// номер 3, добавление гнезда не должно сбросить результат третьего или превратить его в № 2.
+		const numbers = previous.map((entry) => position(entry)!.number).sort((a, b) => a - b);
+		const keep = new Set(numbers.slice(0, count));
+		for (let n = 1; keep.size < count; n++) keep.add(n);
+		for (const number of [...keep].sort((a, b) => a - b)) {
+			const label =
+				name + ' · ' + side.title.toLowerCase() + (count > 1 || number > 1 ? ' ' + number : '');
 			// Ключ связывает проверку с результатом. Оставляем его только у того же физического гнезда.
 			const old = previous.find((entry) => position(entry)?.number === number);
 			const key = old?.key ?? freeKey(item.icon + '-' + side.key + '-' + number);
@@ -94,12 +111,7 @@ export function arrangePorts(item: ChecklistItem, items: ChecklistItem[], counts
 		return fail(
 			'Сократите название пункта. Вместе с расположением оно должно занимать до 40 символов.'
 		);
-	const existing = new Set(
-		others
-			.filter((i) => normalizeSearch(i.group) === normalizeSearch(item.group))
-			.map((i) => normalizeSearch(i.label))
-	);
-	if (preview.some((i) => existing.has(normalizeSearch(i.label))))
+	if (preview.some((i) => others.some((other) => duplicateCheck(other, i))))
 		return fail('В разделе уже есть пункт с таким названием. Измените название или расположение.');
 	const at = items.indexOf(group[0]!);
 	const updated = [...others.slice(0, at), ...preview, ...others.slice(at)];

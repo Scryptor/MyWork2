@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { Checklist } from '$api/Checklist';
 	import type { ChecklistItem } from '$api/ChecklistItem';
 	import Check from '@lucide/svelte/icons/check';
@@ -6,15 +7,22 @@
 	import Minus from '@lucide/svelte/icons/minus';
 	import Ban from '@lucide/svelte/icons/ban';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+	import Plus from '@lucide/svelte/icons/plus';
+	import { newDraftKey } from '#lib/intake/draft.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import CheckIcon from './CheckIcon.svelte';
+	import CheckCatalog from './CheckCatalog.svelte';
+	import CheckItemDialog from './CheckItemDialog.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { isPort } from './positions.js';
+	import { isPort, itemLimit } from './positions.js';
 	import { previousResult, labels, mark, statuses, type Status } from './inspection.js';
-	import { hintFor } from './catalog.js';
+	import { hintFor, insertionIndex, isPortGroup, portGroup } from './catalog.js';
 	let {
 		sheet,
 		previous,
@@ -30,11 +38,40 @@
 	} = $props();
 	const icons = { ok: Check, defect: TriangleAlert, skipped: Minus, absent: Ban };
 	const short = { ok: 'Исправно', defect: 'Дефект', skipped: 'Пропуск', absent: 'Нет в модели' };
-	const groups = $derived([...new Set(sheet.template.items.map((i) => i.group))]);
+	const items = $derived(sheet.template.items);
+	const groups = $derived([...new Set(items.map((i) => i.group))]);
+	const full = $derived(items.length >= itemLimit);
+	const compact = $derived(display.phone && display.value.layoutWidth < 320);
 	const results = $derived(new Map(sheet.results.map((r) => [r.key, r])));
+	let adding = $state('');
+	let query = $state('');
+	let custom = $state.raw<ChecklistItem>();
 	let writing = $state('');
 	let selected = $state('');
 	let list = $state<HTMLDivElement>();
+	const addLabel = (group: string) => (isPortGroup(group) ? 'Добавить разъём' : 'Добавить пункт');
+
+	function create() {
+		custom = {
+			key: newDraftKey(),
+			group: adding,
+			label: query.trim(),
+			icon: isPortGroup(adding) ? 'custom-port' : 'custom'
+		};
+		adding = '';
+	}
+
+	async function add(item: ChecklistItem) {
+		if (readonly || full || items.some((entry) => entry.key === item.key)) return;
+		adding = '';
+		custom = undefined;
+		const at = insertionIndex(items, item.group);
+		const updated = [...items.slice(0, at), item, ...items.slice(at)];
+		onchange({ ...sheet, template: { ...sheet.template, items: updated } });
+		await tick();
+		list?.querySelectorAll('[data-section]')[at]?.scrollIntoView({ block: 'nearest' });
+	}
+
 	function choose(item: ChecklistItem, status: Status) {
 		const { key, group } = item;
 		selected = group;
@@ -43,8 +80,8 @@
 		onchange(mark(sheet, key, old?.status === status ? null : status, old?.note ?? ''));
 	}
 	export function jump(group: string) {
-		const header = Array.from(list?.querySelectorAll('h4') ?? []).find(
-			(el) => el.textContent?.trim() === group
+		const header = Array.from(list?.querySelectorAll<HTMLElement>('[data-heading]') ?? []).find(
+			(el) => el.dataset.heading === group
 		);
 		if (!list || !header) return;
 		list.scrollTop += header.getBoundingClientRect().top - list.getBoundingClientRect().top;
@@ -68,9 +105,9 @@
 			const visible = Math.min(bottom, rect.bottom) - Math.max(top, rect.top);
 			coverage[group] = (coverage[group] ?? 0) + visible;
 		}
-		for (const header of list.querySelectorAll('h4')) {
+		for (const header of list.querySelectorAll<HTMLElement>('[data-heading]')) {
 			if (Math.abs(header.getBoundingClientRect().top - top) < 2) {
-				selected = header.textContent?.trim() ?? seen;
+				selected = header.dataset.heading ?? seen;
 				return;
 			}
 		}
@@ -80,12 +117,26 @@
 	}
 </script>
 
-<div class="checks" class:compact={display.phone && display.value.layoutWidth < 320}>
+{#snippet addButton(group: string)}
+	<Button
+		size="sm"
+		icon={Plus}
+		disabled={full}
+		aria-label={addLabel(group)}
+		title={full ? 'В чек-листе может быть не более ' + itemLimit + ' пунктов' : undefined}
+		onclick={() => {
+			query = '';
+			adding = group;
+		}}>{compact ? (isPortGroup(group) ? 'Разъём' : 'Пункт') : addLabel(group)}</Button
+	>
+{/snippet}
+
+<div class="checks" class:compact>
 	{#if !display.narrow}
 		<nav aria-label="Разделы проверки">
 			{#each groups as group (group)}
-				{@const items = sheet.template.items.filter((i) => i.group === group)}
-				{@const answered = items.filter((i) => results.has(i.key)).length}
+				{@const section = items.filter((i) => i.group === group)}
+				{@const answered = section.filter((i) => results.has(i.key)).length}
 				<button
 					type="button"
 					class:current={(selected || groups[0]) === group}
@@ -93,18 +144,21 @@
 					onclick={() => jump(group)}
 				>
 					<span>{group}</span>
-					<small class:complete={answered === items.length}>{answered}/{items.length}</small>
+					<small class:complete={answered === section.length}>{answered}/{section.length}</small>
 				</button>
 			{/each}
 		</nav>
 	{/if}
 	<div class="items" bind:this={list} onscroll={follow}>
-		{#each sheet.template.items as item, index (item.key)}
+		{#each items as item, index (item.key)}
 			{@const answer = results.get(item.key)}
 			{@const old = previousResult(previous, item)}
 			{@const hint = hintFor(item.key) || hintFor(item.icon)}
-			{#if sheet.template.items[index - 1]?.group !== item.group}
-				<h4>{item.group}</h4>
+			{#if items[index - 1]?.group !== item.group}
+				<div class="heading" data-heading={item.group}>
+					<h4>{item.group}</h4>
+					{#if !readonly}{@render addButton(item.group)}{/if}
+				</div>
 			{/if}
 			<div class="row" data-section={item.group} role="group" aria-label={item.label}>
 				<div class="line">
@@ -168,8 +222,34 @@
 				{/if}
 			</div>
 		{/each}
+		{#if !readonly && !groups.some(isPortGroup)}
+			<div class="more">{@render addButton(portGroup)}</div>
+		{/if}
 	</div>
 </div>
+
+{#if adding}
+	<Dialog open title={addLabel(adding)} onclose={() => (adding = '')}>
+		<div class="catalog">
+			<CheckCatalog
+				{items}
+				bind:query
+				group={isPortGroup(adding) ? portGroup : adding}
+				onadd={add}
+				onposition={(item) => {
+					adding = '';
+					onposition(item);
+				}}
+			/>
+		</div>
+		{#snippet footer()}
+			<Button onclick={() => (adding = '')}>{ru.common.cancel}</Button>
+			<Button icon={Plus} onclick={create}>Свой пункт</Button>
+		{/snippet}
+	</Dialog>
+{:else if custom}
+	<CheckItemDialog item={custom} {items} onclose={() => (custom = undefined)} onsave={add} />
+{/if}
 
 <style>
 	.checks {
@@ -227,13 +307,32 @@
 		scrollbar-gutter: stable;
 		padding: 0 var(--space-4) var(--space-10);
 	}
-	h4 {
-		background: var(--surface);
-		margin: 0;
+	.heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 		padding: var(--space-4) 0 var(--space-2);
-		font-size: var(--text-lg);
 		border-bottom: 1px solid var(--border-strong);
+	}
+	h4 {
+		margin: 0;
+		font-size: var(--text-lg);
 		overflow-wrap: anywhere;
+	}
+	.more {
+		padding-top: var(--space-3);
+	}
+	.catalog {
+		display: flex;
+		flex-direction: column;
+		height: min(32rem, calc(100dvh - 13rem));
+		min-height: 12rem;
+		gap: var(--space-2);
+	}
+	:global([data-width='xs']) .catalog {
+		height: 100%;
 	}
 	.row {
 		padding: var(--space-2) 0;

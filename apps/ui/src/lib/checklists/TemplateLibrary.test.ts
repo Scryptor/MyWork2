@@ -1,4 +1,5 @@
 import { render, screen, within, fireEvent, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ChecklistDevice } from '$api/ChecklistDevice';
@@ -7,6 +8,7 @@ import type { ChecklistTemplates } from '$api/ChecklistTemplates';
 import { ApiError } from '#lib/api/client.js';
 import { loadTemplates, saveTemplates } from '#lib/api/checklists.js';
 import { builtins } from './catalog.js';
+import { combineTemplates } from './suggestions.js';
 import TemplateLibrary from './TemplateLibrary.svelte';
 
 const can = vi.hoisted(() => vi.fn());
@@ -32,7 +34,7 @@ function show(
 			device,
 			library: { templates: stored, version: 1 },
 			current,
-			templates: [...builtins, ...stored],
+			templates: combineTemplates(stored),
 			onchange,
 			onselect,
 			onclose: vi.fn()
@@ -64,6 +66,23 @@ async function rename() {
 }
 const submit = async () =>
 	fireEvent.click(await screen.findByRole('button', { name: 'Сохранить шаблон' }));
+
+it('в настройках подтверждение крестика появляется поверх редактора и даёт отменить закрытие', async () => {
+	await rename();
+	const editor = screen.getByRole('dialog', { name: 'Шаблон мастерской' });
+	async function close(action: string) {
+		await fireEvent.click(within(editor).getByRole('button', { name: 'Закрыть' }));
+		const confirm = await screen.findByRole('alertdialog');
+		// У окон одинаковый z-index. Верхним оказывается последнее окно в документе.
+		expect(editor.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await fireEvent.click(within(confirm).getByRole('button', { name: action }));
+	}
+	await close('Отмена');
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Киоск новый');
+	await close('Не сохранять');
+	expect(editor).not.toBeInTheDocument();
+	expect(saveTemplates).not.toHaveBeenCalled();
+});
 
 it('обозначает текущий шаблон и считает результаты фильтра', async () => {
 	show(false);
@@ -145,6 +164,121 @@ const device: ChecklistDevice = { device_type: 'Ноутбук', brand: 'Ори�
 const linked: ChecklistTemplate = { ...original, device };
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
 
+it('кнопка «Отмена» после изменения состава запрашивает подтверждение и игнорирует Ctrl+Enter', async () => {
+	show();
+	await click('Редактировать Киоск');
+	await click('Добавить HDMI');
+	await click('Отмена');
+	const confirm = await screen.findByRole('alertdialog');
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(saveTemplates).not.toHaveBeenCalled();
+	expect(confirm).toBeVisible();
+	await fireEvent.click(within(confirm).getByRole('button', { name: 'Отмена' }));
+	expect(await screen.findByLabelText('Убрать HDMI')).toBeVisible();
+	await click('Отмена');
+	await click('Не сохранять');
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(saveTemplates).not.toHaveBeenCalled();
+});
+
+it.each(['Отмена', 'Закрыть', 'Escape'])(
+	'закрывает редактор без вопроса, если ничего не меняли или вернули как было (%s)',
+	async (action) => {
+		show();
+		await click('Редактировать Киоск');
+		const name = await screen.findByLabelText('Название шаблона');
+		await fireEvent.input(name, { target: { value: 'На время' } });
+		await fireEvent.input(name, { target: { value: 'Киоск' } });
+		await fireEvent.input(screen.getByLabelText('Найти проверку'), { target: { value: 'HDMI' } });
+		if (action === 'Escape') await userEvent.keyboard('{Escape}');
+		else await click(action);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(saveTemplates).not.toHaveBeenCalled();
+	}
+);
+
+it('защищает и незавершённое заполнение модели', async () => {
+	show();
+	await click('Редактировать Киоск');
+	await fireEvent.click(await screen.findByRole('checkbox', { name: 'Предлагать для модели' }));
+	await fireEvent.input(screen.getByRole('combobox', { name: /Бренд/ }), {
+		target: { value: 'Орион' }
+	});
+	await click('Отмена');
+	expect(await screen.findByRole('alertdialog')).toBeVisible();
+});
+
+const standard = builtins.find((t) => t.id === 'universal')!;
+const override = { ...standard, name: 'Краткая форма', items: standard.items.slice(1) };
+async function restoreFromEditor() {
+	await click('Восстановить стандартный');
+	const confirm = await screen.findByRole('alertdialog');
+	const editor = screen.getByLabelText('Название шаблона');
+	expect(editor.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(saveTemplates).not.toHaveBeenCalled();
+	expect(confirm).toBeVisible();
+	await fireEvent.click(within(confirm).getByRole('button', { name: 'Восстановить' }));
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue(standard.name);
+	expect(saveTemplates).not.toHaveBeenCalled();
+}
+
+it('нажатие «Сохранить» без изменений встроенного шаблона закрывает редактор без записи копии', async () => {
+	show();
+	await click('Редактировать Универсальный');
+	await submit();
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(saveTemplates).not.toHaveBeenCalled();
+});
+
+it('восстановление из редактора убирает только изменённый вариант и сохраняет параллельную правку другого шаблона', async () => {
+	const { onchange } = show(true, original, undefined, [original, override]);
+	await click('Редактировать Краткая форма');
+	await restoreFromEditor();
+	vi.mocked(saveTemplates).mockRejectedValueOnce(conflict);
+	vi.mocked(loadTemplates).mockResolvedValueOnce({
+		version: 2,
+		templates: [original, override, other]
+	});
+	await submit();
+	await waitFor(() =>
+		expect(onchange).toHaveBeenLastCalledWith({ version: 3, templates: [original, other] })
+	);
+	expect(saveTemplates).toHaveBeenLastCalledWith({ version: 2, templates: [original, other] });
+});
+
+it('при восстановлении не затирает чужую правку того же шаблона даже после повторного нажатия «Сохранить»', async () => {
+	const { onchange } = show(true, original, undefined, [override]);
+	await click('Редактировать Краткая форма');
+	await restoreFromEditor();
+	const latest = { version: 2, templates: [{ ...override, name: 'Работа коллеги' }] };
+	vi.mocked(saveTemplates).mockImplementation(async (v) => {
+		if (v.version === 1) throw conflict;
+		return { ...v, version: v.version + 1 };
+	});
+	vi.mocked(loadTemplates).mockResolvedValue(latest);
+	await submit();
+	expect(await screen.findByRole('alert')).toHaveTextContent(/измен/);
+	await submit();
+	expect(onchange).toHaveBeenLastCalledWith(latest);
+	expect(saveTemplates).not.toHaveBeenCalledWith({ version: 2, templates: [] });
+});
+
+it('отмена разового изменения возвращает к списку, восстановление только в заказе не трогает библиотеку', async () => {
+	const { onselect } = show(false, override, undefined, [override]);
+	await click('Изменить только в заказе');
+	await click('Отмена');
+	await click('Изменить только в заказе');
+	await restoreFromEditor();
+	await click('Отмена');
+	const confirm = await screen.findByRole('alertdialog');
+	await fireEvent.click(within(confirm).getByRole('button', { name: 'Отмена' }));
+	await click('Применить к заказу');
+	expect(onselect).toHaveBeenCalledWith(standard, 'local');
+	expect(saveTemplates).not.toHaveBeenCalled();
+});
+
 it('предлагает готовые шаблоны для модели первым разделом, ищет по бренду и модели', async () => {
 	show(false, original, device, [other, linked]);
 	expect(await screen.findByRole('heading', { name: 'Для Орион Серия 3' })).toBeVisible();
@@ -164,13 +298,13 @@ it('делает отдельный шаблон с текущими разъё�
 	const items = [{ key: 'usb-a-left-1', icon: 'usb-a', label: 'USB-A · слева', group: 'Разъёмы' }];
 	const { onselect } = show(false, { ...original, items }, device);
 	await click('Сохранить как шаблон');
-	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Орион Серия 3');
+	expect(screen.getByLabelText('Название шаблона')).toHaveValue('Ноутбук Орион Серия 3');
 	expect(screen.getByRole('checkbox', { name: 'Предлагать для Орион Серия 3' })).toBeChecked();
 	await submit();
 	await waitFor(() => expect(onselect).toHaveBeenCalled());
 	const value = onselect.mock.calls[0]![0];
 	expect(value.id).not.toBe(original.id);
-	expect(value).toMatchObject({ name: 'Орион Серия 3', items, device });
+	expect(value).toMatchObject({ name: 'Ноутбук Орион Серия 3', items, device });
 	expect(saveTemplates).toHaveBeenCalledWith({ version: 1, templates: [original, value] });
 });
 
@@ -191,7 +325,7 @@ it('сохраняет локальную привязку без права м�
 	await click('Изменить только в заказе');
 	expect(screen.queryByRole('checkbox', { name: /Предлагать/ })).toBeNull();
 	await click('Применить к заказу');
-	expect(onselect).toHaveBeenCalledWith(linked);
+	expect(onselect).toHaveBeenCalledWith(linked, 'local');
 	expect(saveTemplates).not.toHaveBeenCalled();
 });
 

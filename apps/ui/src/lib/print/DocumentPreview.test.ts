@@ -42,6 +42,7 @@ afterEach(() => {
 const live = () => made.filter((u) => !revoked.includes(u));
 
 const pages = (n: number, width_mm = 210, height_mm = 297): DocumentPages => ({
+	checklist_version: null,
 	barcode_text_only: false,
 	qr_min_size_mm: null,
 	standard_fallback: false,
@@ -530,6 +531,29 @@ describe('the preview', () => {
 			expect(save).toHaveBeenCalledWith('issue_act', { orderId: 42 }, undefined);
 		});
 	});
+});
+
+it('передаёт в PDF и на принтер версию показанного чек-листа и предлагает обновить страницы при конфликте', async () => {
+	const target = { orderId: 42, checklist: 'outgoing' } as const;
+	const save = vi
+		.fn(async () => {})
+		.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null));
+	const print = vi.fn();
+	let version = 5;
+	const load = async () => ({ ...pages(version === 5 ? 2 : 3), checklist_version: version });
+	render(DocumentPreview, { request: request({ target }), load, print, save, onclose: vi.fn() });
+	await screen.findByRole('img', { name: 'Страница 2 из 2' });
+	version++;
+	await userEvent.click(screen.getByRole('button', { name: 'Сохранить PDF' }));
+	expect(save).toHaveBeenCalledWith('intake_act', { ...target, checklistVersion: 5 }, undefined);
+	await userEvent.click(await screen.findByRole('button', { name: 'Обновить предпросмотр' }));
+	await screen.findByRole('img', { name: 'Страница 3 из 3' });
+	await userEvent.click(screen.getByRole('button', { name: 'Печать' }));
+	expect(print).toHaveBeenCalledWith(
+		'intake_act',
+		{ ...target, checklistVersion: 6 },
+		{ noPreview: true }
+	);
 });
 
 it('при недоступной фотографии открывает, сохраняет и печатает только сводку проверки', async () => {

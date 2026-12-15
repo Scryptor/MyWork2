@@ -176,3 +176,28 @@ test('without «settings_manage» every section opens read-only, without failure
 	await expect(page.getByText('Не удалось загрузить сведения')).toHaveCount(0);
 	await quiet();
 });
+
+test('приёмщик без управления настройками добавляет разъём только в свой заказ', async ({
+	page,
+	playwright
+}) => {
+	const { login, brand } = await makeClerk(playwright.request);
+	await signIn(page, login);
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+	await intake.getByRole('combobox', { name: /^Тип устройства/ }).fill('Ноутбук');
+	await intake.getByRole('combobox', { name: /^Бренд/ }).fill(brand);
+	await intake.getByRole('combobox', { name: /^Модель/ }).fill(uniq());
+	await intake.getByRole('button', { name: 'Чек-лист', exact: true }).click();
+	const wizard = page.getByRole('dialog', { name: 'Чек-лист устройства' });
+	await wizard.getByRole('button', { name: 'Добавить разъём' }).click();
+	await page.getByRole('button', { name: 'Добавить VGA', exact: true }).click();
+	await expect(wizard.getByRole('group', { name: 'VGA' })).toBeVisible();
+	await expect(wizard.getByRole('checkbox', { name: /шаблон/ })).toHaveCount(0);
+	await wizard.getByRole('button', { name: 'Сохранить', exact: true }).click();
+	await expect(wizard).toBeHidden();
+	await expect(intake.getByRole('checkbox', { name: /шаблон/ })).toHaveCount(0);
+	await intake.getByRole('button', { name: 'Чек-лист', exact: true }).click();
+	await expect(wizard.getByRole('group', { name: 'VGA' })).toBeVisible();
+});

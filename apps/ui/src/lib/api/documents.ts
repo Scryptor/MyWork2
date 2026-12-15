@@ -34,6 +34,8 @@ export type PdfOptions = Omit<DocumentOptions, 'dpi'> & { dpi?: never };
 export interface DocumentTarget {
 	orderId?: number;
 	checklist?: 'intake' | 'outgoing';
+	/** Версия заказа, которую показали в предпросмотре чек-листа. */
+	checklistVersion?: number;
 	/** Разовая раскладка акта приёма. Без выбора действует шаблон предприятия. */
 	intakeCopies?: 1 | 2;
 	rackId?: number;
@@ -63,10 +65,12 @@ function path(kind: DocumentKind, target: DocumentTarget): string {
 export function documentQuery(
 	format: DocumentFormat,
 	opts: DocumentOptions,
-	intakeCopies?: DocumentTarget['intakeCopies']
+	intakeCopies?: DocumentTarget['intakeCopies'],
+	checklistVersion?: number
 ): DocumentQuery {
 	if (opts.pages === '') throw new Error(ru.print.noPagesChecked);
 	const q: DocumentQuery = { format };
+	if (checklistVersion !== undefined) q.checklist_version = checklistVersion;
 	if (intakeCopies !== undefined) q.intake_copies = intakeCopies;
 	if (format === 'png' && opts.dpi !== undefined) q.dpi = opts.dpi;
 	if (opts.printerDpi !== undefined) q.printer_dpi = opts.printerDpi;
@@ -94,7 +98,8 @@ export async function documentPdf(
 		query: documentQuery(
 			'pdf',
 			opts,
-			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined
+			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined,
+			target.checklist ? target.checklistVersion : undefined
 		)
 	});
 	return { blob: file.blob, filename: file.filename ?? UNNAMED_PDF };
@@ -114,7 +119,8 @@ export const documentPages = async (
 		query: documentQuery(
 			'png',
 			opts,
-			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined
+			kind === 'intake_act' && !target.checklist ? target.intakeCopies : undefined,
+			target.checklist ? target.checklistVersion : undefined
 		),
 		signal
 	});

@@ -1,5 +1,6 @@
 /** Вид гнезда спереди. Силуэты упрощены для маленьких значков в списке. */
 export const portShapes = new Map<string, string>([
+	['custom-port', 'M3 5h18v14H3z M7 10v4m5-4v4m5-4v4'],
 	['usb-a', 'M2 6.5h20v11H2z M5 10h14 M7 13v1m3-1v1m4-1v1m3-1v1'],
 	['usb-c', 'M7 7h10a5 5 0 0 1 0 10H7A5 5 0 0 1 7 7Z M7 12h10'],
 	['micro-usb', 'M5 8h14l3 4v4H2v-4z M7 13h10'],

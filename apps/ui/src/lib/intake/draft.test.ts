@@ -840,3 +840,22 @@ it('сохраняет чек-лист только своего чернови�
 			.checklist
 	).toBeNull();
 });
+
+it('восстанавливает выбор сохранения шаблона только с его чек-листом, не передаёт его в заказ', () => {
+	const item = { key: 'hdmi', label: 'HDMI', group: 'Разъёмы', icon: 'hdmi' };
+	const source = { id: 'laptop', name: 'Ноутбук', items: [item] };
+	const template = { ...source, items: [{ ...item, label: 'HDMI · справа' }] };
+	const draft = filled({
+		checklist: { template, results: [], photos: [], note: '' },
+		templateChange: { source, enabled: false }
+	});
+	const restore = (value: unknown) => parseDraft(JSON.stringify(value), SETTINGS, STATUS_LIST);
+	const restored = restore(draft);
+	expect(restored.templateChange).toEqual({ source, enabled: false });
+	expect(toNewOrder(restored, null)).not.toHaveProperty('templateChange');
+	expect(restore({ ...draft, checklist: null }).templateChange).toBeNull();
+	expect(restore({ ...draft, key: '!' }).templateChange).toBeNull();
+	expect(
+		restore({ ...draft, templateChange: { source: {}, enabled: true } }).templateChange
+	).toBeNull();
+});

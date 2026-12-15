@@ -1,7 +1,8 @@
 // The intake form without the view (spec 6.5): the draft kept on this device, what is required, the new
 // order it becomes, and the checks of the right column.
 import type { Checklist } from '$api/Checklist';
-import { readChecklist } from '#lib/checklists/inspection.js';
+import { readChecklist, readTemplate } from '#lib/checklists/inspection.js';
+import type { TemplateChange } from '#lib/checklists/intake-template.js';
 import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
@@ -66,6 +67,7 @@ export interface IntakeDraft {
 	completeness: string[];
 	condition: string[];
 	checklist: Checklist | null;
+	templateChange: TemplateChange | null;
 	/** null — своей детали нет, пустая строка — принесли без уточнения. */
 	clientPart: string | null;
 	/** Выбранные подсказки сохраняются, даже если справочник поменяют до следующего открытия. */
@@ -150,6 +152,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		completeness: [],
 		condition: [],
 		checklist: null,
+		templateChange: null,
 		clientPart: null,
 		malfunctionChips: [],
 		malfunction: '',
@@ -266,6 +269,9 @@ export function parseDraft(
 	// При повторе запроса из старой версии важно отправить то же написание ФИО.
 	const attempt = typeof o.attempt === 'string' ? o.attempt : null;
 	const nameCase = o.nameCase ?? (attempt !== null ? 'original' : 'pending');
+	const checklist = key === o.key ? readChecklist(o.checklist) : null;
+	const change = o.templateChange as Partial<TemplateChange> | null;
+	const source = readTemplate(change?.source);
 	return {
 		owner: positiveId(o.owner),
 		key,
@@ -286,7 +292,11 @@ export function parseDraft(
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
 		completeness: readChips(o, 'completeness'),
 		condition: readChips(o, 'condition'),
-		checklist: key === o.key ? readChecklist(o.checklist) : null,
+		checklist,
+		templateChange:
+			source && source.id === checklist?.template.id && typeof change?.enabled === 'boolean'
+				? { source, enabled: change.enabled }
+				: null,
 		clientPart: typeof o.clientPart === 'string' ? o.clientPart : null,
 		malfunctionChips,
 		malfunction: missingChips.length ? joinChips([...missingChips, malfunction]) : malfunction,

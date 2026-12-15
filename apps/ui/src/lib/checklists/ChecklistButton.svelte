@@ -12,6 +12,7 @@
 	import { sameValue } from '#lib/orders/merge.js';
 	import { summary, ChecklistConflict, olderThanIntake, currentIntake } from './inspection.js';
 	import ChecklistWizard from './ChecklistWizard.svelte';
+	import type { TemplateChange } from './intake-template.js';
 
 	let {
 		uploadsBlocked,
@@ -20,6 +21,7 @@
 		brand = '',
 		model = '',
 		draft,
+		templateChange,
 		media,
 		readonly = false,
 		locked = false,
@@ -31,26 +33,27 @@
 		brand?: string;
 		model?: string;
 		draft?: Checklist | null;
+		templateChange?: TemplateChange | null;
 		media: Media;
 		uploadsBlocked?: string;
 		readonly?: boolean;
 		locked?: boolean;
 		onadd?: () => void;
-		ondraft?: (value: Checklist | null) => void;
+		ondraft?: (value: Checklist | null, change: TemplateChange | null) => void;
 	} = $props();
 	let open = $state(false);
 	let starting = $state(false);
 	let order = $state.raw<Order>();
 	const recentOutgoing = $derived(
 		!!editor?.order.outgoing_checklist &&
-			!olderThanIntake(editor.order.outgoing_checklist_stamp?.at, editor.order.received_by?.at)
+			!olderThanIntake(editor.order.outgoing_checklist_stamp, editor.order.received_by?.at)
 	);
 	const current = $derived(
 		recentOutgoing
 			? editor?.order.outgoing_checklist
 			: currentIntake(
 					editor?.order.checklist ?? draft,
-					editor?.order.checklist_stamp?.at,
+					editor?.order.checklist_stamp,
 					editor?.order.received_by?.at
 				)
 	);
@@ -74,11 +77,9 @@
 		value: Checklist | null,
 		replaceVersion?: number
 	) {
-		if (!editor || !order) {
-			ondraft?.(value);
-			return;
-		}
+		if (!editor || !order) return;
 		const key = stage === 'intake' ? 'checklist' : 'outgoing_checklist';
+		const stamp = stage === 'intake' ? 'checklist_stamp' : 'outgoing_checklist_stamp';
 		const original = order;
 		const ed = editor;
 		const write = (expectedVersion: number) =>
@@ -90,6 +91,7 @@
 			const current = ed.order;
 			if (
 				!sameValue(current[key], original[key]) ||
+				!sameValue(current[stamp], original[stamp]) ||
 				!sameValue(original.received_by, current.received_by)
 			)
 				throw new ChecklistConflict(current);
@@ -122,6 +124,8 @@
 	<ChecklistWizard
 		{order}
 		{draft}
+		{templateChange}
+		{ondraft}
 		{media}
 		{uploadsBlocked}
 		deviceType={order?.device_type ?? device}

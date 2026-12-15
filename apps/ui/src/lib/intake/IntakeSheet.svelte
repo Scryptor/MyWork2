@@ -16,10 +16,11 @@
 	import type { OrderValueField } from '$api/OrderValueField';
 	import { discardDraft } from '#lib/api/attachments.js';
 	import { addDictionaryItem, dictionaryUsage, listDictionary } from '#lib/api/catalogs.js';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { createOrder, orderValues } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
@@ -36,6 +37,12 @@
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import { createDraftMedia, type Media } from '#lib/orders/photos.svelte.js';
 	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
+	import {
+		hasTemplateChanges,
+		saveIntakeTemplate,
+		templateChangeLabel
+	} from '#lib/checklists/intake-template.js';
+	import { modelDevice } from '#lib/checklists/suggestions.js';
 	import { printDocuments, openPreview } from '#lib/print/print.svelte.js';
 	import { printSettings } from '#lib/print/settings.svelte.js';
 	import { intakeCopyItems, type IntakeCopies } from '#lib/print/intake-copies.js';
@@ -305,6 +312,7 @@
 		release(old);
 		draft.key = newDraftKey();
 		draft.checklist = null;
+		draft.templateChange = null;
 		printChecklist = false;
 		draft.attempt = null;
 		draft.acceptedAs = null;
@@ -602,11 +610,13 @@
 		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
-		const pointId = point;
+		const request = toNewOrder(form, point);
+		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
 		const documents = intakeDocuments(printSettings.onIntake);
 		const copies = intakeCopies;
 		const checkPreview = printChecklist && !!form.checklist;
+		const templateChange = app.can('settings_manage') ? form.templateChange : null;
 		const photos = media;
 		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
 		// The form is inert until the answer (`intake.formLocked`): the field it was sent from loses focus.
@@ -614,7 +624,7 @@
 		continuing = after === 'next';
 		// A deletion the server refused stops the order: its photo is back on the sheet, the user decides.
 		let deleteFailed = false;
-		const answer = await intake.submit((signal) => createOrder(toNewOrder(form, pointId), signal), {
+		const answer = await intake.submit((signal) => createOrder(request, signal), {
 			ready:
 				photos === null
 					? undefined
@@ -639,6 +649,27 @@
 		// The photos of the draft went with the order.
 		settled.add(form.key);
 		emitOrderChanged(order, 'created');
+		if (templateChange?.enabled && epoch === sessionEpoch() && acceptedAnswer(form) === 'close') {
+			// Не задерживаем следующий приём и печать. Ошибка шаблона не отменяет созданный заказ.
+			void saveIntakeTemplate(order, templateChange, replayed ? request : undefined).then(
+				(name) => {
+					if (name && epoch === sessionEpoch())
+						toast.show({ message: 'Шаблон «' + name + '» сохранён', tone: 'success' });
+				},
+				(error: unknown) => {
+					if (epoch !== sessionEpoch()) return;
+					const reason =
+						error instanceof Error && !(error instanceof ApiError)
+							? error.message
+							: errorReason(error);
+					toast.show({
+						message: 'Заказ № ' + id + ' принят. Не удалось сохранить шаблон. ' + reason,
+						tone: 'danger',
+						action: { label: t.open, run: () => void orderPanel.open(id) }
+					});
+				}
+			);
+		}
 		let sheet: 'close' | 'other' | 'next' = 'close';
 		if (!answer.current) {
 			settleLate(sent, order);
@@ -754,14 +785,16 @@
 						<ChecklistButton
 							{media}
 							draft={draft.checklist}
+							templateChange={draft.templateChange}
 							device={draft.deviceType}
 							brand={draft.brand}
 							model={draft.model}
 							locked={intake.submitting || draft.acceptedAs !== null}
 							uploadsBlocked={photosBlocked() ?? undefined}
 							onadd={keep}
-							ondraft={(value) => {
+							ondraft={(value, change) => {
 								draft.checklist = value;
+								draft.templateChange = change;
 								if (!value) printChecklist = false;
 								keep();
 							}}
@@ -794,6 +827,16 @@
 						error={errors.model}
 					/>
 				</div>
+				{#if draft.templateChange && hasTemplateChanges(draft.templateChange, draft.checklist?.template) && app.can('settings_manage') && !draft.acceptedAs}
+					<Checkbox
+						label={templateChangeLabel(
+							draft.templateChange.source,
+							modelDevice(draft.deviceType, draft.brand, draft.model)
+						)}
+						hint="Для всей мастерской. Отметки, комментарии и фото останутся в заказе."
+						bind:checked={draft.templateChange.enabled}
+					/>
+				{/if}
 				{#if intake.isOpen && draft.model.trim() && app.can('stock_view')}
 					<CompatibleParts brand={draft.brand} model={draft.model} />
 				{/if}

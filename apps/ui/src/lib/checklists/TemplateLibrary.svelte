@@ -35,7 +35,7 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { matchesQuery } from '#lib/format/search.js';
 	import { builtins, suggestTemplate } from './catalog.js';
-	import { matchesDevice } from './suggestions.js';
+	import { matchesDevice, modelTemplateName } from './suggestions.js';
 	import CheckIcon from './CheckIcon.svelte';
 	import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -57,7 +57,7 @@
 		current?: ChecklistTemplate;
 		templates: ChecklistTemplate[];
 		onchange: (next: ChecklistTemplates) => void;
-		onselect?: (template: ChecklistTemplate) => void;
+		onselect?: (template: ChecklistTemplate, mode?: 'local') => void;
 		onclose?: () => void;
 	} = $props();
 	const devices = new Map<string, typeof ClipboardList>([
@@ -77,6 +77,7 @@
 	const full = $derived(library.templates.length >= 64);
 	let query = $state('');
 	let editing = $state.raw<ChecklistTemplate | null>(null);
+	let editor = $state<TemplateEditor>();
 	let base: ChecklistTemplates;
 	let copyId = $state('');
 	let local = $state(false);
@@ -99,9 +100,7 @@
 
 	function fromOrder() {
 		if (!current || !admin) return;
-		const name = device
-			? Array.from(modelLabel(device)).slice(0, 48).join('').trimEnd()
-			: current.name;
+		const name = device ? modelTemplateName(device) : current.name;
 		begin({ id: newDraftKey(), name, items: current.items, ...(device ? { device } : {}) });
 	}
 	function choose(t: ChecklistTemplate, editable: boolean) {
@@ -127,6 +126,7 @@
 	// если выбранный шаблон в другой смене не изменился.
 	async function store(id: string, next: ChecklistTemplate | null) {
 		if (busy || !admin) return false;
+		if (!next && !base.templates.some((t) => t.id === id)) return true;
 		busy = true;
 		error = '';
 		const write = (source: ChecklistTemplates) => {
@@ -147,19 +147,24 @@
 			onchange(latest);
 			const before = base.templates.find((t) => t.id === id);
 			const after = latest.templates.find((t) => t.id === id);
-			base = latest;
 			if (sameValue(after, next ?? undefined)) return true;
 			if (!sameValue(before, after)) {
 				if (next) {
+					base = latest;
 					copyId = newDraftKey();
 					error =
 						'Другой сотрудник изменил или удалил этот шаблон. Сохраните свою версию отдельной копией.';
+				} else if (editing) {
+					// В редакторе остался прежний состав. Повторное сохранение не должно стереть чужую правку.
+					error =
+						'Другой сотрудник изменил этот шаблон. Закройте редактор и проверьте новую версию перед восстановлением.';
 				} else {
 					error =
 						'Список обновлён. Другой сотрудник изменил этот шаблон. Проверьте его перед удалением.';
 				}
 				return false;
 			}
+			base = latest;
 			onchange(await write(latest));
 			return true;
 		} catch (e) {
@@ -172,10 +177,12 @@
 	async function save(t: ChecklistTemplate) {
 		if (busy || discard || !editing) return;
 		const value = copyId ? { ...t, id: copyId, name: copyName(t.name) } : t;
-		if (local || (await store(value.id, value))) {
+		const reset = settings && builtins.some((standard) => sameValue(standard, value));
+		if (local || (await store(value.id, reset ? null : value))) {
 			editing = null;
 			query = '';
-			if (!settings) onselect?.(value);
+			if (local) onselect?.(value, 'local');
+			else if (!settings) onselect?.(value);
 		}
 	}
 	async function confirmRemoval() {
@@ -188,9 +195,10 @@
 	}
 
 	function close() {
-		if (busy) return;
-		if (editing) discard = true;
-		else onclose?.();
+		if (busy || discard) return;
+		if (!editing) onclose?.();
+		else if (editor?.hasChanges()) discard = true;
+		else cancelEdit();
 	}
 </script>
 
@@ -202,7 +210,7 @@
 			{@const editable = admin && (!full || changed)}
 			{@const Device =
 				devices.get(t.device ? suggestTemplate(t.device.device_type) : t.id) ?? ClipboardList}
-			{@const selected = !settings && current?.id === t.id}
+			{@const selected = !settings && current?.id === t.id && sameValue(current, t)}
 			<div class="template" class:selected>
 				<button
 					class="choose"
@@ -329,12 +337,13 @@
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		{#if editing}
 			<TemplateEditor
+				bind:this={editor}
 				template={editing}
 				{busy}
 				{settings}
 				{local}
 				saveLabel={local ? 'Применить к заказу' : copyId ? 'Сохранить копию' : undefined}
-				oncancel={cancelEdit}
+				oncancel={close}
 				onsave={save}
 			/>
 		{:else}
@@ -369,13 +378,15 @@
 	confirmLabel={restore ? 'Восстановить' : 'Удалить'}
 	onconfirm={confirmRemoval}
 />
-<ConfirmDialog
-	bind:open={discard}
-	title="Закрыть редактор шаблона?"
-	description="Несохранённые изменения пропадут."
-	confirmLabel="Закрыть"
-	onconfirm={cancelEdit}
-/>
+{#if discard}
+	<ConfirmDialog
+		bind:open={discard}
+		title="Закрыть редактор шаблона?"
+		description="Несохранённые изменения пропадут."
+		confirmLabel="Не сохранять"
+		onconfirm={cancelEdit}
+	/>
+{/if}
 
 <style>
 	.library {

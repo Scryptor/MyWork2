@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import Check from '@lucide/svelte/icons/check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 	import type { ChecklistItem } from '$api/ChecklistItem';
@@ -17,6 +15,7 @@
 	import { normalizeSearch } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
@@ -26,11 +25,12 @@
 	import SortableList from '#lib/ui/SortableList.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { modelDevice } from './suggestions.js';
-	import { builtins, searchCatalog, type CatalogFilter } from './catalog.js';
+	import CheckCatalog from './CheckCatalog.svelte';
+	import { builtins, insertionIndex, type CatalogFilter } from './catalog.js';
 	import CheckIcon from './CheckIcon.svelte';
 	import CheckItemDialog from './CheckItemDialog.svelte';
 	import PortPositions from './PortPositions.svelte';
-	import { isPort, itemLimit as limit, portName } from './positions.js';
+	import { isPort, itemLimit as limit } from './positions.js';
 
 	let {
 		template,
@@ -78,7 +78,15 @@
 	);
 	const valid = $derived(!linked || !!standard || !!target);
 	const canSave = $derived(!busy && !!name.trim() && items.length > 0 && valid);
-	const visible = $derived(searchCatalog(query, filter));
+
+	export function hasChanges() {
+		return (
+			!valid ||
+			name.trim() !== template.name.trim() ||
+			!sameValue(items, template.items) ||
+			!sameValue(target, template.device)
+		);
+	}
 
 	function suggestions(key: keyof ChecklistDevice) {
 		let choices = $state.raw<{ value: string }[]>([]);
@@ -163,9 +171,7 @@
 			return;
 		}
 		if (full) return;
-		// Парные порты остаются рядом, даже если ниже уже добавлены другие разделы.
-		const last = items.findLastIndex((i) => (after ? i.key === after : i.group === item.group));
-		const at = last === -1 ? items.length : last + 1;
+		const at = insertionIndex(items, item.group, after);
 		const added = rowFor(item);
 		rows = [...rows.slice(0, at), added, ...rows.slice(at)];
 		if (!fromCatalog) pane = 'list';
@@ -313,60 +319,7 @@
 		{#if !display.narrow || pane === 'catalog'}
 			<section class="catalog">
 				{#if !display.narrow}<div class="heading"><h3>Справочник</h3></div>{/if}
-				<div class="filters">
-					<TextInput
-						ariaLabel="Найти проверку"
-						type="search"
-						placeholder="Например, Wi-Fi или HDMI"
-						bind:value={query}
-					>
-						{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-					</TextInput>
-					<SegmentedControl
-						label="Показать"
-						size="sm"
-						bind:value={filter}
-						options={[
-							{ value: 'all', label: 'Все' },
-							{ value: 'functions', label: 'Функции' },
-							{ value: 'ports', label: 'Разъёмы' }
-						]}
-					/>
-				</div>
-				{#key query + filter}
-					<div class="scroll">
-						{#each visible as item, i (item.key)}
-							{@const added = items.some(
-								(entry) =>
-									entry.key === item.key ||
-									(entry.icon === item.icon && isPort(entry) && portName(entry) === item.label)
-							)}
-							{#if visible[0]?.group !== visible.at(-1)?.group && visible[i - 1]?.group !== item.group}
-								<h4>{item.group}</h4>
-							{/if}
-							<button
-								type="button"
-								class="choice"
-								class:added
-								aria-label={(added ? 'В шаблоне · ' : 'Добавить ') + item.label}
-								disabled={busy || full || added}
-								onclick={() => apply(item)}
-							>
-								<CheckIcon icon={item.icon} />
-								<span>{item.label}</span>
-								{#if added}<Check size={16} aria-hidden="true" />{:else}<Plus
-										size={16}
-										aria-hidden="true"
-									/>{/if}
-							</button>
-						{:else}
-							<div class="empty">
-								<strong>Подходящих пунктов нет</strong>
-								<span>Попробуйте другое название или добавьте свой пункт.</span>
-							</div>
-						{/each}
-					</div>
-				{/key}
+				<CheckCatalog {items} bind:query bind:filter disabled={busy || full} onadd={apply} />
 			</section>
 		{/if}
 	</div>
@@ -395,14 +348,16 @@
 	/>
 {/if}
 
-<ConfirmDialog
-	bind:open={restoring}
-	title="Восстановить стандартный шаблон?"
-	description="Вернутся исходное название и набор проверок. Перед сохранением их можно будет изменить."
-	confirmLabel="Восстановить"
-	tone="primary"
-	onconfirm={restore}
-/>
+{#if restoring}
+	<ConfirmDialog
+		bind:open={restoring}
+		title="Восстановить стандартный шаблон?"
+		description="Вернутся исходное название и набор проверок. Перед сохранением их можно будет изменить."
+		confirmLabel="Восстановить"
+		tone="primary"
+		onconfirm={restore}
+	/>
+{/if}
 
 <style>
 	.editor {
@@ -477,17 +432,11 @@
 		background: var(--surface-2);
 		border-left: 1px solid var(--border);
 	}
-	.filters,
 	.switcher {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		align-items: center;
-	}
-	.filters :global(.field) {
-		flex: 1 1 13rem;
-	}
-	.switcher {
 		justify-content: space-between;
 	}
 	.scroll {
@@ -502,8 +451,7 @@
 		flex-wrap: wrap;
 		min-height: var(--control-md);
 	}
-	h3,
-	h4 {
+	h3 {
 		margin: 0;
 		font-size: var(--text-lg);
 		font-weight: 600;
@@ -513,15 +461,6 @@
 		font-size: var(--text-md);
 		font-weight: 400;
 		margin-left: var(--space-1);
-	}
-	h4 {
-		color: var(--text-3);
-		font-size: var(--text-sm);
-		padding: var(--space-2) var(--space-1);
-		border-bottom: 1px solid var(--border);
-	}
-	h4:first-child {
-		padding-top: 0;
 	}
 	.entry {
 		gap: var(--space-1);
@@ -564,21 +503,6 @@
 		display: block;
 		color: var(--text-3);
 		font-size: var(--text-xs);
-	}
-	.choice {
-		width: 100%;
-	}
-	.choice span {
-		flex: 1;
-	}
-	.choice.added {
-		color: var(--accent-text);
-	}
-	.choice.added span {
-		color: inherit;
-	}
-	.choice:disabled:not(.added) {
-		opacity: 0.6;
 	}
 	.empty {
 		display: grid;

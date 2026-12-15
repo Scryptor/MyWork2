@@ -29,6 +29,88 @@ fn model_template() -> Value {
 }
 
 #[tokio::test]
+async fn checklist_version_is_ignored_when_printing_an_order_act() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let order = create_order(&t, &token, new_order("Тестов", "", "Телефон", "А")).await;
+        let url = format!(
+            "/api/v1/orders/{}/documents/intake_act?format=png&dpi=72&checklist_version=42",
+            order["id"]
+        );
+        let act = t.get(&url, Some(&token)).await;
+        assert_eq!(act.status, 200);
+        assert_eq!(act.body.get("checklist_version"), Some(&Value::Null));
+    }
+}
+
+#[tokio::test]
+async fn checklist_printing_checks_the_order_version_used_for_the_preview() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let mut input = new_order("Тестов", "", "Телефон", "А");
+        input["checklist"] = checklist();
+        let order = create_order(&t, &token, input).await;
+        let path = format!("/api/v1/orders/{}", order["id"]);
+        let save = async |version: &Value, sheet: Value| {
+            t.send(
+                Method::PATCH,
+                &format!("{path}?version={version}"),
+                Some(&token),
+                Some(json!({"checklist":sheet, "outgoing_checklist":sheet})),
+            )
+            .await
+        };
+        let saved = save(&order["version"], checklist()).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let version = &saved.body["version"];
+        for stage in ["intake", "outgoing"] {
+            let url = format!("{path}/checklist/{stage}/document");
+            let preview = t
+                .get(&format!("{url}?format=png&dpi=72"), Some(&token))
+                .await;
+            assert_eq!(preview.status, 200);
+            assert_eq!(&preview.body["checklist_version"], version, "{stage}");
+            let (status, _, pdf) = t
+                .get_raw(&format!("{url}?checklist_version={version}"), &token)
+                .await;
+            assert_eq!(status, 200);
+            assert!(pdf.starts_with(b"%PDF-"));
+        }
+
+        // После просмотра другое рабочее место меняет оба листа.
+        let mut changed = checklist();
+        changed["note"] = json!("Другая проверка");
+        let updated = save(version, changed).await;
+        assert_eq!(updated.status, 200, "{}", updated.body);
+        let current = &updated.body["version"];
+        assert_ne!(current, version);
+        for stage in ["intake", "outgoing"] {
+            let url = format!("{path}/checklist/{stage}/document");
+            for format in ["pdf", "png"] {
+                let stale = t
+                    .get(
+                        &format!("{url}?format={format}&pages=1&checklist_version={version}"),
+                        Some(&token),
+                    )
+                    .await;
+                assert_eq!(stale.status, 409, "{stage} {format}");
+                assert_eq!(stale.body["code"], "conflict");
+                assert_eq!(&stale.body["current_version"], current);
+            }
+            let fresh = t
+                .get(
+                    &format!("{url}?format=png&dpi=72&checklist_version={current}"),
+                    Some(&token),
+                )
+                .await;
+            assert_eq!(fresh.status, 200);
+            assert_eq!(&fresh.body["checklist_version"], current);
+            assert_eq!(t.get_raw(&url, &token).await.0, 200);
+        }
+    }
+}
+
+#[tokio::test]
 async fn model_templates_coexist_with_generic_forms_and_orders_keep_their_own_copy() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

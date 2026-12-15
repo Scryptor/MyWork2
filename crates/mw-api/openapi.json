@@ -2977,6 +2977,16 @@
             }
           },
           {
+            "name": "checklist_version",
+            "in": "query",
+            "description": "Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "intake_copies",
             "in": "query",
             "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
@@ -5615,6 +5625,16 @@
             }
           },
           {
+            "name": "checklist_version",
+            "in": "query",
+            "description": "Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "intake_copies",
             "in": "query",
             "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
@@ -5726,6 +5746,16 @@
           },
           "404": {
             "description": "Нет заказа или сохранённого чек-листа на этом этапе"
+          },
+          "409": {
+            "description": "Версия заказа отличается от версии при предпросмотре",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "default": {
             "description": "Ошибка",
@@ -5906,6 +5936,16 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/DocumentKind"
+            }
+          },
+          {
+            "name": "checklist_version",
+            "in": "query",
+            "description": "Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           },
           {
@@ -9712,6 +9752,16 @@
             }
           },
           {
+            "name": "checklist_version",
+            "in": "query",
+            "description": "Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "intake_copies",
             "in": "query",
             "description": "Только для акта приёма заказа. 1 — клиенту, 2 — клиенту и сервису.\nБез параметра действует раскладка сохранённого шаблона.",
@@ -9852,6 +9902,16 @@
             "in": "path",
             "description": "Номер шкафа",
             "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "checklist_version",
+            "in": "query",
+            "description": "Только для чек-листов. Версия заказа из предпросмотра, при несовпадении — 409.",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -12690,7 +12750,8 @@
         "description": "Кто и когда сохранил эту проверку в последний раз.",
         "required": [
           "at",
-          "by"
+          "by",
+          "previous_intake"
         ],
         "properties": {
           "at": {
@@ -12700,6 +12761,10 @@
           },
           "by": {
             "type": "string"
+          },
+          "previous_intake": {
+            "type": "boolean",
+            "description": "После проверки устройство повторно приняли по гарантии, в том числе задним числом."
           }
         }
       },
@@ -13501,6 +13566,7 @@
         "type": "object",
         "description": "Документ как страницы PNG.",
         "required": [
+          "checklist_version",
           "barcode_text_only",
           "qr_min_size_mm",
           "standard_fallback",
@@ -13514,6 +13580,14 @@
           "barcode_text_only": {
             "type": "boolean",
             "description": "Хотя бы один штрихкод не поместился, на его месте напечатан текст."
+          },
+          "checklist_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Версия заказа, по которой построен чек-лист. Для других документов — null."
           },
           "dpi": {
             "type": "integer",

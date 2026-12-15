@@ -2,14 +2,14 @@
 	import { untrack } from 'svelte';
 	import type { ChecklistItem } from '$api/ChecklistItem';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
-	import { normalizeSearch } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
-	import { catalog } from './catalog.js';
+	import { catalog, groupName } from './catalog.js';
 	import CheckIcon from './CheckIcon.svelte';
+	import { duplicateCheck } from './positions.js';
 
 	let {
 		item,
@@ -30,18 +30,28 @@
 	const groups = $derived(
 		Array.from(new Set([...items, ...catalog].map((entry) => entry.group)), (value) => ({ value }))
 	);
-	const icons = [{ icon: 'custom', label: 'Проверка' }, ...catalog];
+	const icons = [
+		{ icon: 'custom', label: 'Проверка' },
+		{ icon: 'custom-port', label: 'Разъём' },
+		...catalog
+	];
+	const candidate = $derived({ key: item.key, label: label.trim(), group: group.trim(), icon });
 	const duplicate = $derived(
-		items.some(
-			(other) =>
-				other.key !== item.key &&
-				normalizeSearch(other.label) === normalizeSearch(label) &&
-				normalizeSearch(other.group) === normalizeSearch(group)
-		)
+		items.some((other) => other.key !== item.key && duplicateCheck(other, candidate))
 	);
 	const valid = $derived(label.trim() && group.trim() && group.trim().length <= 32 && !duplicate);
+	// Ctrl+Enter в поле названия проходит через onenter и через сочетание всего окна.
+	let submitted = false;
 	function apply() {
-		if (valid) onsave({ key: item.key, label: label.trim(), group: group.trim(), icon });
+		if (submitted || !valid) return;
+		submitted = true;
+		onsave({
+			...candidate,
+			group: groupName(
+				items.filter((entry) => entry.key !== item.key),
+				candidate.group
+			)
+		});
 	}
 	$effect(() => submitShortcut(apply));
 	let palette = $state<HTMLDivElement>();

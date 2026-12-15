@@ -1,11 +1,139 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createOrder, fetchOrder, patchOrder, tinyPng, uniq, uniqPhone } from './support/api';
+import {
+	createOrder,
+	fetchOrder,
+	issueOnCredit,
+	patchOrder,
+	statusId,
+	tinyPng,
+	uniq,
+	uniqPhone
+} from './support/api';
 
 const wizard = (page: Page) => page.getByRole('dialog', { name: 'Чек-лист устройства' });
 const inspect = (page: Page) => page.getByRole('button', { name: 'Чек-лист', exact: true }).click();
 const save = (page: Page) =>
 	wizard(page).getByRole('button', { name: 'Сохранить', exact: true }).click();
 const item = (page: Page, name: string) => wizard(page).getByRole('group', { name, exact: true });
+
+test('при повторном приёме выдача начинается по новому набору и не получает старые ответы', async ({
+	page,
+	request
+}) => {
+	const old = {
+		template: {
+			id: 'screen',
+			name: 'Осмотр',
+			items: [{ key: 'screen', label: 'Экран', group: 'Корпус', icon: 'display' }]
+		},
+		results: [{ key: 'screen', status: 'defect' as const, note: 'Полоса' }],
+		photos: [],
+		note: 'Первое обращение'
+	};
+	const o = await createOrder(request, {
+		model: uniq('Сервис'),
+		master: uniq('Мастер'),
+		status_id: await statusId(request, 'Готов'),
+		checklist: old
+	});
+	const issued = await issueOnCredit(
+		request,
+		await patchOrder(request, o.id, {
+			outgoing_checklist: old,
+			work_done: 'Замена платы',
+			final_price: 120000
+		})
+	);
+	await expect(
+		await request.post('/api/v1/orders/' + o.id + '/warranty-case?version=' + issued.version, {
+			data: { complaint: 'Повторное обращение', at: issued.issued_at!.slice(0, 10) + 'T00:00:00' }
+		})
+	).toBeOK();
+	const current = await patchOrder(request, o.id, {
+		checklist: {
+			template: {
+				id: 'ports',
+				name: 'Повторный осмотр',
+				items: [{ key: 'hdmi', icon: 'hdmi', group: 'Разъёмы', label: 'HDMI' }]
+			},
+			results: [{ key: 'hdmi', status: 'defect', note: 'Нет сигнала' }],
+			note: 'Повторный приём',
+			photos: []
+		}
+	});
+	await page.goto('/orders/' + o.id);
+	await inspect(page);
+	const dialog = wizard(page);
+	await expect(item(page, 'HDMI')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Выдача', exact: true }).click();
+	await expect(item(page, 'Экран')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Начать заново' }).click();
+	await expect(item(page, 'HDMI').getByText(/При приёме.*Нет сигнала/)).toBeVisible();
+	await item(page, 'HDMI').getByRole('button', { name: 'Исправно' }).click();
+	await save(page);
+	await page
+		.getByRole('alertdialog', { name: 'Заменить прошлую проверку?' })
+		.getByRole('button', { name: 'Заменить' })
+		.click();
+	await expect(dialog).toBeHidden();
+	const updated = await fetchOrder(request, o.id);
+	expect(updated.checklist).toEqual(current.checklist);
+	expect(updated.outgoing_checklist?.results).toEqual([{ key: 'hdmi', status: 'ok', note: '' }]);
+	expect(updated.outgoing_checklist_stamp?.previous_intake).toBe(false);
+});
+
+test('перед выгрузкой PDF показывает добавленные на другом месте фото и запрашивает повторный выбор', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, {
+		model: uniq('Осмотр'),
+		checklist: {
+			template: {
+				id: 'a',
+				name: 'Проверка',
+				items: [{ key: 'hdmi', icon: 'hdmi', group: 'Разъёмы', label: 'HDMI' }]
+			},
+			results: [],
+			note: '',
+			photos: []
+		}
+	});
+	await page.goto('/orders/' + o.id);
+	await inspect(page);
+	await wizard(page).getByRole('button', { name: 'Печать и PDF' }).click();
+	const preview = page.getByRole('dialog', { name: /Чек-лист при приёме/ });
+	await expect(preview.getByRole('img')).toHaveCount(1);
+	const uploaded = await request.post('/api/v1/orders/' + o.id + '/attachments?name=detail.png', {
+		headers: { 'Content-Type': 'application/octet-stream' },
+		data: tinyPng(320)
+	});
+	await expect(uploaded).toBeOK();
+	const photo = await uploaded.json();
+	await patchOrder(request, o.id, {
+		checklist: {
+			...o.checklist!,
+			photos: [
+				{
+					attachment_id: photo.id,
+					description: 'Скол',
+					x: 0,
+					y: 0,
+					width: 1,
+					height: 1
+				}
+			]
+		}
+	});
+	const pdf = preview.getByRole('button', { name: 'Сохранить PDF' });
+	await pdf.click();
+	await preview.getByRole('button', { name: 'Обновить предпросмотр' }).click();
+	await expect(preview.getByRole('img')).toHaveCount(2);
+	await preview.getByRole('checkbox', { name: 'Страница 2' }).uncheck();
+	const download = page.waitForEvent('download');
+	await pdf.click();
+	expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
+});
 test('приём с дефектом, фото с кадрированием и отдельная проверка перед выдачей', async ({
 	page,
 	request
@@ -385,4 +513,166 @@ test('в настройках можно привязать две копии к
 	await expect(page.getByRole('heading', { name: 'Для Нова ' + model })).toBeVisible();
 	await page.getByRole('button', { name: 'Применить шаблон ' + second, exact: true }).click();
 	await expect(d.getByText(second, { exact: true })).toBeVisible();
+});
+
+test('новый разъём сохраняется как шаблон только после приёма и открывается у той же модели без ответов', async ({
+	page,
+	request
+}) => {
+	const model = uniq('ThinkPad');
+	const name = 'Ноутбук Lenovo ' + model;
+	const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+	const dialog = wizard(page);
+	const device = async () => {
+		await intake.getByRole('combobox', { name: /^Тип устройства/ }).fill('Ноутбук');
+		await intake.getByRole('combobox', { name: /^Бренд/ }).fill('Lenovo');
+		await intake.getByRole('combobox', { name: /^Модель/ }).fill(model);
+		await intake.getByRole('textbox', { name: /^Неисправность/ }).fill('Проверить питание');
+	};
+	await page.goto('/orders');
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	await intake.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
+	await intake.getByRole('combobox', { name: 'ФИО', exact: true }).fill(uniq('Приёмка'));
+	await device();
+	await inspect(page);
+	await item(page, 'Включение').getByRole('button', { name: 'Исправно' }).click();
+	await dialog.getByRole('button', { name: /Разъёмы/ }).click();
+	const add = dialog.getByRole('button', { name: 'Добавить разъём', exact: true });
+	await expect(add).toBeInViewport();
+	await add.click();
+	await page.getByRole('button', { name: 'Добавить Thunderbolt', exact: true }).click();
+	const port = item(page, 'Thunderbolt');
+	await port.getByRole('button', { name: 'Дефект' }).click();
+	await port.getByRole('textbox').fill('Люфт');
+	await expect(dialog.getByRole('checkbox', { name: new RegExp(name) })).toBeChecked();
+	await save(page);
+	await expect(dialog).toBeHidden();
+	const option = intake.getByRole('checkbox', { name: new RegExp(name) });
+	await expect(option).toBeChecked();
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	await expect(option).toBeChecked();
+	const library = async () =>
+		(await (await request.get('/api/v1/checklist-templates')).json()).templates;
+	expect(await library()).not.toContainEqual(expect.objectContaining({ name }));
+	const created = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/orders')
+	);
+	await intake.getByRole('button', { name: 'Ещё устройство' }).click();
+	const { id } = await (await created).json();
+	const order = await fetchOrder(request, id);
+	expect(order.checklist?.results).toHaveLength(2);
+	await expect.poll(library).toContainEqual({
+		id: expect.any(String),
+		name,
+		device: { device_type: 'Ноутбук', brand: 'Lenovo', model },
+		items: order.checklist?.template.items
+	});
+	await expect(option).toHaveCount(0);
+	await device();
+	await inspect(page);
+	await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+	await expect(port.getByRole('textbox')).toHaveCount(0);
+	await expect(dialog.getByRole('button', { name: /Проверки.*0 \// })).toBeVisible();
+	await port.getByRole('button', { name: /Расположение/ }).click();
+	await page.getByRole('button', { name: 'Добавить слева' }).click();
+	await page.getByRole('button', { name: 'Применить', exact: true }).click();
+	await expect(item(page, 'Thunderbolt · слева')).toBeVisible();
+	await dialog.getByRole('checkbox', { name: /Обновить шаблон/ }).uncheck();
+	await save(page);
+	await expect(option).not.toBeChecked();
+	await intake.getByRole('button', { name: /^Принять(?:\s*(?:Ctrl|⌘)|$)/ }).click();
+	await expect(intake).toBeHidden();
+	await page.goto('/settings/checklists');
+	await page.getByRole('button', { name: 'Редактировать ' + name, exact: true }).click();
+	const editor = page.getByRole('dialog', { name: 'Шаблон мастерской' });
+	await expect(
+		editor.getByRole('button', { name: 'Изменить Thunderbolt', exact: true })
+	).toBeVisible();
+});
+
+test('после «Изменить только в заказе» добавление разъёма не включает автосохранение', async ({
+	page
+}) => {
+	await page.goto('/orders');
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+	await intake.getByRole('combobox', { name: /^Тип устройства/ }).fill('Ноутбук');
+	await intake.getByRole('combobox', { name: /^Бренд/ }).fill('Нова');
+	await intake.getByRole('combobox', { name: /^Модель/ }).fill(uniq());
+	await inspect(page);
+	const dialog = wizard(page);
+	await dialog.getByRole('button', { name: 'Шаблоны' }).click();
+	await page.getByRole('button', { name: 'Изменить только в заказе' }).click();
+	await page.getByRole('button', { name: 'Добавить VGA', exact: true }).click();
+	await page.getByRole('button', { name: 'Применить к заказу' }).click();
+	await save(page);
+	await expect(dialog).toBeHidden();
+	await inspect(page);
+	await dialog.getByRole('button', { name: 'Добавить разъём', exact: true }).click();
+	await page.getByRole('button', { name: 'Добавить Thunderbolt', exact: true }).click();
+	await expect(item(page, 'VGA')).toBeVisible();
+	await expect(item(page, 'Thunderbolt')).toBeVisible();
+	await expect(dialog.getByRole('checkbox', { name: /Сохранить шаблон/ })).not.toBeChecked();
+	await dialog.getByRole('button', { name: 'Шаблоны' }).click();
+	const original = page.getByRole('button', { name: 'Применить шаблон Ноутбук', exact: true });
+	await expect(original).not.toHaveAttribute('aria-current', 'true');
+	await original.click();
+	const replace = page.getByRole('alertdialog', { name: 'Заменить форму?' });
+	await replace.getByRole('button', { name: 'Отмена' }).click();
+	await expect(item(page, 'Thunderbolt')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Шаблоны' }).click();
+	await original.click();
+	await replace.getByRole('button', { name: 'Заменить' }).click();
+	await expect(item(page, 'Thunderbolt')).toHaveCount(0);
+	await expect(dialog.getByRole('checkbox', { name: /Сохранить шаблон/ })).toHaveCount(0);
+	await save(page);
+	await expect(dialog).toBeHidden();
+	await expect(intake.getByRole('checkbox', { name: /Сохранить шаблон/ })).toHaveCount(0);
+	await inspect(page);
+	await dialog.getByRole('button', { name: 'Добавить разъём', exact: true }).click();
+	await page.getByRole('button', { name: 'Добавить VGA', exact: true }).click();
+	await expect(dialog.getByRole('checkbox', { name: /Сохранить шаблон/ })).not.toBeChecked();
+});
+
+test('ошибка библиотеки не отменяет приём и не теряет добавленный в заказ разъём', async ({
+	page,
+	request
+}) => {
+	await page.goto('/orders');
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await page.keyboard.press('n');
+	const intake = page.getByRole('dialog', { name: 'Новый заказ' });
+	await intake.getByRole('combobox', { name: 'ФИО', exact: true }).fill(uniq('Приёмка'));
+	await intake.getByRole('combobox', { name: /^Тип устройства/ }).fill('Ноутбук');
+	await inspect(page);
+	const dialog = wizard(page);
+	await dialog.getByRole('button', { name: 'Добавить разъём' }).click();
+	await page.getByRole('button', { name: 'Добавить VGA', exact: true }).click();
+	await save(page);
+	await expect(dialog).toBeHidden();
+	const model = uniq('Новая');
+	await intake.getByRole('combobox', { name: /^Бренд/ }).fill('Нова');
+	await intake.getByRole('combobox', { name: /^Модель/ }).fill(model);
+	await intake.getByRole('textbox', { name: /^Неисправность/ }).fill('Не работает VGA');
+	await expect(intake.getByRole('checkbox', { name: new RegExp(model) })).toBeChecked();
+	await page.route('**/api/v1/checklist-templates', (route) =>
+		route.request().method() === 'PUT' ? route.abort() : route.continue()
+	);
+	const created = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/orders')
+	);
+	await intake.getByRole('button', { name: /^Принять(?:\s*(?:Ctrl|⌘)|$)/ }).click();
+	const { id } = await (await created).json();
+	await expect(intake).toBeHidden();
+	await expect(
+		page.getByText('Заказ № ' + id + ' принят. Не удалось сохранить шаблон.', { exact: false })
+	).toBeVisible();
+	const accepted = await fetchOrder(request, id);
+	expect(accepted.checklist?.template.items).toContainEqual(
+		expect.objectContaining({ label: 'VGA' })
+	);
 });

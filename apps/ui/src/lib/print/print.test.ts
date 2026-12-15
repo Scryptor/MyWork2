@@ -927,3 +927,11 @@ it('запрашивает только первую страницу при п�
 		controller.signal
 	);
 });
+
+it('открывает новый предпросмотр по свежей версии после отказа в печати старой', () => {
+	const target = { orderId: 15, checklist: 'outgoing', checklistVersion: 6 } as const;
+	openPreview('intake_act', target);
+	expect(preview.current?.target).toEqual({ orderId: 15, checklist: 'outgoing' });
+	expect(target.checklistVersion).toBe(6);
+	preview.reset();
+});

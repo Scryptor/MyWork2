@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ChecklistPhoto } from '$api/ChecklistPhoto';
 	import type { Media } from '#lib/orders/photos.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Upload from '@lucide/svelte/icons/upload';
@@ -29,30 +30,38 @@
 		onchange: (next: ChecklistPhoto[]) => void;
 		onadd?: () => void;
 	} = $props();
+	let block: HTMLDivElement | undefined;
 	let drop = $state<FileDrop>();
 	let camera = $state<CameraDialog>();
 	let cameraOpen = $state(false);
 	let uploading = $state(false);
-	let edit = $state<{ index: number; photo: ChecklistPhoto } | null>(null);
+	let edit = $state.raw<{ index: number; photo: ChecklistPhoto } | null>(null);
 	const full = $derived(photos.length >= 12);
 	const gallery = $derived(media.photos.filter((p) => !p.missing));
+	const original = (id: number) => gallery.find((p) => p.id === id);
+	$effect(() => {
+		if (edit && (readonly || !original(edit.photo.attachment_id))) edit = null;
+	});
 	function select(id: number) {
+		if (readonly || full || !original(id)) return;
 		edit = { index: photos.length, photo: { attachment_id: id, ...whole, description: '' } };
 	}
 	async function upload(files: File[]) {
 		const file = files[0];
-		if (!file || uploading || full) return;
+		if (!file || uploading || full || readonly || uploadsBlocked) return;
+		const owner = media;
 		uploading = true;
 		onadd?.();
 		try {
-			const added = await media.addPhoto(file);
-			if (added && !edit) select(added.id);
+			const added = await owner.addPhoto(file);
+			// Если уже открыто другое окно, снимок можно выбрать в галерее после возврата.
+			if (added && !edit && owner === media && block && layers.takesInput(block)) select(added.id);
 		} finally {
 			uploading = false;
 		}
 	}
 	function apply(photo: ChecklistPhoto) {
-		if (!edit) return;
+		if (!edit || readonly || !original(photo.attachment_id)) return;
 		const next = [...photos];
 		next[edit.index] = photo;
 		onchange(next);
@@ -60,7 +69,7 @@
 	}
 </script>
 
-<div class="block">
+<div class="block" bind:this={block}>
 	{#if !readonly}
 		{#if uploadsBlocked}<p>{uploadsBlocked}</p>{:else}<FileDrop
 				bind:this={drop}
@@ -94,56 +103,59 @@
 				}}
 			/>
 		{/if}
-		{#if media.error}
-			<p role="alert">
-				{ru.media.loadFailed}
-				<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
-			</p>
-		{:else if media.loading}<p>{ru.common.loading}</p>{/if}
-		{#if gallery.length}
-			<strong>Выбрать из фото заказа</strong>
-			<div class="gallery">
-				{#each gallery as a, i (a.id)}
-					<button
-						type="button"
-						disabled={full || uploading}
-						aria-label={'Добавить фото ' + (i + 1)}
-						title={a.caption || a.name}
-						onclick={() => select(a.id)}
-					>
-						<AttachmentImage id={a.id} variant="thumb" alt={a.caption || a.name} />
-					</button>
-				{/each}
-			</div>
-		{/if}
+	{/if}
+	{#if media.loading}
+		<p>{ru.common.loading}</p>
+	{:else if media.error || photos.some((p) => !original(p.attachment_id))}
+		<p role="alert">
+			{media.error ? ru.media.loadFailed : 'В галерее нет части снимков чек-листа.'}
+			<Button size="sm" onclick={() => void media.reload()}
+				>{media.error ? ru.common.retry : 'Обновить фото'}</Button
+			>
+		</p>
+	{/if}
+	{#if !readonly && gallery.length}
+		<strong>Выбрать из фото заказа</strong>
+		<div class="gallery">
+			{#each gallery as a, i (a.id)}
+				<button
+					type="button"
+					disabled={full || uploading}
+					aria-label={'Добавить фото ' + (i + 1)}
+					title={a.caption || a.name}
+					onclick={() => select(a.id)}
+				>
+					<AttachmentImage id={a.id} variant="thumb" alt={a.caption || a.name} />
+				</button>
+			{/each}
+		</div>
 	{/if}
 	<strong>К печати · {photos.length} из 12</strong>
 	{#each photos as p, i (i)}
-		{@const original = media.photos.find((a) => a.id === p.attachment_id)}
-		{@const ratio = ((original?.width || 1) * p.width) / ((original?.height || 1) * p.height)}
+		{@const image = original(p.attachment_id)}
 		<div class="row">
 			<div class="shot">
-				<div class="sample" style:--aspect={ratio}>
-					<div
-						style:width={100 / p.width + '%'}
-						style:left={(-100 * p.x) / p.width + '%'}
-						style:top={(-100 * p.y) / p.height + '%'}
-					>
-						<AttachmentImage
-							id={p.attachment_id}
-							variant="thumb"
-							alt={p.description}
-							missing={original?.missing}
-						/>
+				{#if image}
+					{@const ratio = ((image.width || 1) * p.width) / ((image.height || 1) * p.height)}
+					<div class="sample" style:--aspect={ratio}>
+						<div
+							style:width={100 / p.width + '%'}
+							style:left={(-100 * p.x) / p.width + '%'}
+							style:top={(-100 * p.y) / p.height + '%'}
+						>
+							<AttachmentImage id={image.id} variant="thumb" alt={p.description} />
+						</div>
 					</div>
-				</div>
+				{:else if !media.loading && !media.error}
+					<p>{ru.media.missing}</p>
+				{/if}
 			</div>
 			<span>{i + 1}. {p.description}</span>
 			{#if !readonly}
 				<IconButton
 					icon={Crop}
 					label={'Изменить фрагмент ' + (i + 1)}
-					disabled={uploading}
+					disabled={uploading || !image}
 					onclick={() => (edit = { index: i, photo: p })}
 				/>
 				<IconButton

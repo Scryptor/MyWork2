@@ -256,11 +256,20 @@ pub(super) fn png_response(
     file: mw_core::documents::DocumentFile,
     dpi: u32,
 ) -> Result<Response, ApiError> {
+    png_response_with_version(file, dpi, None)
+}
+
+fn png_response_with_version(
+    file: mw_core::documents::DocumentFile,
+    dpi: u32,
+    checklist_version: Option<i64>,
+) -> Result<Response, ApiError> {
     let DocumentBytes::Png(pages) = file.bytes else {
         return Err(CoreError::Internal("Превью вернуло не PNG".into()).into());
     };
     let engine = base64::engine::general_purpose::STANDARD;
     Ok(Json(DocumentPages {
+        checklist_version,
         layout: file.layout,
         barcode_text_only: file.barcode_text_only,
         qr_min_size_mm: file.qr_min_size_mm,
@@ -312,7 +321,8 @@ fn file_name(kind: DocumentKind, order_number: Option<i64>) -> String {
             (Vec<u8> = "application/pdf"),
             (DocumentPages = "application/json")
         )),
-        (status = 404, description = "Нет заказа или сохранённого чек-листа на этом этапе")
+        (status = 404, description = "Нет заказа или сохранённого чек-листа на этом этапе"),
+        (status = 409, description = "Версия заказа отличается от версии при предпросмотре", body = crate::ErrorBody)
     )
 )]
 pub(super) async fn checklist_document(
@@ -331,11 +341,11 @@ pub(super) async fn checklist_document(
         }
     };
     let parsed = parse_query(&q, None)?;
-    let (file, actual) = state
+    let (file, actual, version) = state
         .core
         .export_checklist(
             &actor,
-            id,
+            (id, q.checklist_version),
             outgoing,
             parsed.options,
             parsed.pages,
@@ -349,6 +359,6 @@ pub(super) async fn checklist_document(
             };
             pdf_response(pdf, &format!("checklist-{stage}-{id}.pdf"))
         }
-        DocumentOutput::Png { dpi } => png_response(file, dpi)?,
+        DocumentOutput::Png { dpi } => png_response_with_version(file, dpi, Some(version))?,
     }))
 }

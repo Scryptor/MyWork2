@@ -90,3 +90,17 @@ it('не меняет номер на другой грани после руч�
 	expect(updated[0]).toEqual(second);
 	expect(labels(updated)).toEqual(['USB-A · слева 2', 'USB-A · справа', 'HDMI']);
 });
+
+it('добавление на той же грани сохраняет гнездо с номером 3 после удаления первого и второго', () => {
+	const third = { ...usb, key: 'third', label: 'USB-A · слева 3' };
+	const { updated } = arrangePorts(third, [third], { left: 2 });
+	expect(updated).toHaveLength(2);
+	expect(updated).toContainEqual(third);
+	expect(updated[0]?.label).toBe('USB-A · слева 1');
+	const reduced = arrangePorts(
+		third,
+		[third, { ...usb, key: 'fourth', label: 'USB-A · слева 4' }],
+		{ left: 1 }
+	);
+	expect(reduced.updated).toEqual([third]);
+});

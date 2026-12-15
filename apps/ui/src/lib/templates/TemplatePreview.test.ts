@@ -22,6 +22,7 @@ const code = (s: string): Block => ({ copies: 'both', body: { type: 'typst_code'
 const PAGES: DocumentPages = {
 	layout: 'one_per_page',
 	barcode_text_only: false,
+	checklist_version: null,
 	qr_min_size_mm: null,
 	standard_fallback: false,
 	dpi: 96,

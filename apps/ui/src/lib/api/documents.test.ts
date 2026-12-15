@@ -276,3 +276,13 @@ it('разделяет печать проверки при приёме и пр
 	expect(sent(pdf).path).toMatch(/\/orders\/37\/checklist\/intake\/document$/);
 	expect(sent(pdf).params).toEqual({ format: 'pdf', pages: '1' });
 });
+
+it('сверяет с предпросмотром версию чек-листа при печати в PDF и в PNG', async () => {
+	const target = { orderId: 37, checklist: 'intake', checklistVersion: 14 } as const;
+	const png = stubFetch(() => Response.json({ pages: [] }));
+	await documentPages('intake_act', target, { dpi: 300 });
+	expect(sent(png).params).toEqual({ format: 'png', dpi: '300', checklist_version: '14' });
+	const pdf = stubFetch(() => new Response('%PDF'));
+	await documentPdf('intake_act', target, { pages: '1' });
+	expect(sent(pdf).params).toEqual({ format: 'pdf', pages: '1', checklist_version: '14' });
+});

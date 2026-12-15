@@ -10,10 +10,18 @@
 	import type { Order } from '$api/Order';
 	import type { Media } from '#lib/orders/photos.svelte.js';
 	import { loadTemplates } from '#lib/api/checklists.js';
+	import { app } from '#lib/app/context.svelte.js';
+	import { sameValue } from '#lib/orders/merge.js';
+	import {
+		hasTemplateChanges,
+		templateChangeLabel,
+		type TemplateChange
+	} from './intake-template.js';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { formatFull } from '#lib/format/date.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -21,6 +29,7 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Button from '#lib/ui/Button.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import ClipboardCheck from '@lucide/svelte/icons/clipboard-check';
@@ -48,10 +57,13 @@
 	import CheckRows from './CheckRows.svelte';
 
 	type Stage = 'intake' | 'outgoing';
+	type TemplateAction = 'library' | 'local' | 'position';
 	let {
 		uploadsBlocked,
 		order,
 		draft,
+		templateChange = null,
+		ondraft,
 		media,
 		deviceType,
 		brand,
@@ -63,6 +75,8 @@
 	}: {
 		order?: Order;
 		draft?: Checklist | null;
+		templateChange?: TemplateChange | null;
+		ondraft?: (value: Checklist | null, change: TemplateChange | null) => void;
 		media: Media;
 		uploadsBlocked?: string;
 		deviceType: string;
@@ -86,12 +100,13 @@
 	let stage = $state<Stage>(
 		untrack(() =>
 			order?.outgoing_checklist &&
-			!olderThanIntake(order.outgoing_checklist_stamp?.at, order.received_by?.at)
+			!olderThanIntake(order.outgoing_checklist_stamp, order.received_by?.at)
 				? 'outgoing'
 				: 'intake'
 		)
 	);
 	let step = $state(0);
+	let wizard = $state<HTMLDivElement>();
 	let loading = $state(true);
 	let library = $state.raw<ChecklistTemplates>({ version: 0, templates: [] });
 	let listError = $state('');
@@ -117,16 +132,22 @@
 	const stamp = $derived(
 		stage === 'outgoing' ? order?.outgoing_checklist_stamp : order?.checklist_stamp
 	);
-	const older = $derived(olderThanIntake(stamp?.at, order?.received_by?.at));
+	const older = $derived(olderThanIntake(stamp, order?.received_by?.at));
 	const previous = $derived(
 		stage === 'outgoing'
-			? currentIntake(order?.checklist, order?.checklist_stamp?.at, order?.received_by?.at)
+			? currentIntake(order?.checklist, order?.checklist_stamp, order?.received_by?.at)
 			: null
 	);
 	const base = $derived(original ?? blank(previous?.template ?? suggested.template));
 	let changes = $state.raw<Checklist | null>(null);
 	const sheet = $derived(changes ?? base);
-	const dirty = $derived(!!changes && !sameInspection(changes, base));
+	let pendingTemplate = $state<TemplateChange | null>(
+		untrack(() => templateChange && { ...templateChange })
+	);
+	const dirty = $derived(
+		(!!changes && !sameInspection(changes, base)) ||
+			!!pendingTemplate?.enabled !== !!templateChange?.enabled
+	);
 	const stats = $derived(summary(sheet));
 	const canSave = $derived(!readonly && !busy && !loading && !media.pending.length);
 	const remaining = $derived(stats.pending);
@@ -165,25 +186,49 @@
 	onMount(() => {
 		void load();
 	});
-	function update(next: Checklist) {
+	function update(next: Checklist, action?: TemplateAction) {
+		if (action === 'library') {
+			// Повторный выбор той же формы не отменяет отказ от общей записи.
+			pendingTemplate =
+				pendingTemplate?.enabled === false && pendingTemplate.source.id === next.template.id
+					? { source: next.template, enabled: false }
+					: null;
+		} else if (!order && next.template !== sheet.template && app.can('settings_manage')) {
+			// Даже при временном возврате к исходному составу помним «только в заказе».
+			const source = pendingTemplate?.source ?? sheet.template;
+			const enabled = action !== 'local' && (pendingTemplate?.enabled ?? true);
+			pendingTemplate =
+				enabled && sameValue(source.items, next.template.items) ? null : { source, enabled };
+		}
 		changes = next;
 		undo = null;
 		error = '';
 	}
-	function select(t: ChecklistTemplate, positioning = false) {
+	function select(t: ChecklistTemplate, action: TemplateAction = 'library') {
+		const positioning = action === 'position';
 		port = null;
 		showTemplates = false;
 		const next = changeTemplate(sheet, t);
 		function apply() {
-			update(next);
+			update(next, action);
 			step = 0;
 		}
-		if (next.results.length !== sheet.results.length) {
+		const losesAnswers = next.results.length !== sheet.results.length;
+		const replacesCustomItems =
+			action === 'library' &&
+			!sameValue(
+				sheet.template.items,
+				templates.find((entry) => entry.id === sheet.template.id)?.items
+			) &&
+			!sameValue(sheet.template.items, t.items);
+		if (losesAnswers || replacesCustomItems) {
 			confirm = {
 				title: positioning ? 'Изменить расположение разъёмов?' : 'Заменить форму?',
 				description: positioning
 					? 'Для удалённых или перемещённых разъёмов отметки и примечания будут сброшены. Остальные результаты сохранятся.'
-					: 'В новой форме нет части заполненных проверок. Их ответы будут убраны из этого чек-листа. Фото и общий комментарий сохранятся.',
+					: losesAnswers
+						? 'В новой форме нет части заполненных проверок. Их ответы будут убраны из этого чек-листа. Фото и общий комментарий сохранятся.'
+						: 'Состав проверок в заказе отличается от шаблона. При замене можно потерять добавленные пункты и расположение разъёмов. Отметки, фото и общий комментарий сохранятся.',
 				label: positioning ? 'Изменить' : 'Заменить',
 				run: apply
 			};
@@ -195,7 +240,7 @@
 			confirm = {
 				title: 'Оставить изменения без сохранения?',
 				description:
-					'Новые отметки и подписи будут потеряны. Загруженные снимки останутся в галерее.',
+					'Изменения списка, отметки и подписи будут потеряны. Загруженные снимки останутся в галерее.',
 				label: 'Не сохранять',
 				run
 			};
@@ -237,7 +282,8 @@
 		busy = true;
 		error = '';
 		try {
-			await onsave(stage, remove ? null : sheet, replaceVersion);
+			if (order) await onsave(stage, remove ? null : sheet, replaceVersion);
+			else ondraft?.(remove ? null : sheet, remove ? null : pendingTemplate);
 			onclose();
 			if (print && order)
 				openPreview('intake_act', { orderId: order.id, checklist: stage }, undefined, 1);
@@ -279,7 +325,11 @@
 			run: () => void save(false, true)
 		};
 	}
-	$effect(() => submitShortcut(() => void save()));
+	$effect(() =>
+		submitShortcut(() => {
+			if (wizard && layers.takesInput(wizard)) void save();
+		})
+	);
 </script>
 
 <Dialog
@@ -295,7 +345,7 @@
 	size="xl"
 	dismissible={!busy}
 >
-	<div class="wizard" class:compact inert={busy}>
+	<div class="wizard" bind:this={wizard} class:compact inert={busy}>
 		<div class="bar">
 			{#if order}
 				<div class="stage">
@@ -349,13 +399,13 @@
 			{/each}
 		</div>
 		{#if older}<Callout tone="warning"
-				>Эта проверка сохранена до последнего приёма устройства.
+				>Эта проверка относится к прошлому обращению.
 				{#snippet actions()}{#if !readonly}<Button
 							size="sm"
 							onclick={() => {
 								const old = sheet;
 								update({
-									...blank(sheet.template),
+									...blank(previous?.template ?? sheet.template),
 									note: order?.received_by
 										? 'Повторный приём от ' + formatFull(order.received_by.at)
 										: ''
@@ -533,6 +583,13 @@
 				<Button icon={Printer} disabled={!canSave} onclick={() => void save(true)}
 					>Сохранить и печатать</Button
 				>
+			{:else if !order && pendingTemplate && hasTemplateChanges(pendingTemplate, sheet.template) && app.can('settings_manage')}
+				<div class="template-option">
+					<Checkbox
+						label={templateChangeLabel(pendingTemplate.source, device)}
+						bind:checked={pendingTemplate.enabled}
+					/>
+				</div>
 			{:else if !order && !display.narrow}<span>Печать будет доступна после приёма</span>
 			{/if}
 			<div class="buttons">
@@ -570,7 +627,7 @@
 	<PortPositions
 		item={port}
 		items={sheet.template.items}
-		onapply={(items) => select({ ...sheet.template, items }, true)}
+		onapply={(items) => select({ ...sheet.template, items }, 'position')}
 		onclose={() => (port = null)}
 	/>
 {/if}
@@ -601,8 +658,9 @@
 		description={question.description}
 		confirmLabel={question.label}
 		onconfirm={() => {
+			const run = question.run;
 			confirm = null;
-			question.run();
+			run();
 		}}
 	/>
 {/if}
@@ -719,6 +777,12 @@
 	}
 	.buttons {
 		margin-left: auto;
+	}
+	.template-option {
+		flex: 1 1 16rem;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
 	}
 	.failure {
 		width: 100%;
