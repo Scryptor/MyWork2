@@ -2,8 +2,7 @@
 	import type { Order } from '$api/Order';
 	import type { OrderPatch } from '$api/OrderPatch';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
-	import { errorMessage } from '#lib/api/client.js';
-	import { updateOrder } from '#lib/api/orders.js';
+	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
@@ -13,6 +12,7 @@
 		formatDay,
 		formatRelative,
 		isoDay,
+		localDateTimeValue,
 		parseLocalDateTime,
 		replaceDay
 	} from '#lib/format/date.js';
@@ -23,8 +23,9 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import DateInput from '#lib/ui/DateInput.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
-	import { unsavedText } from './actions.svelte.js';
+	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import type { OrderEditor } from './editor.svelte.js';
+	import { saveOrderDates } from './order-dates.js';
 	import { handoffLabel } from './view.js';
 
 	let {
@@ -47,10 +48,15 @@
 	let base = $state.raw<Order | null>(null);
 	let received = $state<string | null>(null);
 	let handed = $state<string | null>(null);
+	let issuedTime = $state('');
+	let badTime = $state(false);
+	const issuedValue = $derived(handed ? replaceDay(issuedTime, handed) : null);
 	let badReceived = $state(false);
 	let badHanded = $state(false);
 	const reversed = $derived(received && handed && received > handed);
-	const canSave = $derived(!!received && !badReceived && !badHanded && !reversed);
+	const canSave = $derived(
+		!!received && !badReceived && !badHanded && !(handed && badTime) && !reversed
+	);
 	const dayOf = (moment: string | null) => {
 		const value = moment && parseLocalDateTime(moment);
 		return value ? isoDay(value) : null;
@@ -59,7 +65,9 @@
 		base = editor.order;
 		received = dayOf(base.received_at);
 		handed = dayOf(base.issued_at);
-		badReceived = badHanded = false;
+		// Для выдачи без даты полночь могла бы оказаться раньше приёма в этот день.
+		issuedTime = base.issued_at ?? localDateTimeValue({ ...serverClock.now(), second: 0 });
+		badReceived = badHanded = badTime = false;
 		error = '';
 		open = true;
 	}
@@ -72,8 +80,7 @@
 		const patch: OrderPatch = {};
 		if (received !== dayOf(base.received_at))
 			patch.received_at = replaceDay(base.received_at, received);
-		if (handed !== dayOf(base.issued_at))
-			patch.issued_at = handed ? replaceDay(base.issued_at, handed) : null;
+		if (issuedValue !== base.issued_at) patch.issued_at = issuedValue;
 		if (!Object.keys(patch).length) {
 			open = false;
 			return;
@@ -81,29 +88,13 @@
 		busy = true;
 		error = '';
 		try {
-			if (!(await editor.flush())) {
-				error = unsavedText(editor);
-				return;
-			}
-			const current = editor.order;
-			if (
-				base.received_at !== current.received_at ||
-				base.issued_at !== current.issued_at ||
-				base.status_id !== current.status_id
-			) {
-				begin();
-				error = t.stale;
-				return;
-			}
-			await editor.run((version) => updateOrder(current.id, version, patch), {
-				expectedVersion: current.version
-			});
+			await saveOrderDates(editor, base, patch);
 			open = false;
 		} catch (e) {
 			if (isConflict(e)) {
 				begin();
 				error = t.stale;
-			} else error = errorMessage(e);
+			} else error = errorReason(e);
 		} finally {
 			busy = false;
 		}
@@ -153,6 +144,15 @@
 					max={today}
 					disabled={busy}
 				/>
+				{#if issuedValue}
+					<OrderDateTime
+						timeOnly
+						label={t.issued}
+						bind:value={() => issuedValue ?? issuedTime, (next) => (issuedTime = next)}
+						bind:invalid={badTime}
+						disabled={busy}
+					/>
+				{/if}
 			{/if}
 			{#if error || reversed}<Callout tone="danger">{error || t.range}</Callout>{/if}
 			<span class="muted">{t.hint}</span>

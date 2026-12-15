@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
+import * as orders from '#lib/api/orders.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { createOrderEditor } from './editor.svelte.js';
 import OrderDates from './OrderDates.svelte';
@@ -17,7 +18,68 @@ beforeEach(() => {
 	serverClock.sync('2026-12-12T23:59:59', 'Europe/Moscow');
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+it('после обновления версии в открытом диалоге просит повторить выбор даты', async () => {
+	const old = order(7);
+	const editor = createOrderEditor(old);
+	const save = vi.spyOn(orders, 'updateOrder').mockResolvedValue(order(7, { version: 3 }));
+	render(OrderDates, { editor, issued: false, editable: true });
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+	const field = screen.getByRole('textbox', { name: /Дата приёма/ });
+	await fireEvent.input(field, { target: { value: '01.11.2026' } });
+	editor.receive(order(7, { version: 2, internal_comment: 'Уточнение' }));
+	await fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+	await vi.advanceTimersByTimeAsync(1);
+	expect(save).not.toHaveBeenCalled();
+	expect(screen.getByText(/Заказ изменился/)).toBeVisible();
+	expect(field).toHaveValue('15.11.2026');
+});
+
+it('позволяет поставить время выдачи в день приёма даже при пустой дате', async () => {
+	const current = order(7, { received_at: '2026-12-12T10:15:36', issued_at: null });
+	const editor = createOrderEditor(current);
+	const save = vi.spyOn(orders, 'updateOrder').mockResolvedValue({
+		...current,
+		version: 2,
+		issued_at: '2026-12-12T19:50:00'
+	});
+	render(OrderDates, { editor, issued: true, editable: true });
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+	const field = screen.getByRole('textbox', { name: /Дата выдачи/ });
+	await fireEvent.input(field, { target: { value: '12.12.2026' } });
+	const hours = screen.getByRole('textbox', { name: 'Часы' });
+	expect(hours).toHaveValue('23');
+	await fireEvent.click(hours);
+	await fireEvent.click(screen.getByRole('button', { name: 'Часы 19' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Минуты 50' }));
+	await fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+	await vi.advanceTimersByTimeAsync(1);
+	expect(save).toHaveBeenCalledExactlyOnceWith(7, 1, { issued_at: '2026-12-12T19:50:00' });
+});
+
+it('очистка даты выдачи отправляет только issued_at и сохраняет время перехода', async () => {
+	const at = '2026-12-10T12:15:36';
+	const current = order(7, { issued_at: at, status_dates: [{ audit_id: 19, at }] });
+	const editor = createOrderEditor(current);
+	const save = vi.spyOn(orders, 'updateOrder').mockResolvedValue({
+		...current,
+		version: 2,
+		issued_at: null
+	});
+	render(OrderDates, { editor, issued: true, editable: true });
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+	const field = screen.getByRole('textbox', { name: /Дата выдачи/ });
+	await fireEvent.input(field, { target: { value: '' } });
+	await fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+	await vi.advanceTimersByTimeAsync(1);
+	expect(save).toHaveBeenCalledExactlyOnceWith(7, 1, { issued_at: null });
+	expect(screen.queryByText(/выдан 10\.12\.2026/)).toBeNull();
+	expect(editor.order.status_dates).toEqual([{ audit_id: 19, at }]);
+});
 
 it('выкуп не показывается как передача клиенту', () => {
 	const editor = createOrderEditor(

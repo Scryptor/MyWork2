@@ -11,6 +11,15 @@ const malfunctionOf = (scope: Locator) => scope.getByRole('textbox', { name: 'Н
 const allCases = (scope: Locator) =>
 	complaintOf(scope).getByRole('link', { name: 'Все гарантийные случаи', exact: true });
 
+async function holdHistory(page: Page, id: number) {
+	const pending = Promise.withResolvers<void>();
+	await page.route(`**/api/v1/orders/${id}/history?*`, async (route) => {
+		await pending.promise;
+		await route.continue();
+	});
+	return pending.resolve;
+}
+
 async function issuedOrder(request: APIRequestContext, model: string) {
 	const order = await createOrder(request, {
 		model,
@@ -88,10 +97,17 @@ test('последняя жалоба остаётся до выдачи, оба
 	await expect(neighbor).not.toContainText(first);
 	await neighbor.getByRole('button', { name: 'Предыдущая запись' }).click();
 	await expectComplaint(panel, order.malfunction, first, day);
-	await allCases(panel).click();
-	await expect(page).toHaveURL(new RegExp(`/orders/${order.id}#warranty-cases$`));
+	// Длинная жалоба увеличит высоту списка статусов над гарантийными случаями.
+	const releaseHistory = await holdHistory(page, order.id);
 	const history = casesOf(page);
-	await expect(history).toContainText(first);
+	try {
+		await allCases(panel).click();
+		await expect(page).toHaveURL(new RegExp(`/orders/${order.id}#warranty-cases$`));
+		await expect(history).toContainText(first);
+	} finally {
+		releaseHistory();
+	}
+	await expect(page.getByRole('region', { name: 'Статусы и сроки' })).toContainText('Диагностика');
 	await expect(history).toBeInViewport();
 
 	await page.goto(`/orders/${order.id}`);
@@ -119,8 +135,44 @@ test('последняя жалоба остаётся до выдачи, оба
 	expect((await fetchOrder(request, order.id)).malfunction).toBe(order.malfunction);
 });
 
+for (const failed of [false, true]) {
+	test(`ссылка на гарантии прокручивает карточку, даже если журнал ${failed ? 'недоступен' : 'пуст'}`, async ({
+		page,
+		request
+	}) => {
+		const order = await createOrder(request, { model: uniq('Гарантия') });
+		await page.route(`**/api/v1/orders/${order.id}/history?*`, (route) =>
+			failed ? route.abort() : route.fulfill({ json: { items: [], total: 0 } })
+		);
+		await page.goto(`/orders/${order.id}#warranty-cases`);
+		await expect(page.getByRole('region', { name: 'История изменений' })).toContainText(
+			failed ? 'Историю не удалось загрузить' : 'Пока нет записей'
+		);
+		await expect(casesOf(page)).toContainText('Гарантийных случаев не было');
+		await expect(casesOf(page)).toBeInViewport({ ratio: 0.99 });
+	});
+}
+
 test.describe('На телефоне', () => {
 	test.use({ viewport: { width: 360, height: 720 }, hasTouch: true });
+
+	test('поздний ответ журнала не возвращает на вкладку истории', async ({ page, request }) => {
+		const order = await createOrder(request, { model: uniq('Вкладка') });
+		const releaseHistory = await holdHistory(page, order.id);
+		const tab = page.getByRole('tab', { name: 'Заказ', exact: true });
+		try {
+			await page.goto(`/orders/${order.id}#warranty-cases`);
+			await expect(casesOf(page)).toContainText('Гарантийных случаев не было');
+			await tab.tap();
+			await expect(tab).toHaveAttribute('aria-selected', 'true');
+		} finally {
+			releaseHistory();
+		}
+		await expect(
+			page.getByText(`Заказ № ${order.id} принят`, { exact: true }).first()
+		).toBeAttached();
+		await expect(tab).toHaveAttribute('aria-selected', 'true');
+	});
 
 	test('при масштабе 150% видны номер, навигация и действия, в другом заказе жалобы нет', async ({
 		page,

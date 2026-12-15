@@ -3,6 +3,7 @@ import type { AuditEntry } from '$api/AuditEntry';
 import MapPin from '@lucide/svelte/icons/map-pin';
 import Warehouse from '@lucide/svelte/icons/warehouse';
 import { describe, expect, it } from 'vitest';
+import { order } from '#lib/app/fixtures.test-helper.js';
 import {
 	historyCursor,
 	historyItems,
@@ -51,6 +52,31 @@ describe('statusBeforeIssue', () => {
 });
 
 describe('historyItems', () => {
+	it('показывает заданный при приёме момент и разницу при правке, оставляет автора и время записи', () => {
+		const before = '2026-11-09T14:37:05';
+		const after = '2026-11-08T19:00:00';
+		const created = entry(1, 'order.created', { received_at: before });
+		const changed = entry(2, 'order.updated', { changes: { received_at: [before, after] } });
+		const [edit, intake] = historyItems([changed, created]);
+		expect(intake).toMatchObject({ at: created.at, who: 'Администратор' });
+		expect(intake?.text).toContain('09.11.2026 14:37');
+		expect(edit).toMatchObject({ at: changed.at, who: 'Администратор' });
+		expect(edit?.text).toContain('09.11.2026 14:37 → 08.11.2026 19:00');
+	});
+
+	it('не дублирует разницу для связанной выдачи и не прячет очистку даты', () => {
+		const pair = ['2026-11-10T12:15:05', '2026-11-10T12:30:00'];
+		const changed = entry(4, 'order.updated', {
+			changes: { issued_at: pair, status_date: pair },
+			status_audit_id: 3
+		});
+		const cleared = entry(5, 'order.updated', { changes: { issued_at: [pair[1]!, null] } });
+		const [edit, clear] = historyItems([changed, cleared]);
+		expect(edit?.text).toContain('10.11.2026 12:15 → 10.11.2026 12:30');
+		expect(edit?.text.match(/12:30/g)).toHaveLength(1);
+		expect(clear?.text).toContain('10.11.2026 12:30 → —');
+	});
+
 	it('показывает отмену выдачи одной строкой смены статуса', () => {
 		const cancellation = {
 			...entry(4, 'order.status_changed', {
@@ -99,6 +125,45 @@ describe('moves between points', () => {
 });
 
 describe('statusTimeline', () => {
+	it('показывает фактический приём и выбранный из одинаковых переходов без правки журнала', () => {
+		const entries = [
+			entry(6, 'order.warranty_case'),
+			entry(5, 'order.status_changed', { from: 6, to: 8 }),
+			entry(4, 'order.status_changed', { from: 8, to: 6 }),
+			entry(3, 'order.status_changed', { from: 6, to: 8 }),
+			entry(2, 'legacy.status'),
+			entry(1, 'order.created')
+		];
+		const before = historyItems(entries);
+		const o = order(7, {
+			received_at: '2026-11-09T19:34:11',
+			status_dates: [
+				{ audit_id: 2, at: '2026-11-11T08:12:34' },
+				{ audit_id: 3, at: '2026-11-12T10:56:00' }
+			]
+		});
+		expect(statusTimeline(entries, o).map((row) => [row.id, row.at, row.kind])).toEqual([
+			[6, '2026-11-16T10:00:00', 'warranty'],
+			[5, '2026-11-15T10:00:00', 'status'],
+			[4, '2026-11-14T10:00:00', 'status'],
+			[3, '2026-11-12T10:56:00', 'status'],
+			[2, '2026-11-11T08:12:34', 'status'],
+			[1, '2026-11-09T19:34:11', 'receipt']
+		]);
+		expect(historyItems(entries)).toEqual(before);
+	});
+
+	it('приём известен и без записи создания, после подгрузки он не дублируется', () => {
+		const imported = [entry(3, 'legacy.status')];
+		const o = order(7, { received_at: '2026-11-09T19:34:11' });
+		expect(statusTimeline(imported, o)).toMatchObject([
+			{ kind: 'status', id: 3 },
+			{ kind: 'receipt', at: o.received_at }
+		]);
+		expect(historyItems(imported)).toHaveLength(1);
+		expect(statusTimeline([...imported, entry(1, 'order.created')], o)).toHaveLength(2);
+	});
+
 	it('keeps the creation, status changes, imported statuses and warranty cases', () => {
 		const entries = [
 			entry(6, 'order.warranty_case', {
@@ -111,7 +176,7 @@ describe('statusTimeline', () => {
 			entry(2, 'legacy.history'),
 			entry(1, 'order.created')
 		];
-		expect(statusTimeline(entries).map((i) => i.id)).toEqual([6, 4, 3, 1]);
+		expect(statusTimeline(entries, order(7)).map((i) => i.id)).toEqual([6, 4, 3, 1]);
 	});
 });
 
@@ -173,7 +238,7 @@ describe('Изменения чек-листа в истории заказа', 
 		expect(item?.text).toBe(
 			created.summary + ' · Экран — Дефект, Wi-Fi — Исправно, ещё 1 · 1 фото'
 		);
-		expect(statusTimeline([created])[0]?.text).toBe(created.summary);
+		expect(statusTimeline([created], order(7))[0]?.text).toBe(created.summary);
 	});
 
 	it('различает этапы, снятие отдельной отметки и удаление всей проверки', () => {

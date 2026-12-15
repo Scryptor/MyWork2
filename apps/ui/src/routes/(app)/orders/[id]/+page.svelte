@@ -6,8 +6,6 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import History from '@lucide/svelte/icons/history';
@@ -48,6 +46,7 @@
 	import OrderDialogs from '#lib/orders/OrderDialogs.svelte';
 	import OrderFields from '#lib/orders/OrderFields.svelte';
 	import OrderDates from '#lib/orders/OrderDates.svelte';
+	import OrderStatusTimeline from '#lib/orders/OrderStatusTimeline.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
 	import WorkFolder from '#lib/orders/WorkFolder.svelte';
 	import {
@@ -121,6 +120,7 @@
 	const order = $derived(editor?.order ?? null);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
+	const canEditDates = $derived(canEdit && app.can('order_dates_edit') && !order?.deleted_at);
 	const menu = $derived([
 		...orderActions.menuItems,
 		...(display.narrow ? orderActions.deleteMenuItems : [])
@@ -220,7 +220,6 @@
 	function swap(next: OrderEditor | null) {
 		tab = 'order';
 		editingDatesInHeader = null;
-		allStatuses = false;
 		orderActions.finishReview();
 		orderActions.warrantyOpen = false;
 		orderActions.deleteOpen = false;
@@ -278,9 +277,7 @@
 	function retryTimeline() {
 		if (order) void journal.refresh(order.id);
 	}
-	const timeline = $derived(statusTimeline(journal.timeline));
-	const statusPreview = 3;
-	let allStatuses = $state(false);
+	const timeline = $derived(order ? statusTimeline(journal.timeline, order) : []);
 	const padding = $derived(display.phone ? 'sm' : 'md');
 	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
 
@@ -346,6 +343,8 @@
 
 	function selectTab(value: string) {
 		if (value === tab) return;
+		// После явного перехода на другую вкладку поздний ответ не должен вернуть фокус.
+		if (value !== 'history') warrantyTarget = null;
 		tab = value;
 		if (scrollArea) scrollArea.scrollTop = 0;
 	}
@@ -374,6 +373,8 @@
 		if (warrantyTarget === null || warrantyTarget !== id || order?.id !== id) return;
 		tab = 'history';
 		if (!warrantySection || (!warrantyCases.items && !warrantyCases.failed)) return;
+		// Первая страница журнала задаёт высоту списка статусов над обращениями.
+		if (!journal.failed && !journal.entries.length && journal.hasMore) return;
 		const target = warrantySection;
 		warrantyTarget = null;
 		void tick().then(() => {
@@ -470,24 +471,14 @@
 							{#if journal.failed}
 								<p class="muted">{t.historyFailed}</p>
 							{:else}
-								<Timeline
-									items={allStatuses ? timeline : timeline.slice(0, statusPreview)}
-									now={serverClock.now()}
-									emptyText={t.historyEmpty}
-								/>
-								{#if timeline.length > statusPreview}
-									<div>
-										<Button
-											size="sm"
-											variant="ghost"
-											icon={allStatuses ? ChevronUp : ChevronDown}
-											aria-expanded={allStatuses}
-											onclick={() => (allStatuses = !allStatuses)}
-										>
-											{allStatuses ? c.foldStatuses : c.allStatuses(timeline.length)}
-										</Button>
-									</div>
-								{/if}
+								{#key ed}
+									<OrderStatusTimeline
+										editor={ed}
+										editable={canEditDates}
+										items={timeline}
+										preview={3}
+									/>
+								{/key}
 								{#if journal.timelineFailed}
 									<p class="muted">{c.timelineFailed}</p>
 									<div>
@@ -612,7 +603,7 @@
 			<OrderDates
 				editor={ed}
 				{issued}
-				editable={canEdit && app.can('order_dates_edit') && !ed.order.deleted_at}
+				editable={canEditDates}
 				bind:open={
 					() => editingDatesInHeader !== null,
 					(open) => (editingDatesInHeader = open ? display.cardColumns : null)

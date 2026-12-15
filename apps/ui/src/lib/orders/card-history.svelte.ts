@@ -75,7 +75,8 @@ export function createCardHistory(
 		get entries(): AuditEntry[] {
 			return entries;
 		},
-		/** The journal, newest first: «Статусы и сроки» come from it. */
+		/** Исходные записи для «Статусы и сроки». Фактические даты накладывает statusTimeline
+		 * при каждой правке заказа, в том числе на строки за пределами новой страницы. */
 		get timeline(): AuditEntry[] {
 			return timeline;
 		},

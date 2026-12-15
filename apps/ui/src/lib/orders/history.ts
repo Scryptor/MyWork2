@@ -4,7 +4,10 @@ import Warehouse from '@lucide/svelte/icons/warehouse';
 import type { Component } from 'svelte';
 import type { AuditEntry } from '$api/AuditEntry';
 import type { Checklist } from '$api/Checklist';
+import type { Order } from '$api/Order';
 import { labels, readChecklist } from '#lib/checklists/inspection.js';
+import { formatDay, formatTime, parseLocalDateTime } from '#lib/format/date.js';
+import { ru } from '#lib/i18n/ru.js';
 
 /** Entries that move things between the stock and an order: they carry the warehouse icon. */
 const STOCK_ACTIONS = ['order.part_added', 'order.part_returned', 'order.costs_split'];
@@ -50,17 +53,48 @@ function checklistDelta(before: Checklist | null, after: Checklist): string {
 	return details.filter(Boolean).join(' · ');
 }
 
+function moment(value: unknown): string | undefined {
+	if (value === null) return '—';
+	const date = typeof value === 'string' && parseLocalDateTime(value);
+	return date ? `${formatDay(date)} ${formatTime(date)}` : undefined;
+}
+
+function dateChange(pair: unknown) {
+	if (!Array.isArray(pair) || pair.length !== 2) return;
+	const before = moment(pair[0]);
+	const after = moment(pair[1]);
+	return before && after ? `${before} → ${after}` : undefined;
+}
+
 function historyText(e: AuditEntry): string {
 	const d = e.details;
 	if (!d || typeof d !== 'object' || Array.isArray(d)) return e.summary;
 	if (e.action === 'order.created') {
 		const sheet = readChecklist(d.checklist);
-		return sheet ? [e.summary, checklistDelta(null, sheet)].filter(Boolean).join(' · ') : e.summary;
+		const received = d.received_at && moment(d.received_at);
+		return [
+			e.summary,
+			received && ru.order.dates.intakeAt(received),
+			sheet && checklistDelta(null, sheet)
+		]
+			.filter(Boolean)
+			.join(' · ');
 	}
 	const edits = d.changes;
 	if (e.action !== 'order.updated' || !edits || typeof edits !== 'object' || Array.isArray(edits))
 		return e.summary;
 	const parts = [e.summary];
+	const dates = ru.order.dates;
+	const status = dateChange(edits.status_date);
+	const issued = dateChange(edits.issued_at);
+	const changes = [
+		[dates.received, dateChange(edits.received_at)],
+		[dates.issued, issued === status ? undefined : issued],
+		[dates.status, status]
+	].filter(([, change]) => change);
+	for (const [label, change] of changes) {
+		if (change) parts.push(changes.length > 1 ? `${label} · ${change}` : change);
+	}
 	const both = edits.checklist && edits.outgoing_checklist;
 	for (const [key, stage] of [
 		['checklist', 'Приём'],
@@ -112,18 +146,43 @@ export function statusBeforeIssue(
 	return null;
 }
 
-/** Entries of «Статусы и сроки»: the intake, every status the order got, warranty cases. */
-const TIMELINE_ACTIONS = [
-	'order.created',
-	'order.status_changed',
-	'legacy.status',
-	'order.warranty_case'
-];
+export interface StatusItem {
+	id: number;
+	kind: 'receipt' | 'status' | 'warranty';
+	at: string;
+	who: string;
+	text: string;
+	statusId?: number;
+}
 
-export function statusTimeline(entries: readonly AuditEntry[]) {
-	return entries
-		.filter((e) => TIMELINE_ACTIONS.includes(e.action))
-		.map((e) => historyLine(e, e.summary));
+/** Для «Статусы и сроки» берём фактическое время, порядок и авторы остаются из журнала. */
+export function statusTimeline(entries: readonly AuditEntry[], order: Order): StatusItem[] {
+	const times = new Map(order.status_dates?.map((t) => [t.audit_id, t.at]));
+	const result: StatusItem[] = [];
+	let receipt: AuditEntry | undefined;
+	for (const e of entries) {
+		if (e.order_id !== order.id) continue;
+		if (e.action === 'order.created') receipt = e;
+		else if (e.action === 'order.status_changed' || e.action === 'legacy.status') {
+			result.push({
+				...historyLine(e, e.summary),
+				kind: 'status',
+				at: times.get(e.id) ?? e.at,
+				statusId: statusMove(e)?.to
+			});
+		} else if (e.action === 'order.warranty_case') {
+			result.push({ ...historyLine(e, e.summary), kind: 'warranty' });
+		}
+	}
+	// У перенесённых заказов может не быть записи создания. Время приёма известно из заказа.
+	result.push({
+		id: receipt?.id ?? 0,
+		kind: 'receipt',
+		at: order.received_at,
+		who: receipt?.user_name ?? '',
+		text: receipt?.summary ?? ru.orders.received
+	});
+	return result;
 }
 
 /** A fresh first page over the entries shown: new ones on top, each entry once, newest first. */

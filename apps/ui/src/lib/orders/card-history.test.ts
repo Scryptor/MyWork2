@@ -1,6 +1,8 @@
 import type { AuditEntry } from '$api/AuditEntry';
 import type { HistoryQuery } from '$api/HistoryQuery';
 import { describe, expect, it, vi } from 'vitest';
+import { order } from '#lib/app/fixtures.test-helper.js';
+import { statusTimeline } from './history.js';
 import {
 	createCardHistory,
 	HISTORY_PAGE,
@@ -52,6 +54,39 @@ function journal(count: number) {
 }
 
 describe('createCardHistory', () => {
+	it('исправление давнего перехода видно без перечитывания страниц и не сдвигает курсор', async () => {
+		const api = journal(601);
+		const read = api.orderHistory.getMockImplementation()!;
+		api.orderHistory.mockImplementation(async (id, query) => {
+			const page = await read(id, query);
+			const old = page.items.find((e) => e.id === 52);
+			if (old) old.action = 'order.status_changed';
+			return page;
+		});
+		const h = createCardHistory(api);
+		await h.refresh(7);
+		await h.more();
+		expect(statusTimeline(h.timeline, order(7))[0]?.at).toBe('2026-11-17T10:00:00');
+		api.orderHistory.mockClear();
+		api.add(1);
+		await h.refresh(7);
+		const edited = order(7, { status_dates: [{ audit_id: 52, at: '2026-11-16T19:51:00' }] });
+		expect(statusTimeline(h.timeline, edited)[0]).toMatchObject({
+			id: 52,
+			at: '2026-11-16T19:51:00'
+		});
+		expect(api.orderHistory).toHaveBeenCalledTimes(1);
+		expect(h.entries).toHaveLength(101);
+		while (h.hasMore) await h.more();
+		expect(h.entries.find((e) => e.id === 52)?.at).toBe('2026-11-17T10:00:00');
+		expect(h.entries).toHaveLength(602);
+		expect(api.orderHistory).toHaveBeenLastCalledWith(7, {
+			limit: HISTORY_PAGE,
+			before_id: 2,
+			before_at: '2026-11-17T10:00:00'
+		});
+	});
+
 	it('one request opens the history: the newest page of the journal serves both lists', async () => {
 		const api = journal(120);
 		const h = createCardHistory(api);
