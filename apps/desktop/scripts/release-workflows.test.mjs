@@ -151,3 +151,11 @@ test('обновление Mac не переносит имя разработч
 	assert.ok(build.includes('--no-xattrs'));
 	assert.ok(verify.includes('pax_headers') && verify.includes('member.uname'));
 });
+
+test('для предрелиза macOS получает три числа, права запуска проверены на обеих копиях', () => {
+	const build = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
+	const verify = readFileSync(new URL('verify-macos.sh', import.meta.url), 'utf8');
+	assert.ok(build.includes('plutil -replace CFBundleShortVersionString -string "${version%%-*}"'));
+	assert.ok(verify.includes('test -x "$app/Contents/MacOS/mw-desktop"'));
+	assert.doesNotMatch(verify, /^\s*python3 (?!-I )/m);
+});

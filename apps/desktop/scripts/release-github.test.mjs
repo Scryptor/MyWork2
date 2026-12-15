@@ -81,3 +81,14 @@ test('для артефактов Actions нужен обычный запрос
 	assert.equal(zip.at(-1), 'repos/Scryptor/MyWork2/actions/artifacts/8/zip');
 	assert.equal(file.at(-1), 'repos/Scryptor/MyWork2/releases/assets/8');
 });
+
+test('отправка адресуется проверенному номеру черновика и сохраняет русскую подпись', async () => {
+	const { uploadArgs } = await import('./release-github.mjs');
+	const args = uploadArgs(908, { path: '/tmp/02.dmg', name: '02.dmg', label: '02 · Образ' });
+	const url = new URL(args.at(-1));
+	assert.equal(url.origin, 'https://uploads.github.com');
+	assert.equal(url.pathname, '/repos/Scryptor/MyWork2/releases/908/assets');
+	assert.equal(url.searchParams.get('label'), '02 · Образ');
+	assert.equal(url.searchParams.get('name'), '02.dmg');
+	assert.ok(args.includes('/tmp/02.dmg'));
+});

@@ -40,6 +40,9 @@ writeFileSync(process.argv[3], JSON.stringify({
     bundle: { createUpdaterArtifacts: false, macOS: { bundleVersion: process.argv[2] } }
 }), { flag: 'wx' });
 JS
+if [[ "$version" = *-* ]]; then
+    plutil -replace CFBundleShortVersionString -string "${version%%-*}" apps/desktop/src-tauri/Info.plist
+fi
 # Временный каталог не зависит от дерева разработчика. Приватные ключи для сборки не требуются.
 (cd apps/ui && npm ci --prefer-offline)
 (cd apps/desktop && npm ci --prefer-offline && APPLE_SIGNING_IDENTITY=- npm run tauri build -- \

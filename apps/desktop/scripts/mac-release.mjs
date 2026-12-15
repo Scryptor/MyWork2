@@ -38,7 +38,7 @@ export async function runRelease(args, api = github) {
 	const root = mkdtempSync(join(work, mode + '-'));
 	await api.verifyNotes(input, entries, root);
 	const read = () => api.getDraft(input, draft.id);
-	const upload = file => api.upload(input, file);
+	const upload = file => api.upload(draft.id, file);
 
 	if (mode === 'stage') {
 		const staged = await syncDraft(input, draft.id, mac, read, upload);

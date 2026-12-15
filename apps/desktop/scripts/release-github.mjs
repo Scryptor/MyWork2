@@ -85,9 +85,19 @@ export function findDraft(input) {
 	}
 }
 
-export function upload(input, { path, label }) {
-	// Без --clobber. До и после каждой отправки проверяем номер черновика и всю опись.
-	execFileSync('gh', ['release', 'upload', input.tag, '-R', repository, path + '#' + label], { stdio: 'inherit' });
+export function uploadArgs(number, { path, name, label }) {
+	const url = new URL('https://uploads.github.com/' + base + 'releases/' + id(number) + '/assets');
+	url.searchParams.set('name', name);
+	url.searchParams.set('label', label);
+	return ['api', '--hostname', 'github.com', '--method', 'POST', '-H', 'Content-Type: application/octet-stream',
+		'--input', path, url.href];
+}
+
+export function upload(number, file) {
+	const created = JSON.parse(command('gh', ...uploadArgs(number, file)));
+	check(created.name === file.name && created.state === 'uploaded' && created.label === file.label &&
+		created.size === file.size && created.digest === file.digest, 'Не подтверждена загрузка ' + file.name);
+	console.log('Загружен ' + file.name);
 }
 
 export function artifact(run, entries, name) {

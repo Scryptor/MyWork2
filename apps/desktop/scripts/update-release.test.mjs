@@ -455,7 +455,8 @@ test('клиент от подготовки Mac до дозагрузки то�
 			}
 			assert.deepEqual(readdirSync(target).sort(), [...expected].sort());
 		},
-		upload(_, { path, name, label }) {
+		upload(id, { path, name, label }) {
+			assert.equal(id, draft.id);
 			assert.ok(!remote.assets.some(a => a.name === name));
 			if (!failed && remote.assets.length === 9) {
 				failed = true;

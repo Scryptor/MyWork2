@@ -13,7 +13,7 @@ trap 'hdiutil detach "$check/volume"' EXIT
 ditto "$check/volume/MyWork.app" "$check/MyWork.app"
 hdiutil detach "$check/volume"
 trap - EXIT
-python3 - "$work/mac/90-MyWork.app.tar.gz" <<'PY'
+python3 -I - "$work/mac/90-MyWork.app.tar.gz" <<'PY'
 from pathlib import PurePosixPath
 import sys, tarfile
 with tarfile.open(sys.argv[1]) as archive:
@@ -29,6 +29,7 @@ tar -xzf "$work/mac/90-MyWork.app.tar.gz" -C "$check/update"
 tar -xzf "$work/mac/12-MyWork-Server_${version}_macos_arm64.tar.gz" -C "$check/server"
 diff -qr "$check/MyWork.app/Contents" "$check/update/MyWork.app/Contents"
 for app in "$check/MyWork.app" "$check/update/MyWork.app"; do
+    test -x "$app/Contents/MacOS/mw-desktop"
     codesign --verify --deep --strict --verbose=2 "$app"
     plist="$app/Contents/Info.plist"
     [[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = io.github.scryptor.mywork3 ]]
@@ -39,12 +40,11 @@ for app in "$check/MyWork.app" "$check/update/MyWork.app"; do
     grep -Fq "MyWork $version" "$app/Contents/Resources/ui/licenses/README.txt"
 done
 exe="$check/MyWork.app/Contents/MacOS/mw-desktop"
-test -x "$exe"
-python3 -c 'import subprocess,sys; assert sorted(subprocess.check_output(["lipo","-archs",sys.argv[1]],text=True).split())==["arm64","x86_64"]' "$exe"
+python3 -I -c 'import subprocess,sys; assert sorted(subprocess.check_output(["lipo","-archs",sys.argv[1]],text=True).split())==["arm64","x86_64"]' "$exe"
 for arch in arm64 x86_64; do
     lipo "$exe" -thin "$arch" -output "$check/$arch"
     codesign -d --arch "$arch" --entitlements - --xml "$check/MyWork.app" > "$check/camera.plist"
-    python3 - "$check" "$arch" "$work" "$version" <<'PY'
+    python3 -I - "$check" "$arch" "$work" "$version" <<'PY'
 from pathlib import Path
 import json, plistlib, sys
 check, arch, work, version = sys.argv[1:]
