@@ -13,6 +13,7 @@ pub mod legacy_import;
 pub mod legacy_row;
 pub mod order;
 pub mod order_comment;
+pub mod order_event_time;
 pub mod order_handoff;
 pub mod order_part;
 pub mod order_payment;

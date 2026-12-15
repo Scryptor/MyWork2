@@ -80,6 +80,85 @@ async fn pragma(db: &DatabaseConnection, name: &str) -> String {
 }
 
 #[tokio::test]
+async fn event_times_link_only_proven_issues_and_leave_history_intact() {
+    use mw_db::entity::{audit_log, order_event_time};
+    use serde_json::json;
+    for (label, db) in mw_db::testing::all_backends_up_to(42).await {
+        let client_id = insert_client_row(&db, None).await;
+        let mut proven = None;
+        for case in ["issue", "multiple", "manual", "cleared", "buyout"] {
+            let id = insert_order_row(&db, client_id).await.unwrap();
+            if case != "cleared" {
+                order::ActiveModel {
+                    id: Set(id),
+                    issued_at: Set(Some(now())),
+                    ..Default::default()
+                }
+                .update(&db)
+                .await
+                .unwrap();
+            }
+            let event = |action: &str, details: serde_json::Value| audit_log::ActiveModel {
+                at: Set(now()),
+                action: Set(action.into()),
+                order_id: Set(Some(id)),
+                user_name: Set("Мастер".into()),
+                summary: Set("Выдан".into()),
+                details: Set(Some(details.to_string())),
+                ..Default::default()
+            };
+            let mut issue = json!({"from_issued":false,"to_issued":true,"intent":"issue"});
+            if case == "buyout" {
+                issue["without_repair"] = json!("buyout");
+            }
+            let row = event("order.status_changed", issue.clone())
+                .insert(&db)
+                .await
+                .unwrap();
+            match case {
+                "issue" => proven = Some(row),
+                "multiple" => {
+                    event("order.status_changed", issue)
+                        .insert(&db)
+                        .await
+                        .unwrap();
+                }
+                "manual" => {
+                    event(
+                        "order.updated",
+                        json!({"changes":{"issued_at":[null, now()]}}),
+                    )
+                    .insert(&db)
+                    .await
+                    .unwrap();
+                }
+                _ => {}
+            }
+        }
+        mw_db::migrate(&db).await.unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let row = proven.unwrap();
+        assert_eq!(
+            order_event_time::Entity::find().all(&db).await.unwrap(),
+            vec![order_event_time::Model {
+                audit_id: row.id,
+                order_id: row.order_id.unwrap(),
+                at: row.at,
+                linked_issue: true
+            }],
+            "{label}"
+        );
+        assert_eq!(
+            audit_log::Entity::find_by_id(row.id)
+                .one(&db)
+                .await
+                .unwrap(),
+            Some(row)
+        );
+    }
+}
+
+#[tokio::test]
 async fn migration_creates_schema_and_seed_on_every_backend() {
     for (label, db) in mw_db::testing::all_backends().await {
         let statuses = status::Entity::find()
