@@ -73,6 +73,10 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         shell: bash
         run: rustup toolchain install
+      # Без полных отладочных символов все тестовые файлы помещаются на диске Ubuntu.
+      - name: Уменьшить размер тестовых сборок на Ubuntu
+        if: matrix.os == 'ubuntu-latest'
+        run: echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
