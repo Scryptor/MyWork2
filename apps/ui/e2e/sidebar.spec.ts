@@ -1,16 +1,36 @@
 import { parseDate } from '@internationalized/date';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ServerInfo } from '$api/ServerInfo';
 import { createOrder, uniq } from './support/api';
 import { ownOrigin } from './support/fresh';
 
 const wide = { width: 1440, height: 900 };
-test.use({ screen: wide, viewport: wide });
+test.use({
+	screen: wide,
+	viewport: wide,
+	// Проверяем также обычную полосу прокрутки, которая занимает место в меню.
+	launchOptions: async ({ browserName }, use) =>
+		use(
+			browserName === 'chromium'
+				? {
+						ignoreDefaultArgs: ['--hide-scrollbars'],
+						args: ['--disable-features=OverlayScrollbar,FluentOverlayScrollbar']
+					}
+				: {}
+		)
+});
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Разделы', exact: true });
 const pin = (page: Page) => sidebar(page).getByRole('button', { name: 'Закрепить панель' });
 const unpin = (page: Page) => sidebar(page).getByRole('button', { name: 'Открепить панель' });
 const leave = (page: Page) => page.mouse.move(800, 350);
+
+async function checkMark(link: Locator) {
+	const glyph = (await link.locator('svg').boundingBox())!;
+	const dot = (await link.locator('span[aria-hidden="true"]').boundingBox())!;
+	expect(dot.x).toBeGreaterThanOrEqual(glyph.x + glyph.width);
+	expect(dot.x + dot.width).toBeLessThanOrEqual(48);
+}
 
 test('закрепление меняет ширину списка, наведение сохраняет положение списка и значков', async ({
 	page,
@@ -35,9 +55,7 @@ test('закрепление меняет ширину списка, навед�
 	await leave(page);
 	await expect(nav).toHaveCSS('width', '48px');
 	expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-	const glyph = (await call.locator('svg').boundingBox())!;
-	const dot = (await call.locator('span[aria-hidden="true"]').boundingBox())!;
-	expect(dot.x).toBeGreaterThanOrEqual(glyph.x + glyph.width);
+	await checkMark(call);
 	await expect.poll(mainX).toBe(48);
 	const collapsedX = await mainX();
 	const clients = nav.getByRole('link', { name: 'Клиенты' });
@@ -58,8 +76,10 @@ test('закрепление меняет ширину списка, навед�
 });
 
 test('при длинном списке видов булавка остаётся внизу, последний вид доступен', async ({
-	page
+	page,
+	request
 }) => {
+	await createOrder(request, { model: uniq('Длинное меню'), need_call: true });
 	await page.addInitScript(() => {
 		const views = Array.from({ length: 20 }, (_, i) => ({
 			name: `Вид ${i + 1}`,
@@ -82,6 +102,7 @@ test('при длинном списке видов булавка остаёт�
 	await unpin(page).click();
 	await leave(page);
 	await expect(nav).toHaveCSS('width', '48px');
+	await checkMark(nav.getByRole('link', { name: /Позвонить/ }));
 	await nav.hover();
 	await expect(pin(page)).toBeInViewport({ ratio: 1 });
 	await last.scrollIntoViewIfNeeded();
@@ -191,7 +212,9 @@ test.describe('срок диагностики', () => {
 
 	test('подпись и счётчик следуют за настройкой, ссылка отбирает только просроченные заказы', async ({
 		page,
-		request
+		request,
+		browser,
+		baseURL
 	}) => {
 		const info: ServerInfo = await (await request.get('/api/v1/server-info')).json();
 		const today = parseDate(info.server_time.slice(0, 10));
@@ -207,15 +230,30 @@ test.describe('срок диагностики', () => {
 		const link = nav.getByRole('link', { name: /диагн/i });
 		await expect(link).toContainText('Диагн. > 4 дн.');
 		await expect(link.getByText('3', { exact: true })).toBeVisible();
-		const field = page.getByRole('textbox', { name: 'Долгая диагностика, дней' });
-		for (const [days, count] of [
-			['7', '2'],
-			['365', '1']
-		] as const) {
-			await field.fill(days);
-			await field.blur();
-			await expect(link.getByText(`Диагн. > ${days} дн.`)).toBeVisible();
-			await expect(link.getByText(count, { exact: true })).toBeVisible();
+		// Вторая станция уже открыта. Новые настройки придут без перезагрузки приложения.
+		const station = await browser.newPage({ baseURL, screen: wide, viewport: wide });
+		try {
+			await station.goto('/clients');
+			const otherNav = sidebar(station);
+			const otherLink = otherNav.getByRole('link', { name: /диагн/i });
+			await expect(otherLink).toContainText('Диагн. > 4 дн.');
+			const field = page.getByRole('textbox', { name: 'Долгая диагностика, дней' });
+			for (const [days, count] of [
+				['7', '2'],
+				['365', '1']
+			] as const) {
+				await field.fill(days);
+				await field.blur();
+				await expect(link.getByText(`Диагн. > ${days} дн.`)).toBeVisible();
+				await expect(link.getByText(count, { exact: true })).toBeVisible();
+				if (days === '7') await otherNav.getByRole('link', { name: /^Заказы/ }).click();
+				else await otherLink.click();
+				await expect(otherLink.getByText(count, { exact: true })).toBeVisible();
+				await expect(otherLink).toContainText(`Диагн. > ${days} дн.`);
+			}
+			await expect(station).toHaveURL(/attention=longDiagnostics/);
+		} finally {
+			await station.close();
 		}
 		await link.click();
 		await expect(page).toHaveURL(/attention=longDiagnostics/);

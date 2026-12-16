@@ -57,7 +57,7 @@
 	);
 
 	const counts = $derived(attentionCounts(summary.current));
-	const diagnosticsDays = $derived(app.settings.diagnostics_overdue_days);
+	const diagnosticsDays = $derived(summary.diagnosticsDays);
 	const attentionItems = $derived<NavItem[]>(
 		counts === null
 			? []
