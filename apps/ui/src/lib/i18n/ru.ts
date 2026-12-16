@@ -1389,7 +1389,6 @@ export const ru = {
 		wasName: (name: string) => `Было «${name}»`,
 		source: 'Откуда узнали',
 		sourceLine: (source: string) => `откуда узнали: ${source}`,
-		more: 'ещё',
 		address: 'Адрес',
 		found: 'Найденные клиенты',
 		newClient: 'Новый клиент',

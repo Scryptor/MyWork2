@@ -52,7 +52,6 @@
 
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
-	let addressOpen = $state(untrack(() => draft.address !== ''));
 	const directory = createPagedList<ClientListItem, ClientListQuery>(listClients);
 	let picking = $state(false);
 	let query = $state('');
@@ -303,15 +302,7 @@
 				bind:value={draft.source}
 			/>
 		</div>
-		{#if addressOpen}
-			<TextInput label={t.address} bind:value={draft.address} />
-		{:else}
-			<div>
-				<Button size="sm" variant="ghost" aria-expanded="false" onclick={() => (addressOpen = true)}
-					>{t.more}</Button
-				>
-			</div>
-		{/if}
+		<TextInput label={t.address} bind:value={draft.address} />
 	{/if}
 </Section>
 
