@@ -828,11 +828,12 @@ test('уступка при частичной оплате показывает
 		.getByRole('button', { name: /^Выдать/ })
 		.click();
 	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
-	const amount = issue.getByRole('textbox', { name: 'Сумма оплаты' });
+	const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 	await expect(amount).toHaveValue(/^3\s000$/);
 	await amount.fill('1000');
+	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeEnabled();
+	await issue.getByRole('button', { name: 'Уступить остаток…' }).click();
 	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeDisabled();
-	await issue.getByRole('radio', { name: 'Клиент ничего не должен' }).check();
 	await expect(issue).toContainText(/Уступка 2\s000\s₽.*выручка 1\s500\s₽/);
 	await issue.getByRole('combobox', { name: /Основание/ }).click();
 	await page.getByRole('option', { name: 'Гарантия', exact: true }).click();

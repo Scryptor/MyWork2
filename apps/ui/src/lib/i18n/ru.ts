@@ -1203,9 +1203,11 @@ export const ru = {
 			time: 'Время оплаты',
 			methods: { cash: 'Наличные', card: 'Карта', transfer: 'Перевод', unknown: 'Не указан' },
 			paid: 'Оплачено',
-			takeAtIssue: 'Принять оплату',
-			issueAmount: 'Сумма оплаты',
-			issuePositive: 'Сумма оплаты — больше нуля',
+			issueAmount: 'Платит сейчас',
+			withoutPayment: 'Без оплаты',
+			fullAmount: 'Вся сумма',
+			setTime: 'Указать другое время оплаты',
+			atIssue: 'При выдаче',
 			loading: 'Обновляем сумму платежей…',
 			verifying: 'Связь прервалась. Проверяем, сохранился ли платёж…',
 			verify: 'Проверить платёж',
@@ -1238,7 +1240,12 @@ export const ru = {
 		orderTotal: 'Итого за заказ',
 		discount: 'Скидка',
 		urgency: 'За срочность',
-		issueBreakdown: (total: string, paid: string) => `Итого за заказ ${total} − оплачено ${paid}`,
+		issueCalculation: 'Расчёт',
+		alreadyPaid: 'Уже оплачено',
+		atIssue: 'Платёж при выдаче',
+		settled: 'После выдачи долга не останется.',
+		owes: 'Остаток запишется в долг клиенту.',
+		refund: 'К возврату',
 		personal: 'Персональная скидка',
 		clientDiscountHint:
 			'Подставляется в новые заказы. В самом заказе скидку можно изменить или убрать.',
@@ -1295,15 +1302,29 @@ export const ru = {
 			impossible: 'Ремонт невозможен',
 			buyout: 'Выкуп сервисом'
 		},
-		decision: 'Как закрыть остаток',
+		debtTitle: 'Выдать заказ в долг?',
+		debtConfirm: 'Выдать в долг',
+		backToPayment: 'Вернуться к оплате',
+		backToOrder: 'Вернуться к заказу',
+		debtClient: 'Долг клиента',
+		debtDescription: (id: number, amount: number | null) => {
+			const reason =
+				amount === null
+					? 'Сумма оплаты не указана.'
+					: amount === 0
+						? 'Сейчас клиент не платит.'
+						: 'Клиент оплачивает часть суммы.';
+			return `${reason} Остаток по заказу № ${id} запишется в долг клиенту.`;
+		},
+		cancelWaiver: 'Отменить уступку',
 		leaveDebt: (amount: string) => `Оставить в долг ${amount}`,
-		waive: 'Клиент ничего не должен',
 		waiverBasis: 'Основание',
 		waiverReasons: { warranty: 'Гарантия', free: 'Бесплатно', other: 'Другое' },
 		waiverComment: 'Пояснение',
 		waiverEffect: (amount: string, revenue: string) =>
 			`Уступка ${amount}. Новая выручка ${revenue}. Исходная цена и скидка сохранятся.`,
 		noCashHint: 'Если клиент платит сейчас, передайте заказ кассиру.',
+		issuePriceHint: 'Укажите базовую цену, чтобы рассчитать остаток.',
 		noPriceHint: 'Стоимость не указана. После назначения цены потребуется сверка.',
 		buyoutAmount: 'Сумма выкупа',
 		buyoutPositive: 'Укажите сумму выкупа больше нуля',
@@ -1328,7 +1349,6 @@ export const ru = {
 		diagnosticPrice: 'Стоимость диагностики',
 		diagnosticHint:
 			'Для бесплатной выдачи укажите 0. Цена ремонта, скидка и наценка за срочность обнулятся.',
-		diagnosticBreakdown: (price: string, paid: string) => `Диагностика ${price} − оплачено ${paid}`,
 		diagnosticExcess: 'Сумма превышает остаток за диагностику',
 		toRefund: (amount: string) => `К возврату ${amount}`,
 		refundHint: 'Верните переплату отдельно. Выдача не изменит внесённые платежи.',
@@ -1354,7 +1374,10 @@ export const ru = {
 		warrantyCase: 'Принять по гарантии…',
 		typicalWork: 'Типовые работы',
 		findWork: 'Найти работу',
-		addWork: 'Добавить работу из справочника',
+		workCatalog: 'Из справочника',
+		workCount: ['работа', 'работы', 'работ'],
+		chooseMultiple: 'Можно выбрать несколько',
+		worksDone: 'Готово',
 		clientPart: 'Запчасть клиента',
 		fromClient: 'Запчасть предоставил клиент',
 		partReceived: (name: string) =>

@@ -1,3 +1,4 @@
+import type { DebtReport } from '$api/DebtReport';
 import {
 	expect,
 	test as base,
@@ -231,9 +232,37 @@ test.describe('Платежи с входом', () => {
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		await expect(issue).toContainText(/К оплате\s*2\s000\s₽/);
-		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
-		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^2\s000$/);
-		await issue.getByRole('radio', { name: 'Перевод' }).check();
+		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
+		await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^2\s000$/);
+		const methods = issue.getByRole('radiogroup', { name: 'Способ оплаты' });
+		for (const [name, color] of [
+			['Наличные', '--success-text'],
+			['Карта', '--info-text'],
+			['Перевод', '--warning-text']
+		] as const) {
+			await methods.getByRole('radio', { name }).check();
+			// Приводим и цвет SVG, и цвет из темы к одному формату браузера.
+			const icons = await methods.getByRole('radio').evaluateAll(
+				(buttons, token) =>
+					buttons.map((button) => {
+						const icon = button.closest('label')!.querySelector('svg')!;
+						const style = getComputedStyle(icon);
+						const ctx = document.createElement('canvas').getContext('2d')!;
+						ctx.fillStyle = style.color;
+						const actual = ctx.fillStyle;
+						ctx.fillStyle = style
+							.getPropertyValue(button.matches(':checked') ? token : '--text-3')
+							.trim();
+						return { actual, expected: ctx.fillStyle };
+					}),
+				color
+			);
+			expect(icons).toHaveLength(3);
+			for (const icon of icons) expect(icon.actual).toBe(icon.expected);
+			expect(new Set(icons.map((icon) => icon.actual)).size).toBe(2);
+		}
+		await expect(issue.getByLabel('Время оплаты')).toHaveCount(0);
+		await issue.getByRole('button', { name: 'Указать другое время оплаты' }).click();
 		await issue.getByLabel('Время оплаты').fill('00:00');
 		await issue.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(issue).toBeHidden();
@@ -265,7 +294,7 @@ test.describe('Платежи с входом', () => {
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		await expect(issue).toContainText(/К оплате\s*0\s₽/);
 		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
-		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveCount(0);
+		await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveCount(0);
 		await issue.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(issue).toBeHidden();
 		const reissued = await fetchPayments(admin, id);
@@ -307,6 +336,80 @@ test.describe('Платежи с входом', () => {
 		expect((await fetchPayments(admin, id)).paid).toBe(260_000);
 	});
 
+	for (const payment of [0, 200_000]) {
+		test(`выдача в долг, платёж ${payment / 100} ₽, подтверждение и остаток клиента`, async ({
+			page,
+			admin
+		}) => {
+			const clientName = uniq('Сервис');
+			const model = uniq('Модель');
+			const ready = await statusId(admin, 'Готов');
+			const { id, client_id } = await createOrder(admin, {
+				clientName,
+				model,
+				master: 'Тестов',
+				status_id: ready,
+				prepayment: 250_000
+			});
+			await patchOrder(admin, id, { final_price: 878_900, work_done: 'Чистка' });
+			const panel = await openPanel(page, id, model);
+			await panel.getByRole('button', { name: /^Выдать/ }).click();
+			const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+			const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
+			await expect(amount).toHaveValue(/^6\s289$/);
+			const submit = issue.getByRole('button', { name: 'Выдать без печати' });
+			const writes: string[] = [];
+			page.on('request', (req) => {
+				const path = new URL(req.url()).pathname;
+				if (
+					path.startsWith(`/api/v1/orders/${id}`) &&
+					(req.method() !== 'GET' || path.includes('/documents/'))
+				)
+					writes.push(path);
+			});
+			if (payment) {
+				await amount.fill(String(payment / 100));
+				await issue.getByRole('radio', { name: 'Карта' }).check();
+			} else await issue.getByRole('button', { name: 'Без оплаты' }).click();
+			await issue.getByRole('button', { name: 'Выдать и напечатать' }).click();
+			const question = page.getByRole('alertdialog', { name: 'Выдать заказ в долг?' });
+			await expect(question).toContainText(clientName);
+			await expect(question).toContainText(
+				payment ? 'Долг клиента 4 289 ₽' : 'Долг клиента 6 289 ₽'
+			);
+			await page.keyboard.press('ControlOrMeta+Enter');
+			await expect(question).toBeVisible();
+			await question.getByRole('button', { name: 'Вернуться к оплате' }).click();
+			await expect(question).toBeHidden();
+			expect(writes).toEqual([]);
+			expect((await fetchOrder(admin, id)).issued_at).toBeNull();
+			expect((await fetchPayments(admin, id)).paid).toBe(250_000);
+			if (!payment) await amount.clear();
+			await submit.click();
+			if (!payment) await expect(question).toContainText('Сумма оплаты не указана');
+			await question.getByRole('button', { name: 'Выдать в долг' }).click();
+			await expect(issue).toBeHidden();
+			expect(writes.filter((path) => path.endsWith('/issue'))).toHaveLength(1);
+			expect(writes.some((path) => path.includes('/documents/'))).toBe(false);
+			expect((await fetchOrder(admin, id)).settlement?.kind).toBe('collectible');
+			const payments = await fetchPayments(admin, id);
+			expect(payments.paid).toBe(250_000 + payment);
+			expect(payments.payments).toHaveLength(payment ? 2 : 1);
+			if (payment)
+				expect(payments.payments.at(-1)).toMatchObject({
+					stage: 'at_issue',
+					amount: payment,
+					payment_method: 'card'
+				});
+			const debts: DebtReport = await (await admin.get('/api/v1/reports/debts')).json();
+			const client = debts.clients.find((item) => item.client_id === client_id);
+			expect(client).toMatchObject({
+				total: 628_900 - payment,
+				orders: [{ id, remaining: 628_900 - payment }]
+			});
+		});
+	}
+
 	test('issue rechecks the balance when another terminal takes a payment', async ({
 		page,
 		admin
@@ -318,7 +421,7 @@ test.describe('Платежи с входом', () => {
 		const panel = await openPanel(page, id, model);
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
-		const amount = issue.getByRole('textbox', { name: 'Сумма оплаты' });
+		const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 		await expect(amount).toHaveValue(/^3\s000$/);
 		const info = await (await admin.get('/api/v1/server-info')).json();
 		const other = await admin.post(`/api/v1/orders/${id}/payments`, {
@@ -352,11 +455,16 @@ test.describe('Платежи с входом', () => {
 			master: 'Тестов',
 			status_id: await statusId(admin, 'Готов')
 		});
-		const ready = await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		// Другое рабочее место выдаёт через API без подстановки гарантии из окна.
+		const ready = await patchOrder(admin, id, {
+			final_price: 300_000,
+			work_done: 'Чистка',
+			warranty: '30 дней'
+		});
 		const panel = await openPanel(page, id, model);
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
-		await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
+		await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^3\s000$/);
 		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
 			data: { expected_paid: 0, settlement: { kind: 'collectible' } }
 		});
@@ -382,7 +490,7 @@ test.describe('Платежи с входом', () => {
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		const work = issue.getByRole('textbox', { name: /^Выполненные работы/ });
-		const amount = issue.getByRole('textbox', { name: 'Сумма оплаты' });
+		const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 		await expect(amount).toHaveValue(/^3\s000$/);
 		await work.fill('Чистка и настройка');
 		await patchOrder(admin, id, { final_price: 250_000 });
@@ -409,7 +517,12 @@ test.describe('Платежи с входом', () => {
 			master: 'Тестов',
 			status_id: await statusId(admin, 'Готов')
 		});
-		const ready = await patchOrder(admin, id, { final_price: 300_000, work_done: 'Чистка' });
+		// Другое рабочее место выдаёт через API без подстановки гарантии из окна.
+		const ready = await patchOrder(admin, id, {
+			final_price: 300_000,
+			work_done: 'Чистка',
+			warranty: '30 дней'
+		});
 		const panel = await openPanel(page, id, model);
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });

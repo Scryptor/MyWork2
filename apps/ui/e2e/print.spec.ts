@@ -425,8 +425,8 @@ test('«Выдать и напечатать» показывает сочета
 	const withPrint = dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true });
 	await expect(withPrint).toBeEnabled();
 	await expect(withoutPrint).toBeEnabled();
-	await expect(dialog.getByRole('switch')).toHaveCount(1);
-	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
+	await expect(dialog.getByRole('switch')).toHaveCount(0);
+	await expect(dialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^1\s500$/);
 	await expectBeside(dialog.getByRole('button', { name: 'Отмена' }), withoutPrint);
 	await expectBeside(withoutPrint, withPrint);
 	await expect(withPrint).toHaveText('Выдать и напечатать');
@@ -625,7 +625,7 @@ test('скидка клиента и срочность учитываются �
 	await expect.poll(async () => (await fetchOrder(request, o.id)).urgency_fee).toBe(20000);
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Выдача заказа № ' + o.id });
-	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/1\s100/);
+	await expect(dialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/1\s100/);
 	const before = await page.evaluate(() => localStorage.getItem('mw.print'));
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
@@ -650,4 +650,50 @@ test('скидка клиента и срочность учитываются �
 		.press(`${await mod(page)}+Enter`);
 	await expect(again).toBeHidden();
 	await expectPage(previewOf(page, `Акт выдачи · № ${next.id}`));
+});
+
+test('печать в долг ждёт подтверждения обновлённого остатка после платежа коллеги', async ({
+	page,
+	request
+}) => {
+	const ready = await statusId(request, 'Готов');
+	const { id, model } = await createOrder(request, {
+		model: uniq('Ремонт'),
+		status_id: ready,
+		master: 'Тестов'
+	});
+	await patchOrder(request, id, { work_done: 'Чистка', final_price: 300_000 });
+	const panel = await openPanel(page, model, id);
+	await panel.getByRole('button', { name: /^Выдать/ }).click();
+	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+	await issue.getByRole('button', { name: 'Без оплаты' }).click();
+	const print = issue.getByRole('button', { name: 'Выдать и напечатать' });
+	const preview = previewOf(page, `Акт выдачи · № ${id}`);
+	const question = page.getByRole('alertdialog', { name: 'Выдать заказ в долг?' });
+	const confirm = question.getByRole('button', { name: 'Выдать в долг' });
+	await print.click();
+	await expect(question).toContainText('Долг клиента 3 000 ₽');
+	const info = await (await request.get('/api/v1/server-info')).json();
+	await expect(
+		await request.post(`/api/v1/orders/${id}/payments`, {
+			data: {
+				day: info.server_time.slice(0, 10),
+				amount: 100_000,
+				received_by: 'Тестов',
+				request_key: uniq('pay')
+			}
+		})
+	).toBeOK();
+	await confirm.click();
+	await expect(issue).toContainText('Долг клиента 2 000 ₽');
+	await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue('0');
+	await expect(preview).toHaveCount(0);
+	expect((await fetchOrder(request, id)).issued_at).toBeNull();
+	await print.click();
+	await expect(question).toContainText('Долг клиента 2 000 ₽');
+	await confirm.click();
+	await expect(issue).toBeHidden();
+	await expectPage(preview);
+	expect((await fetchOrder(request, id)).settlement?.kind).toBe('collectible');
+	expect((await fetchPayments(request, id)).payments).toHaveLength(1);
 });

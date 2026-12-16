@@ -141,7 +141,9 @@ for (const price of [0, 500]) {
 			await issue.getByRole('combobox', { name: /^Мастер/ }).click();
 			await page.getByRole('option', { name: 'Тестов', exact: true }).click();
 			await issue.getByRole('textbox', { name: 'Стоимость диагностики' }).fill(String(price));
-			await expect(issue.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(String(price));
+			await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(
+				String(price)
+			);
 		}
 		await expect(issue).not.toContainText('К возврату');
 		await issue.getByRole('button', { name: 'Выдать без печати' }).click();
@@ -368,8 +370,12 @@ for (const [state, label, price] of [
 		}
 		await issue.getByRole('combobox', { name: /^Мастер/ }).click();
 		await page.getByRole('option', { name: 'Тестов', exact: true }).click();
-		if (price) await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
-		else await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
+		const payment = issue.getByRole('textbox', { name: 'Платит сейчас' });
+		if (price)
+			await expect
+				.poll(async () => (await payment.inputValue()).replace(/\s/g, ''))
+				.toBe(String(price));
+		else await expect(payment).toHaveCount(0);
 		await issue.getByRole('button', { name: 'Выдать без печати' }).click();
 		await expect(issue).toBeHidden();
 		const result = await fetchOrder(request, child.id);

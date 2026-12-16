@@ -19,9 +19,8 @@ import {
 	uniq
 } from './support/api';
 
-// «Обязательно при выдаче» (spec 6.8): the setting is global and would stop other specs from issuing, so
-// this one runs on the server with the administrator (no other spec issues there), one engine at a time
-// (a lock folder), and puts the setting back in `finally`.
+// Настройка общая для сервера. Меняем её по очереди в каждом браузере и возвращаем
+// в `finally`. На этой же базе тесты параллельной выдачи заполняют все обязательные поля.
 const DEFAULT_SET = ['final_price', 'work_done', 'master'];
 const LOCK = join(tmpdir(), 'mw-e2e-issue-required.lock');
 // The holder touches the lock while its test runs: a lock untouched this long belongs to a run that
@@ -157,9 +156,10 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		);
 		const warranty = dialog.getByRole('combobox', { name: /^Гарантия/ });
 		await warranty.fill('');
+		await expect(warranty).not.toHaveAttribute('aria-invalid', 'true');
+		await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 		await expect(warranty).toHaveAttribute('aria-invalid', 'true');
 		await expect(dialog.locator('#issue-warranty-error')).toHaveText('Заполните перед выдачей');
-		await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 		await expect(dialog).toBeVisible();
 		expect(((await (await api.get(`/api/v1/orders/${o.id}`)).json()) as Order).status_id).toBe(
 			ready

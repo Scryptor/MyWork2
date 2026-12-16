@@ -291,14 +291,13 @@ test.describe('Рабочие места с входом', () => {
 			await panel.getByRole('button', { name: /^Выдать/ }).click();
 			const issueDialog = technician.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 			await expect(issueDialog).toContainText(`Выдаёт ${master.display_name}`);
-			await expect(
-				issueDialog.getByRole('button', { name: 'Выдать без печати', exact: true })
-			).toBeDisabled();
-			await expect(issueDialog.getByRole('radio', { name: 'Клиент ничего не должен' })).toHaveCount(
-				0
-			);
-			await issueDialog.getByRole('radio', { name: /Оставить в долг 100\s₽/ }).check();
+			await expect(issueDialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveCount(0);
+			await expect(issueDialog.getByRole('button', { name: 'Уступить остаток…' })).toHaveCount(0);
 			await issueDialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
+			const debt = technician.getByRole('alertdialog', { name: 'Выдать заказ в долг?' });
+			await expect(debt).toContainText('Долг клиента 100 ₽');
+			await expect(debt.getByRole('button', { name: 'Вернуться к заказу' })).toBeVisible();
+			await debt.getByRole('button', { name: 'Выдать в долг' }).click();
 			await expect(issueDialog).toBeHidden();
 			expect((await fetchOrder(admin, id)).settlement?.kind).toBe('collectible');
 

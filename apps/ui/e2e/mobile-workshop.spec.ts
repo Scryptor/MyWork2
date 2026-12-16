@@ -105,14 +105,30 @@ test('Из списка доступны звонок, смена статуса
 	await price.tap();
 	await price.fill('3500');
 	await fitsScreen(page);
-	for (const name of ['Отмена', 'Выдать без печати', 'Выдать и напечатать']) {
+	await expect(issue.getByRole('button', { name: 'Назад', exact: true })).toBeInViewport();
+	for (const name of ['Выдать без печати', 'Выдать и напечатать']) {
 		const action = issue.getByRole('button', { name, exact: true });
 		await expect(action).toBeInViewport({ ratio: 0.99 });
 		await expect(action).toHaveText(name);
 		const label = action.getByText(name, { exact: true });
 		expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 	}
-	await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
+	await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^3\s500$/);
+	await issue.getByRole('button', { name: 'Из справочника' }).tap();
+	const works = page.getByRole('dialog', { name: 'Типовые работы' });
+	await expect(works.getByRole('button', { name: 'Чистка', exact: true })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await works.getByRole('button', { name: 'Готово' }).tap();
+	await expect(works).toBeHidden();
+	await issue.getByRole('button', { name: 'Без оплаты' }).tap();
+	await issue.getByRole('button', { name: 'Выдать без печати' }).tap();
+	const debt = page.getByRole('alertdialog', { name: 'Выдать заказ в долг?' });
+	await expect(debt).toContainText('Долг клиента 3 500 ₽');
+	await debt.getByRole('button', { name: 'Вернуться к оплате' }).tap();
+	await issue.getByRole('button', { name: 'Вся сумма' }).tap();
+	await fitsScreen(page);
 	const documents: string[] = [];
 	page.on('request', (r) => {
 		const path = new URL(r.url()).pathname;

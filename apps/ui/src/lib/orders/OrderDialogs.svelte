@@ -44,6 +44,7 @@
 	bind:open={actions.issueOpen}
 	issuedNotice={actions.issuedNotice}
 	order={actions.editor?.current ?? null}
+	clientName={client?.id === actions.editor?.current.client_id ? client?.full_name : undefined}
 	partWarranty={actions.editor?.partWarranty.text}
 	paid={actions.paid}
 	paymentError={actions.payments?.loading ? null : actions.payments?.error}

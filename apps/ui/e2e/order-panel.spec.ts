@@ -796,7 +796,7 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
 	await expect(dialog).toBeVisible();
 	const work = dialog.getByRole('textbox', { name: /^Выполненные работы/ });
-	await expect(work).toHaveAttribute('aria-invalid', 'true');
+	await expect(work).not.toHaveAttribute('aria-invalid', 'true');
 	await expect(dialog.getByRole('combobox', { name: 'Гарантия' })).toHaveValue('30 дней');
 	// При незаполненных полях сочетание проверяет форму и не раскрывает список.
 	const result = dialog.getByRole('combobox', { name: 'Результат' });
@@ -805,12 +805,25 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await expect(dialog).toBeVisible();
 	await expect(result).toHaveAttribute('aria-expanded', 'false');
 
+	await expect(work).toHaveAttribute('aria-invalid', 'true');
+	await expect(work).toBeFocused();
 	await work.fill('Проверено');
-	const works = dialog.getByRole('combobox', { name: 'Типовые работы' });
+	await dialog.getByRole('button', { name: 'Из справочника' }).click();
+	const works = page.getByRole('dialog', { name: 'Типовые работы' });
+	const search = works.getByRole('searchbox', { name: 'Найти работу' });
+	await search.fill('разъем');
+	await search.press('Enter');
+	const connector = works.getByRole('button', { name: 'Замена разъёма зарядки' });
+	await expect(connector).toHaveAttribute('aria-pressed', 'true');
+	await connector.click();
+	await search.clear();
 	for (const name of ['Диагностика', 'Замена аккумулятора']) {
-		await works.click();
-		await page.getByRole('option', { name, exact: true }).click();
+		await works.getByRole('button', { name, exact: true }).click();
 	}
+	await search.press(`${await mod(page)}+Enter`);
+	await expect(works).toBeVisible();
+	await search.press('Escape');
+	await expect(works).toBeHidden();
 	// The master is a user marked «Мастер»: chosen from the list.
 	await dialog.getByRole('combobox', { name: /^Мастер/ }).click();
 	await page.getByRole('option', { name: 'Тестов', exact: true }).click();
@@ -818,8 +831,8 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await price.click();
 	await price.fill('3500');
 	await expect(dialog.getByText(/^К оплате/)).toHaveText(/^К оплате\s3\s000\s₽$/);
-	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toBeChecked();
-	await expect(dialog.getByRole('textbox', { name: 'Сумма оплаты' })).toHaveValue(/^3\s000$/);
+	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
+	await expect(dialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^3\s000$/);
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Выдан`);
