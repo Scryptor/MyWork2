@@ -56,6 +56,7 @@ function fakeServer(start: StockItem) {
 			// Ядро убирает совпадение с основной парой даже при PATCH без списка.
 			next.brand = next.brand.trim();
 			next.model = next.model.trim();
+			next.note = next.note.trim();
 			next.compatibility = next.compatibility.filter(
 				(d) =>
 					normalizeSearch(d.brand) !== normalizeSearch(next.brand) ||
@@ -122,6 +123,34 @@ describe('Автосохранение основной пары', () => {
 				model: 'A53',
 				compatibility
 			});
+		}
+	);
+
+	it.each([
+		{ field: 'note', value: ' ', remotePair: a5 },
+		{ field: 'model', value: 'A4', remotePair: { brand: 'Honor', model: 'A4' } }
+	] as const)(
+		'после устаревшей правки $field оставляет чужую пару удалённой',
+		async ({ field, value, remotePair }) => {
+			const server = fakeServer(
+				item({ brand: 'Samsung', model: 'A52', compatibility: [remotePair] })
+			);
+			const ed = createStockEditor(server.current, { api: server.api });
+			await server.api.updateStockItem(7, 1, remotePair);
+
+			ed.autosave.edit(field, value);
+			await expect(ed.flush()).resolves.toBe(true);
+			expect(ed.item).toMatchObject({ ...remotePair, version: 2, compatibility: [] });
+			expect(server.api.getStockItem).not.toHaveBeenCalled();
+
+			ed.autosave.edit('model', 'A53');
+			await expect(ed.flush()).resolves.toBe(true);
+			expect(server.current).toMatchObject({
+				brand: remotePair.brand,
+				model: 'A53',
+				compatibility: []
+			});
+			ed.dispose();
 		}
 	);
 
