@@ -6,7 +6,7 @@ use mw_db::ids::{IdTable, max_id, next_id, set_next_id};
 use mw_domain::barcode::{normalize_scanned, order_barcode};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
-use mw_domain::search::{like_contains, normalize_search, search_tokens};
+use mw_domain::search::{like_contains, normalize_search, partner_number_key, search_tokens};
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{
@@ -148,6 +148,9 @@ pub struct OrderListItem {
     pub client_id: i64,
     /// Имя клиента.
     pub client_name: String,
+    /// Номер заказа у сервиса, передавшего устройство.
+    #[schema(required = true)]
+    pub partner_order_number: Option<String>,
     /// Телефон клиента.
     pub client_phone: String,
     /// Клиент в чёрном списке.
@@ -218,6 +221,7 @@ struct Row {
     issued_at: Option<NaiveDateTime>,
     client_id: i64,
     client_name: String,
+    partner_order_number: Option<String>,
     client_phone: String,
     client_blacklisted: bool,
     service_point_id: Option<i64>,
@@ -264,6 +268,7 @@ impl OrderListItem {
             issued_by: stamps.issued_by,
             client_id: r.client_id,
             client_name: r.client_name,
+            partner_order_number: r.partner_order_number,
             client_phone: r.client_phone,
             client_blacklisted: r.client_blacklisted,
             service_point_id: r.service_point_id,
@@ -343,8 +348,43 @@ fn sort_key(
     }
 }
 
-/// Порядок списка и выгрузки: поле сортировки, затем номер по убыванию.
-fn order_rows(q: &mut SelectStatement, backend: sea_orm::DatabaseBackend, sort: OrderSort) {
+/// По номеру можно искать и с привычным префиксом «№».
+fn order_query(query: &str) -> &str {
+    let query = query.trim();
+    query
+        .strip_prefix('№')
+        .map(str::trim_start)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(query)
+}
+
+/// Точные номера идут до прочих совпадений на всех страницах списка и в выгрузке.
+/// Для сравнения нужен исходный запрос, пока search_tokens не сократил длинное число.
+fn order_rows(
+    q: &mut SelectStatement,
+    backend: sea_orm::DatabaseBackend,
+    sort: OrderSort,
+    query: &str,
+) {
+    let query = order_query(query);
+    if let Ok(id) = query.parse::<i64>()
+        && id > 0
+        && id.to_string() == query
+    {
+        q.order_by_expr(
+            Expr::case(o(order::Column::Id).eq(id), 1).finally(0).into(),
+            Order::Desc,
+        );
+    }
+    let partner = partner_number_key(query);
+    if !partner.is_empty() {
+        q.order_by_expr(
+            Expr::case(o(order::Column::PartnerOrderNumberKey).eq(partner), 1)
+                .finally(0)
+                .into(),
+            Order::Desc,
+        );
+    }
     let (key, nulls) = sort_key(backend, sort.field);
     let direction = if sort.descending {
         Order::Desc
@@ -385,6 +425,7 @@ impl Core {
             .expr_as(o(order::Column::IssuedAt), "issued_at")
             .expr_as(o(order::Column::ClientId), "client_id")
             .expr_as(cl(client::Column::FullName), "client_name")
+            .expr_as(o(order::Column::PartnerOrderNumber), "partner_order_number")
             .expr_as(cl(client::Column::Phone), "client_phone")
             .expr_as(cl(client::Column::Blacklisted), "client_blacklisted")
             .expr_as(o(order::Column::ServicePointId), "service_point_id")
@@ -446,12 +487,19 @@ impl Core {
         if !filter.include_deleted {
             cond = cond.add(o(order::Column::DeletedAt).is_null());
         }
-        for token in search_tokens(&filter.query) {
+        for token in search_tokens(order_query(&filter.query)) {
             let p = like_contains(&token);
+            let partner = partner_number_key(&token);
             cond = cond.add(
                 Condition::any()
                     .add(contains(o(order::Column::SearchText), &p))
-                    .add(contains(cl(client::Column::SearchText), &p)),
+                    .add(contains(cl(client::Column::SearchText), &p))
+                    .add_option((!partner.is_empty()).then(|| {
+                        contains(
+                            o(order::Column::PartnerOrderNumberKey),
+                            &like_contains(&partner),
+                        )
+                    })),
             );
         }
         if !filter.status_ids.is_empty() {
@@ -541,7 +589,7 @@ impl Core {
         let total = u64::try_from(row.try_get_by_index::<i64>(0)?).unwrap_or(0);
 
         let mut q = base(cond);
-        order_rows(&mut q, backend, sort);
+        order_rows(&mut q, backend, sort, &filter.query);
         q.limit(limit).offset(offset);
         Ok(Page {
             items: self.select_items(q).await?,
@@ -559,7 +607,7 @@ impl Core {
     ) -> Result<Vec<OrderListItem>, CoreError> {
         let cond = self.order_list_condition(actor, filter)?;
         let mut q = base(cond);
-        order_rows(&mut q, self.db.get_database_backend(), sort);
+        order_rows(&mut q, self.db.get_database_backend(), sort, &filter.query);
         q.limit(max);
         self.select_items(q).await
     }

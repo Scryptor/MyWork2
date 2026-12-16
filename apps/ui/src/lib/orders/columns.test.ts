@@ -13,6 +13,19 @@ const cells = Object.fromEntries(ORDER_COLUMN_IDS.map((id) => [id, cell])) as Re
 describe('orderColumns', () => {
 	const columns = orderColumns({ cells });
 
+	it('поиск с пометками оставляет все девять колонок в видимой области при 1280×720', () => {
+		const results = orderColumns({ cells, showPartnerNumbers: true });
+		const visible = results.filter((c) => !c.hiddenByDefault);
+		expect(visible.map((c) => c.id)).toEqual(
+			columns.filter((c) => !c.hiddenByDefault).map((c) => c.id)
+		);
+		expect(visible[0]?.minWidth).toBeGreaterThanOrEqual(184);
+		const required = visible.reduce((n, c) => n + (c.minWidth ?? c.width), 0);
+		// В таблице 1040 пикселей, из них две кнопки по 36 и полоса прокрутки.
+		expect(required).toBeLessThanOrEqual(950);
+		expect(orderColumns({ cells })[0]?.width).toBe(64);
+	});
+
 	it('shows the main columns and hides the rest', () => {
 		expect(columns.filter((c) => !c.hiddenByDefault).map((c) => c.id)).toEqual([
 			'id',

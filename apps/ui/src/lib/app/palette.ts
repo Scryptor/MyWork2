@@ -16,7 +16,13 @@ import type { StockPage } from '$api/StockPage';
 import { ApiError } from '#lib/api/client.js';
 import { displayName, formatPhone, shortName } from '#lib/format/index.js';
 import { ru } from '#lib/i18n/ru.js';
-import { deviceOf, settlementLabel } from '#lib/orders/view.js';
+import { matchesQuery } from '#lib/format/search.js';
+import {
+	deviceOf,
+	orderNumberBadges,
+	orderNumberQuery,
+	settlementLabel
+} from '#lib/orders/view.js';
 import { filterCommands, type CommandGroup, type CommandItem } from '#lib/ui/commands.js';
 
 /** Pause after the last key before the palette asks the server. */
@@ -25,11 +31,18 @@ const LIMIT = 5;
 
 type OrderLike = OrderListItem | Order;
 
-function orderCommand(o: OrderLike, statusOf?: (id: number) => Status | undefined): CommandItem {
+function orderCommand(
+	o: OrderLike,
+	statusOf?: (id: number) => Status | undefined,
+	query = ''
+): CommandItem {
 	const status = statusOf?.(o.status_id);
+	const clientName = 'client_name' in o ? o.client_name : '';
+	const number = orderNumberQuery(query);
 	const hint = [
 		deviceOf(o),
-		'client_name' in o && o.client_name ? shortName(o.client_name) : '',
+		o.partner_order_number ? displayName(clientName) : shortName(clientName),
+		number && o.serial && matchesQuery(o.serial, number) ? o.serial : '',
 		settlementLabel(o)
 	]
 		.filter(Boolean)
@@ -37,6 +50,7 @@ function orderCommand(o: OrderLike, statusOf?: (id: number) => Status | undefine
 	return {
 		id: `order:${o.id}`,
 		label: `№ ${o.id}`,
+		badges: orderNumberBadges(o, query),
 		hint: hint || undefined,
 		status: status ? { name: status.name, color: status.color } : undefined
 	};
@@ -91,7 +105,7 @@ export function paletteGroups(input: PaletteInput): CommandGroup[] {
 		{
 			id: 'orders',
 			title: ru.palette.orders,
-			items: orders.map((o) => orderCommand(o, statusOf))
+			items: orders.map((o) => orderCommand(o, statusOf, input.query))
 		},
 		...(input.devices?.length
 			? [
@@ -128,10 +142,8 @@ export function paletteGroups(input: PaletteInput): CommandGroup[] {
 
 /** A query of 1 to 7 digits is an order number. */
 export function exactNumber(query: string): number | null {
-	const q = query.trim();
-	if (!/^\d{1,7}$/.test(q)) return null;
-	const n = Number(q);
-	return n > 0 ? n : null;
+	const q = orderNumberQuery(query);
+	return /^[1-9]\d{0,6}$/.test(q) ? Number(q) : null;
 }
 
 export interface PaletteResults {
@@ -234,6 +246,7 @@ export function listItemOf(o: Order, c: Client | null): OrderListItem {
 		received_by: o.received_by,
 		issued_by: o.issued_by,
 		client_id: o.client_id,
+		partner_order_number: o.partner_order_number,
 		client_name: c?.full_name ?? '',
 		client_phone: c?.phones[0]?.phone ?? '',
 		client_blacklisted: c?.blacklisted ?? false,

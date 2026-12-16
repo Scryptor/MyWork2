@@ -161,6 +161,15 @@
 				(v) => editor.commit('intake_required_fields', v)
 			}
 		/>
+		<Switch
+			label={t.showPartnerNumber}
+			hint={t.showPartnerNumberHint}
+			disabled={locked}
+			bind:checked={
+				() => editor.value('show_partner_order_number', s.show_partner_order_number) ?? true,
+				(v) => editor.commit('show_partner_order_number', v)
+			}
+		/>
 		<fieldset class="group">
 			<legend>
 				<span class="legend">

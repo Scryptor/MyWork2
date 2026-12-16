@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use mw_db::entity::{client, client_phone, order, setting, stock_item};
 use mw_domain::permission::Permission;
-use mw_domain::search::{index_text, normalize_search};
+use mw_domain::search::{index_text, normalize_search, partner_number_key};
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::{Value, json};
@@ -18,8 +18,9 @@ use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Версия правил построения индекса: 1 — планы 1–2 (без NFC, один телефон клиента),
 /// 2 — NFC и все телефоны клиента, 3 — ключи сортировки и фильтров заказа,
-/// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов.
-pub const SEARCH_INDEX_VERSION: i64 = 6;
+/// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов,
+/// 7 — номер заказа партнёра.
+pub const SEARCH_INDEX_VERSION: i64 = 7;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
@@ -60,6 +61,7 @@ pub(crate) fn client_directory_text(
 pub(crate) fn order_search_text(m: &order::Model) -> String {
     index_text(&[
         &m.id.to_string(),
+        m.partner_order_number.as_deref().unwrap_or_default(),
         &m.device_type,
         &m.brand,
         &m.model,
@@ -70,8 +72,10 @@ pub(crate) fn order_search_text(m: &order::Model) -> String {
     ])
 }
 
-/// Заполняет ключи сортировки и фильтров заказа (нормализованные тип, бренд, модель, мастер).
+/// Заполняет ключи поиска, сортировки и фильтров заказа.
 pub(crate) fn set_order_keys(m: &mut order::Model) {
+    m.partner_order_number_key =
+        partner_number_key(m.partner_order_number.as_deref().unwrap_or_default());
     m.device_type_key = normalize_search(&m.device_type);
     m.brand_key = normalize_search(&m.brand);
     m.model_key = normalize_search(&m.model);
@@ -147,6 +151,10 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
         if fresh != o {
             order::Entity::update_many()
                 .col_expr(order::Column::SearchText, Expr::value(fresh.search_text))
+                .col_expr(
+                    order::Column::PartnerOrderNumberKey,
+                    Expr::value(fresh.partner_order_number_key),
+                )
                 .col_expr(
                     order::Column::DeviceTypeKey,
                     Expr::value(fresh.device_type_key),

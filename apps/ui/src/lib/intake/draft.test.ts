@@ -45,6 +45,7 @@ const SETTINGS: AppSettings = {
 	ready_stale_days: 14,
 	default_warranty: '30 дней',
 	intake_required_fields: false,
+	show_partner_order_number: true,
 	issue_required: [],
 	default_service_point_id: null,
 	default_master_user_id: 7,
@@ -97,6 +98,18 @@ const sansKey = (d: IntakeDraft) => ({ ...d, key: '' });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('emptyDraft', () => {
+	it('в старом черновике номер партнёра пустой, при создании пустое поле не отправляется', () => {
+		const d = parseDraft('{"fullName":"СЦ Орбита"}', SETTINGS, STATUS_LIST);
+		expect(d.partnerOrderNumber).toBe('');
+		expect(empty().partnerOrderNumber).toBe('');
+		d.partnerOrderNumber = '  ';
+		expect(toNewOrder(d, null)).not.toHaveProperty('partner_order_number');
+		d.partnerOrderNumber = ' СЦ-007/26 ';
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null).partner_order_number).toBe('СЦ-007/26');
+		expect(attemptOf(restored)).not.toBe(attemptOf({ ...d, partnerOrderNumber: '' }));
+	});
+
 	it('empty draft takes master, warranty and the first diagnostics status', () => {
 		const d = empty();
 		expect(d.masterId).toBe(7);

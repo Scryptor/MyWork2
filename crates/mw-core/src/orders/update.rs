@@ -332,6 +332,13 @@ impl Core {
             }
         }
         let dates = dates::Dates::prepare(tx, &current, &patch).await?;
+        apply!(
+            d,
+            m,
+            partner_order_number,
+            "номер заказа партнёра",
+            patch.partner_order_number.map(super::partner_order_number)
+        );
         apply!(d, m, received_at, "дата приёма", Some(dates.received_at));
         apply!(d, m, issued_at, "дата выдачи", Some(dates.issued_at));
         if let Some(t) = dates.correction() {
@@ -682,6 +689,14 @@ impl Core {
                 Expr::value(m.settlement_kind.clone()),
             )
             .col_expr(order::Column::ClientId, Expr::value(m.client_id))
+            .col_expr(
+                order::Column::PartnerOrderNumber,
+                Expr::value(m.partner_order_number.clone()),
+            )
+            .col_expr(
+                order::Column::PartnerOrderNumberKey,
+                Expr::value(m.partner_order_number_key.clone()),
+            )
             .col_expr(
                 order::Column::ServicePointId,
                 Expr::value(m.service_point_id),

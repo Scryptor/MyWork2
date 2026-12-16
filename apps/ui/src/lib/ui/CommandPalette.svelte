@@ -5,6 +5,7 @@
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import type { CommandGroup, CommandItem } from './commands.js';
+	import Badge from './Badge.svelte';
 	import Dialog from './Dialog.svelte';
 	import Kbd from './Kbd.svelte';
 	import Spinner from './Spinner.svelte';
@@ -85,8 +86,20 @@
 											class="item"
 										>
 											{#if Icon}<Icon size={16} aria-hidden="true" />{/if}
-											<span class="label">{item.label}</span>
-											{#if item.hint}<span class="hint" title={item.hint}>{item.hint}</span>{/if}
+											{#if item.badges?.length}
+												<span class="marked">
+													<span class="numbers">
+														<strong>{item.label}</strong>
+														{#each item.badges as badge (badge.tone)}
+															<Badge tone={badge.tone}>{badge.text}</Badge>
+														{/each}
+													</span>
+													{#if item.hint}<span class="detail">{item.hint}</span>{/if}
+												</span>
+											{:else}
+												<span class="label">{item.label}</span>
+												{#if item.hint}<span class="hint" title={item.hint}>{item.hint}</span>{/if}
+											{/if}
 											{#if item.status}
 												<StatusBadge name={item.status.name} color={item.status.color} size="sm" />
 											{/if}
@@ -189,6 +202,29 @@
 		font-size: var(--text-sm);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.marked {
+		display: grid;
+		flex: 1;
+		min-width: 0;
+		gap: var(--space-1);
+		padding-block: var(--space-2);
+		overflow-wrap: anywhere;
+	}
+	.numbers {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+	}
+	.numbers :global(.badge) {
+		white-space: normal;
+		height: auto;
+		min-height: 1.25rem;
+	}
+	.detail {
+		font-size: var(--text-sm);
+		color: var(--text-2);
 	}
 	.note {
 		display: flex;

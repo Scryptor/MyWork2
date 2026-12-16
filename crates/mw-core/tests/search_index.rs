@@ -94,6 +94,37 @@ async fn manual_reindex_needs_settings_right_and_audits() -> Result<(), CoreErro
 }
 
 #[tokio::test]
+async fn partner_order_reindexes_previous_version_on_open() -> Result<(), CoreError> {
+    use mw_db::entity::order;
+    use sea_orm::{ActiveModelTrait, Set};
+    for t in cores().await {
+        let o =
+            common::create_order_with(&t, |n| n.partner_order_number = Some("СЦ-007/26".into()))
+                .await;
+        order::ActiveModel {
+            id: Set(o.id),
+            partner_order_number_key: Set(String::new()),
+            search_text: Set(String::new()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await
+        .unwrap();
+        set_setting_directly(&t.core, "search_index_version", json!(6)).await;
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        let row = order::Entity::find_by_id(o.id)
+            .one(reopened.db())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.partner_order_number_key, "сц00726");
+        assert!(row.search_text.contains("сц-007/26"));
+        assert_eq!(row.version, o.version);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn open_fills_order_sort_keys_of_old_rows() -> Result<(), CoreError> {
     for t in cores().await {
         let yozhikov = common::make_master(&t.core, "Ёжиков").await;

@@ -4,6 +4,7 @@
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import History from '@lucide/svelte/icons/history';
 	import Info from '@lucide/svelte/icons/info';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -64,6 +65,7 @@
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import MultiCombobox from '#lib/ui/MultiCombobox.svelte';
 	import PatternField from '#lib/ui/PatternField.svelte';
@@ -199,6 +201,14 @@
 		Object.fromEntries(KINDS.map((k) => [k, [] as string[]])) as Record<Kind, string[]>;
 
 	let draft = $state<IntakeDraft>(emptyDraft(app.settings, app.statuses));
+	let partnerOpen = $state(false);
+	let partnerInput = $state<HTMLInputElement | null>(null);
+
+	async function openPartner() {
+		partnerOpen = true;
+		await tick();
+		partnerInput?.focus();
+	}
 	const canEditDate = $derived(app.can('orders_create') && app.can('order_dates_edit'));
 	const received = $derived(draft.receivedAt ? parseLocalDateTime(draft.receivedAt) : null);
 	let dateTrigger = $state<HTMLButtonElement>();
@@ -283,6 +293,7 @@
 	}
 
 	function startDraft(next: IntakeDraft) {
+		partnerOpen = Boolean(next.partnerOrderNumber.trim());
 		editingDate = false;
 		printChecklist = false;
 		intakeCopies = undefined;
@@ -940,7 +951,38 @@
 {#snippet fields()}
 	<div class="layout" inert={editingDate}>
 		<div class="form" bind:this={formElement} inert={intake.formLocked}>
-			<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
+			<div class="client-step">
+				<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
+				{#if app.settings.show_partner_order_number !== false}
+					{#if partnerOpen}
+						<TextInput
+							label={ru.order.partnerNumber}
+							placeholder={ru.order.partnerPlaceholder}
+							hint={ru.order.partnerHint}
+							autocomplete="off"
+							bind:ref={partnerInput}
+							bind:value={draft.partnerOrderNumber}
+						>
+							{#snippet suffix()}
+								{#if !draft.partnerOrderNumber.trim()}
+									<IconButton
+										size="sm"
+										icon={ChevronUp}
+										label={ru.order.hidePartnerNumber}
+										onclick={() => (partnerOpen = false)}
+									/>
+								{/if}
+							{/snippet}
+						</TextInput>
+					{:else}
+						<div class="partner-add">
+							<Button size="sm" variant="ghost" icon={Plus} onclick={openPartner}>
+								{ru.order.partnerNumber}
+							</Button>
+						</div>
+					{/if}
+				{/if}
+			</div>
 
 			<Section title={t.device}>
 				{#snippet actions()}
@@ -1468,6 +1510,15 @@
 		flex-direction: column;
 		gap: var(--space-5);
 		min-width: 0;
+	}
+	.client-step {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+	}
+	.partner-add :global(.btn) {
+		color: var(--accent-text);
+		padding-inline: 0;
 	}
 	.grid {
 		display: grid;

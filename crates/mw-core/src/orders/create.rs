@@ -293,6 +293,8 @@ impl Core {
         let inserted = order::ActiveModel {
             id: NotSet,
             client_id: Set(client_id),
+            partner_order_number: Set(super::partner_order_number(new.partner_order_number)),
+            partner_order_number_key: Set(String::new()),
             service_point_id: Set(new.service_point_id),
             pickup_point_id: Set(None),
             storage_rack_id: Set(None),
@@ -377,6 +379,7 @@ impl Core {
             id: Set(model.id),
             barcode: Set(model.barcode.clone()),
             search_text: Set(model.search_text.clone()),
+            partner_order_number_key: Set(model.partner_order_number_key.clone()),
             device_type_key: Set(model.device_type_key.clone()),
             brand_key: Set(model.brand_key.clone()),
             model_key: Set(model.model_key.clone()),
@@ -389,6 +392,9 @@ impl Core {
         super::devices::attach(&tx, &model, new.device.as_ref()).await?;
         let mut summary = format!("Заказ № {} принят", model.id);
         let mut details = json!({ "order_id": model.id, "client_id": client_id });
+        if let Some(number) = &model.partner_order_number {
+            details["partner_order_number"] = json!(number);
+        }
         if let Some(source) = new.device.as_ref().and_then(|d| d.related_order_id) {
             details["related_order_id"] = json!(source);
             details["warranty"] = json!(warranty);

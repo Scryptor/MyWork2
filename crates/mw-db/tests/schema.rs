@@ -661,6 +661,37 @@ async fn migrate_orders_preserves_renamed_builtin_warranty_status() {
 }
 
 #[tokio::test]
+async fn partner_order_number_migration_keeps_old_orders() -> Result<(), DbErr> {
+    for (label, db) in mw_db::testing::all_backends_up_to(46).await {
+        let client_id = insert_client_row(&db, None).await;
+        let id = old_order(
+            &db,
+            client_id,
+            order::ActiveModel {
+                serial: Set("СЦ-007/26".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+        mw_db::migrate(&db).await?;
+        mw_db::migrate(&db).await?;
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT id, serial, partner_order_number, partner_order_number_key FROM orders",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get_by_index::<i64>(0)?, id, "{label}");
+        assert_eq!(row.try_get_by_index::<String>(1)?, "СЦ-007/26");
+        assert_eq!(row.try_get_by_index::<Option<String>>(2)?, None);
+        assert_eq!(row.try_get_by_index::<String>(3)?, "");
+        mw_db::transfer::check_schema(&db).await.unwrap();
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn client_part_migration_keeps_received_parts_and_absence() -> Result<(), DbErr> {
     for (label, db) in mw_db::testing::all_backends_up_to(45).await {
         let client_id = insert_client_row(&db, None).await;
@@ -716,7 +747,8 @@ async fn device_migration_keeps_even_identical_orders_separate() {
         }
         let before = order::Model::find_by_statement(Statement::from_string(
             db.get_database_backend(),
-            "SELECT *, FALSE AS client_part_pending FROM orders ORDER BY id",
+            "SELECT *, FALSE AS client_part_pending, NULL AS partner_order_number, \
+             '' AS partner_order_number_key FROM orders ORDER BY id",
         ))
         .all(&db)
         .await

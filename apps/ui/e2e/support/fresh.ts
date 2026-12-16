@@ -23,6 +23,8 @@ export function freshOrigin(kind: FreshKind, browserName: string): string {
 // Servers that are set up (no `--fresh`, no `--admin`: open mode) but belong to one spec each, for what is the
 // firm's own and one per base, and so cannot be shared by the two engines running at the same time.
 export const OWN_PORTS = {
+	/** Приёмка с общей настройкой видимости и заданным следующим номером заказа. */
+	partnerOrder: { chromium: 4200, webkit: 4201 },
 	/** Изменения общей ставки на всю мастерскую. */
 	masterRates: { chromium: 4198, webkit: 4199 },
 	/** `settings-logo.spec.ts`: the logo of the firm is uploaded and removed. */

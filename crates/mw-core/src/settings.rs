@@ -36,6 +36,8 @@ pub struct AppSettings {
     pub default_warranty: String,
     /// Требовать заполнения обязательных полей при приёме.
     pub intake_required_fields: bool,
+    /// Показывать поле ввода номера заказа партнёра.
+    pub show_partner_order_number: bool,
     /// Точка по умолчанию (неархивная); пусто — не выбрана.
     #[schema(required = true)]
     pub default_service_point_id: Option<i64>,
@@ -77,6 +79,7 @@ impl Default for AppSettings {
             ready_stale_days: 30,
             default_warranty: "30 дней".to_owned(),
             intake_required_fields: true,
+            show_partner_order_number: true,
             default_service_point_id: None,
             default_master_user_id: None,
             firm_name: String::new(),
@@ -127,6 +130,10 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub intake_required_fields: Option<bool>,
+    /// Показывать поле ввода номера заказа партнёра.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub show_partner_order_number: Option<bool>,
     /// Точка по умолчанию; `null` — сбросить.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub default_service_point_id: Option<Option<i64>>,
@@ -192,6 +199,10 @@ fn keep_differences(p: &mut SettingsPatch, c: &AppSettings) {
     keep(&mut p.ready_stale_days, &c.ready_stale_days);
     keep(&mut p.default_warranty, &c.default_warranty);
     keep(&mut p.intake_required_fields, &c.intake_required_fields);
+    keep(
+        &mut p.show_partner_order_number,
+        &c.show_partner_order_number,
+    );
     keep(&mut p.default_service_point_id, &c.default_service_point_id);
     keep(&mut p.default_master_user_id, &c.default_master_user_id);
     keep(&mut p.firm_name, &c.firm_name);
@@ -256,6 +267,8 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
         default_warranty: get(&rows, "default_warranty").unwrap_or(d.default_warranty),
         intake_required_fields: get(&rows, "intake_required_fields")
             .unwrap_or(d.intake_required_fields),
+        show_partner_order_number: get(&rows, "show_partner_order_number")
+            .unwrap_or(d.show_partner_order_number),
         default_service_point_id: get(&rows, "default_service_point_id")
             .unwrap_or(d.default_service_point_id),
         default_master_user_id: get(&rows, "default_master_user_id")
@@ -598,6 +611,14 @@ impl Core {
                 "intake_required_fields",
                 "обязательные поля приёма",
                 v != current.intake_required_fields,
+                json!(v),
+            );
+        }
+        if let Some(v) = patch.show_partner_order_number {
+            apply(
+                "show_partner_order_number",
+                "показ поля номера заказа партнёра",
+                v != current.show_partner_order_number,
                 json!(v),
             );
         }

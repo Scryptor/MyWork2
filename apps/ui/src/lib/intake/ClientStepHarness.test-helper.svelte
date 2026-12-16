@@ -14,6 +14,7 @@
 				ready_stale_days: 14,
 				default_warranty: '30 дней',
 				intake_required_fields: false,
+				show_partner_order_number: true,
 				issue_required: [],
 				default_service_point_id: null,
 				default_master_user_id: null,

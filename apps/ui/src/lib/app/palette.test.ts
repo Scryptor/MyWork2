@@ -13,6 +13,7 @@ import {
 	PALETTE_DELAY_MS,
 	createPaletteSearch,
 	exactNumber,
+	listItemOf,
 	loadRecent,
 	paletteGroups,
 	type PaletteResults
@@ -27,6 +28,59 @@ const COMMANDS: CommandItem[] = [
 const statusOf = (id: number) => STATUSES.find((s) => s.id === id);
 
 describe('paletteGroups', () => {
+	it('при совпадении номеров первый заказ наш, два сервиса идут с разными подписями', () => {
+		const orbit = item(1842, {
+			client_name: 'Мастерская Орбита',
+			partner_order_number: '1220',
+			brand: 'Samsung',
+			model: 'A52',
+			status_id: 3
+		});
+		const rows = paletteGroups({
+			query: '№ 1220',
+			orders: [
+				item(1220),
+				orbit,
+				item(1731, { client_name: 'СЦ Маяк', partner_order_number: '1220' }),
+				item(1930, { serial: 'IMEI-1220' })
+			],
+			exact: order(1220),
+			clients: [],
+			stock: [],
+			recent: [],
+			commands: [],
+			statusOf
+		})[0]!.items;
+		expect(rows.map((i) => i.id)).toEqual(['order:1220', 'order:1842', 'order:1731', 'order:1930']);
+		expect(rows[0]?.badges).toEqual([{ text: 'Наш номер', tone: 'accent' }]);
+		expect(rows[1]).toMatchObject({
+			label: '№ 1842',
+			badges: [{ text: 'У партнёра № 1220', tone: 'info' }],
+			hint: 'Samsung A52 · Мастерская Орбита',
+			status: { name: 'Готов' }
+		});
+		expect(rows[2]?.hint).toContain('СЦ Маяк');
+		expect(rows[3]?.badges).toHaveLength(0);
+	});
+
+	it('у одного заказа с совпавшими номерами есть обе пометки, недавние сохраняют номер партнёра', () => {
+		const o = order(1220, { partner_order_number: '1220' });
+		const row = listItemOf(o, client(o.client_id));
+		const entries = {
+			orders: [row],
+			exact: o,
+			recent: [row],
+			clients: [],
+			stock: [],
+			commands: []
+		};
+		const result = paletteGroups({ ...entries, query: '1220' })[0]!.items;
+		expect(result).toHaveLength(1);
+		expect(result[0]?.badges?.map((b) => b.text)).toEqual(['Наш номер', 'У партнёра № 1220']);
+		const recent = paletteGroups({ ...entries, query: '' })[0]!.items;
+		expect(recent[0]?.badges?.map((b) => b.text)).toEqual(['У партнёра № 1220']);
+	});
+
 	it('puts the exact order number first without a duplicate', () => {
 		const g = paletteGroups({
 			query: '104',
@@ -105,6 +159,8 @@ describe('paletteGroups', () => {
 describe('exactNumber', () => {
 	it('is a number of 1 to 7 digits', () => {
 		expect(exactNumber('104')).toBe(104);
+		expect(exactNumber(' № 1220 ')).toBe(1220);
+		expect(exactNumber('001220')).toBeNull();
 		expect(exactNumber(' 1234567 ')).toBe(1234567);
 		expect(exactNumber('12345678')).toBeNull();
 		expect(exactNumber('0')).toBeNull();

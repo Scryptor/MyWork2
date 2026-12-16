@@ -58,6 +58,7 @@
 		hasFilters,
 		isOverdueDiagnostics,
 		quickFilterItems,
+		orderNumberBadges,
 		orderTotal,
 		settlementLabel,
 		remaining,
@@ -71,6 +72,7 @@
 		type OrdersView
 	} from '#lib/orders/view.js';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
+	import Badge from '#lib/ui/Badge.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import FlagIcons from '#lib/ui/FlagIcons.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -415,33 +417,52 @@
 	const pointName = (id: number | null) =>
 		id === null ? '' : (app.points.find((p) => p.id === id)?.name ?? '');
 	const orderId = (o: OrderListItem) => o.id;
-	const COLUMNS = orderColumns({
-		cells: {
-			id: numberCell,
-			received: receivedCell,
-			client: clientCell,
-			device: deviceCell,
-			malfunction: malfunctionCell,
-			status: statusCell,
-			receiver: receiverCell,
-			master: masterCell,
-			issuer: issuerCell,
-			amount: amountCell,
-			flags: flagsCell,
-			phone: phoneCell,
-			type: typeCell,
-			serial: serialCell,
-			point: pointCell,
-			issued: issuedCell,
-			prepayment: prepaymentCell,
-			paid: paidCell,
-			remaining: remainingCell,
-			barcode: barcodeCell
-		}
-	});
+	const showNumbers = $derived(
+		!!view.query.trim() && list.rows.some((o) => o.partner_order_number)
+	);
+	const columns = $derived(
+		orderColumns({
+			showPartnerNumbers: showNumbers,
+			cells: {
+				id: numberCell,
+				received: receivedCell,
+				client: clientCell,
+				device: deviceCell,
+				malfunction: malfunctionCell,
+				status: statusCell,
+				receiver: receiverCell,
+				master: masterCell,
+				issuer: issuerCell,
+				amount: amountCell,
+				flags: flagsCell,
+				phone: phoneCell,
+				type: typeCell,
+				serial: serialCell,
+				point: pointCell,
+				issued: issuedCell,
+				prepayment: prepaymentCell,
+				paid: paidCell,
+				remaining: remainingCell,
+				barcode: barcodeCell
+			}
+		})
+	);
 </script>
 
-{#snippet numberCell(o: OrderListItem)}{o.id}{/snippet}
+{#snippet numberBadges(o: OrderListItem)}
+	{#each orderNumberBadges(o, view.query) as badge (badge.tone)}
+		<Badge tone={badge.tone}
+			><span class="number-badge" title={badge.text}>{badge.text}</span></Badge
+		>
+	{/each}
+{/snippet}
+{#snippet numberCell(o: OrderListItem)}
+	{#if showNumbers}
+		<span class="order-numbers">{o.id}<span class="marks">{@render numberBadges(o)}</span></span>
+	{:else}
+		{o.id}
+	{/if}
+{/snippet}
 {#snippet receivedCell(o: OrderListItem)}
 	<span title={formatFull(o.received_at)}>{formatRelative(o.received_at, serverClock.now())}</span>
 {/snippet}
@@ -648,7 +669,12 @@
 				<ListCard
 					number="№ {o.id}"
 					title={[deviceOf(o), o.malfunction].filter(Boolean).join(' · ')}
-					subtitle={[shortName(o.client_name), settlementLabel(o)].filter(Boolean).join(' · ')}
+					subtitle={[
+						o.partner_order_number ? displayName(o.client_name) : shortName(o.client_name),
+						settlementLabel(o)
+					]
+						.filter(Boolean)
+						.join(' · ')}
 					meta={formatRelative(o.received_at, serverClock.now())}
 					status={s ? { name: s.name, color: s.color } : undefined}
 					flags={{ needCall: o.need_call, needParts: o.need_parts }}
@@ -656,6 +682,9 @@
 					onclick={() => openOrder(o.id)}
 				>
 					{#snippet details()}
+						{#if showNumbers}
+							<span class="order-numbers">{@render numberBadges(o)}</span>
+						{/if}
 						{handoffLabel(t.receiver, o.received_by, o.received_at)}
 						· {handoffLabel(t.issuer, o.issued_by, o.issued_at)}
 					{/snippet}
@@ -668,10 +697,10 @@
 			{/snippet}
 		</InfiniteList>
 	{:else}
-		<div class="table">
+		<div class="table" class:with-numbers={showNumbers}>
 			<DataTable
 				rows={list.rows}
-				columns={COLUMNS}
+				{columns}
 				rowId={orderId}
 				storageKey="orders"
 				visibleColumns={view.columns}
@@ -749,6 +778,51 @@
 		gap: var(--space-3);
 		height: 100%;
 		padding: var(--space-4);
+	}
+	.with-numbers :global([role='gridcell']:not(.check)),
+	.with-numbers :global(.hcell > .text),
+	.with-numbers :global(.hcell > .sort) {
+		padding-inline: var(--space-1-5);
+	}
+	.order-numbers {
+		display: inline-flex;
+		max-width: 100%;
+		align-items: center;
+		gap: var(--space-1);
+		vertical-align: middle;
+	}
+	.marks {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		min-width: 0;
+	}
+	.marks :global(.badge) {
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+	.marks :global(.badge:not(:only-child)) {
+		height: auto;
+		line-height: var(--leading-tight);
+	}
+	.order-numbers :global(.badge) {
+		min-width: 0;
+	}
+	.number-badge {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.phone .order-numbers {
+		display: flex;
+		flex-wrap: wrap;
+	}
+	.phone .number-badge {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.phone .order-numbers :global(.badge) {
+		height: auto;
+		min-height: 1.25rem;
 	}
 	.orders.phone {
 		height: auto;

@@ -25,6 +25,7 @@ export { SAVE_DELAY_MS, type EditorSaveState } from '#lib/app/entity-editor.svel
 
 /** The fields edited in the panel and the card. */
 export const ORDER_FIELDS = [
+	'partner_order_number',
 	'device_type',
 	'brand',
 	'model',

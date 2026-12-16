@@ -17,6 +17,15 @@ pub fn normalize_search(input: &str) -> String {
     lowered.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Номер партнёра сравниваем целиком, включая начальные нули. Единого
+/// формата у сервисов нет, поэтому типичные разделители можно не вводить.
+pub fn partner_number_key(input: &str) -> String {
+    normalize_search(input)
+        .chars()
+        .filter(|c| !" №-‑–—./()+".contains(*c))
+        .collect()
+}
+
 /// Буквы русской раскладки ЙЦУКЕН, переведённые в латинские по положению клавиш
 /// (регистр сохраняется; остальные знаки не меняются).
 pub fn qwerty_from_jcuken(s: &str) -> String {
@@ -171,6 +180,14 @@ fn shorten_number(token: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partner_order_number_keeps_all_digits_and_folds_separators() {
+        assert_eq!(partner_number_key(" № СЦ-007/26 "), "сц00726");
+        assert_eq!(partner_number_key("Ёж.0001–23"), "еж000123");
+        assert_eq!(partner_number_key("0001234567890"), "0001234567890");
+        assert_eq!(partner_number_key("A_% 12"), "a_%12");
+    }
 
     #[test]
     fn jcuken_maps_by_key_position() {

@@ -547,6 +547,8 @@ async fn write_orders(
         let mut m = order::Model {
             id: o.id,
             client_id: o.client_id,
+            partner_order_number: None,
+            partner_order_number_key: String::new(),
             service_point_id: o.service_point.as_ref().map(|p| point_ids[p]),
             pickup_point_id: None,
             storage_rack_id: None,

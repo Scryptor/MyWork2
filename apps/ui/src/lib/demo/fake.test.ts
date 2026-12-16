@@ -138,6 +138,7 @@ function order(patch: Partial<OrderListItem> = {}): OrderListItem {
 		received_by: null,
 		issued_by: null,
 		client_id: 2,
+		partner_order_number: null,
 		client_name: 'ИВАНОВ ИВАН',
 		client_phone: '70001234567',
 		client_blacklisted: false,

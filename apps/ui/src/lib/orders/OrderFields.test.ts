@@ -17,6 +17,10 @@ import OrderFields from './OrderFields.svelte';
 
 const permissions = vi.hoisted(() => new Set(['orders_edit']));
 const points = vi.hoisted(() => [] as ServicePoint[]);
+const settings = vi.hoisted(() => ({
+	client_part_warranty: 'За качество установки отвечает мастерская.',
+	show_partner_order_number: true
+}));
 vi.mock('#lib/api/stock.js', async (original) => ({
 	...(await original<typeof import('#lib/api/stock.js')>()),
 	listStockRacks: vi.fn()
@@ -25,7 +29,7 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		can: (p: string) => permissions.has(p),
 		me: { user_id: 3 },
-		settings: { client_part_warranty: 'За качество установки отвечает мастерская.' },
+		settings,
 		points,
 		get activePoints() {
 			return points.filter((p) => !p.archived);
@@ -59,6 +63,7 @@ beforeAll(() => {
 
 afterEach(() => {
 	toast.clear();
+	settings.show_partner_order_number = true;
 	permissions.delete('stock_view');
 	permissions.delete('clients_view');
 	points.length = 0;
@@ -82,6 +87,11 @@ function show(
 	const ontake = vi.fn();
 	const conflicts = new Map<OrderField, Conflict>();
 	if (conflict) conflicts.set('master_user_id', { mine: 3, theirs: masterId });
+	if (conflict && values.partner_order_number)
+		conflicts.set('partner_order_number', {
+			mine: values.partner_order_number,
+			theirs: 'Орбита-9'
+		});
 	if (conflict && values.device_password)
 		conflicts.set('device_password', { mine: values.device_password, theirs: 'новое' });
 	const masters = [
@@ -112,6 +122,55 @@ function show(
 		autosave
 	};
 }
+
+const partner = { name: 'Номер заказа партнёра' };
+const editPartner = { name: 'Изменить номер заказа партнёра' };
+
+it.each([true, false])(
+	'сохраняет номер партнёра общей очередью, полная карточка — %s',
+	async (editDevice) => {
+		const { pending, autosave, save } = show(null, '', false, {}, { editDevice });
+		await userEvent.click(screen.getByRole('button', { name: 'Указать номер заказа партнёра' }));
+		const field = screen.getByRole('textbox', partner);
+		expect(field).toHaveFocus();
+		await userEvent.type(field, 'СЦ-007/26');
+		await userEvent.tab();
+		await waitFor(() => expect(save).toHaveBeenCalledWith({ partner_order_number: 'СЦ-007/26' }));
+		pending.resolve();
+		autosave.dispose();
+	}
+);
+
+it('сохранённый номер можно очистить, при споре виден номер с другого рабочего места', async () => {
+	const { pending, autosave, save } = show(null, '', true, { partner_order_number: '1220' });
+	expect(screen.getByText('Заказ партнёра № 1220')).toBeVisible();
+	expect(screen.getByText(/Орбита-9/)).toBeVisible();
+	await userEvent.click(screen.getByRole('button', editPartner));
+	const field = screen.getByRole('textbox', partner);
+	expect(field).toHaveValue('1220');
+	await userEvent.clear(field);
+	await userEvent.tab();
+	await waitFor(() => expect(save).toHaveBeenCalledWith({ partner_order_number: null }));
+	pending.resolve();
+	autosave.dispose();
+});
+
+it.each([true, false])(
+	'сохранённый номер остаётся виден при скрытом вводе или только чтении, чтение — %s',
+	(readonly) => {
+		settings.show_partner_order_number = readonly;
+		show(null, '', false, { partner_order_number: '1220' }, { readonly });
+		expect(screen.getByText('Заказ партнёра № 1220')).toBeVisible();
+		expect(screen.queryByRole('button', editPartner)).toBeNull();
+		expect(screen.queryByRole('textbox', partner)).toBeNull();
+	}
+);
+
+it('при скрытом поле в карточке нет кнопки добавления', () => {
+	settings.show_partner_order_number = false;
+	show(null, '');
+	expect(screen.queryByRole('button', { name: 'Указать номер заказа партнёра' })).toBeNull();
+});
 
 it.each([true, false])(
 	'типовые работы дополняют свой текст до окончания сохранения, полная карточка — %s',

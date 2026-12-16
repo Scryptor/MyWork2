@@ -463,6 +463,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 			received_by: null,
 			issued_by: null,
 			client_id: client.id,
+			partner_order_number: null,
 			client_name: client.name,
 			client_phone: client.phone,
 			client_blacklisted: client.blacklisted,

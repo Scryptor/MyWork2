@@ -6,6 +6,8 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
     pub client_id: i64,
+    pub partner_order_number: Option<String>,
+    pub partner_order_number_key: String,
     pub service_point_id: Option<i64>,
     pub pickup_point_id: Option<i64>,
     pub storage_rack_id: Option<i64>,

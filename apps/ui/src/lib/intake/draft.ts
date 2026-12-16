@@ -59,6 +59,7 @@ export interface IntakeDraft {
 	receivedAt: string | null;
 	/** The client chosen among the found ones; null — a new client from the fields below. */
 	clientId: number | null;
+	partnerOrderNumber: string;
 	/** «Новый клиент» was pressed although clients with this phone were found. */
 	newClient: boolean;
 	/** Храним исходное написание и выбор отдельно, чтобы отмена работала и в черновике. */
@@ -157,6 +158,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		key: newDraftKey(),
 		receivedAt: null,
 		clientId: null,
+		partnerOrderNumber: '',
 		newClient: false,
 		fullName: '',
 		nameCase: 'pending',
@@ -335,6 +337,7 @@ export function parseDraft(
 		key,
 		receivedAt: receivedAt && localDateTimeValue(receivedAt) === o.receivedAt ? o.receivedAt : null,
 		clientId: positiveId(o.clientId),
+		partnerOrderNumber: readText(o, 'partnerOrderNumber'),
 		newClient: o.newClient === true,
 		fullName: readText(o, 'fullName'),
 		nameCase: nameCase === 'original' || nameCase === 'corrected' ? nameCase : 'pending',
@@ -685,6 +688,7 @@ export function finishClientName(d: IntakeDraft): boolean {
  * draft is the key of the attempt, and the photos of the draft go with it when it has any.
  */
 export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
+	const partnerNumber = d.partnerOrderNumber.trim();
 	const phones = d.phones
 		.map((p) => ({ phone: phoneDigits(p.phone), note: p.note.trim() }))
 		.filter((p) => p.phone !== '' || p.note !== '');
@@ -703,6 +707,7 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 						}
 					},
 		service_point_id: pointId,
+		...(partnerNumber ? { partner_order_number: partnerNumber } : {}),
 		...(d.receivedAt ? { received_at: d.receivedAt } : {}),
 		...(d.device ? { device: d.device } : {}),
 		status_id: d.device?.warranty ? null : d.statusId,

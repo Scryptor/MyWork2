@@ -40,10 +40,17 @@ pub use summary::{OrderSummary, OrderValueField, StatusCount};
 #[cfg(feature = "testing")]
 pub use types::LegacyWarrantyCase;
 pub(crate) use types::warranty_columns;
+
 pub use types::{
     ClientPartInfo, ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch,
     StatusChange, StatusDatePatch, WithoutRepair,
 };
+
+fn partner_order_number(value: Option<String>) -> Option<String> {
+    let value = value?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
 
 /// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».
 pub(crate) fn device_line(device_type: &str, brand: &str, model: &str) -> String {

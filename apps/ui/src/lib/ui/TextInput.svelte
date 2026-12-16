@@ -54,7 +54,7 @@
 		maxlength?: number;
 		name?: string;
 		oninput?: (v: string) => void;
-		onblur?: () => void;
+		onblur?: (event: FocusEvent) => void;
 		/** Enter in the field (not while a word is being composed). */
 		onenter?: () => void;
 		label?: string;

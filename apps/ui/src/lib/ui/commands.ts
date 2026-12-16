@@ -10,6 +10,7 @@ export interface CommandItem {
 	shortcut?: string;
 	keywords?: string[];
 	status?: { name: string; color: string };
+	badges?: { text: string; tone: 'accent' | 'info' }[];
 }
 
 export interface CommandGroup {

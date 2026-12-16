@@ -28,6 +28,10 @@ client_id: number,
  */
 client_name: string, 
 /**
+ * Номер заказа у сервиса, передавшего устройство.
+ */
+partner_order_number: string | null, 
+/**
  * Телефон клиента.
  */
 client_phone: string, 

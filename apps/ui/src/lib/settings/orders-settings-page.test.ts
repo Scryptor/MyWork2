@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
 		diagnostics_overdue_days: 4,
 		ready_stale_days: 7,
 		intake_required_fields: false,
+		show_partner_order_number: true,
 		issue_required: []
 	} as Record<string, unknown>,
 	refreshCatalogs: vi.fn(async () => {})
@@ -34,6 +35,29 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 }));
 
 import Page from './OrdersSettingsHarness.test-helper.svelte';
+
+const partnerSetting = { name: /Показывать поле «Номер заказа партнёра»/ };
+
+it('можно скрыть поле приёма без изменения других настроек заказов', async () => {
+	api.updateSettings.mockImplementationOnce(async (patch) => Object.assign(state.settings, patch));
+	render(Page);
+	const toggle = screen.getByRole('switch', partnerSetting);
+	expect(toggle).toBeChecked();
+	await userEvent.click(toggle);
+	await waitFor(() =>
+		expect(api.updateSettings).toHaveBeenCalledWith({ show_partner_order_number: false })
+	);
+	expect(toggle).not.toBeChecked();
+});
+
+it('без права изменения настроек виден сохранённый выбор', () => {
+	state.canManageSettings = false;
+	state.settings.show_partner_order_number = false;
+	render(Page);
+	const toggle = screen.getByRole('switch', partnerSetting);
+	expect(toggle).not.toBeChecked();
+	expect(toggle).toBeDisabled();
+});
 
 // What bits-ui calls on a pointer press and jsdom does not have.
 beforeAll(() => {
@@ -52,6 +76,7 @@ const item = (id: number, value: string, archived = false) => ({
 
 beforeEach(() => {
 	state.canManageSettings = true;
+	state.settings.show_partner_order_number = true;
 	api.listDictionary.mockReset();
 	api.updateSettings.mockReset();
 	api.listDictionary.mockImplementation(async (kind: string) =>

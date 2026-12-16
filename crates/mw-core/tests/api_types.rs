@@ -55,6 +55,7 @@ const NULLABLE: &[(&str, &str)] = &[
     ("OrderPatch", "issued_at"),
     ("OrderPatch", "client_part"),
     ("OrderPatch", "client_part_info"),
+    ("OrderPatch", "partner_order_number"),
     ("OrderPatch", "checklist"),
     ("OrderPatch", "outgoing_checklist"),
     ("OrderPatch", "estimate_from"),
@@ -327,7 +328,17 @@ where
     let mut expected = props.clone();
     let decl = T::decl(&cfg());
     if name == "NewOrder" {
-        // Прежние клиенты API не передают чек-лист и отметку о запчасти.
+        // Прежние клиенты API не передают номер партнёра, чек-лист и отметку о запчасти.
+        assert!(expected.remove("partner_order_number"));
+        assert_eq!(
+            ts_field_type(&decl, "partner_order_number"),
+            "string | null"
+        );
+        assert!(
+            schema["properties"]["partner_order_number"]
+                .to_string()
+                .contains("\"null\"")
+        );
         assert!(expected.remove("checklist"));
         assert_eq!(ts_field_type(&decl, "checklist"), "Checklist | null");
         assert!(
@@ -486,6 +497,7 @@ fn request_bodies_agree_on_required_fields() {
         "device":device,
         "received_at":"2026-11-10T19:50:00",
         "client": { "existing": 1 }, "service_point_id": null, "status_id": null,
+        "partner_order_number":null,
         "device_type": "", "brand": "", "model": "", "serial": "", "color": "",
         "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,
         "malfunction": "", "internal_comment": "", "master_user_id": null, "estimate_from": null,

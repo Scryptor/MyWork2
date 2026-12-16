@@ -10,6 +10,36 @@ use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
 
 #[tokio::test]
+async fn partner_order_number_visibility_is_shared_and_protected() -> Result<(), CoreError> {
+    for t in cores().await {
+        let visible = |core: &Core| {
+            serde_json::to_value(core.settings()).unwrap()["show_partner_order_number"].clone()
+        };
+        assert_eq!(visible(&t.core), true);
+        let patch = |show| {
+            serde_json::from_value::<SettingsPatch>(
+                serde_json::json!({"show_partner_order_number":show}),
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            t.core
+                .update_settings(&actor_with(&[Permission::OrdersEdit]), patch(false))
+                .await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
+        t.core.update_settings(&admin(), patch(false)).await?;
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(visible(&reopened), false);
+        reopened.update_settings(&admin(), patch(false)).await?;
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 1);
+        reopened.update_settings(&admin(), patch(true)).await?;
+        assert_eq!(visible(&reopened), true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn client_part_warranty_is_shared_protected_and_resettable() -> Result<(), CoreError> {
     let patch = |text: &str| SettingsPatch {
         client_part_warranty: Some(text.into()),

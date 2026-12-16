@@ -9,6 +9,169 @@ use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
+fn order_query(query: &str) -> OrderFilter {
+    OrderFilter {
+        query: query.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn partner_order_exact_matches_precede_partial_matches_before_paging() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        t.core.set_next_order_number(&admin(), 1220).await?;
+        let own = t.core.create_order(&admin(), sample_new_order()).await?;
+        assert_eq!(own.id, 1220);
+        let service = |name: &str| {
+            mw_core::ClientRef::New(mw_core::NewClient {
+                full_name: name.into(),
+                ..Default::default()
+            })
+        };
+        let orbit = create_order_with(&t, |n| {
+            n.client = service("СЦ Орбита");
+            n.partner_order_number = Some("1220".into());
+        })
+        .await;
+        let beacon = create_order_with(&t, |n| {
+            n.client = service("СЦ Маяк");
+            n.partner_order_number = Some("1220".into());
+        })
+        .await;
+        let mut partial = Vec::new();
+        for i in 0..6 {
+            partial.push(
+                create_order_with(&t, |n| n.serial = format!("SERIAL-1220-{i}"))
+                    .await
+                    .id,
+            );
+        }
+        let query = order_query("1220");
+        let page = t
+            .core
+            .list_orders(&admin(), &query, OrderSort::default(), 5, 0)
+            .await?;
+        assert_eq!(page.total, 9);
+        assert_eq!(page.items[1].partner_order_number.as_deref(), Some("1220"));
+        assert_eq!(
+            ids(page.items),
+            [own.id, beacon.id, orbit.id, partial[5], partial[4]]
+        );
+        let more = t
+            .core
+            .list_orders(&admin(), &query, OrderSort::default(), 5, 5)
+            .await?;
+        assert_eq!(
+            ids(more.items),
+            [partial[3], partial[2], partial[1], partial[0]]
+        );
+        let asc = OrderSort {
+            field: OrderSortField::Id,
+            descending: false,
+        };
+        let page = t
+            .core
+            .list_orders(&admin(), &order_query("№ 1220"), asc, 5, 0)
+            .await?;
+        assert_eq!(
+            ids(page.items),
+            [own.id, orbit.id, beacon.id, partial[0], partial[1]]
+        );
+        assert_eq!(list_ids(&t, order_query("Орбита 1220")).await, [orbit.id]);
+        assert_eq!(
+            list_ids(
+                &t,
+                OrderFilter {
+                    client_id: Some(beacon.client_id),
+                    ..query
+                }
+            )
+            .await,
+            [beacon.id]
+        );
+        t.core
+            .update_order(
+                &admin(),
+                own.id,
+                own.version,
+                mw_core::OrderPatch {
+                    partner_order_number: Some(Some("1220".into())),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let rows = list_ids(&t, order_query("1220")).await;
+        assert_eq!(rows.len(), 9);
+        assert_eq!(&rows[..3], &[own.id, beacon.id, orbit.id]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn partner_order_number_preserves_format_and_updates_search() -> Result<(), CoreError> {
+    for t in cores().await {
+        let o =
+            create_order_with(&t, |n| n.partner_order_number = Some(" СЦ-007/26 ".into())).await;
+        for text in ["сц00726", "сЦ-007/26", "СЦ 00726", "007/26", "№СЦ-007/26"] {
+            assert_eq!(list_ids(&t, order_query(text)).await, [o.id], "{text}");
+        }
+        assert!(list_ids(&t, order_query("сц726")).await.is_empty());
+        let edited = t
+            .core
+            .update_order(
+                &admin(),
+                o.id,
+                o.version,
+                mw_core::OrderPatch {
+                    partner_order_number: Some(Some("ТО-11%_24".into())),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(list_ids(&t, order_query("сц00726")).await.is_empty());
+        assert_eq!(list_ids(&t, order_query("то11%_24")).await, [o.id]);
+        assert!(list_ids(&t, order_query("то11_24")).await.is_empty());
+        t.core
+            .update_order(
+                &admin(),
+                o.id,
+                edited.version,
+                mw_core::OrderPatch {
+                    partner_order_number: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(list_ids(&t, order_query("то11%_24")).await.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn partner_order_ranks_full_number_before_phone_suffix() -> Result<(), CoreError> {
+    for t in cores().await {
+        let exact = create_order_with(&t, |n| {
+            n.partner_order_number = Some("0001234567890".into())
+        })
+        .await;
+        let other = create_order_with(&t, |n| {
+            n.partner_order_number = Some("9901234567890".into())
+        })
+        .await;
+        let serial = create_order_with(&t, |n| n.serial = "01234567890".into()).await;
+        assert_eq!(
+            list_ids(&t, order_query("0001234567890")).await,
+            [exact.id, serial.id, other.id]
+        );
+        assert_eq!(
+            list_ids(&t, order_query("9901234567890")).await,
+            [other.id, serial.id, exact.id]
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn search_filters_sorting_paging_barcode_and_numbering() -> Result<(), CoreError> {
     for t in cores().await {

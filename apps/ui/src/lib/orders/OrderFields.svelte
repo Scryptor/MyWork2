@@ -13,11 +13,12 @@
 	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import { untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { Client } from '$api/Client';
 	import type { Order } from '$api/Order';
@@ -48,6 +49,7 @@
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import AdjustmentInput from '#lib/ui/AdjustmentInput.svelte';
@@ -153,6 +155,7 @@
 	const panel = $derived(!editDevice);
 	const padding = $derived(panel || display.phone ? 'sm' : 'md');
 	const LABELS: Partial<Record<OrderField, string>> = {
+		partner_order_number: t.partnerNumber,
 		device_type: t.deviceType,
 		brand: t.brand,
 		model: t.model,
@@ -257,6 +260,23 @@
 
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
+
+	const canEditPartner = $derived(!readonly && app.settings.show_partner_order_number !== false);
+	const partnerNumber = $derived(shown('partner_order_number') ?? '');
+	let partnerEditing = $state<number | null>(null);
+	let partnerInput = $state<HTMLInputElement | null>(null);
+
+	async function editPartner() {
+		partnerEditing = order.id;
+		await tick();
+		partnerInput?.focus();
+	}
+
+	function finishPartner() {
+		partnerEditing = null;
+		autosave.release();
+		void autosave.flush().catch(() => {});
+	}
 	const editorWithReceivedPart = $derived.by(() => {
 		const part = shown('client_part_info');
 		return part && !part.pending ? editor : null;
@@ -520,6 +540,49 @@
 		{/if}
 	{:else}
 		<p class="line muted">{t.clientNumber(order.client_id)}</p>
+	{/if}
+	{#if canEditPartner || partnerNumber || conflicts.has('partner_order_number')}
+		<div
+			class="flashable partner"
+			class:flash={flash(['partner_order_number'])}
+			onanimationend={() => endFlash(['partner_order_number'])}
+		>
+			{#if canEditPartner && partnerEditing === order.id}
+				<TextInput
+					label={t.partnerNumber}
+					hint={t.partnerHint}
+					placeholder={t.partnerPlaceholder}
+					autocomplete="off"
+					bind:ref={partnerInput}
+					bind:value={
+						() => partnerNumber, (v) => autosave.edit('partner_order_number', v.trim() ? v : null)
+					}
+					onblur={leave}
+					onenter={finishPartner}
+				>
+					{#snippet suffix()}
+						<IconButton
+							size="sm"
+							label={t.finishPartnerNumber}
+							icon={Check}
+							onclick={finishPartner}
+						/>
+					{/snippet}
+				</TextInput>
+			{:else if partnerNumber}
+				<div class="line">
+					<span class="partner-text">{t.partnerOrder(partnerNumber.trim())}</span>
+					{#if canEditPartner}
+						<IconButton size="sm" label={t.editPartnerNumber} icon={Pencil} onclick={editPartner} />
+					{/if}
+				</div>
+			{:else if canEditPartner}
+				<Button size="sm" variant="ghost" icon={Plus} onclick={editPartner}
+					>{t.addPartnerNumber}</Button
+				>
+			{/if}
+			{@render dispute('partner_order_number')}
+		</div>
 	{/if}
 {/snippet}
 
@@ -1127,6 +1190,14 @@
 	}
 	.contact > :global(svg) {
 		margin-top: var(--space-0-5);
+		color: var(--accent-text);
+	}
+	.partner-text {
+		color: var(--info-text);
+	}
+	.partner :global(.btn) {
+		align-self: flex-start;
+		padding-inline: 0;
 		color: var(--accent-text);
 	}
 	.contact-lines,

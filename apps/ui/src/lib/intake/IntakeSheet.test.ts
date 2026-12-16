@@ -5,7 +5,7 @@ import type { AppSettings } from '$api/AppSettings';
 import type { ServerInfo } from '$api/ServerInfo';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { app } from '#lib/app/context.svelte.js';
-import { order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
+import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
 import { INTAKE_DRAFT_KEY } from './draft.js';
 import { intake } from './intake.svelte.js';
@@ -20,7 +20,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-async function openIntake(editable = true, ready = false) {
+async function openIntake(editable = true, ready = false, showPartner = true) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
 		server: {} as ServerInfo,
@@ -34,6 +34,7 @@ async function openIntake(editable = true, ready = false) {
 		settings: {
 			timezone: 'Europe/Moscow',
 			default_warranty: '',
+			show_partner_order_number: showPartner,
 			default_master_user_id: null
 		} as AppSettings
 	});
@@ -54,6 +55,60 @@ async function openIntake(editable = true, ready = false) {
 }
 
 const edit = { name: 'Изменить дату и время приёма' };
+const partner = { name: 'Номер заказа партнёра' };
+
+it('поле номера партнёра раскрывается с пояснением и восстанавливается из черновика', async () => {
+	await openIntake();
+	expect(screen.queryByRole('textbox', partner)).toBeNull();
+	expect(screen.queryByText(/Если это обычный заказ/)).toBeNull();
+	await fireEvent.click(screen.getByRole('button', partner));
+	const input = screen.getByRole('textbox', partner);
+	await waitFor(() => expect(input).toHaveFocus());
+	expect(input).toHaveAccessibleDescription(
+		'Укажите номер из другого сервиса для быстрого поиска. Если это обычный заказ, оставьте поле пустым.'
+	);
+	await fireEvent.click(screen.getByRole('button', { name: 'Свернуть поле номера партнёра' }));
+	expect(screen.queryByRole('textbox', partner)).toBeNull();
+	await fireEvent.click(screen.getByRole('button', partner));
+	await fireEvent.input(screen.getByRole('textbox', partner), { target: { value: 'СЦ-007/26' } });
+	expect(screen.queryByRole('button', { name: 'Свернуть поле номера партнёра' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+	intake.open();
+	expect(await screen.findByRole('textbox', partner)).toHaveValue('СЦ-007/26');
+});
+
+it('«Ещё устройство» начинает приём с тем же клиентом без номера предыдущего аппарата', async () => {
+	await openIntake(true, true);
+	const submitted = vi.fn();
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/v1/orders' && init?.method === 'POST') {
+			submitted(JSON.parse(String(init.body)));
+			return Response.json(order(7, { partner_order_number: '001220' }));
+		}
+		if (url === '/api/v1/clients/1007')
+			return Response.json(client(1007, { full_name: 'СЦ Орбита' }));
+		if (url.startsWith('/api/v1/orders?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
+	await fireEvent.click(screen.getByRole('button', partner));
+	await fireEvent.input(screen.getByRole('textbox', partner), { target: { value: '001220' } });
+	await fireEvent.click(screen.getByRole('switch', { name: 'Акт приёма' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Ещё устройство' }));
+	await waitFor(() =>
+		expect(submitted).toHaveBeenCalledWith(
+			expect.objectContaining({ partner_order_number: '001220' })
+		)
+	);
+	expect(await screen.findByText('СЦ Орбита')).toBeVisible();
+	await fireEvent.click(await screen.findByRole('button', partner));
+	expect(screen.getByRole('textbox', partner)).toHaveValue('');
+});
+
+it('скрывает и кнопку, и ввод номера партнёра по настройке', async () => {
+	await openIntake(true, false, false);
+	expect(screen.queryByRole('button', partner)).toBeNull();
+	expect(screen.queryByRole('textbox', partner)).toBeNull();
+});
 
 it('вставка снимка при выборе даты не добавляет фото в черновик', async () => {
 	await openIntake();

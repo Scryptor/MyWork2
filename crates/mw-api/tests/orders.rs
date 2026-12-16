@@ -11,6 +11,57 @@ use mw_domain::permission::Permission;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn partner_order_number_round_trip_history_and_permissions() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let mut input = new_order("СЦ «Орбита»", "", "Старт", "А");
+        input["partner_order_number"] = json!("  СЦ-007/26  ");
+        let created = create_order(&t, &clerk, input.clone()).await;
+        let base = format!("/api/v1/orders/{}", created["id"]);
+        let read = async || t.get(&base, Some(&admin)).await.body;
+        let history = async || t.get(&format!("{base}/history"), Some(&admin)).await.body;
+        let patch = async |actor: &str, version: u64, body: Value| {
+            t.send(
+                Method::PATCH,
+                &format!("{base}?version={version}"),
+                Some(actor),
+                Some(body),
+            )
+            .await
+        };
+        assert_eq!(created["partner_order_number"], "СЦ-007/26");
+        assert_eq!(read().await["partner_order_number"], "СЦ-007/26");
+        let list = t.get("/api/v1/orders", Some(&clerk)).await;
+        assert_eq!(list.body["items"][0]["partner_order_number"], "СЦ-007/26");
+        let change = json!({"partner_order_number": "  01220  "});
+        assert_eq!(patch(&clerk, 1, change.clone()).await.status, 403);
+        let updated = patch(&admin, 1, change.clone()).await;
+        assert_eq!(updated.status, 200, "{}", updated.body);
+        assert_eq!(updated.body["partner_order_number"], "01220");
+        let after = history().await;
+        assert_eq!(
+            after["items"][0]["details"]["changes"]["partner_order_number"],
+            json!(["СЦ-007/26", "01220"])
+        );
+        let same = patch(&admin, 1, change).await;
+        assert_eq!(same.status, 200);
+        assert_eq!(same.body["version"], 2);
+        assert_eq!(history().await, after);
+        let clear = json!({"partner_order_number":null});
+        assert_eq!(patch(&admin, 1, clear.clone()).await.status, 409);
+        let other = patch(&admin, 2, json!({"color":"Синий"})).await;
+        assert_eq!(other.body["partner_order_number"], "01220");
+        assert_eq!(patch(&admin, 3, clear).await.status, 200);
+        assert_eq!(read().await.get("partner_order_number"), Some(&Value::Null));
+        assert_eq!(read().await["barcode"], created["barcode"]);
+        input["partner_order_number"] = json!("   ");
+        let empty = create_order(&t, &clerk, input).await;
+        assert_eq!(empty.get("partner_order_number"), Some(&Value::Null));
+    }
+}
+
+#[tokio::test]
 async fn manual_order_times_require_permission_and_preserve_history() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

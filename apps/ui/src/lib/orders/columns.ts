@@ -105,14 +105,28 @@ const SPECS: Record<OrderColumnId, Spec> = {
 	barcode: { id: 'barcode', header: 'Штрихкод', width: 140, hiddenByDefault: true }
 };
 
+// При поиске пометка помещается рядом с номером. Остальные колонки делятся
+// шириной до своих минимумов. Сохранённые размеры учитывает сама таблица.
+const PARTNER_COLUMNS: Partial<Record<OrderColumnId, Partial<Spec>>> = {
+	id: { width: 224, minWidth: 188, flex: true },
+	received: { minWidth: 108, flex: true },
+	client: { minWidth: 112 },
+	status: { minWidth: 126, flex: true },
+	master: { minWidth: 76, flex: true },
+	amount: { minWidth: 80, flex: true },
+	flags: { minWidth: 76, flex: true }
+};
+
 export interface OrderColumnsContext {
 	cells: Record<OrderColumnId, Snippet<[OrderListItem]>>;
+	showPartnerNumbers?: boolean;
 }
 
 /** The columns in their default order; the table keeps the user's order, widths and hidden ones. */
 export function orderColumns(ctx: OrderColumnsContext): Column<OrderListItem>[] {
 	return ORDER_COLUMN_IDS.map((id) => ({
 		...SPECS[id],
+		...(ctx.showPartnerNumbers && PARTNER_COLUMNS[id]),
 		sortable: Object.hasOwn(SORT_FIELD, id),
 		cell: ctx.cells[id]
 	}));

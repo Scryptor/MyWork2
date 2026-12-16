@@ -25,6 +25,10 @@ id: number,
  */
 client_id: number, 
 /**
+ * Номер заказа у сервиса, передавшего устройство.
+ */
+partner_order_number: string | null, 
+/**
  * Номер точки обслуживания; пусто — не указана.
  */
 service_point_id: number | null, 

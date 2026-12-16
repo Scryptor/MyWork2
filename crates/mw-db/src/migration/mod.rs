@@ -50,6 +50,7 @@ mod m20261215_000002_order_event_times;
 mod m20261215_000003_devices;
 mod m20261215_000004_master_rates;
 mod m20261216_000001_client_part;
+mod m20261216_000002_partner_order_number;
 
 pub struct Migrator;
 
@@ -103,6 +104,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261215_000003_devices::Migration),
             Box::new(m20261215_000004_master_rates::Migration),
             Box::new(m20261216_000001_client_part::Migration),
+            Box::new(m20261216_000002_partner_order_number::Migration),
         ]
     }
 }

@@ -11682,6 +11682,7 @@
           "ready_stale_days",
           "default_warranty",
           "intake_required_fields",
+          "show_partner_order_number",
           "default_service_point_id",
           "default_master_user_id",
           "firm_name",
@@ -11784,6 +11785,10 @@
             "format": "int32",
             "description": "Через сколько суток готовый, но не выданный заказ считается «давно готовым».",
             "minimum": 0
+          },
+          "show_partner_order_number": {
+            "type": "boolean",
+            "description": "Показывать поле ввода номера заказа партнёра."
           },
           "status_url": {
             "type": "string",
@@ -16432,6 +16437,13 @@
             "type": "boolean",
             "description": "Нужны запчасти."
           },
+          "partner_order_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Номер заказа у сервиса, передавшего устройство."
+          },
           "payment_method": {
             "$ref": "#/components/schemas/PaymentMethod",
             "description": "Способ оплаты."
@@ -16899,6 +16911,7 @@
           "settlement",
           "id",
           "client_id",
+          "partner_order_number",
           "service_point_id",
           "pickup_point_id",
           "storage_cell",
@@ -17173,6 +17186,13 @@
           "paid": {
             "$ref": "#/components/schemas/Money"
           },
+          "partner_order_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Номер заказа у сервиса, передавшего устройство."
+          },
           "pickup_point_id": {
             "type": [
               "integer",
@@ -17370,6 +17390,7 @@
           "issued_by",
           "client_id",
           "client_name",
+          "partner_order_number",
           "client_phone",
           "client_blacklisted",
           "service_point_id",
@@ -17525,6 +17546,13 @@
           "paid": {
             "$ref": "#/components/schemas/Money",
             "description": "Оплачено: все платежи заказа, в копейках."
+          },
+          "partner_order_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Номер заказа у сервиса, передавшего устройство."
           },
           "prepayment": {
             "$ref": "#/components/schemas/Money",
@@ -17867,6 +17895,13 @@
                 "type": "null"
               }
             ]
+          },
+          "partner_order_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Номер заказа партнёра. Явное `null` удаляет номер."
           },
           "pickup_point_id": {
             "type": [
@@ -19232,6 +19267,10 @@
             "format": "int32",
             "description": "Через сколько суток готовый, но не выданный заказ считается «давно готовым».",
             "minimum": 0
+          },
+          "show_partner_order_number": {
+            "type": "boolean",
+            "description": "Показывать поле ввода номера заказа партнёра."
           },
           "status_url": {
             "type": "string",

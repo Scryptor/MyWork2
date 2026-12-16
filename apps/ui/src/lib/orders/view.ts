@@ -508,6 +508,28 @@ export function moreFilterMenu(
 
 // Cells.
 
+/** Префикс «№» необязателен. Начальные нули относятся к номеру партнёра. */
+export function orderNumberQuery(query: string): string {
+	return query.trim().replace(/^№\s*/, '');
+}
+
+export function orderNumberBadges(
+	order: Pick<OrderListItem, 'id' | 'partner_order_number'>,
+	query: string
+) {
+	const badges = [];
+	if (orderNumberQuery(query) === String(order.id)) {
+		badges.push({ text: ru.orders.ownNumber, tone: 'accent' as const });
+	}
+	if (order.partner_order_number) {
+		badges.push({
+			text: ru.orders.partnerNumber(order.partner_order_number),
+			tone: 'info' as const
+		});
+	}
+	return badges;
+}
+
 /** «Устройство» of the table: brand and model, or the type when both are empty. */
 export function deviceOf(o: Pick<OrderListItem, 'brand' | 'model' | 'device_type'>): string {
 	return [o.brand, o.model].filter(Boolean).join(' ') || o.device_type;

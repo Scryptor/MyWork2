@@ -31,6 +31,10 @@ default_warranty?: string,
  */
 intake_required_fields?: boolean, 
 /**
+ * Показывать поле ввода номера заказа партнёра.
+ */
+show_partner_order_number?: boolean, 
+/**
  * Точка по умолчанию; `null` — сбросить.
  */
 default_service_point_id?: number | null, 

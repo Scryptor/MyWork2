@@ -168,6 +168,10 @@ pub struct NewOrder {
     pub received_at: Option<NaiveDateTime>,
     /// Клиент заказа: существующий или новый.
     pub client: ClientRef,
+    /// Номер заказа у сервиса, передавшего устройство.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub partner_order_number: Option<String>,
     /// Номер точки обслуживания; пусто — не указана.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
@@ -285,6 +289,9 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub client_id: Option<i64>,
+    /// Номер заказа партнёра. Явное `null` удаляет номер.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub partner_order_number: Option<Option<String>>,
     /// Номер точки обслуживания; пусто — не указана.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub service_point_id: Option<Option<i64>>,
@@ -422,6 +429,9 @@ pub struct Order {
     pub id: i64,
     /// Номер клиента.
     pub client_id: i64,
+    /// Номер заказа у сервиса, передавшего устройство.
+    #[schema(required = true)]
+    pub partner_order_number: Option<String>,
     /// Номер точки обслуживания; пусто — не указана.
     #[schema(required = true)]
     pub service_point_id: Option<i64>,
@@ -564,6 +574,7 @@ impl From<order::Model> for Order {
             service_point_id: m.service_point_id,
             pickup_point_id: m.pickup_point_id,
             storage_cell: storage_cell(&m),
+            partner_order_number: m.partner_order_number,
             status_id: m.status_id,
             received_at: m.received_at,
             issued_at: m.issued_at,
@@ -771,6 +782,8 @@ mod tests {
         Order::from(order::Model {
             id: 1,
             client_id: 1,
+            partner_order_number: None,
+            partner_order_number_key: String::new(),
             service_point_id: None,
             pickup_point_id: None,
             storage_rack_id: None,
