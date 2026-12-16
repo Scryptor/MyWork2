@@ -70,6 +70,10 @@ it('показывает пароль при вводе и группирует 
 	const password = screen.getByLabelText('Пароль');
 	await fireEvent.input(password, { target: { value: '00аБ' } });
 	expect(password).toHaveAttribute('type', 'text');
+	expect(password).toHaveAttribute('autocomplete', 'off');
+	expect(password).toHaveAttribute('autocapitalize', 'off');
+	expect(password).toHaveAttribute('autocorrect', 'off');
+	expect(password).toHaveAttribute('spellcheck', 'false');
 	expect(password).toHaveValue('00аБ');
 	expect(screen.queryByRole('button', { name: 'Показать пароль' })).toBeNull();
 	expect(screen.queryByRole('combobox', { name: 'Гарантия' })).toBeNull();

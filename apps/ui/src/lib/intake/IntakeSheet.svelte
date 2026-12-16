@@ -469,6 +469,7 @@
 		draft.checklist = null;
 		draft.templateChange = null;
 		printChecklist = false;
+		stickerOverride = undefined;
 		draft.attempt = null;
 		draft.acceptedAs = null;
 		photosOf(draft.key);
@@ -1148,7 +1149,14 @@
 							autocomplete="off"
 							bind:value={draft.serial}
 						/>
-						<TextInput label={t.password} autocomplete="off" bind:value={draft.password} />
+						<TextInput
+							label={t.password}
+							autocomplete="off"
+							autocapitalize="off"
+							autocorrect="off"
+							spellcheck={false}
+							bind:value={draft.password}
+						/>
 						<PatternField
 							label={t.pattern}
 							help={ru.help.intake.pattern}
@@ -1425,7 +1433,7 @@
 		{/if}
 		<!-- The order on its way cannot be called back: «Отмена» waits for its answer. While it waits for
 		     its photos it has not gone yet. -->
-		<div class="actions">
+		<div class="actions" class:compact={display.value.layoutWidth < 320}>
 			<Button disabled={intake.submitting && !intake.uploading} onclick={cancel}>{t.cancel}</Button>
 			<Button
 				icon={display.phone ? undefined : Plus}
@@ -1444,7 +1452,7 @@
 					busy={intake.submitting && !continuing}
 					onclick={() => void accept()}>{t.accept}</Button
 				>
-				<DropdownMenu items={printItems} label={t.options}>
+				<DropdownMenu items={printItems} label={t.options} submitWithForm>
 					{#snippet trigger(props)}
 						<Button
 							{...props}
@@ -1657,6 +1665,9 @@
 	}
 	:global([data-width='xs']) .actions:not(.date-actions) :global(.btn) {
 		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .actions.compact > :global(.btn) {
+		padding-inline: var(--space-1);
 	}
 	.receiver {
 		margin-inline-end: auto;

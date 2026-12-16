@@ -10,6 +10,7 @@
 		value = $bindable(''),
 		id,
 		label,
+		labelAction,
 		listLabel,
 		help,
 		error,
@@ -25,6 +26,7 @@
 		value: string;
 		id?: string;
 		label: string;
+		labelAction?: Snippet;
 		listLabel: string;
 		help?: string | readonly string[];
 		error?: string;
@@ -118,7 +120,7 @@
 	}
 </script>
 
-<Field id={id ?? uid} {label} {help} {error}>
+<Field id={id ?? uid} {label} {labelAction} {help} {error}>
 	{#snippet children(f)}
 		<Combobox.Root
 			type="single"

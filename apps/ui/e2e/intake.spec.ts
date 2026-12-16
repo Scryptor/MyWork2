@@ -200,6 +200,11 @@ test('кнопка номера рядом с телефоном, исправл
 	await expect(name).toHaveValue('Петров Пётр Иванович');
 	await sheetOf(page).getByRole('button', { name: 'Отменить', exact: true }).click();
 	await expect(name).toHaveValue('пЕТРОВ пётр иВАНОВИЧ');
+	await name.fill('иВАНОВ ');
+	await expect(name).toHaveValue('Иванов ');
+	await name.selectText();
+	await page.keyboard.insertText('Иванов ИП');
+	await expect(name).toHaveValue('Иванов ИП');
 });
 
 test('приём с клавиатуры прямо из поля ФИО исправляет имя нового клиента', async ({
@@ -935,6 +940,28 @@ async function acceptWithoutAnswer(
 	return late;
 }
 
+test('смена клиента после потерянного ответа сбрасывает разовую наклейку', async ({
+	page,
+	request
+}) => {
+	const other = await createClient(request);
+	const late = await acceptWithoutAnswer(page, request, uniq('Нет звука'));
+	late.letGo();
+	const options = sheetOf(page).getByRole('button', { name: 'Варианты приёма' });
+	const sticker = page.getByRole('menuitemcheckbox', { name: 'Наклейка' });
+	await options.click();
+	await sticker.click();
+	await expect(sticker).toBeChecked();
+	await page.keyboard.press('Escape');
+	await phoneOf(page).fill(other.phones[0]!.phone);
+	await expect(page.getByRole('option').filter({ hasText: other.full_name })).toBeVisible();
+	await phoneOf(page).press('Enter');
+	await expect(typeOf(page)).toBeFocused();
+	await options.click();
+	await expect(sticker).not.toBeChecked();
+	await expect(page.getByRole('menuitem', { name: 'Только наклейка' })).toHaveCount(0);
+});
+
 test('«Ещё устройство» с клавиатуры после потери ответа не дублирует заказ и сохраняет новый черновик', async ({
 	page,
 	request
@@ -1515,6 +1542,33 @@ test('a pattern key from intake is kept on the order', async ({ page, request })
 	await expect(panel.getByText('Ключ 1 · 5 · 9 · 6')).toBeVisible();
 });
 
+test('удержание Ctrl/⌘+Enter в окне ключа не отправляет заполненный заказ', async ({
+	page,
+	request
+}) => {
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	const marker = uniq('Проверка кнопки');
+	await fillByHand(page, marker);
+	const field = sheetOf(page).getByRole('button', { name: 'Графический ключ', exact: true });
+	await field.click();
+	const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+	for (const n of [1, 5, 9, 6])
+		await grid.getByRole('button', { name: 'Точка ' + n, exact: true }).click();
+	const key = await mod(page);
+	await page.keyboard.down(key);
+	await page.keyboard.down('Enter');
+	await expect(grid).toBeHidden();
+	await expect(field).toBeFocused();
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await page.keyboard.up(key);
+	await expect(field).toHaveText('Задан, 4 точки');
+	await expect(acceptOrderOf(page)).toBeEnabled();
+	expect(await ordersWith(request, marker)).toBe(0);
+	await expect(sheetOf(page)).toBeVisible();
+});
+
 test('ключ 5×5 восстанавливается из черновика и меняется на 4×4 в панели заказа', async ({
 	page,
 	request
@@ -1560,6 +1614,66 @@ test('ключ 5×5 восстанавливается из черновика �
 
 test.describe('Приём на телефоне', () => {
 	test.use({ viewport: { width: 360, height: 640 }, hasTouch: true });
+	for (const [width, scale] of [
+		[320, 1.5],
+		[360, 1.5],
+		[600, 1],
+		[810, 0.9],
+		[900, 1]
+	] as const) {
+		test(`кнопка номера оставляет весь телефон видимым при ширине ${width} и масштабе ${scale}`, async ({
+			page
+		}) => {
+			await page.setViewportSize({ width, height: 720 });
+			await page.evaluate(
+				(scale) => localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale })),
+				scale
+			);
+			await openOrders(page);
+			await openIntake(page);
+			const phone = phoneOf(page);
+			await phone.fill('79000000000');
+			await nameOf(page).focus();
+			await expect(phone).toHaveValue('+7 900 000-00-00');
+			const extra = sheetOf(page).getByRole('button', { name: '＋ номер' });
+			await expect(extra).toBeVisible();
+			expect
+				.soft(await phone.evaluate((el) => el.scrollWidth - el.clientWidth))
+				.toBeLessThanOrEqual(1);
+			await extra.tap();
+			await expect(sheetOf(page).getByRole('textbox', { name: 'Номер 2' })).toBeFocused();
+		});
+	}
+
+	test('масштаб 150 % оставляет место для исходного имени и кнопок приёма', async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 720 });
+		await page.evaluate(() =>
+			localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
+		);
+		await openOrders(page);
+		await openIntake(page);
+		const sheet = sheetOf(page);
+		const directory = sheet.getByRole('button', { name: 'Выбрать из справочника' });
+		await expect(directory).toHaveText('Выбрать');
+		const cancel = await sheet.getByRole('button', { name: 'Отмена', exact: true }).boundingBox();
+		const next = await sheet.getByRole('button', { name: 'Ещё устройство' }).boundingBox();
+		expect.soft(cancel!.y).toBeCloseTo(next!.y, 0);
+		await nameOf(page).fill('пРИМЕР пЁТр ');
+		const original = sheet.getByText('Было «пРИМЕР пЁТр »');
+		await expect(original).toBeVisible();
+		const lines = await original.evaluate((el) => {
+			const word = 'пРИМЕР';
+			const index = el.textContent!.indexOf(word);
+			const range = new Range();
+			range.setStart(el.firstChild!, index);
+			range.setEnd(el.firstChild!, index + word.length);
+			return range.getClientRects().length;
+		});
+		expect.soft(lines).toBe(1);
+		await sheet.getByRole('button', { name: 'Отменить', exact: true }).tap();
+		await expect(nameOf(page)).toHaveValue('пРИМЕР пЁТр ');
+	});
+
 	test('узкий экран вмещает ключ 5×5 и меню приёма', async ({ page }) => {
 		await openIntake(page);
 		const sheet = sheetOf(page);

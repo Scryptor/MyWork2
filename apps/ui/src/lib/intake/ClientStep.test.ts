@@ -99,6 +99,34 @@ it('при вставке и вводе пробела внутри ФИО со�
 	expect(payload().new.full_name).toBe('иВАНОВ пЁтр  иВАНОВИЧ');
 });
 
+it('вставка поверх выделения заменяет и совпадающую с исправлением часть', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const user = userEvent.setup();
+	const name = field('ФИО') as HTMLInputElement;
+	await user.type(name, 'иВАНОВ ');
+	expect(name).toHaveValue('Иванов ');
+	name.select();
+	await user.paste('Иванов ИП');
+	expect(name).toHaveValue('Иванов ИП');
+	expect(payload().new.full_name).toBe('Иванов ИП');
+});
+
+it('отмена после удаления одной из одинаковых букв учитывает позицию курсора', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const user = userEvent.setup();
+	const name = field('ФИО') as HTMLInputElement;
+	await user.type(name, 'аНна ');
+	expect(name).toHaveValue('Анна ');
+	name.setSelectionRange(2, 2);
+	await user.keyboard('{Backspace}');
+	expect(name).toHaveValue('Ана ');
+	expect(name.selectionStart).toBe(1);
+	await user.click(screen.getByRole('button', { name: 'Отменить' }));
+	expect(name).toHaveValue('ана ');
+});
+
 it('возвращает исходный регистр, когда продолжение ввода указывает на организацию', async () => {
 	server('name', 'нет совпадений');
 	render(Harness);

@@ -43,6 +43,7 @@
 	import Square from '@lucide/svelte/icons/square';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import { tick, untrack, type Snippet } from 'svelte';
+	import { matchShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import Kbd from './Kbd.svelte';
 	import './popup.css';
@@ -50,16 +51,26 @@
 	let {
 		trigger,
 		items,
-		label
+		label,
+		submitWithForm = false
 	}: {
 		/** Spread the props onto the trigger element: `<button {...props}>`. */
 		trigger: Snippet<[Record<string, unknown>]>;
 		items: MenuItem[];
 		/** Accessible name of the menu. */
 		label?: string;
+		/** Ctrl/⌘+Enter подтверждает форму, в которой открыто меню. */
+		submitWithForm?: boolean;
 	} = $props();
 
 	let open = $state(false);
+
+	function onkeydown(event: KeyboardEvent) {
+		if (!submitWithForm || !matchShortcut(event, 'Mod+Enter')) return;
+		// Пропускаем событие до submitShortcut формы, исключая нажатие пункта меню.
+		event.preventDefault();
+		open = false;
+	}
 
 	$effect(() => {
 		if (open) return untrack(() => layers.open('popup', () => (open = false)));
@@ -70,6 +81,7 @@
 	{@const Icon = item.icon}
 	{#if item.checked !== undefined}
 		<DropdownMenu.CheckboxItem
+			{onkeydown}
 			class="mw-option mw-menu-item"
 			checked={item.checked}
 			disabled={item.disabled}
@@ -87,6 +99,7 @@
 		</DropdownMenu.CheckboxItem>
 	{:else}
 		<DropdownMenu.Item
+			{onkeydown}
 			class="mw-option mw-menu-item"
 			data-danger={item.danger ? '' : undefined}
 			disabled={item.disabled}
@@ -108,11 +121,12 @@
 {/snippet}
 
 <DropdownMenu.Root bind:open>
-	<DropdownMenu.Trigger>
+	<DropdownMenu.Trigger {onkeydown}>
 		{#snippet child({ props })}{@render trigger(props)}{/snippet}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Portal>
 		<DropdownMenu.Content
+			{onkeydown}
 			class="mw-popup mw-menu"
 			sideOffset={4}
 			align="start"

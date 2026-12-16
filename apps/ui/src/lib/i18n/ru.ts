@@ -1448,6 +1448,7 @@ export const ru = {
 		chosen: 'Клиент заказа',
 		otherClient: 'Другой клиент',
 		pickClient: 'Выбрать из справочника',
+		pickClientShort: 'Выбрать',
 		directory: 'Выбор клиента',
 		directorySearch: 'Поиск по всем полям клиента',
 		directoryHint: 'ФИО, телефон, адрес, источник или заметка',

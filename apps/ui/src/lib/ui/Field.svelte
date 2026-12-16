@@ -7,6 +7,7 @@
 	let {
 		label,
 		labelNote,
+		labelAction,
 		shortcut,
 		hint,
 		help,
@@ -17,6 +18,7 @@
 	}: {
 		label?: string;
 		labelNote?: string;
+		labelAction?: Snippet;
 		shortcut?: string;
 		hint?: string;
 		/** «Что это?»: an icon right of the label that opens the explanation; needs a `label`. */
@@ -43,6 +45,7 @@
 			{#if labelNote}<span class="note">{labelNote}</span>{/if}
 			{#if shortcut}<Kbd {shortcut} />{/if}
 			{#if help}<span class="help"><HelpHint title={label} text={help} /></span>{/if}
+			{#if labelAction}<span class="action">{@render labelAction()}</span>{/if}
 		</div>
 	{/if}
 	{@render children({ id, describedBy, invalid: Boolean(error) })}
@@ -65,6 +68,9 @@
 	}
 	.head:has(.note) {
 		flex-wrap: wrap;
+	}
+	.action {
+		margin-inline-start: auto;
 	}
 	/* The icon does not make the line of its label taller: fields side by side stay level, with a hint
 	   or without. On a touch screen the button is still 44px: it reaches over the gap above and below. */

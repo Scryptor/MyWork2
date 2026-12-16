@@ -93,6 +93,13 @@
 			aria-expanded={open}
 			aria-describedby={[f.describedBy, stateId].filter(Boolean).join(' ')}
 			onclick={() => setOpen(true)}
+			onkeydown={(event) => {
+				// После «Готово» фокус здесь. Автоповтор не должен отправить сам заказ.
+				if (event.key === 'Enter' && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 		>
 			<span id={stateId} class="val" class:unset={value === ''}>{text}</span>
 			<Grip size={16} aria-hidden="true" class="grip" />

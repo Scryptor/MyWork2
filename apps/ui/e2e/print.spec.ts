@@ -353,6 +353,19 @@ test.describe('intake', () => {
 		});
 	}
 
+	test('Ctrl/⌘+Enter в меню закрывает его и возвращает к незаполненному полю', async ({ page }) => {
+		await page.goto('/orders');
+		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+		await page.keyboard.press('n');
+		await arrow(page).click();
+		await menu(page).getByRole('menuitemcheckbox', { name: 'Наклейка' }).focus();
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await expect(menu(page)).toBeHidden();
+		const phone = sheetOf(page).getByRole('combobox', { name: 'Телефон', exact: true });
+		await expect(phone).toHaveAttribute('aria-invalid', 'true');
+		await expect(phone).toBeFocused();
+	});
+
 	test('пункт меню проверяет обязательные поля до создания заказа', async ({ page }) => {
 		await page.goto('/orders');
 		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
@@ -414,6 +427,23 @@ test.describe('intake', () => {
 		await page.keyboard.press('Escape');
 		await expect(sticker).toBeHidden();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
+	});
+
+	test('Ctrl/⌘+Enter в меню сохраняет отметку наклейки и печатает обычный комплект', async ({
+		page
+	}) => {
+		const sheet = await fillIntake(page);
+		await arrow(page).click();
+		const sticker = menu(page).getByRole('menuitemcheckbox', { name: 'Наклейка' });
+		await sticker.click();
+		await expect(sticker).toBeChecked();
+		await sticker.focus();
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await expect(sheet).toBeHidden();
+		const act = page.getByRole('dialog', { name: /^Акт приёма · №/ });
+		await expectPage(act);
+		await page.keyboard.press('Escape');
+		await expectPage(page.getByRole('dialog', { name: /^Наклейка · №/ }));
 	});
 
 	test('«Без печати» пропускает даже отмеченную наклейку только для текущего приёма', async ({
