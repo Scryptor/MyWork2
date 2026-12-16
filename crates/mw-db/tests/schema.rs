@@ -79,6 +79,23 @@ async fn pragma(db: &DatabaseConnection, name: &str) -> String {
     }
 }
 
+// До обновления схемы запрашиваем у INSERT только id. Остальные колонки
+// современной модели могут ещё отсутствовать.
+async fn old_order(db: &DatabaseConnection, client_id: i64, fields: order::ActiveModel) -> i64 {
+    order::Entity::insert(order::ActiveModel {
+        client_id: Set(client_id),
+        status_id: Set(1),
+        received_at: Set(now()),
+        created_at: Set(now()),
+        updated_at: Set(now()),
+        ..fields
+    })
+    .exec(db)
+    .await
+    .unwrap()
+    .last_insert_id
+}
+
 #[tokio::test]
 async fn event_times_link_only_proven_issues_and_leave_history_intact() {
     use mw_db::entity::{audit_log, order_event_time};
@@ -87,17 +104,15 @@ async fn event_times_link_only_proven_issues_and_leave_history_intact() {
         let client_id = insert_client_row(&db, None).await;
         let mut proven = None;
         for case in ["issue", "multiple", "manual", "cleared", "buyout"] {
-            let id = insert_order_row(&db, client_id).await.unwrap();
-            if case != "cleared" {
+            let id = old_order(
+                &db,
+                client_id,
                 order::ActiveModel {
-                    id: Set(id),
-                    issued_at: Set(Some(now())),
+                    issued_at: Set((case != "cleared").then(now)),
                     ..Default::default()
-                }
-                .update(&db)
-                .await
-                .unwrap();
-            }
+                },
+            )
+            .await;
             let event = |action: &str, details: serde_json::Value| audit_log::ActiveModel {
                 at: Set(now()),
                 action: Set(action.into()),
@@ -646,26 +661,66 @@ async fn migrate_orders_preserves_renamed_builtin_warranty_status() {
 }
 
 #[tokio::test]
+async fn client_part_migration_keeps_received_parts_and_absence() -> Result<(), DbErr> {
+    for (label, db) in mw_db::testing::all_backends_up_to(45).await {
+        let client_id = insert_client_row(&db, None).await;
+        for name in [None, Some(""), Some("Дисплей")] {
+            old_order(
+                &db,
+                client_id,
+                order::ActiveModel {
+                    client_part: Set(name.map(str::to_owned)),
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
+        mw_db::migrate(&db).await?;
+        mw_db::migrate(&db).await?;
+        let rows = db
+            .query_all_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT client_part, client_part_pending FROM orders ORDER BY id",
+            ))
+            .await?;
+        assert_eq!(rows.len(), 3, "{label}");
+        for (row, name) in rows.iter().zip([None, Some(""), Some("Дисплей")]) {
+            assert_eq!(
+                row.try_get_by_index::<Option<String>>(0)?.as_deref(),
+                name,
+                "{label}"
+            );
+            assert!(!row.try_get_by_index::<bool>(1)?, "{label}");
+        }
+        mw_db::transfer::check_schema(&db).await.unwrap();
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn device_migration_keeps_even_identical_orders_separate() {
+    use sea_orm::FromQueryResult;
     for (label, db) in mw_db::testing::all_backends_up_to(43).await {
         let client_id = insert_client_row(&db, None).await;
         for serial in [" AA-15151 ", "aa-15151", "", ""] {
-            let id = insert_order_row(&db, client_id).await.unwrap();
-            order::ActiveModel {
-                id: Set(id),
-                serial: Set(serial.to_owned()),
-                final_price: Set(Some(500_000)),
-                ..Default::default()
-            }
-            .update(&db)
-            .await
-            .unwrap();
+            old_order(
+                &db,
+                client_id,
+                order::ActiveModel {
+                    serial: Set(serial.to_owned()),
+                    final_price: Set(Some(500_000)),
+                    ..Default::default()
+                },
+            )
+            .await;
         }
-        let before = order::Entity::find()
-            .order_by_asc(order::Column::Id)
-            .all(&db)
-            .await
-            .unwrap();
+        let before = order::Model::find_by_statement(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT *, FALSE AS client_part_pending FROM orders ORDER BY id",
+        ))
+        .all(&db)
+        .await
+        .unwrap();
         mw_db::migrate(&db).await.unwrap();
         mw_db::migrate(&db).await.unwrap();
         let count = |sql: &str| Statement::from_string(db.get_database_backend(), sql.to_owned());

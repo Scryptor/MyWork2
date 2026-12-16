@@ -32,6 +32,7 @@ export const ORDER_FIELDS = [
 	'device_pattern',
 	'completeness',
 	'device_condition',
+	'client_part_info',
 	'malfunction',
 	'work_done',
 	'master_user_id',

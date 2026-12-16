@@ -265,6 +265,16 @@ pub struct StatusDatePatch {
     pub at: NaiveDateTime,
 }
 
+/// Название и этап передачи меняются вместе, в том числе при одновременной правке.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClientPartInfo {
+    /// Название запчасти, пустая строка — без уточнения.
+    pub name: String,
+    /// Клиент заказал деталь, но ещё не передал её в сервис.
+    pub pending: bool,
+}
+
 /// Частичная правка заказа. Не переданное поле не меняется, `null` очищает необязательное поле.
 /// Проверки при приёме (`checklist`) и перед выдачей (`outgoing_checklist`) меняются независимо.
 #[derive(Clone, Default, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -334,6 +344,9 @@ pub struct OrderPatch {
     /// Запчасть клиента. Пустая строка — деталь без уточнения, null — снять отметку.
     #[serde(default, deserialize_with = "crate::patch::nullable")]
     pub client_part: Option<Option<String>>,
+    /// Сведения о запчасти клиента. null снимает отметку. Не передавать вместе с client_part.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub client_part_info: Option<Option<ClientPartInfo>>,
     /// Неисправность со слов клиента.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -457,6 +470,9 @@ pub struct Order {
     /// Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил.
     #[schema(required = true)]
     pub client_part: Option<String>,
+    /// Заказанная или уже переданная запчасть клиента. null — отметки нет.
+    #[schema(required = true)]
+    pub client_part_info: Option<ClientPartInfo>,
     /// Неисправность со слов клиента.
     pub malfunction: String,
     /// Выполненные работы.
@@ -563,7 +579,12 @@ impl From<order::Model> for Order {
             device_pattern: m.device_pattern,
             completeness: m.completeness,
             device_condition: m.device_condition,
-            client_part: m.client_part,
+            // Прежние клиенты API считают любую непустую отметку уже принятой деталью.
+            client_part: m.client_part.clone().filter(|_| !m.client_part_pending),
+            client_part_info: m.client_part.map(|name| ClientPartInfo {
+                name,
+                pending: m.client_part_pending,
+            }),
             malfunction: m.malfunction,
             work_done: m.work_done,
             internal_comment: m.internal_comment,
@@ -648,6 +669,7 @@ impl std::fmt::Debug for OrderPatch {
             .field("client_part", &self.client_part)
             .field("malfunction", &self.malfunction)
             .field("work_done", &self.work_done)
+            .field("client_part_info", &self.client_part_info)
             .field("internal_comment", &self.internal_comment)
             .field("master_user_id", &self.master_user_id)
             .field("estimate_from", &self.estimate_from)
@@ -687,6 +709,7 @@ impl std::fmt::Debug for Order {
             .field("client_part", &self.client_part)
             .field("malfunction", &self.malfunction)
             .field("work_done", &self.work_done)
+            .field("client_part_info", &self.client_part_info)
             .field("internal_comment", &self.internal_comment)
             .field("master", &self.master)
             .field("master_user_id", &self.master_user_id)
@@ -779,6 +802,7 @@ mod tests {
             completeness: String::new(),
             device_condition: String::new(),
             client_part: None,
+            client_part_pending: false,
             checklist: None,
             outgoing_checklist: None,
             malfunction: String::new(),

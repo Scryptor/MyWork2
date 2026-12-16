@@ -357,10 +357,11 @@ export class OrderActions {
 		let submitted = false;
 		let o: Order;
 		try {
-			// Пока шло автосохранение, могла прийти новая цена или работа от другого сотрудника.
+			// Пока шло автосохранение, могли измениться цена, работы или условия гарантии.
 			if (
 				id !== shown.id ||
 				before.status !== shown.status_id ||
+				!sameValue(ed.order.client_part_info, shown.client_part_info) ||
 				Object.keys(issuePatch(ed.order, shown)).length > 0
 			) {
 				throw new ApiError(409, 'conflict', t.issueChanged, null);
@@ -373,6 +374,7 @@ export class OrderActions {
 				// Если коллега уже внёс ту же правку, сервер без 409 возвращает весь новый заказ.
 				if (
 					saved.status_id !== before.status ||
+					!sameValue(saved.client_part_info, shown.client_part_info) ||
 					Object.keys(issuePatch(saved, values)).length > 0
 				) {
 					throw new ApiError(409, 'conflict', t.issueChanged, null);

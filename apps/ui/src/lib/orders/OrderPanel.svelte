@@ -70,8 +70,14 @@
 	let payments = $state.raw<OrderPaymentsState | null>(null);
 	let cameraInput = $state<HTMLInputElement | null>(null);
 	let loadError = $state<string | null>(null);
-	let dictionaries = $state.raw<{ masters: MasterList; warranty: string[]; work_done: string[] }>({
+	let dictionaries = $state.raw<{
+		masters: MasterList;
+		warranty: string[];
+		work_done: string[];
+		client_part: string[];
+	}>({
 		masters: null,
+		client_part: [],
 		work_done: [],
 		warranty: []
 	});
@@ -121,7 +127,7 @@
 					dictionaries = { ...dictionaries, masters: 'failed' };
 			}
 		);
-		for (const kind of ['warranty', 'work_done'] as const) {
+		for (const kind of ['warranty', 'work_done', 'client_part'] as const) {
 			void listDictionary(kind)
 				.then((items) => {
 					if (current) dictionaries = { ...dictionaries, [kind]: items.map((d) => d.value) };
@@ -385,6 +391,8 @@
 				{#if parts && orderActions.reviewParts}
 					<OrderParts
 						{parts}
+						editor={ed}
+						clientParts={dictionaries.client_part}
 						pointId={ed.order.service_point_id}
 						onreviewed={() => orderActions.finishReview()}
 					/>
@@ -430,8 +438,9 @@
 								<OrderParts
 									panel
 									{parts}
+									editor={ed}
+									clientParts={dictionaries.client_part}
 									pointId={ed.order.service_point_id}
-									orderDeleted={ed.order.deleted_at !== null}
 								/>
 							</div>
 						{/if}

@@ -73,6 +73,7 @@ export function order(id: number, over: Partial<Order> = {}): Order {
 		completeness: '',
 		device_condition: '',
 		client_part: null,
+		client_part_info: null,
 		malfunction: 'Не включается',
 		work_done: '',
 		internal_comment: '',

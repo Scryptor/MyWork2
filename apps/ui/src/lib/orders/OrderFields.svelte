@@ -732,6 +732,8 @@
 {/snippet}
 
 {#snippet warrantyField()}
+	{@const part = shown('client_part_info')}
+	{@const termLabel = part && !part.pending ? t.workWarrantyTerm : t.warrantyTerm}
 	<div
 		class="flashable"
 		class:flash={flash(['warranty'])}
@@ -739,8 +741,8 @@
 	>
 		<div class="term">
 			<div class="field-label">
-				<label for={idOf('warranty')}>{t.warrantyTerm}</label>
-				<HelpHint title={t.warrantyTerm} text={ru.help.order.warranty} />
+				<label for={idOf('warranty')}>{termLabel}</label>
+				<HelpHint title={termLabel} text={ru.help.order.warranty} />
 			</div>
 			<Combobox
 				id={idOf('warranty')}
@@ -754,6 +756,15 @@
 			/>
 		</div>
 		{@render dispute('warranty')}
+		{#if part && !part.pending}
+			<div class="part-note">
+				<Callout tone="info" title={t.partReceived(part.name)}>
+					{app.settings.client_part_warranty}
+				</Callout>
+			</div>
+		{:else if part === undefined && order.client_part != null}
+			<Callout tone="info">{t.partReceived(order.client_part)}</Callout>
+		{/if}
 	</div>
 {/snippet}
 
@@ -962,12 +973,6 @@
 		{/if}
 		{#if checklist}<div class="inspection">{@render checklist()}</div>{/if}
 	</Card>
-	{#if order.client_part !== null}
-		<Callout tone="info"
-			>{t.fromClient}{#if order.client_part}
-				· <strong>{order.client_part}</strong>{/if}</Callout
-		>
-	{/if}
 
 	<Card {padding}>{@render repair()}</Card>
 	<Card {padding}>{@render paymentsBlock()}</Card>
@@ -1185,6 +1190,10 @@
 	.term,
 	.comments {
 		padding-top: var(--space-2);
+	}
+	.part-note {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 	.term {
 		display: grid;

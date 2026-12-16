@@ -877,8 +877,15 @@ impl Core {
                         .await?
                         .remove(&id)
                         .unwrap_or_default();
-                    let mut data =
-                        order_data(&order, sums, &client, point.as_ref(), &settings, today)?;
+                    let mut data = order_data(
+                        req.kind,
+                        &order,
+                        sums,
+                        &client,
+                        point.as_ref(),
+                        &settings,
+                        today,
+                    )?;
                     data.values.insert("order.status_url".into(), status_url);
                     Ok(data)
                 }
@@ -1011,9 +1018,40 @@ fn own_values(
     values
 }
 
+/// Оговорка нужна при печати, но не должна менять текст, по которому считается срок.
+fn issue_warranty(order: &Order, settings: &AppSettings) -> String {
+    let Some(name) = &order.client_part else {
+        return order.warranty.clone();
+    };
+    let part = if name.is_empty() {
+        "Запчасть предоставил клиент.".to_owned()
+    } else {
+        format!("Запчасть «{name}» предоставил клиент.")
+    };
+    let note = format!("{part} {}", settings.client_part_warranty);
+    if order.warranty.is_empty() {
+        return note;
+    }
+    if order.warranty_term.is_some_and(|term| term.value > 0)
+        && !mw_domain::report::is_without_repair(&order.work_done)
+    {
+        // У распознанного срока перед числом бывает слово «Гарантия».
+        // Число без единиц измерения программа считает днями.
+        let term = order
+            .warranty
+            .trim_start_matches(|c: char| !c.is_ascii_digit());
+        if let Ok(days) = term.trim_end_matches('.').parse::<u16>() {
+            return format!("На выполненные работы — {days} дн.\n{note}");
+        }
+        return format!("На выполненные работы — {term}\n{note}");
+    }
+    format!("{}\n{note}", order.warranty)
+}
+
 /// Все поля реестра: свои — из настроек, остальные — из заказа и клиента. Пустая сумма (нет
 /// предоплаты, скидки, итога) — пустое значение: строку скрывает шаблон.
 fn order_data(
+    kind: DocumentKind,
     order: &Order,
     sums: PaymentSums,
     client: &Client,
@@ -1121,7 +1159,15 @@ fn order_data(
             ),
             ("order.paid", positive(sums.paid)),
             ("order.remaining", remaining),
-            ("order.warranty", order.warranty.clone()),
+            (
+                "order.warranty",
+                match kind {
+                    DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
+                        issue_warranty(order, settings)
+                    }
+                    _ => order.warranty.clone(),
+                },
+            ),
             ("client.name", client.full_name.clone()),
             ("client.phone", phones.first().cloned().unwrap_or_default()),
             ("client.phones", phones.join(", ")),
@@ -1677,6 +1723,116 @@ mod tests {
                 .values;
             assert_eq!(original["order.warranty_source"], "");
             assert_eq!(original["order.malfunction"], "Разбит экран");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn client_part_exclusion_is_only_for_received_parts_on_issue_acts()
+    -> Result<(), CoreError> {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let core = core_on_22_november(db).await;
+            let a = &admin();
+            let order = core
+                .create_order(
+                    a,
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тест".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Тест".into(),
+                        model: "Тест".into(),
+                        malfunction: "Разбит экран".into(),
+                        warranty: "30 дней".into(),
+                        client_part: Some("Дисплей".into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let warranty = async |kind| {
+                core.document_data(a, &request(kind, Some(order.id)))
+                    .await
+                    .unwrap()
+                    .values["order.warranty"]
+                    .clone()
+            };
+            for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
+                assert_eq!(
+                    warranty(kind).await,
+                    "На выполненные работы — 30 дней\nЗапчасть «Дисплей» предоставил клиент. На эту запчасть гарантия сервисного центра не распространяется."
+                );
+            }
+            for kind in [
+                DocumentKind::IntakeAct,
+                DocumentKind::WarrantyIntakeAct,
+                DocumentKind::Sticker,
+            ] {
+                assert_eq!(warranty(kind).await, "30 дней");
+            }
+            let original = core.get_order(a, order.id).await?;
+            assert_eq!(original.warranty, "30 дней");
+            assert_eq!(
+                original.warranty_term,
+                Some(mw_domain::warranty::WarrantyTerm::days(30))
+            );
+            let patch = SettingsPatch {
+                client_part_warranty: Some("Свои условия #text[для детали].".into()),
+                ..Default::default()
+            };
+            core.update_settings(a, patch).await?;
+            let mut version = order.version;
+            for (term, prefix) in [
+                ("Гарантия: 14 дн.", "На выполненные работы — 14 дн.\n"),
+                ("90", "На выполненные работы — 90 дн.\n"),
+                ("3 месяца", "На выполненные работы — 3 месяца\n"),
+                ("0", "0\n"),
+                ("Без гарантии", "Без гарантии\n"),
+                ("", ""),
+                ("Срок по договору", "Срок по договору\n"),
+            ] {
+                version = core
+                    .update_order(
+                        a,
+                        order.id,
+                        version,
+                        OrderPatch {
+                            warranty: Some(term.into()),
+                            client_part: Some(Some(String::new())),
+                            ..Default::default()
+                        },
+                    )
+                    .await?
+                    .version;
+                assert_eq!(
+                    warranty(DocumentKind::IssueAct).await,
+                    format!("{prefix}Запчасть предоставил клиент. Свои условия #text[для детали].")
+                );
+                assert_eq!(core.get_order(a, order.id).await?.warranty, term);
+            }
+            for info in [
+                Some(crate::ClientPartInfo {
+                    name: "Дисплей".into(),
+                    pending: true,
+                }),
+                None,
+            ] {
+                version = core
+                    .update_order(
+                        a,
+                        order.id,
+                        version,
+                        OrderPatch {
+                            warranty: Some("30 дней".into()),
+                            client_part_info: Some(info),
+                            ..Default::default()
+                        },
+                    )
+                    .await?
+                    .version;
+                assert_eq!(warranty(DocumentKind::IssueAct).await, "30 дней");
+            }
         }
         Ok(())
     }

@@ -353,13 +353,30 @@ impl Core {
         apply!(d, m, model, "модель", trimmed(patch.model));
         apply!(d, m, serial, "серийный номер", trimmed(patch.serial));
         apply!(d, m, color, "цвет", trimmed(patch.color));
-        apply!(
-            d,
-            m,
-            client_part,
-            "запчасть клиента",
-            patch.client_part.map(trimmed)
-        );
+        if patch.client_part_info.is_some() && patch.client_part.is_some() {
+            return Err(CoreError::Validation(vec![FieldError::new(
+                "client_part_info",
+                "invalid",
+            )]));
+        }
+        let part = patch
+            .client_part_info
+            .map(|info| {
+                let pending = info.as_ref().is_some_and(|p| p.pending);
+                (info.map(|p| p.name), pending)
+            })
+            .or_else(|| {
+                patch.client_part.map(|name| {
+                    // Справочник меняет лишь название. Прежняя форма отмечает получение.
+                    let pending =
+                        via == Some(EditVia::Dictionary) && name.is_some() && m.client_part_pending;
+                    (name, pending)
+                })
+            });
+        if let Some((name, pending)) = part {
+            apply!(d, m, client_part, "запчасть клиента", Some(trimmed(name)));
+            apply!(d, m, client_part_pending, "запчасть клиента", Some(pending));
+        }
         // Пароль устройства: сравниваем настоящие значения, в журнал пишем маску.
         if let Some(new) = trimmed(patch.device_password)
             && new != m.device_password
@@ -690,6 +707,10 @@ impl Core {
             .col_expr(
                 order::Column::ClientPart,
                 Expr::value(m.client_part.clone()),
+            )
+            .col_expr(
+                order::Column::ClientPartPending,
+                Expr::value(m.client_part_pending),
             )
             .col_expr(
                 order::Column::DevicePassword,

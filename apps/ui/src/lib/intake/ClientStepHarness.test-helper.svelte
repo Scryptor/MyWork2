@@ -25,6 +25,7 @@
 				status_url: '',
 				intake_terms: '',
 				issue_terms: '',
+				client_part_warranty: 'Условия сервиса.',
 				timezone: 'UTC'
 			},
 			[]

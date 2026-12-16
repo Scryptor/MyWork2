@@ -71,6 +71,10 @@ intake_terms?: string,
  */
 issue_terms?: string, 
 /**
+ * Оговорка о запчасти клиента. Пустая строка возвращает стандартный текст.
+ */
+client_part_warranty?: string, 
+/**
  * Часовой пояс предприятия (имя IANA).
  */
 timezone?: string, 

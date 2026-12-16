@@ -54,6 +54,7 @@ const NULLABLE: &[(&str, &str)] = &[
     ("OrderPatch", "master_user_id"),
     ("OrderPatch", "issued_at"),
     ("OrderPatch", "client_part"),
+    ("OrderPatch", "client_part_info"),
     ("OrderPatch", "checklist"),
     ("OrderPatch", "outgoing_checklist"),
     ("OrderPatch", "estimate_from"),
@@ -138,6 +139,15 @@ fn report_filter_json_semantics() {
 
 #[test]
 fn order_patch_json_semantics() {
+    let waiting = json!({"pending":true, "name":""});
+    assert!(serde_json::from_value::<OrderPatch>(json!({"client_part_info":waiting})).is_ok());
+    for invalid in [
+        json!({"name":"Дисплей"}),
+        json!({"pending":false}),
+        json!({"pending":false,"name":"","price":1}),
+    ] {
+        assert!(serde_json::from_value::<OrderPatch>(json!({"client_part_info":invalid})).is_err());
+    }
     let event = json!({"audit_id": 12, "at":"2026-11-10T19:50:00"});
     let parsed: OrderPatch = serde_json::from_value(json!({"status_date":event})).unwrap();
     assert_eq!(parsed.status_date.unwrap().audit_id, 12);

@@ -73,6 +73,10 @@ intake_terms: string,
  */
 issue_terms: string, 
 /**
+ * Оговорка в акте выдачи о запчасти, которую предоставил клиент.
+ */
+client_part_warranty: string, 
+/**
  * Часовой пояс предприятия (имя IANA).
  */
 timezone: string, 

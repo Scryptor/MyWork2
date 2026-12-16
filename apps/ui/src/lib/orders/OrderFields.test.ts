@@ -25,6 +25,7 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		can: (p: string) => permissions.has(p),
 		me: { user_id: 3 },
+		settings: { client_part_warranty: 'За качество установки отвечает мастерская.' },
 		points,
 		get activePoints() {
 			return points.filter((p) => !p.archived);
@@ -32,6 +33,23 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 		statusById: (id: number) => (id === 4 ? { kind: 'issued' } : undefined)
 	}
 }));
+
+it('пояснение снимается сразу при отмене получения без изменения срока', async () => {
+	const { autosave, pending } = show(null, '', false, {
+		client_part: 'Дисплей',
+		client_part_info: { pending: false, name: 'Дисплей' },
+		warranty: '90 дней'
+	});
+	expect(screen.getByText(/За качество установки отвечает мастерская/)).toBeVisible();
+	expect(screen.getByRole('combobox', { name: 'Срок гарантии на работы' })).toHaveValue('90 дней');
+	autosave.edit('client_part_info', null);
+	await waitFor(() =>
+		expect(screen.queryByText(/За качество установки отвечает мастерская/)).toBeNull()
+	);
+	expect(screen.getByRole('combobox', { name: 'Срок гарантии' })).toHaveValue('90 дней');
+	pending.resolve();
+	autosave.dispose();
+});
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;

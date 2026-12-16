@@ -35,13 +35,19 @@
 
 	type TextField = Extract<
 		SettingsField,
-		'firm_details' | 'firm_legal_details' | 'intake_terms' | 'issue_terms'
+		'firm_details' | 'firm_legal_details' | 'intake_terms' | 'issue_terms' | 'client_part_warranty'
 	>;
 	/** The texts of several lines, in the order of the act: the head, the terms, the foot. */
 	const TEXTS: { field: TextField; label: string; help: readonly string[]; rows: number }[] = [
 		{ field: 'firm_details', label: t.firmDetails, help: help.firmDetails, rows: 3 },
 		{ field: 'intake_terms', label: t.intakeTerms, help: help.intakeTerms, rows: 5 },
 		{ field: 'issue_terms', label: t.issueTerms, help: help.issueTerms, rows: 4 },
+		{
+			field: 'client_part_warranty',
+			label: t.clientPartWarranty,
+			help: help.clientPartWarranty,
+			rows: 2
+		},
 		{ field: 'firm_legal_details', label: t.firmLegal, help: help.firmLegal, rows: 3 }
 	];
 

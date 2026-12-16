@@ -87,6 +87,89 @@ async function openPanel(page: Page, model: string, id: number) {
 	return panel;
 }
 
+test('запчасть клиента переходит из ожидания в получение и попадает в гарантию', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	const request = await api(page);
+	try {
+		const model = uniq('Модель');
+		const order = await createOrder(request, { model, warranty: '30 дней', need_parts: true });
+		const panel = await openPanel(page, model, order.id);
+		const block = panel.getByRole('region', { name: 'Запчасти', exact: true });
+		await block.getByRole('button', { name: 'Запчасти', expanded: false }).click();
+		await block.getByRole('radio', { name: 'Клиент сам заказал' }).check();
+		const picker = block.getByRole('combobox', { name: 'Запчасть клиента' });
+		await expect(picker).toContainText('Без уточнения');
+		await picker.click();
+		await page.getByRole('option', { name: 'Дисплей', exact: true }).click();
+		const current = () => fetchOrder(request, order.id);
+		await expect
+			.poll(async () => (await current()).client_part_info)
+			.toEqual({ name: 'Дисплей', pending: true });
+		const clause = 'На эту запчасть гарантия сервисного центра не распространяется.';
+		await expect(panel).not.toContainText(clause);
+		await expect(block).not.toContainText('Запчастей пока нет');
+		await block.getByRole('button', { name: 'Запчасти', expanded: true }).click();
+		await expect(block.getByRole('button', { name: 'Запчасти' })).toContainText('Дисплей');
+
+		await page.goto(`/orders/${order.id}`);
+		const main = page.getByRole('main');
+		const parts = main.getByRole('region', { name: 'Запчасти', exact: true });
+		await expect(parts.getByRole('radio', { name: 'Клиент сам заказал' })).toBeChecked();
+		await parts.getByRole('radio', { name: 'Клиент уже принёс' }).check();
+		await expect(main).toContainText(clause);
+		await expect.poll(async () => (await current()).client_part).toBe('Дисплей');
+		expect(await current()).toMatchObject({
+			need_parts: true,
+			status_id: order.status_id,
+			warranty: '30 дней',
+			warranty_term: { value: 30, unit: 'days' },
+			extra_costs: 0
+		});
+		await main.getByRole('button', { name: /^Выдать/ }).click();
+		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
+		await expect(issue).toContainText(clause);
+		await expect(issue).toContainText('Дисплей');
+		await expect(issue.getByRole('combobox', { name: 'Гарантия' })).toHaveValue('30 дней');
+		await page.keyboard.press('Escape');
+		await expect(issue).toBeHidden();
+		await page.setViewportSize({ width: 390, height: 844 });
+		await parts.getByRole('radio', { name: 'Нет', exact: true }).check();
+		await expect.poll(async () => (await current()).client_part_info).toBeNull();
+		await expect(main).not.toContainText(clause);
+		await expect(parts.getByRole('combobox', { name: 'Запчасть клиента' })).toHaveCount(0);
+	} finally {
+		await request.dispose();
+	}
+});
+
+test('на узком экране варианты остаются рядом, длинный артикул помещается в пояснение', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	const request = await api(page);
+	try {
+		const name = uniq('Экран') + 'X'.repeat(65);
+		const order = await createOrder(request, { client_part: name });
+		await page.setViewportSize({ width: 320, height: 720 });
+		await page.goto(`/orders/${order.id}`);
+		const main = page.getByRole('main');
+		const group = main.getByRole('radiogroup', { name: 'Запчасть клиента' });
+		const options = group.getByRole('radio');
+		await expect(options).toHaveCount(3);
+		const rows = await options.evaluateAll((items) =>
+			items.map((el) => Math.round(el.getBoundingClientRect().top))
+		);
+		expect(new Set(rows).size).toBe(1);
+		const note = main.getByRole('status').filter({ hasText: name });
+		await expect(note).toBeVisible();
+		expect(await note.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	} finally {
+		await request.dispose();
+	}
+});
+
 test('a part is written off and given back', async ({ page }) => {
 	const id = uniq('p');
 	await signInAdmin(page);
@@ -302,7 +385,10 @@ async function signInAs(browser: Browser, login: string) {
 	return { page, context };
 }
 
-test('without stock_view the block only lists', async ({ page, browser }) => {
+test('без просмотра склада можно отметить запчасть клиента, складские строки остаются только для чтения', async ({
+	page,
+	browser
+}) => {
 	const id = uniq('r');
 	await signInAdmin(page);
 	const request = await api(page);
@@ -336,6 +422,13 @@ test('without stock_view the block only lists', async ({ page, browser }) => {
 		await expect(block.getByRole('button', { name: 'Добавить со склада' })).toHaveCount(0);
 		await expect(block.getByRole('button', { name: 'Вернуть на склад' })).toHaveCount(0);
 		await expect(block.getByRole('link')).toHaveCount(0);
+		await block.getByRole('radio', { name: 'Клиент уже принёс' }).check();
+		await expect.poll(async () => (await fetchOrder(request, order.id)).client_part).toBe('');
+		await expect(block).toContainText(/Итого\s+1\s000\s₽/);
+		await expect(user.page.getByRole('main')).toContainText(
+			'На эту запчасть гарантия сервисного центра не распространяется.'
+		);
+		expect(await itemQuantity(request, item.id)).toBe(2);
 	} finally {
 		await user.context.close();
 		await request.dispose();

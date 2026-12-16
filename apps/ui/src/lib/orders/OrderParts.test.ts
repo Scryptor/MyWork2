@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { OrderPart } from '$api/OrderPart';
 import { ApiError } from '#lib/api/client.js';
+import { order } from '#lib/app/fixtures.test-helper.js';
+import { createOrderEditor } from './editor.svelte.js';
+import { createOrderParts } from './parts.svelte.js';
 
 const toast = vi.hoisted(() => ({ show: vi.fn() }));
 vi.mock('#lib/ui/toast/toast.svelte.js', () => ({ toast }));
@@ -31,6 +34,51 @@ const part: OrderPart = {
 
 beforeEach(() => vi.clearAllMocks());
 
+it('при получении сохраняет название из архива, при снятии отметки убирает его', async () => {
+	const ui = userEvent.setup();
+	const api = {
+		getOrder: vi.fn(),
+		changeStatus: vi.fn(),
+		updateOrder: vi.fn(async (id, version, patch) => order(id, { ...patch, version: version + 1 }))
+	};
+	const editor = createOrderEditor(
+		order(7, { client_part_info: { pending: true, name: 'Снятая с выбора деталь' } }),
+		{ api, emit: () => {} }
+	);
+	render(OrderParts, { parts: createOrderParts(7), editor, panel: true, clientParts: ['Дисплей'] });
+	const toggle = screen.getByRole('button', { name: 'Запчасти' });
+	expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	expect(screen.getByRole('radio', { name: 'Клиент сам заказал' })).toBeChecked();
+	expect(screen.getByRole('combobox', { name: 'Запчасть клиента' })).toHaveTextContent(
+		'Снятая с выбора деталь'
+	);
+	expect(screen.queryByText('Запчастей пока нет')).toBeNull();
+	await ui.click(screen.getByRole('radio', { name: 'Клиент уже принёс' }));
+	await editor.flush();
+	expect(editor.order.client_part_info).toEqual({ pending: false, name: 'Снятая с выбора деталь' });
+	await ui.click(screen.getByRole('radio', { name: 'Нет' }));
+	await editor.flush();
+	expect(editor.order.client_part_info).toBeNull();
+	expect(screen.queryByRole('combobox', { name: 'Запчасть клиента' })).toBeNull();
+	editor.dispose();
+});
+
+it('в удалённом заказе видна запчасть клиента без возможности её менять', () => {
+	const editor = createOrderEditor(
+		order(7, {
+			deleted_at: '2026-12-01T10:00:00',
+			client_part_info: { pending: false, name: 'Аккумулятор' },
+			client_part: 'Аккумулятор'
+		})
+	);
+	render(OrderParts, { parts: createOrderParts(7), editor });
+	expect(screen.getByText(/Аккумулятор/)).toBeVisible();
+	expect(screen.queryByRole('radio')).toBeNull();
+	expect(screen.queryByText('Запчастей пока нет')).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Добавить со склада' })).toBeNull();
+	editor.dispose();
+});
+
 it('показывает исходную точку списания перед возвратом даже после её архивации', async () => {
 	const parts: OrderPartsState = {
 		parts: [{ ...part, service_point_id: 2 }],
@@ -45,7 +93,7 @@ it('показывает исходную точку списания перед
 		giveBack: vi.fn(),
 		detach: vi.fn()
 	};
-	render(OrderParts, { parts, pointId: 1 });
+	render(OrderParts, { parts, pointId: 1, editor: createOrderEditor(order(1)) });
 	expect(screen.getByRole('listitem')).toHaveTextContent('Север (в архиве)');
 	await userEvent.click(screen.getByRole('button', { name: /Вернуть на склад/ }));
 	expect(await screen.findByRole('alertdialog')).toHaveTextContent('Север (в архиве)');
@@ -64,7 +112,11 @@ it('в панели пустой раздел запчастей раскрыв�
 		giveBack: vi.fn(),
 		detach: vi.fn()
 	};
-	const { rerender } = render(OrderParts, { parts, panel: true });
+	const { rerender } = render(OrderParts, {
+		parts,
+		panel: true,
+		editor: createOrderEditor(order(1))
+	});
 	const toggle = screen.getByRole('button', { name: 'Запчасти' });
 	expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	expect(screen.queryByRole('button', { name: 'Добавить со склада' })).toBeNull();
@@ -110,7 +162,7 @@ it.each([
 		giveBack,
 		detach: () => {}
 	};
-	render(OrderParts, { parts });
+	render(OrderParts, { parts, editor: createOrderEditor(order(1)) });
 	await ui.click(screen.getByRole('button', { name: /Вернуть на склад/ }));
 	await ui.click(await screen.findByRole('button', { name: /^Вернуть$/ }));
 	expect(giveBack).toHaveBeenCalledWith(3);

@@ -592,6 +592,38 @@ describe('payments at issue', () => {
 		expect(orders.issueOrder).not.toHaveBeenCalled();
 	});
 
+	it('после получения запчасти на другой станции нужно подтвердить новые условия выдачи', async () => {
+		const { actions, ed } = setup();
+		actions.openIssue();
+		ed.receive({
+			...initial,
+			version: 2,
+			client_part: 'Дисплей',
+			client_part_info: { name: 'Дисплей', pending: false }
+		});
+		await expect(actions.issue(values)).rejects.toMatchObject({ code: 'conflict' });
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+		expect(actions.issueOpen).toBe(true);
+		await actions.issue(values);
+		expect(orders.issueOrder).toHaveBeenCalledTimes(1);
+	});
+
+	it('проверяет запчасть и при совпадении выполненных работ с правкой коллеги', async () => {
+		const { actions } = setup();
+		actions.openIssue();
+		orders.updateOrder.mockResolvedValueOnce({
+			...initial,
+			version: 2,
+			work_done: 'Замена экрана',
+			client_part: 'Дисплей',
+			client_part_info: { name: 'Дисплей', pending: false }
+		});
+		await expect(actions.issue({ ...values, work_done: 'Замена экрана' })).rejects.toMatchObject({
+			code: 'conflict'
+		});
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+	});
+
 	it('если заказ уже выдан на другом компьютере, повторно выдать его нельзя', async () => {
 		const { actions } = setup();
 		actions.openIssue();

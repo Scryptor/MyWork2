@@ -14,7 +14,8 @@ const FIELDS = {
 	firm_details: 'Адрес и часы работы',
 	firm_legal_details: 'Реквизиты',
 	intake_terms: 'Условия приёма',
-	issue_terms: 'Условия выдачи'
+	issue_terms: 'Условия выдачи',
+	client_part_warranty: 'Оговорка о запчасти клиента'
 } as const;
 type Field = keyof typeof FIELDS;
 
@@ -40,7 +41,8 @@ test('the details and the terms are saved as they are typed and are there after 
 		firm_details: `${mark}\nг. Энск, ул. Мастеров, 5\nЕжедневно 10–20`,
 		firm_legal_details: `ИП ${mark}, ИНН 000000000000`,
 		intake_terms: `${mark}: устройство принято без вскрытия.\nСрок ремонта — до 45 дней.`,
-		issue_terms: `${mark}: устройство получено, претензий нет.`
+		issue_terms: `${mark}: устройство получено, претензий нет.`,
+		client_part_warranty: `${mark}. Сервис отвечает за качество установки.`
 	};
 	try {
 		await page.goto('/settings/documents');
@@ -55,7 +57,7 @@ test('the details and the terms are saved as they are typed and are there after 
 			await fieldOf(page, f).fill(values[f]);
 		}
 		// The last one is saved when it is left, without waiting for the pause.
-		await fieldOf(page, 'issue_terms').blur();
+		await fieldOf(page, 'client_part_warranty').blur();
 		await expect
 			.poll(async () => {
 				const s = await currentSettings(request);

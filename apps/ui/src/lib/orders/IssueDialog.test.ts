@@ -9,7 +9,11 @@ import IssueDialog from './IssueDialogHarness.test-helper.svelte';
 const can = vi.hoisted(() => vi.fn<(permission: string) => boolean>(() => true));
 const me = vi.hoisted(() => ({ user_id: 3, open_mode: false, name: 'Тестова Анна Александровна' }));
 vi.mock('#lib/app/context.svelte.js', () => ({
-	app: { can, me, settings: { issue_required: [] } }
+	app: {
+		can,
+		me,
+		settings: { issue_required: [], client_part_warranty: 'Срок указан для работ по установке.' }
+	}
 }));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
@@ -25,11 +29,15 @@ it('число копий действует только для текущей 
 	expect(printSettings.actCopies).toBe(1);
 });
 
-function show(paid: number | null = 50_000, price: number | null = 350_000) {
+function show(
+	paid: number | null = 50_000,
+	price: number | null = 350_000,
+	values: Parameters<typeof order>[1] = {}
+) {
 	const onissue = vi.fn(async () => {});
 	const props = {
 		open: true,
-		order: order(7, { prepayment: 10_000, final_price: price }),
+		order: order(7, { prepayment: 10_000, final_price: price, ...values }),
 		paid,
 		dictionaries: { masters: [], warranty: [] },
 		defaultWarranty: '',
@@ -44,6 +52,19 @@ const amount = () => screen.getByRole('textbox', { name: 'Сумма оплат�
 const debt = () => screen.getByRole('radio', { name: /Оставить в долг/ });
 const submit = () => screen.getByRole('button', { name: 'Выдать и напечатать' });
 const withoutPrint = () => screen.getByRole('button', { name: 'Выдать без печати' });
+
+it('показывает условия сервиса отдельно от срока и не дописывает их при выдаче', async () => {
+	const { ui, onissue } = show(undefined, undefined, {
+		client_part_info: { name: 'Дисплей', pending: false },
+		client_part: 'Дисплей',
+		warranty: '30 дней'
+	});
+	expect(screen.getByText(/Срок указан для работ по установке/)).toBeVisible();
+	expect(screen.getByRole('dialog')).toHaveTextContent('Дисплей');
+	expect(screen.getByRole('combobox', { name: 'Гарантия на работы' })).toHaveValue('30 дней');
+	await ui.click(withoutPrint());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ warranty: '30 дней' }));
+});
 
 it('показывает причину отклонения решения сервером и не повторяет выдачу без выбора', async () => {
 	const { ui, onissue } = show();

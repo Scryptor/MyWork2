@@ -1,6 +1,4 @@
-<!-- «Запчасти» of an order (decisions 4–6): what was written off from the stock, with the sum. Whoever sees
-     the order sees the list; writing off and giving back need «Изменение заказов» and «Просмотр склада». A
-     deleted order only shows it. The panel and the full card both use this block. -->
+<!-- Запчасть клиента меняется вместе с заказом. У списаний своя очередь и право на просмотр склада. -->
 <script lang="ts">
 	import Package from '@lucide/svelte/icons/package';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -8,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { OrderPart } from '$api/OrderPart';
+	import type { ClientPartInfo } from '$api/ClientPartInfo';
 	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -20,21 +19,27 @@
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
+	import FieldDispute from '#lib/ui/FieldDispute.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { OrderPartsState } from './parts.svelte.js';
+	import type { OrderEditor } from './editor.svelte.js';
 
 	let {
 		parts,
+		editor,
+		clientParts = [],
 		pointId = null,
 		panel = false,
-		orderDeleted = false,
 		onreviewed
 	}: {
 		parts: OrderPartsState;
+		editor: OrderEditor;
+		clientParts?: string[];
 		pointId?: number | null;
 		panel?: boolean;
-		orderDeleted?: boolean;
 		onreviewed?: () => void;
 	} = $props();
 
@@ -47,18 +52,58 @@
 
 	const t = ru.orderParts;
 	const canView = $derived(app.can('stock_view'));
-	const canWrite = $derived(app.can('orders_edit') && canView && !orderDeleted);
+	const canEdit = $derived(app.can('orders_edit') && !editor.order.deleted_at);
+	const canWrite = $derived(canEdit && canView);
+	const clientPart = $derived(
+		editor.autosave.value('client_part_info', editor.order.client_part_info)
+	);
+	const dispute = $derived(editor.conflicts.get('client_part_info'));
+	const stages = [
+		{ value: 'none', label: t.noClientPart },
+		{ value: 'ordered', label: t.clientOrdered },
+		{ value: 'received', label: t.clientDelivered }
+	];
+	const stage = $derived(!clientPart ? 'none' : clientPart.pending ? 'ordered' : 'received');
+	const names = $derived([
+		{ value: '', label: ru.order.unspecifiedPart },
+		...Array.from(
+			new Set([...clientParts, clientPart?.name].filter((v): v is string => !!v)),
+			(value) => ({ value, label: value })
+		)
+	]);
+	function changeStage(value: string) {
+		editor.autosave.commit(
+			'client_part_info',
+			value === 'none' ? null : { name: clientPart?.name ?? '', pending: value === 'ordered' }
+		);
+	}
+	function namePart(value: string | null) {
+		if (clientPart)
+			editor.autosave.commit('client_part_info', { ...clientPart, name: value ?? '' });
+	}
+	function describe(info: ClientPartInfo | null) {
+		if (!info) return t.noClientPart;
+		return [info.pending ? t.clientOrdered : ru.order.fromClient, info.name]
+			.filter(Boolean)
+			.join(' · ');
+	}
 	const count = $derived(parts.parts.length);
-	let expanded = $derived(!!parts.error || count > 0);
-	const summary = $derived(
-		parts.error
+	let expanded = $state(false);
+	$effect(() => {
+		if (parts.error || count || clientPart || dispute) expanded = true;
+	});
+	const summary = $derived.by(() => {
+		const stock = parts.error
 			? t.loadFailed
 			: count
 				? formatMoney(parts.total)
 				: parts.loading
 					? ru.common.loading
-					: t.empty
-	);
+					: '';
+		return clientPart
+			? [describe(clientPart), stock].filter(Boolean).join(' · ')
+			: stock || t.empty;
+	});
 
 	let picking = $state(false);
 	let giving = $state<OrderPart | null>(null);
@@ -89,6 +134,34 @@
 {/snippet}
 
 {#snippet list()}
+	{#if canEdit && editor.order.client_part_info !== undefined}
+		<div class="client-part">
+			<span class="meta">{ru.order.clientPart}</span>
+			<SegmentedControl
+				size="sm"
+				label={ru.order.clientPart}
+				options={stages}
+				bind:value={() => stage, changeStage}
+			/>
+			{#if clientPart}
+				<Select
+					ariaLabel={ru.order.clientPart}
+					items={names}
+					bind:value={() => clientPart?.name ?? '', namePart}
+				/>
+			{/if}
+			{#if dispute}
+				<FieldDispute
+					label={ru.order.clientPart}
+					theirs={describe(dispute.theirs as ClientPartInfo | null)}
+					onkeep={() => editor.keep('client_part_info')}
+					ontake={() => editor.take('client_part_info')}
+				/>
+			{/if}
+		</div>
+	{:else if clientPart}
+		<p class="text">{describe(clientPart)}</p>
+	{/if}
 	{#if parts.error}
 		<p class="error" role="alert">{t.loadFailed}: {parts.error}</p>
 		<div>
@@ -136,7 +209,7 @@
 			{/each}
 		</ul>
 		<p class="total num">{t.total} <strong>{formatMoney(parts.total)}</strong></p>
-	{:else if !parts.loading && !panel}
+	{:else if !parts.loading && !panel && !clientPart}
 		<p class="meta">{t.empty}</p>
 	{/if}
 {/snippet}
@@ -170,6 +243,28 @@
 />
 
 <style>
+	.client-part {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1-5);
+		min-width: 0;
+	}
+	.client-part > .meta {
+		font-weight: 500;
+		color: var(--text-2);
+	}
+	.client-part :global([role='radiogroup']) {
+		flex-wrap: nowrap;
+	}
+	.client-part :global([role='radiogroup'] label) {
+		flex: 1 1 auto;
+		justify-content: center;
+		height: auto;
+		min-height: var(--control-sm);
+		text-align: center;
+		white-space: normal;
+		text-wrap: balance;
+	}
 	.review {
 		padding: var(--space-3);
 		border-radius: var(--radius-md);
@@ -195,6 +290,7 @@
 	}
 	.text {
 		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	p {
 		margin: 0;

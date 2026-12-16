@@ -324,6 +324,7 @@ impl Core {
             completeness: Set(trimmed(&new.completeness)),
             device_condition: Set(trimmed(&new.device_condition)),
             client_part: Set(new.client_part.as_deref().map(trimmed)),
+            client_part_pending: Set(false),
             checklist: Set(new
                 .checklist
                 .as_ref()

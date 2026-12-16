@@ -85,6 +85,23 @@ const settle = async () => {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+it('при споре название и этап передачи запчасти выбирают целиком', async () => {
+	const server = fakeServer(order(7, { client_part_info: { name: 'Дисплей', pending: true } }));
+	const editor = createOrderEditor(server.current, { api: server.api, emit: () => {} });
+	const theirs = { name: 'Модуль', pending: true };
+	const mine = { name: 'Дисплей', pending: false };
+	server.elsewhere({ client_part_info: theirs });
+	editor.autosave.edit('client_part_info', mine);
+	await expect(editor.autosave.flush()).rejects.toMatchObject({ code: 'conflict' });
+	await settle();
+	expect(editor.conflicts.get('client_part_info')).toEqual({ mine, theirs });
+	expect(editor.current.client_part_info).toEqual(mine);
+	editor.take('client_part_info');
+	expect(editor.current.client_part_info).toEqual(theirs);
+	expect(editor.unsaved).toBe(false);
+	editor.dispose();
+});
+
 describe('createOrderEditor', () => {
 	it('свежая версия обновляет чистую панель, но не снимает проверку версии с набранного текста', async () => {
 		const server = fakeServer(order(7, { version: 1, model: 'A' }));

@@ -143,6 +143,7 @@
 	let outcome = $state<Outcome>('repaired');
 	const repaired = $derived(outcome === 'repaired');
 	const buying = $derived(outcome === 'buyout');
+	const receivedPart = $derived(order?.client_part_info?.pending ? null : order?.client_part_info);
 	let buyoutAmount = $state<number | null>(null);
 	let buyoutInvalid = $state(false);
 	let buyoutReason = $state('');
@@ -796,7 +797,7 @@
 			{#if repaired}
 				<Combobox
 					id={IDS.warranty}
-					label={t.warranty}
+					label={receivedPart ? t.workWarranty : t.warranty}
 					required={needs.warranty}
 					items={warrantyItems}
 					hint={noWarranty ? t.noWarranty : undefined}
@@ -810,6 +811,13 @@
 					error={missing.warranty ? t.required : serverErrors.warranty}
 				/>
 				{@render previous('warranty')}
+			{/if}
+			{#if !buying && receivedPart}
+				<div class="part-note">
+					<Callout tone="info" title={t.partReceived(receivedPart.name)}>
+						{app.settings.client_part_warranty}
+					</Callout>
+				</div>
 			{/if}
 			{#if !buying && canPrintDirectly()}
 				<QuantityInput
@@ -871,6 +879,10 @@
 		justify-content: flex-end;
 		gap: var(--space-2);
 		width: 100%;
+	}
+	.part-note {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 	.issuer {
 		margin-right: auto;

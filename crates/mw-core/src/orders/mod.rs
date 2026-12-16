@@ -41,8 +41,8 @@ pub use summary::{OrderSummary, OrderValueField, StatusCount};
 pub use types::LegacyWarrantyCase;
 pub(crate) use types::warranty_columns;
 pub use types::{
-    ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch, StatusChange,
-    StatusDatePatch, WithoutRepair,
+    ClientPartInfo, ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch,
+    StatusChange, StatusDatePatch, WithoutRepair,
 };
 
 /// Тип, бренд и модель через пробел, пустые пропускаются: «Смартфон Samsung Galaxy A52».

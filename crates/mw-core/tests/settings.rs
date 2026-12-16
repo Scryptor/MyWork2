@@ -10,6 +10,47 @@ use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
 
 #[tokio::test]
+async fn client_part_warranty_is_shared_protected_and_resettable() -> Result<(), CoreError> {
+    let patch = |text: &str| SettingsPatch {
+        client_part_warranty: Some(text.into()),
+        ..Default::default()
+    };
+    for t in cores().await {
+        let standard = t.core.settings().client_part_warranty;
+        assert_eq!(
+            standard,
+            "На эту запчасть гарантия сервисного центра не распространяется."
+        );
+        assert!(matches!(
+            t.core
+                .update_settings(
+                    &actor_with(&[Permission::OrdersEdit]),
+                    patch("Своя формулировка")
+                )
+                .await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
+        t.core
+            .update_settings(&admin(), patch("  Гарантия только на установку. "))
+            .await?;
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(
+            reopened.settings().client_part_warranty,
+            "Гарантия только на установку."
+        );
+        reopened
+            .update_settings(&admin(), patch("Гарантия только на установку."))
+            .await?;
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 1);
+        reopened.update_settings(&admin(), patch("  ")).await?;
+        assert_eq!(reopened.settings().client_part_warranty, standard);
+        assert_eq!(reopened.settings().default_warranty, "30 дней");
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn simultaneous_timezone_and_percent_change_is_effective_immediately() -> Result<(), CoreError>
 {
     for t in cores().await {

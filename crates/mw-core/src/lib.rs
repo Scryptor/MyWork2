@@ -96,14 +96,14 @@ pub use mw_domain::issue::NoRepairOutcome;
 #[cfg(feature = "testing")]
 pub use orders::LegacyWarrantyCase;
 pub use orders::{
-    BuyoutRequest, ClientRef, DeviceAction, DeviceChange, DeviceFilter, DeviceHistory,
-    DeviceReference, DeviceSelection, DeviceSummary, DeviceVisit, DeviceVisitDetails,
-    DeviceWarranty, HandoffActor, HandoffKind, HandoffPerson, HandoffStamp, IssueDecision,
-    IssueRequest, IssueSettlement, IssuedFilter, NewOrder, NewOrderComment, NewOrderPayment,
-    NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch, OrderPayment,
-    OrderPayments, OrderSettlement, OrderSort, OrderSortField, OrderSummary, OrderValueField,
-    OrderWarrantyCase, PaymentStatus, PaymentStatusRequest, SettlementAction, SettlementRequest,
-    StatusChange, StatusCount, StatusDatePatch, WarrantyDecision, WithoutRepair,
+    BuyoutRequest, ClientPartInfo, ClientRef, DeviceAction, DeviceChange, DeviceFilter,
+    DeviceHistory, DeviceReference, DeviceSelection, DeviceSummary, DeviceVisit,
+    DeviceVisitDetails, DeviceWarranty, HandoffActor, HandoffKind, HandoffPerson, HandoffStamp,
+    IssueDecision, IssueRequest, IssueSettlement, IssuedFilter, NewOrder, NewOrderComment,
+    NewOrderPayment, NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListItem, OrderPatch,
+    OrderPayment, OrderPayments, OrderSettlement, OrderSort, OrderSortField, OrderSummary,
+    OrderValueField, OrderWarrantyCase, PaymentStatus, PaymentStatusRequest, SettlementAction,
+    SettlementRequest, StatusChange, StatusCount, StatusDatePatch, WarrantyDecision, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

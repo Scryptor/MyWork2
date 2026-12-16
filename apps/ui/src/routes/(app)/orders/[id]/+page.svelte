@@ -96,6 +96,7 @@
 	let dictionaries = $state.raw<{
 		masters: MasterList;
 		warranty: string[];
+		client_part: string[];
 		work_done: string[];
 		completeness: string[];
 		condition: string[];
@@ -105,6 +106,7 @@
 	}>({
 		masters: null,
 		warranty: [],
+		client_part: [],
 		work_done: [],
 		completeness: [],
 		condition: [],
@@ -138,6 +140,7 @@
 	$effect(() => {
 		const kinds = [
 			'warranty',
+			'client_part',
 			'work_done',
 			'device_type',
 			'brand',
@@ -402,8 +405,9 @@
 		<Card {padding}>
 			<OrderParts
 				{parts}
+				editor={ed}
+				clientParts={dictionaries.client_part}
 				pointId={ed.order.service_point_id}
-				orderDeleted={ed.order.deleted_at !== null}
 			/>
 		</Card>
 	{/if}
@@ -414,6 +418,8 @@
 		{#if parts && orderActions.reviewParts}
 			<OrderParts
 				{parts}
+				editor={ed}
+				clientParts={dictionaries.client_part}
 				pointId={ed.order.service_point_id}
 				onreviewed={() => orderActions.finishReview()}
 			/>

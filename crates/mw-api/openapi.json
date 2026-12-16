@@ -11692,10 +11692,15 @@
           "status_url",
           "intake_terms",
           "issue_terms",
+          "client_part_warranty",
           "timezone",
           "issue_required"
         ],
         "properties": {
+          "client_part_warranty": {
+            "type": "string",
+            "description": "Оговорка в акте выдачи о запчасти, которую предоставил клиент."
+          },
           "currency_symbol": {
             "type": "string",
             "description": "Знак валюты."
@@ -13554,6 +13559,25 @@
             "minimum": 0
           }
         }
+      },
+      "ClientPartInfo": {
+        "type": "object",
+        "description": "Название и этап передачи меняются вместе, в том числе при одновременной правке.",
+        "required": [
+          "name",
+          "pending"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Название запчасти, пустая строка — без уточнения."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "Клиент заказал деталь, но ещё не передал её в сервис."
+          }
+        },
+        "additionalProperties": false
       },
       "ClientPatch": {
         "type": "object",
@@ -16894,6 +16918,7 @@
           "completeness",
           "device_condition",
           "client_part",
+          "client_part_info",
           "malfunction",
           "work_done",
           "internal_comment",
@@ -16962,6 +16987,17 @@
               "null"
             ],
             "description": "Запчасть клиента. Пустая строка — клиент принёс деталь без уточнения, null — не приносил."
+          },
+          "client_part_info": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClientPartInfo",
+                "description": "Заказанная или уже переданная запчасть клиента. null — отметки нет."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "color": {
             "type": "string",
@@ -17704,6 +17740,17 @@
               "null"
             ],
             "description": "Запчасть клиента. Пустая строка — деталь без уточнения, null — снять отметку."
+          },
+          "client_part_info": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClientPartInfo",
+                "description": "Сведения о запчасти клиента. null снимает отметку. Не передавать вместе с client_part."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "color": {
             "type": "string",
@@ -19098,6 +19145,10 @@
         "type": "object",
         "description": "Частичное изменение настроек; не переданное поле не меняется. Точка по умолчанию: `null` — сбросить.",
         "properties": {
+          "client_part_warranty": {
+            "type": "string",
+            "description": "Оговорка о запчасти клиента. Пустая строка возвращает стандартный текст."
+          },
           "currency_symbol": {
             "type": "string",
             "description": "Знак валюты."

@@ -17,6 +17,9 @@ use crate::core::begin_write_on;
 use crate::master_rates::{GENERAL, Schedule};
 use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, write_audit};
 
+const CLIENT_PART_WARRANTY: &str =
+    "На эту запчасть гарантия сервисного центра не распространяется.";
+
 /// Настройки предприятия. Хранятся по строке на поле в таблице `settings` (ключ — имя поля,
 /// значение — JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -56,6 +59,8 @@ pub struct AppSettings {
     pub intake_terms: String,
     /// Условия выдачи (текст акта выдачи).
     pub issue_terms: String,
+    /// Оговорка в акте выдачи о запчасти, которую предоставил клиент.
+    pub client_part_warranty: String,
     /// Часовой пояс предприятия (имя IANA).
     pub timezone: String,
     /// Что должно быть заполнено в заказе перед выдачей: весь набор требований, пусто — ничего.
@@ -82,6 +87,7 @@ impl Default for AppSettings {
             status_url: String::new(),
             intake_terms: String::new(),
             issue_terms: String::new(),
+            client_part_warranty: CLIENT_PART_WARRANTY.into(),
             timezone: "UTC".to_owned(),
             issue_required: vec![
                 IssueRequirement::FinalPrice,
@@ -159,6 +165,10 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub issue_terms: Option<String>,
+    /// Оговорка о запчасти клиента. Пустая строка возвращает стандартный текст.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub client_part_warranty: Option<String>,
     /// Часовой пояс предприятия (имя IANA).
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -192,6 +202,7 @@ fn keep_differences(p: &mut SettingsPatch, c: &AppSettings) {
     keep(&mut p.status_url, &c.status_url);
     keep(&mut p.intake_terms, &c.intake_terms);
     keep(&mut p.issue_terms, &c.issue_terms);
+    keep(&mut p.client_part_warranty, &c.client_part_warranty);
     keep(&mut p.timezone, &c.timezone);
     keep(&mut p.issue_required, &c.issue_required);
 }
@@ -260,6 +271,7 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
             .unwrap_or_default(),
         intake_terms: get(&rows, "intake_terms").unwrap_or(d.intake_terms),
         issue_terms: get(&rows, "issue_terms").unwrap_or(d.issue_terms),
+        client_part_warranty: get(&rows, "client_part_warranty").unwrap_or(d.client_part_warranty),
         timezone: get(&rows, "timezone").unwrap_or(d.timezone),
         // Записанное раньше в другом порядке или с повтором читается как набор.
         issue_required: get::<Vec<IssueRequirement>>(&rows, "issue_required")
@@ -491,6 +503,7 @@ impl Core {
             &mut patch.firm_legal_details,
             &mut patch.intake_terms,
             &mut patch.issue_terms,
+            &mut patch.client_part_warranty,
         ]
         .into_iter()
         .flatten()
@@ -498,6 +511,9 @@ impl Core {
             *text = text.trim().to_owned();
         }
 
+        if patch.client_part_warranty.as_deref() == Some("") {
+            patch.client_part_warranty = Some(CLIENT_PART_WARRANTY.into());
+        }
         if let Some(raw) = &patch.status_url {
             patch.status_url = Some(status_origin(raw).ok_or_else(|| {
                 CoreError::Validation(vec![FieldError::new("status_url", "invalid")])
@@ -662,6 +678,14 @@ impl Core {
                 "issue_terms",
                 "условия выдачи",
                 *v != current.issue_terms,
+                json!(v),
+            );
+        }
+        if let Some(v) = &patch.client_part_warranty {
+            apply(
+                "client_part_warranty",
+                "гарантия на запчасть клиента",
+                true,
                 json!(v),
             );
         }

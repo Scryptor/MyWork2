@@ -2,7 +2,9 @@
 mod common;
 
 use common::{actor_with, admin, assert_validation, cores, count_audit, sample_new_order};
-use mw_core::{CatalogUsage, Core, CoreError, DictionaryItemPatch, NewClient, NewOrder};
+use mw_core::{
+    CatalogUsage, ClientPartInfo, Core, CoreError, DictionaryItemPatch, NewClient, NewOrder,
+};
 use mw_domain::dictionary::DictionaryKind;
 use mw_domain::permission::Permission;
 
@@ -431,6 +433,109 @@ async fn usage_counts_need_settings_intake_or_edit() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn client_part_waiting_received_and_removed_are_atomic() -> Result<(), CoreError> {
+    use mw_core::{DictionaryRename, OrderPatch};
+
+    let part = |name: &str, pending| ClientPartInfo {
+        name: name.into(),
+        pending,
+    };
+    let change = |info| OrderPatch {
+        client_part_info: Some(info),
+        ..Default::default()
+    };
+    let waiting = || change(Some(part(" Дисплей ", true)));
+    for t in cores().await {
+        let core = &t.core;
+        let editor = actor_with(&[Permission::OrdersEdit]);
+        let id = order_with(core, |o| o.need_parts = true).await;
+        let initial = core.get_order(&admin(), id).await?;
+        assert!(matches!(
+            core.update_order(&actor_with(&[]), id, initial.version, waiting())
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        let order = core
+            .update_order(&editor, id, initial.version, waiting())
+            .await?;
+        assert_eq!(order.client_part, None);
+        assert_eq!(order.client_part_info, Some(part("Дисплей", true)));
+        assert_eq!(order.version, initial.version + 1);
+        assert_eq!(
+            core.update_order(&editor, id, initial.version, waiting())
+                .await?,
+            order
+        );
+        assert_eq!(count_audit(core, "order.updated").await, 1);
+        assert!(matches!(
+            core.update_order(&editor, id, initial.version, change(None))
+                .await,
+            Err(CoreError::Conflict { .. })
+        ));
+        let kind = DictionaryKind::ClientPart;
+        let display = item_id(core, kind, "Дисплей").await;
+        assert_eq!(
+            usage(&core.dictionary_usage(&admin(), kind).await?),
+            [(display, 1)]
+        );
+        core.rename_dictionary_item_everywhere(
+            &admin(),
+            display,
+            DictionaryRename {
+                value: "Экран".into(),
+                in_orders: true,
+                stock_preview: None,
+            },
+        )
+        .await?;
+        let renamed = core.get_order(&admin(), id).await?;
+        assert_eq!(renamed.client_part, None);
+        assert_eq!(renamed.client_part_info, Some(part("Экран", true)));
+        let received = core
+            .update_order(
+                &editor,
+                id,
+                renamed.version,
+                change(Some(part("Экран", false))),
+            )
+            .await?;
+        assert_eq!(received.client_part.as_deref(), Some("Экран"));
+        assert_eq!(received.version, renamed.version + 1);
+        assert!(
+            common::audit_json(core, "order.updated")
+                .await
+                .contains("client_part_pending")
+        );
+        assert_eq!(received.warranty_term, initial.warranty_term);
+        assert_eq!(received.status_id, initial.status_id);
+        assert!(received.need_parts);
+        assert!(core.list_order_parts(&admin(), id).await?.parts.is_empty());
+        let mixed = OrderPatch {
+            client_part: Some(None),
+            ..change(None)
+        };
+        assert_validation(
+            core.update_order(&editor, id, received.version, mixed)
+                .await,
+            &[("client_part_info", "invalid")],
+        );
+        let cleared = core
+            .update_order(&editor, id, received.version, change(None))
+            .await?;
+        assert_eq!(cleared.client_part, None);
+        assert_eq!(cleared.client_part_info, None);
+        assert!(core.dictionary_usage(&admin(), kind).await?.is_empty());
+        delete(core, id).await;
+        assert_validation(
+            core.update_order(&editor, id, cleared.version, waiting())
+                .await,
+            &[("id", "deleted")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn client_part_distinguishes_absent_unspecified_and_named() -> Result<(), CoreError> {
     use mw_core::OrderPatch;
 
@@ -441,14 +546,15 @@ async fn client_part_distinguishes_absent_unspecified_and_named() -> Result<(), 
         let o = t.core.get_order(&admin(), id).await?;
         assert_eq!(o.client_part.as_deref(), Some("Дисплей"));
         let unnamed = order_with(&t.core, |o| o.client_part = Some("  ".into())).await;
+        let received = t.core.get_order(&admin(), unnamed).await?;
         assert_eq!(
-            t.core
-                .get_order(&admin(), unnamed)
-                .await?
-                .client_part
-                .as_deref(),
-            Some("")
+            received.client_part_info,
+            Some(ClientPartInfo {
+                name: String::new(),
+                pending: false
+            })
         );
+        assert_eq!(received.client_part.as_deref(), Some(""));
         assert_eq!(
             usage(&t.core.dictionary_usage(&admin(), kind).await?),
             [(display, 1)]
