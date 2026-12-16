@@ -111,6 +111,7 @@ jobs:
           --health-retries 10
     env:
       MW_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchain from rust-toolchain.toml
