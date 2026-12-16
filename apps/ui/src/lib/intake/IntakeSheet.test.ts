@@ -7,6 +7,7 @@ import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { app } from '#lib/app/context.svelte.js';
 import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
+import { printSettings, DEFAULT_PRINT_SETTINGS } from '#lib/print/settings.svelte.js';
 import { INTAKE_DRAFT_KEY } from './draft.js';
 import { intake } from './intake.svelte.js';
 import IntakeSheet from './IntakeSheet.svelte';
@@ -16,6 +17,7 @@ vi.mock('$app/state', () => ({ navigating: { to: null } }));
 
 afterEach(() => {
 	intake.reset();
+	printSettings.set(DEFAULT_PRINT_SETTINGS);
 	localStorage.removeItem(INTAKE_DRAFT_KEY);
 	vi.unstubAllGlobals();
 });
@@ -63,6 +65,26 @@ async function openIntake(
 const edit = { name: 'Изменить дату и время приёма' };
 const partner = { name: 'Номер заказа партнёра' };
 
+it('показывает пароль при вводе и группирует поля приёма без выбора срока гарантии', async () => {
+	await openIntake();
+	const password = screen.getByLabelText('Пароль');
+	await fireEvent.input(password, { target: { value: '00аБ' } });
+	expect(password).toHaveAttribute('type', 'text');
+	expect(password).toHaveValue('00аБ');
+	expect(screen.queryByRole('button', { name: 'Показать пароль' })).toBeNull();
+	expect(screen.queryByRole('combobox', { name: 'Гарантия' })).toBeNull();
+	for (const name of [
+		'Клиент',
+		'Устройство',
+		'Ремонт',
+		'Фото устройства',
+		'Деньги',
+		'Для сервиса'
+	]) {
+		expect(screen.getByRole('region', { name })).toBeVisible();
+	}
+});
+
 it('поле номера партнёра раскрывается с пояснением и восстанавливается из черновика', async () => {
 	await openIntake();
 	expect(screen.queryByRole('textbox', partner)).toBeNull();
@@ -98,7 +120,7 @@ it('«Ещё устройство» начинает приём с тем же �
 	});
 	await fireEvent.click(screen.getByRole('button', partner));
 	await fireEvent.input(screen.getByRole('textbox', partner), { target: { value: '001220' } });
-	await fireEvent.click(screen.getByRole('switch', { name: 'Акт приёма' }));
+	printSettings.set({ onIntake: { act: false } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Ещё устройство' }));
 	await waitFor(() =>
 		expect(submitted).toHaveBeenCalledWith(
@@ -168,7 +190,7 @@ it.each([
 			});
 		});
 		const accept = screen.getByRole('button', { name: /^Принять/ });
-		await fireEvent.click(screen.getByRole('switch', { name: 'Акт приёма' }));
+		printSettings.set({ onIntake: { act: false } });
 		await fireEvent.click(accept);
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent('второго заказа не будет');

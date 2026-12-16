@@ -11,6 +11,9 @@ async function openIntake(page: Page) {
 	return sheet;
 }
 
+// Для этих сценариев нужна обычная печать нового рабочего места.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 test('вчерашний приём сохраняет время кассира и печатает акт, следующее устройство принимают сейчас', async ({
 	page,
 	request
@@ -58,7 +61,6 @@ test('вчерашний приём сохраняет время кассира
 	await expect(trigger).toContainText(`${dotted} 19:51`);
 	await expect(paidAt).toHaveValue('19:56');
 
-	await sheet.getByRole('switch', { name: 'Акт приёма' }).click();
 	const saved = page.waitForResponse(
 		(r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/orders'
 	);
@@ -97,7 +99,6 @@ for (const created of [true, false]) {
 		await sheet.getByRole('textbox', { name: 'Минуты' }).fill('50');
 		const apply = sheet.getByRole('button', { name: 'Применить' });
 		await apply.click();
-		await sheet.getByRole('switch', { name: 'Акт приёма' }).click();
 
 		let firstId: number | undefined;
 		await page.route(

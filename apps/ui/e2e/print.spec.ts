@@ -293,54 +293,77 @@ test.describe('intake', () => {
 		return sheet;
 	}
 
+	const menu = (page: Page) => page.getByRole('menu', { name: 'Варианты приёма' });
+	const arrow = (page: Page) => sheetOf(page).getByRole('button', { name: 'Варианты приёма' });
+
 	async function accept(page: Page, act: boolean, browserName: string, withSticker = false) {
 		const sheet = await fillIntake(page);
-		const switches = sheet.getByRole('group', { name: 'Печать после приёма' });
-		const actSwitch = switches.getByRole('switch', { name: 'Акт приёма' });
-		const sticker = switches.getByRole('switch', { name: 'Наклейка' });
-		await expect(actSwitch).toBeChecked();
-		await expect(sticker).not.toBeChecked();
-		// At the bottom, before «Отмена» and «Принять», in the order of Tab.
-		await expectBeside(switches, sheet.getByRole('button', { name: /^Принять/ }));
-		// WebKit on a Mac, as Safari, goes over switches and buttons with ⌥Tab; plain Tab — fields only.
+		const submit = sheet.getByRole('button', { name: /^Принять/ });
+		await expect(sheet.getByRole('switch')).toHaveCount(0);
+		await expectBeside(submit, arrow(page));
 		const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
-		await actSwitch.focus();
+		await submit.focus();
 		await page.keyboard.press(tab);
-		const copies = switches.getByRole('button', { name: /Экземпляры акта приёма/ });
-		await expect(copies).toBeFocused();
-		await page.keyboard.press(tab);
-		await expect(sticker).toBeFocused();
-		await page.keyboard.press(`Shift+${tab}`);
-		await expect(copies).toBeFocused();
-		await page.keyboard.press(`Shift+${tab}`);
-		await expect(actSwitch).toBeFocused();
-		if (withSticker) {
+		await expect(arrow(page)).toBeFocused();
+		if (withSticker || !act) {
+			await page.keyboard.press('Enter');
+			const sticker = menu(page).getByRole('menuitemcheckbox', { name: 'Наклейка' });
+			await expect(sticker).not.toBeChecked();
 			await sticker.focus();
 			await page.keyboard.press('Space');
 			await expect(sticker).toBeChecked();
-			await actSwitch.focus();
-		}
-		if (!act) await page.keyboard.press('Space');
-		await expect(actSwitch).toBeChecked({ checked: act });
-		// Ctrl/⌘+Enter on a switch accepts the order, the switch stays as it is.
-		await page.keyboard.press(`${await mod(page)}+Enter`);
+			await menu(page)
+				.getByRole('menuitem', { name: act ? /^1 акт/ : 'Без печати' })
+				.click();
+		} else await page.keyboard.press(`${await mod(page)}+Enter`);
 		await expect(sheet).toBeHidden();
 		const accepted = page.getByRole('status', { name: 'Уведомления' }).getByText(/^Принят № \d+$/);
 		await expect(accepted).toBeVisible();
 		return Number((await accepted.textContent())?.replace(/\D/g, ''));
 	}
 
-	test('один акт при приёме применяется только к этому устройству', async ({ page }) => {
-		const sheet = await fillIntake(page);
-		const copies = sheet.getByRole('button', { name: /Экземпляры акта приёма/ });
-		await copies.click();
-		await page.getByRole('menuitem', { name: /1 акт.*Только для клиента/ }).click();
-		await expect(copies).toHaveText('1 акт');
-		await sheet.getByRole('button', { name: 'Ещё устройство' }).click();
-		const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
-		await expect(preview.getByText('Листов 1 · экземпляров 1')).toBeVisible();
-		await page.keyboard.press('Escape');
-		await expect(copies).toHaveText('По настройкам');
+	for (const count of [1, 2]) {
+		test(`пункт меню сразу принимает заказ и печатает выбранное число актов (${count})`, async ({
+			page
+		}) => {
+			const sheet = await fillIntake(page);
+			const posts: string[] = [];
+			page.on('request', (r) => {
+				if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/orders')
+					posts.push(r.url());
+			});
+			await arrow(page).click();
+			await expect(menu(page).getByRole('menuitemcheckbox', { name: 'Чек-лист' })).toHaveCount(0);
+			await menu(page)
+				.getByRole('menuitem', {
+					name: count === 1 ? /1 акт.*Только для клиента/ : /2 акта.*Для клиента и сервиса/
+				})
+				.click();
+			const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
+			await expect(preview.getByText(`Листов 1 · экземпляров ${count}`)).toBeVisible();
+			await expect(sheet).toBeHidden();
+			expect(posts).toHaveLength(1);
+			await page.keyboard.press('Escape');
+			await page.keyboard.press('n');
+			await expect(arrow(page)).toBeVisible();
+			await arrow(page).click();
+			await page.keyboard.press('Escape');
+			await expect(arrow(page)).toBeFocused();
+			await expect(sheet).toBeVisible();
+		});
+	}
+
+	test('пункт меню проверяет обязательные поля до создания заказа', async ({ page }) => {
+		await page.goto('/orders');
+		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+		await page.keyboard.press('n');
+		await arrow(page).click();
+		await menu(page)
+			.getByRole('menuitem', { name: /^2 акта/ })
+			.click();
+		const phone = sheetOf(page).getByRole('combobox', { name: 'Телефон', exact: true });
+		await expect(phone).toHaveAttribute('aria-invalid', 'true');
+		await expect(phone).toBeFocused();
 	});
 
 	test('«Ещё устройство» открывает акт принятого заказа и возвращает к следующему устройству', async ({
@@ -363,7 +386,7 @@ test.describe('intake', () => {
 		const type = sheet.getByRole('combobox', { name: /^Тип устройства/ });
 		await expect(type).toBeFocused();
 		await expect(type).not.toHaveAttribute('aria-invalid', 'true');
-		await expect(sheet.getByRole('switch', { name: 'Акт приёма' })).toBeChecked();
+		await expect(arrow(page)).toBeEnabled();
 	});
 
 	test('with «Акт приёма» on, the act opens in the preview after the order is saved', async ({
@@ -393,20 +416,30 @@ test.describe('intake', () => {
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 	});
 
-	test('with it off nothing opens, and the switch is remembered on this computer', async ({
+	test('«Без печати» пропускает даже отмеченную наклейку только для текущего приёма', async ({
 		page,
 		browserName
 	}) => {
-		await accept(page, false, browserName);
-		await expect(page.getByRole('dialog', { name: /^Акт приёма/ })).toHaveCount(0);
-		const stored = await page.evaluate(() => localStorage.getItem('mw.print'));
-		expect(JSON.parse(stored!)).toMatchObject({ onIntake: { act: false, sticker: false } });
-		await page.keyboard.press('n');
-		await expect(
-			sheetOf(page)
-				.getByRole('group', { name: 'Печать после приёма' })
-				.getByRole('switch', { name: 'Акт приёма' })
-		).not.toBeChecked();
+		const id = await accept(page, false, browserName);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		expect(await page.evaluate(() => localStorage.getItem('mw.print'))).toBeNull();
+		const next = await fillIntake(page);
+		await next.getByRole('button', { name: /^Принять/ }).click();
+		const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
+		await expectPage(preview);
+		await expect(previewOf(page, `Акт приёма · № ${id}`)).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	});
+
+	test('основная кнопка использует сохранённый комплект рабочего места', async ({ page }) => {
+		await page.goto('/settings/print');
+		await page.getByRole('switch', { name: 'Акт приёма' }).click();
+		await page.getByRole('switch', { name: 'Наклейка' }).click();
+		const sheet = await fillIntake(page);
+		await sheet.getByRole('button', { name: /^Принять/ }).click();
+		await expectPage(page.getByRole('dialog', { name: /^Наклейка · №/ }));
+		await expect(page.getByRole('dialog', { name: /^Акт приёма · №/ })).toHaveCount(0);
 	});
 });
 

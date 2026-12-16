@@ -22,6 +22,7 @@ import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
 	intake,
 	intakeDocuments,
+	intakePrintJob,
 	intakePrintOptions,
 	printSheet,
 	SUBMIT_TIMEOUT_MS
@@ -229,7 +230,27 @@ describe('intake', () => {
 });
 
 describe('the documents of an accepted order', () => {
-	it('are what the switches of the intake say: the act first, then the sticker', () => {
+	it('разовые действия перекрывают настройки только для текущего приёма', () => {
+		const on = { act: false, sticker: true };
+		const job = intakePrintJob(on, 2, false, true);
+		expect(job.documents).toEqual(['intake_act', 'sticker']);
+		expect(job.intakeCopies).toBe(2);
+		expect(job.checklist).toBe(true);
+		expect(intakePrintJob(on, 'default', false, false).documents).toEqual(['sticker']);
+		expect(intakePrintJob({ act: true, sticker: true }, 'none', false, true)).toEqual({
+			documents: [],
+			checklist: false
+		});
+		expect(intakePrintJob({ act: true, sticker: true }, 'extras', false, true)).toEqual({
+			documents: ['sticker'],
+			checklist: true
+		});
+		expect(intakePrintJob(on, 'act', true, false)).toEqual({
+			documents: ['warranty_intake_act', 'sticker'],
+			checklist: false
+		});
+	});
+	it('печатает по настройкам рабочего места, акт перед наклейкой', () => {
 		expect(intakeDocuments({ act: true, sticker: true })).toEqual(['intake_act', 'sticker']);
 		expect(intakeDocuments({ act: true, sticker: false })).toEqual(['intake_act']);
 		expect(intakeDocuments({ act: false, sticker: true })).toEqual(['sticker']);

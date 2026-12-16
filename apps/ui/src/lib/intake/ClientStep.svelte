@@ -6,6 +6,7 @@
 <script lang="ts">
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
+	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import type { Client } from '$api/Client';
@@ -169,8 +170,33 @@
 		void focus(PHONE_ID);
 	}
 
+	const shownName = $derived.by(() => {
+		const corrected = newClientName(draft);
+		if (draft.nameCase !== 'pending') return corrected;
+		// Проверяем всю строку (в том числе «ООО»), последнее слово оставляем до пробела.
+		let start = draft.fullName.length;
+		while (start > 0 && !/\s/u.test(draft.fullName.charAt(start - 1))) start--;
+		return corrected.slice(0, start) + draft.fullName.slice(start);
+	});
+
 	function editName(value: string) {
-		draft.fullName = value;
+		// При смене регистра длина ФИО не меняется. Пока идёт ввод, заменяем в
+		// оригинале только изменённый фрагмент, чтобы «Отменить» вернуло и первые слова.
+		const before = shownName;
+		if (draft.nameCase === 'pending' && before !== draft.fullName) {
+			let start = 0;
+			while (start < before.length && before[start] === value[start]) start++;
+			let end = 0;
+			while (
+				end < Math.min(before.length, value.length) - start &&
+				before.at(-1 - end) === value.at(-1 - end)
+			)
+				end++;
+			draft.fullName =
+				draft.fullName.slice(0, start) +
+				value.slice(start, value.length - end) +
+				draft.fullName.slice(before.length - end);
+		} else draft.fullName = value;
 		draft.nameCase = 'pending';
 	}
 
@@ -210,7 +236,7 @@
 			>{:else}{part.text}{/if}{/each}{#if row.detail}{` · ${row.detail}`}{/if}
 {/snippet}
 
-<Section title={t.client}>
+<Section title={t.client} icon={UserRound} region>
 	{#snippet actions()}
 		<Button size="sm" onclick={openDirectory}>{t.pickClient}</Button>
 	{/snippet}
@@ -245,6 +271,11 @@
 				onmanual={() => void focus(NAME_ID)}
 			>
 				{#snippet option(c, q)}{@render suggestion(c, 'phone', q)}{/snippet}
+				{#snippet suffix()}
+					<Button size="sm" class="add-phone" variant="ghost" onclick={addPhone}
+						>{t.addPhone}</Button
+					>
+				{/snippet}
 			</LookupInput>
 			<TextInput
 				label={t.phoneNote}
@@ -263,18 +294,13 @@
 				</div>
 			{/if}
 		{/each}
-		<div>
-			<Button size="sm" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
-		</div>
 		<div class="grid two">
 			<div onfocusout={() => finishClientName(draft)}>
 				<LookupInput
 					id={NAME_ID}
 					label={t.fullName}
 					listLabel={t.found}
-					bind:value={
-						() => (draft.nameCase === 'corrected' ? newClientName(draft) : draft.fullName), editName
-					}
+					bind:value={() => shownName, editName}
 					error={errors.contact}
 					lookup={(q, signal) => suggestClients({ field: 'name', q }, signal)}
 					onpick={choose}
@@ -283,10 +309,12 @@
 				>
 					{#snippet option(c, q)}{@render suggestion(c, 'name', q)}{/snippet}
 				</LookupInput>
-				{#if draft.nameCase === 'corrected'}
+				{#if shownName !== draft.fullName}
 					<div class="correction">
 						<WandSparkles size={14} aria-hidden="true" />
-						<span role="status">{t.wasName(draft.fullName)}</span>
+						<span role={draft.nameCase === 'corrected' ? 'status' : undefined}
+							>{t.wasName(draft.fullName)}</span
+						>
 						<Button
 							variant="ghost"
 							size="sm"
@@ -386,6 +414,11 @@
 	}
 	.grid.two {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.grid :global(.add-phone.btn) {
+		margin-inline-end: calc(-1 * var(--space-2));
+		padding-inline: var(--space-2);
+		color: var(--accent-text);
 	}
 	.note-row {
 		display: flex;

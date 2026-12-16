@@ -13,17 +13,13 @@ beforeAll(() => {
 const field = () => screen.getByRole('button', { name: 'Графический ключ' });
 const out = () => screen.getByTestId('out').textContent;
 
-/**
- * The field opened with a click. jsdom does not place the popover: it stays hidden, and hidden elements
- * have no accessible name — the popover and its buttons are found by their labels and text.
- */
 async function open() {
 	await userEvent.click(field());
-	const popover = await screen.findByRole('dialog', { hidden: true });
-	expect(popover).toHaveAttribute('aria-label', 'Графический ключ');
-	const inside = within(popover);
+	const dialog = await screen.findByRole('dialog', { name: 'Графический ключ' });
+	const inside = within(dialog);
 	return {
-		popover,
+		dialog,
+		size: (n: number) => userEvent.click(inside.getByText(`${n}×${n}`)),
 		press: async (...points: number[]) => {
 			for (const n of points) await userEvent.click(inside.getByLabelText(`Точка ${n}`));
 		},
@@ -34,6 +30,34 @@ const closed = () =>
 	waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).toBeNull());
 
 describe('PatternField', () => {
+	it('держит рисунки отдельно до «Готово», открывается на сохранённой сетке и считает точки', async () => {
+		render(Harness, { value: '1596' });
+		let p = await open();
+		await p.size(4);
+		expect(p.button('Готово')).toBeDisabled();
+		await p.press(1, 16);
+		expect(p.dialog).toHaveTextContent('1 · 6 · 11 · 16');
+		await p.size(5);
+		await p.press(21, 22, 23);
+		expect(p.button('Готово')).toBeDisabled();
+		await p.size(3);
+		expect(p.dialog).toHaveTextContent('1 · 5 · 9 · 6');
+		await p.size(4);
+		await userEvent.click(p.button('Готово'));
+		await closed();
+		expect(out()).toBe('4:1,6,11,16');
+		expect(field()).toHaveTextContent('4 точки');
+		expect(field()).toHaveTextContent('4×4');
+		p = await open();
+		expect(p.dialog).toHaveTextContent('1 · 6 · 11 · 16');
+		await p.size(5);
+		expect(p.dialog).not.toHaveTextContent('21 · 22 · 23');
+		await p.press(1, 25);
+		await userEvent.click(p.button('Отмена'));
+		await closed();
+		expect(out()).toBe('4:1,6,11,16');
+	});
+
 	it('the field tells whether a pattern is set and how many points it has', () => {
 		const { unmount } = render(Harness);
 		expect(field()).toHaveTextContent('Не задан');
@@ -62,7 +86,7 @@ describe('PatternField', () => {
 		const onchange = vi.fn();
 		render(Harness, { value: '1596', onchange });
 		const p = await open();
-		expect(p.popover).toHaveTextContent('1 · 5 · 9 · 6');
+		expect(p.dialog).toHaveTextContent('1 · 5 · 9 · 6');
 		await userEvent.click(p.button('Сбросить'));
 		expect(p.button('Готово')).toBeEnabled();
 		await userEvent.click(p.button('Готово'));
@@ -71,19 +95,33 @@ describe('PatternField', () => {
 		expect(field()).toHaveTextContent('Не задан');
 	});
 
+	it('«Отмена» после сброса и незаконченного рисунка оставляет прежний ключ', async () => {
+		const onchange = vi.fn();
+		render(Harness, { value: '1596', onchange });
+		const p = await open();
+		await userEvent.click(p.button('Сбросить'));
+		await p.press(2, 4);
+		expect(p.button('Готово')).toBeDisabled();
+		await userEvent.click(p.button('Отмена'));
+		await closed();
+		expect(onchange).not.toHaveBeenCalled();
+		expect(out()).toBe('1596');
+		expect((await open()).dialog).toHaveTextContent('1 · 5 · 9 · 6');
+	});
+
 	it('closing without «Готово» drops what was pressed: the next opening starts from the value', async () => {
 		const onchange = vi.fn();
 		render(Harness, { value: '1596', onchange });
 		let p = await open();
 		await p.press(3);
-		expect(p.popover).toHaveTextContent('1 · 5 · 9 · 6 · 3');
+		expect(p.dialog).toHaveTextContent('1 · 5 · 9 · 6 · 3');
 		await userEvent.keyboard('{Escape}');
 		await closed();
 		expect(onchange).not.toHaveBeenCalled();
 		expect(out()).toBe('1596');
 		p = await open();
-		expect(p.popover).toHaveTextContent('1 · 5 · 9 · 6');
-		expect(p.popover).not.toHaveTextContent('1 · 5 · 9 · 6 · 3');
+		expect(p.dialog).toHaveTextContent('1 · 5 · 9 · 6');
+		expect(p.dialog).not.toHaveTextContent('1 · 5 · 9 · 6 · 3');
 	});
 
 	it('«Готово» with the pattern as it was closes without a change', async () => {
@@ -95,7 +133,7 @@ describe('PatternField', () => {
 		expect(onchange).not.toHaveBeenCalled();
 	});
 
-	it('Ctrl+Enter is «Готово» while the popover is open', async () => {
+	it('Ctrl+Enter is «Готово» while the dialog is open', async () => {
 		const onchange = vi.fn();
 		render(Harness, { onchange });
 		const p = await open();

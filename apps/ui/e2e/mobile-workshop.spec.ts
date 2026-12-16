@@ -38,6 +38,9 @@ test('С нижней панели можно принять устройств�
 	await form.getByRole('combobox', { name: /^Бренд/ }).fill('Тест');
 	await form.getByRole('combobox', { name: /^Модель/ }).fill(model);
 	await form.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
+	// При переходе между полями с клавиатуры нет нажатия снаружи списка.
+	// Подсказки устройства не должны перекрывать кнопку приёма.
+	await expect(form.getByRole('combobox', { expanded: true })).toHaveCount(0);
 	await fitsScreen(page);
 	const created = page.waitForResponse(
 		(r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/orders')

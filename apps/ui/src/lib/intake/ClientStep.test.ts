@@ -36,15 +36,34 @@ const hidden = { hidden: true } as const;
 const field = (name: string) => screen.getByRole('combobox', { name });
 const payload = () => JSON.parse(screen.getByTestId('client').textContent!);
 
-it('исправляет ФИО при уходе из поля и сохраняет отмену до следующей правки', async () => {
+it('добавление номера переводит фокус на новую строку и сохраняет основной номер', async () => {
+	server('phone', 'нет совпадений');
+	render(Harness, { phone: '79001234567' });
+	await userEvent.click(screen.getByRole('button', { name: '＋ номер' }));
+	const added = screen.getByRole('textbox', { name: 'Номер 2' });
+	expect(added).toHaveFocus();
+	await userEvent.type(added, '79111234567');
+	expect(payload().new.phones).toEqual([
+		{ phone: '79001234567', note: '' },
+		{ phone: '79111234567', note: '' }
+	]);
+	await userEvent.click(screen.getByRole('button', { name: 'Убрать номер 2' }));
+	expect(field('Телефон')).toHaveFocus();
+	expect(payload().new.phones).toHaveLength(1);
+});
+
+it('исправляет по пробелу, последнее слово при уходе, а отмена возвращает весь исходный ввод', async () => {
 	server('name', 'нет совпадений');
 	render(Harness);
 	const name = field('ФИО');
-	const typed = 'Иванов иВАН иванович';
+	const typed = 'иванов иВАН иванович';
 	const corrected = 'Иванов Иван Иванович';
-	await userEvent.type(name, typed);
-	expect(name).toHaveValue(typed);
-	expect(screen.queryByText(`Было «${typed}»`)).toBeNull();
+	await userEvent.type(name, 'иванов ');
+	expect(name).toHaveFocus();
+	expect(name).toHaveValue('Иванов ');
+	expect(screen.getByRole('button', { name: 'Отменить' })).toBeVisible();
+	await userEvent.keyboard('иВАН иванович');
+	expect(name).toHaveValue('Иванов Иван иванович');
 	await userEvent.tab();
 	expect(name).toHaveValue(corrected);
 	expect(payload().new.full_name).toBe(corrected);
@@ -61,6 +80,34 @@ it('исправляет ФИО при уходе из поля и сохран�
 	await userEvent.tab();
 	expect(name).toHaveValue('Петров');
 	expect(screen.getByText('Было «пЕТРОВ»')).toBeVisible();
+});
+
+it('при вставке и вводе пробела внутри ФИО сохраняет позицию и исходные буквы с обеих сторон', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const user = userEvent.setup();
+	const name = field('ФИО') as HTMLInputElement;
+	await user.click(name);
+	await user.paste('иВАНОВпЁтр  иВАНОВИЧ');
+	expect(name).toHaveValue('Ивановпётр  иВАНОВИЧ');
+	name.setSelectionRange(6, 6);
+	await user.keyboard(' ');
+	expect(name).toHaveValue('Иванов Пётр  иВАНОВИЧ');
+	expect(name.selectionStart).toBe(7);
+	await user.click(screen.getByRole('button', { name: 'Отменить' }));
+	expect(name).toHaveValue('иВАНОВ пЁтр  иВАНОВИЧ');
+	expect(payload().new.full_name).toBe('иВАНОВ пЁтр  иВАНОВИЧ');
+});
+
+it('возвращает исходный регистр, когда продолжение ввода указывает на организацию', async () => {
+	server('name', 'нет совпадений');
+	render(Harness);
+	const name = field('ФИО');
+	await userEvent.type(name, 'РЕМСЕРВИС ');
+	expect(name).toHaveValue('Ремсервис ');
+	await userEvent.keyboard('ООО');
+	expect(name).toHaveValue('РЕМСЕРВИС ООО');
+	expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
 });
 
 it('оставляет название организации без исправления и подсказки', async () => {

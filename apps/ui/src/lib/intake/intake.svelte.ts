@@ -4,6 +4,7 @@ import { onSessionReset } from '#lib/app/session-reset.js';
 import { canPrintDirectly } from '#lib/print/platform.js';
 import type { PrintOptions } from '#lib/print/print.svelte.js';
 import type { PrintSettings } from '#lib/print/settings.svelte.js';
+import type { IntakeCopies } from '#lib/print/intake-copies.js';
 
 export interface IntakePrefill {
 	/** Intake for this client (from the client's card). */
@@ -142,12 +143,29 @@ export const intake = new Intake();
 
 onSessionReset(() => intake.reset());
 
-/** What is printed once an order is taken in: the switches of the intake, the act before the sticker. */
+/** Акт печатается перед наклейкой. */
 export function intakeDocuments(on: PrintSettings['onIntake'], warranty = false): DocumentKind[] {
 	return [
 		...(on.act ? ([warranty ? 'warranty_intake_act' : 'intake_act'] as const) : []),
 		...(on.sticker ? (['sticker'] as const) : [])
 	];
+}
+
+export type IntakeAction = 'default' | 'none' | 'act' | 'extras' | IntakeCopies;
+
+/** Набор фиксируем до отправки заказа, пока не открыли следующее устройство. */
+export function intakePrintJob(
+	on: PrintSettings['onIntake'],
+	action: IntakeAction,
+	warranty: boolean,
+	checklist: boolean
+) {
+	const act = action === 'default' ? on.act : action === 'act' || typeof action === 'number';
+	return {
+		documents: intakeDocuments({ act, sticker: action !== 'none' && on.sticker }, warranty),
+		intakeCopies: typeof action === 'number' && !warranty ? action : undefined,
+		checklist: action !== 'none' && checklist
+	};
 }
 
 type PrintSheet = 'close' | 'next' | 'other';

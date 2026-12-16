@@ -31,6 +31,24 @@ async function open() {
 const labels = (root: HTMLElement) =>
 	[...root.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent?.trim());
 
+it('позволяет отметить дополнение с клавиатуры, сохраняя меню для выбора действия', async () => {
+	const toggle = vi.fn();
+	render(Harness, {
+		items: [{ label: 'Наклейка', checked: false, onselect: toggle }, item('Принять')]
+	});
+	screen.getByRole('button', { name: 'Ещё' }).focus();
+	await userEvent.keyboard('{Enter}');
+	const extra = await screen.findByRole('menuitemcheckbox', { hidden: true });
+	await waitFor(() => expect(extra).toHaveFocus());
+	// Пустая отметка отличает дополнение от действия, которое сразу принимает заказ.
+	expect(extra.querySelector('[aria-hidden="true"]')).toBeInTheDocument();
+	await userEvent.keyboard(' ');
+	expect(toggle).toHaveBeenCalledOnce();
+	expect(extra).toHaveFocus();
+	await userEvent.keyboard('{ArrowDown}');
+	expect(document.activeElement).toHaveTextContent('Принять');
+});
+
 describe('DropdownMenu headings', () => {
 	it('показывает пояснение под названием действия', async () => {
 		render(Harness, {

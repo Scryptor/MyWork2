@@ -1,6 +1,8 @@
 <!-- The right column of the intake (spec 6.5): what is left to fill, the client's past orders and the
      orders with the same IMEI, with the warranty check. -->
 <script lang="ts">
+	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
+	import History from '@lucide/svelte/icons/history';
 	import { getAbortSignal } from 'svelte';
 	import type { OrderListItem } from '$api/OrderListItem';
 	import { errorMessage } from '#lib/api/client.js';
@@ -76,7 +78,7 @@
 
 <aside class="aside" aria-label={t.summary}>
 	<Card padding="sm">
-		<Section title={t.summary}>
+		<Section title={t.summary} icon={ClipboardList}>
 			{#if missing.length > 0}
 				<p class="missing">{t.missing(missing.map((k) => REQUIRED_LABELS[k]).join(', '))}</p>
 			{/if}
@@ -116,7 +118,7 @@
 	{#if pastOrders && (pastOrders.rows.length || pastOrders.loading || pastOrders.error)}
 		{@const history = pastOrders}
 		<Card padding="sm">
-			<Section title={t.pastOrders}>
+			<Section title={t.pastOrders} icon={History}>
 				{#if history.rows.length}
 					<ul class="orders" aria-label={t.pastOrders}>
 						{#each history.rows as o (o.id)}

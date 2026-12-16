@@ -16,6 +16,7 @@
 		phone = false,
 		lookup,
 		option,
+		suffix,
 		onpick,
 		manualLabel,
 		manual = $bindable(false),
@@ -30,6 +31,7 @@
 		phone?: boolean;
 		lookup: (query: string, signal: AbortSignal) => Promise<T[]>;
 		option: Snippet<[T, string]>;
+		suffix?: Snippet;
 		onpick: (item: T) => void;
 		manualLabel: string;
 		manual?: boolean;
@@ -95,9 +97,18 @@
 	}
 
 	function onInput(e: Event & { currentTarget: HTMLInputElement }) {
-		editing = e.currentTarget.value;
-		value = phone ? phoneDigits(editing) : editing;
-		explicitNumber = phone && editing.trimStart().startsWith('+') ? value : null;
+		const input = e.currentTarget;
+		const typed = input.value;
+		editing = phone ? typed : null;
+		value = phone ? phoneDigits(typed) : typed;
+		explicitNumber = phone && typed.trimStart().startsWith('+') ? value : null;
+		// Смена регистра в привязанном значении не должна отправлять курсор в конец.
+		if (!phone && value !== typed && typed.length === value.length) {
+			const start = input.selectionStart;
+			const end = input.selectionEnd;
+			input.value = value;
+			input.setSelectionRange(start, end);
+		}
 		startSearch();
 	}
 
@@ -147,6 +158,7 @@
 						<input {...props} value={shown} />
 					{/snippet}
 				</Combobox.Input>
+				{#if suffix}<span class="mw-affix">{@render suffix()}</span>{/if}
 			</div>
 			<Combobox.Portal>
 				<Combobox.Content class="mw-popup lookup-list" aria-label={listLabel} sideOffset={4}>

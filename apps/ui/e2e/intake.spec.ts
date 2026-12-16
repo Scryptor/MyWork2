@@ -174,6 +174,34 @@ test('N opens intake, a new client order appears in the list', async ({ page, re
 	await expect(phoneOf(page)).toHaveValue('');
 });
 
+test('кнопка номера рядом с телефоном, исправление ФИО видно сразу после пробела', async ({
+	page
+}) => {
+	await openIntake(page);
+	const add = sheetOf(page).getByRole('button', { name: '＋ номер' });
+	await expect(add).toBeVisible();
+	await sheetOf(page).evaluate(async (el) => {
+		await Promise.all(el.getAnimations().map((animation) => animation.finished));
+	});
+	const phone = await phoneOf(page).boundingBox();
+	const button = await add.boundingBox();
+	expect(button!.x).toBeGreaterThanOrEqual(phone!.x + phone!.width - 1);
+	expect(Math.abs(phone!.y + phone!.height / 2 - button!.y - button!.height / 2)).toBeLessThan(3);
+	await add.click();
+	await expect(sheetOf(page).getByRole('textbox', { name: 'Номер 2' })).toBeFocused();
+	const name = nameOf(page);
+	await name.fill('пЕТРОВ');
+	await name.press('Space');
+	await expect(name).toHaveValue('Петров ');
+	await expect(name).toBeFocused();
+	await page.keyboard.insertText('пётр иВАНОВИЧ');
+	await expect(name).toHaveValue('Петров Пётр иВАНОВИЧ');
+	await name.press('Tab');
+	await expect(name).toHaveValue('Петров Пётр Иванович');
+	await sheetOf(page).getByRole('button', { name: 'Отменить', exact: true }).click();
+	await expect(name).toHaveValue('пЕТРОВ пётр иВАНОВИЧ');
+});
+
 test('приём с клавиатуры прямо из поля ФИО исправляет имя нового клиента', async ({
 	page,
 	request
@@ -224,7 +252,8 @@ test('«Ещё устройство» принимает заказ и оста�
 	await fillByHand(page, 'Нет звука');
 	await imei.fill(serial);
 	await sheet.getByLabel('Пароль', { exact: true }).fill('2580');
-	await sheet.getByRole('button', { name: 'Показать пароль' }).click();
+	await expect(sheet.getByRole('textbox', { name: 'Пароль' })).toHaveValue('2580');
+	await expect(sheet.getByRole('button', { name: 'Нет звука', exact: true })).toBeVisible();
 	await prepaymentOf(page).fill('500');
 	await photoZoneOf(page).locator('input[type=file]').setInputFiles(png('first.png', 23));
 	await expect(photoTilesOf(page)).toHaveCount(1);
@@ -235,7 +264,7 @@ test('«Ещё устройство» принимает заказ и оста�
 	await expect(typeOf(page)).toHaveValue('');
 	await expect(imei).toHaveValue('');
 	await expect(sheet.getByLabel('Пароль', { exact: true })).toHaveValue('');
-	await expect(sheet.getByLabel('Пароль', { exact: true })).toHaveAttribute('type', 'password');
+	await expect(sheet.getByRole('button', { name: 'Нет звука', exact: true })).toHaveCount(0);
 	await expect(sheet.getByRole('status').filter({ hasText: /Принят № \d+/ })).toBeVisible();
 	await expect(malfunctionOf(page)).toHaveValue('');
 	await expect(prepaymentOf(page)).toHaveValue('');
@@ -549,6 +578,11 @@ test('fault badges and the description stay in sync through acceptance', async (
 	await fillDevice(page);
 	const field = malfunctionOf(page);
 	const badge = (name: string) => sheetOf(page).getByRole('button', { name, exact: true });
+	await expect(badge('Не включается')).toHaveCount(0);
+	await field.click();
+	await expect(badge('Не включается')).toBeVisible();
+	await prepaymentOf(page).focus();
+	await expect(badge('Не включается')).toBeVisible();
 	await badge('Не включается').click();
 	await expect(field).toHaveValue('Не включается');
 	await badge('Нет звука').click();
@@ -954,14 +988,9 @@ test('«Принять» again after no answer and an edit: the order is that of
 }) => {
 	const marker = uniq('Не включается');
 	const late = await acceptWithoutAnswer(page, request, marker);
-	// «Акт приёма» on: the act of that order would lack the changes on the sheet, it is not printed.
-	const act = sheetOf(page)
-		.getByRole('group', { name: 'Печать после приёма' })
-		.getByRole('switch', { name: 'Акт приёма' });
-	await act.click();
-	await expect(act).toBeChecked();
 	await commentOf(page).fill('Позвонить вечером');
-	await page.keyboard.press(`${await mod(page)}+Enter`);
+	await sheetOf(page).getByRole('button', { name: 'Варианты приёма' }).click();
+	await page.getByRole('menuitem', { name: /^1 акт/ }).click();
 	const note = acceptedNote(page);
 	await expect(note).toHaveText(
 		/^Заказ № \d+ уже принят\. Изменения после первой попытки в него не попали — откройте заказ и внесите их там/
@@ -1465,6 +1494,11 @@ test('a pattern key from intake is kept on the order', async ({ page, request })
 	await expect(popover).toBeHidden();
 	// The popover closed, the sheet stayed.
 	await expect(field).toHaveText('Задан, 4 точки');
+	await field.click();
+	await popover.getByRole('button', { name: 'Сбросить' }).click();
+	await popover.getByRole('button', { name: 'Отмена', exact: true }).click();
+	await expect(popover).toBeHidden();
+	await expect(field).toHaveText('Задан, 4 точки');
 	await sheetOf(page)
 		.getByRole('button', { name: /^Принять/ })
 		.click();
@@ -1479,6 +1513,84 @@ test('a pattern key from intake is kept on the order', async ({ page, request })
 	await expect(panel.getByText('1 · 5 · 9 · 6')).toHaveCount(0);
 	await panel.getByRole('button', { name: 'Показать ключ' }).click();
 	await expect(panel.getByText('Ключ 1 · 5 · 9 · 6')).toBeVisible();
+});
+
+test('ключ 5×5 восстанавливается из черновика и меняется на 4×4 в панели заказа', async ({
+	page,
+	request
+}) => {
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await fillByHand(page, uniq('Проверка экрана'));
+	const field = sheetOf(page).getByRole('button', { name: 'Графический ключ', exact: true });
+	const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+	const point = (n: number) => grid.getByRole('button', { name: 'Точка ' + n, exact: true });
+	await field.click();
+	await grid.getByRole('radio', { name: '5×5' }).check();
+	await point(1).dragTo(point(25));
+	await expect(grid).toContainText('1 · 7 · 13 · 19 · 25');
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await expect(field).toContainText('5×5');
+	await page.keyboard.press('Escape');
+	await expect(sheetOf(page)).toBeHidden();
+	await openIntake(page);
+	await field.click();
+	await expect(grid.getByRole('radio', { name: '5×5' })).toBeChecked();
+	await expect(point(25)).toHaveText('5');
+	await grid.getByRole('button', { name: 'Отмена', exact: true }).click();
+	await acceptOrderOf(page).click();
+	const id = await acceptedNumber(page);
+	expect((await fetchOrder(request, id)).device_pattern).toBe('5:1,7,13,19,25');
+	await toastsOf(page).getByRole('button', { name: 'Открыть' }).click();
+	const panel = panelOf(page, id);
+	await panel.getByRole('button', { name: 'Сведения об устройстве' }).click();
+	await expect(panel.getByText('Ключ ••••')).toBeVisible();
+	await panel.getByRole('button', { name: 'Показать ключ' }).click();
+	await expect(panel).toContainText('5×5 · 1 · 7 · 13 · 19 · 25');
+	await panel.getByRole('button', { name: 'Изменить пароль…' }).click();
+	const edit = page.getByRole('dialog', { name: 'Пароль устройства', exact: true });
+	await edit.getByRole('button', { name: 'Графический ключ', exact: true }).click();
+	await grid.getByRole('radio', { name: '4×4' }).check();
+	await point(1).press('Space');
+	await point(16).press('Enter');
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await edit.getByRole('button', { name: /^Сохранить/ }).click();
+	await expect.poll(async () => (await fetchOrder(request, id)).device_pattern).toBe('4:1,6,11,16');
+});
+
+test.describe('Приём на телефоне', () => {
+	test.use({ viewport: { width: 360, height: 640 }, hasTouch: true });
+	test('узкий экран вмещает ключ 5×5 и меню приёма', async ({ page }) => {
+		await openIntake(page);
+		const sheet = sheetOf(page);
+		await sheet.getByRole('button', { name: 'Графический ключ', exact: true }).click();
+		const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+		await grid.getByRole('radio', { name: '5×5' }).check();
+		await expect(grid.getByRole('button', { name: 'Отмена', exact: true })).toBeInViewport({
+			ratio: 0.99
+		});
+		await expect(grid.getByRole('button', { name: 'Готово' })).toBeInViewport({ ratio: 0.99 });
+		for (const n of [5, 21]) {
+			const point = grid.getByRole('button', { name: 'Точка ' + n, exact: true });
+			await expect(point).toBeInViewport({ ratio: 0.99 });
+			await point.tap();
+		}
+		await expect(grid).toContainText('5 · 9 · 13 · 17 · 21');
+		await grid.getByRole('button', { name: 'Готово' }).click();
+		const cancel = sheet.getByRole('button', { name: 'Отмена', exact: true });
+		const accept = acceptOrderOf(page);
+		await expect(cancel).toBeVisible();
+		await expect
+			.poll(async () => Math.abs((await cancel.boundingBox())!.y - (await accept.boundingBox())!.y))
+			.toBeLessThan(1);
+		await expect(sheet.getByRole('button', { name: 'Варианты приёма' })).toBeInViewport({
+			ratio: 0.99
+		});
+		await sheet.getByRole('button', { name: 'Варианты приёма' }).click();
+		await expect(page.getByRole('menuitem', { name: 'Без печати' })).toBeInViewport({
+			ratio: 0.99
+		});
+	});
 });
 
 test('completeness is picked from a list, the most used first', async ({ page, request }) => {

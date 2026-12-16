@@ -171,16 +171,22 @@ test('приём с дефектом, фото с кадрированием и 
 	const created = page.waitForResponse(
 		(r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/orders')
 	);
-	const act = intake.getByRole('switch', { name: 'Акт приёма' });
-	if (await act.isChecked()) await act.click();
-	await intake.getByRole('switch', { name: 'Чек-лист' }).click();
+	const options = intake.getByRole('button', { name: 'Варианты приёма' });
+	await options.click();
+	const checklist = page.getByRole('menuitemcheckbox', { name: 'Чек-лист' });
+	await checklist.click();
+	await expect(checklist).toBeChecked();
+	await page.keyboard.press('Escape');
 	await intake.getByRole('button', { name: 'Ещё устройство' }).click();
 	const { id } = await (await created).json();
 	const printed = page.getByRole('dialog', { name: 'Чек-лист при приёме · № ' + id });
 	await expect(printed.getByRole('img')).toHaveCount(2);
 	await page.keyboard.press('Escape');
 	await expect(printed).toBeHidden();
-	await expect(intake.getByRole('switch', { name: 'Чек-лист' })).toHaveCount(0);
+	await options.click();
+	await expect(page.getByRole('menu')).toBeVisible();
+	await expect(checklist).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	await inspect(page);
 	await expect(progress(page)).toContainText('Проверено 0 из');
 	await dialog.getByRole('button', { name: /Фото дефектов/ }).click();

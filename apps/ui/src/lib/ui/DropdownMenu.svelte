@@ -7,6 +7,8 @@
 				description?: string;
 				icon?: Component;
 				shortcut?: string;
+				/** Пункт с отметкой оставляет меню открытым для следующего действия. */
+				checked?: boolean;
 				onselect: () => void;
 				disabled?: boolean;
 				danger?: boolean;
@@ -38,6 +40,8 @@
 
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
+	import Square from '@lucide/svelte/icons/square';
+	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import Kbd from './Kbd.svelte';
@@ -64,23 +68,43 @@
 
 {#snippet menuItem(item: Action)}
 	{@const Icon = item.icon}
-	<DropdownMenu.Item
-		class="mw-option mw-menu-item"
-		data-danger={item.danger ? '' : undefined}
-		disabled={item.disabled}
-		textValue={item.label}
-		onSelect={async () => {
-			// Меню сначала возвращает фокус своей кнопке. Затем диалог, открытый пунктом, заберёт его.
-			await tick();
-			item.onselect();
-		}}
-	>
-		{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
-		<span class="mw-menu-label"
-			>{item.label}{#if item.description}<span class="mw-hint">{item.description}</span>{/if}</span
+	{#if item.checked !== undefined}
+		<DropdownMenu.CheckboxItem
+			class="mw-option mw-menu-item"
+			checked={item.checked}
+			disabled={item.disabled}
+			textValue={item.label}
+			closeOnSelect={false}
+			onCheckedChange={item.onselect}
 		>
-		{#if item.shortcut}<Kbd shortcut={item.shortcut} />{/if}
-	</DropdownMenu.Item>
+			{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
+			<span class="mw-menu-label">{item.label}</span>
+			{#if item.checked}
+				<SquareCheck class="mw-menu-checked" size={16} aria-hidden="true" />
+			{:else}
+				<Square size={16} aria-hidden="true" />
+			{/if}
+		</DropdownMenu.CheckboxItem>
+	{:else}
+		<DropdownMenu.Item
+			class="mw-option mw-menu-item"
+			data-danger={item.danger ? '' : undefined}
+			disabled={item.disabled}
+			textValue={item.label}
+			onSelect={async () => {
+				// Меню сначала возвращает фокус своей кнопке. Затем диалог, открытый пунктом, заберёт его.
+				await tick();
+				item.onselect();
+			}}
+		>
+			{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
+			<span class="mw-menu-label"
+				>{item.label}{#if item.description}<span class="mw-hint">{item.description}</span
+					>{/if}</span
+			>
+			{#if item.shortcut}<Kbd shortcut={item.shortcut} />{/if}
+		</DropdownMenu.Item>
+	{/if}
 {/snippet}
 
 <DropdownMenu.Root bind:open>
@@ -118,6 +142,9 @@
 		justify-content: flex-start;
 		gap: var(--space-2);
 		font-weight: 500;
+	}
+	:global(.mw-menu-item .mw-menu-checked) {
+		color: var(--accent-text);
 	}
 	:global(.mw-menu-item[data-danger]) {
 		color: var(--danger-text);

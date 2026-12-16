@@ -70,6 +70,20 @@ async function openList(name: string) {
 	return box;
 }
 
+it('сохраняет обычный комплект приёмки на этом компьютере независимо от принтеров', async () => {
+	render(Page);
+	const act = screen.getByRole('switch', { name: 'Акт приёма' });
+	const sticker = screen.getByRole('switch', { name: 'Наклейка' });
+	expect(act).toBeChecked();
+	expect(sticker).not.toBeChecked();
+	await userEvent.click(sticker);
+	await userEvent.click(act);
+	expect(JSON.parse(localStorage.getItem(PRINT_KEY)!).onIntake).toEqual({
+		act: false,
+		sticker: true
+	});
+});
+
 describe('in a browser', () => {
 	it('explains printing through a PDF; no printers and no copies, no question to the program', () => {
 		render(Page);
