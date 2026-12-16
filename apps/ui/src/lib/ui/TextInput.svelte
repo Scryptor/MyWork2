@@ -22,6 +22,9 @@
 		autofocus = false,
 		inputmode,
 		autocomplete,
+		autocapitalize,
+		autocorrect,
+		spellcheck,
 		maxlength,
 		name,
 		oninput,
@@ -51,6 +54,9 @@
 		inputmode?: HTMLInputAttributes['inputmode'];
 		/** For a password manager: `username`, `current-password`, `new-password`. */
 		autocomplete?: HTMLInputAttributes['autocomplete'];
+		autocapitalize?: HTMLInputAttributes['autocapitalize'];
+		autocorrect?: HTMLInputAttributes['autocorrect'];
+		spellcheck?: HTMLInputAttributes['spellcheck'];
 		maxlength?: number;
 		name?: string;
 		oninput?: (v: string) => void;
@@ -92,6 +98,9 @@
 				{autofocus}
 				{inputmode}
 				{autocomplete}
+				{autocapitalize}
+				{autocorrect}
+				{spellcheck}
 				{maxlength}
 				{name}
 				aria-describedby={f.describedBy}

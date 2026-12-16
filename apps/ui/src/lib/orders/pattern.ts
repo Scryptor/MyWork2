@@ -1,53 +1,74 @@
-// The unlock pattern of a device (plan 8.2, decision 4): the points of a 3 × 3 grid numbered 1–9 left to
-// right, top to bottom, as text in the order they were entered — «1596». Empty: no pattern.
-
-/** A pattern has at least this many points: fewer is not one yet. */
+/** Точки нумеруются по строкам слева направо. Старые ключи 3×3 остаются строками «1596». */
 export const PATTERN_MIN_POINTS = 4;
+export const PATTERN_SIZES = [3, 4, 5] as const;
+export type PatternSize = (typeof PATTERN_SIZES)[number];
 
-/** The points of the grid, in rows. */
-export const PATTERN_POINTS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-
-/** Row and column of a point, from 0. */
-const cell = (point: number) => [Math.floor((point - 1) / 3), (point - 1) % 3] as const;
-
-/**
- * The point a straight step from `a` to `b` goes over: the middle of a row, a column or a diagonal;
- * null for a neighbour or a knight step.
- */
-function between(a: number, b: number): number | null {
-	const [ra, ca] = cell(a);
-	const [rb, cb] = cell(b);
-	if ((ra + rb) % 2 !== 0 || (ca + cb) % 2 !== 0) return null;
-	const mid = ((ra + rb) / 2) * 3 + (ca + cb) / 2 + 1;
-	return mid === a || mid === b ? null : mid;
+export function patternSize(value: string): PatternSize {
+	if (value.startsWith('4:')) return 4;
+	if (value.startsWith('5:')) return 5;
+	return 3;
 }
 
-const isPoint = (p: number) => Number.isInteger(p) && p >= 1 && p <= 9;
+export const gridLabel = (size: PatternSize) => `${size}×${size}`;
 
-/**
- * The pattern with one more point. A step over a point not in the pattern yet takes it first, as on
- * Android (1 → 3 is «123»); a point already in the pattern changes nothing.
- */
-export function addPoint(value: string, point: number): string {
-	if (!isPoint(point) || value.includes(String(point))) return value;
-	const last = Number(value.at(-1));
-	const mid = isPoint(last) ? between(last, point) : null;
-	const over = mid !== null && !value.includes(String(mid)) ? String(mid) : '';
-	return `${value}${over}${point}`;
+/** Читает и незавершённый рисунок. Двузначные номера остаются целыми. */
+export function patternPoints(value: string): number[] {
+	return (patternSize(value) === 3 ? [...value] : value.slice(2).split(',')).map(Number);
 }
 
-/** The pattern as text for people: «1 · 5 · 9 · 6», as in the documents; empty — empty. */
+function encode(points: number[], size: PatternSize): string {
+	if (points.length === 0) return '';
+	return size === 3 ? points.join('') : `${size}:${points.join(',')}`;
+}
+
+const isPoint = (p: number, size: PatternSize) => Number.isInteger(p) && p >= 1 && p <= size * size;
+
+/** На прямом отрезке добавляем все ещё не выбранные точки в направлении движения. */
+export function addPoint(value: string, point: number, size = patternSize(value)): string {
+	const points = patternPoints(value);
+	if (!isPoint(point, size) || points.includes(point)) return value;
+	const last = points.at(-1);
+	if (last !== undefined) {
+		const row = Math.floor((last - 1) / size);
+		const col = (last - 1) % size;
+		const dr = Math.floor((point - 1) / size) - row;
+		const dc = ((point - 1) % size) - col;
+		const steps = Math.max(Math.abs(dr), Math.abs(dc));
+		for (let i = 1; i < steps; i++) {
+			const r = row + (dr * i) / steps;
+			const c = col + (dc * i) / steps;
+			if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
+			const mid = r * size + c + 1;
+			if (!points.includes(mid)) points.push(mid);
+		}
+	}
+	points.push(point);
+	return encode(points, size);
+}
+
+export function undoPoint(value: string): string {
+	return encode(patternPoints(value).slice(0, -1), patternSize(value));
+}
+
 export function patternText(value: string): string {
-	return [...value].join(' · ');
+	const size = patternSize(value);
+	const text = patternPoints(value).join(' · ');
+	return size === 3 ? text : `${gridLabel(size)} · ${text}`;
 }
 
-/** The pattern has enough points to be kept. */
+/** Те же ограничения и однозначная запись, что в mw_domain::pattern. */
 export function patternReady(value: string): boolean {
-	return value.length >= PATTERN_MIN_POINTS;
+	const size = patternSize(value);
+	const points = patternPoints(value);
+	return (
+		points.length >= PATTERN_MIN_POINTS &&
+		points.length <= size * size &&
+		points.every((p) => isPoint(p, size)) &&
+		new Set(points).size === points.length &&
+		encode(points, size) === value
+	);
 }
 
-/** What the server takes: empty, or 4 to 9 points 1–9 without repeats. */
 export function isPattern(value: string): boolean {
-	if (value === '') return true;
-	return /^[1-9]{4,9}$/.test(value) && new Set(value).size === value.length;
+	return value === '' || patternReady(value);
 }

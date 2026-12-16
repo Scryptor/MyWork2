@@ -177,19 +177,17 @@ fn data_json(data: &DocumentData, barcode: Option<&str>, logo: bool, qr: &[&str]
         .collect();
     let mut root = Map::new();
     // Only a valid unlock pattern becomes coordinates. Its text is still available as a field.
-    let pattern = values
+    let (side, sequence) = values
         .get("order.pattern")
+        .filter(|_| !data.blank)
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .replace(" · ", "");
-    let points = if !data.blank && mw_domain::pattern::validate_pattern(&pattern).is_ok() {
-        pattern
-            .bytes()
-            .map(|digit| Value::from(digit - b'1'))
-            .collect()
-    } else {
-        Vec::new()
-    };
+        .and_then(mw_domain::pattern::pattern_from_text)
+        .unwrap_or((3, Vec::new()));
+    let points = sequence
+        .into_iter()
+        .map(|point| Value::from(point - 1))
+        .collect();
+    root.insert("pattern_side".to_owned(), Value::from(side));
     root.insert("pattern".to_owned(), Value::Array(points));
     root.insert("values".to_owned(), Value::Object(values));
     root.insert(
@@ -268,13 +266,14 @@ const PRELUDE: &str = r#"#set par(leading: 0.5em, spacing: 0.8em)
 #let unlock-pattern(side, where) = {
   let points = data.pattern
   if points.len() > 0 and side > 0pt {
-    let step = side / 3
-    let pos(p) = ((calc.rem(p, 3) + 0.5) * step, (calc.div-euclid(p, 3) + 0.5) * step)
+    let n = data.pattern_side
+    let step = side / n
+    let pos(p) = ((calc.rem(p, n) + 0.5) * step, (calc.div-euclid(p, n) + 0.5) * step)
     block(width: 100%, align(where, block(width: side, height: side, {
       for (a, b) in points.windows(2) {
         place(top + left, line(start: pos(a), end: pos(b), stroke: step * 0.07))
       }
-      for p in range(9) {
+      for p in range(n * n) {
         let (x, y) = pos(p)
         if p not in points {
           let r = step * 0.09
@@ -285,7 +284,7 @@ const PRELUDE: &str = r#"#set par(leading: 0.5em, spacing: 0.8em)
         let (x, y) = pos(p)
         let r = step * 0.31
         place(top + left, dx: x - r, dy: y - r, circle(radius: r, inset: 0pt, fill: black,
-          align(center + horizon, text(fill: white, size: step * 0.43, weight: "bold", str(i + 1)))))
+          align(center + horizon, text(fill: white, size: step * (if i >= 9 { 0.34 } else { 0.43 }), weight: "bold", str(i + 1)))))
       }
     })))
   }

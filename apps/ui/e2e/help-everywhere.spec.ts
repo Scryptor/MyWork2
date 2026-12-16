@@ -44,8 +44,11 @@ test('the intake explains the IMEI lookup, the chips and the money', async ({ pa
 	// Esc closed the hint only: the sheet and what is typed stay.
 	await expect(sheet).toBeVisible();
 	await expectHint(page, sheet, 'Комплектность', 'чаще встречаются в заказах');
+	await page.keyboard.press('Alt+Digit1');
+	await expect(sheet.getByRole('textbox', { name: /^Неисправность/ })).toBeFocused();
 	await expectHint(page, sheet, 'Частые неисправности', 'Неисправности');
-	for (const name of ['Пометка', 'Статус', 'Гарантия', 'Оценка от', 'Предоплата']) {
+	await expect(sheet.getByRole('combobox', { name: 'Гарантия' })).toHaveCount(0);
+	for (const name of ['Пометка', 'Статус', 'Оценка от', 'Предоплата']) {
 		await expect(sheet.getByRole('button', { name: `Что такое «${name}»` })).toBeVisible();
 	}
 	await expect(sheet).toBeVisible();

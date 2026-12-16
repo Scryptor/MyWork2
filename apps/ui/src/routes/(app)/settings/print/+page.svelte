@@ -28,6 +28,7 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -215,6 +216,27 @@
 <Card>
 	<div class="fields">
 		<p class="note">{ru.settings.thisComputer}</p>
+		<div class="field" role="group" aria-label={t.afterIntake}>
+			<span class="head">
+				<span class="label">{t.afterIntake}</span>
+				<HelpHint title={t.afterIntake} text={ru.help.intake.print} />
+			</span>
+			<div class="row">
+				<Switch
+					label={t.documents.intake_act}
+					bind:checked={
+						() => printSettings.onIntake.act, (act) => printSettings.set({ onIntake: { act } })
+					}
+				/>
+				<Switch
+					label={t.documents.sticker}
+					bind:checked={
+						() => printSettings.onIntake.sticker,
+						(sticker) => printSettings.set({ onIntake: { sticker } })
+					}
+				/>
+			</div>
+		</div>
 		{#if direct}
 			{#if printersError}<Callout tone="warning">{printersError}</Callout>{/if}
 			<div class="row">

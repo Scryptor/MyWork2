@@ -1,6 +1,16 @@
 <!-- Приёмка. Черновик хранится на этом устройстве, фотографии — на сервере под ключом черновика.
      «Ещё устройство» принимает заказ и оставляет того же клиента в новой форме. -->
 <script lang="ts">
+	import FileText from '@lucide/svelte/icons/file-text';
+	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import Printer from '@lucide/svelte/icons/printer';
+	import CircleCheckBig from '@lucide/svelte/icons/circle-check-big';
+	import Tag from '@lucide/svelte/icons/tag';
+	import Monitor from '@lucide/svelte/icons/monitor';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import Wallet from '@lucide/svelte/icons/wallet';
+	import Wrench from '@lucide/svelte/icons/wrench';
+	import Card from '#lib/ui/Card.svelte';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -58,13 +68,12 @@
 	import { modelDevice } from '#lib/checklists/suggestions.js';
 	import { printDocuments, openPreview } from '#lib/print/print.svelte.js';
 	import { printSettings } from '#lib/print/settings.svelte.js';
-	import { intakeCopyItems, type IntakeCopies } from '#lib/print/intake-copies.js';
+	import { intakeCopyItems } from '#lib/print/intake-copies.js';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ChipGroup from '#lib/ui/ChipGroup.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
-	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import MultiCombobox from '#lib/ui/MultiCombobox.svelte';
@@ -72,7 +81,6 @@
 	import Section from '#lib/ui/Section.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -112,19 +120,16 @@
 	import DeviceChoice from './DeviceChoice.svelte';
 	import IntakeAside from './IntakeAside.svelte';
 	import IntakePhotos, { MAX_INTAKE_PHOTOS } from './IntakePhotos.svelte';
-	import { intake, intakeDocuments, intakePrintOptions, printSheet } from './intake.svelte.js';
+	import {
+		intake,
+		intakePrintJob,
+		intakePrintOptions,
+		printSheet,
+		type IntakeAction
+	} from './intake.svelte.js';
 	import { loadDictionaries } from './ranking.js';
 
 	const t = ru.intake;
-	let intakeCopies = $state<IntakeCopies>();
-	const copiesLabel = $derived(
-		intakeCopies ? ru.print.intakeCopies[intakeCopies].label : ru.print.defaultCopies
-	);
-	const copyItems: MenuItem[] = [
-		...intakeCopyItems((copies) => (intakeCopies = copies)),
-		{ separator: true },
-		{ label: ru.print.defaultCopies, onselect: () => (intakeCopies = undefined) }
-	];
 	const NEXT_SHORTCUT = 'Mod+Shift+Enter';
 	const nextHint = shortcutHint(NEXT_SHORTCUT);
 	/** Pause after the last key before the draft is written and the suggestions are asked. */
@@ -189,8 +194,7 @@
 		'condition',
 		'malfunction',
 		'client_source',
-		'client_part',
-		'warranty'
+		'client_part'
 	] as const satisfies readonly DictionaryKind[];
 	type Kind = (typeof KINDS)[number];
 	/** Lists whose values most used in orders come first. */
@@ -235,7 +239,59 @@
 	 * at the next opening of the same draft.
 	 */
 	let media = $state.raw<Media | null>(null);
+	let showFrequent = $state(false);
 	let printChecklist = $state(false);
+	let stickerOverride = $state<boolean>();
+	const sticker = $derived(stickerOverride ?? printSettings.onIntake.sticker);
+	const actLabel = $derived(
+		draft.device?.warranty ? ru.print.documents.warranty_intake_act : ru.print.documents.intake_act
+	);
+	const acceptHint = $derived(
+		[
+			printSettings.onIntake.act && actLabel,
+			sticker && ru.print.documents.sticker,
+			printChecklist && t.checklist
+		]
+			.filter(Boolean)
+			.join(' · ') || t.withoutPrint
+	);
+	const printItems = $derived.by<MenuItem[]>(() => {
+		const run = (action: IntakeAction) => void accept('close', action);
+		const choices: MenuItem[] = draft.device?.warranty
+			? [{ label: actLabel, icon: FileText, onselect: () => run('act') }]
+			: [{ heading: actLabel }, ...intakeCopyItems(run)];
+		choices.push(
+			{ separator: true },
+			{ heading: t.printExtras },
+			{
+				label: ru.print.documents.sticker,
+				icon: Tag,
+				checked: sticker,
+				onselect: () => (stickerOverride = !sticker)
+			}
+		);
+		if (draft.checklist)
+			choices.push({
+				label: t.checklist,
+				icon: ListChecks,
+				checked: printChecklist,
+				onselect: () => (printChecklist = !printChecklist)
+			});
+		choices.push({ separator: true });
+		if (sticker || printChecklist)
+			choices.push({
+				label:
+					sticker && printChecklist
+						? t.stickerAndChecklist
+						: sticker
+							? t.onlySticker
+							: t.onlyChecklist,
+				icon: Printer,
+				onselect: () => run('extras')
+			});
+		choices.push({ label: t.withoutPrint, icon: CircleCheckBig, onselect: () => run('none') });
+		return choices;
+	});
 	let mediaKey = '';
 	/** Keys whose photos need no deletion: sent with an order, or deleted already. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, nothing renders it
@@ -295,8 +351,9 @@
 	function startDraft(next: IntakeDraft) {
 		partnerOpen = Boolean(next.partnerOrderNumber.trim());
 		editingDate = false;
+		showFrequent = false;
 		printChecklist = false;
-		intakeCopies = undefined;
+		stickerOverride = undefined;
 		next.owner = app.me.user_id;
 		// В черновике или настройках мог остаться другой мастер.
 		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
@@ -412,6 +469,7 @@
 		draft.checklist = null;
 		draft.templateChange = null;
 		printChecklist = false;
+		stickerOverride = undefined;
 		draft.attempt = null;
 		draft.acceptedAs = null;
 		photosOf(draft.key);
@@ -638,14 +696,12 @@
 	const brandItems = $derived(items(mergeSuggestions(dictionaries.brand, brands.values)));
 	const modelItems = $derived(items(models.values));
 	const colorItems = $derived(items(dictionaries.color));
+	const canPrepay = $derived(app.can('cash') && !draft.device?.warranty);
 	const canAssignMaster = $derived(app.can('order_master_assign'));
 	const masterOptions = $derived(
 		canAssignMaster || (!Array.isArray(masters) && draft.masterId !== null)
 			? { items: masterChoices(masters, draft.masterId), disabled: false }
 			: orderMasterChoices(masters, canAssignMaster, app.me.user_id)
-	);
-	const warrantyItems = $derived(
-		items(mergeSuggestions(dictionaries.warranty, [app.settings.default_warranty]))
 	);
 	// Values of the draft stay in the lists even when the dictionary no longer has them.
 	const completeness = $derived(mergeSuggestions(dictionaries.completeness, draft.completeness));
@@ -660,6 +716,12 @@
 		mergeSuggestions(dictionaries.malfunction.slice(0, FREQUENT), draft.malfunctionChips)
 	);
 	const selectedFrequent = $derived(selectedMalfunctions(draft.malfunction, frequent));
+	function focusMalfunction() {
+		// При переходе с клавиатуры нет клика за пределами подсказок устройства.
+		// Закрываем их, чтобы они не перекрывали описание и кнопки приёма.
+		layers.dismissPopups();
+		showFrequent = true;
+	}
 	function editMalfunction(text: string) {
 		draft.malfunction = text;
 		draft.malfunctionChips = selectedMalfunctions(text, frequent);
@@ -708,7 +770,7 @@
 	}
 
 	/** Обе кнопки отправляют один и тот же заказ. Продолжить можно только в отправившей его форме. */
-	async function accept(after: 'close' | 'next' = 'close') {
+	async function accept(after: 'close' | 'next' = 'close', action: IntakeAction = 'default') {
 		if (!formElement || !layers.takesInput(formElement)) return;
 		// В раскрытом выборе обе комбинации с Enter подтверждают только дату.
 		if (editingDate) return applyDate(dateValue);
@@ -754,9 +816,12 @@
 		const request = toNewOrder(form, point);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
-		const documents = intakeDocuments(printSettings.onIntake, !!form.device?.warranty);
-		const copies = intakeCopies;
-		const checkPreview = printChecklist && !!form.checklist;
+		const job = intakePrintJob(
+			{ act: printSettings.onIntake.act, sticker },
+			action,
+			!!form.device?.warranty,
+			printChecklist && !!form.checklist
+		);
 		const templateChange = app.can('settings_manage') ? form.templateChange : null;
 		const photos = media;
 		// Ждём отправку файлов и отложенные удаления, в том числе при немедленном приёме после QR.
@@ -852,11 +917,15 @@
 				action: { label: t.open, run: () => void orderPanel.open(id) }
 			});
 		}
-		// The switches «Акт приёма» and «Наклейка»: the order is saved, a failure to print is only told.
+		// Ошибка печати не отменяет созданный заказ.
 		const printing = intakePrintOptions(printSheet(answer.current, sheet, intake.isOpen), replayed);
 		if (printing !== null) {
-			void printDocuments(documents, { orderId: id, intakeCopies: copies }, printing).then(() => {
-				if (checkPreview && order.checklist)
+			void printDocuments(
+				job.documents,
+				{ orderId: id, intakeCopies: job.intakeCopies },
+				printing
+			).then(() => {
+				if (job.checklist && !printing.noPreview && order.checklist)
 					openPreview('intake_act', { orderId: id, checklist: 'intake' }, undefined, 1);
 			});
 		}
@@ -938,7 +1007,7 @@
 			(e) => {
 				if (!e.repeat) void accept('next');
 			},
-			// В открытом выборе могут оставаться неподтверждённые данные, например графический ключ.
+			// Пока открыт список, выбор может быть ещё не подтверждён.
 			{ allowInFields: true, allowWithOverlay: true, when: () => layers.topKind !== 'popup' }
 		);
 		return () => {
@@ -951,206 +1020,236 @@
 {#snippet fields()}
 	<div class="layout" inert={editingDate}>
 		<div class="form" bind:this={formElement} inert={intake.formLocked}>
-			<div class="client-step">
-				<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
-				{#if app.settings.show_partner_order_number !== false}
-					{#if partnerOpen}
-						<TextInput
-							label={ru.order.partnerNumber}
-							placeholder={ru.order.partnerPlaceholder}
-							hint={ru.order.partnerHint}
-							autocomplete="off"
-							bind:ref={partnerInput}
-							bind:value={draft.partnerOrderNumber}
+			<Card padding="sm"
+				><div class="client-step">
+					<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
+					{#if app.settings.show_partner_order_number !== false}
+						{#if partnerOpen}
+							<TextInput
+								label={ru.order.partnerNumber}
+								placeholder={ru.order.partnerPlaceholder}
+								hint={ru.order.partnerHint}
+								autocomplete="off"
+								bind:ref={partnerInput}
+								bind:value={draft.partnerOrderNumber}
+							>
+								{#snippet suffix()}
+									{#if !draft.partnerOrderNumber.trim()}
+										<IconButton
+											size="sm"
+											icon={ChevronUp}
+											label={ru.order.hidePartnerNumber}
+											onclick={() => (partnerOpen = false)}
+										/>
+									{/if}
+								{/snippet}
+							</TextInput>
+						{:else}
+							<div class="partner-add">
+								<Button size="sm" variant="ghost" icon={Plus} onclick={openPartner}>
+									{ru.order.partnerNumber}
+								</Button>
+							</div>
+						{/if}
+					{:else if draft.partnerOrderNumber.trim()}
+						<span class="partner-saved"
+							>{ru.order.partnerOrder(draft.partnerOrderNumber.trim())}</span
 						>
-							{#snippet suffix()}
-								{#if !draft.partnerOrderNumber.trim()}
-									<IconButton
-										size="sm"
-										icon={ChevronUp}
-										label={ru.order.hidePartnerNumber}
-										onclick={() => (partnerOpen = false)}
-									/>
-								{/if}
-							{/snippet}
-						</TextInput>
-					{:else}
-						<div class="partner-add">
-							<Button size="sm" variant="ghost" icon={Plus} onclick={openPartner}>
-								{ru.order.partnerNumber}
-							</Button>
-						</div>
 					{/if}
-				{:else if draft.partnerOrderNumber.trim()}
-					<span class="partner-saved">{ru.order.partnerOrder(draft.partnerOrderNumber.trim())}</span
-					>
-				{/if}
-			</div>
-
-			<Section title={t.device}>
-				{#snippet actions()}
-					{#if media}
-						<ChecklistButton
-							{media}
-							draft={draft.checklist}
-							templateChange={draft.templateChange}
-							device={draft.deviceType}
-							brand={draft.brand}
-							model={draft.model}
-							locked={intake.submitting || draft.acceptedAs !== null}
-							uploadsBlocked={photosBlocked() ?? undefined}
-							onadd={keep}
-							ondraft={(value, change) => {
-								draft.checklist = value;
-								draft.templateChange = change;
-								rememberDevice();
-								if (!value) printChecklist = false;
-								keep();
-							}}
+				</div>
+			</Card>
+			<Card padding="sm"
+				><Section title={t.device} icon={Monitor} region>
+					{#snippet actions()}
+						{#if media}
+							<ChecklistButton
+								{media}
+								draft={draft.checklist}
+								templateChange={draft.templateChange}
+								device={draft.deviceType}
+								brand={draft.brand}
+								model={draft.model}
+								locked={intake.submitting || draft.acceptedAs !== null}
+								uploadsBlocked={photosBlocked() ?? undefined}
+								onadd={keep}
+								ondraft={(value, change) => {
+									draft.checklist = value;
+									draft.templateChange = change;
+									rememberDevice();
+									if (!value) printChecklist = false;
+									keep();
+								}}
+							/>
+						{/if}
+					{/snippet}
+					{#if draft.device}<DeviceChoice
+							bind:draft
+							revision={deviceRevision}
+							onopen={openOrder}
+						/>{/if}
+					<div class="grid three names">
+						<Combobox
+							id={FIELDS.deviceType}
+							label={t.deviceType}
+							required
+							items={typeItems}
+							bind:value={() => draft.deviceType, (v) => editDevice('deviceType', v)}
+							onblur={rememberDevice}
+							onselect={rememberDevice}
+							error={errors.deviceType}
+						/>
+						<Combobox
+							id={FIELDS.brand}
+							label={t.brand}
+							required={strict}
+							items={brandItems}
+							bind:value={() => draft.brand, (v) => editDevice('brand', v)}
+							onblur={rememberDevice}
+							onselect={rememberDevice}
+							error={errors.brand}
+						/>
+						<Combobox
+							id={FIELDS.model}
+							label={t.model}
+							required={strict}
+							items={modelItems}
+							bind:value={() => draft.model, (v) => editDevice('model', v)}
+							onblur={rememberDevice}
+							onselect={rememberDevice}
+							error={errors.model}
+						/>
+					</div>
+					{#if draft.templateChange && hasTemplateChanges(draft.templateChange, draft.checklist?.template) && app.can('settings_manage') && !draft.acceptedAs}
+						<Checkbox
+							label={templateChangeLabel(
+								draft.templateChange.source,
+								modelDevice(draft.deviceType, draft.brand, draft.model)
+							)}
+							hint={draft.templateChange.deviceChanged
+								? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
+								: 'Для всей мастерской. Отметки, комментарии и фото останутся в заказе.'}
+							bind:checked={
+								() => !!draft.templateChange?.enabled,
+								(enabled) => {
+									if (draft.templateChange)
+										draft.templateChange = { source: draft.templateChange.source, enabled };
+								}
+							}
 						/>
 					{/if}
-				{/snippet}
-				{#if draft.device}<DeviceChoice
-						bind:draft
-						revision={deviceRevision}
-						onopen={openOrder}
-					/>{/if}
-				<div class="grid three names">
-					<Combobox
-						id={FIELDS.deviceType}
-						label={t.deviceType}
-						required
-						items={typeItems}
-						bind:value={() => draft.deviceType, (v) => editDevice('deviceType', v)}
-						onblur={rememberDevice}
-						onselect={rememberDevice}
-						error={errors.deviceType}
-					/>
-					<Combobox
-						id={FIELDS.brand}
-						label={t.brand}
-						required={strict}
-						items={brandItems}
-						bind:value={() => draft.brand, (v) => editDevice('brand', v)}
-						onblur={rememberDevice}
-						onselect={rememberDevice}
-						error={errors.brand}
-					/>
-					<Combobox
-						id={FIELDS.model}
-						label={t.model}
-						required={strict}
-						items={modelItems}
-						bind:value={() => draft.model, (v) => editDevice('model', v)}
-						onblur={rememberDevice}
-						onselect={rememberDevice}
-						error={errors.model}
-					/>
-				</div>
-				{#if draft.templateChange && hasTemplateChanges(draft.templateChange, draft.checklist?.template) && app.can('settings_manage') && !draft.acceptedAs}
+					{#if intake.isOpen && draft.model.trim() && app.can('stock_view')}
+						<CompatibleParts brand={draft.brand} model={draft.model} />
+					{/if}
+					<!-- Two by two: «Графический ключ» beside «Пароль», no field alone on a row. -->
+					<div class="grid two">
+						<Combobox label={t.color} items={colorItems} bind:value={draft.color} />
+						<TextInput
+							label={t.serial}
+							help={ru.help.intake.serial}
+							autocomplete="off"
+							bind:value={draft.serial}
+						/>
+						<TextInput
+							label={t.password}
+							autocomplete="off"
+							autocapitalize="off"
+							autocorrect="off"
+							spellcheck={false}
+							bind:value={draft.password}
+						/>
+						<PatternField
+							label={t.pattern}
+							help={ru.help.intake.pattern}
+							value={draft.pattern}
+							onchange={(v) => (draft.pattern = v)}
+						/>
+					</div>
+					<div class="grid two">
+						<MultiCombobox
+							id={FIELDS.completeness}
+							label={t.completeness}
+							help={ru.help.intake.completeness}
+							placeholder={t.pickOrType}
+							options={completeness}
+							allowCustom
+							bind:selected={draft.completeness}
+							bind:pending={pending.completeness}
+							error={errors.completeness}
+							oncreate={(v) => remember('completeness', v)}
+						/>
+						<MultiCombobox
+							id={FIELDS.condition}
+							label={t.condition}
+							help={ru.help.intake.condition}
+							placeholder={t.pickOrType}
+							options={condition}
+							allowCustom
+							bind:selected={draft.condition}
+							bind:pending={pending.condition}
+							error={errors.condition}
+							oncreate={(v) => remember('condition', v)}
+						/>
+					</div>
 					<Checkbox
-						label={templateChangeLabel(
-							draft.templateChange.source,
-							modelDevice(draft.deviceType, draft.brand, draft.model)
-						)}
-						hint={draft.templateChange.deviceChanged
-							? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
-							: 'Для всей мастерской. Отметки, комментарии и фото останутся в заказе.'}
+						label={ru.order.fromClient}
 						bind:checked={
-							() => !!draft.templateChange?.enabled,
-							(enabled) => {
-								if (draft.templateChange)
-									draft.templateChange = { source: draft.templateChange.source, enabled };
-							}
+							() => draft.clientPart !== null, (checked) => (draft.clientPart = checked ? '' : null)
 						}
 					/>
-				{/if}
-				{#if intake.isOpen && draft.model.trim() && app.can('stock_view')}
-					<CompatibleParts brand={draft.brand} model={draft.model} />
-				{/if}
-				<!-- Two by two: «Графический ключ» beside «Пароль», no field alone on a row. -->
-				<div class="grid two">
-					<Combobox label={t.color} items={colorItems} bind:value={draft.color} />
-					<TextInput
-						label={t.serial}
-						help={ru.help.intake.serial}
-						autocomplete="off"
-						bind:value={draft.serial}
-					/>
-					<TextInput
-						label={t.password}
-						type="password"
-						revealable
-						autocomplete="off"
-						bind:value={draft.password}
-					/>
-					<PatternField
-						label={t.pattern}
-						help={ru.help.intake.pattern}
-						value={draft.pattern}
-						onchange={(v) => (draft.pattern = v)}
-					/>
-				</div>
-				<div class="grid two">
-					<MultiCombobox
-						id={FIELDS.completeness}
-						label={t.completeness}
-						help={ru.help.intake.completeness}
-						placeholder={t.pickOrType}
-						options={completeness}
-						allowCustom
-						bind:selected={draft.completeness}
-						bind:pending={pending.completeness}
-						error={errors.completeness}
-						oncreate={(v) => remember('completeness', v)}
-					/>
-					<MultiCombobox
-						id={FIELDS.condition}
-						label={t.condition}
-						help={ru.help.intake.condition}
-						placeholder={t.pickOrType}
-						options={condition}
-						allowCustom
-						bind:selected={draft.condition}
-						bind:pending={pending.condition}
-						error={errors.condition}
-						oncreate={(v) => remember('condition', v)}
-					/>
-				</div>
-				<Checkbox
-					label={ru.order.fromClient}
-					bind:checked={
-						() => draft.clientPart !== null, (checked) => (draft.clientPart = checked ? '' : null)
-					}
-				/>
-				{#if draft.clientPart !== null}
-					<Select
-						label={ru.order.clientPart}
-						items={clientParts}
-						bind:value={() => draft.clientPart, (value) => (draft.clientPart = value ?? '')}
-					/>
-				{/if}
-			</Section>
-
-			<Section title={t.malfunction}>
-				<Textarea
-					id={FIELDS.malfunction}
-					label={t.malfunction}
-					focusShortcut={workspaceKeys.value.malfunction}
-					required
-					bind:value={() => draft.malfunction, editMalfunction}
-					error={errors.malfunction}
-				/>
-				{#if frequent.length > 0}
-					<ChipGroup
-						label={t.frequent}
-						help={ru.help.intake.frequent}
-						options={frequent}
-						bind:selected={() => selectedFrequent, chooseMalfunctions}
-					/>
-				{/if}
-			</Section>
-
+					{#if draft.clientPart !== null}
+						<Select
+							label={ru.order.clientPart}
+							items={clientParts}
+							bind:value={() => draft.clientPart, (value) => (draft.clientPart = value ?? '')}
+						/>
+					{/if}
+				</Section>
+			</Card>
+			<Card padding="sm"
+				><Section title={ru.order.repair} icon={Wrench} region>
+					<div onfocusin={focusMalfunction}>
+						<Textarea
+							id={FIELDS.malfunction}
+							label={t.malfunction}
+							focusShortcut={workspaceKeys.value.malfunction}
+							required
+							bind:value={() => draft.malfunction, editMalfunction}
+							error={errors.malfunction}
+						/>
+					</div>
+					{#if showFrequent && frequent.length > 0}
+						<div class="frequent">
+							<div>
+								<ChipGroup
+									label={t.frequent}
+									help={ru.help.intake.frequent}
+									options={frequent}
+									bind:selected={() => selectedFrequent, chooseMalfunctions}
+								/>
+							</div>
+						</div>{/if}
+					<div class="grid two">
+						<Select
+							label={t.master}
+							items={masterOptions.items}
+							disabled={masterOptions.disabled}
+							bind:value={() => masterValue(draft.masterId), (v) => (draft.masterId = masterOf(v))}
+						/>
+						{#if draft.device?.warranty}
+							<span>{ru.devices.pending}</span>
+						{:else}
+							<Select
+								id={FIELDS.status}
+								label={t.status}
+								help={ru.help.intake.status}
+								items={statusItems}
+								bind:value={draft.statusId}
+								error={errors.status}
+							/>
+						{/if}
+					</div>
+				</Section></Card
+			>
 			{#if media}
 				<IntakePhotos
 					used={draft.checklist?.photos.map((p) => p.attachment_id) ?? []}
@@ -1161,72 +1260,54 @@
 				/>
 			{/if}
 
-			<Section title={t.work}>
-				<div class="grid three">
-					<Select
-						label={t.master}
-						items={masterOptions.items}
-						disabled={masterOptions.disabled}
-						bind:value={() => masterValue(draft.masterId), (v) => (draft.masterId = masterOf(v))}
-					/>
-					{#if draft.device?.warranty}
-						<span>{ru.devices.pending}</span>
-					{:else}
-						<Select
-							id={FIELDS.status}
-							label={t.status}
-							help={ru.help.intake.status}
-							items={statusItems}
-							bind:value={draft.statusId}
-							error={errors.status}
-						/>
-						<Combobox
-							label={t.warranty}
-							help={ru.help.order.warranty}
-							items={warrantyItems}
-							bind:value={draft.warranty}
-						/>
-					{/if}
-					{#each MONEY_KEYS as key (key)}
-						{#if key !== 'prepayment' || (app.can('cash') && !draft.device?.warranty)}
-							<MoneyInput
-								id={MONEY_FIELDS[key].id}
-								label={MONEY_FIELDS[key].label}
-								help={MONEY_FIELDS[key].help}
-								bind:value={
-									() => draft[key],
-									(value) => {
-										if (key === 'prepayment' && !draft.prepayment && value && !draft.paymentTime)
-											draft.paymentTime = suggestPaymentTime(draft, serverClock.now());
-										draft[key] = value;
+			<Card padding="sm">
+				<Section title={ru.order.money} icon={Wallet} region>
+					<div class="grid" class:three={canPrepay} class:two={!canPrepay}>
+						{#each MONEY_KEYS as key (key)}
+							{#if key !== 'prepayment' || canPrepay}
+								<MoneyInput
+									id={MONEY_FIELDS[key].id}
+									label={MONEY_FIELDS[key].label}
+									help={MONEY_FIELDS[key].help}
+									bind:value={
+										() => draft[key],
+										(value) => {
+											if (key === 'prepayment' && !draft.prepayment && value && !draft.paymentTime)
+												draft.paymentTime = suggestPaymentTime(draft, serverClock.now());
+											draft[key] = value;
+										}
 									}
-								}
-								bind:invalid={wrongMoney[key]}
-								error={errors[key]}
-							/>
+									bind:invalid={wrongMoney[key]}
+									error={errors[key]}
+								/>
+							{/if}
+						{/each}
+					</div>
+					{#if app.can('cash') && draft.prepayment}
+						{#if received}
+							<span class="payment-date num">{t.paymentDate(formatDay(received))}</span>
 						{/if}
-					{/each}
-				</div>
-				{#if app.can('cash') && draft.prepayment}
-					{#if received}
-						<span class="payment-date num">{t.paymentDate(formatDay(received))}</span>
-					{/if}
-					<PaymentFields
-						id={FIELDS.paymentTime}
-						bind:method={draft.paymentMethod}
-						bind:time={
-							() => draft.paymentTime,
-							(value) => {
-								if (value !== draft.paymentTime) draft.paymentTimeEdited = true;
-								draft.paymentTime = value;
+						<PaymentFields
+							id={FIELDS.paymentTime}
+							bind:method={draft.paymentMethod}
+							bind:time={
+								() => draft.paymentTime,
+								(value) => {
+									if (value !== draft.paymentTime) draft.paymentTimeEdited = true;
+									draft.paymentTime = value;
+								}
 							}
-						}
-						disabled={intake.submitting}
-						error={errors.paymentTime}
-					/>
-				{/if}
-				<Textarea label={t.comment} bind:value={draft.comment} />
-			</Section>
+							disabled={intake.submitting}
+							error={errors.paymentTime}
+						/>
+					{/if}
+				</Section></Card
+			>
+			<Card padding="sm"
+				><Section title={ru.order.service} icon={NotebookPen} region>
+					<Textarea label={t.comment} bind:value={draft.comment} />
+				</Section></Card
+			>
 		</div>
 
 		<IntakeAside
@@ -1330,7 +1411,7 @@
 		</div>
 	{/if}
 
-	<!-- Сбрасываем и внутреннее состояние полей (включая показ пароля), обновляем историю клиента. -->
+	<!-- Сбрасываем внутреннее состояние полей, обновляем историю клиента. -->
 	{#key draft}
 		{@render fields()}
 	{/key}
@@ -1344,47 +1425,7 @@
 				<Button size="sm" variant="ghost" onclick={() => openOrder(id)}>{t.open}</Button>
 			</p>
 		{/if}
-		<div class="start">
-			<!-- Before the buttons, so Tab comes to them first; Ctrl/⌘+Enter on a switch still accepts. -->
-			<div class="print" role="group" aria-label={ru.print.afterIntake}>
-				<Switch
-					label={draft.device?.warranty
-						? ru.print.documents.warranty_intake_act
-						: ru.print.documents.intake_act}
-					bind:checked={
-						() => printSettings.onIntake.act, (v) => printSettings.set({ onIntake: { act: v } })
-					}
-				/>
-				{#if printSettings.onIntake.act}
-					<DropdownMenu
-						items={copyItems}
-						label={draft.device?.warranty
-							? ru.print.documents.warranty_intake_act
-							: ru.print.documents.intake_act}
-					>
-						{#snippet trigger(props)}
-							<Button
-								{...props}
-								size="sm"
-								iconEnd={ChevronDown}
-								aria-label={ru.print.intakeCopiesLabel(copiesLabel)}
-								disabled={intake.formLocked}>{copiesLabel}</Button
-							>
-						{/snippet}
-					</DropdownMenu>
-				{/if}
-				<Switch
-					label={ru.print.documents.sticker}
-					bind:checked={
-						() => printSettings.onIntake.sticker,
-						(v) => printSettings.set({ onIntake: { sticker: v } })
-					}
-				/>
-				{#if draft.checklist}<Switch label="Чек-лист" bind:checked={printChecklist} />{/if}
-				<HelpHint title={ru.print.afterIntake} text={ru.help.intake.print} />
-			</div>
-			{#if !app.me.open_mode}<span class="receiver">{t.receiver(app.me.name)}</span>{/if}
-		</div>
+		{#if !app.me.open_mode}<span class="receiver">{t.receiver(app.me.name)}</span>{/if}
 		{#if intake.uploading}
 			<span class="sending" role="status">{t.uploadingPhotos}</span>
 		{:else if intake.submitting}
@@ -1392,23 +1433,38 @@
 		{/if}
 		<!-- The order on its way cannot be called back: «Отмена» waits for its answer. While it waits for
 		     its photos it has not gone yet. -->
-		<div class="actions">
+		<div class="actions" class:compact={display.value.layoutWidth < 320}>
 			<Button disabled={intake.submitting && !intake.uploading} onclick={cancel}>{t.cancel}</Button>
 			<Button
-				icon={Plus}
+				icon={display.phone ? undefined : Plus}
 				title={`${t.nextDeviceHint} (${nextHint.title})`}
 				aria-keyshortcuts={nextHint['aria-keyshortcuts']}
 				disabled={intake.submitting}
 				busy={intake.submitting && continuing}
 				onclick={() => void accept('next')}>{t.nextDevice}</Button
 			>
-			<Button
-				variant="primary"
-				shortcut={display.phone ? undefined : 'Mod+Enter'}
-				disabled={intake.submitting}
-				busy={intake.submitting && !continuing}
-				onclick={() => void accept()}>{t.accept}</Button
-			>
+			<div class="accept-group">
+				<Button
+					variant="primary"
+					title={acceptHint}
+					shortcut={display.phone ? undefined : 'Mod+Enter'}
+					disabled={intake.submitting}
+					busy={intake.submitting && !continuing}
+					onclick={() => void accept()}>{t.accept}</Button
+				>
+				<DropdownMenu items={printItems} label={t.options} submitWithForm>
+					{#snippet trigger(props)}
+						<Button
+							{...props}
+							aria-label={t.options}
+							title={t.options}
+							icon={ChevronDown}
+							variant="primary"
+							disabled={intake.submitting}
+						/>
+					{/snippet}
+				</DropdownMenu>
+			</div>
 		</div>
 	{/snippet}
 </Sheet>
@@ -1511,8 +1567,27 @@
 	.form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: var(--space-3);
 		min-width: 0;
+	}
+	.frequent {
+		display: grid;
+		animation: reveal var(--duration-normal) var(--ease-out);
+	}
+	.frequent > div {
+		min-height: 0;
+	}
+	@keyframes reveal {
+		from {
+			grid-template-rows: 0fr;
+			opacity: 0;
+			overflow: clip;
+		}
+		to {
+			grid-template-rows: 1fr;
+			opacity: 1;
+			overflow: clip;
+		}
 	}
 	.client-step {
 		display: grid;
@@ -1567,23 +1642,37 @@
 	.actions {
 		justify-content: flex-end;
 	}
-	/* The switches and the receiver on the left, the buttons on the right; a narrow footer puts the buttons
-	   on a line of their own. */
-	.start {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2) var(--space-4);
-		margin-inline-end: auto;
+	.accept-group {
+		display: inline-flex;
 	}
-	.print {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2) var(--space-4);
+	.accept-group :global(.btn:first-child) {
+		border-start-end-radius: 0;
+		border-end-end-radius: 0;
+	}
+	.accept-group :global(.btn:last-child) {
+		border-start-start-radius: 0;
+		border-end-start-radius: 0;
+		min-width: var(--control-md);
+		padding-inline: var(--space-2);
+		border-inline-start-color: var(--accent-active);
+	}
+	.accept-group :global(.btn:focus-visible) {
+		z-index: 1;
+	}
+	:global([data-width='xs']) .actions:not(.date-actions) {
+		width: 100%;
+		gap: var(--space-1);
+	}
+	:global([data-width='xs']) .actions:not(.date-actions) :global(.btn) {
+		padding-inline: var(--space-2);
+	}
+	:global([data-width='xs']) .actions.compact > :global(.btn) {
+		padding-inline: var(--space-1);
 	}
 	.receiver {
+		margin-inline-end: auto;
 		color: var(--text-3);
+		overflow-wrap: anywhere;
 	}
 	:global(:is([data-width='xs'], [data-width='sm'])) .layout {
 		grid-template-columns: minmax(0, 1fr);

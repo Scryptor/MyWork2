@@ -145,8 +145,12 @@
 		}
 	});
 
-	// Counts of the quick filters and the sidebar: here, for another point, after edits.
-	$effect(() => summary.refresh(app.point));
+	// При переходе к просроченной диагностике в том же списке срок мог измениться на другой станции.
+	const overdueDiagnostics = $derived(view.attention === 'longDiagnostics');
+	$effect(() => {
+		void overdueDiagnostics;
+		summary.refresh(app.point);
+	});
 	$effect(() =>
 		onOrderChanged((o, change) => {
 			// После удаления из списка перечитываем строки один раз для всей группы.

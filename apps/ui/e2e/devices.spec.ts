@@ -158,8 +158,12 @@ for (const warranty of [false, true]) {
 		await sheet.getByRole('textbox', { name: /^Неисправность/ }).fill('Погас экран');
 		await sheet.getByRole('button', { name: /^Принять/ }).click();
 		await expect(sheet).toContainText('Выберите исходный заказ');
-		if (warranty)
-			await expect(sheet.getByRole('switch', { name: 'Акт приёма по гарантии' })).toBeVisible();
+		if (warranty) {
+			await sheet.getByRole('button', { name: 'Варианты приёма' }).click();
+			await expect(page.getByRole('menuitem', { name: 'Акт приёма по гарантии' })).toBeVisible();
+			await expect(page.getByRole('menuitem', { name: /^1 акт/ })).toHaveCount(0);
+			await page.keyboard.press('Escape');
+		}
 		await source.click();
 		await page.getByRole('option', { name: /Дисплей/ }).click();
 		await expect(sheet.getByRole('region', { name: 'Выбранное устройство' })).toContainText(

@@ -1,16 +1,22 @@
-<!-- The unlock pattern as a field (plan 8.2): the button says whether a pattern is set, the grid opens in
-     a popover, and «Готово» takes what was pressed there. Closed any other way, the popover leaves the
-     pattern as it was. -->
+<!-- Окно с ключом не привязано к высоте над полем и под ним. Кнопки остаются видны на телефоне. -->
 <script lang="ts">
 	import Grip from '@lucide/svelte/icons/grip';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { patternReady } from '#lib/orders/pattern.js';
+	import {
+		PATTERN_SIZES,
+		gridLabel,
+		patternPoints,
+		patternSize,
+		patternReady,
+		type PatternSize
+	} from '#lib/orders/pattern.js';
 	import Button from './Button.svelte';
 	import Field from './Field.svelte';
 	import PatternInput from './PatternInput.svelte';
-	import Popover from './Popover.svelte';
+	import Dialog from './Dialog.svelte';
+	import SegmentedControl from './SegmentedControl.svelte';
 
 	let {
 		value,
@@ -37,54 +43,82 @@
 	const stateId = $derived(`${fid}-state`);
 
 	let open = $state(false);
-	/** What is pressed in the open popover; «Готово» makes it the value. */
-	let draft = $state('');
-	/** Every opening starts from the value: what was pressed and not taken is gone. */
+	const sizes = PATTERN_SIZES.map((value) => ({ value, label: gridLabel(value) }));
+	let size = $state<PatternSize>(3);
+	const emptyDrafts = () => ({ 3: '', 4: '', 5: '' });
+	let drafts = $state(emptyDrafts());
+	const draft = $derived(drafts[size]);
+
 	function setOpen(next: boolean) {
-		if (next && !open) draft = value;
+		if (next && !open) {
+			size = patternSize(value);
+			drafts[size] = value;
+		}
+		if (!next) drafts = emptyDrafts();
 		open = next;
 	}
 
-	const canTake = $derived(draft === '' || patternReady(draft));
+	// Только сброс на исходной сетке может удалить сохранённый ключ.
+	const canTake = $derived(
+		draft === '' ? !value || size === patternSize(value) : patternReady(draft)
+	);
 	function done() {
 		if (!canTake) return;
-		open = false;
-		if (draft !== value) onchange(draft);
+		const selected = draft;
+		setOpen(false);
+		if (selected !== value) onchange(selected);
 	}
-	// While the popover is open, Ctrl/⌘+Enter is «Готово», not the form underneath.
+	// Пока открыто окно, Ctrl/⌘+Enter подтверждает только рисунок.
 	$effect(() => {
 		if (open) return submitShortcut(done);
 	});
 
-	const text = $derived(value === '' ? t.notSet : t.set(countLabel(value.length, t.pointForms)));
+	const text = $derived.by(() => {
+		if (!value) return t.notSet;
+		const count = t.set(countLabel(patternPoints(value).length, t.pointForms));
+		const savedSize = patternSize(value);
+		return savedSize === 3 ? count : `${count} · ${gridLabel(savedSize)}`;
+	});
 </script>
 
 <Field {label} {help} id={fid}>
 	{#snippet children(f)}
-		<Popover bind:open={() => open, setOpen} {label}>
-			{#snippet trigger(props)}
-				<button
-					{...props}
-					id={f.id}
-					type="button"
-					class="mw-box select trigger"
-					class:disabled
-					{disabled}
-					aria-describedby={[f.describedBy, stateId].filter(Boolean).join(' ')}
-				>
-					<span id={stateId} class="val" class:unset={value === ''}>{text}</span>
-					<Grip size={16} aria-hidden="true" class="grip" />
-				</button>
-			{/snippet}
-			<div class="body">
-				<PatternInput bind:value={draft} />
-				<div class="done">
-					<Button variant="primary" disabled={!canTake} onclick={done}>{t.done}</Button>
-				</div>
-			</div>
-		</Popover>
+		<button
+			id={f.id}
+			type="button"
+			class="mw-box select trigger"
+			class:disabled
+			{disabled}
+			aria-haspopup="dialog"
+			aria-expanded={open}
+			aria-describedby={[f.describedBy, stateId].filter(Boolean).join(' ')}
+			onclick={() => setOpen(true)}
+			onkeydown={(event) => {
+				// После «Готово» фокус здесь. Автоповтор не должен отправить сам заказ.
+				if (event.key === 'Enter' && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
+		>
+			<span id={stateId} class="val" class:unset={value === ''}>{text}</span>
+			<Grip size={16} aria-hidden="true" class="grip" />
+		</button>
 	{/snippet}
 </Field>
+
+<Dialog bind:open={() => open, setOpen} title={label} size="sm">
+	<div class="body">
+		<SegmentedControl label={t.gridSize} options={sizes} bind:value={size} />
+		{#key size}
+			<PatternInput {size} bind:value={drafts[size]} />
+		{/key}
+	</div>
+	{#snippet footer()}
+		<Button onclick={() => setOpen(false)}>{ru.common.cancel}</Button>
+		<Button variant="primary" disabled={!canTake} onclick={done}>{t.done}</Button>
+	{/snippet}
+</Dialog>
 
 <style>
 	.trigger {
@@ -115,10 +149,7 @@
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-	}
-	.done {
-		display: flex;
-		justify-content: flex-end;
+		gap: var(--space-2);
+		align-items: center;
 	}
 </style>

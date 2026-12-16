@@ -65,6 +65,7 @@
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { prefs, type ThemePref } from '#lib/design/prefs.svelte.js';
+	import { readStorage, writeStorage } from '#lib/design/storage.js';
 	import { installScanner, type ScanResult } from '#lib/design/scanner.js';
 	import { maintainVps } from '#lib/platform/vps-maintenance.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -95,6 +96,13 @@
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	const sidebarKey = 'mw.sidebarPinned';
+	let sidebarPinned = $state(readStorage(sidebarKey) !== 'false');
+	function setSidebarPinned(pinned: boolean) {
+		sidebarPinned = pinned;
+		writeStorage(sidebarKey, String(pinned));
+	}
 
 	const canIntake = $derived(app.can('orders_create'));
 	$effect(() => {
@@ -199,8 +207,12 @@
 		await goto(to);
 	}
 
-	// Counts of the sidebar (and of the quick filters): at the start, for another point, after edits.
-	$effect(() => summary.refresh(app.point));
+	// После изменения срока обновляем число заказов рядом с новой подписью.
+	const diagnosticsDays = $derived(app.settings.diagnostics_overdue_days);
+	$effect(() => {
+		void diagnosticsDays;
+		summary.refresh(app.point);
+	});
 	$effect(() => onOrderChanged(() => summary.refresh(app.point)));
 	// При замене базы все сеансы закрываются. Итог и повторный вход показывает мастер импорта,
 	// фоновая подписка не должна раньше него получить 401 и увести пользователя со страницы.
@@ -449,7 +461,7 @@
 </script>
 
 <div class="app">
-	<AppShell>
+	<AppShell bind:pinned={() => sidebarPinned, setSidebarPinned}>
 		{#snippet topbar()}
 			<AppTopBar
 				onsearch={() => (paletteOpen = true)}

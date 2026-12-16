@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+	import Card from '#lib/ui/Card.svelte';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Upload from '@lucide/svelte/icons/upload';
@@ -87,64 +88,76 @@
 	/>
 {/snippet}
 
-<Section title={t.photos}>
-	<FileDrop
-		bind:this={drop}
-		accept="image/*"
-		label={ru.media.photoZone}
-		showChoose={false}
-		disabled={locked}
-		onfiles={add}
-	>
-		<PhotoStrip
-			photos={strip}
-			max={MAX_INTAKE_PHOTOS}
-			pending={waiting}
-			image={picture}
-			onopen={(id) => {
-				viewerIndex = Math.max(
-					0,
-					strip.findIndex((p) => p.id === id)
-				);
-				viewerOpen = true;
-			}}
-			onremove={locked ? undefined : (id) => remove(Number(id))}
-		/>
-		<div class="actions">
-			<Button size="sm" icon={Camera} disabled={locked || room === 0} onclick={() => camera?.show()}
-				>{ru.media.takeWithCamera}</Button
-			>
-			<Button size="sm" icon={Upload} disabled={locked || room === 0} onclick={() => drop?.open()}
-				>{ru.media.chooseFiles}</Button
-			>
-			{#if !display.phone}
+<Card padding="sm">
+	<Section title={ru.media.photos} icon={Camera} region>
+		{#snippet actions()}<span class="hint num"
+				>{strip.length} {ru.media.of} {MAX_INTAKE_PHOTOS}</span
+			>{/snippet}
+		<FileDrop
+			bind:this={drop}
+			accept="image/*"
+			label={ru.media.photoZone}
+			frameless
+			showChoose={false}
+			disabled={locked}
+			onfiles={add}
+		>
+			{#if strip.length || waiting.length}
+				<PhotoStrip
+					photos={strip}
+					max={null}
+					hideLabel
+					pending={waiting}
+					image={picture}
+					onopen={(id) => {
+						viewerIndex = Math.max(
+							0,
+							strip.findIndex((p) => p.id === id)
+						);
+						viewerOpen = true;
+					}}
+					onremove={locked ? undefined : (id) => remove(Number(id))}
+				/>
+			{/if}
+			<div class="actions">
 				<Button
 					size="sm"
-					variant="ghost"
-					icon={Smartphone}
+					icon={Camera}
 					disabled={locked || room === 0}
-					onclick={() => {
-						onadd?.();
-						phone?.show();
-					}}>{t.takeWithPhone}</Button
+					onclick={() => camera?.show()}>{ru.media.takeWithCamera}</Button
 				>
-			{/if}
-			{#if reason === 'accepted'}
-				<span class="hint" role="status">{t.photosAccepted}</span>
-			{:else if reason === 'unanswered'}
-				<span class="hint" role="status">{t.photosUnanswered}</span>
-			{:else if !locked && !display.phone}
-				<span class="hint">{ru.media.dropHint} <Kbd shortcut="Mod+V" /></span>
-			{/if}
-		</div>
-	</FileDrop>
-	{#if media.error}
-		<p class="error" role="alert">
-			{ru.media.loadFailed}
-			<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
-		</p>
-	{/if}
-</Section>
+				<Button size="sm" icon={Upload} disabled={locked || room === 0} onclick={() => drop?.open()}
+					>{ru.media.chooseFiles}</Button
+				>
+				{#if !display.phone}
+					<Button
+						size="sm"
+						variant="ghost"
+						icon={Smartphone}
+						disabled={locked || room === 0}
+						onclick={() => {
+							onadd?.();
+							phone?.show();
+						}}>{t.takeWithPhone}</Button
+					>
+				{/if}
+				{#if reason === 'accepted'}
+					<span class="hint" role="status">{t.photosAccepted}</span>
+				{:else if reason === 'unanswered'}
+					<span class="hint" role="status">{t.photosUnanswered}</span>
+				{:else if !locked && !display.phone}
+					<span class="hint">{ru.media.dropHint} <Kbd shortcut="Mod+V" /></span>
+				{/if}
+			</div>
+		</FileDrop>
+		{#if media.error}
+			<p class="error" role="alert">
+				{ru.media.loadFailed}
+				<Button size="sm" onclick={() => void media.reload()}>{ru.common.retry}</Button>
+			</p>
+		{/if}
+	</Section>
+</Card>
 
 {#key media}
 	<CameraDialog

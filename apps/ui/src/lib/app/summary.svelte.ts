@@ -1,6 +1,7 @@
 import type { OrderSummary } from '$api/OrderSummary';
 import type { Status } from '$api/Status';
 import { onSessionReset } from '#lib/app/session-reset.js';
+import { getSettings } from '#lib/api/catalogs.js';
 import { orderSummary } from '#lib/api/orders.js';
 import { workStatusIds, type AttentionKey } from '#lib/orders/view.js';
 
@@ -31,29 +32,43 @@ export function inWorkCount(s: OrderSummary | null, statuses: Status[]): number 
  * The order summary of the chosen point: counts of the sidebar and of the quick filters. `refresh`
  * asks at once, or once the gap since the last request has passed; the newest point wins.
  */
-export function createSummary(load: (point: number | null) => Promise<OrderSummary>) {
+export function createSummary(
+	load: (point: number | null) => Promise<OrderSummary>,
+	readDiagnosticsDays: () => Promise<number>
+) {
 	let current = $state.raw<OrderSummary | null>(null);
+	let diagnosticsDays = $state<number | null>(null);
 	let last = -Infinity;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let wanted: number | null = null;
 	let seq = 0;
 
-	function ask() {
+	async function ask() {
 		timer = undefined;
 		last = Date.now();
 		const mine = ++seq;
-		load(wanted).then(
-			(s) => {
-				if (mine === seq) current = s;
-			},
+		try {
+			const counts = await load(wanted);
+			if (mine !== seq) return;
+			// Срок могли изменить с другой станции. Читаем его только для видимой строки.
+			// Если настройки недоступны, показываем счётчики без неподтверждённого срока.
+			const days = counts.overdue_diagnostics
+				? await readDiagnosticsDays().catch(() => null)
+				: null;
+			if (mine !== seq) return;
+			current = counts;
+			diagnosticsDays = days;
+		} catch {
 			// The counts keep their last value; the screens report lost connection themselves.
-			() => {}
-		);
+		}
 	}
 
 	return {
 		get current(): OrderSummary | null {
 			return current;
+		},
+		get diagnosticsDays(): number | null {
+			return diagnosticsDays;
 		},
 		/** Forgets the counts of the user who signed out; an answer still on its way is ignored. */
 		reset(): void {
@@ -62,17 +77,21 @@ export function createSummary(load: (point: number | null) => Promise<OrderSumma
 			seq += 1;
 			last = -Infinity;
 			current = null;
+			diagnosticsDays = null;
 		},
 		refresh(point: number | null): void {
 			wanted = point;
 			if (timer !== undefined) return;
 			const wait = last + SUMMARY_GAP_MS - Date.now();
-			if (wait <= 0) ask();
+			if (wait <= 0) void ask();
 			else timer = setTimeout(ask, wait);
 		}
 	};
 }
 
-export const summary = createSummary(orderSummary);
+export const summary = createSummary(
+	orderSummary,
+	async () => (await getSettings()).diagnostics_overdue_days
+);
 
 onSessionReset(() => summary.reset());

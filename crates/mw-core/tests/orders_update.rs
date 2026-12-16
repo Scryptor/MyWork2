@@ -140,6 +140,49 @@ async fn patch_bumps_version_audits_diff_and_masks_password() -> Result<(), Core
 }
 
 #[tokio::test]
+async fn large_patterns_survive_create_update_and_reload_without_exposing_points_in_audit()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let order = t
+            .core
+            .create_order(
+                &admin(),
+                NewOrder {
+                    device_pattern: "4:1,6,11,16".into(),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        assert_eq!(
+            t.core.get_order(&admin(), order.id).await?.device_pattern,
+            "4:1,6,11,16",
+            "{}",
+            t.label
+        );
+        t.core
+            .update_order(
+                &admin(),
+                order.id,
+                order.version,
+                OrderPatch {
+                    device_pattern: Some("5:1,7,13,19,25".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            t.core.get_order(&admin(), order.id).await?.device_pattern,
+            "5:1,7,13,19,25",
+            "{}",
+            t.label
+        );
+        let details = last_audit(&t.core, order.id).await.details.unwrap();
+        assert_eq!(details["changes"]["device_pattern"], json!(["***", "***"]));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_pattern_key_is_saved_and_masked_in_history() -> Result<(), CoreError> {
     for t in cores().await {
         let o = t.core.create_order(&admin(), sample_new_order()).await?;

@@ -11,6 +11,21 @@ async function press(...points: number[]) {
 }
 
 describe('PatternInput', () => {
+	it('рисует по сетке 5×5, сохраняет размер после сброса и отменяет целую точку', async () => {
+		render(Harness, { value: '5:1,7,13,19,25' });
+		expect(point(25)).toHaveTextContent('5');
+		await userEvent.click(screen.getByRole('button', { name: 'Отменить шаг' }));
+		expect(out()).toBe('5:1,7,13,19');
+		await userEvent.click(screen.getByRole('button', { name: 'Сбросить' }));
+		expect(out()).toBe('');
+		const grid = screen.getByRole('group', { name: 'Точки ключа' });
+		vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 250, 250));
+		const start = { pointerType: 'touch', pointerId: 6, button: 0, clientX: 35, clientY: 45 };
+		await fireEvent.pointerDown(point(1), start);
+		await fireEvent.pointerUp(grid, { ...start, clientX: 235, clientY: 245 });
+		expect(out()).toBe('5:1,7,13,19,25');
+		expect(point(13)).toHaveTextContent('3');
+	});
 	it('nine points; clicks make the pattern, a step over a point takes it too', async () => {
 		render(Harness);
 		expect(screen.getAllByRole('button', { name: /^Точка \d$/ })).toHaveLength(9);

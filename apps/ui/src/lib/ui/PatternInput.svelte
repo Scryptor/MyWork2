@@ -1,6 +1,4 @@
-<!-- The unlock pattern of a device on a 3 × 3 grid (plan 8.2): the points are pressed in their order, a
-     step over a point takes it too. The chosen points show their place in the pattern and a line joins
-     them; under the grid — the pattern as text and how many points are left. -->
+<!-- Точки нажимаются по очереди или соединяются одним движением. -->
 <script lang="ts">
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
@@ -9,29 +7,34 @@
 	import {
 		addPoint,
 		PATTERN_MIN_POINTS,
-		PATTERN_POINTS,
+		patternPoints,
 		patternReady,
-		patternText
+		undoPoint,
+		type PatternSize
 	} from '#lib/orders/pattern.js';
 	import Button from './Button.svelte';
 
 	let {
 		value = $bindable(''),
+		size = 3,
 		disabled = false,
 		id
 	}: {
 		/** The points in their order: «1596»; empty — no pattern. */
 		value?: string;
+		size?: PatternSize;
 		disabled?: boolean;
 		id?: string;
 	} = $props();
 
 	const t = ru.pattern;
 	/** The centre of a point on the grid of the line, where a cell is 1 × 1. */
-	const centre = (p: number) => `${((p - 1) % 3) + 0.5},${Math.floor((p - 1) / 3) + 0.5}`;
-	const line = $derived([...value].map((c) => centre(Number(c))).join(' '));
+	const numbers = $derived(patternPoints(value));
+	const cells = $derived(Array.from({ length: size * size }, (_, i) => i + 1));
+	const centre = (p: number) => `${((p - 1) % size) + 0.5},${Math.floor((p - 1) / size) + 0.5}`;
+	const line = $derived(numbers.map(centre).join(' '));
 	const ready = $derived(patternReady(value));
-	const left = $derived(PATTERN_MIN_POINTS - value.length);
+	const left = $derived(PATTERN_MIN_POINTS - numbers.length);
 	let grid: HTMLDivElement;
 	let pointer: number | null = null;
 	let beforeGesture = '';
@@ -41,21 +44,21 @@
 		pointer = event.pointerId;
 		beforeGesture = value;
 		grid.setPointerCapture?.(pointer);
-		value = addPoint(value, point);
+		value = addPoint(value, point, size);
 	}
 
 	function draw(event: PointerEvent) {
 		if (disabled || pointer !== event.pointerId) return;
 		const { left, top, width, height } = grid.getBoundingClientRect();
 		if (!width || !height) return;
-		const x = (3 * (event.clientX - left)) / width;
-		const y = (3 * (event.clientY - top)) / height;
-		if (x < 0 || y < 0 || x >= 3 || y >= 3) return;
+		const x = (size * (event.clientX - left)) / width;
+		const y = (size * (event.clientY - top)) / height;
+		if (x < 0 || y < 0 || x >= size || y >= size) return;
 		// Leave a gap between adjacent points so a diagonal never picks up a neighbour.
 		const col = Math.floor(x);
 		const row = Math.floor(y);
 		if (Math.hypot(x - col - 0.5, y - row - 0.5) <= 0.34) {
-			value = addPoint(value, 3 * row + col + 1);
+			value = addPoint(value, size * row + col + 1, size);
 		}
 	}
 
@@ -68,7 +71,7 @@
 	}
 </script>
 
-<div class="pattern" {id}>
+<div class="pattern" {id} style:--side={size}>
 	<div
 		class="grid"
 		role="group"
@@ -79,11 +82,11 @@
 		onpointercancel={finish}
 		onlostpointercapture={finish}
 	>
-		<svg class="line" viewBox="0 0 3 3" aria-hidden="true">
-			{#if value.length > 1}<polyline points={line} />{/if}
+		<svg class="line" viewBox="0 0 {size} {size}" aria-hidden="true">
+			{#if numbers.length > 1}<polyline points={line} />{/if}
 		</svg>
-		{#each PATTERN_POINTS as p (p)}
-			{@const place = value.indexOf(String(p)) + 1}
+		{#each cells as p (p)}
+			{@const place = numbers.indexOf(p) + 1}
 			<button
 				type="button"
 				class="point"
@@ -93,7 +96,7 @@
 				{disabled}
 				onpointerdown={(event) => start(event, p)}
 				onclick={(event) => {
-					if (event.detail === 0 && !disabled) value = addPoint(value, p);
+					if (event.detail === 0 && !disabled) value = addPoint(value, p, size);
 				}}
 			>
 				<span class="dot">{place > 0 ? place : ''}</span>
@@ -101,7 +104,7 @@
 		{/each}
 	</div>
 	<p class="sequence num" class:start={value === ''}>
-		{value === '' ? t.start : patternText(value)}
+		{value === '' ? t.start : numbers.join(' · ')}
 	</p>
 	<p class="state" class:ready aria-live="polite">
 		{#if ready}{t.ready}{:else if value !== ''}{t.more(countLabel(left, t.pointForms))}{/if}
@@ -112,7 +115,7 @@
 			variant="ghost"
 			icon={Undo2}
 			disabled={disabled || value === ''}
-			onclick={() => (value = value.slice(0, -1))}>{t.undo}</Button
+			onclick={() => (value = undoPoint(value))}>{t.undo}</Button
 		>
 		<Button
 			size="sm"
@@ -130,7 +133,7 @@
 		flex-direction: column;
 		align-items: center;
 		gap: var(--space-2);
-		width: fit-content;
+		width: calc(5 * (var(--control-lg) + var(--space-4)));
 		max-width: 100%;
 	}
 	/* Equal cells without gaps: the centre of a point is the centre of its cell, where the line goes. A
@@ -139,8 +142,10 @@
 		--cell: calc(var(--control-lg) + var(--space-4));
 		position: relative;
 		display: grid;
-		grid-template-columns: repeat(3, var(--cell));
-		grid-auto-rows: var(--cell);
+		width: min(100%, calc(var(--side) * var(--cell)), max(14rem, 42dvh));
+		aspect-ratio: 1;
+		grid-template-columns: repeat(var(--side), minmax(0, 1fr));
+		grid-template-rows: repeat(var(--side), minmax(0, 1fr));
 		touch-action: none;
 		user-select: none;
 	}
@@ -200,18 +205,20 @@
 		background: var(--accent-hover);
 	}
 	.point.on .dot {
-		width: var(--control-sm);
-		height: var(--control-sm);
+		width: min(80%, var(--control-sm));
+		height: min(80%, var(--control-sm));
 		background: var(--accent);
 	}
 	.point:disabled .dot {
 		background: var(--text-disabled);
 	}
-	/* One line high with the pattern or without: the grid does not jump at the first point. */
+	/* Высота не меняется во время рисования даже при заполнении всей сетки. */
 	.sequence {
-		min-height: calc(var(--text-lg) * var(--leading-normal));
+		min-height: calc((var(--side) - 2) * var(--text-md) * var(--leading-normal));
+		display: grid;
+		align-items: center;
 		margin: 0;
-		font-size: var(--text-lg);
+		font-size: var(--text-md);
 		font-weight: 500;
 		text-align: center;
 	}

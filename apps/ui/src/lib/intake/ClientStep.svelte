@@ -6,6 +6,7 @@
 <script lang="ts">
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
+	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import type { Client } from '$api/Client';
@@ -17,6 +18,7 @@
 	import { getClient, suggestClients, listClients } from '#lib/api/clients.js';
 	import { createPagedList } from '#lib/app/paged-list.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { display } from '#lib/design/prefs.svelte.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import { displayName, formatPhone } from '#lib/format/index.js';
 	import { adjustmentText } from '#lib/format/money.js';
@@ -49,6 +51,7 @@
 
 	const NAME_ID = 'intake-name';
 	const t = ru.intake;
+	const compact = $derived(display.phone && display.value.layoutWidth < 320);
 
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
@@ -169,8 +172,49 @@
 		void focus(PHONE_ID);
 	}
 
+	const shownName = $derived.by(() => {
+		const corrected = newClientName(draft);
+		if (draft.nameCase !== 'pending') return corrected;
+		// Проверяем всю строку (в том числе «ООО»), последнее слово оставляем до пробела.
+		let start = draft.fullName.length;
+		while (start > 0 && !/\s/u.test(draft.fullName.charAt(start - 1))) start--;
+		return corrected.slice(0, start) + draft.fullName.slice(start);
+	});
+
+	// До ввода знаем выделение, после него — новое положение курсора.
+	// Сравнения строк недостаточно, если рядом одинаковые буквы или вставка
+	// поверх выделения совпадает с уже исправленным началом ФИО.
+	let selection: { input: HTMLInputElement; start: number; end: number } | null = null;
+	function beforeNameInput(event: InputEvent) {
+		const input = event.target;
+		if (input instanceof HTMLInputElement)
+			selection = {
+				input,
+				start: input.selectionStart ?? 0,
+				end: input.selectionEnd ?? input.value.length
+			};
+	}
+
 	function editName(value: string) {
-		draft.fullName = value;
+		const edit = selection;
+		selection = null;
+		const before = shownName;
+		if (edit && draft.nameCase === 'pending' && before !== draft.fullName) {
+			// Сохраняем исходный регистр только за пределами правки.
+			const left = Math.min(edit.start, edit.input.selectionStart ?? 0);
+			const right = Math.min(
+				before.length - edit.end,
+				value.length - (edit.input.selectionEnd ?? value.length)
+			);
+			let start = 0;
+			while (start < left && before[start] === value[start]) start++;
+			let end = 0;
+			while (end < right && before.at(-1 - end) === value.at(-1 - end)) end++;
+			draft.fullName =
+				draft.fullName.slice(0, start) +
+				value.slice(start, value.length - end) +
+				draft.fullName.slice(before.length - end);
+		} else draft.fullName = value;
 		draft.nameCase = 'pending';
 	}
 
@@ -179,11 +223,19 @@
 		void focus(`intake-phone-${draft.phones.length - 1}`);
 	}
 
+	function undoName() {
+		draft.nameCase = 'original';
+	}
+
 	function removePhone(i: number) {
 		draft.phones.splice(i, 1);
 		void focus(PHONE_ID);
 	}
 </script>
+
+{#snippet addNumber()}
+	<Button size="sm" class="add-phone" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
+{/snippet}
 
 {#snippet card(c: Client)}
 	<div class="head">
@@ -210,9 +262,11 @@
 			>{:else}{part.text}{/if}{/each}{#if row.detail}{` · ${row.detail}`}{/if}
 {/snippet}
 
-<Section title={t.client}>
+<Section title={t.client} icon={UserRound} region>
 	{#snippet actions()}
-		<Button size="sm" onclick={openDirectory}>{t.pickClient}</Button>
+		<Button size="sm" onclick={openDirectory} aria-label={t.pickClient}
+			>{compact ? t.pickClientShort : t.pickClient}</Button
+		>
 	{/snippet}
 	{#if draft.clientId !== null}
 		<section class="client" aria-label={t.chosen}>
@@ -229,13 +283,15 @@
 			</div>
 		</section>
 	{:else}
-		<div class="grid two">
+		<div class="grid two" class:compact>
 			<LookupInput
 				id={PHONE_ID}
 				label={t.phone}
 				listLabel={t.found}
 				help={ru.help.intake.phone}
 				error={errors.contact ?? errors.phones}
+				labelAction={compact ? addNumber : undefined}
+				suffix={compact ? undefined : addNumber}
 				phone
 				bind:value={draft.phones[0]!.phone}
 				lookup={(q, signal) => suggestClients({ field: 'phone', q }, signal)}
@@ -263,18 +319,19 @@
 				</div>
 			{/if}
 		{/each}
-		<div>
-			<Button size="sm" variant="ghost" onclick={addPhone}>{t.addPhone}</Button>
-		</div>
 		<div class="grid two">
-			<div onfocusout={() => finishClientName(draft)}>
+			<div
+				onbeforeinput={beforeNameInput}
+				onfocusout={() => {
+					selection = null;
+					finishClientName(draft);
+				}}
+			>
 				<LookupInput
 					id={NAME_ID}
 					label={t.fullName}
 					listLabel={t.found}
-					bind:value={
-						() => (draft.nameCase === 'corrected' ? newClientName(draft) : draft.fullName), editName
-					}
+					bind:value={() => shownName, editName}
 					error={errors.contact}
 					lookup={(q, signal) => suggestClients({ field: 'name', q }, signal)}
 					onpick={choose}
@@ -283,16 +340,19 @@
 				>
 					{#snippet option(c, q)}{@render suggestion(c, 'name', q)}{/snippet}
 				</LookupInput>
-				{#if draft.nameCase === 'corrected'}
+				{#if shownName !== draft.fullName}
 					<div class="correction">
-						<WandSparkles size={14} aria-hidden="true" />
-						<span role="status">{t.wasName(draft.fullName)}</span>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={Undo2}
-							onclick={() => (draft.nameCase = 'original')}>{ru.common.undo}</Button
+						{#if !compact}<WandSparkles size={14} aria-hidden="true" />{/if}
+						<span role={draft.nameCase === 'corrected' ? 'status' : undefined}
+							>{t.wasName(draft.fullName)}</span
 						>
+						{#if compact}
+							<IconButton size="sm" label={ru.common.undo} icon={Undo2} onclick={undoName} />
+						{:else}
+							<Button variant="ghost" size="sm" icon={Undo2} onclick={undoName}
+								>{ru.common.undo}</Button
+							>
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -385,7 +445,22 @@
 		gap: var(--space-3);
 	}
 	.grid.two {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		/* На границе двух колонок оставляем место для полного номера и кнопки. */
+		grid-template-columns: minmax(min(57%, 17rem), 1fr) minmax(0, 1fr);
+	}
+	.grid :global(.add-phone.btn) {
+		padding-inline: var(--space-2);
+		color: var(--accent-text);
+	}
+	.grid :global(.mw-affix .add-phone.btn) {
+		margin-inline-end: calc(-1 * var(--space-2));
+	}
+	.grid.compact :global(.mw-box) {
+		padding-inline: var(--space-2);
+	}
+	.grid.compact :global(.add-phone.btn) {
+		padding-inline: 0;
+		font-size: var(--text-sm);
 	}
 	.note-row {
 		display: flex;
