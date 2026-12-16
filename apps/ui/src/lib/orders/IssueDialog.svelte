@@ -299,7 +299,10 @@
 	}
 
 	function resetPayment(keepUnpaid: boolean) {
-		if (!keepUnpaid || (enteredPayment ?? 0) > 0) enteredPayment = undefined;
+		// При смене результата MoneyInput может сохранить ошибочный текст и прежнее число.
+		// Только сам ввод или явный выбор суммы снимает ошибку в открытом окне.
+		if (keepUnpaid && (paymentInvalid || enteredPayment === null || enteredPayment === 0)) return;
+		enteredPayment = undefined;
 		paymentInvalid = false;
 	}
 
@@ -1209,6 +1212,14 @@
 	}
 	.summary strong {
 		font-size: var(--text-md);
+	}
+	:global(.mw-dialog.phone):has(.issue) :global(.mw-dialog-desc) {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
 	}
 	:global([data-width='xs']) .layout,
 	:global([data-width='sm']) .layout {

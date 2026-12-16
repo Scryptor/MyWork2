@@ -28,7 +28,28 @@
 	let query = $state('');
 	let picker = $state<HTMLDivElement>();
 	const matches = $derived(items.filter((item) => matchesQuery(item, query)));
-	const selected = $derived(new Set(value.split('\n').map(normalizeSearch)));
+	// Старые справочники содержат названия из нескольких строк. Отмечаем и снимаем
+	// их целиком, не принимая отдельную строку такого названия за другую работу.
+	const legacy = $derived(
+		items
+			.filter((item) => /[\r\n]/.test(item.trim()))
+			.map((item) => item.split(/\r\n?|\n/).map(normalizeSearch))
+			.sort((a, b) => b.length - a.length)
+	);
+	const works = $derived.by(() => {
+		const lines = value.split(/\r\n?|\n/);
+		if (!legacy.length) return lines;
+		const keys = lines.map(normalizeSearch);
+		const groups: string[] = [];
+		for (let i = 0; i < lines.length;) {
+			const match = legacy.find((parts) => parts.every((part, j) => keys[i + j] === part));
+			const size = match?.length ?? 1;
+			groups.push(lines.slice(i, i + size).join('\n'));
+			i += size;
+		}
+		return groups;
+	});
+	const selected = $derived(new Set(works.map(normalizeSearch)));
 
 	function show(next: boolean) {
 		if (next) query = '';
@@ -39,10 +60,7 @@
 		if (disabled) return;
 		const key = normalizeSearch(item);
 		if (selected.has(key)) {
-			value = value
-				.split('\n')
-				.filter((line) => normalizeSearch(line) !== key)
-				.join('\n');
+			value = works.filter((work) => normalizeSearch(work) !== key).join('\n');
 		} else {
 			value += (value && !value.endsWith('\n') ? '\n' : '') + item;
 		}

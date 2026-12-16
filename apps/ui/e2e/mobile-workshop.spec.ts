@@ -150,6 +150,33 @@ test('Из списка доступны звонок, смена статуса
 	expect(documents).toEqual([]);
 });
 
+test('Длинная модель оставляет доступными поля и кнопки выдачи на телефоне', async ({
+	page,
+	request
+}) => {
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.addInitScript(() =>
+		localStorage.setItem(
+			'mw.prefs',
+			JSON.stringify({ v: 2, theme: 'dark', scale: 1.25, density: 'comfortable' })
+		)
+	);
+	const model = uniq('W'.repeat(60) + ' Тестовая модель'.repeat(30));
+	const { id } = await createOrder(request, { model, status_id: await statusId(request, 'Готов') });
+	await page.goto(`/orders/${id}`);
+	await page
+		.getByRole('main')
+		.getByRole('button', { name: /^Выдать/ })
+		.tap();
+	const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
+	await expect(issue).toBeVisible();
+	await expect(issue.getByRole('combobox', { name: 'Результат' })).toBeInViewport({ ratio: 0.99 });
+	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeInViewport({
+		ratio: 0.99
+	});
+	expect(await issue.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test('«Объединить с…» сохраняет оба телефона и оба заказа', async ({ page, request }) => {
 	const a = await createClient(request, { full_name: uniq('Первый') });
 	const b = await createClient(request, { full_name: uniq('Второй') });

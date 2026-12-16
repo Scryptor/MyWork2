@@ -173,6 +173,34 @@ it('в справочнике ищет по словам, отмечает и с
 	);
 });
 
+it('снимает и добавляет многострочную работу из старого справочника без повторов в акте', async () => {
+	const legacy = 'Чистка\nПрошивка';
+	const { ui, props, rerender, onissue } = show(0, 0, {
+		work_done: 'Осмотр\nЧИСТКА\r\nПрошивка\nПроверка'
+	});
+	await rerender({
+		...props,
+		dictionaries: { ...props.dictionaries, work_done: [legacy, 'Чистка'] }
+	});
+	const work = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	await ui.click(screen.getByRole('button', { name: 'Из справочника' }));
+	await screen.findByLabelText('Найти работу');
+	const option = screen.getByText('Чистка Прошивка').closest('button')!;
+	expect(option).toHaveAttribute('aria-pressed', 'true');
+	expect(screen.getByText('Чистка').closest('button')).toHaveAttribute('aria-pressed', 'false');
+	await ui.click(option);
+	expect(work).toHaveValue('Осмотр\nПроверка');
+	await ui.click(option);
+	expect(option).toHaveAttribute('aria-pressed', 'true');
+	expect(work).toHaveValue('Осмотр\nПроверка\n' + legacy);
+	await ui.click(option);
+	await ui.click(screen.getByText('Готово'));
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ work_done: 'Осмотр\nПроверка' })
+	);
+});
+
 it('в открытом режиме не ставит персональную подпись', () => {
 	me.open_mode = true;
 	try {
@@ -432,6 +460,30 @@ it('смена результата не превращает выбранное
 	expect(question()).toHaveTextContent('Долг клиента 3 500 ₽');
 	expect(onissue).not.toHaveBeenCalled();
 });
+
+it.each(['пустое поле', 'вся сумма'])(
+	'смена результата сохраняет блокировку при ошибке в оплате (%s)',
+	async (mode) => {
+		const { ui, onissue } = show(0, null, { master_user_id: 5, master: 'Иван' });
+		await outcome(ui, 'Только диагностика');
+		await ui.type(screen.getByRole('textbox', { name: /Заключение/ }), 'Нет запчастей');
+		const diagnostic = screen.getByRole('textbox', { name: /Стоимость диагностики/ });
+		await ui.clear(diagnostic);
+		await ui.type(diagnostic, '500');
+		if (mode === 'пустое поле') await ui.clear(amount());
+		await ui.type(amount(), 'x');
+		await outcome(ui, 'Ремонт невозможен');
+		expect(amount()).toHaveAttribute('aria-invalid', 'true');
+		await ui.click(withoutPrint());
+		expect(onissue).not.toHaveBeenCalled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(amount()).toHaveFocus();
+		await ui.clear(amount());
+		await ui.type(amount(), '500');
+		await ui.click(withoutPrint());
+		expect(onissue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payment: 50_000 }));
+	}
+);
 
 it('платёж коллеги отменяет открытое подтверждение и требует сверить новый остаток', async () => {
 	const { ui, props, rerender, onissue } = show();
