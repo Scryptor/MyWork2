@@ -348,14 +348,51 @@ fn sort_key(
     }
 }
 
-/// По номеру можно искать и с привычным префиксом «№».
-fn order_query(query: &str) -> &str {
-    let query = query.trim();
-    query
-        .strip_prefix('№')
-        .map(str::trim_start)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(query)
+/// «№ 1220» и «Орбита №1220» ищем без знака номера. Один «№» не должен
+/// превращаться в пустой фильтр, который возвращает все заказы.
+fn order_query(input: &str) -> String {
+    let query = input
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('№'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if query.is_empty() {
+        input.trim().to_owned()
+    } else {
+        query
+    }
+}
+
+fn rank_numbers(q: &mut SelectStatement, numbers: &[&str]) {
+    let ids: Vec<_> = numbers
+        .iter()
+        .filter_map(|&number| {
+            let id = number.parse::<i64>().ok()?;
+            (id > 0 && id.to_string() == number).then_some(id)
+        })
+        .collect();
+    if !ids.is_empty() {
+        q.order_by_expr(
+            Expr::case(o(order::Column::Id).is_in(ids), 1)
+                .finally(0)
+                .into(),
+            Order::Desc,
+        );
+    }
+    let keys: Vec<_> = numbers
+        .iter()
+        .map(|number| partner_number_key(number))
+        .filter(|key| !key.is_empty())
+        .collect();
+    if !keys.is_empty() {
+        q.order_by_expr(
+            Expr::case(o(order::Column::PartnerOrderNumberKey).is_in(keys), 1)
+                .finally(0)
+                .into(),
+            Order::Desc,
+        );
+    }
 }
 
 /// Точные номера идут до прочих совпадений на всех страницах списка и в выгрузке.
@@ -367,23 +404,17 @@ fn order_rows(
     query: &str,
 ) {
     let query = order_query(query);
-    if let Ok(id) = query.parse::<i64>()
-        && id > 0
-        && id.to_string() == query
-    {
-        q.order_by_expr(
-            Expr::case(o(order::Column::Id).eq(id), 1).finally(0).into(),
-            Order::Desc,
-        );
-    }
-    let partner = partner_number_key(query);
-    if !partner.is_empty() {
-        q.order_by_expr(
-            Expr::case(o(order::Column::PartnerOrderNumberKey).eq(partner), 1)
-                .finally(0)
-                .into(),
-            Order::Desc,
-        );
+    if !query.is_empty() {
+        rank_numbers(q, &[&query]);
+        // После полного совпадения учитываем номер рядом с названием сервиса.
+        // Части обычного телефонного номера по отдельности не ранжируем.
+        if query.contains(' ') && query.contains(char::is_alphabetic) {
+            let numbers: Vec<_> = query
+                .split_whitespace()
+                .filter(|word| word.chars().any(|c| c.is_ascii_digit()))
+                .collect();
+            rank_numbers(q, &numbers);
+        }
     }
     let (key, nulls) = sort_key(backend, sort.field);
     let direction = if sort.descending {
@@ -487,7 +518,7 @@ impl Core {
         if !filter.include_deleted {
             cond = cond.add(o(order::Column::DeletedAt).is_null());
         }
-        for token in search_tokens(order_query(&filter.query)) {
+        for token in search_tokens(&order_query(&filter.query)) {
             let p = like_contains(&token);
             let partner = partner_number_key(&token);
             cond = cond.add(

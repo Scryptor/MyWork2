@@ -17,6 +17,7 @@ export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
 export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): OrderListItem {
 	return {
 		...row,
+		partner_order_number: o.partner_order_number,
 		received_at: o.received_at,
 		issued_at: o.issued_at,
 		received_by: o.received_by,

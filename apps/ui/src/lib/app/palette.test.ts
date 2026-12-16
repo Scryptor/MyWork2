@@ -28,6 +28,32 @@ const COMMANDS: CommandItem[] = [
 const statusOf = (id: number) => STATUSES.find((s) => s.id === id);
 
 describe('paletteGroups', () => {
+	it('пометка нашего номера сохраняется при уточнении запроса по названию сервиса', () => {
+		const rows = paletteGroups({
+			query: 'Орбита № 1220',
+			orders: [item(1220), item(1842, { partner_order_number: '1220' })],
+			exact: null,
+			recent: [],
+			stock: [],
+			clients: [],
+			commands: []
+		})[0]!.items;
+		expect(rows[0]?.badges).toEqual([{ text: 'Наш номер', tone: 'accent' }]);
+	});
+	it('удалённый наш заказ не подменяет действующий заказ партнёра', () => {
+		const rows = paletteGroups({
+			query: '1220',
+			orders: [item(1842, { partner_order_number: '1220' })],
+			exact: order(1220, { deleted_at: '2026-12-16T10:00:00' }),
+			recent: [],
+			stock: [],
+			clients: [],
+			commands: []
+		})[0]!.items;
+		expect(rows.map((r) => r.id)).toEqual(['order:1842']);
+		expect(rows[0]?.badges).toEqual([{ text: 'У партнёра № 1220', tone: 'info' }]);
+	});
+
 	it('при совпадении номеров первый заказ наш, два сервиса идут с разными подписями', () => {
 		const orbit = item(1842, {
 			client_name: 'Мастерская Орбита',

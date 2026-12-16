@@ -20,7 +20,12 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-async function openIntake(editable = true, ready = false, showPartner = true) {
+async function openIntake(
+	editable = true,
+	ready = false,
+	showPartner = true,
+	partnerOrderNumber?: string
+) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
 		server: {} as ServerInfo,
@@ -43,6 +48,7 @@ async function openIntake(editable = true, ready = false, showPartner = true) {
 		INTAKE_DRAFT_KEY,
 		JSON.stringify({
 			...(ready ? { fullName: 'Петров', deviceType: 'Телефон', malfunction: 'Нет звука' } : {}),
+			partnerOrderNumber,
 			receivedAt: '2026-12-14T19:50:00',
 			prepayment: 50000,
 			paymentTime: '19:50',
@@ -102,6 +108,13 @@ it('«Ещё устройство» начинает приём с тем же �
 	expect(await screen.findByText('СЦ Орбита')).toBeVisible();
 	await fireEvent.click(await screen.findByRole('button', partner));
 	expect(screen.getByRole('textbox', partner)).toHaveValue('');
+});
+
+it('при скрытом поле показывает сохранённый в черновике номер обычным текстом', async () => {
+	await openIntake(true, false, false, 'СЦ-007/26');
+	expect(screen.getByText('Заказ партнёра № СЦ-007/26')).toBeVisible();
+	expect(screen.queryByRole('button', partner)).toBeNull();
+	expect(screen.queryByRole('textbox', partner)).toBeNull();
 });
 
 it('скрывает и кнопку, и ввод номера партнёра по настройке', async () => {

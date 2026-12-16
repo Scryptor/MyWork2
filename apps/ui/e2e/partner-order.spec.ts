@@ -1,6 +1,6 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
-import { createOrder, fetchOrder, uniq } from './support/api';
+import { createOrder, deleteOrder, fetchOrder, uniq } from './support/api';
 import { ownOrigin } from './support/fresh';
 
 const test = base.extend({
@@ -154,4 +154,35 @@ test('номер партнёра при приёмке, совпадение н
 	await expect(
 		page.getByRole('button').filter({ hasText: 'У партнёра № СЦ-007/26' })
 	).toContainText('Орбита');
+});
+
+test('удалённый заказ не мешает выбору по Enter, правка в панели видна сразу в строке', async ({
+	page,
+	request
+}) => {
+	const own = await createOrder(request, { model: uniq('Планшет') });
+	const number = String(own.id);
+	const service = await createOrder(request, {
+		clientName: uniq('СЦ Атлас'),
+		partner_order_number: number
+	});
+	await deleteOrder(request, own.id);
+	await page.goto('/orders');
+	await filter(page).fill('Атлас');
+	const row = page.getByRole('row').filter({ hasText: 'Атлас' });
+	await expect(row).toContainText(`У партнёра № ${number}`);
+	const options = await search(page, number);
+	await expect(options.first()).toContainText(`№ ${service.id}`);
+	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${service.id}\\b`) });
+	await panel.getByRole('button', editPartner).click();
+	const field = panel.getByRole('textbox', partner);
+	await field.fill('А-0052');
+	await field.press('Enter');
+	await expect(panel.getByText('Заказ партнёра № А-0052')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(panel).toBeHidden();
+	await expect(row).toContainText('У партнёра № А-0052');
+	await expect(row).not.toContainText(`У партнёра № ${number}`);
 });

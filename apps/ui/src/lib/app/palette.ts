@@ -95,11 +95,10 @@ export function paletteGroups(input: PaletteInput): CommandGroup[] {
 		];
 	}
 	const exact = input.exact;
-	const rest = input.orders.filter((o) => o.id !== exact?.id);
+	const rest = input.orders.filter((o) => !o.deleted_at && o.id !== exact?.id);
 	// The search row has the client's name; the order itself does not.
-	const first: OrderLike | undefined = exact
-		? (input.orders.find((o) => o.id === exact.id) ?? exact)
-		: undefined;
+	const first: OrderLike | undefined =
+		exact && !exact.deleted_at ? (input.orders.find((o) => o.id === exact.id) ?? exact) : undefined;
 	const orders: OrderLike[] = first ? [first, ...rest] : rest;
 	return [
 		{

@@ -126,6 +126,12 @@ function show(
 const partner = { name: 'Номер заказа партнёра' };
 const editPartner = { name: 'Изменить номер заказа партнёра' };
 
+it('у удалённого заказа можно прочесть номер партнёра, правка недоступна', () => {
+	show(null, '', false, { partner_order_number: '1220', deleted_at: '2026-12-16T10:00:00' });
+	expect(screen.getByText('Заказ партнёра № 1220')).toBeVisible();
+	expect(screen.queryByRole('button', editPartner)).toBeNull();
+});
+
 it.each([true, false])(
 	'сохраняет номер партнёра общей очередью, полная карточка — %s',
 	async (editDevice) => {

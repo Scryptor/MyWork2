@@ -261,7 +261,9 @@
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
 
-	const canEditPartner = $derived(!readonly && app.settings.show_partner_order_number !== false);
+	const canEditPartner = $derived(
+		!readonly && !order.deleted_at && app.settings.show_partner_order_number !== false
+	);
 	const partnerNumber = $derived(shown('partner_order_number') ?? '');
 	let partnerEditing = $state<number | null>(null);
 	let partnerInput = $state<HTMLInputElement | null>(null);

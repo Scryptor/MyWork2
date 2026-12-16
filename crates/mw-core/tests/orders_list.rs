@@ -109,6 +109,54 @@ async fn partner_order_exact_matches_precede_partial_matches_before_paging() -> 
 }
 
 #[tokio::test]
+async fn partner_order_compound_query_keeps_exact_number_in_first_five() -> Result<(), CoreError> {
+    for t in cores().await {
+        let exact = create_order_with(&t, |n| {
+            n.client = mw_core::ClientRef::New(mw_core::NewClient {
+                full_name: "СЦ Орбита".into(),
+                ..Default::default()
+            });
+            n.partner_order_number = Some("1220".into());
+        })
+        .await;
+        let same_number = create_order_with(&t, |n| {
+            n.client = mw_core::ClientRef::Existing(exact.client_id);
+            n.partner_order_number = Some(exact.id.to_string());
+        })
+        .await;
+        let with_client = list_ids(&t, order_query(&format!("Орбита {}", exact.id))).await;
+        assert_eq!(with_client, [exact.id, same_number.id]);
+        for i in 0..6 {
+            create_order_with(&t, |n| {
+                n.client = mw_core::ClientRef::Existing(exact.client_id);
+                n.serial = format!("IMEI-1220-{i}");
+            })
+            .await;
+        }
+        for query in ["Орбита 1220", "Орбита № 1220", "1220 Орбита"] {
+            let page = t
+                .core
+                .list_orders(&admin(), &order_query(query), OrderSort::default(), 5, 0)
+                .await?;
+            assert_eq!(page.total, 7, "{query}");
+            assert_eq!(page.items[0].id, exact.id, "{query}");
+        }
+        let whole =
+            create_order_with(&t, |n| n.partner_order_number = Some("Орбита-1220".into())).await;
+        let asc = OrderSort {
+            field: OrderSortField::Id,
+            descending: false,
+        };
+        let page = t
+            .core
+            .list_orders(&admin(), &order_query("Орбита 1220"), asc, 2, 0)
+            .await?;
+        assert_eq!(ids(page.items), [whole.id, exact.id]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn partner_order_number_preserves_format_and_updates_search() -> Result<(), CoreError> {
     for t in cores().await {
         let o =
@@ -162,6 +210,10 @@ async fn partner_order_ranks_full_number_before_phone_suffix() -> Result<(), Cor
         let serial = create_order_with(&t, |n| n.serial = "01234567890".into()).await;
         assert_eq!(
             list_ids(&t, order_query("0001234567890")).await,
+            [exact.id, serial.id, other.id]
+        );
+        assert_eq!(
+            list_ids(&t, order_query("Пётр 0001234567890")).await,
             [exact.id, serial.id, other.id]
         );
         assert_eq!(

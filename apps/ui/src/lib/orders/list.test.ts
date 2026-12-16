@@ -142,6 +142,20 @@ describe('createOrderList', () => {
 		expect(list.error).toBeNull();
 	});
 
+	it('после исправления и очистки номера партнёра строка обновляется без повторного запроса', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createOrderList(fetchPage);
+		list.load({ query: 'Орбита' });
+		calls[0]!.answer({ items: [item(7, { partner_order_number: '1220' })], total: 1 });
+		await flush();
+		list.replace(order(7, { partner_order_number: '1221', version: 2 }));
+		expect(list.rows[0]?.partner_order_number).toBe('1221');
+		list.replace(order(7, { partner_order_number: null, version: 3 }));
+		list.replace(order(7, { partner_order_number: '1220', version: 1 }));
+		expect(list.rows[0]?.partner_order_number).toBeNull();
+		expect(calls).toHaveLength(1);
+	});
+
 	it('replace updates the order fields of a row and leaves the client fields', async () => {
 		const { calls, fetchPage } = fakeServer();
 		const list = createOrderList(fetchPage);

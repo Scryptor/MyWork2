@@ -981,6 +981,9 @@
 							</Button>
 						</div>
 					{/if}
+				{:else if draft.partnerOrderNumber.trim()}
+					<span class="partner-saved">{ru.order.partnerOrder(draft.partnerOrderNumber.trim())}</span
+					>
 				{/if}
 			</div>
 
@@ -1515,6 +1518,10 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
+	}
+	.partner-saved {
+		color: var(--info-text);
+		overflow-wrap: anywhere;
 	}
 	.partner-add :global(.btn) {
 		color: var(--accent-text);

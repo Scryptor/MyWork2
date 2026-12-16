@@ -510,7 +510,10 @@ export function moreFilterMenu(
 
 /** Префикс «№» необязателен. Начальные нули относятся к номеру партнёра. */
 export function orderNumberQuery(query: string): string {
-	return query.trim().replace(/^№\s*/, '');
+	return query
+		.trim()
+		.replace(/(^|\s)№+\s*/gu, '$1')
+		.trim();
 }
 
 export function orderNumberBadges(
@@ -518,7 +521,9 @@ export function orderNumberBadges(
 	query: string
 ) {
 	const badges = [];
-	if (orderNumberQuery(query) === String(order.id)) {
+	const text = orderNumberQuery(query);
+	const id = String(order.id);
+	if (text === id || (/\p{L}/u.test(text) && text.split(/\s+/).includes(id))) {
 		badges.push({ text: ru.orders.ownNumber, tone: 'accent' as const });
 	}
 	if (order.partner_order_number) {
