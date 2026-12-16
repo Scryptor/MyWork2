@@ -23,6 +23,7 @@ export const STOCK_EDIT_FIELDS = [
 	'device_type',
 	'brand',
 	'model',
+	'compatibility',
 	'color',
 	'note',
 	'quantity',

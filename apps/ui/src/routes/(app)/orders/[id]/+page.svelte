@@ -403,6 +403,8 @@
 			<OrderParts
 				{parts}
 				pointId={ed.order.service_point_id}
+				brand={ed.current.brand}
+				model={ed.current.model}
 				orderDeleted={ed.order.deleted_at !== null}
 			/>
 		</Card>
@@ -415,6 +417,8 @@
 			<OrderParts
 				{parts}
 				pointId={ed.order.service_point_id}
+				brand={ed.current.brand}
+				model={ed.current.model}
 				onreviewed={() => orderActions.finishReview()}
 			/>
 		{/if}

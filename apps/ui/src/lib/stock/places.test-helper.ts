@@ -55,6 +55,7 @@ export const stockItem = (over: Partial<StockItem> = {}): StockItem => ({
 	quantity: 5,
 	price: 250000,
 	restock_threshold: 2,
+	compatibility: [],
 	needs_restock: false,
 	created_at: '2026-11-24T10:00:00',
 	updated_at: '2026-11-24T10:00:00',

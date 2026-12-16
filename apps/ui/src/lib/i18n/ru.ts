@@ -743,6 +743,23 @@ export const ru = {
 		lastOrder: (when: string) => `последний ${when}`
 	},
 	stock: {
+		compatibility: {
+			title: 'Совместимость',
+			main: 'основная',
+			empty: 'Дополнительных моделей нет',
+			addBrand: 'Добавить бренд',
+			addModel: 'Модель',
+			forBrand: (brand: string) => `Добавить модель для ${brand}`,
+			remove: (name: string) => `Убрать ${name}`,
+			brand: 'Совместимый бренд',
+			models: 'Совместимые модели',
+			hint: 'Несколько моделей можно ввести через запятую',
+			add: 'Добавить модели',
+			discard: 'Отменить ввод',
+			required: 'Укажите бренд и модель',
+			tooLong: 'Бренд и модель могут содержать до 200 знаков каждый',
+			tooMany: 'Можно добавить до 200 дополнительных устройств'
+		},
 		title: 'Склад',
 		inCategory: (name: string) => `Поиск в категории «${name}»`,
 		noCategorySearch: 'Поиск среди позиций без категории',
@@ -1494,6 +1511,9 @@ export const ru = {
 		giveBackFailed: (message: string) => `Не удалось вернуть: ${message}`,
 		pick: {
 			title: 'Запчасть со склада',
+			scope: 'Подбор запчастей',
+			all: 'Весь склад',
+			device: (name: string) => `Для ${name}`,
 			search: 'Поиск по складу',
 			searchPlaceholder: 'Наименование, тип, бренд, модель…',
 			list: 'Позиции склада',

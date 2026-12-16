@@ -121,10 +121,11 @@ pub use statuses::{NewStatus, Status, StatusPatch};
 pub use stock::{
     NewOrderPart, NewStockCategory, NewStockItem, NewStockRack, OrderPart, OrderParts,
     StockBalance, StockBalanceUpdate, StockCategories, StockCategory, StockCategoryPatch,
-    StockCell, StockCellRef, StockDistribution, StockDistributionGroup, StockDistributionItem,
-    StockDistributionRequest, StockDistributionTarget, StockFilter, StockItem, StockItemPatch,
-    StockListing, StockMove, StockOriginalText, StockPlace, StockPointAssignment, StockPut,
-    StockRack, StockRackPatch, StockSort, StockSortField, StockSummary, StockTransfer,
+    StockCell, StockCellRef, StockCompatibleDevice, StockDistribution, StockDistributionGroup,
+    StockDistributionItem, StockDistributionRequest, StockDistributionTarget, StockFilter,
+    StockItem, StockItemPatch, StockListing, StockMove, StockOriginalText, StockPlace,
+    StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort, StockSortField,
+    StockSummary, StockTransfer,
 };
 pub use usage::CatalogUsage;
 

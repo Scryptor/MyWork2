@@ -491,6 +491,18 @@ pub struct AssignmentPage {
     pub total: u64,
 }
 
+/// Подсказки бренда и модели со склада.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct StockDeviceValuesQuery {
+    /// Часть названия без учёта регистра, лишних пробелов и различия «ё» и «е».
+    pub query: Option<String>,
+    /// Точный бренд для поиска моделей. Без бренда или с пустой строкой выдаются бренды.
+    pub brand: Option<String>,
+}
+
 /// Параметры списка и поиска склада.
 #[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
 #[serde(deny_unknown_fields)]

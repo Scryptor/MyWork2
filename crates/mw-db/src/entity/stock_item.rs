@@ -14,6 +14,8 @@ pub struct Model {
     pub part_type: String,
     pub brand: String,
     pub model: String,
+    pub brand_key: String,
+    pub model_key: String,
     pub color: String,
     pub note: String,
     pub quantity: i64,

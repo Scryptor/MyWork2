@@ -26,6 +26,7 @@
 	import { cellOptions, pointName } from './places.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import { stockCount } from './summary.svelte.js';
+	import StockCompatibility from './StockCompatibility.svelte';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
 
 	let {
@@ -53,6 +54,7 @@
 		device_type: '',
 		brand: '',
 		model: '',
+		compatibility: [] as NewStockItem['compatibility'],
 		color: '',
 		note: '',
 		quantity: 0,
@@ -60,6 +62,7 @@
 		restock_threshold: 0
 	});
 	let form = $state(empty());
+	let compatibility = $state<StockCompatibility>();
 	let errors = $state<Record<string, string>>({});
 	let busy = $state(false);
 	let priceInvalid = $state(false);
@@ -134,7 +137,7 @@
 	);
 
 	async function submit() {
-		if (busy || priceInvalid) return;
+		if (busy || priceInvalid || compatibility?.commitPending() === false) return;
 		errors = {};
 		busy = true;
 		try {
@@ -147,6 +150,7 @@
 				device_type: text(form.device_type),
 				brand: text(form.brand),
 				model: text(form.model),
+				compatibility: form.compatibility,
 				color: text(form.color),
 				note: text(form.note),
 				quantity: form.quantity,
@@ -229,6 +233,16 @@
 				bind:value={form.color}
 			/>
 		</div>
+		<StockCompatibility
+			bind:this={compatibility}
+			brand={form.brand}
+			model={form.model}
+			brands={dictionaries.brand}
+			value={form.compatibility}
+			error={errors.compatibility}
+			readonly={busy}
+			onchange={(v) => (form.compatibility = v)}
+		/>
 		<div class="grid">
 			<QuantityInput
 				max={MAX_STOCK_QUANTITY}

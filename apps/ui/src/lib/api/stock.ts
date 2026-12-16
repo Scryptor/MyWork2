@@ -10,6 +10,7 @@ import type { StockPointAssignment } from '$api/StockPointAssignment';
 import type { StockCategories } from '$api/StockCategories';
 import type { StockCategory } from '$api/StockCategory';
 import type { StockCategoryPatch } from '$api/StockCategoryPatch';
+import type { StockDeviceValuesQuery } from '$api/StockDeviceValuesQuery';
 import type { StockDistribution } from '$api/StockDistribution';
 import type { StockDistributionRequest } from '$api/StockDistributionRequest';
 import type { NewStockRack } from '$api/NewStockRack';
@@ -47,6 +48,9 @@ export const stockDistribution = (signal?: AbortSignal) =>
 
 export const distributeStock = (body: StockDistributionRequest) =>
 	request<void>('POST', `${categories}/distribution`, { body });
+
+export const stockDeviceValues = (q: StockDeviceValuesQuery, signal?: AbortSignal) =>
+	request<string[]>('GET', '/stock/device-values', { query: q, signal });
 
 export const listStock = (q: StockListQuery, signal?: AbortSignal) =>
 	request<StockPage>('GET', '/stock', { query: q, signal });

@@ -12,7 +12,8 @@ use mw_core::{
 use crate::DEFAULT_PAGE_LIMIT;
 use crate::auth::CurrentActor;
 use crate::dto::{
-    AttachmentNameQuery, AuditPage, PageQuery, StockListQuery, StockPage, VersionParam,
+    AttachmentNameQuery, AuditPage, PageQuery, StockDeviceValuesQuery, StockListQuery, StockPage,
+    VersionParam,
 };
 use crate::error::ApiError;
 use crate::extract::{Json, Path, Query};
@@ -42,6 +43,32 @@ pub(super) async fn list_stock(
         )
         .await?;
     Ok(Json(page.into()))
+}
+
+/// До 20 брендов или моделей из основных и дополнительных устройств на складе (право `stock_view`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/stock/device-values",
+    tag = "Склад",
+    security(("bearer" = [])),
+    params(StockDeviceValuesQuery),
+    responses((status = 200, description = "Бренды или модели", body = Vec<String>))
+)]
+pub(super) async fn stock_device_values(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<StockDeviceValuesQuery>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .stock_device_values(
+                &actor,
+                q.query.as_deref().unwrap_or_default(),
+                q.brand.as_deref(),
+            )
+            .await?,
+    ))
 }
 
 /// Сводка склада: сколько позиций надо докупить (право `stock_view`).

@@ -31,6 +31,7 @@ function item(over: Partial<StockItem> = {}): StockItem {
 		quantity: 5,
 		price: 250000,
 		restock_threshold: 2,
+		compatibility: [],
 		needs_restock: false,
 		created_at: '2026-11-24T10:00:00',
 		updated_at: '2026-11-24T10:00:00',
@@ -188,4 +189,20 @@ describe('createStockEditor', () => {
 		expect(ed.item.version).toBe(2);
 		ed.dispose();
 	});
+});
+
+it('сохраняет свой список поверх чужого только после решения конфликта', async () => {
+	const server = fakeServer(item());
+	const ed = createStockEditor(server.current, { api: server.api });
+	const mine = [{ brand: 'Кит', model: 'A1' }];
+	const theirs = [{ brand: 'Кит', model: 'A2' }];
+	server.elsewhere({ compatibility: theirs });
+	ed.autosave.commit('compatibility', mine);
+	await expect(ed.flush()).resolves.toBe(false);
+	expect(ed.conflicts.get('compatibility')).toEqual({ mine, theirs });
+	expect(ed.current.compatibility).toEqual(mine);
+	ed.keep('compatibility');
+	await ed.flush();
+	expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 2, { compatibility: mine });
+	ed.dispose();
 });

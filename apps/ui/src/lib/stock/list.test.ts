@@ -18,6 +18,7 @@ const item = (id: number): StockItem => ({
 	quantity: 3,
 	price: 250000,
 	restock_threshold: 5,
+	compatibility: [],
 	needs_restock: true,
 	created_at: '2026-11-24T10:00:00',
 	updated_at: '2026-11-24T10:00:00',

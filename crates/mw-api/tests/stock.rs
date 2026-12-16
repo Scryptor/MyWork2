@@ -9,6 +9,178 @@ use mw_domain::permission::Permission;
 use serde_json::json;
 
 #[tokio::test]
+async fn stock_compatibility_matches_only_a_complete_pair() {
+    for t in apis(Listen::Network).await {
+        let token = t
+            .token_with(
+                "pairs",
+                &[
+                    Permission::StockView,
+                    Permission::StockCreate,
+                    Permission::StockEdit,
+                ],
+            )
+            .await;
+        let pairs = json!([{"brand":"Honor","model":"X9"}]);
+        let created = t
+            .send(
+                Method::POST,
+                "/api/v1/stock",
+                Some(&token),
+                Some(json!({
+                    "brand":"Samsung", "model":"A505", "compatibility":pairs
+                })),
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}: {}", t.label, created.body);
+        assert_eq!(created.body["compatibility"], pairs);
+        let id = created.body["id"].as_i64().unwrap();
+        let hit = t
+            .get("/api/v1/stock?brand=honor&model=X9", Some(&token))
+            .await;
+        assert_eq!(hit.body["total"], 1);
+        assert_eq!(ids(&hit.body), vec![id]);
+        assert_eq!(hit.body["items"][0]["compatibility"], pairs);
+        let miss = t
+            .get("/api/v1/stock?brand=Honor&model=A505", Some(&token))
+            .await;
+        assert_eq!(miss.body["total"], 0);
+        let patch = async |version: i64, body| {
+            t.send(
+                Method::PATCH,
+                &format!("/api/v1/stock/{id}?version={version}"),
+                Some(&token),
+                Some(body),
+            )
+            .await
+        };
+        for invalid in [
+            json!(null),
+            json!([{"brand":"Honor","model":"X9","extra":1}]),
+            json!([{"brand":"Honor"}]),
+            json!([{"brand":null,"model":"X9"}]),
+        ] {
+            let body = json!({"compatibility": invalid});
+            assert_eq!(patch(1, body.clone()).await.status, 400);
+            let create = t
+                .send(Method::POST, "/api/v1/stock", Some(&token), Some(body))
+                .await;
+            assert_eq!(create.status, 400);
+        }
+        let empty = patch(1, json!({"compatibility":[{"brand":"  ","model":"X9"}]})).await;
+        assert_eq!(empty.status, 422);
+        assert_eq!(empty.body["fields"][0]["field"], "compatibility");
+        let old_client = patch(1, json!({"note":"Проверено"})).await;
+        assert_eq!(old_client.status, 200);
+        assert_eq!(old_client.body["compatibility"], pairs);
+        let cleared = patch(2, json!({"compatibility":[]})).await;
+        assert_eq!(cleared.status, 200);
+        assert_eq!(cleared.body["compatibility"], json!([]));
+        assert_eq!(
+            t.get("/api/v1/stock?brand=honor&model=X9", Some(&token))
+                .await
+                .body["total"],
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn stock_device_values_use_live_pairs_and_literal_search() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let reader = t.token_with("reader", &[Permission::StockView]).await;
+        let create = async |body| {
+            let r = t
+                .send(Method::POST, "/api/v1/stock", Some(&admin), Some(body))
+                .await;
+            assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
+            r.body["id"].as_i64().unwrap()
+        };
+        create(
+            json!({"brand":"Nova Max", "model":"X 9", "quantity":0, "compatibility":[
+                {"brand":" Other ", "model":"A505"},
+                {"brand":"nova  max", "model":"X_9%"}
+            ]}),
+        )
+        .await;
+        create(json!({"brand":"Other", "model":"A505", "compatibility":[
+            {"brand":"Nova Max", "model":"x   9"},
+            {"brand":"Solo", "model":"X 9"}
+        ]}))
+        .await;
+        create(json!({"name":"Без модели", "brand":"Other"})).await;
+        create(json!({"name":"Универсальная"})).await;
+        let deleted = create(json!({"brand":"Deleted","model":"Unused","compatibility":[
+            {"brand":"Solo","model":"Removed"}, {"brand":"Gone","model":"Removed"}
+        ]}))
+        .await;
+        assert_eq!(
+            t.send(
+                Method::DELETE,
+                &format!("/api/v1/stock/{deleted}?version=1"),
+                Some(&admin),
+                None
+            )
+            .await
+            .status,
+            204
+        );
+
+        let path = "/api/v1/stock/device-values";
+        for (params, expected) in [
+            ("", json!(["Nova Max", "Other", "Solo"])),
+            ("?brand=+++&query=+TH+", json!(["Other"])),
+            ("?brand=+NOVA+++max+", json!(["X 9", "X_9%"])),
+            ("?brand=nova+max&query=x++9", json!(["X 9"])),
+            ("?brand=Nova+Max&query=_", json!(["X_9%"])),
+            ("?brand=Nova+Max&query=%25", json!(["X_9%"])),
+            ("?brand=Other", json!(["A505"])),
+            ("?brand=solo", json!(["X 9"])),
+            ("?brand=Nova", json!([])),
+            ("?brand=gone", json!([])),
+        ] {
+            let r = t.get(&format!("{path}{params}"), Some(&reader)).await;
+            assert_eq!(r.status, 200, "{} {params}: {}", t.label, r.body);
+            assert_eq!(r.body, expected, "{} {params}", t.label);
+        }
+        assert_eq!(
+            t.get(&format!("{path}?deleted=true"), Some(&reader))
+                .await
+                .status,
+            400
+        );
+    }
+}
+
+#[tokio::test]
+async fn stock_device_values_limit_unique_keys_after_filtering() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let pairs = (0..22)
+            .rev()
+            .map(|n| json!({"brand":"Demo", "model":format!("M{n:02}")}))
+            .collect::<Vec<_>>();
+        let r = t
+            .send(
+                Method::POST,
+                "/api/v1/stock",
+                Some(&admin),
+                Some(json!({"brand":"Demo","model":"A","compatibility":pairs})),
+            )
+            .await;
+        assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
+        let path = "/api/v1/stock/device-values?brand=demo&query=M";
+        let r = t.get(path, Some(&admin)).await;
+        assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+        assert_eq!(
+            r.body,
+            json!((0..20).map(|n| format!("M{n:02}")).collect::<Vec<_>>())
+        );
+    }
+}
+
+#[tokio::test]
 async fn stock_item_endpoints() {
     for t in apis(Listen::Network).await {
         let token = t
@@ -51,6 +223,7 @@ async fn stock_item_endpoints() {
             t.label,
             r.body
         );
+        assert_eq!(r.body["compatibility"], json!([]));
         let display = r.body["id"].as_i64().unwrap();
         let r = post(json!({ "name": "Шлейф", "quantity": 9, "price": 10000 })).await;
         assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
@@ -318,6 +491,7 @@ async fn stock_rights_and_item_journal() {
         for path in [
             "/api/v1/stock".to_owned(),
             "/api/v1/stock/summary".to_owned(),
+            "/api/v1/stock/device-values".to_owned(),
             format!("/api/v1/stock/{id}"),
             format!("/api/v1/stock/{id}/history"),
             format!("/api/v1/audit?stock_item_id={id}"),

@@ -15,21 +15,42 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import { deviceName, matchingDevices, searchDevice } from './compatibility.js';
 	import { balanceRows, placeCodes, pointName } from './places.js';
 	import { createStockList } from './list.svelte.js';
 
 	let {
 		open = $bindable(false),
 		parts,
+		brand = '',
+		model = '',
 		pointId
-	}: { open: boolean; parts: OrderPartsState; pointId: number | null } = $props();
+	}: {
+		open: boolean;
+		parts: OrderPartsState;
+		brand?: string;
+		model?: string;
+		pointId: number | null;
+	} = $props();
 
 	const t = ru.orderParts.pick;
 	const list = createStockList();
 	let text = $state('');
+	let scope = $state('all');
+	const device = $derived(
+		scope === 'device' && model.trim()
+			? { model: model.trim(), brand: brand.trim() || undefined }
+			: {}
+	);
+	const request = $derived({ query: text.trim() || undefined, sort: 'name' as const, ...device });
+	const filters = $derived([
+		{ value: 'all', label: t.all },
+		{ value: 'device', label: t.device(deviceName({ brand, model })) }
+	]);
 	/** The position chosen: the row of the list as it is now, or as it was when the list lost it. */
 	let chosenId = $state<number | null>(null);
 	let remembered = $state.raw<StockItem | null>(null);
@@ -85,39 +106,47 @@
 
 	// Every opening starts from an empty search.
 	$effect(() => {
-		attempt += 1;
 		if (!open) {
 			list.dispose();
 			return;
 		}
 		untrack(() => {
 			text = '';
-			chosenId = null;
-			remembered = null;
-			quantity = 1;
-			problem = null;
+			scope = 'all';
 		});
+	});
+
+	// Выбор относится только к текущему режиму и устройству.
+	$effect(() => {
+		void open;
+		void device;
+		attempt += 1;
+		chosenId = null;
+		remembered = null;
+		quantity = 1;
+		problem = null;
 	});
 
 	// The list follows the search a moment after the last key; the first read is at once. Until the answer
 	// comes the rows are the old ones: they cannot be chosen, so a click does not land on a row that moves.
-	let loadedFor: string | null = null;
+	let loadedScope: string | null = null;
 	let waiting = $state(false);
 	$effect(() => {
 		if (!open) {
-			loadedFor = null;
+			loadedScope = null;
 			waiting = false;
 			return;
 		}
-		const query = text.trim();
+		const query = request;
+		const mode = scope;
 		waiting = true;
 		const timer = setTimeout(
 			() => {
-				loadedFor = query;
+				loadedScope = mode;
 				waiting = false;
-				list.load({ query: query || undefined, sort: 'name' });
+				list.load(query);
 			},
-			loadedFor === null ? 0 : 250
+			loadedScope !== mode ? 0 : 250
 		);
 		return () => clearTimeout(timer);
 	});
@@ -162,7 +191,7 @@
 		problem = t.deleted;
 		chosenId = null;
 		remembered = null;
-		list.load({ query: text.trim() || undefined, sort: 'name' });
+		list.load(request);
 	}
 
 	async function explain(e: unknown, item: StockItem, mine: number) {
@@ -197,6 +226,11 @@
 
 <Dialog bind:open title={t.title} dismissible={!busy}>
 	<div class="pick">
+		{#if model.trim()}
+			<div class="scope">
+				<SegmentedControl label={t.scope} options={filters} bind:value={scope} disabled={busy} />
+			</div>
+		{/if}
 		<TextInput
 			type="search"
 			ariaLabel={t.search}
@@ -210,11 +244,7 @@
 		{#if list.error && list.rows.length === 0}
 			<p class="error" role="alert">{t.loadFailed}</p>
 			<div>
-				<Button
-					size="sm"
-					onclick={() => list.load({ query: text.trim() || undefined, sort: 'name' })}
-					>{ru.common.retry}</Button
-				>
+				<Button size="sm" onclick={() => list.load(request)}>{ru.common.retry}</Button>
 			</div>
 		{:else if list.rows.length === 0}
 			{#if refreshing}
@@ -225,6 +255,8 @@
 		{:else}
 			<ul class="rows" aria-label={t.list} aria-busy={refreshing}>
 				{#each list.rows as item (item.id)}
+					{@const match =
+						scope === 'device' ? matchingDevices(item, brand, model) : searchDevice(item, text)}
 					<li>
 						<button
 							type="button"
@@ -236,6 +268,8 @@
 							<span class="name">{item.display_name}</span>
 							<span class="num">{ru.stock.pieces(item.quantity)}</span>
 							<span class="num price">{formatMoney(item.price)}</span>
+
+							{#if match}<span class="places match">{match}</span>{/if}
 							{#if item.quantity === 0}<span class="muted">{t.outOfStock}</span>{/if}
 							{#if item.quantity > 0}
 								{#each sources(item) as location (location.value)}
@@ -351,7 +385,20 @@
 	.price {
 		margin-inline-start: auto;
 	}
-	/* The codes of the cells go on a line of their own. */
+	.scope :global(label) {
+		max-width: 100%;
+		min-width: 0;
+		height: auto;
+		min-height: var(--control-sm);
+		white-space: normal;
+		overflow-wrap: anywhere;
+		box-sizing: border-box;
+	}
+	.match {
+		color: var(--accent-text);
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
 	.places {
 		flex-basis: 100%;
 	}

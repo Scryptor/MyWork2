@@ -31,6 +31,7 @@ const item = (over: Partial<StockItem> = {}): StockItem => ({
 	quantity: 3,
 	price: 100_000,
 	restock_threshold: 0,
+	compatibility: [],
 	needs_restock: false,
 	created_at: '2026-11-24T10:00:00',
 	updated_at: '2026-11-24T10:00:00',
@@ -225,4 +226,46 @@ describe('StockPickDialog', () => {
 		expect(screen.queryByRole('button', { name: /Дисплей/ })).toBeNull();
 		expect(screen.getByTestId('open')).toHaveTextContent('true');
 	});
+});
+
+it('ограничивает поиск устройством, сбрасывает выбор, оставляет ноль видимым', async () => {
+	const ui = userEvent.setup();
+	const add = vi.fn();
+	const compatibility = [{ brand: 'Лира', model: 'Z5' }];
+	const empty = item({ quantity: 0, unplaced: 0, balances: [], compatibility });
+	api.listStock
+		.mockResolvedValueOnce({ items: [item()], total: 1 })
+		.mockResolvedValue({ items: [empty], total: 1 });
+	render(Harness, { parts: partsWith(add), brand: ' Лира ', model: ' Z5 ' });
+	await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+	const send = screen.getByRole('button', { name: 'Списать' });
+	expect(send).toBeEnabled();
+	expect(screen.getByRole('radio', { name: 'Весь склад' })).toBeChecked();
+	expect(api.listStock.mock.calls[0]![0].model).toBeUndefined();
+	await ui.click(screen.getByRole('radio', { name: 'Для Лира Z5' }));
+	expect(send).toBeDisabled();
+	await ui.type(screen.getByRole('searchbox'), 'Дис');
+	await waitFor(() =>
+		expect(api.listStock.mock.calls.at(-1)?.[0]).toMatchObject({
+			query: 'Дис',
+			model: 'Z5',
+			brand: 'Лира'
+		})
+	);
+	const row = await screen.findByRole('button', { name: /Дисплей 0 шт/ });
+	expect(row).toBeDisabled();
+	expect(row).toHaveTextContent('Лира Z5');
+	await ui.click(send);
+	expect(add).not.toHaveBeenCalled();
+	await ui.click(screen.getByRole('radio', { name: 'Весь склад' }));
+	await waitFor(() => expect(api.listStock.mock.calls.at(-1)?.[0].model).toBeUndefined());
+	expect(api.listStock.mock.calls.at(-1)?.[0].query).toBe('Дис');
+});
+
+it('без модели фильтр недоступен даже при заполненном бренде', async () => {
+	api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+	render(Harness, { parts: partsWith(vi.fn()), brand: 'Лира', model: ' ' });
+	await screen.findByRole('button', { name: /Дисплей/ });
+	expect(screen.queryByRole('radio')).toBeNull();
+	expect(api.listStock.mock.calls.at(-1)?.[0].brand).toBeUndefined();
 });

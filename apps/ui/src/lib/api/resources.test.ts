@@ -8,6 +8,7 @@ import {
 	orderValues,
 	listOrders
 } from './orders.js';
+import { stockDeviceValues } from './stock.js';
 
 function stubFetch() {
 	const fn = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -43,6 +44,19 @@ it('получает участников приёмов и выдач из за
 	fn.mockClear();
 	await listOrders({ receiver: '5', issuer: 'open' });
 	expect(call(fn)[0]).toBe('/api/v1/orders?receiver=5&issuer=open');
+});
+
+it('запрашивает бренды склада или модели выбранного бренда и передаёт отмену', async () => {
+	const fn = stubFetch();
+	await stockDeviceValues({ query: 'No' });
+	expect(call(fn)[0]).toBe('/api/v1/stock/device-values?query=No');
+	fn.mockClear();
+	const { signal } = new AbortController();
+	await stockDeviceValues({ query: 'A+5', brand: 'A & B' }, signal);
+	const [url, init] = call(fn);
+	expect(url).toBe('/api/v1/stock/device-values?query=A%2B5&brand=A+%26+B');
+	expect(init.method).toBe('GET');
+	expect(init.signal).toBe(signal);
 });
 
 it('skips the brand when it is not given', async () => {

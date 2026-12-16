@@ -218,6 +218,7 @@ fn stock_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(stock::list_stock, stock::create_stock_item))
         .routes(routes!(stock::stock_summary))
+        .routes(routes!(stock::stock_device_values))
         .routes(routes!(
             stock::get_stock_item,
             stock::update_stock_item,

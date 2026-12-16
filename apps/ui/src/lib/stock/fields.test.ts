@@ -53,3 +53,9 @@ describe('stock item fields', () => {
 		expect(stockFieldErrors(new Error('x'))).toEqual({});
 	});
 });
+
+it('для совместимости указывает ограничения пары и всего списка', () => {
+	expect(stockFieldMessage('compatibility', 'required')).toMatch(/бренд и модель/i);
+	expect(stockFieldMessage('compatibility', 'too_many')).toMatch(/200 дополнительных/);
+	expect(stockFieldMessage('compatibility', 'too_long')).toMatch(/200 знаков/);
+});

@@ -9906,6 +9906,65 @@
         ]
       }
     },
+    "/api/v1/stock/device-values": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "До 20 брендов или моделей из основных и дополнительных устройств на складе (право `stock_view`).",
+        "operationId": "stock_device_values",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Часть названия без учёта регистра, лишних пробелов и различия «ё» и «е».",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Точный бренд для поиска моделей. Без бренда или с пустой строкой выдаются бренды.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Бренды или модели",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/racks": {
       "get": {
         "tags": [
@@ -16662,6 +16721,14 @@
             "description": "Цвет.",
             "default": ""
           },
+          "compatibility": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCompatibleDevice"
+            },
+            "description": "До 200 дополнительных устройств. У каждой пары заполнены оба поля.",
+            "default": []
+          },
           "device_type": {
             "type": "string",
             "description": "Тип устройства.",
@@ -19652,6 +19719,23 @@
         },
         "additionalProperties": false
       },
+      "StockCompatibleDevice": {
+        "type": "object",
+        "description": "Дополнительное устройство, к которому подходит запчасть.",
+        "required": [
+          "brand",
+          "model"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "StockDistribution": {
         "type": "object",
         "required": [
@@ -19821,6 +19905,7 @@
           "part_type",
           "brand",
           "model",
+          "compatibility",
           "color",
           "note",
           "quantity",
@@ -19857,6 +19942,13 @@
           "color": {
             "type": "string",
             "description": "Цвет."
+          },
+          "compatibility": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCompatibleDevice"
+            },
+            "description": "Совместимые устройства, кроме основной пары бренда и модели."
           },
           "created_at": {
             "type": "string",
@@ -19955,6 +20047,13 @@
           "color": {
             "type": "string",
             "description": "Цвет."
+          },
+          "compatibility": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCompatibleDevice"
+            },
+            "description": "Заменить список дополнительных устройств. Пустой список снимает все связи."
           },
           "device_type": {
             "type": "string",

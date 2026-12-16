@@ -12,7 +12,6 @@ use sea_orm::{
 };
 use serde_json::{Map, Value, json};
 
-use super::balances;
 use super::categories::{branch_ids, check_category};
 use super::places::{
     add_to_cell, item_with_places, load_places, reduced_json, reduced_tail, release_places,
@@ -23,6 +22,8 @@ use super::{
     StockListing, StockOriginalText, StockSortField, StockSummary, deleted_error, display_name,
     stock_item as to_item, validate,
 };
+use super::{StockCompatibleDevice, balances, compatibility};
+use crate::core::read_snapshot;
 use crate::page::validate_page;
 use crate::search_index::set_stock_keys;
 use crate::sql::text_sort;
@@ -57,55 +58,6 @@ async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model,
 /// Неудалённые позиции.
 fn live() -> Select<stock_item::Entity> {
     stock_item::Entity::find().filter(stock_item::Column::DeletedAt.is_null())
-}
-
-/// Для подбора при приёме ищем по нормализованному индексу, затем сверяем
-/// сами поля. Упоминание модели в примечании и похожая модель не подходят.
-/// До разбивки на страницы читаем у кандидатов только номер, бренд и модель.
-async fn device_page(
-    conn: &impl ConnectionTrait,
-    mut select: Select<stock_item::Entity>,
-    filter: &StockFilter,
-    limit: u64,
-    offset: u64,
-) -> Result<(Select<stock_item::Entity>, u64), CoreError> {
-    let brand = filter.brand.as_deref().map(normalize_search);
-    let model = filter.model.as_deref().map(normalize_search);
-    for text in [&brand, &model]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-    {
-        select = select.filter(
-            Expr::col(stock_item::Column::SearchText)
-                .like(LikeExpr::new(like_contains(text)).escape('\\')),
-        );
-    }
-    let candidates = select
-        .clone()
-        .select_only()
-        .columns([
-            stock_item::Column::Id,
-            stock_item::Column::Brand,
-            stock_item::Column::Model,
-        ])
-        .into_tuple::<(i64, String, String)>()
-        .all(conn)
-        .await?;
-    let mut ids = Vec::new();
-    let mut total = 0;
-    for (id, b, m) in candidates {
-        if brand.as_ref().is_some_and(|s| *s != normalize_search(&b))
-            || model.as_ref().is_some_and(|s| *s != normalize_search(&m))
-        {
-            continue;
-        }
-        if total >= offset && total - offset < limit {
-            ids.push(id);
-        }
-        total += 1;
-    }
-    Ok((select.filter(stock_item::Column::Id.is_in(ids)), total))
 }
 
 /// «Докупить»: порог задан, а остаток ниже него (как `mw_domain::stock::needs_restock`).
@@ -263,6 +215,7 @@ pub(super) fn filter_condition(filter: &StockFilter, scope: Option<&PlaceScope>)
         cond = cond.add(stock_item::Column::CategoryId.is_null());
     }
     cond.add(super::balance_filter::condition(filter))
+        .add(compatibility::condition(filter))
 }
 
 /// Накопитель различий: поле, русское название, было, стало.
@@ -339,8 +292,10 @@ impl Core {
             live()
         };
         validate_page(limit, offset)?;
-        let backend = self.db.get_database_backend();
-        let scope = place_scope(&self.db, filter).await?;
+        // Число совпадений, версия каждой позиции и связанные данные относятся к одному снимку.
+        let tx = read_snapshot(&self.db).await?;
+        let backend = tx.get_database_backend();
+        let scope = place_scope(&tx, filter).await?;
         let select = select.filter(filter_condition(filter, scope.as_ref()));
         let dir = if filter.sort.descending {
             Order::Desc
@@ -360,22 +315,20 @@ impl Core {
         let select = select
             .order_by_asc(name_key())
             .order_by_asc(stock_item::Column::Id);
-        let (select, total) = if filter.brand.is_some() || filter.model.is_some() {
-            device_page(&self.db, select, filter, limit, offset).await?
-        } else {
-            let total = select.clone().count(&self.db).await?;
-            (select.limit(limit).offset(offset), total)
-        };
-        let rows = select.all(&self.db).await?;
+        let total = select.clone().count(&tx).await?;
+        let rows = select.limit(limit).offset(offset).all(&tx).await?;
         let ids: Vec<i64> = rows.iter().map(|m| m.id).collect();
-        let mut places = load_places(&self.db, &ids).await?;
-        let mut balances = balances::load(&self.db, &ids).await?;
+        let mut places = load_places(&tx, &ids).await?;
+        let mut balances = balances::load(&tx, &ids).await?;
+        let mut devices = compatibility::load(&tx, &ids).await?;
+        tx.commit().await?;
         let items = rows
             .into_iter()
             .map(|m| {
                 let own = places.remove(&m.id).unwrap_or_default();
                 let loose = balances.remove(&m.id).unwrap_or_default();
-                to_item(m, own, loose)
+                let pairs = devices.remove(&m.id).unwrap_or_default();
+                to_item(m, own, loose, pairs)
             })
             .collect();
         Ok(StockListing {
@@ -436,12 +389,15 @@ impl Core {
     /// Позиция склада (право `stock_view`); удалённой — «не найдена».
     pub async fn get_stock_item(&self, actor: &Actor, id: i64) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockView)?;
+        let tx = read_snapshot(&self.db).await?;
         let model = live()
             .filter(stock_item::Column::Id.eq(id))
-            .one(&self.db)
+            .one(&tx)
             .await?
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-        balances::read(&self.db, &model).await
+        let item = balances::read(&tx, &model).await?;
+        tx.commit().await?;
+        Ok(item)
     }
 
     /// Новая позиция склада (право `stock_create`).
@@ -460,6 +416,8 @@ impl Core {
             part_type: new.part_type.trim().to_owned(),
             brand: new.brand.trim().to_owned(),
             model: new.model.trim().to_owned(),
+            brand_key: String::new(),
+            model_key: String::new(),
             color: new.color.trim().to_owned(),
             note: new.note.trim().to_owned(),
             quantity: new.quantity,
@@ -475,7 +433,8 @@ impl Core {
         validate(&m, None, |_| true)?;
         let place = new.place.filter(|_| m.quantity > 0);
         // Наименование проверено непустым: выводимое не зависит от номера, которого ещё нет.
-        set_stock_keys(&mut m);
+        let devices = compatibility::clean(&m, &new.compatibility)?;
+        set_stock_keys(&mut m, &devices);
         let tx = self.begin_write().await?;
         check_category(&tx, m.category_id).await?;
         let placed = match place {
@@ -508,6 +467,8 @@ impl Core {
             part_type: Set(m.part_type),
             brand: Set(m.brand),
             model: Set(m.model),
+            brand_key: Set(m.brand_key),
+            model_key: Set(m.model_key),
             color: Set(m.color),
             note: Set(m.note),
             quantity: Set(m.quantity),
@@ -542,6 +503,10 @@ impl Core {
         }
         if let Some(category_id) = model.category_id {
             details["category_id"] = json!(category_id);
+        }
+        if !devices.is_empty() {
+            compatibility::insert(&tx, item_id, &devices).await?;
+            details["compatibility"] = json!(devices);
         }
         let item = item_with_places(&tx, item_id).await?;
         write_audit(
@@ -595,10 +560,26 @@ impl Core {
         patch: StockItemPatch,
         via: Option<EditVia>,
     ) -> Result<(StockItem, bool), CoreError> {
+        self.update_stock_item_with(tx, actor, id, expected_version, |_, _| patch, via)
+            .await
+    }
+
+    /// Замена из справочника формирует правку по фактическим парам внутри той же транзакции.
+    pub(crate) async fn update_stock_item_with(
+        &self,
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        id: i64,
+        expected_version: i64,
+        make_patch: impl FnOnce(&stock_item::Model, &[StockCompatibleDevice]) -> StockItemPatch,
+        via: Option<EditVia>,
+    ) -> Result<(StockItem, bool), CoreError> {
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
             return Err(deleted_error());
         }
+        let previous = compatibility::read(tx, id).await?;
+        let patch = make_patch(&current, &previous);
         let mut m = current.clone();
         let mut d = Diff::default();
         apply!(d, m, category_id, "категория", patch.category_id);
@@ -625,6 +606,23 @@ impl Core {
             patch.restock_threshold
         );
 
+        // При смене основной пары её возможный дубль удаляется даже без правки списка.
+        let updated = match patch.compatibility {
+            Some(pairs) => Some(compatibility::clean(&m, &pairs)?),
+            None if m.brand != current.brand || m.model != current.model => {
+                Some(compatibility::clean(&m, &previous)?)
+            }
+            None => None,
+        };
+        let devices = updated.as_deref().unwrap_or(&previous);
+        if devices != previous {
+            d.note(
+                "compatibility",
+                "совместимость",
+                json!(previous),
+                json!(devices),
+            );
+        }
         if d.changes.is_empty() {
             return Ok((balances::read(tx, &current).await?, false));
         }
@@ -642,7 +640,7 @@ impl Core {
         }
 
         let now = self.now();
-        set_stock_keys(&mut m);
+        set_stock_keys(&mut m, devices);
         let res = stock_item::Entity::update_many()
             .col_expr(stock_item::Column::CategoryId, Expr::value(m.category_id))
             .col_expr(stock_item::Column::Name, Expr::value(m.name.clone()))
@@ -656,6 +654,8 @@ impl Core {
             )
             .col_expr(stock_item::Column::Brand, Expr::value(m.brand.clone()))
             .col_expr(stock_item::Column::Model, Expr::value(m.model.clone()))
+            .col_expr(stock_item::Column::BrandKey, Expr::value(m.brand_key))
+            .col_expr(stock_item::Column::ModelKey, Expr::value(m.model_key))
             .col_expr(stock_item::Column::Color, Expr::value(m.color.clone()))
             .col_expr(stock_item::Column::Note, Expr::value(m.note.clone()))
             .col_expr(stock_item::Column::Quantity, Expr::value(m.quantity))
@@ -680,6 +680,9 @@ impl Core {
             .exec(tx)
             .await?;
         check_affected(tx, res.rows_affected, id).await?;
+        if d.changes.contains_key("compatibility") {
+            compatibility::replace(tx, id, devices).await?;
+        }
         let reduced = if d.changes.contains_key("quantity") {
             balances::change_total(tx, &current, m.quantity).await?
         } else {

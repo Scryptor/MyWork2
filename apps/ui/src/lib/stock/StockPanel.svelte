@@ -17,6 +17,7 @@
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
 	import { createStockMedia, type Media } from '#lib/orders/photos.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
@@ -40,6 +41,7 @@
 	import { MAX_STOCK_PHOTOS, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import { categoryPath } from './categories.js';
 	import { categoryText } from './category-text.js';
+	import { deviceList } from './compatibility.js';
 	import StockFields from './StockFields.svelte';
 	import StockPlaces from './StockPlaces.svelte';
 	import StockHistory from './StockHistory.svelte';
@@ -231,6 +233,7 @@
 
 	function fieldText(row: StockItem, field: StockEditField) {
 		if (field === 'category_id') return categoryPath(categories, row.category_id);
+		if (field === 'compatibility') return deviceList(row.compatibility) || '—';
 		if (field === 'price') return formatMoney(row.price);
 		if (field === 'quantity') return t.pieces(row.quantity);
 		return String(row[field]) || '—';
@@ -365,7 +368,7 @@
 				<strong>{deleting.display_name} · {t.article(deleting.id)}</strong>
 				{#if previous}
 					{#each STOCK_EDIT_FIELDS as field (field)}
-						{#if previous[field] !== deleting[field]}
+						{#if !sameValue(previous[field], deleting[field])}
 							<div>
 								{STOCK_FIELDS[field]} · {fieldText(previous, field)} →
 								<strong>{fieldText(deleting, field)}</strong>

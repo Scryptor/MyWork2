@@ -3,6 +3,7 @@
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import { ru } from '#lib/i18n/ru.js';
 	import { createStockList, type StockList } from '#lib/stock/list.svelte.js';
+	import { matchingDevices } from '#lib/stock/compatibility.js';
 	import { placeCodes } from '#lib/stock/places.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -51,10 +52,11 @@
 			{#if expanded}
 				<ul aria-label={t.compatible}>
 					{#each list.rows as item (item.id)}
+						{@const match = matchingDevices(item, brand, model)}
 						<li>
 							<span
-								>{item.display_name}{#if !brand.trim() && item.brand}
-									· {item.brand}{/if}</span
+								>{item.display_name}{#if match}
+									· {match}{/if}</span
 							>
 							<span class="num">{ru.stock.pieces(item.quantity)}</span>
 							<span class="hint">
