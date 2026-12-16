@@ -24,34 +24,45 @@
 4. Замена бренда из справочника при совпадении с другой дополнительной или основной парой.
 5. Нулевой остаток, права только на чтение и устаревший выбор после переключения режима в заказе.
 
-## 1. Хранение и подбор
+## Task 1 — Хранение и подбор
 
 Файлы — `crates/mw-db/src/{migration,entity}/`, `transfer.rs`, `crates/mw-core/src/stock/{compatibility,mod,items,balances}.rs`, `search_index.rs`, `import/write.rs`, `lib.rs`, `dictionaries_stock.rs`.
 
-- [ ] Сначала в `crates/mw-api/tests/stock.rs` запросить создание и подбор по дополнительной паре. В `crates/mw-db/tests/stock_compatibility_migration.rs` проверить обновление прежней схемы и внешний ключ. Убедиться, что `cargo test -p mw-api --test stock stock_compatibility` падает на неизвестном поле, а тест миграции — на отсутствии таблицы.
-- [ ] Добавить `stock_compatibility` с ключом позиции и порядком, брендом, моделью и ключами нормализации, основные ключи в `stock_items`. Включить в перенос и полную замену. В `crates/mw-core/tests/stock_compatibility.rs` проверить запись, исправление, один артикул, права, конфликты, удаление и повторную индексацию.
-- [ ] Добавить `StockCompatibleDevice { brand: String, model: String }`, `compatibility: Vec<StockCompatibleDevice>` при чтении и создании, `Option<Vec<StockCompatibleDevice>>` с `patch::present` при изменении. Чтение списков по номерам страницы одним запросом. Фильтр по основной или дополнительной паре в SQL. При вводе Samsung A505 и Honor X9 проверить `total == 0` для Honor A505 и `total == 1` для Honor X9. Проверить поиск по словам на карте.
-- [ ] В `crates/mw-core/tests/dictionary_rewrite.rs` проверить замену бренда с объединением дублей. Включить такие позиции в подтверждение замены и журнал изменений через существующую правку.
-- [ ] Проверить `cargo test -p mw-db --test stock_compatibility_migration` и `cargo test -p mw-core --test stock_compatibility --test dictionary_rewrite --test transfer`.
+- [x] Сначала в `crates/mw-api/tests/stock.rs` запросить создание и подбор по дополнительной паре. В `crates/mw-db/tests/stock_compatibility_migration.rs` проверить обновление прежней схемы и внешний ключ. Убедиться, что `cargo test -p mw-api --test stock stock_compatibility` падает на неизвестном поле, а тест миграции — на отсутствии таблицы.
+- [x] Добавить `stock_compatibility` с ключом позиции и порядком, брендом, моделью и ключами нормализации, основные ключи в `stock_items`. Включить в перенос и полную замену. В `crates/mw-core/tests/stock_compatibility.rs` проверить запись, исправление, один артикул, права, конфликты, удаление и повторную индексацию.
+- [x] Добавить `StockCompatibleDevice { brand: String, model: String }`, `compatibility: Vec<StockCompatibleDevice>` при чтении и создании, `Option<Vec<StockCompatibleDevice>>` с `patch::present` при изменении. Чтение списков по номерам страницы одним запросом. Фильтр по основной или дополнительной паре в SQL. При вводе Samsung A505 и Honor X9 проверить `total == 0` для Honor A505 и `total == 1` для Honor X9. Проверить поиск по словам на карте.
+- [x] В `crates/mw-core/tests/dictionary_rewrite.rs` проверить замену бренда с объединением дублей. Включить такие позиции в подтверждение замены и журнал изменений через существующую правку.
+- [x] Проверить `cargo test -p mw-db --test stock_compatibility_migration` и `cargo test -p mw-core --test stock_compatibility --test dictionary_rewrite --test transfer`.
 
-## 2. Контракт и подсказки
+## Task 2 — Контракт и подсказки
 
 Файлы — `crates/mw-api/src/{dto,contract,routes/stock,routes/mod}.rs`, `tests/{stock,contract}.rs`, `apps/ui/src/lib/api/stock.ts`.
 
-- [ ] Проверить на настоящем API возврат подсказок со склада, отбор моделей по бренду, отказ без просмотра и недопустимые тела правок. Пустой массив очищает, отсутствие поля сохраняет список.
-- [ ] Добавить `GET /api/v1/stock/device-values` с параметрами `query` и `brand`. Без бренда возвращать бренды, с брендом — его модели. До 20 различных значений, только действующие позиции. Изменить контракт штатной командой `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
-- [ ] Проверить `cargo test -p mw-api --test stock --test contract --test stack`. Сверить изменения сгенерированных файлов.
+- [x] Проверить на настоящем API возврат подсказок со склада, отбор моделей по бренду, отказ без просмотра и недопустимые тела правок. Пустой массив очищает, отсутствие поля сохраняет список.
+- [x] Добавить `GET /api/v1/stock/device-values` с параметрами `query` и `brand`. Без бренда возвращать бренды, с брендом — его модели. До 20 различных значений, только действующие позиции. Изменить контракт штатной командой `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
+- [x] Проверить `cargo test -p mw-api --test stock --test contract --test stack`. Сверить изменения сгенерированных файлов.
 
-## 3. Карточка и заказ
+## Task 3 — Карточка и заказ
 
 Файлы в `apps/ui/src/lib/` — `stock/{StockCompatibility,StockFields,StockAddDialog,StockPickDialog}.svelte`, `stock/{fields,editor.svelte,compatibility}.ts`, `intake/CompatibleParts.svelte`, `orders/{OrderParts,OrderPanel}.svelte`, `i18n/ru.ts`. Страницы — `apps/ui/src/routes/(app)/{stock,orders/[id]}/+page.svelte`.
 
-- [ ] Начать с тестов карточки и диалога списания. Проверить добавление нескольких моделей через запятую, удаление, выбор подсказки, запрет изменений при просмотре, сохранение списка одной правкой и текст конфликта. Команда `npm test -- src/lib/stock`.
-- [ ] Собрать один редактор для обеих форм. Передавать `StockCompatibleDevice[]` через `onchange`. Основную пару показывать отдельно от удаляемых моделей. Подсказки из справочника, склада и заказов. В карточке сохранять через `createEntityEditor`.
-- [ ] Передать бренд и модель в `StockPickDialog` из полной и боковой карточки, включая проверку перед готовностью. В точном режиме отправлять `brand` и `model`, сбрасывать выбор при переключении. Проверить на тестах, что без модели фильтра нет и нулевой остаток нельзя списать.
-- [ ] В `apps/ui/e2e/stock-compatibility.spec.ts` пройти путь от создания позиции до подбора на карте, при приёме и в заказе. Проверить на Chromium и WebKit, включая нулевой остаток. Описать сценарий для мастерской.
+- [x] Начать с тестов карточки и диалога списания. Проверить добавление нескольких моделей через запятую, удаление, выбор подсказки, запрет изменений при просмотре, сохранение списка одной правкой и текст конфликта. Команда `npm test -- src/lib/stock`.
+- [x] Собрать один редактор для обеих форм. Передавать `StockCompatibleDevice[]` через `onchange`. Основную пару показывать отдельно от удаляемых моделей. Подсказки из справочника, склада и заказов. В карточке сохранять через `createEntityEditor`.
+- [x] Передать бренд и модель в `StockPickDialog` из полной и боковой карточки, включая проверку перед готовностью. В точном режиме отправлять `brand` и `model`, сбрасывать выбор при переключении. Проверить на тестах, что без модели фильтра нет и нулевой остаток нельзя списать.
+- [x] В `apps/ui/e2e/stock-compatibility.spec.ts` пройти путь от создания позиции до подбора на карте, при приёме и в заказе. Проверить на Chromium и WebKit, включая нулевой остаток. Описать сценарий для мастерской.
 
-## 4. Итог
+## Task 4 — Переключение точек на карте
 
-- [ ] Проверить `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test --workspace` из корня и для Tauri с актуальным интерфейсом. Из `apps/ui` выполнить `npm run verify`, `npm run test:e2e` с актуальным сервером. Сохранить уже применимые результаты.
-- [ ] Проверить diff, сделать локальные коммиты по смыслу, оставить ветку отдельно. Очистить временные сборки и тестовую базу.
+Спецификация — [Переключение точек на карте склада](../specs/2026-12-16-stock-map-points-design.md).
+
+Файлы — `apps/ui/src/lib/stock/map/StockMap.svelte`, `apps/ui/src/lib/stock/map/StockMap.test.ts` и `apps/ui/e2e/stock-points.spec.ts`. Интерфейс `pointOptions(racks, points)`, адрес с `point` и API остаются прежними.
+
+- [x] Сначала в компонентном тесте вернуть шкафы двух точек. Для запроса с `service_point_id` проверить, что выбрана нужная точка, видны обе кнопки и только её шкафы. В `apps/ui` выполнить `npm test -- src/lib/stock/map/StockMap.test.ts`. До исправления переключателя нет.
+- [x] Добавить сквозной сценарий с двумя тестовыми точками и шкафами. Из «Склад → Карта» перейти во вторую и сразу обратно, проверить адрес, подпись верхнего списка и видимый шкаф. В компонентных и сквозных тестах охватить «Без точки», точку без шкафов, фильтры, подписи счётчиков и повторное открытие карты.
+- [x] Формировать кнопки по всем шкафам из ответа, оставить отбор конкретных шкафов и подсчёт по выбранной точке. Не отмечать чужую кнопку у точки без шкафов. Проверить, что в режиме «Все точки» сохраняется выбор по ссылке и поиску.
+- [x] Проверить `npm test -- src/lib/stock/map`, типы, форматирование, линтер, `npm run build` и `node_modules/.bin/playwright test e2e/stock-points.spec.ts e2e/stock-map.spec.ts --workers=2` в Chromium и WebKit. После отдельного ревью и общих проверок записать исправление самостоятельным коммитом.
+
+## Task 5 — Итог
+
+- [x] Проверить `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test --workspace` из корня и для Tauri с актуальным интерфейсом. Из `apps/ui` выполнить `npm run verify`, `npm run test:e2e` с актуальным сервером. Сохранить уже применимые результаты.
+- [x] Проверить diff, сделать локальные коммиты по смыслу, оставить ветку отдельно. Очистить временные сборки и тестовую базу.

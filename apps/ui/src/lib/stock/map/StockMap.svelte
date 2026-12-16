@@ -114,11 +114,13 @@
 	// На конкретной точке без шкафов может быть товар. Шкафы других точек
 	// остаются доступны для перемещения, но в этой раскладке не показываются.
 	const visible = $derived(scoped && point !== null ? racksOfPoint(racks, String(point)) : racks);
-	const options = $derived(pointOptions(visible, app.points));
+	const options = $derived(pointOptions(racks, app.points));
+	const acrossPoints = $derived(!scoped && options.length > 1);
 	const found = $derived(
 		visible.reduce((sum, r) => sum + r.cells.filter((c) => c.found).length, 0)
 	);
 	const chosen = $derived.by(() => {
+		if (scoped && point !== null) return String(point);
 		if (target) return String(target.point);
 		const firstMatch = visible.find((r) => r.cells.some((c) => c.found));
 		const wanted = [
@@ -128,9 +130,7 @@
 		].map((p) => (p === null ? null : String(p)));
 		return wanted.find((w) => options.some((o) => o.value === w)) ?? options[0]?.value ?? null;
 	});
-	const shown = $derived(
-		options.length > 1 && chosen !== null ? racksOfPoint(visible, chosen) : visible
-	);
+	const shown = $derived(acrossPoints && chosen !== null ? racksOfPoint(visible, chosen) : visible);
 	/** The point is offered in `SegmentedControl` as text; the address keeps a number or `none`. */
 	const pointValue = $derived(chosen ?? '');
 
@@ -178,7 +178,7 @@
 	{#if showAvailability && loaded && !failed}
 		<div class="bar">
 			{#if category !== null}
-				<span class="matches">{options.length > 1 ? t.foundCellsAll : t.foundCells} · {found}</span>
+				<span class="matches">{acrossPoints ? t.foundCellsAll : t.foundCells} · {found}</span>
 			{/if}
 			{#if countFailed}
 				<Callout tone="warning">

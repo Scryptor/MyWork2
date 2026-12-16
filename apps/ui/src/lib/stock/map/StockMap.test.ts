@@ -37,6 +37,43 @@ const props = () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
+const matchingOther = {
+	...other,
+	cells: other.cells.map((c) => ({ ...c, found: c.cell === 1 }))
+};
+
+it('при выборе точки оставляет обе кнопки, показывает и считает только её ячейки', async () => {
+	api.listStockRacks.mockResolvedValue([current, matchingOther]);
+	render(StockMap, {
+		...props(),
+		cell: null,
+		point: 2,
+		query: { service_point_id: 2, category_id: 17 }
+	});
+	expect(await screen.findByRole('group', { name: 'Ячейки шкафа B' })).toBeVisible();
+	expect(screen.queryByRole('group', { name: 'Ячейки шкафа A' })).toBeNull();
+	expect(screen.getByRole('radio', { name: 'Север (в архиве) · 1' })).toBeChecked();
+	expect(screen.getByRole('radio', { name: 'Центр' })).not.toBeChecked();
+	expect(screen.getByText('Найдено ячеек · 1')).toBeVisible();
+});
+
+it('поиск во всех точках выбирает шкаф с совпадением и обновляет кнопки при удалении шкафа', async () => {
+	api.listStockRacks
+		.mockResolvedValueOnce([current, matchingOther])
+		.mockResolvedValueOnce([current]);
+	const { rerender } = render(StockMap, {
+		...props(),
+		cell: null,
+		point: null,
+		query: { query: 'матрица' }
+	});
+	expect(await screen.findByRole('group', { name: 'Ячейки шкафа B' })).toBeVisible();
+	expect(screen.getByRole('radio', { name: 'Север (в архиве) · 1' })).toBeChecked();
+	await rerender({ query: {} });
+	expect(await screen.findByRole('group', { name: 'Ячейки шкафа A' })).toBeVisible();
+	expect(screen.queryByRole('radiogroup')).toBeNull();
+});
+
 it('по ссылке открывает нужную точку и показывает в ячейке только позиции ниже порога', async () => {
 	api.listStockRacks.mockResolvedValue([current, other]);
 	api.listStock.mockResolvedValue({ items: [], total: 0, place: 'B-2' });
@@ -181,7 +218,7 @@ it('показывает всю ячейку локально и восстан�
 });
 
 it('у точки без шкафов показывает переход в её список без ячеек вместо чужих шкафов', async () => {
-	api.listStockRacks.mockResolvedValue([other]);
+	api.listStockRacks.mockResolvedValue([other, rack(3, 'C', 1, 2)]);
 	api.listStock.mockImplementation(async (q) => ({ total: q.unplaced_only ? 3 : 0 }));
 	const onavailability = vi.fn();
 	render(StockMap, {
@@ -193,6 +230,8 @@ it('у точки без шкафов показывает переход в е�
 	});
 	expect(await screen.findByText('На этой точке шкафов нет')).toBeInTheDocument();
 	expect(screen.queryByRole('group', { name: 'Ячейки шкафа B' })).toBeNull();
+	expect(screen.getByRole('radio', { name: 'Север (в архиве)' })).not.toBeChecked();
+	expect(screen.getByRole('radio', { name: 'Без точки' })).not.toBeChecked();
 	await userEvent.click(await screen.findByRole('button', { name: /Без ячейки.*3/ }));
 	expect(onavailability).toHaveBeenCalledWith('unplaced');
 	expect(api.listStock).toHaveBeenCalledWith(
