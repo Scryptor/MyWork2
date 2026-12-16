@@ -2,6 +2,8 @@ import type { StockItem } from '$api/StockItem';
 import type { StockItemPatch } from '$api/StockItemPatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { normalizeSearch } from '#lib/format/search.js';
+import { sameValue } from '#lib/orders/merge.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createStockEditor, type StockEditorApi } from './editor.svelte.js';
 
@@ -31,6 +33,7 @@ function item(over: Partial<StockItem> = {}): StockItem {
 		quantity: 5,
 		price: 250000,
 		restock_threshold: 2,
+		compatibility: [],
 		needs_restock: false,
 		created_at: '2026-11-24T10:00:00',
 		updated_at: '2026-11-24T10:00:00',
@@ -49,8 +52,19 @@ function fakeServer(start: StockItem) {
 		getStockItem: vi.fn(async () => current),
 		updateStockItem: vi.fn(async (_id: number, version: number, patch: StockItemPatch) => {
 			await Promise.resolve();
+			const next = { ...current, ...patch };
+			// Ядро убирает совпадение с основной парой даже при PATCH без списка.
+			next.brand = next.brand.trim();
+			next.model = next.model.trim();
+			next.note = next.note.trim();
+			next.compatibility = next.compatibility.filter(
+				(d) =>
+					normalizeSearch(d.brand) !== normalizeSearch(next.brand) ||
+					normalizeSearch(d.model) !== normalizeSearch(next.model)
+			);
+			if (sameValue(current, next)) return current;
 			if (version !== current.version) throw conflict();
-			current = { ...current, ...patch, version: current.version + 1 } as StockItem;
+			current = { ...next, version: current.version + 1 };
 			return current;
 		})
 	} satisfies StockEditorApi;
@@ -74,6 +88,158 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
 	vi.useRealTimers();
 	for (const t of toast.items) toast.dismiss(t.id);
+});
+
+describe('Автосохранение основной пары', () => {
+	const a5 = { brand: 'Samsung', model: 'A5' };
+	const a4 = { brand: 'Samsung', model: 'A4' };
+	const honor = { brand: 'Honor', model: 'A52' };
+	const compatibility = [a4, a5, honor];
+	const initial = () => item({ brand: 'Samsung', model: 'A52', compatibility });
+
+	it.each([
+		{ field: 'model', value: 'a5 ', brand: 'Samsung', remaining: [a4, honor] },
+		{ field: 'brand', value: 'Honor', brand: 'Honor', remaining: [a4, a5] }
+	] as const)(
+		'возвращает пару на прежнее место после паузы в поле $field',
+		async ({ field, value, brand, remaining }) => {
+			const server = fakeServer(initial());
+			const ed = createStockEditor(server.current, { api: server.api });
+			if (field === 'brand') ed.autosave.commit(field, value);
+			else ed.autosave.edit(field, value);
+			await vi.advanceTimersByTimeAsync(600);
+			expect(server.current.compatibility).toEqual(remaining);
+			expect(server.api.updateStockItem).toHaveBeenCalledWith(7, 1, { [field]: value });
+			ed.autosave.release();
+			ed.autosave.commit('color', 'Синий');
+			await ed.flush();
+			expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 2, { color: 'Синий' });
+			ed.autosave.edit('model', 'A53');
+			await expect(ed.flush()).resolves.toBe(true);
+			ed.dispose();
+			expect(await server.api.getStockItem()).toMatchObject({ brand, model: 'A53', compatibility });
+			expect(server.api.updateStockItem).toHaveBeenCalledTimes(3);
+			expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 3, {
+				model: 'A53',
+				compatibility
+			});
+		}
+	);
+
+	it.each([
+		{ field: 'note', value: ' ', remotePair: a5 },
+		{ field: 'model', value: 'A4', remotePair: { brand: 'Honor', model: 'A4' } }
+	] as const)(
+		'после устаревшей правки $field оставляет чужую пару удалённой',
+		async ({ field, value, remotePair }) => {
+			const server = fakeServer(
+				item({ brand: 'Samsung', model: 'A52', compatibility: [remotePair] })
+			);
+			const ed = createStockEditor(server.current, { api: server.api });
+			await server.api.updateStockItem(7, 1, remotePair);
+
+			ed.autosave.edit(field, value);
+			await expect(ed.flush()).resolves.toBe(true);
+			expect(ed.item).toMatchObject({ ...remotePair, version: 2, compatibility: [] });
+			expect(server.api.getStockItem).not.toHaveBeenCalled();
+
+			ed.autosave.edit('model', 'A53');
+			await expect(ed.flush()).resolves.toBe(true);
+			expect(server.current).toMatchObject({
+				brand: remotePair.brand,
+				model: 'A53',
+				compatibility: []
+			});
+			ed.dispose();
+		}
+	);
+
+	it('учитывает ввод во время сохранения и несколько совпадений подряд', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.commit('model', 'A5');
+		ed.autosave.edit('model', 'A4');
+		await ed.flush();
+		expect(server.current.compatibility).toEqual([a5, honor]);
+		ed.autosave.edit('model', 'A43');
+		await ed.flush();
+		expect(server.current.compatibility).toEqual(compatibility);
+		ed.dispose();
+	});
+
+	it('оставляет окончательное совпадение только основной парой и не переносит его в новую карточку', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.edit('model', 'A5');
+		await ed.flush();
+		ed.dispose();
+		const reopened = createStockEditor(await server.api.getStockItem(), { api: server.api });
+		expect(reopened.item.compatibility).toEqual([a4, honor]);
+		reopened.autosave.edit('model', 'A53');
+		await reopened.flush();
+		expect(server.current.compatibility).toEqual([a4, honor]);
+		reopened.dispose();
+	});
+
+	it('не возвращает явно удалённые пары или заменённый список', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.commit('compatibility', [a4, honor]);
+		ed.autosave.commit('model', 'A5');
+		await ed.flush();
+		ed.autosave.commit('model', 'A53');
+		await ed.flush();
+		expect(server.current.compatibility).toEqual([a4, honor]);
+		ed.autosave.commit('model', 'A4');
+		await ed.flush();
+		ed.autosave.commit('compatibility', []);
+		ed.autosave.commit('model', 'A43');
+		await ed.flush();
+		expect(server.current.compatibility).toEqual([]);
+		ed.dispose();
+	});
+
+	it('спрашивает о конфликте при возврате пары и не затирает чужой список', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.edit('model', 'A5');
+		await ed.flush();
+		server.elsewhere({ compatibility: [honor] });
+		ed.autosave.edit('model', 'A53');
+		await expect(ed.flush()).resolves.toBe(false);
+		expect(ed.conflicts.get('compatibility')).toEqual({ mine: compatibility, theirs: [honor] });
+		ed.take('compatibility');
+		await ed.flush();
+		expect(server.current).toMatchObject({ model: 'A53', compatibility: [honor] });
+		ed.dispose();
+	});
+
+	it('принимает новый список при обновлении карточки до следующей правки', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.edit('model', 'A5');
+		await ed.flush();
+		server.elsewhere({ compatibility: [honor] });
+		ed.receive(server.current);
+		ed.autosave.edit('model', 'A53');
+		await ed.flush();
+		expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 3, { model: 'A53' });
+		expect(server.current.compatibility).toEqual([honor]);
+		ed.dispose();
+	});
+
+	it('после обновления не передаёт чужой список при новом совпадении', async () => {
+		const server = fakeServer(initial());
+		const ed = createStockEditor(server.current, { api: server.api });
+		ed.autosave.edit('model', 'A5');
+		await ed.flush();
+		server.elsewhere({ compatibility: [a4] });
+		ed.receive(server.current);
+		ed.autosave.edit('model', 'A4');
+		await ed.flush();
+		expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 3, { model: 'A4' });
+		ed.dispose();
+	});
 });
 
 describe('createStockEditor', () => {
@@ -188,4 +354,20 @@ describe('createStockEditor', () => {
 		expect(ed.item.version).toBe(2);
 		ed.dispose();
 	});
+});
+
+it('сохраняет свой список поверх чужого только после решения конфликта', async () => {
+	const server = fakeServer(item());
+	const ed = createStockEditor(server.current, { api: server.api });
+	const mine = [{ brand: 'Кит', model: 'A1' }];
+	const theirs = [{ brand: 'Кит', model: 'A2' }];
+	server.elsewhere({ compatibility: theirs });
+	ed.autosave.commit('compatibility', mine);
+	await expect(ed.flush()).resolves.toBe(false);
+	expect(ed.conflicts.get('compatibility')).toEqual({ mine, theirs });
+	expect(ed.current.compatibility).toEqual(mine);
+	ed.keep('compatibility');
+	await ed.flush();
+	expect(server.api.updateStockItem).toHaveBeenLastCalledWith(7, 2, { compatibility: mine });
+	ed.dispose();
 });

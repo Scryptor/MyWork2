@@ -6,13 +6,19 @@ import { POINTS } from '#lib/app/fixtures.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	createStockItem: vi.fn(),
+	stockDeviceValues: vi.fn().mockResolvedValue([]),
 	stockSummary: vi.fn(),
 	listStockRacks: vi.fn()
 }));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn().mockResolvedValue([]) }));
 const dict = vi.hoisted(() => ({ listDictionary: vi.fn() }));
 vi.mock('#lib/api/catalogs.js', () => dict);
-const context = vi.hoisted(() => ({ point: null as number | null, points: [] as typeof POINTS }));
+const context = vi.hoisted(() => ({
+	can: () => true,
+	point: null as number | null,
+	points: [] as typeof POINTS
+}));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: context }));
 
 import { rack } from './places.test-helper.js';
@@ -43,6 +49,7 @@ beforeEach(() => {
 	context.point = null;
 	context.points = [...POINTS, { ...POINTS[0]!, id: 3, name: 'Север' }];
 	dict.listDictionary.mockResolvedValue([]);
+	api.stockDeviceValues.mockResolvedValue([]);
 	api.stockSummary.mockResolvedValue({ restock: 0 });
 	api.listStockRacks.mockResolvedValue([]);
 });
@@ -221,4 +228,73 @@ describe('StockAddDialog', () => {
 			expect(await screen.findByText('Такого места на складе нет')).toBeInTheDocument();
 		});
 	});
+});
+
+it('при создании учитывает введённые модели без отдельного подтверждения, не теряет их после ошибки', async () => {
+	const ui = userEvent.setup();
+	api.createStockItem
+		.mockRejectedValueOnce(validation('price', 'out_of_range'))
+		.mockResolvedValue({ id: 9 });
+	api.stockDeviceValues.mockImplementation(async ({ brand }) => (brand ? [] : ['Кит']));
+	render(Harness);
+	await ui.click(screen.getByRole('button', { name: 'Добавить бренд' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимый бренд' }), 'Ки');
+	await ui.click(await screen.findByText('Кит'));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'A1, A2');
+	await ui.click(screen.getByRole('button', { name: 'Добавить' }));
+	await screen.findByText(/Цена — от/);
+	expect(screen.getByText('A1')).toBeVisible();
+	await ui.click(screen.getByRole('button', { name: 'Добавить' }));
+	expect(api.createStockItem).toHaveBeenCalledTimes(2);
+	for (const [data] of api.createStockItem.mock.calls)
+		expect(data.compatibility).toEqual([
+			{ brand: 'Кит', model: 'A1' },
+			{ brand: 'Кит', model: 'A2' }
+		]);
+});
+
+it.each(['compatibility', 'service_point_id'])(
+	'при отказе на неизвестное поле %s сохраняет ввод и не повторяет создание без пары',
+	async (field) => {
+		const ui = userEvent.setup();
+		const message = `Некорректный запрос: unknown field \`${field}\``;
+		api.createStockItem.mockRejectedValueOnce(new ApiError(400, 'bad_request', message, null));
+		render(Harness);
+		await ui.click(screen.getByRole('button', { name: 'Добавить бренд' }));
+		await ui.type(screen.getByRole('combobox', { name: 'Совместимый бренд' }), 'Кит');
+		await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'М1');
+		await ui.click(screen.getByRole('button', { name: 'Добавить' }));
+		expect(screen.getByRole('button', { name: 'Убрать Кит М1' })).toBeVisible();
+		expect(api.createStockItem).toHaveBeenCalledTimes(1);
+		if (field === 'compatibility')
+			expect(screen.getByRole('alert')).toHaveTextContent(/обновите сервер/i);
+		else expect(screen.queryByText(/обновите сервер/i)).toBeNull();
+	}
+);
+
+it('не теряет новую пару, если перед её вводом дополнительная модель стала основной', async () => {
+	const ui = userEvent.setup();
+	api.createStockItem.mockResolvedValue({ id: 9 });
+	render(Harness);
+	await ui.type(screen.getByRole('combobox', { name: 'Бренд' }), 'Кит');
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Кит' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'A1');
+	await ui.click(screen.getByRole('button', { name: 'Добавить модели' }));
+	await ui.type(screen.getByRole('textbox', { name: 'Модель' }), 'A1');
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Кит' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'A2');
+	await ui.click(screen.getByRole('button', { name: 'Добавить' }));
+	expect(api.createStockItem).toHaveBeenCalledWith(
+		expect.objectContaining({ model: 'A1', compatibility: [{ brand: 'Кит', model: 'A2' }] })
+	);
+});
+
+it('Enter после ввода нескольких моделей добавляет их в список и оставляет форму открытой', async () => {
+	const ui = userEvent.setup();
+	render(Harness);
+	await ui.click(screen.getByRole('button', { name: 'Добавить бренд' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимый бренд' }), 'Лира');
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'M3, M4{Enter}');
+	expect(screen.getByText('M4')).toBeVisible();
+	expect(api.createStockItem).not.toHaveBeenCalled();
 });

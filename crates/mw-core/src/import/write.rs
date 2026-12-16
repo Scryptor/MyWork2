@@ -6,8 +6,8 @@ use mw_db::entity::{
     assignment, assignment_notice, attachment, audit_log, client, client_phone, dictionary_item,
     legacy_import, legacy_row, order, order_comment, order_event_time, order_handoff, order_part,
     order_payment, order_rate_source, order_tracking, payment_request, returned_part_request, role,
-    service_point, session, setting, status, stock_balance, stock_category, stock_item,
-    stock_place, stock_rack, user,
+    service_point, session, setting, status, stock_balance, stock_category, stock_compatibility,
+    stock_item, stock_place, stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
@@ -323,6 +323,9 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     payment_request::Entity::delete_many().exec(conn).await?;
     order_payment::Entity::delete_many().exec(conn).await?;
     stock_balance::Entity::delete_many().exec(conn).await?;
+    stock_compatibility::Entity::delete_many()
+        .exec(conn)
+        .await?;
     stock_place::Entity::delete_many().exec(conn).await?;
     mw_db::entity::device_serial::Entity::delete_many()
         .exec(conn)
@@ -743,6 +746,8 @@ pub(super) async fn write_stock(
                 part_type: i.part_type.clone(),
                 brand: i.brand.clone(),
                 model: i.model.clone(),
+                brand_key: String::new(),
+                model_key: String::new(),
                 color: i.color.clone(),
                 note: i.note.clone(),
                 quantity: i.quantity,
@@ -755,7 +760,7 @@ pub(super) async fn write_stock(
                 deleted_at: None,
                 version: 1,
             };
-            set_stock_keys(&mut m);
+            set_stock_keys(&mut m, &[]);
             stock_item::ActiveModel::from(m).reset_all()
         })
         .collect();

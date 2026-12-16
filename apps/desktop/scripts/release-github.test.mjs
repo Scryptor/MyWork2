@@ -92,3 +92,22 @@ test('отправка адресуется проверенному номер�
 	assert.equal(url.searchParams.get('name'), '02.dmg');
 	assert.ok(args.includes('/tmp/02.dmg'));
 });
+
+test('быстрая сборка Mac выбирает один запуск draft для тега, не дожидаясь завершения GitHub', async () => {
+	const { findMacRun } = await import('./release-github.mjs');
+	const build = { ...run, path: '.github/workflows/desktop-release.yml', run_number: 4, status: 'in_progress', conclusion: null };
+	const notes = { name: 'Получить заметки для подписанных сборок', conclusion: null, status: 'in_progress' };
+	const read = (runs, job = notes) => path => {
+		if (path.endsWith('/jobs?per_page=100')) return { jobs: [job] };
+		if (path.startsWith('actions/runs/')) return runs.find(r => r.id === Number(path.split('/')[2]));
+		return { workflow_runs: runs, total_count: runs.length };
+	};
+	const other = { ...build, id: build.id + 1 };
+	assert.equal(findMacRun(sha, undefined, read([build])).run_number, 4);
+	assert.equal(findMacRun(sha, String(build.id), read([other, build])).id, build.id);
+	for (const rows of [[], [build, other], [{ ...build, head_sha: 'f'.repeat(40) }],
+		[{ ...build, head_branch: 'dev' }], [{ ...build, path: run.path }], [{ ...build, conclusion: 'failure' }]]) {
+		assert.throws(() => findMacRun(sha, undefined, read(rows)));
+	}
+	assert.throws(() => findMacRun(sha, undefined, read([build], { ...notes, conclusion: 'skipped' })));
+});

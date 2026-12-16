@@ -223,6 +223,20 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
         core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
             .await
             .unwrap();
+        let stock = core
+            .create_stock_item(
+                &admin(),
+                mw_core::NewStockItem {
+                    name: "Шлейф".into(),
+                    compatibility: vec![mw_core::StockCompatibleDevice {
+                        brand: "Honor".into(),
+                        model: "X9".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         let verified_order = settlements::verify_history(&core).await.unwrap();
         settlements::pay_after_verification(&core).await.unwrap();
         let decision_id = verified_order.settlement.unwrap().decision_id.unwrap();
@@ -333,6 +347,9 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .await
             .unwrap()
             .with_attachments_dir(server);
+        let item = again.get_stock_item(&admin(), stock.id).await.unwrap();
+        assert_eq!(item.compatibility, stock.compatibility);
+        assert_eq!(item.compatibility.len(), 1);
         assert_eq!(
             again.list_client_attachments(&admin(), 9).await.unwrap(),
             vec![client_file.clone()]

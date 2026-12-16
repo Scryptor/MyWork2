@@ -133,7 +133,8 @@ pub(super) async fn read(
         .await?
         .remove(&item.id)
         .unwrap_or_default();
-    Ok(super::stock_item(item.clone(), places, rows))
+    let devices = super::compatibility::read(conn, item.id).await?;
+    Ok(super::stock_item(item.clone(), places, rows, devices))
 }
 
 fn at(item: &StockItem, point: Option<i64>) -> StockBalance {
@@ -606,6 +607,8 @@ impl Core {
                     item,
                     places.remove(&id).unwrap_or_default(),
                     balances.remove(&id).unwrap_or_default(),
+                    // При массовом перемещении нужны только остатки.
+                    Vec::new(),
                 );
                 let n = at(&before, None).unplaced;
                 if n == 0 {

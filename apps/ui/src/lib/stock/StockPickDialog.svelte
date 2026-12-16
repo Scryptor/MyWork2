@@ -15,34 +15,53 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import { deviceName, matchingDevices, searchDevice } from './compatibility.js';
 	import { balanceRows, placeCodes, pointName } from './places.js';
 	import { createStockList } from './list.svelte.js';
 
 	let {
 		open = $bindable(false),
 		parts,
+		brand = '',
+		model = '',
 		pointId
-	}: { open: boolean; parts: OrderPartsState; pointId: number | null } = $props();
+	}: {
+		open: boolean;
+		parts: OrderPartsState;
+		brand?: string;
+		model?: string;
+		pointId: number | null;
+	} = $props();
 
 	const t = ru.orderParts.pick;
 	const list = createStockList();
 	let text = $state('');
-	/** The position chosen: the row of the list as it is now, or as it was when the list lost it. */
+	let scope = $state('all');
+	const device = $derived(
+		scope === 'device' && model.trim()
+			? { model: model.trim(), brand: brand.trim() || undefined }
+			: {}
+	);
+	const request = $derived({ query: text.trim() || undefined, sort: 'name' as const, ...device });
+	const filters = $derived([
+		{ value: 'all', label: t.all },
+		{ value: 'device', label: t.device(deviceName({ brand, model })) }
+	]);
+	/** Списывать можно только позицию из текущей выдачи. */
 	let chosenId = $state<number | null>(null);
-	let remembered = $state.raw<StockItem | null>(null);
+	let checkingStock = $state(false);
 	let quantity = $state(1);
 	// Ноль — целенаправленное списание из группы без точки.
 	let source = $state(0);
 	let problem = $state<string | null>(null);
 	let attempt = 0;
 
-	const chosen = $derived(
-		chosenId === null ? null : (list.rows.find((r) => r.id === chosenId) ?? remembered)
-	);
-	const busy = $derived(parts.adding);
+	const chosen = $derived(chosenId === null ? null : list.rows.find((r) => r.id === chosenId));
+	const busy = $derived(parts.adding || checkingStock);
 	const available = $derived(chosen ? remaining(chosen, source) : 0);
 	const options = $derived(chosen ? sources(chosen) : []);
 	const defaultPoint = $derived.by(() => {
@@ -85,43 +104,54 @@
 
 	// Every opening starts from an empty search.
 	$effect(() => {
-		attempt += 1;
 		if (!open) {
 			list.dispose();
 			return;
 		}
 		untrack(() => {
 			text = '';
-			chosenId = null;
-			remembered = null;
-			quantity = 1;
-			problem = null;
+			scope = 'all';
 		});
+	});
+
+	// При смене режима, устройства или текста сбрасываем выбор ещё до запроса.
+	$effect(() => {
+		void open;
+		void request;
+		attempt += 1;
+		chosenId = null;
+		checkingStock = false;
+		quantity = 1;
+		problem = null;
 	});
 
 	// The list follows the search a moment after the last key; the first read is at once. Until the answer
 	// comes the rows are the old ones: they cannot be chosen, so a click does not land on a row that moves.
-	let loadedFor: string | null = null;
+	let loadedScope: string | null = null;
 	let waiting = $state(false);
 	$effect(() => {
 		if (!open) {
-			loadedFor = null;
+			loadedScope = null;
 			waiting = false;
 			return;
 		}
-		const query = text.trim();
+		const query = request;
+		const mode = scope;
 		waiting = true;
 		const timer = setTimeout(
 			() => {
-				loadedFor = query;
+				loadedScope = mode;
 				waiting = false;
-				list.load({ query: query || undefined, sort: 'name' });
+				list.load(query);
 			},
-			loadedFor === null ? 0 : 250
+			loadedScope !== mode ? 0 : 250
 		);
 		return () => clearTimeout(timer);
 	});
 	const refreshing = $derived(waiting || list.loading);
+	const canSubmit = $derived(
+		!busy && !refreshing && chosen && chosen.quantity > 0 && quantity <= available
+	);
 
 	$effect(() => {
 		if (open) return submitShortcut(() => void submit());
@@ -129,7 +159,6 @@
 
 	function choose(item: StockItem) {
 		chosenId = item.id;
-		remembered = item;
 		const hasPoint = balanceRows(item).some((b) => b.service_point_id !== null && b.quantity > 0);
 		selectSource(item, hasPoint ? defaultPoint : 0);
 	}
@@ -146,7 +175,7 @@
 
 	async function submit() {
 		const item = chosen;
-		if (busy || !item || quantity > available) return;
+		if (!item || !canSubmit) return;
 		const mine = ++attempt;
 		problem = null;
 		try {
@@ -161,8 +190,7 @@
 	function gone() {
 		problem = t.deleted;
 		chosenId = null;
-		remembered = null;
-		list.load({ query: text.trim() || undefined, sort: 'name' });
+		list.load(request);
 	}
 
 	async function explain(e: unknown, item: StockItem, mine: number) {
@@ -171,12 +199,12 @@
 			fields.some((f) => f.field === field && f.code === code);
 		if (refused('stock_item_id', 'deleted')) return gone();
 		if (refused('quantity', 'not_enough_stock')) {
+			checkingStock = true;
 			try {
 				const fresh = await refresh(item.id);
 				if (mine !== attempt) return;
 				if (fresh === null) return gone();
 				list.update(fresh.id, (row) => (row.version <= fresh.version ? fresh : undefined));
-				remembered = fresh;
 				list.refresh();
 				const left = remaining(fresh, source);
 				quantity = Math.max(1, Math.min(quantity, left));
@@ -188,6 +216,8 @@
 					list.refresh();
 					problem = t.failed(errorMessage(again));
 				}
+			} finally {
+				if (mine === attempt) checkingStock = false;
 			}
 			return;
 		}
@@ -195,13 +225,19 @@
 	}
 </script>
 
-<Dialog bind:open title={t.title} dismissible={!busy}>
+<Dialog bind:open title={t.title} dismissible={!parts.adding}>
 	<div class="pick">
+		{#if model.trim()}
+			<div class="scope">
+				<SegmentedControl label={t.scope} options={filters} bind:value={scope} disabled={busy} />
+			</div>
+		{/if}
 		<TextInput
 			type="search"
 			ariaLabel={t.search}
 			placeholder={t.searchPlaceholder}
 			autocomplete="off"
+			disabled={busy}
 			bind:value={text}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
@@ -210,11 +246,7 @@
 		{#if list.error && list.rows.length === 0}
 			<p class="error" role="alert">{t.loadFailed}</p>
 			<div>
-				<Button
-					size="sm"
-					onclick={() => list.load({ query: text.trim() || undefined, sort: 'name' })}
-					>{ru.common.retry}</Button
-				>
+				<Button size="sm" onclick={() => list.load(request)}>{ru.common.retry}</Button>
 			</div>
 		{:else if list.rows.length === 0}
 			{#if refreshing}
@@ -225,6 +257,8 @@
 		{:else}
 			<ul class="rows" aria-label={t.list} aria-busy={refreshing}>
 				{#each list.rows as item (item.id)}
+					{@const match =
+						scope === 'device' ? matchingDevices(item, brand, model) : searchDevice(item, text)}
 					<li>
 						<button
 							type="button"
@@ -236,6 +270,8 @@
 							<span class="name">{item.display_name}</span>
 							<span class="num">{ru.stock.pieces(item.quantity)}</span>
 							<span class="num price">{formatMoney(item.price)}</span>
+
+							{#if match}<span class="places match">{match}</span>{/if}
 							{#if item.quantity === 0}<span class="muted">{t.outOfStock}</span>{/if}
 							{#if item.quantity > 0}
 								{#each sources(item) as location (location.value)}
@@ -283,12 +319,9 @@
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 	</div>
 	{#snippet footer()}
-		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
-		<Button
-			variant="primary"
-			{busy}
-			disabled={!chosen || quantity > available}
-			onclick={() => void submit()}>{t.submit}</Button
+		<Button disabled={parts.adding} onclick={() => (open = false)}>{ru.common.cancel}</Button>
+		<Button variant="primary" {busy} disabled={!canSubmit} onclick={() => void submit()}
+			>{t.submit}</Button
 		>
 	{/snippet}
 </Dialog>
@@ -351,7 +384,20 @@
 	.price {
 		margin-inline-start: auto;
 	}
-	/* The codes of the cells go on a line of their own. */
+	.scope :global(label) {
+		max-width: 100%;
+		min-width: 0;
+		height: auto;
+		min-height: var(--control-sm);
+		white-space: normal;
+		overflow-wrap: anywhere;
+		box-sizing: border-box;
+	}
+	.match {
+		color: var(--accent-text);
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
 	.places {
 		flex-basis: 100%;
 	}

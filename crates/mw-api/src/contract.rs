@@ -11,7 +11,7 @@ use crate::{
     IncludeArchived, LegacyImportCheck, LegacyImportStart, LoginRequest, LoginResponse,
     NewServicePoint, NextOrderNumber, OrderListQuery, OrderPage, OrderSummaryQuery,
     OrderValuesQuery, PageQuery, PhoneQuery, ReorderRequest, ServerInfo, SetPasswordRequest,
-    StatusChange, StockListQuery, StockPage, StockRackQuery, VersionParam,
+    StatusChange, StockDeviceValuesQuery, StockListQuery, StockPage, StockRackQuery, VersionParam,
 };
 
 /// Выгружает в `dir` TS-типы всех корневых типов API вместе с зависимостями
@@ -98,6 +98,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::NewClient::export_all(&cfg)?;
     mw_core::ClientPatch::export_all(&cfg)?;
     mw_core::MergeClients::export_all(&cfg)?;
+    StockDeviceValuesQuery::export_all(&cfg)?;
     StockListQuery::export_all(&cfg)?;
     StockPage::export_all(&cfg)?;
     mw_core::StockItem::export_all(&cfg)?;

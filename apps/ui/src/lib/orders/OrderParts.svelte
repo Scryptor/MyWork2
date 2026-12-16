@@ -32,6 +32,8 @@
 		editor,
 		clientParts = [],
 		pointId = null,
+		brand = '',
+		model = '',
 		panel = false,
 		onreviewed
 	}: {
@@ -39,6 +41,8 @@
 		editor: OrderEditor;
 		clientParts?: string[];
 		pointId?: number | null;
+		brand?: string;
+		model?: string;
 		panel?: boolean;
 		onreviewed?: () => void;
 	} = $props();
@@ -231,7 +235,7 @@
 {/if}
 
 {#if canWrite}
-	<StockPickDialog bind:open={picking} {parts} {pointId} />
+	<StockPickDialog bind:open={picking} {parts} {pointId} {brand} {model} />
 {/if}
 <ConfirmDialog
 	bind:open={() => giving !== null, (v) => !v && (giving = null)}

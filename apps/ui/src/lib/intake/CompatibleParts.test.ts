@@ -28,3 +28,30 @@ it('подбор не показывает устаревшие остатки �
 	await rerender({ model: '14' });
 	expect(await screen.findByRole('list')).toHaveTextContent('Экран');
 });
+
+it('при пустом бренде показывает бренд совпавшей модели вместо основной пары', async () => {
+	const row = stockItem({
+		display_name: 'Экран',
+		brand: 'Кит',
+		model: 'M2',
+		compatibility: [{ brand: 'Лира', model: 'Z5 Max' }]
+	});
+	api.listStock.mockResolvedValue({ items: [row], total: 1, place: null });
+	render(CompatibleParts, { brand: '', model: 'z5   MAX' });
+	const list = await screen.findByRole('list');
+	expect(list).toHaveTextContent('Лира Z5 Max');
+	expect(list).not.toHaveTextContent('Кит');
+});
+
+it('не скрывает совпавшую короткую модель за длинной основной в наименовании', async () => {
+	const row = stockItem({
+		display_name: 'Экран Лира Z5 Plus',
+		brand: 'Лира',
+		model: 'Z5 Plus',
+		compatibility: [{ brand: 'Лира', model: 'Z5' }]
+	});
+	api.listStock.mockResolvedValue({ items: [row], total: 1, place: null });
+	render(CompatibleParts, { brand: '', model: 'Z5' });
+	const list = await screen.findByRole('list');
+	expect(list).toHaveTextContent(/Лира Z5 Plus\s*· Лира Z5/);
+});

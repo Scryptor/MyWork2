@@ -14,6 +14,7 @@ export const STOCK_FIELDS = {
 	device_type: 'Тип устройства',
 	brand: 'Бренд',
 	model: 'Модель',
+	compatibility: ru.stock.compatibility.title,
 	color: 'Цвет',
 	note: 'Примечание',
 	quantity: 'Количество',
@@ -37,6 +38,12 @@ const label = (field: string): string =>
 /** What a refusal of the server (`required`, `too_long`, `out_of_range`, `deleted`) says about a field. */
 export function stockFieldMessage(field: string, code: string): string {
 	const t = ru.stock.errors;
+	if (field === 'compatibility') {
+		const c = ru.stock.compatibility;
+		if (code === 'required') return c.required;
+		if (code === 'too_long') return c.tooLong;
+		if (code === 'too_many') return c.tooMany;
+	}
 	if (field === 'category_id' && code === 'invalid') return categoryText.invalidCategory;
 	if (field === 'quantity' && code === 'point_required') return balanceText.totalHint;
 	if (field === 'service_point_id') return 'Выберите действующую точку';

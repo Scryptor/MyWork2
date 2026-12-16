@@ -43,20 +43,32 @@ exe="$check/MyWork.app/Contents/MacOS/mw-desktop"
 python3 -I -c 'import subprocess,sys; assert sorted(subprocess.check_output(["lipo","-archs",sys.argv[1]],text=True).split())==["arm64","x86_64"]' "$exe"
 for arch in arm64 x86_64; do
     lipo "$exe" -thin "$arch" -output "$check/$arch"
-    codesign -d --arch "$arch" --entitlements - --xml "$check/MyWork.app" > "$check/camera.plist"
-    python3 -I - "$check" "$arch" "$work" "$version" <<'PY'
-from pathlib import Path
-import json, plistlib, sys
-check, arch, work, version = sys.argv[1:]
-work = Path(work)
-assert plistlib.loads((Path(check)/"camera.plist").read_bytes())["com.apple.security.device.camera"] is True
-exe = (Path(check)/arch).read_bytes()
-key = json.loads((work/"updater.json").read_bytes())["plugins"]["updater"]["pubkey"]
-assert key and key.encode() in exe
-notes = (work/"source/docs/releases"/(version+".md")).read_bytes().strip()
-assert notes and notes in exe
-PY
+    codesign -d --arch "$arch" --entitlements - --xml "$check/MyWork.app" > "$check/$arch.plist"
 done
+python3 -I - "$check" "$work" "$version" <<'PY'
+from pathlib import Path
+import json, os, plistlib, sys
+check, work, version = sys.argv[1:]
+check, work = Path(check), Path(work)
+key = json.loads((work/"updater.json").read_bytes())["plugins"]["updater"]["pubkey"]
+notes = (work/"source/docs/releases"/(version+".md")).read_bytes().strip()
+paths = {work, Path.home(), Path(os.environ.get("CARGO_HOME") or Path.home()/".cargo"),
+         Path(os.environ.get("RUSTUP_HOME") or Path.home()/".rustup")}
+prefixes = {os.fsencode(str(p) + "/") for path in paths for p in (path.absolute(), path.resolve())}
+prefixes.update((b"/Users/", b"/private/var/folders/", b"/var/folders/", b"/private/tmp/mywork-"))
+
+def check_build_paths(binary, name):
+    if any(prefix in binary for prefix in prefixes):
+        raise SystemExit("В файле остался локальный путь сборки — " + name)
+
+for arch in ("arm64", "x86_64"):
+    assert plistlib.loads((check/(arch+".plist")).read_bytes())["com.apple.security.device.camera"] is True
+    exe = (check/arch).read_bytes()
+    check_build_paths(exe, arch)
+    assert key and key.encode() in exe
+    assert notes and notes in exe
+check_build_paths((check/"server/mw-server").read_bytes(), "mw-server")
+PY
 codesign --verify --strict "$check/server/mw-server"
 [[ "$(lipo -archs "$check/server/mw-server")" = arm64 ]]
 [[ "$("$check/server/mw-server" --version)" = "mw-server $version" ]]

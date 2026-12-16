@@ -94,3 +94,32 @@ test('подписи связаны с заданием, тремя исходн
 	}
 	assert.throws(() => verifySignatures(input, { ...staged, assets: assets.with(0, { ...assets[0], id: 777 }) }, signed, 44));
 });
+
+test('быстрая сборка Mac повторно использует готовый комплект и отклоняет подмену до новой сборки', async t => {
+	const { buildLocally } = await import('./mac-release.mjs');
+	const dir = mkdtempSync(join(tmpdir(), 'mac-fast-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	let made = 0;
+	const compile = (tagName, number, work) => {
+		assert.equal(tagName, tag);
+		assert.equal(number, 27);
+		made++;
+		mkdirSync(join(work, 'source/docs/releases'), { recursive: true });
+		mkdirSync(join(work, 'mac'));
+		for (const f of files) writeFileSync(join(work, 'mac', f.name), 'ok');
+		writeFileSync(join(work, 'commit'), sha);
+		writeFileSync(join(work, 'source/docs/releases', version + '.md'), notes);
+		writeFileSync(join(work, 'updater.json'), JSON.stringify({ bundle: { macOS: { bundleVersion: '27' } },
+			plugins: { updater: { pubkey: publicKey } } }));
+		writeFileSync(join(work, 'mac.sha256'), files.map(f => hash('ok') + '  ./' + f.name + '\n').join(''));
+	};
+	const first = await buildLocally(input, dir, compile);
+	assert.equal(first.reused, false);
+	assert.ok(first.command.includes('stage v0.1.9 14 '));
+	const second = await buildLocally(input, dir, compile);
+	assert.equal(second.work, first.work);
+	assert.equal(second.reused, true);
+	writeFileSync(join(first.work, 'mac', files[0].name), 'wrong');
+	await assert.rejects(buildLocally(input, dir, compile));
+	assert.equal(made, 1);
+});

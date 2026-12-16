@@ -19,6 +19,8 @@
 	import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, MAX_TEXT_CHARS, MAX_NOTE_CHARS } from './fields.js';
 	import { categoryPath } from './categories.js';
+	import StockCompatibility from './StockCompatibility.svelte';
+	import { deviceList } from './compatibility.js';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
 	import { balanceText } from './balance-text.js';
 
@@ -121,6 +123,7 @@
 	}
 
 	function asText(f: StockEditField, v: unknown): string {
+		if (f === 'compatibility') return deviceList(v as StockItem['compatibility']) || o.empty;
 		if (f === 'category_id') return categoryPath(categories, v as number | null);
 		if (v === null || v === '') return o.empty;
 		return f === 'price' ? formatMoney(v as number) : String(v);
@@ -233,6 +236,21 @@
 		{@render text('model')}
 		{@render choice('color')}
 	</div>
+	{#snippet compatibility()}
+		<StockCompatibility
+			brand={shown('brand')}
+			model={shown('model')}
+			brands={dictionaries.brand}
+			value={shown('compatibility') ?? []}
+			readonly={readonly || !item.compatibility || conflicts.has('compatibility')}
+			error={errors.compatibility}
+			onchange={(v) => autosave.commit('compatibility', v)}
+		/>
+		{#if !item.compatibility && !readonly}
+			<small>{t.compatibility.updateServer}</small>
+		{/if}
+	{/snippet}
+	{@render flashable('compatibility', compatibility)}
 	<div class="grid">
 		{@render count('quantity')}
 		{#snippet price()}

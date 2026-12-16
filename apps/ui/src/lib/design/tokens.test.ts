@@ -180,13 +180,24 @@ describe('tokens: sizes live only here', () => {
 			.map(([p]) => p);
 		expect(bad).toEqual([]);
 	});
-	// The unconditional finger sizes: the phone-only parts, whatever the pointer (a mouse on a narrow window).
-	it('uses --touch-target unconditionally only in the status choice rows and the bottom navigation', () => {
+	it('limits direct touch sizes to status choices, bottom navigation and narrow issue controls', () => {
+		const narrowIssueControls = {
+			IssueDialog: '.buttons :global(button)',
+			IssuePayment: '.methods :global(label)',
+			IssueWorkPicker: '.choices button'
+		};
 		const users = outside.filter(([, src]) => /--touch-target/.test(strip(src))).map(([p]) => p);
 		expect(users.sort()).toEqual([
+			...Object.keys(narrowIssueControls).map((name) => `/src/lib/orders/${name}.svelte`),
 			'/src/lib/ui/StatusPicker.svelte',
 			'/src/lib/ui/shell/BottomNav.svelte'
 		]);
+		for (const [name, selector] of Object.entries(narrowIssueControls)) {
+			const source = strip(files[`/src/lib/orders/${name}.svelte`]!);
+			expect(source.match(/--touch-target/g), name).toHaveLength(1);
+			const rule = source.split(`:global([data-width='xs']) ${selector} {`)[1]?.split('}')[0];
+			expect(rule, name).toContain('min-height: var(--touch-target)');
+		}
 		const picker = strip(files['/src/lib/ui/StatusPicker.svelte']!);
 		const rule = (sel: string) => new RegExp(`\\n\\t${sel} \\{[^}]*\\}`).exec(picker)?.[0] ?? '';
 		expect(rule('\\.choice')).toContain('min-height: var(--touch-target)');

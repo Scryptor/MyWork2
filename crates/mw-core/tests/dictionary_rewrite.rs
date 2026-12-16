@@ -1280,6 +1280,64 @@ async fn part_type_rename_everywhere_rewrites_stock_items() -> Result<(), CoreEr
 }
 
 #[tokio::test]
+async fn brand_preview_and_rewrite_include_secondary_pairs_and_merge_duplicates()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let id = item_id(c, DictionaryKind::Brand, "Samsung").await;
+        let target = "Samsung Electronics";
+        let pair = |brand: &str, model: &str| mw_core::StockCompatibleDevice {
+            brand: brand.into(),
+            model: model.into(),
+        };
+        let it = c
+            .create_stock_item(
+                &a,
+                NewStockItem {
+                    brand: target.into(),
+                    model: "A52".into(),
+                    compatibility: vec![
+                        pair("Samsung", "A52"),
+                        pair("samsung", "A53"),
+                        pair(target, "a53"),
+                        pair("Honor", "X9"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let preview = c.dictionary_stock_preview(&a, id, target).await?;
+        assert_eq!(preview.items.len(), 1);
+        assert_eq!(preview.items[0].id, it.id);
+        let result = c
+            .rename_dictionary_item_everywhere(
+                &a,
+                id,
+                DictionaryRename {
+                    stock_preview: Some(preview.token),
+                    ..rename(target, false)
+                },
+            )
+            .await?;
+        assert_eq!(result.stock_changed, 1);
+        let now = c.get_stock_item(&a, it.id).await?;
+        assert_eq!(now.version, 2);
+        assert_eq!(now.brand, target);
+        assert_eq!(
+            now.compatibility,
+            vec![pair(target, "A53"), pair("Honor", "X9")]
+        );
+        let history = audit_details(c, "stock.updated").await;
+        assert_eq!(
+            history[0]["changes"]["compatibility"],
+            json!([it.compatibility, now.compatibility])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn shared_dictionary_stock_preview_is_exact_optional_and_checked_at_write()
 -> Result<(), CoreError> {
     for t in cores().await {

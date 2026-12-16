@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
@@ -7,8 +8,15 @@ import { category } from './categories.test-helper.js';
 import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
 import StockFields from './StockFieldsHarness.test-helper.svelte';
 
-const api = vi.hoisted(() => ({ stockOriginalText: vi.fn() }));
+const api = vi.hoisted(() => ({
+	stockOriginalText: vi.fn(),
+	stockDeviceValues: vi.fn().mockResolvedValue([])
+}));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => true } }));
+vi.mock('#lib/api/orders.js', () => ({
+	orderValues: vi.fn().mockResolvedValue(['Z5 Ultra', 'Z5,2'])
+}));
 
 it('при двух источниках только показывает общий остаток и разрешает править общий порог', () => {
 	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
@@ -69,6 +77,7 @@ it('lets the operator shorten a long name in several saves and read the original
 		quantity: 1,
 		price: 0,
 		restock_threshold: 0,
+		compatibility: [],
 		needs_restock: false,
 		created_at: '2026-12-12T10:00:00',
 		updated_at: '2026-12-12T10:00:00',
@@ -110,5 +119,148 @@ it('у привязанного остатка правка количества
 		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
 	});
 	expect(screen.getByRole('textbox', { name: 'Количество' })).toBeDisabled();
+	autosave.dispose();
+});
+
+const extra = { brand: 'Лира', model: 'Z4' };
+function compatibilityFields(readonly = false) {
+	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
+	const save = vi.fn(async () => {});
+	const autosave = createAutosave<StockValues>({ save, delayMs: 600 });
+	const props = {
+		item: stockItem({ brand: 'Лира', model: 'Z3', compatibility: [extra] }),
+		autosave,
+		readonly,
+		dictionaries: { brand: ['Лира'], color: [], part_type: [], device_type: [] }
+	};
+	return { save, autosave, props };
+}
+
+it('сохраняет модели через запятую одной правкой без повторов и основной пары', async () => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	render(StockFields, props);
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Лира' }));
+	await ui.type(
+		screen.getByRole('combobox', { name: 'Совместимые модели' }),
+		'Z5, z3, z4, Z6 Pro, z6  pro'
+	);
+	await ui.click(screen.getByRole('button', { name: 'Добавить модели' }));
+	await autosave.flush();
+	expect(save).toHaveBeenCalledTimes(1);
+	expect(save).toHaveBeenCalledWith({
+		compatibility: [extra, { brand: 'Лира', model: 'Z5' }, { brand: 'Лира', model: 'Z6 Pro' }]
+	});
+	autosave.dispose();
+});
+
+it('выбирает модель из заказов, даже если нет подсказок со склада', async () => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	render(StockFields, props);
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Лира' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'Z5');
+	await ui.click(await screen.findByText('Z5 Ultra'));
+	await ui.click(screen.getByRole('button', { name: 'Добавить модели' }));
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({
+		compatibility: [extra, { brand: 'Лира', model: 'Z5 Ultra' }]
+	});
+	autosave.dispose();
+});
+
+it.each([
+	{ action: 'сохраняет выбранную подсказку с запятой целиком', manual: null, expected: ['Z5,2'] },
+	{
+		action: 'после ручной замены выбранной подсказки разбирает новый список',
+		manual: 'X2, X3',
+		expected: ['X2', 'X3']
+	},
+	{
+		action: 'после очистки разбирает даже заново набранный текст прежней подсказки',
+		manual: 'Z5,2',
+		expected: ['Z5', '2']
+	}
+])('$action', async ({ manual, expected }) => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	render(StockFields, props);
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Лира' }));
+	const input = screen.getByRole('combobox', { name: 'Совместимые модели' });
+	await ui.type(input, 'Z5');
+	await ui.click(await screen.findByText('Z5,2'));
+	expect(input).toHaveValue('Z5,2');
+	if (manual !== null) {
+		await ui.clear(input);
+		await ui.type(input, manual);
+	}
+	await ui.click(screen.getByRole('button', { name: 'Добавить модели' }));
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({
+		compatibility: [extra, ...expected.map((model) => ({ brand: 'Лира', model }))]
+	});
+	autosave.dispose();
+});
+
+it('удаляет дополнительную модель и оставляет основную без кнопки удаления', async () => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	render(StockFields, props);
+	expect(screen.queryByRole('button', { name: 'Убрать Лира Z3' })).toBeNull();
+	await ui.click(screen.getByRole('button', { name: 'Убрать Лира Z4' }));
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({ compatibility: [] });
+	autosave.dispose();
+});
+
+it('при просмотре и при конфликте видны модели без команд редактирования', async () => {
+	const { autosave, props } = compatibilityFields(true);
+	const { rerender } = render(StockFields, props);
+	expect(screen.getByText('Z4')).toBeVisible();
+	expect(
+		screen.queryByRole('button', { name: /Убрать|Добавить бренд|Добавить модель/ })
+	).toBeNull();
+	const conflicts = new Map<StockEditField, StockConflict>([
+		['compatibility', { mine: [extra], theirs: [{ brand: 'Кит', model: 'A9' }] }]
+	]);
+	await rerender({ ...props, readonly: false, conflicts });
+	expect(screen.getByText('Z4')).toBeVisible();
+	expect(screen.getByRole('group', { name: /Совместимость/ })).toHaveTextContent('Кит A9');
+	expect(
+		screen.queryByRole('button', { name: /Убрать|Добавить бренд|Добавить модель/ })
+	).toBeNull();
+	autosave.dispose();
+});
+
+it('для старой позиции без списка совместимости явно показывает отсутствие дополнительных моделей', () => {
+	const { props, autosave } = compatibilityFields(true);
+	const legacy = { ...props.item };
+	Reflect.deleteProperty(legacy, 'compatibility');
+	render(StockFields, { ...props, item: legacy });
+	expect(screen.getByText('Дополнительных моделей нет')).toBeVisible();
+	autosave.dispose();
+});
+
+it('на старом сервере предлагает обновление и сохраняет модель без правки совместимости', async () => {
+	const { props, autosave, save } = compatibilityFields();
+	const legacy = { ...props.item };
+	Reflect.deleteProperty(legacy, 'compatibility');
+	render(StockFields, { ...props, item: legacy });
+	expect(
+		screen.queryAllByRole('button', { name: /Убрать|Добавить бренд|Добавить модель/ })
+	).toHaveLength(0);
+	expect(screen.getByText(/обновите сервер/i)).toBeVisible();
+	const model = screen.getByRole('textbox', { name: 'Модель' });
+	await fireEvent.input(model, { target: { value: 'Z9' } });
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({ model: 'Z9' });
+	autosave.dispose();
+});
+
+it('при пустом списке от нового сервера разрешает добавлять пары', () => {
+	const { props, autosave } = compatibilityFields();
+	render(StockFields, { ...props, item: { ...props.item, compatibility: [] } });
+	expect(screen.getByRole('button', { name: 'Добавить бренд' })).toBeEnabled();
+	expect(screen.queryByText(/обновите сервер/i)).toBeNull();
 	autosave.dispose();
 });

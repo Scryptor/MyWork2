@@ -5,22 +5,25 @@
 
 use std::collections::HashMap;
 
-use mw_db::entity::{client, client_phone, order, setting, stock_item};
+use mw_db::entity::{client, client_phone, order, setting, stock_compatibility, stock_item};
 use mw_domain::permission::Permission;
 use mw_domain::search::{index_text, normalize_search, partner_number_key};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+};
 use serde_json::{Value, json};
 
 use crate::core::begin_write_on;
 use crate::settings::put;
-use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
+use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_audit};
 
 /// Версия правил построения индекса: 1 — планы 1–2 (без NFC, один телефон клиента),
 /// 2 — NFC и все телефоны клиента, 3 — ключи сортировки и фильтров заказа,
 /// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов,
-/// 7 — номер заказа партнёра.
-pub const SEARCH_INDEX_VERSION: i64 = 7;
+/// 7 — номер заказа партнёра или совместимые устройства в отдельных ветках,
+/// 8 — оба изменения вместе с ключами подбора запчастей.
+pub const SEARCH_INDEX_VERSION: i64 = 8;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
@@ -82,11 +85,11 @@ pub(crate) fn set_order_keys(m: &mut order::Model) {
     m.master_key = normalize_search(&m.master);
 }
 
-/// Текст для поиска по позиции склада: выводимое наименование (`crate::stock::display_name`
-/// входит в построитель), введённое наименование и все поля позиции.
-pub(crate) fn stock_search_text(m: &stock_item::Model) -> String {
-    index_text(&[
-        &crate::stock::display_name(m),
+/// Общий текст поиска включает дополнительные устройства. Сортировка остаётся по наименованию.
+pub(crate) fn set_stock_keys(m: &mut stock_item::Model, devices: &[StockCompatibleDevice]) {
+    let display = crate::stock::display_name(m);
+    let mut fields: Vec<&str> = vec![
+        &display,
         &m.name,
         &m.part_type,
         &m.device_type,
@@ -94,14 +97,53 @@ pub(crate) fn stock_search_text(m: &stock_item::Model) -> String {
         &m.model,
         &m.color,
         &m.note,
-    ])
+    ];
+    for pair in devices {
+        fields.extend([pair.brand.as_str(), pair.model.as_str()]);
+    }
+    m.search_text = index_text(&fields);
+    m.name_key = normalize_search(&display);
+    m.brand_key = normalize_search(&m.brand);
+    m.model_key = normalize_search(&m.model);
 }
 
-/// Заполняет индекс поиска и ключ сортировки позиции склада (`normalize_search` выводимого
-/// наименования).
-pub(crate) fn set_stock_keys(m: &mut stock_item::Model) {
-    m.search_text = stock_search_text(m);
-    m.name_key = normalize_search(&crate::stock::display_name(m));
+#[derive(Default)]
+struct CompatibleDevices {
+    pairs: Vec<StockCompatibleDevice>,
+    changed: bool,
+}
+
+async fn reindex_devices(
+    conn: &impl ConnectionTrait,
+) -> Result<HashMap<i64, CompatibleDevices>, CoreError> {
+    let mut devices = HashMap::<i64, CompatibleDevices>::new();
+    let rows = stock_compatibility::Entity::find()
+        .order_by_asc(stock_compatibility::Column::StockItemId)
+        .order_by_asc(stock_compatibility::Column::Ordinal)
+        .all(conn)
+        .await?;
+    for row in rows {
+        let entry = devices.entry(row.stock_item_id).or_default();
+        let brand_key = normalize_search(&row.brand);
+        let model_key = normalize_search(&row.model);
+        if brand_key != row.brand_key || model_key != row.model_key {
+            stock_compatibility::ActiveModel {
+                stock_item_id: Set(row.stock_item_id),
+                ordinal: Set(row.ordinal),
+                brand_key: Set(brand_key),
+                model_key: Set(model_key),
+                ..Default::default()
+            }
+            .update(conn)
+            .await?;
+            entry.changed = true;
+        }
+        entry.pairs.push(StockCompatibleDevice {
+            brand: row.brand,
+            model: row.model,
+        });
+    }
+    Ok(devices)
 }
 
 /// Пересчитывает `search_text` всех клиентов, заказов и позиций склада, пишет только отличающиеся
@@ -168,19 +210,26 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
             stats.orders += 1;
         }
     }
+    let mut devices = reindex_devices(conn).await?;
     for item in stock_item::Entity::find().all(conn).await? {
+        let extra = devices.remove(&item.id).unwrap_or_default();
         let mut fresh = item.clone();
-        set_stock_keys(&mut fresh);
-        if fresh != item {
+        set_stock_keys(&mut fresh, &extra.pairs);
+        let changed = fresh != item;
+        if changed {
             stock_item::Entity::update_many()
                 .col_expr(
                     stock_item::Column::SearchText,
                     Expr::value(fresh.search_text),
                 )
                 .col_expr(stock_item::Column::NameKey, Expr::value(fresh.name_key))
+                .col_expr(stock_item::Column::BrandKey, Expr::value(fresh.brand_key))
+                .col_expr(stock_item::Column::ModelKey, Expr::value(fresh.model_key))
                 .filter(stock_item::Column::Id.eq(item.id))
                 .exec(conn)
                 .await?;
+        }
+        if changed || extra.changed {
             stats.stock_items += 1;
         }
     }

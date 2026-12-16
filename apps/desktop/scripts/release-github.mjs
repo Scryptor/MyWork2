@@ -59,6 +59,38 @@ export function context({ tag, build, publicKey, head }) {
 	return input;
 }
 
+// Для локальной сборки достаточно номера уже созданного выпуска. Никаких запусков на GitHub.
+export function findMacRun(sha, chosen, read = api) {
+	check(commit(sha), 'Неверный коммит тега');
+	const number = chosen === undefined ? null : id(chosen);
+	const list = number ? { workflow_runs: [read('actions/runs/' + number)], total_count: 1 } :
+		read('actions/workflows/desktop-release.yml/runs?branch=main&event=workflow_dispatch&head_sha=' + sha + '&per_page=100');
+	check(list.total_count === list.workflow_runs.length, 'Укажите ID исходного запуска вторым аргументом');
+	const drafts = list.workflow_runs.filter(run => {
+		if (!run || run.head_sha !== sha || run.head_branch !== 'main' || run.event !== 'workflow_dispatch' ||
+			run.repository?.full_name !== repository || run.head_repository?.full_name !== repository ||
+			run.path !== '.github/workflows/desktop-release.yml' || !positive(run.id) || !positive(run.run_number) ||
+			(number && run.id !== number) || (run.conclusion !== null && run.conclusion !== 'success')) return false;
+		const { jobs } = read('actions/runs/' + run.id + '/jobs?per_page=100');
+		return jobs.some(job => job.name === 'Получить заметки для подписанных сборок' &&
+			(job.conclusion === null || job.conclusion === 'success'));
+	});
+	check(drafts.length, 'Нет подходящего запуска draft для тега. Если он уже отправлен, дождитесь появления задания заметок.');
+	check(drafts.length === 1, 'Найдено несколько сборок. Укажите ID запуска вторым аргументом — ' +
+		drafts.map(run => run.id).join(', '));
+	return drafts[0];
+}
+
+export function macBuildInput(tag, chosen) {
+	check(/^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$/.test(tag), 'Укажите тег v<версия>');
+	const sha = git('rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}').trim();
+	const run = findMacRun(sha, chosen);
+	const { version } = JSON.parse(git('show', sha + ':apps/desktop/src-tauri/tauri.conf.json'));
+	const publicKey = command('gh', 'variable', 'get', 'TAURI_SIGNING_PUBLIC_KEY', '-R', repository).trim();
+	releaseConfig({ repository, ref: 'refs/heads/main', sha: run.head_sha, tagSha: sha, version, tag, publicKey });
+	return { tag, version, sha, build: run.id, run, publicKey, notes: git('show', sha + ':docs/releases/' + version + '.md') };
+}
+
 export function localContext(tag, build) {
 	const head = api('git/ref/heads/main').object.sha;
 	const publicKey = command('gh', 'variable', 'get', 'TAURI_SIGNING_PUBLIC_KEY', '-R', repository).trim();

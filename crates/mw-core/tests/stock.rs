@@ -588,6 +588,10 @@ async fn edit_journals_every_changed_field_with_its_label() -> Result<(), CoreEr
                     part_type: Some("Дисплей".into()),
                     brand: Some("Samsung".into()),
                     model: Some("A52".into()),
+                    compatibility: Some(vec![mw_core::StockCompatibleDevice {
+                        brand: "Honor".into(),
+                        model: "X9".into(),
+                    }]),
                     color: Some("Чёрный".into()),
                     note: Some("Оригинал".into()),
                     quantity: Some(4),
@@ -618,7 +622,7 @@ async fn edit_journals_every_changed_field_with_its_label() -> Result<(), CoreEr
         assert_eq!(
             entry.summary,
             "Изменено: наименование, тип устройства, бренд, модель, цвет, примечание, \
-             количество, цена, докупить при",
+             количество, цена, докупить при, совместимость",
             "{}",
             t.label
         );
@@ -630,6 +634,7 @@ async fn edit_journals_every_changed_field_with_its_label() -> Result<(), CoreEr
                 "device_type": ["", "Телефон"],
                 "brand": ["", "Samsung"],
                 "model": ["", "A52"],
+                "compatibility": [[], [{"brand":"Honor","model":"X9"}]],
                 "color": ["", "Чёрный"],
                 "note": ["", "Оригинал"],
                 "quantity": [1, 4],

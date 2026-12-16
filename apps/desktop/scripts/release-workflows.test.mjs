@@ -159,3 +159,13 @@ test('для предрелиза macOS получает три числа, пр
 	assert.ok(verify.includes('test -x "$app/Contents/MacOS/mw-desktop"'));
 	assert.doesNotMatch(verify, /^\s*python3 (?!-I )/m);
 });
+
+test('при быстрой сборке Mac Rust подменяет пути ещё до компиляции и сервер берёт arm64 из той же папки', () => {
+	const build = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
+	const verify = readFileSync(new URL('verify-macos.sh', import.meta.url), 'utf8');
+	assert.ok(build.includes('--remap-path-prefix='));
+	assert.ok(build.indexOf('export CARGO_ENCODED_RUSTFLAGS') < build.indexOf('npm run tauri build'));
+	assert.ok(build.includes('cargo build --locked --release --target aarch64-apple-darwin'));
+	assert.ok(build.includes('CARGO_TARGET_DIR="$CARGO_TARGET_DIR/aarch64-apple-darwin"'));
+	assert.ok(verify.includes('check_build_paths('));
+});

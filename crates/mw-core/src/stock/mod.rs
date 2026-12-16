@@ -4,6 +4,7 @@
 mod balance_filter;
 mod balances;
 mod categories;
+mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
 mod items;
@@ -47,6 +48,14 @@ pub struct StockOriginalText {
     pub note: Option<String>,
 }
 
+/// Дополнительное устройство, к которому подходит запчасть.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StockCompatibleDevice {
+    pub brand: String,
+    pub model: String,
+}
+
 /// Позиция склада.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct StockItem {
@@ -69,6 +78,10 @@ pub struct StockItem {
     pub brand: String,
     /// Модель.
     pub model: String,
+    /// Совместимые устройства, кроме основной пары бренда и модели.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub compatibility: Vec<StockCompatibleDevice>,
     /// Цвет.
     pub color: String,
     /// Примечание.
@@ -170,6 +183,7 @@ pub(crate) fn stock_item(
     m: stock_item::Model,
     places: Vec<StockPlace>,
     loose: Vec<mw_db::entity::stock_balance::Model>,
+    compatibility: Vec<StockCompatibleDevice>,
 ) -> StockItem {
     let placed: i64 = places.iter().map(|p| p.quantity).sum();
     StockItem {
@@ -185,6 +199,7 @@ pub(crate) fn stock_item(
         part_type: m.part_type,
         brand: m.brand,
         model: m.model,
+        compatibility,
         color: m.color,
         note: m.note,
         quantity: m.quantity,
@@ -223,6 +238,8 @@ pub struct NewStockItem {
     pub brand: String,
     /// Модель.
     pub model: String,
+    /// До 200 дополнительных устройств. У каждой пары заполнены оба поля.
+    pub compatibility: Vec<StockCompatibleDevice>,
     /// Цвет.
     pub color: String,
     /// Примечание.
@@ -265,6 +282,10 @@ pub struct StockItemPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub model: Option<String>,
+    /// Заменить список дополнительных устройств. Пустой список снимает все связи.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub compatibility: Option<Vec<StockCompatibleDevice>>,
     /// Цвет.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]

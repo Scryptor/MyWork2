@@ -55,6 +55,7 @@
 		withStockQuery,
 		type StockView
 	} from '#lib/stock/view.js';
+	import { searchDevice } from '#lib/stock/compatibility.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -380,7 +381,13 @@
 </script>
 
 {#snippet idCell(s: StockItem)}<span class="num">{s.id}</span>{/snippet}
-{#snippet nameCell(s: StockItem)}<span class="strong">{s.display_name}</span>{/snippet}
+{#snippet nameCell(s: StockItem)}
+	{@const match = searchDevice(s, view.query)}
+	<span class="strong" title={match ? s.display_name + ' · ' + match : undefined}
+		>{s.display_name}{#if match}
+			<span class="match">· {match}</span>{/if}</span
+	>
+{/snippet}
 {#snippet quantityCell(s: StockItem)}
 	{@const info = rowInfo(s)}
 	<span class="quantity" title={info.details || undefined}>
@@ -645,7 +652,9 @@
 								title={info.elsewhere
 									? pointFilterText.ofTotal(t.pieces(info.quantity), s.quantity)
 									: t.pieces(info.quantity)}
-								subtitle={formatMoney(s.price)}
+								subtitle={[formatMoney(s.price), searchDevice(s, view.query)]
+									.filter(Boolean)
+									.join(' · ')}
 								meta={info.place || undefined}
 								status={info.restock ? { name: t.restockBadge, color: 'orange' } : undefined}
 								active={openId === s.id}
@@ -896,6 +905,9 @@
 		margin: 0;
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+	.match {
+		color: var(--accent-text);
 	}
 	.strong {
 		font-weight: 500;

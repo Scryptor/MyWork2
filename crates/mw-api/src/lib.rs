@@ -40,7 +40,8 @@ pub use dto::{
     OrderCommentQuery, OrderDeleteQuery, OrderExportQuery, OrderListQuery, OrderPage,
     OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
     ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
-    StockListQuery, StockPage, StockRackQuery, TemplatePreview, VersionParam,
+    StockDeviceValuesQuery, StockListQuery, StockPage, StockRackQuery, TemplatePreview,
+    VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
 pub use middleware::request_timeout;

@@ -1,13 +1,13 @@
 //! Общие с заказами справочники. Выбор склада независим от выбора заказов.
 
-use mw_db::entity::stock_item;
+use mw_db::entity::{stock_compatibility, stock_item};
 use mw_domain::dictionary::DictionaryKind;
 use mw_domain::search::normalize_search;
 use mw_domain::stock::{StockNameParts, display_name};
 use mw_domain::validation::FieldError;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -52,8 +52,27 @@ pub(crate) async fn preview(
         return Err(unsupported());
     }
     let key = normalize_search(from);
+    let mut select = stock_item::Entity::find().filter(C::DeletedAt.is_null());
+    if kind == DictionaryKind::Brand {
+        use stock_compatibility::Column as D;
+        let extra = stock_compatibility::Entity::find()
+            .select_only()
+            .column(D::StockItemId)
+            .filter(D::BrandKey.eq(key.clone()))
+            .filter(D::Brand.ne(to))
+            .into_query();
+        select = select.filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(C::BrandKey.eq(key.clone()))
+                        .add(C::Brand.ne(to)),
+                )
+                .add(C::Id.in_subquery(extra)),
+        );
+    }
     // Не загружаем примечания, индекс поиска и остатки. Ключ поля сравниваем так же, как у заказов.
-    let rows = stock_item::Entity::find()
+    let rows = select
         .select_only()
         .columns([
             C::Id,
@@ -65,20 +84,21 @@ pub(crate) async fn preview(
             C::Model,
             C::Color,
         ])
-        .filter(C::DeletedAt.is_null())
         .order_by_asc(C::Id)
         .into_tuple::<(i64, i64, String, String, String, String, String, String)>()
         .all(conn)
         .await?;
     let mut items = Vec::new();
     for (id, version, name, device_type, part_type, brand, model, color) in rows {
-        let text = match kind {
-            DictionaryKind::DeviceType => &device_type,
-            DictionaryKind::Brand => &brand,
-            DictionaryKind::Color => &color,
+        let applies = match kind {
+            DictionaryKind::DeviceType => {
+                device_type != to && normalize_search(&device_type) == key
+            }
+            DictionaryKind::Brand => true, // Обе разновидности пар уже проверены в SQL.
+            DictionaryKind::Color => color != to && normalize_search(&color) == key,
             _ => return Err(unsupported()),
         };
-        if text != to && !key.is_empty() && normalize_search(text) == key {
+        if applies && !key.is_empty() {
             items.push(DictionaryStockMatch {
                 id,
                 version,
@@ -127,22 +147,37 @@ impl DictionaryStockPreview {
                 "Список позиций изменился. Проверьте его ещё раз.",
             )]));
         }
-        let mut patch = StockItemPatch::default();
-        match kind {
-            DictionaryKind::DeviceType => patch.device_type = Some(to.to_owned()),
-            DictionaryKind::Brand => patch.brand = Some(to.to_owned()),
-            DictionaryKind::Color => patch.color = Some(to.to_owned()),
-            _ => return Err(unsupported()),
-        }
+        let key = normalize_search(&self.from);
+        let patch = |current: &stock_item::Model, pairs: &[crate::StockCompatibleDevice]| {
+            let mut patch = StockItemPatch::default();
+            match kind {
+                DictionaryKind::DeviceType => patch.device_type = Some(to.to_owned()),
+                DictionaryKind::Color => patch.color = Some(to.to_owned()),
+                DictionaryKind::Brand => {
+                    if current.brand_key == key {
+                        patch.brand = Some(to.to_owned());
+                    }
+                    let mut devices = pairs.to_vec();
+                    for d in &mut devices {
+                        if normalize_search(&d.brand) == key {
+                            d.brand = to.to_owned();
+                        }
+                    }
+                    patch.compatibility = Some(devices);
+                }
+                _ => {}
+            }
+            patch
+        };
         let mut changed = 0;
         for item in self.items {
             let (_, edited) = core
-                .update_stock_item_in(
+                .update_stock_item_with(
                     tx,
                     actor,
                     item.id,
                     item.version,
-                    patch.clone(),
+                    patch,
                     Some(EditVia::Dictionary),
                 )
                 .await?;

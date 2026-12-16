@@ -1,7 +1,86 @@
 import { expect, test } from '@playwright/test';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { StockItem } from '$api/StockItem';
+import type { StockRack } from '$api/StockRack';
 import { uniq } from './support/api';
+
+test('Карта переключает мастерские туда и обратно с теми же фильтрами', async ({
+	page,
+	request
+}) => {
+	async function createPoint(prefix: string): Promise<ServicePoint> {
+		const response = await request.post('/api/v1/service-points', { data: { name: uniq(prefix) } });
+		await expect(response).toBeOK();
+		return response.json();
+	}
+	async function createRack(point: ServicePoint | null): Promise<StockRack> {
+		const code = 'P' + uniq().slice(-6).toUpperCase();
+		const response = await request.post('/api/v1/stock/racks', {
+			data: { code, label: '', shelves: 1, cells_per_shelf: 2, service_point_id: point?.id ?? null }
+		});
+		await expect(response).toBeOK();
+		return response.json();
+	}
+	const center = await createPoint('Центр');
+	const north = await createPoint('Север');
+	const empty = await createPoint('Юг');
+	const first = await createRack(center);
+	const second = await createRack(north);
+	const unassigned = await createRack(null);
+	const name = uniq('Плата');
+	const item = await request.post('/api/v1/stock', {
+		data: {
+			name,
+			quantity: 1,
+			restock_threshold: 2,
+			place: { rack_id: first.id, shelf: 1, cell: 1 }
+		}
+	});
+	await expect(item).toBeOK();
+
+	const choice = page.getByRole('combobox', { name: 'Точка обслуживания', exact: true });
+	const points = page.getByRole('radiogroup', { name: 'Точка обслуживания' });
+	const button = (label: string) => points.getByRole('radio', { name: label });
+	const rack = (r: StockRack) => page.getByRole('group', { name: `Ячейки шкафа ${r.code}` });
+	async function checkPoint(point: ServicePoint | null, visible: StockRack) {
+		const label = point?.name ?? 'Без точки';
+		await expect(choice).toContainText(label);
+		await expect(rack(visible)).toBeVisible();
+		await expect(button(label)).toBeChecked();
+		expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+			view: 'map',
+			point: String(point?.id ?? 'none'),
+			q: name,
+			category: 'none',
+			restock: '1'
+		});
+	}
+
+	await page.goto('/stock?category=none&restock=1&q=' + encodeURIComponent(name));
+	await page.getByRole('tab', { name: 'Карта' }).click();
+	await expect(choice).toContainText('Все точки');
+	await expect(button(center.name)).toBeChecked();
+	await expect(page.getByText('Найдено ячеек во всех точках · 1')).toBeVisible();
+	await button(north.name).click();
+	await checkPoint(north, second);
+	await expect(rack(first)).toBeHidden();
+	await expect(page.getByText('Найдено ячеек · 0')).toBeVisible();
+	await button(center.name).click();
+	await checkPoint(center, first);
+	await expect(rack(second)).toBeHidden();
+	await expect(page.getByText('Найдено ячеек · 1')).toBeVisible();
+	await page.reload();
+	await checkPoint(center, first);
+
+	await choice.click();
+	await page.getByRole('option', { name: empty.name, exact: true }).click();
+	await expect(page.getByText('На этой точке шкафов нет')).toBeVisible();
+	await expect(points.getByRole('radio', { checked: true })).toHaveCount(0);
+	await button('Без точки').click();
+	await checkPoint(null, unassigned);
+	await button(north.name).click();
+	await checkPoint(north, second);
+});
 
 test('Точка без карты, массовое назначение и возврат из карты в список', async ({
 	page,

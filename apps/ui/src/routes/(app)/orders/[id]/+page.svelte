@@ -408,6 +408,8 @@
 				editor={ed}
 				clientParts={dictionaries.client_part}
 				pointId={ed.order.service_point_id}
+				brand={ed.current.brand}
+				model={ed.current.model}
 			/>
 		</Card>
 	{/if}
@@ -421,6 +423,8 @@
 				editor={ed}
 				clientParts={dictionaries.client_part}
 				pointId={ed.order.service_point_id}
+				brand={ed.current.brand}
+				model={ed.current.model}
 				onreviewed={() => orderActions.finishReview()}
 			/>
 		{/if}
