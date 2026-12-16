@@ -45,6 +45,11 @@ vi.mock('#lib/api/orders.js', async (original) => ({
 	...(await original<typeof import('#lib/api/orders.js')>()),
 	...orders
 }));
+const getSettings = vi.hoisted(() => vi.fn());
+vi.mock('#lib/api/catalogs.js', async (original) => ({
+	...(await original<typeof import('#lib/api/catalogs.js')>()),
+	getSettings
+}));
 
 // Printing itself is `print.svelte.ts`'s (tested there): here only what the order asks of it.
 const print = vi.hoisted(() => ({ printDocument: vi.fn(async () => {}), openPreview: vi.fn() }));
@@ -400,12 +405,17 @@ describe('payments at issue', () => {
 	};
 
 	beforeEach(() => {
+		getSettings.mockResolvedValue({ client_part_warranty: 'Условия при входе.' });
 		app.set({
 			server: {} as ServerInfo,
 			me: user({ permissions: ['orders_edit', 'orders_create'] }),
 			statuses: STATUSES,
 			points: POINTS,
-			settings: { issue_required: [], default_warranty: '' } as unknown as AppSettings
+			settings: {
+				issue_required: [],
+				default_warranty: '',
+				client_part_warranty: 'Условия при входе.'
+			} as unknown as AppSettings
 		});
 		orders.issueOrder.mockResolvedValue({ order: issued, replayed: false });
 		orders.getOrder.mockResolvedValue(issued);
@@ -622,6 +632,34 @@ describe('payments at issue', () => {
 			code: 'conflict'
 		});
 		expect(orders.issueOrder).not.toHaveBeenCalled();
+	});
+
+	it('при смене оговорки на другом компьютере сначала показывает её и сохраняет выдачу только со второй попытки', async () => {
+		const { actions, ed } = setup({
+			...initial,
+			client_part: '',
+			client_part_info: { pending: false, name: '' }
+		});
+		actions.openIssue();
+		getSettings.mockResolvedValue({ client_part_warranty: 'Условия после изменения.' });
+		await expect(actions.issue(values)).rejects.toThrow('Условия гарантии изменились');
+		expect(orders.updateOrder).not.toHaveBeenCalled();
+		expect(orders.issueOrder).not.toHaveBeenCalled();
+		expect(ed.partWarranty.text).toBe('Условия после изменения.');
+		expect(actions.issueOpen).toBe(true);
+		await actions.issue(values);
+		expect(orders.issueOrder).toHaveBeenCalledTimes(1);
+	});
+
+	it('пока деталь ещё ждут, выдача не запрашивает оговорку', async () => {
+		const { actions } = setup({
+			...initial,
+			client_part_info: { pending: true, name: 'Аккумулятор' }
+		});
+		actions.openIssue();
+		await actions.issue(values);
+		expect(orders.issueOrder).toHaveBeenCalledTimes(1);
+		expect(getSettings).not.toHaveBeenCalled();
 	});
 
 	it('если заказ уже выдан на другом компьютере, повторно выдать его нельзя', async () => {

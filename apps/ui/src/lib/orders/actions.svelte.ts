@@ -347,10 +347,19 @@ export class OrderActions {
 		const context = writeContext(() => this.editor === ed && this.canEdit);
 		const target = this.issueTo;
 		const shown = this.#issueOrder ?? ed.current;
+		const clause =
+			!values.buyout && shown.client_part_info && !shown.client_part_info.pending
+				? ed.partWarranty.text
+				: null;
 		if (!(await ed.flush())) {
 			throw new ApiError(422, 'validation', unsavedText(ed), null);
 		}
 		if (!context.active()) throw new ApiError(409, 'conflict', t.issueChanged, null);
+		if (clause !== null) {
+			const fresh = await ed.partWarranty.refresh();
+			if (!context.active()) throw new ApiError(409, 'conflict', t.issueChanged, null);
+			if (fresh !== clause) throw new ApiError(422, 'validation', t.partWarrantyChanged, null);
+		}
 		const before = { status: ed.order.status_id, issuedAt: ed.order.issued_at };
 		let expectedVersion = shown.version;
 		let replayed = false;

@@ -44,6 +44,7 @@
 	bind:open={actions.issueOpen}
 	issuedNotice={actions.issuedNotice}
 	order={actions.editor?.current ?? null}
+	partWarranty={actions.editor?.partWarranty.text}
 	paid={actions.paid}
 	paymentError={actions.payments?.loading ? null : actions.payments?.error}
 	onretry={() => actions.payments?.load()}

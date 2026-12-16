@@ -257,6 +257,14 @@
 
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
+	const editorWithReceivedPart = $derived.by(() => {
+		const part = shown('client_part_info');
+		return part && !part.pending ? editor : null;
+	});
+	$effect(() => {
+		// При сбое оставляем текст, загруженный при входе. Перед выдачей обязательно сверяем его снова.
+		if (editorWithReceivedPart) void editorWithReceivedPart.partWarranty.refresh().catch(() => {});
+	});
 	let worksOpen = $state(false);
 	let workQuery = $state('');
 	const workMatches = $derived(
@@ -759,7 +767,7 @@
 		{#if part && !part.pending}
 			<div class="part-note">
 				<Callout tone="info" title={t.partReceived(part.name)}>
-					{app.settings.client_part_warranty}
+					{editor?.partWarranty.text ?? app.settings.client_part_warranty}
 				</Callout>
 			</div>
 		{:else if part === undefined && order.client_part != null}

@@ -6,7 +6,9 @@ import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';
 import { watchListChanges } from '#lib/api/order-events.js';
 import { ApiError } from '#lib/api/client.js';
+import { getSettings } from '#lib/api/catalogs.js';
 import { changeStatus, getOrder, updateOrder } from '#lib/api/orders.js';
+import { app } from '#lib/app/context.svelte.js';
 import {
 	createEntityEditor,
 	type Conflict as FieldConflict,
@@ -74,6 +76,25 @@ const DEFAULT_API: EditorApi = { getOrder: (id) => getOrder(id), updateOrder, ch
 export interface OrderEditor extends EntityEditor<Order, OrderField> {
 	/** The order as the server last gave it. */
 	readonly order: Order;
+	readonly partWarranty: PartWarranty;
+}
+
+/** У карточки и выдачи один текст. Настройки на другом рабочем месте могут измениться после входа. */
+class PartWarranty {
+	#text = $state<string>();
+	#revision = 0;
+
+	get text() {
+		return this.#text ?? app.settings.client_part_warranty;
+	}
+
+	async refresh() {
+		const revision = ++this.#revision;
+		const settings = await getSettings();
+		// Поздний ответ при открытии не должен заменить результат проверки перед выдачей.
+		if (revision === this.#revision) this.#text = settings.client_part_warranty;
+		return settings.client_part_warranty;
+	}
 }
 
 const isDeleted = (e: ApiError | null) =>
@@ -102,9 +123,9 @@ export function createOrderEditor(initial: Order, opts: EditorOptions = {}): Ord
 		lostText: (e) => (isLost(e) ? saveErrorText(e) : null),
 		delayMs: opts.delayMs
 	});
-	return Object.defineProperty(ed, 'order', {
-		get: () => ed.record,
-		enumerable: true
+	return Object.defineProperties(ed, {
+		order: { get: () => ed.record, enumerable: true },
+		partWarranty: { value: new PartWarranty() }
 	}) as OrderEditor;
 }
 

@@ -68,6 +68,7 @@
 		onretry,
 		dictionaries,
 		defaultWarranty,
+		partWarranty,
 		onissue
 	}: {
 		open: boolean;
@@ -81,6 +82,7 @@
 		/** `masters` is `null` until read: the chosen master then is not «(отключён)». */
 		dictionaries: { masters: MasterList; warranty: string[]; work_done?: string[] };
 		defaultWarranty: string;
+		partWarranty?: string;
 		/** Saves and issues; throws the server's error, which the dialog shows. */
 		onissue: (values: IssueValues) => Promise<void>;
 	} = $props();
@@ -815,7 +817,7 @@
 			{#if !buying && receivedPart}
 				<div class="part-note">
 					<Callout tone="info" title={t.partReceived(receivedPart.name)}>
-						{app.settings.client_part_warranty}
+						{partWarranty ?? app.settings.client_part_warranty}
 					</Callout>
 				</div>
 			{/if}
