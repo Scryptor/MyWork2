@@ -242,10 +242,13 @@
 			model={shown('model')}
 			brands={dictionaries.brand}
 			value={shown('compatibility') ?? []}
-			readonly={readonly || conflicts.has('compatibility')}
+			readonly={readonly || !item.compatibility || conflicts.has('compatibility')}
 			error={errors.compatibility}
 			onchange={(v) => autosave.commit('compatibility', v)}
 		/>
+		{#if !item.compatibility && !readonly}
+			<small>{t.compatibility.updateServer}</small>
+		{/if}
 	{/snippet}
 	{@render flashable('compatibility', compatibility)}
 	<div class="grid">

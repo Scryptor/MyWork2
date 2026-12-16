@@ -747,6 +747,7 @@ export const ru = {
 			title: 'Совместимость',
 			main: 'основная',
 			empty: 'Дополнительных моделей нет',
+			updateServer: 'Чтобы указать дополнительные модели, обновите сервер MyWork.',
 			addBrand: 'Добавить бренд',
 			addModel: 'Модель',
 			forBrand: (brand: string) => `Добавить модель для ${brand}`,

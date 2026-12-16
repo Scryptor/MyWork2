@@ -240,3 +240,27 @@ it('для старой позиции без списка совместимо�
 	expect(screen.getByText('Дополнительных моделей нет')).toBeVisible();
 	autosave.dispose();
 });
+
+it('на старом сервере предлагает обновление и сохраняет модель без правки совместимости', async () => {
+	const { props, autosave, save } = compatibilityFields();
+	const legacy = { ...props.item };
+	Reflect.deleteProperty(legacy, 'compatibility');
+	render(StockFields, { ...props, item: legacy });
+	expect(
+		screen.queryAllByRole('button', { name: /Убрать|Добавить бренд|Добавить модель/ })
+	).toHaveLength(0);
+	expect(screen.getByText(/обновите сервер/i)).toBeVisible();
+	const model = screen.getByRole('textbox', { name: 'Модель' });
+	await fireEvent.input(model, { target: { value: 'Z9' } });
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({ model: 'Z9' });
+	autosave.dispose();
+});
+
+it('при пустом списке от нового сервера разрешает добавлять пары', () => {
+	const { props, autosave } = compatibilityFields();
+	render(StockFields, { ...props, item: { ...props.item, compatibility: [] } });
+	expect(screen.getByRole('button', { name: 'Добавить бренд' })).toBeEnabled();
+	expect(screen.queryByText(/обновите сервер/i)).toBeNull();
+	autosave.dispose();
+});

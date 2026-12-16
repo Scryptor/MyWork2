@@ -3,9 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
 import { ApiError } from '#lib/api/client.js';
-import type { OrderPartsState } from '#lib/orders/parts.svelte.js';
+import { createOrderParts, type OrderPartsState } from '#lib/orders/parts.svelte.js';
 
-const api = vi.hoisted(() => ({ listStock: vi.fn(), getStockItem: vi.fn() }));
+const api = vi.hoisted(() => ({
+	listStock: vi.fn(),
+	getStockItem: vi.fn(),
+	addOrderPart: vi.fn(),
+	stockSummary: vi.fn().mockResolvedValue({ restock: 0 })
+}));
 vi.mock('#lib/api/stock.js', () => api);
 const context = vi.hoisted(() => ({
 	points: [
@@ -260,6 +265,80 @@ it('ограничивает поиск устройством, сбрасыва
 	await ui.click(screen.getByRole('radio', { name: 'Весь склад' }));
 	await waitFor(() => expect(api.listStock.mock.calls.at(-1)?.[0].model).toBeUndefined());
 	expect(api.listStock.mock.calls.at(-1)?.[0].query).toBe('Дис');
+});
+
+it('при уточнении поиска сразу сбрасывает выбор, в том числе для Ctrl+Enter', async () => {
+	const ui = userEvent.setup();
+	const add = vi.fn();
+	const answer = Promise.withResolvers<{ items: StockItem[]; total: number }>();
+	api.listStock
+		.mockResolvedValueOnce({ items: [item()], total: 1 })
+		.mockReturnValue(answer.promise);
+	render(Harness, { parts: partsWith(add) });
+	await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+	const send = screen.getByRole('button', { name: 'Списать' });
+	expect(send).toBeEnabled();
+	await ui.type(screen.getByRole('searchbox'), 'Стекло');
+	expect(send).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	await waitFor(() => expect(api.listStock).toHaveBeenCalledTimes(2));
+	answer.resolve({ items: [item({ id: 8, display_name: 'Стекло' })], total: 1 });
+	const row = await screen.findByRole('button', { name: /Стекло/ });
+	expect(send).toBeDisabled();
+	await ui.click(send);
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(add).not.toHaveBeenCalled();
+	await ui.click(row);
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(add).toHaveBeenCalledExactlyOnceWith(8, 1, 0);
+});
+
+it('не разрешает изменить поиск или повторить списание до ответа', async () => {
+	const ui = userEvent.setup();
+	const pending = Promise.withResolvers<{ parts: []; total: number }>();
+	api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+	api.addOrderPart.mockReturnValueOnce(pending.promise);
+	render(Harness, { parts: createOrderParts(12) });
+	await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+	const send = screen.getByRole('button', { name: 'Списать' });
+	await ui.click(send);
+	expect(screen.getByRole('searchbox')).toBeDisabled();
+	await ui.click(send);
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	pending.resolve({ parts: [], total: 0 });
+	await waitFor(() => expect(screen.getByTestId('open')).toHaveTextContent('false'));
+	expect(api.addOrderPart).toHaveBeenCalledTimes(1);
+});
+
+it('не списывает скрытую позицию после обновления остатка при нехватке', async () => {
+	const ui = userEvent.setup();
+	const add = vi.fn().mockRejectedValue(validation('quantity', 'not_enough_stock'));
+	const fresh = Promise.withResolvers<StockItem>();
+	api.listStock
+		.mockResolvedValueOnce({ items: [item()], total: 1 })
+		.mockResolvedValue({ items: [], total: 0 });
+	api.getStockItem.mockReturnValueOnce(fresh.promise);
+	render(Harness, { parts: partsWith(add) });
+	await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+	const quantity = screen.getByRole('textbox', { name: 'Количество' });
+	await ui.clear(quantity);
+	await ui.type(quantity, '3');
+	const send = screen.getByRole('button', { name: 'Списать' });
+	await ui.click(send);
+	expect(send).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	fresh.resolve(
+		item({
+			version: 2,
+			quantity: 1,
+			unplaced: 1,
+			balances: [{ service_point_id: null, quantity: 1, unplaced: 1, restock_threshold: null }]
+		})
+	);
+	await screen.findByText(/Ничего не нашлось/);
+	expect(send).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(add).toHaveBeenCalledTimes(1);
 });
 
 it('без модели фильтр недоступен даже при заполненном бренде', async () => {

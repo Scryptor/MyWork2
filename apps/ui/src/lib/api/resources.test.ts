@@ -8,7 +8,7 @@ import {
 	orderValues,
 	listOrders
 } from './orders.js';
-import { stockDeviceValues } from './stock.js';
+import { createStockItem, stockDeviceValues, updateStockItem } from './stock.js';
 
 function stubFetch() {
 	const fn = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -57,6 +57,33 @@ it('запрашивает бренды склада или модели выб�
 	expect(url).toBe('/api/v1/stock/device-values?query=A%2B5&brand=A+%26+B');
 	expect(init.method).toBe('GET');
 	expect(init.signal).toBe(signal);
+});
+
+it('опускает пустую совместимость только при создании позиции, оставляет пары и очистку', async () => {
+	const fn = stubFetch();
+	const data = {
+		category_id: null,
+		name: 'Разъём',
+		device_type: '',
+		part_type: '',
+		brand: '',
+		model: '',
+		color: '',
+		note: '',
+		quantity: 3,
+		price: 500,
+		restock_threshold: 1,
+		place: null
+	};
+	await createStockItem({ ...data, compatibility: [] });
+	expect(JSON.parse(String(call(fn)[1].body))).toEqual(data);
+	fn.mockClear();
+	const compatibility = [{ brand: 'Кит', model: 'M1' }];
+	await createStockItem({ ...data, compatibility });
+	expect(JSON.parse(String(call(fn)[1].body))).toEqual({ ...data, compatibility });
+	fn.mockClear();
+	await updateStockItem(7, 2, { compatibility: [] });
+	expect(call(fn)[1].body).toBe('{"compatibility":[]}');
 });
 
 it('skips the brand when it is not given', async () => {

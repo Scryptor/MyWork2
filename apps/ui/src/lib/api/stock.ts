@@ -80,7 +80,10 @@ export const stockOriginalText = (id: number) =>
 	request<StockOriginalText>('GET', `/stock/${id}/original`);
 
 export const createStockItem = (n: NewStockItem) =>
-	request<StockItem>('POST', '/stock', { body: n });
+	// Старый сервер отклоняет незнакомое поле. При создании без пар достаточно значений по умолчанию.
+	request<StockItem>('POST', '/stock', {
+		body: n.compatibility.length ? n : { ...n, compatibility: undefined }
+	});
 
 export const updateStockItem = (id: number, version: number, p: StockItemPatch) =>
 	request<StockItem>('PATCH', `/stock/${id}`, { query: { version }, body: p });

@@ -8,7 +8,7 @@
 	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import { listDictionary } from '#lib/api/catalogs.js';
-	import { errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { createStockItem, listStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -166,6 +166,15 @@
 			oncreated(item);
 		} catch (e) {
 			errors = stockFieldErrors(e);
+			// Старый сервер указывает неизвестное поле только в тексте ошибки разбора JSON.
+			if (
+				form.compatibility.length &&
+				e instanceof ApiError &&
+				e.status === 400 &&
+				e.code === 'bad_request' &&
+				e.message.includes('unknown field `compatibility`')
+			)
+				errors.compatibility = t.compatibility.updateServer;
 			// A refusal at a field is shown there; anything else is told.
 			if (Object.keys(errors).length === 0) {
 				toast.show({ message: t.addFailed(errorMessage(e)), tone: 'danger' });

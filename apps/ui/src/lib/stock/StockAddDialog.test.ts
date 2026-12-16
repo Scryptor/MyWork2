@@ -253,6 +253,25 @@ it('при создании учитывает введённые модели �
 		]);
 });
 
+it.each(['compatibility', 'service_point_id'])(
+	'при отказе на неизвестное поле %s сохраняет ввод и не повторяет создание без пары',
+	async (field) => {
+		const ui = userEvent.setup();
+		const message = `Некорректный запрос: unknown field \`${field}\``;
+		api.createStockItem.mockRejectedValueOnce(new ApiError(400, 'bad_request', message, null));
+		render(Harness);
+		await ui.click(screen.getByRole('button', { name: 'Добавить бренд' }));
+		await ui.type(screen.getByRole('combobox', { name: 'Совместимый бренд' }), 'Кит');
+		await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'М1');
+		await ui.click(screen.getByRole('button', { name: 'Добавить' }));
+		expect(screen.getByRole('button', { name: 'Убрать Кит М1' })).toBeVisible();
+		expect(api.createStockItem).toHaveBeenCalledTimes(1);
+		if (field === 'compatibility')
+			expect(screen.getByRole('alert')).toHaveTextContent(/обновите сервер/i);
+		else expect(screen.queryByText(/обновите сервер/i)).toBeNull();
+	}
+);
+
 it('не теряет новую пару, если перед её вводом дополнительная модель стала основной', async () => {
 	const ui = userEvent.setup();
 	api.createStockItem.mockResolvedValue({ id: 9 });

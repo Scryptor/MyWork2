@@ -51,19 +51,17 @@
 		{ value: 'all', label: t.all },
 		{ value: 'device', label: t.device(deviceName({ brand, model })) }
 	]);
-	/** The position chosen: the row of the list as it is now, or as it was when the list lost it. */
+	/** Списывать можно только позицию из текущей выдачи. */
 	let chosenId = $state<number | null>(null);
-	let remembered = $state.raw<StockItem | null>(null);
+	let checkingStock = $state(false);
 	let quantity = $state(1);
 	// Ноль — целенаправленное списание из группы без точки.
 	let source = $state(0);
 	let problem = $state<string | null>(null);
 	let attempt = 0;
 
-	const chosen = $derived(
-		chosenId === null ? null : (list.rows.find((r) => r.id === chosenId) ?? remembered)
-	);
-	const busy = $derived(parts.adding);
+	const chosen = $derived(chosenId === null ? null : list.rows.find((r) => r.id === chosenId));
+	const busy = $derived(parts.adding || checkingStock);
 	const available = $derived(chosen ? remaining(chosen, source) : 0);
 	const options = $derived(chosen ? sources(chosen) : []);
 	const defaultPoint = $derived.by(() => {
@@ -116,13 +114,13 @@
 		});
 	});
 
-	// Выбор относится только к текущему режиму и устройству.
+	// При смене режима, устройства или текста сбрасываем выбор ещё до запроса.
 	$effect(() => {
 		void open;
-		void device;
+		void request;
 		attempt += 1;
 		chosenId = null;
-		remembered = null;
+		checkingStock = false;
 		quantity = 1;
 		problem = null;
 	});
@@ -151,6 +149,9 @@
 		return () => clearTimeout(timer);
 	});
 	const refreshing = $derived(waiting || list.loading);
+	const canSubmit = $derived(
+		!busy && !refreshing && chosen && chosen.quantity > 0 && quantity <= available
+	);
 
 	$effect(() => {
 		if (open) return submitShortcut(() => void submit());
@@ -158,7 +159,6 @@
 
 	function choose(item: StockItem) {
 		chosenId = item.id;
-		remembered = item;
 		const hasPoint = balanceRows(item).some((b) => b.service_point_id !== null && b.quantity > 0);
 		selectSource(item, hasPoint ? defaultPoint : 0);
 	}
@@ -175,7 +175,7 @@
 
 	async function submit() {
 		const item = chosen;
-		if (busy || !item || quantity > available) return;
+		if (!item || !canSubmit) return;
 		const mine = ++attempt;
 		problem = null;
 		try {
@@ -190,7 +190,6 @@
 	function gone() {
 		problem = t.deleted;
 		chosenId = null;
-		remembered = null;
 		list.load(request);
 	}
 
@@ -200,12 +199,12 @@
 			fields.some((f) => f.field === field && f.code === code);
 		if (refused('stock_item_id', 'deleted')) return gone();
 		if (refused('quantity', 'not_enough_stock')) {
+			checkingStock = true;
 			try {
 				const fresh = await refresh(item.id);
 				if (mine !== attempt) return;
 				if (fresh === null) return gone();
 				list.update(fresh.id, (row) => (row.version <= fresh.version ? fresh : undefined));
-				remembered = fresh;
 				list.refresh();
 				const left = remaining(fresh, source);
 				quantity = Math.max(1, Math.min(quantity, left));
@@ -217,6 +216,8 @@
 					list.refresh();
 					problem = t.failed(errorMessage(again));
 				}
+			} finally {
+				if (mine === attempt) checkingStock = false;
 			}
 			return;
 		}
@@ -224,7 +225,7 @@
 	}
 </script>
 
-<Dialog bind:open title={t.title} dismissible={!busy}>
+<Dialog bind:open title={t.title} dismissible={!parts.adding}>
 	<div class="pick">
 		{#if model.trim()}
 			<div class="scope">
@@ -236,6 +237,7 @@
 			ariaLabel={t.search}
 			placeholder={t.searchPlaceholder}
 			autocomplete="off"
+			disabled={busy}
 			bind:value={text}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
@@ -317,12 +319,9 @@
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 	</div>
 	{#snippet footer()}
-		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
-		<Button
-			variant="primary"
-			{busy}
-			disabled={!chosen || quantity > available}
-			onclick={() => void submit()}>{t.submit}</Button
+		<Button disabled={parts.adding} onclick={() => (open = false)}>{ru.common.cancel}</Button>
+		<Button variant="primary" {busy} disabled={!canSubmit} onclick={() => void submit()}
+			>{t.submit}</Button
 		>
 	{/snippet}
 </Dialog>
