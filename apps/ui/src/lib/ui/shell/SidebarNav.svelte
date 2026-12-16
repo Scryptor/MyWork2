@@ -1,12 +1,13 @@
 <script lang="ts">
 	/* eslint-disable svelte/no-navigation-without-resolve -- hrefs come ready from the caller */
+	import Pin from '@lucide/svelte/icons/pin';
 	import X from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import HelpHint from '../HelpHint.svelte';
 	import IconButton from '../IconButton.svelte';
 	import Tooltip from '../Tooltip.svelte';
-	import { getShellLayout } from './AppShell.svelte';
+	import { getShell } from './AppShell.svelte';
 	import type { NavSection } from './nav.js';
 
 	let {
@@ -21,12 +22,31 @@
 		footer?: Snippet;
 	} = $props();
 
-	const layout = getShellLayout();
-	const rail = $derived(layout() === 'rail');
+	const shell = getShell();
+	const rail = $derived(shell.layout === 'rail');
+	const floating = $derived(shell.layout === 'full' && !shell.pinned);
+	let hovered = $state(false);
+	let keyboardFocus = $state(false);
+	const collapsed = $derived(floating && !hovered && !keyboardFocus);
 </script>
 
-<nav class="sidebar" class:rail aria-label={ru.shell.nav}>
-	{#each sections as section, i (i)}
+<!-- Касание имитирует :hover до клика, а обычный клик может оставить фокус на кнопке. -->
+<nav
+	class="sidebar"
+	class:rail
+	class:floating
+	class:collapsed
+	aria-label={ru.shell.nav}
+	onpointerenter={(e) => (hovered = e.pointerType !== 'touch')}
+	onpointerleave={() => (hovered = false)}
+	onfocusin={(e) =>
+		(keyboardFocus = e.target instanceof Element && e.target.matches(':focus-visible'))}
+	onfocusout={(e) => {
+		if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))
+			keyboardFocus = false;
+	}}
+>
+	{#each sections as section, i (section.bottom ? 'bottom' : i)}
 		<div class="section" class:bottom={section.bottom}>
 			{#if section.title && !rail}
 				<div class="title">
@@ -38,9 +58,10 @@
 			{/if}
 			{#each section.items as item (item.id)}
 				{@const Icon = item.icon}
+				{@const name = item.count ? `${item.label}: ${item.count}` : item.label}
 				{#snippet body()}
 					<Icon size={16} aria-hidden="true" />
-					{#if !rail}
+					{#if !rail && !collapsed}
 						<span class="label">{item.label}</span>
 						{#if item.count !== undefined}
 							<span class="count num" class:attention={item.attention}>{item.count}</span>
@@ -57,7 +78,7 @@
 								class="item"
 								class:current={item.id === active}
 								href={item.href ?? '#'}
-								aria-label={item.count ? `${item.label}: ${item.count}` : item.label}
+								aria-label={name}
 								aria-current={item.id === active ? 'page' : undefined}
 								onclick={() => onnavigate?.(item.id)}>{@render body()}</a
 							>
@@ -69,6 +90,7 @@
 							class="item"
 							class:current={item.id === active}
 							href={item.href ?? '#'}
+							aria-label={floating ? name : undefined}
 							aria-current={item.id === active ? 'page' : undefined}
 							onclick={() => onnavigate?.(item.id)}>{@render body()}</a
 						>
@@ -84,6 +106,17 @@
 									onclick={item.remove.onclick}
 								/>
 							</span>
+						</div>
+					{:else if section.bottom && item === section.items.at(-1)}
+						<div class="settings">
+							{@render link()}
+							<div class="pin" class:pinned={shell.pinned}>
+								<IconButton
+									label={shell.pinned ? ru.shell.unpin : ru.shell.pin}
+									icon={Pin}
+									onclick={shell.togglePin}
+								/>
+							</div>
 						</div>
 					{:else}
 						{@render link()}
@@ -108,6 +141,76 @@
 		background: var(--surface-2);
 		overflow-y: auto;
 	}
+	.settings {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.settings .item {
+		flex: 1;
+		min-width: 0;
+	}
+	.pin {
+		display: flex;
+	}
+	.pin.pinned :global(.ib) {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	.pin :global(svg) {
+		transform: rotate(45deg);
+		transition: transform var(--duration-fast) var(--ease-out);
+	}
+	.pin.pinned :global(svg) {
+		transform: none;
+	}
+	/* На широком экране меняется только ширина меню. Строки и фокус остаются на месте. */
+	.floating {
+		overflow-x: hidden;
+		box-shadow: var(--shadow-md);
+		transition:
+			width var(--duration-normal) var(--ease-out),
+			box-shadow var(--duration-fast);
+	}
+	.floating .item :global(svg) {
+		flex-shrink: 0;
+	}
+	.floating .title {
+		white-space: nowrap;
+	}
+	.collapsed {
+		width: var(--rail-width);
+		box-shadow: none;
+	}
+	/* Сохраняем высоту заголовка и кнопку, на которую вернётся фокус из справки. */
+	.collapsed .title {
+		position: relative;
+		pointer-events: none;
+		overflow: clip;
+	}
+	.collapsed .title > :global(*) {
+		opacity: 0;
+	}
+	.collapsed .title::after {
+		content: '';
+		position: absolute;
+		inset-inline: var(--space-1);
+		border-top: 1px solid var(--border);
+	}
+	.collapsed .pin,
+	.collapsed .remove {
+		display: none;
+	}
+	@media (hover: none) {
+		.collapsed .settings {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.collapsed .pin {
+			display: flex;
+			justify-content: center;
+		}
+	}
 	/* The icons are centred: no side padding, or a 2.25rem icon and two paddings exceed the 3rem rail. */
 	.sidebar.rail {
 		width: var(--rail-width);
@@ -121,6 +224,17 @@
 	}
 	.section.bottom {
 		margin-top: auto;
+	}
+	/* При длинном списке «Мои виды» настройки и булавка всегда под рукой. */
+	.sidebar:not(.rail) {
+		padding-bottom: 0;
+		scroll-padding-bottom: calc(var(--control-md) + var(--space-6));
+	}
+	.sidebar:not(.rail) .bottom {
+		position: sticky;
+		bottom: 0;
+		padding-block: var(--space-2) var(--space-3);
+		background: var(--surface-2);
 	}
 	.rail .section {
 		align-items: center;
@@ -193,6 +307,12 @@
 	.dot.attention {
 		background: var(--warning-text);
 	}
+	.collapsed .dot {
+		top: var(--space-1);
+		right: 0;
+		width: var(--space-1-5);
+		height: var(--space-1-5);
+	}
 	.removable {
 		position: relative;
 		display: flex;
@@ -217,6 +337,12 @@
 		margin-top: auto;
 	}
 	@media (pointer: coarse) {
+		.sidebar.collapsed {
+			padding-inline: 0;
+		}
+		.collapsed .item {
+			justify-content: center;
+		}
 		.item {
 			min-height: var(--control-md);
 		}
@@ -226,5 +352,8 @@
 		.removable .item {
 			padding-right: var(--control-md);
 		}
+	}
+	.collapsed .removable .item {
+		padding-right: var(--space-2);
 	}
 </style>

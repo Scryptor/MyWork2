@@ -1,32 +1,55 @@
 <script lang="ts" module>
-	import { getContext } from 'svelte';
+	import { createContext } from 'svelte';
 	import type { ShellLayout } from '#lib/design/breakpoints.js';
 
-	const KEY = Symbol('mw-shell-layout');
+	const [getShell, setShell] = createContext<{
+		readonly layout: ShellLayout;
+		readonly pinned: boolean;
+		togglePin(): void;
+	}>();
+	export { getShell };
 
 	/** Current layout of the enclosing AppShell; read it inside the shell's snippets. */
 	export function getShellLayout(): () => ShellLayout {
-		return getContext<() => ShellLayout>(KEY);
+		const shell = getShell();
+		return () => shell.layout;
 	}
 </script>
 
 <script lang="ts">
-	import { setContext, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { display } from '#lib/design/prefs.svelte.js';
 
 	let {
 		topbar,
 		sidebar,
+		pinned = $bindable(true),
 		bottomNav,
 		children
-	}: { topbar: Snippet; sidebar: Snippet; bottomNav?: Snippet; children: Snippet } = $props();
+	}: {
+		topbar: Snippet;
+		sidebar: Snippet;
+		pinned?: boolean;
+		bottomNav?: Snippet;
+		children: Snippet;
+	} = $props();
 
 	const layout = $derived<ShellLayout>(display.value.layout);
 
-	setContext(KEY, () => layout);
+	setShell({
+		get layout() {
+			return layout;
+		},
+		get pinned() {
+			return pinned;
+		},
+		togglePin() {
+			pinned = !pinned;
+		}
+	});
 </script>
 
-<div class="shell {layout}">
+<div class="shell {layout}" class:unpinned={layout === 'full' && !pinned}>
 	<div class="top">{@render topbar()}</div>
 	{#if layout !== 'phone'}
 		<div class="side">{@render sidebar()}</div>
@@ -50,7 +73,11 @@
 		background: var(--bg);
 		color: var(--text);
 	}
-	.shell.rail {
+	.shell.full {
+		transition: grid-template-columns var(--duration-normal) var(--ease-out);
+	}
+	.shell.rail,
+	.shell.unpinned {
 		grid-template-columns: var(--rail-width) minmax(0, 1fr);
 	}
 	.shell.phone {
@@ -68,8 +95,9 @@
 	}
 	.side {
 		grid-area: side;
+		min-width: 0;
 		min-height: 0;
-		overflow-y: auto;
+		z-index: var(--z-shell);
 	}
 	/* Positioned: the containing block of what is absolutely positioned inside (the visually hidden words
 	   of list cards), so it scrolls with the content instead of making the whole page scroll. */

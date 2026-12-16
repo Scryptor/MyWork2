@@ -57,12 +57,16 @@
 	);
 
 	const counts = $derived(attentionCounts(summary.current));
+	const diagnosticsDays = $derived(app.settings.diagnostics_overdue_days);
 	const attentionItems = $derived<NavItem[]>(
 		counts === null
 			? []
 			: ATTENTION_KEYS.filter((k) => counts[k] > 0).map((k) => ({
 					id: `attention:${k}`,
-					label: ru.app.attentionItems[k],
+					label:
+						k === 'longDiagnostics'
+							? ru.app.diagnosticsLimit(diagnosticsDays)
+							: ru.app.attentionItems[k],
 					icon: ATTENTION_ICONS[k],
 					href: resolve(`orders?attention=${k}`),
 					count: counts[k],
@@ -130,7 +134,7 @@
 			: [
 					{
 						title: ru.app.attention,
-						help: ru.help.attention,
+						help: ru.help.attention(diagnosticsDays),
 						items: attentionItems.length > 0 ? attentionItems : [allClear]
 					}
 				]),

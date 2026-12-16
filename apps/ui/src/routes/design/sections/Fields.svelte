@@ -9,6 +9,7 @@
 	import { matchesQuery } from '#lib/format/search.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { localDateTimeValue } from '#lib/format/date.js';
+	import { ru } from '#lib/i18n/ru.js';
 	import Search from '@lucide/svelte/icons/search';
 	import {
 		Checkbox,
@@ -297,11 +298,8 @@
 <div class="grid">
 	<TextInput
 		bind:value={helpText}
-		label="Долгая диагностика, дней"
-		help={[
-			'Сколько суток заказ может быть на диагностике, прежде чем попасть в «Долгая диагностика».',
-			'Подсказка может быть из нескольких абзацев.'
-		]}
+		label={ru.settings.diagnosticsDays}
+		help={ru.help.orders.diagnosticsDays}
 	/>
 	<Switch
 		bind:checked={helpSwitch}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Bookmark from '@lucide/svelte/icons/bookmark';
+	import Clock from '@lucide/svelte/icons/clock';
 	import Gauge from '@lucide/svelte/icons/gauge';
 	import Package from '@lucide/svelte/icons/package';
 	import PhoneCall from '@lucide/svelte/icons/phone-call';
@@ -52,6 +53,14 @@
 			href: '#nav-parts',
 			count: 10,
 			attention: true
+		},
+		{
+			id: 'longDiagnostics',
+			label: ru.app.diagnosticsLimit(4),
+			icon: Clock,
+			href: '#nav-diagnostics',
+			count: 19,
+			attention: true
 		}
 	];
 	// «Мои виды»: an item with «✕» (NavItem.remove), shown with the labels only.
@@ -76,7 +85,10 @@
 					}
 				]
 			: []),
-		{ items: [{ id: 'settings', label: 'Настройки', icon: Settings, href: '#nav-settings' }] }
+		{
+			bottom: true,
+			items: [{ id: 'settings', label: 'Настройки', icon: Settings, href: '#nav-settings' }]
+		}
 	]);
 	const BOTTOM: NavItem[] = [MAIN[0]!, MAIN[1]!, MAIN[3]!];
 
