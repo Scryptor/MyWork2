@@ -7,6 +7,14 @@ const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(ownOrigin('partnerOrder', browserName))
 });
 
+// Если проверка прервётся со скрытым полем, следующий сценарий всё равно сможет его изменить.
+test.afterEach(async ({ request }) => {
+	const response = await request.patch('/api/v1/settings', {
+		data: { show_partner_order_number: true }
+	});
+	expect(response.ok()).toBe(true);
+});
+
 const partner = { name: 'Номер заказа партнёра' };
 const editPartner = { name: 'Изменить номер заказа партнёра' };
 const setting = { name: /Показывать поле «Номер заказа партнёра»/ };
@@ -123,6 +131,7 @@ test('номер партнёра при приёмке, совпадение н
 	await page.goto('/orders');
 	await filter(page).fill(`Орбита ${number}`);
 	const card = page.getByRole('button').filter({ hasText: mark });
+	await expect(card).toHaveCount(1);
 	await expect(card).toContainText('Орбита');
 	await expect(card).toContainText('Samsung Galaxy A52');
 	const phoneOptions = await search(page, number);
