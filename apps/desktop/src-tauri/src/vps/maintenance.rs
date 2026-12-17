@@ -70,32 +70,38 @@ impl Controller {
             return Err("busy".into());
         }
         let r = self.remote(&p).await?;
-        if step == "publish" {
-            p.publish_to(net, &r).await?;
-        } else {
-            let reply = if step == "upgrade" {
-                let current = p.version.as_deref().ok_or("outdated")?;
-                let version = update(current, mw_domain::product_version()).ok_or("outdated")?;
-                let (bundle, image) = release::download(|_, _| {}).await?;
-                let attempt = new_id()?;
-                r.stage(&attempt,&serde_json::json!({"install_id":id,"operation_id":attempt,
+        *locked(&self.review) = None;
+        let reply = if step == "upgrade" {
+            let current = p.version.as_deref().ok_or("outdated")?;
+            let version = update(current, mw_domain::product_version()).ok_or("outdated")?;
+            let (bundle, image) = release::download(|_, _| {}).await?;
+            let attempt = new_id()?;
+            r.stage(&attempt,&serde_json::json!({"install_id":id,"operation_id":attempt,
                     "previous_version":current,"version":version,"sha256":bundle.sha256,"postgres":bundle.postgres})).await?;
-                r.session
-                    .upload_file(
-                        &format!("{}/image.tar.gz", remote::directory(&attempt)?),
-                        image.path(),
-                    )
-                    .await
-                    .map_err(|_| "retry")?;
-                self.job(net, token, id).await?;
-                r.run(&attempt, "upgrade").await?
-            } else {
-                r.manage(id, step).await?
-            };
-            p.update(&reply)?;
-            p.problem = None;
-            p.save(net.vps_dir())?;
+            r.session
+                .upload_file(
+                    &format!("{}/image.tar.gz", remote::directory(&attempt)?),
+                    image.path(),
+                )
+                .await
+                .map_err(|_| "retry")?;
+            self.job(net, token, id).await?;
+            r.run(&attempt, "upgrade").await?
+        } else {
+            let attempt = new_id()?;
+            r.stage(
+                &attempt,
+                &serde_json::json!({"install_id":id,"operation_id":attempt}),
+            )
+            .await?;
+            self.job(net, token, id).await?;
+            r.run(&attempt, step).await?
+        };
+        if reply.state != "active" {
+            return Err("wrong_server".into());
         }
+        p.update(&reply)?;
+        p.save(net.vps_dir())?;
         Ok(self.set(token, &p, "ready"))
     }
 }
@@ -109,16 +115,19 @@ macro_rules! maintenance {
             operation_id: String,
             support_id: Option<String>,
         ) -> Result<Status, String> {
-            diagnostics::attempt(
+            let work = diagnostics::attempt(
                 diagnostics::request_id(support_id.as_deref(), &operation_id),
                 $step,
                 state.maintenance(&net, token.as_deref(), &operation_id, $step),
-            )
-            .await
+            );
+            if net.vps_core().is_ok() {
+                work.await
+            } else {
+                crate::support::maintenance(work).await
+            }
         }
     };
 }
-maintenance!(vps_publish, "publish");
 maintenance!(vps_backup, "backup");
 maintenance!(vps_verify_backup, "verify_backup");
 maintenance!(vps_upgrade, "upgrade");
@@ -212,7 +221,12 @@ pub(crate) async fn vps_download_backup(
 }
 
 impl Profile {
-    async fn renew(&mut self, net: &Network, state: &Controller) -> Result<(), String> {
+    async fn renew(
+        &mut self,
+        net: &Network,
+        state: &Controller,
+        token: &str,
+    ) -> Result<(), String> {
         let remote = state.remote(self).await?;
         let current = remote.inspect(true).await?.success()?;
         if current.state != "active"
@@ -227,7 +241,22 @@ impl Profile {
             &stored.ca_data.ok_or("publish_failed")?,
             self.root.as_deref().ok_or("wrong_server")?,
         )?;
-        self.publish_to(net, &remote).await
+        let access = publication::Publication {
+            state,
+            net,
+            remote: &remote,
+            token: Some(token),
+        };
+        let selection = Selection {
+            kind: Action::Renew,
+            review_id: None,
+            endpoint: None,
+        };
+        access.run(self, selection, None).await?;
+        if self.workstation == Workstation::Failed {
+            return Err("publish_failed".into());
+        }
+        Ok(())
     }
 }
 
@@ -239,6 +268,7 @@ pub(crate) async fn vps_maintain(
     token: String,
 ) -> Result<bool, String> {
     use mw_core::Clock;
+    let _task = state.task.try_lock().map_err(|_| "busy")?;
     let Some(mut p) = Profile::read(net.vps_dir())? else {
         return Ok(false);
     };
@@ -246,17 +276,32 @@ pub(crate) async fn vps_maintain(
     if !p.renewal_due(now) || net.vps_core().is_ok() {
         return Ok(false);
     }
-    let _task = state.task.try_lock().map_err(|_| "busy")?;
-    net.vps_access(Some(&token), p.transfer, &p.id).await?;
-    if let Err(problem) = diagnostics::attempt(
-        &p.id.clone(),
-        "Обновление сертификата",
-        p.renew(&net, &state),
-    )
-    .await
-    {
-        *locked(&state.active) = None;
+    let _mode = net.change_mode().map_err(|_| "busy")?;
+    let request = new_id()?;
+    let result = crate::support::maintenance(async {
+        p = state.job(&net, Some(&token), &p.id).await?;
+        state.begin_check(Some(&token), &mut p, &net, Action::Renew)?;
+        Ok::<_, String>(
+            diagnostics::attempt(
+                &request,
+                "Обновление сертификата",
+                p.renew(&net, &state, &token),
+            )
+            .await,
+        )
+    })
+    .await?;
+    if let Err(problem) = result {
+        // После потери ответа исходная ошибка остаётся даже при успешной
+        // перепроверке. Не лишаем владельца проверенного входа без пароля.
+        locked(&state.active).take_if(|remote| {
+            problem != "retry"
+                || !p.ssh_checked
+                || remote.session.proof != p.proof
+                || remote.session.closed()
+        });
         p.problem = Some(problem);
+        p.link_attempt(&request);
         p.save(net.vps_dir())?;
         state.set(Some(&token), &p, "ready");
         return Ok(p.expires.is_some_and(|expiry| expiry <= now + 7 * 86400));
@@ -265,14 +310,13 @@ pub(crate) async fn vps_maintain(
     Ok(false)
 }
 
-/// До входа разрешено только завершение уже подтверждённого переключения
-/// и перевыпуск просроченного сертификата той же установки тем же центром.
+/// До входа завершаем уже подтверждённое переключение. Если HTTPS истёк,
+/// проверяем только частный маршрут владельца и оставляем продление до входа.
 pub(crate) async fn resume_owner(net: &Network) -> Result<(), String> {
     resume_with(net, None).await
 }
 
 pub(super) async fn resume_with(net: &Network, supplied: Option<Remote>) -> Result<(), String> {
-    use mw_core::Clock;
     let Some(mut p) = Profile::read(net.vps_dir())? else {
         return Ok(());
     };
@@ -285,8 +329,21 @@ pub(super) async fn resume_with(net: &Network, supplied: Option<Remote>) -> Resu
     let setup = p.phase == Phase::Activating
         && p.transfer
         && matches!(transport, Transport::Private { .. });
+    let recover =
+        p.phase == Phase::Active && matches!(transport, Transport::Public { .. }) && p.expired();
+    if !setup && !recover {
+        return Ok(());
+    }
+    if !owner(net.vps_dir(), &peer)
+        || supplied
+            .as_ref()
+            .is_some_and(|r| r.session.proof != p.proof)
+    {
+        return Err("wrong_server".into());
+    }
     let id = p.id.clone();
-    let resume = diagnostics::attempt(&id, "Возобновление VPS", async {
+    let request = new_id()?;
+    let resume = diagnostics::attempt(&request, "Возобновление VPS", async {
         let state = Controller::default();
         match transport {
             Transport::Private { tunnel, .. }
@@ -295,6 +352,9 @@ pub(super) async fn resume_with(net: &Network, supplied: Option<Remote>) -> Resu
                     && tunnel.proof == p.proof
                     && tunnel.port == p.api_port =>
             {
+                p.link_attempt(&request);
+                diagnostics::link(&p);
+                p.save(net.vps_dir())?;
                 let r = match supplied {
                     Some(r) => r,
                     None => state.remote(&p).await?,
@@ -304,41 +364,62 @@ pub(super) async fn resume_with(net: &Network, supplied: Option<Remote>) -> Resu
                     return Err("busy".into());
                 }
                 use install::Continuation;
-                match p.continuation(&current, true) {
+                let active = match p.continuation(&current, true) {
                     Continuation::Activate => {
-                        r.run(&p.attempt, "activate").await?;
+                        if p.approval.is_some() {
+                            p.recheck_staging(&r, &current).await?;
+                        }
+                        p.install_step(&r, "activate").await?
                     }
                     Continuation::Connect if current.step == "verify" || !current.ok => {
-                        r.manage(&p.id, "restart").await?;
+                        r.manage(&p.id, "restart").await?
                     }
-                    Continuation::Connect => {}
+                    Continuation::Connect => current,
                     _ => return Err("wrong_server".into()),
+                };
+                if p.continuation(&active, true) != Continuation::Connect {
+                    return Err("wrong_server".into());
                 }
+                p.update(&active)?;
                 p.private_peer(&r)
                     .verify_vps()
                     .await
-                    .map_err(|_| "needs_connection")?;
+                    .map_err(|error| connection_error(&error))?;
                 diagnostics::activated(p.transfer);
                 p.phase = Phase::Active;
+                p.failure_target = None;
                 p.problem = None;
+                p.issue = None;
+                p.route = Some(Route::Ssh);
                 p.save(net.vps_dir())
             }
-            Transport::Public { root, .. }
-                if p.root.as_ref() == Some(root)
-                    && p.remembered
-                    && p.phase == Phase::Active
-                    && p.published
-                    && p.expires
-                        .is_some_and(|end| end <= mw_core::SystemClock.now_utc().timestamp()) =>
-            {
-                p.renew(net, &state).await
+            Transport::Public { .. } if recover => {
+                p.invalidate_review();
+                p.save(net.vps_dir())?;
+                let session = match supplied {
+                    Some(r) => r.session,
+                    None => Controller::saved_session(&p).await?.0,
+                };
+                let candidate = p.private_route(session);
+                candidate
+                    .verify_vps()
+                    .await
+                    .map_err(|error| connection_error(&error))?;
+                net.route_vps(candidate, p.transfer).await?;
+                p.route = Some(Route::Ssh);
+                p.save(net.vps_dir())
             }
-            _ => Ok(()),
+            _ => Err("wrong_server".into()),
         }
     });
     if setup {
-        crate::support::setup_attempt(&id, resume).await
+        let result = crate::support::setup_attempt(&id, resume).await;
+        if let Err(problem) = &result {
+            p.problem = Some(problem.clone());
+            p.save(net.vps_dir())?;
+        }
+        result
     } else {
-        resume.await
+        crate::support::setup_attempt(&format!("unlock-{id}"), resume).await
     }
 }

@@ -674,6 +674,7 @@ fn an_inactive_workshop_requires_forgetting_its_old_pin_before_a_new_verificatio
         settings.save(dir.path()).unwrap();
         let mut session = Session {
             settings,
+            vps_relay: None,
             host: None,
             problem: None,
             pending: Some(b.clone()),
@@ -891,6 +892,15 @@ async fn vps_transfer_requires_a_session_and_rechecks_before_locking() {
             .unwrap()
             .token;
         net.vps_local(Some(&admin), true).await.unwrap();
+        let previous = core
+            .login("admin", "тестовый-пароль", "настройка")
+            .await
+            .unwrap()
+            .token;
+        net.vps_access(Some(&previous), true, "").await.unwrap();
+        core.logout(&previous).await.unwrap();
+        assert!(net.vps_access(Some(&previous), true, "").await.is_err());
+        assert!(net.reserve_vps(Some(&previous), true).await.is_err());
         assert_eq!(
             net.support_authorized_profile(Some(&admin)).await,
             Some(core.support_scope())
@@ -934,6 +944,113 @@ async fn support_reports_a_failed_tcp_connection_before_tls() {
         "{events}"
     );
     assert!(!events.contains("сертификат просрочен"));
+}
+
+#[test]
+fn vps_scope_must_be_a_single_valid_database_id() {
+    let id = "11".repeat(16);
+    let peer = Peer {
+        address: "192.0.2.1:8443".into(),
+        pin: "AB".repeat(32),
+        vps: Some(Transport::Public {
+            install_id: id,
+            root: vec![],
+        }),
+    };
+    let mut headers = axum::http::HeaderMap::new();
+    let name = "x-mw-support-scope";
+    assert!(peer.support_profile(&headers).is_none());
+    headers.insert(name, "invalid".parse().unwrap());
+    assert!(peer.support_profile(&headers).is_none());
+    headers.insert(name, "ab".repeat(16).parse().unwrap());
+    assert!(peer.support_profile(&headers).is_some());
+    headers.append(name, "cd".repeat(16).parse().unwrap());
+    assert!(peer.support_profile(&headers).is_none());
+    let filtered = relay::response_headers(&headers, false);
+    assert!(filtered.contains_key(name) && peer.support_profile(&filtered).is_none());
+}
+
+#[tokio::test]
+async fn vps_workstation_separates_http_refusal_another_workshop_and_valid_identity() {
+    use crate::vps::identity::Authority;
+    use std::net::Ipv4Addr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::{
+        TlsAcceptor,
+        rustls::{
+            ServerConfig,
+            pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime},
+        },
+    };
+    let now = UnixTime::now().as_secs() as i64;
+    let ca = Authority::generate(now).unwrap();
+    let root = ca.der().unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let csr = rcgen::CertificateParams::default()
+        .serialize_request(&key)
+        .unwrap();
+    let cert = ca.issue(Ipv4Addr::LOCALHOST, now, csr.der()).unwrap();
+    let config = ServerConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![
+            CertificateDer::from(cert.der),
+            CertificateDer::from(root.clone()),
+        ],
+        PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let peer = Peer {
+        address,
+        pin: fingerprint(&root),
+        vps: Some(Transport::Public {
+            install_id: "aa".repeat(16),
+            root,
+        }),
+    };
+    let server = tokio::spawn(async move {
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        for (code, id) in [("403 Forbidden", "bb"), ("200 OK", "bb"), ("200 OK", "aa")] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = acceptor.accept(socket).await.unwrap();
+            let mut request = vec![];
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            assert!(
+                !String::from_utf8_lossy(&request)
+                    .to_lowercase()
+                    .contains("authorization")
+            );
+            let body=serde_json::json!({"app":"mw","version":"0.2.2","api_version":mw_api::API_VERSION,"auth_required":true,
+                "setup_required":false,"server_time":"2026-12-17T09:00:00","has_users":true,"vps_id":id.repeat(16)}).to_string();
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {code}\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    let refused = peer.check_public().await.unwrap_err();
+    assert_eq!(refused.stage, "http");
+    assert_eq!(refused.actual.as_deref(), Some("403"));
+    let wrong = peer.check_public().await.unwrap_err();
+    assert_eq!(wrong.stage, "identity");
+    assert_eq!(wrong.expected, Some("aa".repeat(16)));
+    assert_eq!(wrong.actual, Some("bb".repeat(16)));
+    peer.check_public().await.unwrap();
+    server.await.unwrap();
 }
 
 #[tokio::test]

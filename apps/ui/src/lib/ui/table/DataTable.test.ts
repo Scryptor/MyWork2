@@ -68,11 +68,112 @@ it('a view can set visible columns over device preferences and hear a visibility
 	expect(screen.getByRole('columnheader', { name: 'Оплачено' })).toBeInTheDocument();
 	expect(screen.queryByRole('columnheader', { name: 'Имя' })).toBeNull();
 	await ui.click(screen.getByRole('button', { name: 'Колонки' }));
+	expect(screen.queryByLabelText('Поиск по колонкам')).toBeNull();
 	// В jsdom всплывающее меню не получает координат, подпись флажка уже доступна.
 	await ui.click(await screen.findByLabelText('Имя'));
 	expect(oncolumnschange).toHaveBeenCalledExactlyOnceWith(['name', 'paid']);
 	await table.rerender({ ...props, visibleColumns: ['name'] });
 	expect(screen.queryByRole('columnheader', { name: 'Оплачено' })).toBeNull();
+});
+
+it('передаёт ключ колонки общему шаблону ячейки', async () => {
+	const cell = createRawSnippet<[unknown, string]>((row, id) => ({
+		render: () => `<span>${id()} ${(row() as Item).id}</span>`
+	}));
+	render(DataTable, {
+		props: {
+			rows: ROWS,
+			columns: [{ ...COLUMNS[0]!, cell }],
+			rowId: (r: unknown) => (r as Item).id,
+			storageKey: 'test',
+			ariaLabel: 'Тест'
+		}
+	});
+	expect((await bodyRows())[0]).toHaveTextContent('name 1');
+});
+
+it('длинное меню ищет по словам заголовка, сохраняет выбор и сбрасывает поиск при закрытии', async () => {
+	const ui = userEvent.setup();
+	const columns = [
+		...COLUMNS,
+		...Array.from({ length: 25 }, (_, i) => ({
+			...COLUMNS[0]!,
+			id: String(i),
+			header: 'Поле ' + i,
+			hiddenByDefault: true
+		})),
+		{ ...COLUMNS[0]!, id: 'method', header: 'Способ последнего платежа', hiddenByDefault: true }
+	];
+	const oncolumnschange = vi.fn();
+	render(DataTable, {
+		props: {
+			rows: ROWS,
+			columns,
+			rowId: (r: unknown) => (r as Item).id,
+			storageKey: 'test',
+			ariaLabel: 'Тест',
+			oncolumnschange
+		}
+	});
+	const trigger = screen.getByRole('button', { name: 'Колонки' });
+	await ui.click(trigger);
+	const search = await screen.findByLabelText('Поиск по колонкам');
+	await ui.type(search, 'ПЛАТ способ');
+	expect(screen.queryByLabelText('Имя')).toBeNull();
+	await ui.click(screen.getByLabelText('Способ последнего платежа'));
+	expect(oncolumnschange).toHaveBeenCalledExactlyOnceWith(['name', 'method']);
+	await ui.clear(search);
+	expect(screen.getByLabelText('Имя')).toBeChecked();
+	await ui.type(search, 'неизвестное');
+	expect(screen.getByText('Колонки не найдены')).toBeInTheDocument();
+	await ui.keyboard('{Escape}');
+	await ui.click(trigger);
+	expect(await screen.findByLabelText('Поиск по колонкам')).toHaveValue('');
+	expect(screen.getByLabelText('Способ последнего платежа')).toBeChecked();
+});
+
+it('наследует прежние настройки и разделяет их при смене пользователя без перезагрузки', async () => {
+	localStorage.setItem(
+		'mw.table.orders',
+		JSON.stringify({
+			v: 2,
+			order: ['profit', 'name', 'work'],
+			hidden: ['work'],
+			widths: { profit: 218 }
+		})
+	);
+	const profit = { ...COLUMNS[0]!, id: 'profit', header: 'Прибыль', hiddenByDefault: true };
+	const work = { ...COLUMNS[0]!, id: 'work', header: 'Работы', hiddenByDefault: true };
+	const props = {
+		rows: ROWS,
+		columns: [...COLUMNS, work, profit],
+		rowId: (r: unknown) => (r as Item).id,
+		storageKey: 'orders.1',
+		fallbackStorageKey: 'orders',
+		ariaLabel: 'Тест'
+	};
+	const table = render(DataTable, { props });
+	const headers = () =>
+		screen
+			.getAllByRole('columnheader')
+			.map((c) => c.textContent?.trim())
+			.filter(Boolean);
+	expect(headers()).toEqual(['Прибыль', 'Имя']);
+	const restricted = { ...props, storageKey: 'orders.2', columns: [...COLUMNS, work] };
+	await table.rerender(restricted);
+	expect(headers()).toEqual(['Имя']);
+	await userEvent.click(screen.getByRole('button', { name: 'Колонки' }));
+	expect(screen.queryByLabelText('Прибыль')).toBeNull();
+	await userEvent.click(await screen.findByLabelText('Работы'));
+	await userEvent.keyboard('{Escape}');
+	expect(headers()).toEqual(['Имя', 'Работы']);
+	await table.rerender(props);
+	expect(headers()).toEqual(['Прибыль', 'Имя']);
+	expect(
+		table.container.querySelector<HTMLElement>('.mw-table')?.style.getPropertyValue('--cols')
+	).toBe('218px 160px minmax(var(--control-lg), 1fr)');
+	await table.rerender(restricted);
+	expect(headers()).toEqual(['Имя', 'Работы']);
 });
 
 describe('DataTable rows for assistive technology', () => {

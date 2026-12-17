@@ -1,7 +1,6 @@
 //! Один процесс на окно. Потеря ответа всегда ведёт к чтению состояния на VPS.
 use super::*;
 use crate::network::Peer;
-use mw_core::Clock;
 use serde_json::json;
 use std::time::Duration;
 
@@ -33,41 +32,43 @@ impl Profile {
     // только согласованным журналам конкретной попытки на обеих сторонах.
     pub(super) fn continuation(&self, current: &remote::Reply, routed: bool) -> Continuation {
         use Continuation::*;
-        if current.state == "empty" && current.install_id.is_empty() && self.can_cancel() && !routed
-        {
-            return Prepare;
-        }
-        if current.install_id == self.id
-            && current.state == "staging"
-            && current.step == "cancelled"
+        if current.state == "empty"
+            && current.install_id.is_empty()
+            && !current.public
+            && current.operation_id.is_none()
+            && self.reset_attempt.is_none()
+            && self.phase == Phase::Preparing
             && !routed
-            && self.can_cancel()
         {
             return Prepare;
         }
-        if current.install_id != self.id
-            || (self.transfer && current.operation_id.as_deref() != Some(&self.attempt))
+        if current.state == "active"
+            && current.install_id == self.id
+            && (!self.transfer
+                || routed
+                    && !self.can_cancel()
+                    && current.operation_id.as_deref() == Some(&self.attempt))
         {
+            return Connect;
+        }
+        if !self.matches_staging(current) {
             return Stop;
         }
-        match current.state.as_str() {
-            "active" if !self.transfer || (routed && !self.can_cancel()) => Connect,
-            "staging" if self.phase != Phase::Active => match (self.transfer, routed) {
-                (true, true) if self.phase == Phase::Activating && current.step != "cancelled" => {
-                    Activate
-                }
-                (true, false) if current.step == "cancelled" => Prepare,
-                (true, false) => Refresh,
-                (false, false) => ResumeNew,
-                _ => Stop,
-            },
+        match (self.transfer, routed) {
+            (true, true) if self.phase == Phase::Activating => Activate,
+            (true, false) if self.can_cancel() && current.step == "cancelled" => Prepare,
+            (true, false) if self.can_cancel() => Refresh,
+            (false, false) if self.can_cancel() => ResumeNew,
             _ => Stop,
         }
     }
 
     pub(super) fn private_peer(&self, r: &Remote) -> Peer {
-        let tunnel =
-            transport::Tunnel::with_session(self.proof.clone(), self.api_port, r.session.clone());
+        self.private_route(r.session.clone())
+    }
+
+    pub(super) fn private_route(&self, session: Arc<ssh::SshSession>) -> Peer {
+        let tunnel = transport::Tunnel::with_session(self.proof.clone(), self.api_port, session);
         Peer {
             address: self.address(),
             pin: crate::network::fingerprint(self.proof.fingerprint.as_bytes()),
@@ -78,88 +79,114 @@ impl Profile {
         }
     }
 
-    /// Проверка изнутри VPS не гарантирует, что провайдер разрешил подключение извне.
-    pub(super) async fn publish_to(&mut self, net: &Network, r: &Remote) -> Result<(), String> {
-        let request = crate::support::operation().unwrap_or_else(|| self.id.clone());
-        diagnostics::attempt(&request, "Публикация HTTPS", self.publish_inner(net, r)).await
+    pub(super) fn staging_problem(
+        &self,
+        reply: &remote::Reply,
+    ) -> Option<(&'static str, Option<Issue>)> {
+        if reply.busy {
+            return Some(("busy", None));
+        }
+        if !self.matches_staging(reply) {
+            return Some(("wrong_server", None));
+        }
+        // После удачного inspect сервер всё ещё передаёт ошибку из status.json.
+        // У нового отказа собственный этап и ресурс, его пропускать нельзя.
+        let prior = !reply.ok
+            && reply.issue.as_ref().is_some_and(|i| {
+                i.source == "server"
+                    && i.stage == reply.step
+                    && i.resource == "staging"
+                    && Some(i.code.as_str()) == reply.error.as_deref()
+            });
+        if !prior && (!reply.ok || reply.issue.is_some() || reply.error.is_some()) {
+            return Some((
+                remote::error_code(reply.error.as_deref().unwrap_or_default()),
+                reply.issue.clone(),
+            ));
+        }
+        let Some(report) = reply.inspection.as_ref().filter(|i| i.version == 1) else {
+            return Some(("outdated", None));
+        };
+        if let Some(approval) = self.approval.as_ref()
+            && let Some(issue) = report.staging_port_issue(approval)
+            // После сверки переноса запускаем закрытый сервер. Перед публикацией
+            // заново сверим выбранный адрес, без согласия не подставляем другой.
+            && !(self.phase == Phase::Activating && issue.resource == "https")
+        {
+            issue.record("Повторный осмотр");
+            return Some(("publish_failed", Some(issue)));
+        }
+        if !report.can_finish_setup(self.approval.as_ref()) {
+            return Some(("check_failed", None));
+        }
+        None
     }
 
-    async fn publish_inner(&mut self, net: &Network, r: &Remote) -> Result<(), String> {
-        let attempt = new_id()?;
-        let ip = self.proof.target.ip;
-        let dir = remote::directory(&attempt)?;
-        let now = net
-            .vps_core()
-            .map(|core| core.now_utc())
-            .unwrap_or_else(|_| mw_core::SystemClock.now_utc())
-            .timestamp();
-        if self.root.is_none() {
-            if self.published {
-                return Err("wrong_server".into());
-            }
-            let ca = identity::Authority::generate(now)?;
-            let secret = Zeroizing::new(serde_json::to_string(&ca).map_err(|_| "store_locked")?);
-            secrets::store_value(&self.id, &secret)
-                .await
-                .map_err(|_| "store_locked")?;
-            self.root = Some(ca.der()?);
-            self.save(net.vps_dir())?;
+    /// Между проверкой в мастере и командой продолжения порт мог занять другой процесс.
+    /// Сервер повторяет эту проверку под блокировкой непосредственно перед записью.
+    pub(super) async fn recheck_staging(
+        &mut self,
+        r: &Remote,
+        current: &remote::Reply,
+    ) -> Result<(), String> {
+        if let Some(issue) = &self.issue {
+            issue.record("Предыдущий отказ");
         }
-        let secret = Zeroizing::new(
-            secrets::read_value(&self.id)
-                .await
-                .map_err(|_| "store_locked")?,
-        );
-        let ca: identity::Authority = serde_json::from_str(&secret).map_err(|_| "store_locked")?;
-        let root = ca.der()?;
-        if self.root.as_ref() != Some(&root) {
+        let reply = r.inspect(false).await?;
+        if !reply.busy && (reply.operation_id != current.operation_id || reply.step != current.step)
+        {
             return Err("wrong_server".into());
         }
-        r.stage(&attempt, &json!({"install_id":self.id,"ip":ip}))
-            .await?;
-        let csr = r.csr(&attempt).await?;
-        let cert = ca
-            .issue(ip, now, &csr)
-            .inspect_err(|e| diagnostics::failure("Выпуск сертификата", e))?;
-        diagnostics::record(
-            false,
-            format!(
-                "Сертификат {ip} · отпечаток {} · действует до {} (Unix)",
-                crate::network::fingerprint(&cert.der),
-                cert.expires
-            ),
-        );
-        for (name, data) in [("ca.crt", root), ("server.crt", cert.der)] {
-            r.session
-                .upload(&format!("{dir}/{name}"), identity::pem(&data).as_bytes())
-                .await
-                .map_err(|_| "retry")?;
+        if let Some((problem, issue)) = self.staging_problem(&reply) {
+            if let Some(issue) = issue {
+                self.failure(problem, issue);
+                self.failure_target = Some(FailureTarget::Staging);
+                self.inspection = reply.inspection.map(Box::new);
+            }
+            return Err(problem.into());
         }
-        let reply = r.run(&attempt, "publish").await?;
-        self.update(&reply)?;
-        if !reply.public {
-            return Err("publish_failed".into());
-        }
-        let peer = self.public_peer()?;
-        diagnostics::record(
-            false,
-            format!(
-                "HTTPS с рабочего места · {} · /api/v1/server-info",
-                peer.address
-            ),
-        );
-        peer.verify_vps()
-            .await
-            .inspect_err(|e| diagnostics::failure("HTTPS с рабочего места", e))
-            .map_err(|_| "publish_failed")?;
-        diagnostics::record(false, "HTTPS с рабочего места · мастерская подтверждена");
-        net.route_vps(peer, self.transfer).await?;
-        self.published = true;
-        self.publish = true;
-        self.expires = Some(cert.expires);
-        self.problem = None;
-        self.save(net.vps_dir())?;
         Ok(())
+    }
+
+    pub(super) async fn install_step(
+        &mut self,
+        remote: &Remote,
+        step: &'static str,
+    ) -> Result<remote::Reply, String> {
+        let reply = remote.call(&self.attempt, step).await?;
+        self.record_install_failure(&reply);
+        reply.success()
+    }
+
+    pub(super) fn record_install_failure(&mut self, reply: &remote::Reply) {
+        let Some(issue) = reply.issue.as_ref().filter(|_| !reply.ok && !reply.busy) else {
+            return;
+        };
+        self.failure(
+            remote::error_code(reply.error.as_deref().unwrap_or_default()),
+            issue.clone(),
+        );
+        self.inspection = reply.inspection.clone().map(Box::new);
+        self.failure_target = None;
+        if issue.source == "server"
+            && matches!(
+                issue.stage.as_str(),
+                "port" | "ownership" | "approval" | "docker" | "disk"
+            )
+        {
+            self.failure_target = if self.phase == Phase::Preparing
+                && self.reset_attempt.is_none()
+                && reply.state == "empty"
+                && !reply.public
+                && reply.install_id.is_empty()
+            {
+                Some(super::FailureTarget::Empty)
+            } else if self.matches_staging(reply) {
+                Some(super::FailureTarget::Staging)
+            } else {
+                None
+            };
+        }
     }
 }
 
@@ -170,6 +197,11 @@ struct Installation<'a> {
     owner: Option<&'a Owner>,
 }
 impl Installation<'_> {
+    async fn check_source(&self, transfer: bool) -> Result<(), String> {
+        self.state.check_cancel()?;
+        self.net.vps_local(self.token, transfer).await.map(|_| ())
+    }
+
     fn stage(&self, p: &Profile, label: &str) -> Result<(), String> {
         diagnostics::record(false, format!("Этап {label} · попытка {}", p.attempt));
         self.state.set(self.token, p, label);
@@ -184,12 +216,27 @@ impl Installation<'_> {
         if current.busy {
             return Err("busy".into());
         }
-        p.update(&current)?;
-        let routed = net
-            .vps_peer()
-            .await
-            .is_some_and(|peer| peer.vps.as_ref().is_some_and(|v| v.id() == p.id));
+        if current.state == "empty" && p.approval.is_none() {
+            return Err("outdated".into());
+        }
+        let routed = match net.vps_peer().await {
+            Some(peer) if owner(net.vps_dir(), &peer) => true,
+            Some(_) => return Err("wrong_server".into()),
+            None => false,
+        };
         let next = p.continuation(&current, routed);
+        if next != Continuation::Stop {
+            p.update(&current)?;
+        }
+        if current.state == "staging" && next != Continuation::Stop && p.approval.is_some() {
+            p.recheck_staging(r, &current).await?;
+        }
+        if matches!(
+            next,
+            Continuation::Prepare | Continuation::Refresh | Continuation::ResumeNew
+        ) {
+            self.check_source(p.transfer).await?;
+        }
         match next {
             Continuation::Stop => return Err("wrong_server".into()),
             Continuation::Connect => {
@@ -197,12 +244,19 @@ impl Installation<'_> {
                     current = r.manage(&p.id, "restart").await?;
                 }
             }
-            Continuation::Activate => current = r.run(&p.attempt, "activate").await?,
-            Continuation::ResumeNew => current = r.run(&p.attempt, "install").await?,
+            Continuation::Activate => current = p.install_step(r, "activate").await?,
+            Continuation::ResumeNew => current = p.install_step(r, "install").await?,
             Continuation::Prepare | Continuation::Refresh => {
                 if next == Continuation::Refresh {
-                    r.run(&p.attempt, "reset").await?;
+                    current = p.install_step(r, "reset").await?;
+                    if !p.matches_staging(&current)
+                        || current.step != "cancelled"
+                        || current.operation_id.as_deref() != Some(&p.attempt)
+                    {
+                        return Err("wrong_server".into());
+                    }
                 }
+                p.reset_attempt = current.operation_id.clone();
                 p.attempt = new_id()?;
                 p.phase = Phase::Preparing;
                 self.stage(p, "preparing")?;
@@ -213,10 +267,16 @@ impl Installation<'_> {
                 } else {
                     self.owner.ok_or("missing_admin")?.timezone.clone()
                 };
-                let request = json!({"install_id":p.id,"operation_id":p.attempt,
+                let mut request = json!({"install_id":p.id,"operation_id":p.attempt,
                 "mode":if p.transfer{"transfer"}else{"new"},"version":mw_domain::product_version(),
                 "postgres":bundle.postgres,"sha256":bundle.sha256,"timezone":tz,
                 "login":self.owner.map(|o|o.login.as_str())});
+                if let Some(previous) = &p.reset_attempt {
+                    request["previous_operation_id"] = json!(previous);
+                }
+                if let Some(approval) = &p.approval {
+                    request["approval"] = json!(approval);
+                }
                 r.stage(&p.attempt, &request).await?;
                 let dir = remote::directory(&p.attempt)?;
                 state.bytes(0, bundle.size);
@@ -233,19 +293,22 @@ impl Installation<'_> {
                         .upload(&format!("{dir}/admin.password"), owner.password.as_bytes())
                         .await
                         .map_err(|_| "retry")?;
-                    current = r.run(&p.attempt, "install").await?;
+                    net.vps_access(self.token, p.transfer, &p.id).await?;
+                    current = p.install_step(r, "install").await?;
                 } else {
-                    let prepared = r.run(&p.attempt, "prepare").await?;
-                    p.update(&prepared)?;
-                    if prepared.state != "staging"
+                    let prepared = p.install_step(r, "prepare").await?;
+                    if !p.matches_staging(&prepared)
+                        || prepared.step != "database"
                         || prepared.operation_id.as_deref() != Some(&p.attempt)
                     {
                         return Err("wrong_server".into());
                     }
+                    p.reset_attempt = None;
+                    p.update(&prepared)?;
                     p.phase = Phase::Staging;
                     self.stage(p, "transferring")?;
                     self.transfer(p, r).await?;
-                    current = r.run(&p.attempt, "activate").await?;
+                    current = p.install_step(r, "activate").await?;
                 }
             }
         }
@@ -267,19 +330,47 @@ impl Installation<'_> {
         }
         net.route_vps(private, p.transfer).await?;
         p.phase = Phase::Active;
+        p.route = Some(Route::Ssh);
+        p.ssh_checked = true;
         p.problem = None;
+        p.issue = None;
         p.save(net.vps_dir())?;
         diagnostics::activated(p.transfer);
         if p.publish
-            && let Err(error) = p.publish_to(net, r).await
+            && let Some(endpoint) = p.endpoint.clone()
         {
-            // Доступ владельца по SSH остаётся. Повторно переносить данные не требуется.
-            diagnostics::failure(
-                "Публикация не выполнена · ранее проверен доступ по SSH",
-                &error,
-            );
-            p.problem = Some(error);
-            p.save(net.vps_dir())?;
+            let access = publication::Publication {
+                state,
+                net,
+                remote: r,
+                token: self.token,
+            };
+            let selection = Selection {
+                kind: Action::Publish,
+                endpoint: Some(endpoint),
+                review_id: None,
+            };
+            let request = new_id()?;
+            if let Err(error) = diagnostics::https_attempt(
+                &request,
+                "Публикация HTTPS",
+                Action::Publish,
+                async {
+                    access.run(p, selection, None).await?;
+                    Ok(p.status("ready"))
+                },
+            )
+            .await
+            {
+                // SSH остаётся выбранным даже при проверенном доступе коллег.
+                diagnostics::failure(
+                    "Публикация не выполнена · ранее проверен доступ по SSH",
+                    &error,
+                );
+                p.problem = Some(error);
+                p.link_attempt(&request);
+                p.save(net.vps_dir())?;
+            }
         }
         Ok(())
     }
@@ -343,7 +434,8 @@ impl Installation<'_> {
         })
         .await?;
         self.stage(p, "checking")?;
-        let checked = r.run(&p.attempt, "install").await?;
+        self.check_source(true).await?;
+        let checked = p.install_step(r, "install").await?;
         checked
             .check_transfer(&p.id, &p.attempt, &report)
             .inspect_err(|e| diagnostics::failure("Сверка отчёта переноса", e))?;
@@ -377,16 +469,23 @@ impl Installation<'_> {
                     last = "cancelled".into();
                     break;
                 }
+                if let Err(error) = p.begin().and_then(|_| p.save(self.net.vps_dir())) {
+                    last = error;
+                    break;
+                }
+                self.state.set(self.token, p, "preparing");
             }
-            let answer = diagnostics::attempt(
-                &p.id.clone(),
-                &format!("Установка №{}", index + 1),
-                async {
+            let Some(request) = p.support_id.clone() else {
+                last = "invalid".into();
+                break;
+            };
+            let answer =
+                diagnostics::attempt(&request, &format!("Установка №{}", index + 1), async {
+                    diagnostics::link(p);
                     let remote = self.state.remote(p).await?;
                     self.attempt(p, &remote).await
-                },
-            )
-            .await;
+                })
+                .await;
             match answer {
                 Ok(()) => {
                     self.state.set(self.token, p, "ready");
@@ -409,9 +508,14 @@ impl Installation<'_> {
                 }
             }
         }
-        p.problem = Some(last);
-        if p.save(self.net.vps_dir()).is_err() {
-            p.problem = Some("no_space".into());
+        let saved = if last == "cancelled" {
+            diagnostics::cancelled(p, self.net.vps_dir()).await
+        } else {
+            p.problem = Some(last);
+            p.save(self.net.vps_dir())
+        };
+        if let Err(problem) = saved {
+            p.problem = Some(problem);
         }
         self.state.set(self.token, p, "paused");
     }
@@ -427,7 +531,7 @@ impl Controller {
         guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<Status, String> {
         self.cancelled.store(false, Ordering::Release);
-        profile.begin();
+        profile.begin()?;
         profile.save(net.vps_dir())?;
         let status = self.set(token.as_deref(), &profile, "preparing");
         let state = self.clone();
@@ -458,5 +562,94 @@ impl Owner {
             return Err("invalid".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn vps_retries_after_refusal_and_restart_have_distinct_linked_support_ids() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let net = Network::start(data, data, None, crate::network::Settings::default()).await;
+    let state = Controller::default();
+    let mut profile = Profile::new(
+        ssh::HostProof {
+            target: ssh::SshTarget {
+                ip: "192.0.2.44".parse().unwrap(),
+                port: 22,
+                login: "tester".into(),
+            },
+            fingerprint: "SHA256:expected".into(),
+        },
+        false,
+        false,
+    )
+    .unwrap();
+    let recovery_id = profile.attempt.clone();
+    profile.support_id = Some("de".repeat(16));
+    for _ in 0..2 {
+        let previous = profile.support_id.clone().unwrap();
+        profile.begin().unwrap();
+        profile.save(data).unwrap();
+        let installation = Installation {
+            state: &state,
+            net: &net,
+            token: None,
+            owner: None,
+        };
+        let events = diagnostics::capture(installation.run(&mut profile)).await;
+        let status = locked(&state.progress).as_ref().unwrap().1.clone();
+        assert_eq!(status.stage, "paused");
+        assert_eq!(status.problem.as_deref(), Some("needs_connection"));
+        let current = status.support_id.unwrap();
+        assert_ne!(current, profile.id);
+        assert_ne!(current, previous);
+        assert_eq!(status.previous_support_id.as_ref(), Some(&previous));
+        assert!(valid_id(&current));
+        assert!(events.iter().any(|(_, text)| text.contains(&previous)
+            && text.contains(&current)
+            && text.contains(&profile.id)));
+        profile = Profile::read(data).unwrap().unwrap();
+        assert_eq!(profile.support_id, Some(current));
+        assert_eq!(profile.attempt, recovery_id);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn vps_rechecks_a_revoked_setup_session_during_transfer_and_retry() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let temp = tempfile::tempdir().unwrap();
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        mw_server::create_admin(&core, "admin", "Администратор", "пример-пароля")
+            .await
+            .unwrap();
+        let token = core
+            .login("admin", "пример-пароля", "перенос")
+            .await
+            .unwrap()
+            .token;
+        let net = Network::start(
+            temp.path(),
+            temp.path(),
+            Some(core.clone()),
+            crate::network::Settings::default(),
+        )
+        .await;
+        let state = Controller::default();
+        let install = Installation {
+            state: &state,
+            net: &net,
+            token: Some(&token),
+            owner: None,
+        };
+        install.check_source(true).await.unwrap();
+        core.logout(&token).await.unwrap();
+        assert_eq!(install.check_source(true).await, Err("denied".into()));
+        assert!(install.check_source(false).await.is_err());
     }
 }

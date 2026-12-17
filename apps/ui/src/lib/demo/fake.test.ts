@@ -9,10 +9,24 @@ import {
 	sortOrders
 } from './fake.js';
 import type { OrderListItem } from '$api/OrderListItem';
+import { item } from '#lib/app/fixtures.test-helper.js';
 
 const orders = makeOrders(2000);
 
 describe('makeOrders', () => {
+	it('готовит дополнительные поля для строк витрины с прежними данными о приёме и оплате', () => {
+		for (const row of orders.slice(0, 20)) {
+			expect(row.details).toMatchObject({
+				pickup_point_id: row.service_point_id,
+				extra_costs: 0,
+				parts_cost: 0,
+				costs: 0,
+				prepaid_on: row.prepayment ? row.received_at.slice(0, 10) : null,
+				last_payment_on: row.prepayment ? row.received_at.slice(0, 10) : null
+			});
+		}
+	});
+
 	it('не назначает автора по имени мастера', () => {
 		expect(orders[0]).toMatchObject({ received_by: null, issued_by: null });
 	});
@@ -130,41 +144,21 @@ describe('DEMO_POINTS and makeDictionaries', () => {
 });
 
 function order(patch: Partial<OrderListItem> = {}): OrderListItem {
-	return {
-		id: 10001,
-		settlement: null,
+	return item(10001, {
 		received_at: '2026-11-15T10:00:00',
-		issued_at: null,
-		received_by: null,
-		issued_by: null,
 		client_id: 2,
-		partner_order_number: null,
 		client_name: 'ИВАНОВ ИВАН',
 		client_phone: '70001234567',
-		client_blacklisted: false,
 		service_point_id: 1,
-		status_id: 1,
 		device_type: 'Телефон',
 		brand: 'Samsung',
 		model: 'Galaxy A52',
 		serial: '356789104512345',
-		malfunction: 'Не включается',
 		master: 'АНТОН',
 		master_user_id: 1,
-		estimate_from: null,
-		estimate_to: null,
-		prepayment: 0,
-		paid: 0,
-		final_price: null,
-		discount: 0,
-		urgency_fee: 0,
-		need_call: false,
-		need_parts: false,
 		barcode: '200000010001',
-		deleted_at: null,
-		version: 1,
 		...patch
-	};
+	});
 }
 
 describe('sortOrders', () => {

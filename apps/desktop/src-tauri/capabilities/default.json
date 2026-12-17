@@ -53,7 +53,7 @@
 		"allow-vps-cancel",
 		"allow-vps-connect",
 		"allow-vps-forget",
-		"allow-vps-publish",
+		"allow-vps-https",
 		"allow-vps-backup",
 		"allow-vps-restart",
 		"allow-vps-recheck",

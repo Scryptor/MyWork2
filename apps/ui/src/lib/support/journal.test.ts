@@ -4,6 +4,7 @@ import {
 	beginSupport,
 	recordPhoneRoute,
 	recordSupport,
+	snapshot,
 	supportReport,
 	type SupportEvent
 } from './journal.js';
@@ -92,4 +93,107 @@ it('сохраняет диагностические коды и пути, уд
 	expect(
 		clean('api_key=hidden\n/pair#hidden\n/capture#hidden\nкод: 123456\ncode=123456')
 	).not.toMatch(/hidden|123456/);
+});
+
+it('в отчёте выбранной попытки остаются перенос, первичная причина и отдельный результат отката', async () => {
+	const { trace } = await import('./journal.js');
+	const operation = '1'.repeat(32);
+	trace('vps', 'Перенос завершён', false, operation);
+	trace('vps', 'Connection refused · password=hidden · MW1.test', true, operation);
+	trace('vps', 'Откат HTTPS · server · rollback/failed · nginx.service', true, operation);
+	trace('vps', 'publish_failed', true, operation);
+	trace('vps', 'Ошибка подписи · предыдущая попытка ' + operation, true, '2'.repeat(32));
+	const report = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation
+	});
+	expect(report.text).toContain('Connection refused');
+	expect(report.text).toContain('Перенос завершён');
+	expect(report.text.split('\n\n')[0]).toMatch(/Первичная причина.*Connection refused/);
+	expect(report.text.split('\n\n')[0]).toMatch(/Откат HTTPS.*rollback\/failed/);
+	expect(report.text).not.toMatch(/hidden|MW1\.test|Ошибка подписи/);
+});
+
+it('после утраты точной записи не выдаёт пробную ошибку за причину отказа', async () => {
+	const { trace } = await import('./journal.js');
+	const operation = '4'.repeat(32);
+	trace('vps', 'Connection refused', true, operation);
+	trace('vps', 'Откат публикации HTTPS завершён', false, operation);
+	trace('vps', 'publish_failed', true, operation);
+	const report = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation,
+		cause: { stage: 'tcp', code: 'timeout', source: 'workstation' }
+	});
+	expect(report.text.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
+	expect(report.text.split('\n\n')[0]).toContain('Откат публикации HTTPS завершён');
+	expect(report.text.split('\n\n')[0]).not.toContain('Connection refused');
+});
+
+it('при неполной истории не считает успешный ответ команды итогом проверки HTTPS', async () => {
+	const { trace } = await import('./journal.js');
+	const operation = '5'.repeat(32);
+	trace('vps', 'Доступ коллег 55555555 · выполнено · 103 мс', false, operation);
+	const { text } = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation,
+		cause: { stage: 'tcp', code: 'timeout', source: 'workstation' }
+	});
+	const header = text.split('\n\n')[0];
+	expect(header).toMatch(/tcp\/timeout.*Подробная запись недоступна/);
+	expect(header).not.toMatch(/выполнено|Итог проверки HTTPS|pending/);
+	expect(text).toContain('выполнено · 103 мс');
+});
+
+it('не связывает пробный отказ TCP с неудачным итогом HTTPS без подтверждённой причины', () => {
+	const operation = '6'.repeat(32);
+	const data = snapshot();
+	const entry = { operation, at: data.at, section: 'vps' as const, failed: true };
+	data.entries.push(
+		{ ...entry, id: '1', message: 'Проверка · workstation · tcp/timeout · 192.0.2.7:8443' },
+		{
+			...entry,
+			id: '2',
+			message: 'HTTPS с рабочего места unchecked · HTTPS на сервере failed',
+			httpsResult: true
+		}
+	);
+	const { text } = supportReport('vps', 'failure', undefined, data, undefined, undefined, {
+		operation
+	});
+	const [header, history] = text.split('\n\n');
+	expect(header).toMatch(/Итог проверки HTTPS.*HTTPS на сервере failed/);
+	expect(header).not.toMatch(/Первичная причина|tcp\/timeout/);
+	expect(history).toContain('tcp/timeout');
+});
+
+it('при неудачном итоге HTTPS сохраняет точную причину и отмечает утрату подробностей', () => {
+	const operation = '7'.repeat(32);
+	const cause = { source: 'server', stage: 'certificate', code: 'expired' };
+	const data = snapshot();
+	const entry = { operation, at: data.at, section: 'vps' as const, failed: true };
+	data.entries.push(
+		{ ...entry, id: '1', message: 'Проверка · workstation · tcp/timeout · 192.0.2.7:8443' },
+		{ ...entry, id: '2', message: 'Проверка · server · certificate/expired · server.crt' },
+		{ ...entry, id: '3', message: 'HTTPS на сервере failed', httpsResult: true }
+	);
+	const header = () =>
+		supportReport('vps', 'failure', undefined, data, undefined, undefined, {
+			operation,
+			cause
+		}).text.split('\n\n')[0];
+	expect(header()).toMatch(/Первичная причина.*certificate\/expired.*server\.crt/);
+	data.entries.splice(1, 1);
+	expect(header()).toMatch(/Первичная причина.*certificate\/expired.*Подробная запись недоступна/);
+	expect(header()).not.toMatch(/tcp\/timeout|server\.crt/);
+});
+
+it('по номеру предыдущей попытки берёт подтверждённую причину вместо пробного отказа TCP', async () => {
+	const { trace } = await import('./journal.js');
+	const operation = '3'.repeat(32);
+	trace('vps', 'Connection refused', true, operation);
+	trace('vps', 'Проверка · workstation · tcp/timeout · 192.0.2.12:8443', true, operation);
+	trace('vps', 'publish_failed', true, operation);
+	const report = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation
+	});
+	expect(report.text.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
+	expect(report.text).toContain('Connection refused');
 });

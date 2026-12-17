@@ -1421,6 +1421,24 @@ async fn pickup_is_independent_and_storage_keeps_the_rack_until_issue() -> Resul
             .await,
             Err(CoreError::InUse(_))
         ));
+        let changes = c.subscribe_order_updates(&admin());
+        c.update_stock_rack(
+            &admin(),
+            rack.id,
+            StockRackPatch {
+                code: Some("B".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(changes.has_changed().unwrap());
+        let visible = c.find_orders_by_barcode(&admin(), &o.barcode).await?;
+        assert_eq!(visible[0].details.storage.as_deref(), Some("B-2"));
+        assert_eq!(visible[0].details.pickup_point_id, Some(pickup.id));
+        let hidden = c
+            .find_orders_by_barcode(&actor_with(&[]), &o.barcode)
+            .await?;
+        assert_eq!(hidden[0].details.storage, None);
         c.update_settings(&admin(), set_required(&[])).await?;
         let issued =
             common::settlements::issue_on_credit(c, &admin(), o.id, stored.version).await?;

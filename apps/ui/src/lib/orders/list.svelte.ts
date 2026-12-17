@@ -3,10 +3,12 @@ import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { StatusKind } from '$api/StatusKind';
 import type { OrderPage } from '$api/OrderPage';
+import { untrack } from 'svelte';
 import { listOrders } from '#lib/api/orders.js';
+import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { createPagedList } from '#lib/app/paged-list.svelte.js';
 
-import type { PaymentSums } from './events.js';
+import { onOrderChanged, onOrderPaid, onOrderPartsChanged, type PaymentSums } from './events.js';
 
 export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
 
@@ -65,7 +67,15 @@ export function createOrderList(
 	fetchPage: (q: OrderListQuery, signal?: AbortSignal) => Promise<OrderPage> = listOrders
 ) {
 	const list = createPagedList<OrderListItem, OrderListQuery>(fetchPage);
+	let day: string | undefined;
 	return Object.assign(list, {
+		watchDay(timeZone: string) {
+			// Дни ремонта и статуса считает сервер. Подписка сразу сообщает текущую дату.
+			return serverClock.watchDay(timeZone, (current) => {
+				if (day !== undefined && day !== current) untrack(() => list.refresh());
+				day = current;
+			});
+		},
 		replace(o: Order, kind?: StatusKind): void {
 			list.update(o.id, (row) => (o.version < row.version ? undefined : withOrder(row, o, kind)));
 		}
@@ -73,3 +83,36 @@ export function createOrderList(
 }
 
 export type OrderList = ReturnType<typeof createOrderList>;
+
+/** В режиме без входа нет серверной подписки. После записи перечитываем расчёты
+ * для загруженных страниц, объединяя изменения группы заказов. */
+export function watchLocalListChanges(list: OrderList, openMode: boolean, byHandoff = false) {
+	let timer: ReturnType<typeof setTimeout>;
+	function schedule() {
+		clearTimeout(timer);
+		timer = setTimeout(() => list.refresh(), 150);
+	}
+	const stopParts = openMode ? onOrderPartsChanged(schedule) : undefined;
+	const stopOrders =
+		openMode || byHandoff
+			? onOrderChanged((_, change) => {
+					if (change === 'updated') schedule();
+				})
+			: undefined;
+	const stopPaid = onOrderPaid((id, sums) => {
+		let changed = false;
+		list.update(id, (row) => {
+			const next = withPaid(row, sums);
+			changed = row.paid !== next.paid || row.prepayment !== next.prepayment;
+			return next;
+		});
+		// После оплаты заказ из поиска может войти в список даже с незагруженной страницы.
+		if (openMode && (sums.written || changed)) schedule();
+	});
+	return () => {
+		clearTimeout(timer);
+		stopParts?.();
+		stopOrders?.();
+		stopPaid();
+	};
+}

@@ -157,10 +157,11 @@ impl ServerCertVerifier for Verifier {
 }
 
 #[derive(Clone, Copy)]
-enum FailedStep {
-    Tcp,
+pub(super) enum FailedStep {
+    Tcp(std::io::ErrorKind),
     Tls,
-    Timeout,
+    Timeout(&'static str),
+    Invalid,
 }
 
 fn certificate_summary(bytes: &[u8]) -> String {
@@ -196,7 +197,7 @@ async fn open_tls(
                     started.elapsed().as_millis()
                 ),
             );
-            FailedStep::Tcp
+            FailedStep::Tcp(e.kind())
         })?;
         stage = "TLS";
         crate::support::network(
@@ -263,7 +264,7 @@ async fn open_tls(
                 started.elapsed().as_millis()
             ),
         );
-        Err(FailedStep::Timeout)
+        Err(FailedStep::Timeout(stage))
     })
 }
 
@@ -288,7 +289,9 @@ async fn handshake(address: &str, verifier: Arc<Verifier>) -> Result<TlsStream<T
     )
     .await
     .map_err(|step| match step {
-        FailedStep::Timeout => "Мастерская не отвечает. Проверьте адрес и включён ли хост".into(),
+        FailedStep::Timeout(_) => {
+            "Мастерская не отвечает. Проверьте адрес и включён ли хост".into()
+        }
         _ => "Не удалось подключиться по HTTPS. Проверьте адрес и включён ли хост".into(),
     })
 }
@@ -366,6 +369,21 @@ pub(super) async fn connect_root(
     root: &[u8],
     pin: &str,
 ) -> Result<TlsStream<TcpStream>, String> {
+    check_root(address, root, pin)
+        .await
+        .map_err(|step| match step {
+            FailedStep::Tcp(_) => "Мастерская не отвечает. Проверяем подключение.".into(),
+            FailedStep::Tls => super::CHANGED.to_owned(),
+            FailedStep::Timeout(_) => "Проверьте соединение с мастерской".into(),
+            FailedStep::Invalid => super::INVALID.to_owned(),
+        })
+}
+
+pub(super) async fn check_root(
+    address: &str,
+    root: &[u8],
+    pin: &str,
+) -> Result<TlsStream<TcpStream>, FailedStep> {
     if fingerprint(root) != pin || !workshop_root(root) {
         crate::support::network(
             true,
@@ -374,20 +392,20 @@ pub(super) async fn connect_root(
                 certificate_summary(root)
             ),
         );
-        return Err(super::CHANGED.into());
+        return Err(FailedStep::Tls);
     }
     let mut store = tokio_rustls::rustls::RootCertStore::empty();
     store
         .add(CertificateDer::from(root))
-        .map_err(|_| super::CHANGED)?;
+        .map_err(|_| FailedStep::Tls)?;
     let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()
-        .map_err(|_| super::INVALID)?
+        .map_err(|_| FailedStep::Invalid)?
         .with_root_certificates(store)
         .with_no_client_auth();
     let endpoint = address
         .parse::<std::net::SocketAddrV4>()
-        .map_err(|_| super::INVALID)?;
+        .map_err(|_| FailedStep::Invalid)?;
     open_tls(
         address,
         ServerName::from(*endpoint.ip()),
@@ -396,9 +414,4 @@ pub(super) async fn connect_root(
         None,
     )
     .await
-    .map_err(|step| match step {
-        FailedStep::Tcp => "Мастерская не отвечает. Проверяем подключение.".into(),
-        FailedStep::Tls => super::CHANGED.to_owned(),
-        FailedStep::Timeout => "Проверьте соединение с мастерской".into(),
-    })
 }

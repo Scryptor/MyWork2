@@ -78,22 +78,23 @@ impl Running {
 /// адрес, а с ним и источник, к которому браузерное хранилище привязывает настройки вида, сохранённые виды и вход.
 pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerError> {
     let remembered = remembered_port(data_dir);
-    let mut settings = network::Settings::read(data_dir)?;
-    if let Some(peer) = settings.peer.clone() {
-        let profile = Some(peer.profile());
-        let listener = settings
-            .client_listener(data_dir, &peer, remembered)
-            .await?;
-        let addr = listener.local_addr().map_err(|source| ServerError::Io {
-            context: "Не удалось узнать адрес рабочего места".into(),
-            source,
-        })?;
+    let settings = network::Settings::read(data_dir)?;
+    if let Some(peer) = &settings.peer {
+        let vps = peer.vps.is_some();
         let network = Network::start(data_dir, ui_dir, None, settings).await;
-        if peer.vps.is_some() && crate::vps::resume_owner(&network).await.is_err() {
+        if vps && crate::vps::resume_owner(&network).await.is_err() {
             tracing::warn!(
                 "Возобновить подключение к VPS не удалось, доступно повторное подключение"
             );
         }
+        // При истёкшем сертификате владелец мог восстановить вход через SSH.
+        // Локальный порт, хранилище окна и HTTP-реле должны использовать один маршрут.
+        let (peer, listener) = network.client_listener(remembered).await?;
+        let profile = Some(peer.profile());
+        let addr = listener.local_addr().map_err(|source| ServerError::Io {
+            context: "Не удалось узнать адрес рабочего места".into(),
+            source,
+        })?;
         let ui = ui_dir.to_owned();
         let (stop, stopped) = oneshot::channel::<()>();
         let serving =

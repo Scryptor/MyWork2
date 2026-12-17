@@ -3,17 +3,30 @@
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import Columns3Cog from '@lucide/svelte/icons/columns-3-cog';
 	import { tick } from 'svelte';
+	import { matchesQuery } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Checkbox from '../Checkbox.svelte';
 	import IconButton from '../IconButton.svelte';
 	import Popover from '../Popover.svelte';
+	import TextInput from '../TextInput.svelte';
 	import type { Column, ColumnPrefs } from './types.js';
 
 	let { columns, prefs = $bindable() }: { columns: Column<never>[]; prefs: ColumnPrefs } = $props();
 
 	const uid = $props.id();
+	let open = $state(false);
+	let query = $state('');
+	const searchable = $derived(columns.length > 20);
 	const headers = $derived(new Map(columns.map((c) => [c.id, c.header])));
 	const visibleCount = $derived(prefs.order.filter((id) => !prefs.hidden.includes(id)).length);
+	const matches = $derived(
+		searchable && query.trim()
+			? prefs.order.filter((id) => matchesQuery(headers.get(id) ?? id, query))
+			: prefs.order
+	);
+	$effect(() => {
+		if (!open) query = '';
+	});
 
 	function setVisible(id: string, visible: boolean) {
 		const hidden = prefs.hidden.filter((x) => x !== id);
@@ -23,12 +36,13 @@
 	const buttonId = (dir: 'up' | 'down', id: string) => `${uid}-${dir}-${id}`;
 
 	async function move(id: string, dir: 'up' | 'down') {
-		const from = prefs.order.indexOf(id);
-		const to = dir === 'up' ? from - 1 : from + 1;
-		const other = prefs.order[to];
-		if (from < 0 || other === undefined) return;
+		// В результатах поиска меняются местами только найденные колонки.
+		const at = matches.indexOf(id);
+		const other = matches[dir === 'up' ? at - 1 : at + 1];
+		if (at < 0 || other === undefined) return;
 		const order = [...prefs.order];
-		order[to] = id;
+		const from = order.indexOf(id);
+		order[order.indexOf(other)] = id;
 		order[from] = other;
 		prefs = { ...prefs, order };
 		// The row moved in the DOM and lost focus: keep it on the same button, or on the other one at an end.
@@ -40,13 +54,24 @@
 	}
 </script>
 
-<Popover width="18rem" align="end">
+<Popover bind:open width={searchable ? '21rem' : '18rem'} align="end">
 	{#snippet trigger(props)}
 		<IconButton {...props} label={ru.table.columns} icon={Columns3Cog} size="sm" />
 	{/snippet}
 	<p class="title label-caps" id="{uid}-title">{ru.table.columns}</p>
+	{#if searchable}
+		<div class="search">
+			<TextInput
+				type="search"
+				bind:value={query}
+				ariaLabel={ru.table.searchColumns}
+				placeholder={ru.table.searchColumns}
+				autocomplete="off"
+			/>
+		</div>
+	{/if}
 	<ul class="list" aria-labelledby="{uid}-title">
-		{#each prefs.order as id, i (id)}
+		{#each matches as id, i (id)}
 			{@const header = headers.get(id) ?? id}
 			{@const visible = !prefs.hidden.includes(id)}
 			<li class="item">
@@ -72,12 +97,14 @@
 					class="move"
 					id={buttonId('down', id)}
 					aria-label="{ru.table.moveDown}: {header}"
-					disabled={i === prefs.order.length - 1}
+					disabled={i === matches.length - 1}
 					onclick={() => move(id, 'down')}
 				>
 					<ChevronDown size={16} aria-hidden="true" />
 				</button>
 			</li>
+		{:else}
+			<li class="empty">{ru.table.noColumns}</li>
 		{/each}
 	</ul>
 </Popover>
@@ -105,8 +132,13 @@
 		color: var(--text-disabled);
 		cursor: not-allowed;
 	}
-	.title {
+	.title,
+	.search {
 		margin: 0 0 var(--space-2);
+	}
+	.empty {
+		color: var(--text-3);
+		font-size: var(--text-sm);
 	}
 	.list {
 		display: flex;

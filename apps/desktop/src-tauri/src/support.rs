@@ -13,6 +13,37 @@ use tauri::State;
 tokio::task_local! { static OPERATION: String; }
 tokio::task_local! { static SETUP: (String,String); }
 tokio::task_local! { static CONNECTION: String; }
+tokio::task_local! { static MAINTENANCE: std::cell::RefCell<Option<String>>; }
+
+/// До проверки прав в ответе сервера не привязываем технические события
+/// к последней мастерской, которую открывал интерфейс.
+pub(crate) async fn maintenance<F: Future>(work: F) -> F::Output {
+    if MAINTENANCE.try_with(|_| ()).is_ok() {
+        work.await
+    } else {
+        MAINTENANCE.scope(Default::default(), work).await
+    }
+}
+
+pub(crate) fn maintenance_profile() -> Option<String> {
+    MAINTENANCE
+        .try_with(|cell| cell.borrow().clone().unwrap_or_default())
+        .ok()
+}
+
+pub(crate) fn authorize_maintenance(profile: Option<String>) -> Result<(), String> {
+    let next = profile.filter(|id| !id.is_empty()).ok_or("denied")?;
+    MAINTENANCE
+        .try_with(|cell| {
+            let mut current = cell.borrow_mut();
+            if current.as_ref().is_some_and(|id| *id != next) {
+                return Err("denied".into());
+            }
+            *current = Some(next);
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
+}
 
 pub(crate) async fn setup_attempt<F: Future>(profile: &str, future: F) -> F::Output {
     SETUP.scope((profile.to_owned(), random_id()), future).await
@@ -41,6 +72,7 @@ fn random_id() -> String {
 }
 
 static JOURNAL: OnceLock<Log> = OnceLock::new();
+const PROFILE_UNAVAILABLE: &str = "profile_unavailable";
 const UNAVAILABLE: &str = "Не удалось сохранить часть журнала компьютера. Проверьте свободное место и доступ к папке данных.";
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -56,6 +88,8 @@ pub(crate) struct Entry {
     request_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    https_result: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,9 +139,23 @@ impl Log {
         *locked(&self.profile) = profile.to_owned();
     }
     fn record(&self, section: &str, operation: &str, failed: bool, message: &str) {
+        self.record_native(section, operation, failed, message, false);
+    }
+    fn record_native(
+        &self,
+        section: &str,
+        operation: &str,
+        failed: bool,
+        message: &str,
+        https_result: bool,
+    ) {
         let at = now();
         let event = Stored {
-            profile: locked(&self.profile).clone(),
+            profile: if section == "vps" {
+                maintenance_profile().unwrap_or_else(|| locked(&self.profile).clone())
+            } else {
+                locked(&self.profile).clone()
+            },
             native: true,
             setup: SETUP.try_with(Clone::clone).ok(),
             entry: Entry {
@@ -119,6 +167,7 @@ impl Log {
                 operation: operation.to_owned(),
                 request_id: None,
                 run: Some(self.run.clone()),
+                https_result,
             },
         };
         let saved = serde_json::to_value(event)
@@ -135,7 +184,8 @@ impl Log {
             if !matches!(
                 e.section.as_str(),
                 "network" | "api" | "phone" | "app" | "vps"
-            ) || !crate::vps::valid_id(&e.id)
+            ) || e.https_result
+                || !crate::vps::valid_id(&e.id)
                 || e.run.as_ref().is_some_and(|id| !crate::vps::valid_id(id))
                 || e.request_id
                     .as_ref()
@@ -171,6 +221,20 @@ impl Log {
 }
 
 fn select(entries: &[Stored], profile: &str, admin: bool, setup: Option<&str>) -> Vec<Entry> {
+    if let Some(install) = profile.strip_prefix("vps-legacy-") {
+        return entries
+            .iter()
+            .filter(|row| {
+                admin
+                    && crate::vps::valid_id(install)
+                    && row.native
+                    && row.profile == profile
+                    && row.setup.is_none()
+                    && row.entry.section == "vps"
+            })
+            .map(|row| row.entry.clone())
+            .collect();
+    }
     let mut output = Vec::new();
     let last_setup = entries
         .iter()
@@ -237,6 +301,12 @@ pub(crate) fn vps(operation: &str, failed: bool, message: impl Into<String>) {
     }
 }
 
+pub(crate) fn https_result(operation: &str, failed: bool, message: &str) {
+    if let Some(log) = JOURNAL.get() {
+        log.record_native("vps", operation, failed, message, true);
+    }
+}
+
 pub(crate) fn network(failed: bool, message: impl Into<String>) {
     let message = message.into();
     if failed || cfg!(test) {
@@ -286,14 +356,14 @@ pub(crate) async fn support_append(
     entries: Vec<Entry>,
     database: Option<String>,
 ) -> Result<(), String> {
-    let log = JOURNAL.get().ok_or(UNAVAILABLE)?;
     if entries.len() > 100 {
         return Err("Слишком много событий".into());
     }
-    let profile = net.support_profile().await.ok_or(UNAVAILABLE)?;
+    let profile = net.support_profile().await.ok_or(PROFILE_UNAVAILABLE)?;
     if !matches_database(&profile, database.as_deref()) {
-        return Err("За время записи изменилась база".into());
+        return Err(PROFILE_UNAVAILABLE.into());
     }
+    let log = JOURNAL.get().ok_or(UNAVAILABLE)?;
     if crate::vps::valid_id(&profile) {
         log.set_profile(&profile);
     }
@@ -360,6 +430,60 @@ pub(crate) async fn support_read(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn journal_switch_rejects_mismatched_and_locked_profiles_separately_from_io() {
+        use tauri::Manager;
+        for (_, db) in mw_db::testing::all_backends().await {
+            let home = tempfile::tempdir().unwrap();
+            let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+                .await
+                .unwrap();
+            let database = core.support_scope();
+            let net = Network::start(
+                home.path(),
+                home.path(),
+                Some(core),
+                crate::network::Settings::default(),
+            )
+            .await;
+            let app = tauri::test::mock_app();
+            app.manage(net.clone());
+            assert_eq!(net.support_profile().await, Some(database.clone()));
+            let submit = |id| support_append(app.state(), vec![], Some(id));
+            assert_eq!(
+                submit("11".repeat(16)).await,
+                Err("profile_unavailable".into())
+            );
+            let _hold = net.reserve_vps(None, false).await.unwrap();
+            assert_eq!(submit(database).await, Err("profile_unavailable".into()));
+            assert!(net.support_authorized_profile(None).await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn journal_switch_keeps_only_native_https_results_after_reopening() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let setup = "ac".repeat(16);
+        let operation = "bc".repeat(16);
+        setup_attempt(&setup, async {
+            log.record("vps", &operation, false, "Начало");
+            log.record_native("vps", &operation, true, "HTTPS pending · tcp/timeout", true);
+        })
+        .await;
+        let rows = Log::new(home.path()).load().unwrap();
+        for admin in [false, true] {
+            let selected = select(&rows, "workshop", admin, Some(&setup));
+            let entries = serde_json::to_value(&selected).unwrap();
+            assert!(entries[0].get("httpsResult").is_none());
+            assert_eq!(entries[1]["operation"], operation);
+            assert_eq!(entries[1]["httpsResult"], true);
+            assert_eq!(entries[1]["failed"], true);
+            assert!(log.append(selected, "workshop").is_err());
+        }
+        assert_eq!(log.load().unwrap().len(), 2);
+    }
 
     #[tokio::test]
     async fn support_after_restart_separates_profiles_and_preserves_a_failed_publication() {
@@ -432,6 +556,36 @@ mod tests {
         assert!(!matches_database(&first, Some(&other)));
     }
 
+    #[tokio::test]
+    async fn vps_maintenance_denies_missing_or_empty_scope() {
+        for invalid in [None, Some(String::new())] {
+            maintenance(async {
+                assert_eq!(authorize_maintenance(invalid), Err("denied".into()));
+            })
+            .await;
+        }
+    }
+
+    #[test]
+    fn vps_legacy_scope_excludes_ui_other_operations_and_setup_before_login() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let id = "ab".repeat(16);
+        let profile = format!("vps-legacy-{id}");
+        let op = "11".repeat(16);
+        log.set_profile(&profile);
+        log.record("vps", &op, true, "Проверка HTTPS");
+        log.record("network", &op, true, "Событие из сети");
+        let ui=serde_json::from_value(json!({"at":now(),"operation":op,"id":op,"section":"vps","failed":true,"message":"Событие интерфейса"})).unwrap();
+        log.append(vec![ui], &profile).unwrap();
+        let entries = Log::new(home.path()).load().unwrap();
+        assert!(select(&entries, &profile, false, Some(&id)).is_empty());
+        assert!(select(&entries, &format!("vps-{id}-{op}"), true, None).is_empty());
+        let shown = select(&entries, &profile, true, None);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].message, "Проверка HTTPS");
+    }
+
     #[test]
     fn support_maintenance_is_never_an_unfinished_setup() {
         let dir = tempfile::tempdir().unwrap();
@@ -442,6 +596,34 @@ mod tests {
         let rows = log.load().unwrap();
         assert!(select(&rows, "local-A", false, Some(&id)).is_empty());
         assert!(select(&rows, "remote-B", true, Some(&id)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn vps_after_restart_maintenance_never_inherits_a_previous_database() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let id = "ab".repeat(16);
+        let old = format!("vps-legacy-{id}");
+        let current = format!("vps-{id}-{}", "ef".repeat(16));
+        let other = format!("vps-{id}-{}", "dc".repeat(16));
+        log.set_profile(&other);
+        for (profile, op) in [(&old, "11".repeat(16)), (&current, "22".repeat(16))] {
+            maintenance(async {
+                log.record("vps", &op, false, "Проверка прав");
+                authorize_maintenance(Some(profile.clone())).unwrap();
+                log.record("vps", &op, true, "Сбой подключения по HTTPS");
+                assert!(authorize_maintenance(Some(other.clone())).is_err());
+            })
+            .await;
+        }
+        let rows = Log::new(home.path()).load().unwrap();
+        for (profile, op) in [(&old, "11".repeat(16)), (&current, "22".repeat(16))] {
+            let shown = select(&rows, profile, true, None);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].operation, op);
+        }
+        assert!(select(&rows, &other, true, None).is_empty());
+        assert!(select(&rows, "", false, Some(&id)).is_empty());
     }
 
     #[tokio::test]

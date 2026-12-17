@@ -67,6 +67,16 @@ pub(super) fn response_headers(headers: &HeaderMap, ws: bool) -> HeaderMap {
             "x-mw-support-error",
         ],
     );
+    // У повторного заголовка нет однозначного владельца. Он не должен
+    // выглядеть ни как первый верный номер, ни как старый сервер без номера.
+    if headers
+        .get_all("x-mw-support-scope")
+        .iter()
+        .nth(1)
+        .is_some()
+    {
+        safe.insert("x-mw-support-scope", HeaderValue::from_static(""));
+    }
     let mime = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -225,26 +235,36 @@ async fn send_stream(
 /// Проверяется после закрепления и при каждом открытии интерфейса. Запрещён автоматический
 /// переход к базе без входа, в том числе если её восстановили из копии.
 async fn check_info(peer: &Peer, response: Response) -> Result<Response, String> {
+    checked_info(peer, response)
+        .await
+        .map(|(response, _)| response)
+        .map_err(|(_, msg, _)| msg.into())
+}
+
+async fn checked_info(
+    peer: &Peer,
+    response: Response,
+) -> Result<(Response, String), (&'static str, &'static str, Option<String>)> {
     if matches!(
         response.status(),
         StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE
     ) {
-        return Err(ERROR.into());
+        return Err(("status", ERROR, None));
     }
     if response.status() != StatusCode::OK {
-        return Err(INVALID.into());
+        return Err(("status", INVALID, None));
     }
     let (parts, body) = response.into_parts();
     let data = timeout(Duration::from_secs(6), to_bytes(body, 16384))
         .await
-        .map_err(|_| ERROR)?
-        .map_err(|_| INVALID)?;
+        .map_err(|_| ("timeout", ERROR, None))?
+        .map_err(|_| ("body", INVALID, None))?;
     let info: mw_api::ServerInfo = serde_json::from_slice(&data).map_err(|e| {
         crate::support::network(
             true,
             format!("{} · /api/v1/server-info · ошибка JSON · {e}", peer.address),
         );
-        INVALID
+        ("json", INVALID, None)
     })?;
     if peer
         .vps
@@ -269,12 +289,73 @@ async fn check_info(peer: &Peer, response: Response) -> Result<Response, String>
                 info.vps_id
             ),
         );
-        return Err(INVALID.into());
+        return Err((
+            "identity",
+            INVALID,
+            info.vps_id.filter(|v| crate::vps::valid_id(v)),
+        ));
     }
-    Ok(Response::from_parts(parts, Body::from(data)))
+    Ok((Response::from_parts(parts, Body::from(data)), info.version))
+}
+
+impl Peer {
+    /// Используем те же проверки, что при входе сотрудника по приглашению.
+    pub(crate) async fn check_public(&self) -> Result<(), crate::vps::Issue> {
+        use crate::vps::Issue;
+        use tls::FailedStep;
+        let failure = |stage, code| Issue::client(stage, code, &self.address);
+        let Some(Transport::Public { root, .. }) = &self.vps else {
+            return Err(failure("tls", "invalid"));
+        };
+        let socket = tls::check_root(&self.address, root, &self.pin)
+            .await
+            .map_err(|step| match step {
+                FailedStep::Tcp(std::io::ErrorKind::ConnectionRefused) => failure("tcp", "refused"),
+                FailedStep::Timeout("TCP") | FailedStep::Tcp(std::io::ErrorKind::TimedOut) => {
+                    failure("tcp", "timeout")
+                }
+                FailedStep::Tcp(_) => failure("tcp", "unreachable"),
+                FailedStep::Timeout(_) => failure("tls", "timeout"),
+                _ => failure("tls", "verify"),
+            })?;
+        let request = Request::get("/api/v1/server-info")
+            .body(Body::empty())
+            .map_err(|_| failure("http", "request"))?;
+        let response = timeout(Duration::from_secs(8), send_stream(self, request, socket))
+            .await
+            .map_err(|_| failure("http", "timeout"))?
+            .map_err(|_| failure("http", "response"))?;
+        let status = response.status();
+        crate::support::network(
+            !status.is_success(),
+            format!(
+                "HTTPS {} · GET /api/v1/server-info · HTTP {status}",
+                self.address
+            ),
+        );
+        checked_info(self, response)
+            .await
+            .map_err(|(code, _, actual)| {
+                if code == "identity" {
+                    let mut issue = failure("identity", "mismatch");
+                    issue.expected = self.vps.as_ref().map(|v| v.id().to_owned());
+                    issue.actual = actual;
+                    return issue;
+                }
+                let mut issue = failure("http", code);
+                issue.expected = Some("200".into());
+                issue.actual = Some(status.as_u16().to_string());
+                issue
+            })?;
+        Ok(())
+    }
 }
 
 pub(super) async fn verify(peer: &Peer) -> Result<(), String> {
+    verified_server(peer).await.map(|_| ())
+}
+
+pub(super) async fn verified_server(peer: &Peer) -> Result<(String, Option<HeaderValue>), String> {
     let request = Request::get("/api/v1/server-info")
         .body(Body::empty())
         .map_err(|_| INVALID)?;
@@ -287,7 +368,9 @@ pub(super) async fn verify(peer: &Peer) -> Result<(), String> {
         _ => format!("HTTPS {}", peer.address),
     };
     let status = response.status();
-    let result = check_info(peer, response).await;
+    let result = checked_info(peer, response)
+        .await
+        .map_err(|(_, message, _)| message.to_owned());
     crate::support::network(
         result.is_err(),
         format!(
@@ -298,8 +381,11 @@ pub(super) async fn verify(peer: &Peer) -> Result<(), String> {
                 .unwrap_or_else(|e| e.as_str())
         ),
     );
-    result?;
-    Ok(())
+    let (response, version) = result?;
+    Ok((
+        version,
+        response.headers().get("x-mw-support-scope").cloned(),
+    ))
 }
 
 async fn forward(peer: Peer, req: Request) -> Response {

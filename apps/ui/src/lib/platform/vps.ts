@@ -21,7 +21,85 @@ export interface HostProof {
 	remembered?: boolean;
 }
 
-export interface Preflight {
+export interface VpsIssue {
+	stage: string;
+	code: string;
+	resource: string;
+	source: string;
+	checked_at: number;
+	expected: string | null;
+	actual: string | null;
+}
+
+export interface Inspection {
+	version: number;
+	checked_at: number;
+	docker: string;
+	docker_setup?: string | null;
+	engine_version?: string | null;
+	compose_version?: string | null;
+	running: number;
+	stopped: number;
+	services: { port: number; name: string | null }[];
+	services_status: string;
+	addresses: { address: string; network: string }[];
+	addresses_known: boolean;
+	http_port: number | null;
+	https_port: number | null;
+	proxy: string;
+	ufw: string;
+}
+
+export interface Endpoint {
+	ip: string;
+	bind: string;
+	source: string;
+	https_port: number;
+}
+
+interface Https {
+	proxy: string;
+	status: string;
+	local: string;
+	rule: string;
+	revision: string | null;
+	publication_id: string | null;
+	ip: string | null;
+	bind: string | null;
+	source: string | null;
+	https_port: number | null;
+	ca_sha256: string | null;
+	deadline: number | null;
+	rollback: string;
+	rollback_issue: VpsIssue | null;
+	issue: VpsIssue | null;
+	archive_issue: VpsIssue | null;
+	backup_ready: boolean;
+}
+
+export interface Approval {
+	review_id: string;
+	install_docker: boolean;
+	https: Endpoint | null;
+}
+export type Selection =
+	| { kind: 'diagnose' }
+	| { kind: 'open_ssh'; review_id: string }
+	| {
+			kind: 'publish' | 'migrate' | 'renew' | 'allow' | 'cancel' | 'confirm';
+			review_id: string;
+			endpoint: Endpoint;
+	  };
+
+export interface Assessment {
+	inspection?: Inspection | null;
+	issue?: VpsIssue | null;
+	problem?: string | null;
+	support_id?: string | null;
+	review_id?: string | null;
+	actions?: string[];
+}
+export interface Preflight extends Assessment {
 	system: string;
 	free_bytes: number;
 	transfer_bytes?: number | null;
@@ -35,7 +113,16 @@ export interface Owner {
 	timezone: string;
 }
 
-export interface VpsStatus {
+export interface VpsStatus extends Assessment {
+	can_cancel?: boolean;
+	can_reinspect?: boolean;
+	verify_staging?: boolean;
+	https?: Https | null;
+	previous_support_id?: string | null;
+	route?: string | null;
+	ssh_checked?: boolean;
+	ssh_restart_required?: boolean;
+	workstation?: string;
 	operation_id: string;
 	ip: string;
 	stage: 'preparing' | 'transferring' | 'checking' | 'ready' | 'paused';
@@ -43,6 +130,7 @@ export interface VpsStatus {
 	published: boolean;
 	address?: string | null;
 	invitation?: string | null;
+	certificate_expires?: number | null;
 	code?: string | null;
 	version?: string | null;
 	update_version?: string | null;
@@ -50,7 +138,6 @@ export interface VpsStatus {
 	sent_bytes?: number | null;
 	total_bytes?: number | null;
 	backup_at?: string | null;
-	problem?: string | null;
 }
 
 // Сеанс первой установки выбирается явно. Выход из MyWork не переводит перенос в этот режим.
@@ -93,15 +180,16 @@ export function vps(firstRun = false) {
 				managedKey,
 				sudoPassword
 			}),
-		install: (operationId: string, owner: Owner | null) =>
-			desktopCommand<VpsStatus>('vps_install', { ...session(), operationId, owner }),
+		install: (operationId: string, owner: Owner | null, approval: Approval) =>
+			desktopCommand<VpsStatus>('vps_install', { ...session(), operationId, owner, approval }),
 		status: () => desktopCommand<VpsStatus | null>('vps_status', session()),
 		connect: (id: string) => operation<void>('vps_connect', id),
 		returnLocal: (id: string) => operation<void>('vps_return_local', id),
 		resume: (id: string) => operation<VpsStatus | null>('vps_resume', id),
 		cancel: (id: string) => operation<VpsStatus | null>('vps_cancel', id),
 		forget: (id: string) => operation<VpsStatus | null>('vps_forget', id),
-		publish: (id: string) => operation<VpsStatus>('vps_publish', id),
+		https: (operationId: string, action: Selection) =>
+			desktopCommand<VpsStatus>('vps_https', { ...session(), operationId, action }),
 		backup: (id: string) => operation<VpsStatus>('vps_backup', id),
 		verify: (id: string) => operation<VpsStatus>('vps_verify_backup', id),
 		download: (id: string) => operation<boolean>('vps_download_backup', id),

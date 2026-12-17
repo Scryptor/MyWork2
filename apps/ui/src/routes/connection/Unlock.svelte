@@ -74,6 +74,12 @@
 			}
 			if (code === 'key_locked' && method !== 'password') locked = true;
 			if (code === 'key_only') select('file');
+			if (code === 'occupied' && start) {
+				start = false;
+				error =
+					'Внутренний порт MyWork занят. Попросите администратора проверить службу и освободить порт. Затем повторите вход по SSH.';
+				return;
+			}
 			error = vpsError(reason);
 		} finally {
 			busy = false;
@@ -92,7 +98,8 @@
 	{#if start}
 		<Callout tone="warning"
 			>VPS отвечает по SSH, но MyWork недоступен. Войдите заново, чтобы запустить службу, если она
-			остановлена.</Callout
+			остановлена. Если срок сертификата истёк, после входа обновите HTTPS в разделе «Настройки →
+			Сеть → Мой сервер».</Callout
 		>
 	{/if}
 	<div>

@@ -774,6 +774,12 @@ pub struct OrderExportQuery {
     pub issued_from: Option<NaiveDateTime>,
     /// Выдан не позже (включительно), местное время без смещения.
     pub issued_to: Option<NaiveDateTime>,
+    /// Ручные расходы сервиса равны нулю, независимо от запчастей.
+    pub zero_expenses: Option<bool>,
+    /// Мастер не назначен.
+    pub without_master: Option<bool>,
+    /// Выполненные работы ещё не записаны.
+    pub without_work: Option<bool>,
     /// Только «давно готовые»; по умолчанию `false`.
     pub stale_ready: Option<bool>,
     /// Поле сортировки; по умолчанию дата приёма, новые сверху.
@@ -813,6 +819,9 @@ impl OrderExportQuery {
             received_to: self.received_to,
             issued_from: self.issued_from,
             issued_to: self.issued_to,
+            zero_expenses: self.zero_expenses,
+            without_master: self.without_master,
+            without_work: self.without_work,
             stale_ready: self.stale_ready,
             sort: self.sort,
             descending: self.descending,
@@ -875,6 +884,12 @@ pub struct OrderListQuery {
     pub issued_from: Option<NaiveDateTime>,
     /// Выдан не позже (включительно), местное время без смещения.
     pub issued_to: Option<NaiveDateTime>,
+    /// Ручные расходы сервиса равны нулю, независимо от запчастей.
+    pub zero_expenses: Option<bool>,
+    /// Мастер не назначен.
+    pub without_master: Option<bool>,
+    /// Выполненные работы ещё не записаны.
+    pub without_work: Option<bool>,
     /// Только «давно готовые»; по умолчанию `false`.
     pub stale_ready: Option<bool>,
     /// Поле сортировки; по умолчанию дата приёма, новые сверху.
@@ -951,6 +966,9 @@ impl OrderListQuery {
             received_to: self.received_to,
             issued_from: self.issued_from,
             issued_to: self.issued_to,
+            zero_expenses: self.zero_expenses.unwrap_or(false),
+            without_master: self.without_master.unwrap_or(false),
+            without_work: self.without_work.unwrap_or(false),
             stale_ready: self.stale_ready.unwrap_or(false),
         };
         Ok((filter, sort))

@@ -3,6 +3,7 @@ export function clean(text: string) {
 	const limited = text.slice(0, 16384);
 	return (
 		limited
+			.replace(/(\/intake-drafts\/|attachments[/\\]drafts[/\\])[a-z0-9_%-]+/gi, '$1{key}')
 			.replace(/MW1\.[^\s]*/gi, '[…]')
 			.replace(
 				/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi,

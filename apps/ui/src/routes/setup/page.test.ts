@@ -9,13 +9,13 @@ afterEach(leaveDesktop);
 
 it('первый запуск в браузере обходится без настройки VPS', () => {
 	render(Setup);
-	expect(screen.queryByRole('button', { name: 'Начать на VPS' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Свой сервер' })).toBeNull();
 });
 it('на компьютере можно начать на VPS без создания местной мастерской', async () => {
 	const ipc = vi.fn().mockResolvedValue(null);
 	mockIPC(ipc);
 	render(Setup);
-	const start = 'Начать на VPS';
+	const start = 'Свой сервер';
 	await fireEvent.click(await screen.findByRole('button', { name: start }));
 	expect(screen.getByRole('heading', { name: start })).toBeVisible();
 	expect(screen.getByLabelText('IP сервера')).toBeVisible();

@@ -1120,14 +1120,18 @@ async fn subscriptions_follow_commits_not_failed_writes_or_replays() -> Result<(
                 .is_err()
         );
         assert!(!stock.has_changed().unwrap());
+        assert!(!orders.has_changed().unwrap());
         let parts = c.add_order_part(&a, o.id, part(it.id, 1, "one")).await?;
         assert!(stock.has_changed().unwrap());
+        assert!(orders.has_changed().unwrap());
         stock.borrow_and_update();
+        orders.borrow_and_update();
         c.add_order_part(&a, o.id, part(it.id, 1, "one")).await?;
         assert!(!stock.has_changed().unwrap());
+        assert!(!orders.has_changed().unwrap());
         c.return_order_part(&a, o.id, parts.parts[0].id).await?;
         assert!(stock.has_changed().unwrap());
-        assert!(!orders.has_changed().unwrap());
+        assert!(orders.has_changed().unwrap());
     }
     Ok(())
 }

@@ -17,6 +17,7 @@ export interface Entry {
 	operation: string;
 	requestId?: string;
 	run?: string;
+	httpsResult?: boolean;
 }
 export interface Snapshot {
 	nativeRun?: string;
@@ -51,6 +52,7 @@ function sizeOf(entry: Entry) {
 	return 512 + entry.message.length * 3;
 }
 let storageError = false;
+let profileUnavailable = false;
 let persist: ((entry: Entry) => void) | undefined;
 const resets = new Set<() => void>();
 export function onSupportReset(reset: () => void) {
@@ -65,6 +67,7 @@ export function resetSupport() {
 	bytes = 0;
 	skipped = 0;
 	storageError = false;
+	profileUnavailable = false;
 	for (const reset of resets) reset();
 }
 onSessionReset(resetSupport);
@@ -107,8 +110,9 @@ export function beginSupportRequest() {
 		return true;
 	};
 }
-export function storageFailed() {
-	storageError = true;
+export function storageFailed(reason?: unknown) {
+	if (reason === 'profile_unavailable') profileUnavailable = true;
+	else storageError = true;
 }
 function prune(now: number) {
 	while (entries.length && entries[0]!.at < now - 7 * day) bytes -= sizeOf(entries.shift()!);
@@ -123,6 +127,7 @@ export function snapshot(): Snapshot {
 	prune(at);
 	const notices = [];
 	if (skipped) notices.push('Пропущено событий · ' + skipped);
+	if (profileUnavailable) notices.push(t.profileUnavailable);
 	if (storageError)
 		notices.push('Хранилище журнала недоступно или заполнено. История может быть неполной.');
 	return { entries: [...entries], notices, at };
@@ -156,6 +161,7 @@ export function trace(
 		!last.failed &&
 		last.run === run &&
 		last.section === section &&
+		(section !== 'vps' || last.operation === operation) &&
 		last.message.split(' · длительность')[0] === entry.message.split(' · длительность')[0]
 	) {
 		const times = Number(/ ×(\d+) /.exec(last.message)?.[1] ?? 1) + 1;
@@ -203,6 +209,9 @@ export function recordSupport(event: SupportEvent) {
 	beginSupport()(event);
 }
 const operations = new WeakMap<object, string>();
+export function operationOf(value: unknown) {
+	return value && typeof value === 'object' ? operations.get(value) : undefined;
+}
 export function withOperation<T extends object>(value: T, id?: string) {
 	if (id) operations.set(value, id);
 	return value;
@@ -251,18 +260,48 @@ export function problems(data: Snapshot, section: SupportSection) {
 		.filter((e) => e.failed && (section === 'all' || e.section === section))
 		.reverse();
 }
+export interface Attempt {
+	operation: string;
+	previous?: string | null;
+	cause?: { source: string; stage: string; code: string } | null;
+}
+
+// Структурированная причина выбирает точную проверку. Ранний отказ при
+// пробном запуске и поздний итог команды могут относиться к той же попытке.
+export function primaryProblem(data: Snapshot, attempt: Attempt) {
+	const selected = data.entries.filter((e) => e.operation === attempt.operation);
+	const cause = attempt.cause;
+	const outcome = selected.findLast((e) => e.httpsResult);
+	// У предыдущей попытки может остаться только итог и пробный отказ.
+	// По одному номеру нельзя установить, что именно привело к этому итогу.
+	if (outcome && (!outcome.failed || !cause)) return;
+	const entries = selected.filter((e) => e.failed);
+	if (cause) {
+		const key = ' · ' + cause.source + ' · ' + cause.stage + '/' + cause.code + ' · ';
+		return entries.findLast((e) => e.message.includes(key));
+	}
+	return (
+		entries.findLast((e) => /Проверка · (workstation|server) · /.test(e.message)) ??
+		entries.find((e) => !e.message.includes('Откат HTTPS · ')) ??
+		entries[0]
+	);
+}
 export function supportReport(
 	section: SupportSection = 'all',
 	period: SupportPeriod = 'recent',
 	version?: string,
 	data = snapshot(),
 	issue?: string,
-	details?: Map<string, string[]>
+	details?: Map<string, string[]>,
+	attempt?: Attempt
 ) {
 	const { at, notices } = data;
-	const latest = problems(data, section).find((e) => !issue || e.id === issue);
+	const pinned = period === 'failure' ? attempt : undefined;
+	const latest = pinned
+		? primaryProblem(data, pinned)
+		: problems(data, section).find((e) => !issue || e.id === issue);
 	const selected = data.entries.filter((e) => {
-		if (period === 'failure') return e.operation === latest?.operation;
+		if (period === 'failure') return e.operation === (pinned?.operation ?? latest?.operation);
 		if (section !== 'all' && e.section !== section) return false;
 		if (period === 'session')
 			return e.run === run || (!!data.nativeRun && e.run === data.nativeRun);
@@ -275,7 +314,32 @@ export function supportReport(
 	)
 		lines.push(t.server + ' — ' + version);
 	const problem = period === 'failure' ? latest : selected.findLast((e) => e.failed);
-	if (problem)
+	if (pinned) {
+		lines.push('Попытка · ' + pinned.operation);
+		if (pinned.previous) lines.push('Предыдущая попытка · ' + pinned.previous);
+		if (!selected.length) lines.push(t.historyLost);
+		else {
+			const outcome = selected.findLast((e) => e.httpsResult);
+			if (problem) lines.push('Первичная причина · ' + stamp(problem.at) + ' · ' + problem.message);
+			else if (pinned.cause && outcome?.failed !== false)
+				lines.push(
+					'Первичная причина · ' +
+						clean(pinned.cause.source + ' · ' + pinned.cause.stage + '/' + pinned.cause.code) +
+						' · Подробная запись недоступна.'
+				);
+			const rollback = selected.findLast(
+				(e) =>
+					e.message.includes('Откат HTTPS · ') ||
+					e.message.includes('Откат публикации HTTPS завершён') ||
+					e.message.includes('Откат сертификата nginx завершён')
+			);
+			if (rollback && rollback !== problem) lines.push(rollback.message);
+			const end = selected.at(-1);
+			if (outcome && outcome !== problem) lines.push('Итог проверки HTTPS · ' + outcome.message);
+			else if (!outcome && end && end !== problem && (!pinned.cause || end.failed))
+				lines.push('Последняя запись попытки · ' + end.message);
+		}
+	} else if (problem)
 		lines.push(
 			'Последняя проблема · ' +
 				stamp(problem.at) +
@@ -284,7 +348,11 @@ export function supportReport(
 				' · ' +
 				problem.message
 		);
-	lines.push(...notices, t.sections[section] + ' · ' + t.periods[period], '');
+	lines.push(
+		...notices,
+		t.sections[section] + ' · ' + (pinned ? t.attempt : t.periods[period]),
+		''
+	);
 	if (!selected.length) lines.push(t.empty);
 	for (const e of selected) {
 		lines.push(

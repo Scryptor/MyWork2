@@ -3,4 +3,4 @@
 /**
  * Поле, по которому сортируется список заказов.
  */
-export type OrderSortField = "id" | "received_at" | "issued_at" | "client_name" | "device_type" | "brand" | "model" | "status" | "master" | "final_price";
+export type OrderSortField = "id" | "received_at" | "issued_at" | "client_name" | "device_type" | "brand" | "model" | "status" | "master" | "final_price" | "amount" | "device" | "malfunction" | "receiver" | "issuer" | "flags" | "phone" | "serial" | "point" | "prepayment" | "paid" | "remaining" | "barcode" | "color" | "device_condition" | "completeness" | "client_address" | "client_source" | "work_done" | "internal_comment" | "warranty" | "estimate" | "discount" | "urgency_fee" | "need_parts" | "extra_costs" | "parts_cost" | "costs" | "profit" | "master_pay" | "prepaid_on" | "last_payment_on" | "payment_method" | "storage" | "pickup_point" | "repair_days" | "status_days" | "partner_order_number" | "client_part" | "warranty_state" | "updated_at";

@@ -590,12 +590,14 @@ it.each(['host', 'local'])(
 		expect(!!within(placement).queryByRole('button', { name: 'Перенести вручную' })).toBe(
 			mode === 'local'
 		);
-		await userEvent.click(within(placement).getByRole('button', { name: 'Перейти на VPS' }));
+		await userEvent.click(
+			within(placement).getByRole('button', { name: 'Перенести на свой сервер' })
+		);
 		expect(screen.getByLabelText('IP сервера')).toBeVisible();
 		expect(screen.getByRole('button', { name: 'Далее' })).toBeDisabled();
 		expect(bridge.prepareTransfer).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
-		expect(await screen.findByRole('button', { name: 'Перейти на VPS' })).toBeVisible();
+		expect(await screen.findByRole('button', { name: 'Перенести на свой сервер' })).toBeVisible();
 	}
 );
 
@@ -608,13 +610,13 @@ it.each([
 	if (props.settings) await choose('Этот компьютер');
 	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
-	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Перенести на свой сервер' })).toBeNull();
 });
 
 it('в браузере не печатает форму SSH и не обращается к Tauri', () => {
 	vi.mocked(isTauri).mockReturnValue(false);
 	render(Network, { manage: true, settings: true });
-	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Перенести на свой сервер' })).toBeNull();
 	expect(bridge.status).not.toHaveBeenCalled();
 });
 
@@ -647,7 +649,7 @@ it('в закрытом режиме VPS не предлагает QR и иск�
 	expect(screen.queryByRole('textbox', { name: 'Адрес сервера' })).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Подключить телефон' })).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Вернуться к локальной базе' })).toBeNull();
-	expect(screen.queryByRole('button', { name: 'Перейти на VPS' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Перенести на свой сервер' })).toBeNull();
 });
 
 it.each([true, false])(
@@ -663,6 +665,25 @@ it.each([true, false])(
 		setToken('test-session', false, 1);
 		mockIPC(() => ({
 			...network,
+			actions: ['diagnose'],
+			workstation: 'ok',
+			inspection: {
+				version: 1,
+				proxy: 'container',
+				docker: 'compatible',
+				http_port: 8080,
+				https_port: 8443,
+				services: [],
+				addresses: [],
+				checked_at: 1700000000
+			},
+			https: {
+				status: 'confirmed',
+				proxy: 'container',
+				local: 'ok',
+				ip: '203.0.113.44',
+				https_port: 8443
+			},
 			ip: '203.0.113.44',
 			operation_id: 'test',
 			stage: 'ready',
@@ -729,7 +750,7 @@ it('после публикации VPS обновляет приглашени�
 	}));
 	setToken('test-session', false, 1);
 	mockIPC(async (name) => {
-		if (name === 'vps_publish') {
+		if (name === 'vps_https') {
 			await pending.promise;
 			published = true;
 		}
@@ -739,13 +760,33 @@ it('после публикации VPS обновляет приглашени�
 			stage: 'ready',
 			remembered: true,
 			published,
+			actions: ['diagnose'],
+			workstation: published ? 'ok' : 'unchecked',
+			address: published ? '203.0.113.44:8443' : null,
+			inspection: {
+				version: 1,
+				proxy: 'container',
+				docker: 'compatible',
+				http_port: 8080,
+				https_port: 8443,
+				services: [],
+				addresses: [],
+				checked_at: 1700000000
+			},
+			https: {
+				status: 'confirmed',
+				proxy: 'container',
+				local: 'ok',
+				ip: '203.0.113.44',
+				https_port: 8443
+			},
 			invitation: published ? 'MW1.test' : null
 		};
 	});
 	try {
 		render(Network, { manage: true, settings: true });
 		await choose('Мой сервер');
-		await choose('Включить доступ коллег');
+		await choose('Проверить ещё раз');
 		expect(screen.getByRole('button', { name: 'К выбору задачи' })).toBeDisabled();
 		pending.resolve();
 		await screen.findByRole('button', { name: 'Скопировать приглашение' });
@@ -1014,4 +1055,38 @@ it('при сбое отдельного HTTPS сохраняет ручной �
 	await choose('Войти через основной адрес HTTPS');
 	expect(screen.getByRole('button', { name: 'Подключить телефон' })).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'Отключить HTTPS' })).toBeNull();
+});
+
+it('после возврата с сервера на компьютер убирает старые данные без сообщения об отказе', async () => {
+	bridge.status.mockResolvedValue({
+		mode: 'client',
+		address: '203.0.113.44:8443',
+		code: 'ABCD',
+		vps_archived: true
+	});
+	setToken('test-session', false, 1);
+	mockIPC((name) =>
+		name === 'vps_status'
+			? {
+					stage: 'ready',
+					ip: '203.0.113.44',
+					operation_id: 'test',
+					remembered: true,
+					actions: ['diagnose']
+				}
+			: undefined
+	);
+	try {
+		render(Network, { settings: true, manage: true });
+		await choose('Мой сервер');
+		await choose('Управление сервером');
+		await choose('Вернуться на этот компьютер');
+		await choose('Остановить и перенести');
+		await waitFor(() => expect(screen.queryByText('203.0.113.44')).toBeNull());
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByRole('status')).toHaveTextContent(/Открываем мастерскую/);
+	} finally {
+		clearToken();
+		leaveDesktop();
+	}
 });

@@ -44,7 +44,7 @@ const COMMANDS: &[&str] = &[
     "vps_cancel",
     "vps_connect",
     "vps_forget",
-    "vps_publish",
+    "vps_https",
     "vps_backup",
     "vps_restart",
     "vps_recheck",

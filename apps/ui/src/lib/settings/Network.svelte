@@ -10,7 +10,12 @@
 	import WizardStep from '#lib/ui/WizardStep.svelte';
 	import Folder from '@lucide/svelte/icons/folder';
 	import SupportJournal from '#lib/support/SupportJournal.svelte';
-	import { beginSupport, recordSupport } from '#lib/support/journal.js';
+	import {
+		beginSupport,
+		recordSupport,
+		currentSupport,
+		onSupportReset
+	} from '#lib/support/journal.js';
 	import QrCode from '@lucide/svelte/icons/qr-code';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
@@ -112,6 +117,7 @@
 	let wizard = $state(false);
 	let server = $state.raw<VpsStatus | null>(null);
 	let serverBusy = $state(false);
+	let returning = $state(false);
 	const vpsOwner = $derived(settings && manage && !openMode);
 	const archived = $derived(connection?.mode === 'client' && connection.vps_archived === true);
 	const managedVps = $derived(vpsOwner && !!server && connection?.mode === 'client');
@@ -166,21 +172,38 @@
 	function loadStatus() {
 		if (desktop)
 			void run('load', async (record) => {
-				connection = await status();
+				const active = currentSupport();
+				const result = await status();
+				if (!active()) return;
+				connection = result;
 				record('networkOpen');
 				onstatus?.(connection);
 				if (vpsOwner && getToken()) {
 					try {
-						server = await vps().status();
+						const view = await vps().status();
+						if (!active() || !vpsOwner) return;
+						server = view;
 						if (server && (connection.mode !== 'client' || server.stage !== 'ready'))
 							stage = 'server';
 					} catch (reason) {
+						if (!active()) return;
+						server = null;
 						error = vpsError(reason);
 					}
 				}
 			});
 	}
-	onMount(loadStatus);
+	onMount(() => {
+		loadStatus();
+		return onSupportReset(() => {
+			if (server || wizard || stage === 'server') {
+				closeVps();
+				stage = 'home';
+				connection = undefined;
+				error = returning ? '' : ru.vps.errors.denied;
+			}
+		});
+	});
 
 	function closeVps() {
 		wizard = false;
@@ -316,6 +339,7 @@
 					connecting={connection.mode !== 'client'}
 					{archived}
 					onbusy={(value) => (serverBusy = value)}
+					onreturn={() => (returning = true)}
 					oncancel={closeVps}
 				/>
 			</Card>
@@ -571,7 +595,7 @@
 		{/if}
 	{/if}
 {:else if !error}
-	<p role="status">{ru.common.loading}</p>
+	<p role="status">{returning ? ru.vps.returnStarted : ru.common.loading}</p>
 {/if}
 {#if settings && !openMode && showLogin}
 	<Card>

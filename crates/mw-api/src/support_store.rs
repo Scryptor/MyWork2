@@ -96,16 +96,25 @@ impl Archive {
         fs::File::open(path)?.take(LIMIT).read_to_end(&mut bytes)?;
         let mut kept = Vec::new();
         for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if let Ok(entry) = serde_json::from_slice::<Value>(line)
-                && entry["at"]
+            if let Ok(mut entry) = serde_json::from_slice::<Value>(line) {
+                if entry["at"]
                     .as_i64()
                     .is_some_and(|at| at < now.saturating_sub(7 * DAY))
-            {
-                continue;
+                {
+                    continue;
+                }
+                // При первом открытии старого журнала удаляем ключи и с диска.
+                if redact_entry(&mut entry) {
+                    serde_json::to_writer(&mut kept, &entry)?;
+                    if line.ends_with(b"\n") {
+                        kept.push(b'\n');
+                    }
+                    continue;
+                }
             }
             kept.extend_from_slice(line);
         }
-        if kept.len() == bytes.len() {
+        if kept == bytes {
             return Ok(());
         }
         if kept.iter().all(u8::is_ascii_whitespace) {
@@ -139,6 +148,10 @@ impl Archive {
                 serde_json::from_slice::<Value>(line)
                     .inspect_err(|_| self.incomplete.store(true, Ordering::Relaxed))
                     .ok()
+            })
+            .map(|mut entry| {
+                redact_entry(&mut entry);
+                entry
             })
             .filter(|entry| {
                 entry["at"]
@@ -208,6 +221,38 @@ impl Archive {
     }
 }
 
+fn redact_entry(entry: &mut Value) -> bool {
+    if let Some(Value::String(message)) = entry.get_mut("message") {
+        return hide_draft_keys(message);
+    }
+    false
+}
+
+fn hide_draft_keys(text: &mut String) -> bool {
+    let mut changed = false;
+    for prefix in [
+        "/intake-drafts/",
+        "attachments/drafts/",
+        r"attachments\drafts\",
+    ] {
+        let mut offset = 0;
+        while let Some(index) = text[offset..].find(prefix) {
+            offset += index + prefix.len();
+            let length = text[offset..]
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'%'))
+                .count();
+            if length > 0 {
+                // Подмена в старом журнале не должна удлинять заполненный сегмент.
+                let mask = if length < "{key}".len() { "*" } else { "{key}" };
+                text.replace_range(offset..offset + length, mask);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Дополнительная защита для текста внешних инструментов. Аргументы с паролями,
 /// стандартный ввод, тела HTTP и заголовки не должны попадать сюда вообще.
 pub fn scrub(message: &str) -> String {
@@ -245,6 +290,7 @@ pub fn scrub(message: &str) -> String {
             }
         }
         safe.push_str(rest);
+        hide_draft_keys(&mut safe);
         let lower = safe.to_ascii_lowercase();
         let hidden = [
             "authorization:",
@@ -393,6 +439,86 @@ mod tests {
                 .sum::<u64>()
                 <= 20 * 1024 * 1024
         );
+    }
+
+    #[test]
+    fn hides_draft_keys_without_losing_the_route_or_technical_context() {
+        let line = "HTTP 403 · https://host/api/v1/intake-drafts/draft-A/attachments?name=example.pdf · \
+                    DELETE /intake-drafts/draft-B · attachments/drafts/draft-C/1.jpg · \
+                    C:\\attachments\\drafts\\draft-D\\2.jpg";
+        let expected = "HTTP 403 · https://host/api/v1/intake-drafts/{key}/attachments?name=example.pdf · \
+                        DELETE /intake-drafts/{key} · attachments/drafts/{key}/1.jpg · \
+                        C:\\attachments\\drafts\\{key}\\2.jpg";
+        assert_eq!(scrub(line), expected);
+        assert_eq!(scrub(expected), expected);
+    }
+
+    #[test]
+    fn existing_journals_remove_draft_keys_on_reopening_and_keep_request_ids() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Archive::new(home.path().to_owned());
+        let id = "bc".repeat(16);
+        let message = "HTTP 404 · /api/v1/intake-drafts/example-draft/attachments · 123 мс";
+        let row = json!({"at":DAY,"requestId":id,"message":message});
+        fs::write(store.file(0), format!("{row}\n")).unwrap();
+        let entries = store.read(DAY).unwrap();
+        assert_eq!(entries[0]["requestId"], id);
+        assert_eq!(
+            entries[0]["message"],
+            "HTTP 404 · /api/v1/intake-drafts/{key}/attachments · 123 мс"
+        );
+        assert!(
+            !fs::read_to_string(store.file(0))
+                .unwrap()
+                .contains("example-draft")
+        );
+    }
+
+    #[test]
+    fn reopening_a_full_segment_with_short_draft_keys_preserves_the_last_record() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Archive::new(home.path().to_owned());
+        let row = |i: usize| {
+            json!({
+                "at": DAY,
+                "requestId": format!("{i:032x}"),
+                "message": format!("POST /intake-drafts/x/attachments · HTTP 201 · {}", "A".repeat(300))
+            })
+        };
+        let count = LIMIT as usize / (serde_json::to_vec(&row(0)).unwrap().len() + 2);
+        let rows = (0..count).map(row).collect::<Vec<_>>();
+        store.append(&rows, DAY).unwrap();
+        let path = store.file(0);
+        // Падение сразу после последнего JSON, до завершающего перевода строки.
+        let original = size(&path).unwrap() - 1;
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(original)
+            .unwrap();
+        drop(store);
+
+        let reopened = Archive::new(home.path().to_owned());
+        let records = reopened.read(DAY).unwrap();
+        assert_eq!(records.len(), count);
+        assert_eq!(
+            records.last().unwrap()["requestId"],
+            rows.last().unwrap()["requestId"]
+        );
+        assert!(!reopened.incomplete());
+        assert_eq!(size(&path).unwrap(), original);
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("/intake-drafts/x/")
+        );
+        assert!(records.iter().all(|entry| {
+            entry["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("POST /intake-drafts/*/attachments")
+        }));
     }
 
     #[test]

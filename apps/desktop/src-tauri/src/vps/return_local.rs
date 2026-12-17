@@ -10,6 +10,7 @@ use tauri::{AppHandle, State};
 
 const LOCAL: &str = "vps-local.json";
 const PENDING: &str = "vps-return.json";
+const WARNING: &str = "vps-archive-warning.json";
 const FAILED: &str = "transfer_failed";
 const UNKNOWN: &str = "check_failed";
 
@@ -34,6 +35,22 @@ fn remote_session(local: bool, token: Option<&str>) -> bool {
 
 fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+fn archive_warning(data: &Path) -> bool {
+    matches!(read::<bool>(&data.join(WARNING)), Ok(Some(true)))
+}
+
+pub(crate) fn show_archive_warning(app: &AppHandle, data: &Path) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    if archive_warning(data) {
+        let marker = data.join(WARNING);
+        app.dialog()
+            .message("Мастерская возвращена на компьютер. Не удалось подтвердить удаление правила HTTPS на сервере. Попросите администратора проверить правила UFW.")
+            .title("Возврат мастерской")
+            .kind(MessageDialogKind::Warning)
+            .show(move |_|{let _=fs::remove_file(marker);});
+    }
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
@@ -194,15 +211,34 @@ impl Return {
         Ok(())
     }
 
+    fn accept_archive(&self, data: &Path, reply: &remote::Reply) -> Result<(), String> {
+        if !self.matches(reply, "archived") || !self.confirming {
+            return Err(UNKNOWN.into());
+        }
+        if reply
+            .https
+            .as_ref()
+            .is_some_and(|h| h.archive_issue.is_some())
+        {
+            // Сохраняем только факт предупреждения. После перезапуска, в том числе
+            // после потери ответа, покажем его из уже проверенной новой папки.
+            let folder = checked_folder(data, &self.attempt)?;
+            if save(&folder, WARNING, &true).is_err() {
+                super::diagnostics::record(
+                    true,
+                    "Не удалось сохранить предупреждение о правиле UFW",
+                );
+            }
+        }
+        self.commit(data)
+    }
+
     async fn finish(&self, data: &Path, remote: &Remote) -> Result<(), String> {
         let reply = match remote.run(&self.attempt, "confirm_export").await {
             Ok(reply) => reply,
             Err(_) => remote.inspect(true).await?,
         };
-        if !self.matches(&reply, "archived") {
-            return Err(UNKNOWN.into());
-        }
-        self.commit(data)?;
+        self.accept_archive(data, &reply)?;
         let _ = remote.run(&self.attempt, "cleanup").await;
         Ok(())
     }
@@ -243,7 +279,7 @@ pub(crate) async fn recover(data: &Path) -> Result<(), String> {
                 }
                 Recovery::Commit => {
                     pending.verify(data).await?;
-                    pending.commit(data)?;
+                    pending.accept_archive(data, &reply)?;
                     let _ = remote.run(&pending.attempt, "cleanup").await;
                     Ok(())
                 }
@@ -309,6 +345,28 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::fs;
+
+    #[test]
+    fn archive_warning_survives_restart_without_blocking_a_verified_return() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let mut pending = Return::new("e".repeat(32)).unwrap();
+        pending.confirming = true;
+        let next = pending.destination(data);
+        fs::create_dir(&next).unwrap();
+        fs::write(next.join("mywork.db"), b"copy").unwrap();
+        let reply:remote::Reply=serde_json::from_value(serde_json::json!({
+            "ok":true,"install_id":pending.installation,"operation_id":pending.attempt,
+            "state":"archived","step":"archived","busy":false,"free_bytes":3000,"public":false,
+            "https":{"proxy":"container","status":"off","rule":"changed","local":"unchecked",
+                "backup_ready":false,"rollback":"none","archive_issue":{"stage":"ufw","code":"changed",
+                "resource":"https","source":"server","checked_at":100}}
+        })).unwrap();
+        pending.accept_archive(data, &reply).unwrap();
+        assert_eq!(resolve(data).unwrap(), next);
+        assert!(archive_warning(&next));
+        assert!(!archive_warning(data));
+    }
 
     #[test]
     fn old_workshop_remains_in_place_and_only_the_committed_copy_opens() {

@@ -28,20 +28,25 @@ fn startable(id: &str, port: u16, current: &remote::Reply) -> Result<(), String>
     if current.busy {
         return Err("busy".into());
     }
-    if current.install_id != id
-        || current.api_port != Some(port)
-        || current.state != "active"
-        || !matches!(current.step.as_str(), "private_ready" | "ready")
-    {
+    if current.install_id != id || current.api_port != Some(port) {
         return Err("wrong_server".into());
     }
-    Ok(())
+    match current.state.as_str() {
+        "active" if matches!(current.step.as_str(), "private_ready" | "ready") => Ok(()),
+        "active" => Err("check_failed".into()),
+        "archived" => Err("archived".into()),
+        "exporting" => Err("busy".into()),
+        _ => Err("wrong_server".into()),
+    }
 }
 
 pub(super) async fn available(peer: &Peer) -> Result<bool, String> {
     match tokio::time::timeout(std::time::Duration::from_secs(12), peer.verify_vps()).await {
         Ok(Ok(())) => Ok(true),
         Ok(Err(message)) if identity_error(&message) => Err("wrong_server".into()),
+        Ok(Err(message)) if ssh::error_code(&message) == "host_changed" => {
+            Err("host_changed".into())
+        }
         Ok(Err(message)) => {
             super::diagnostics::failure("Проверка доступности", &message);
             Ok(false)
@@ -68,6 +73,9 @@ impl Request {
         profile: &Profile,
         session: Arc<ssh::SshSession>,
     ) -> Result<bool, String> {
+        if session.proof != profile.proof || !super::owner(net.vps_dir(), peer) {
+            return Err("wrong_server".into());
+        }
         let tunnel = Tunnel::with_session(profile.proof.clone(), profile.api_port, session.clone());
         let candidate = Peer {
             address: profile.address(),
@@ -88,26 +96,41 @@ impl Request {
             let remote = Remote::new(session.clone(), self.sudo.as_ref().cloned()).await?;
             let current = remote.inspect(true).await?;
             startable(&profile.id, profile.api_port, &current)?;
-            remote.manage(&profile.id, "start").await?;
+            // С просроченным HTTPS восстанавливаем только вход. Выдача
+            // сертификата и управление прокси доступны после авторизации.
+            let step = if profile.expired() {
+                "start_private"
+            } else {
+                "start"
+            };
+            let reply = remote.manage(&profile.id, step).await?;
+            startable(&profile.id, profile.api_port, &reply)?;
             tunnel.attach(session.clone()).await;
             if !available(&candidate).await? {
                 return Err("needs_connection".into());
             }
         }
-        match &peer.vps {
+        let changed = match &peer.vps {
             Some(Transport::Private { tunnel, .. }) => {
                 tunnel.attach(session).await;
-                Ok(false)
+                false
             }
             Some(Transport::Public { .. }) => {
-                if available(peer).await? {
+                if !profile.expired() && available(peer).await? {
                     return Ok(false);
                 }
                 net.route_vps(candidate, profile.transfer).await?;
-                Ok(true)
+                true
             }
-            None => Err("denied".into()),
+            None => return Err("denied".into()),
+        };
+        if changed || profile.phase == Phase::Active && profile.expired() {
+            let mut profile = profile.clone();
+            profile.route = Some(super::Route::Ssh);
+            profile.invalidate_review();
+            profile.save(net.vps_dir())?;
         }
+        Ok(changed)
     }
 }
 
@@ -122,6 +145,22 @@ mod tests {
         assert_eq!(action(false, true, false), Err("start_required".into()));
         assert_eq!(action(false, true, true), Ok(Action::Start));
     }
+    #[test]
+    fn service_start_reports_why_it_cannot_start_without_another_prompt() {
+        let id = "ab".repeat(16);
+        let mut reply:remote::Reply=serde_json::from_value(json!({"ok":true,"install_id":id,"step":"ready","state":"archived","api_port":8080,"public":true,"busy":false,"free_bytes":0})).unwrap();
+        assert_eq!(startable(&id, 8080, &reply), Err("archived".into()));
+        assert_eq!(
+            startable(&"fe".repeat(16), 8080, &reply),
+            Err("wrong_server".into())
+        );
+        reply.state = "exporting".into();
+        assert_eq!(startable(&id, 8080, &reply), Err("busy".into()));
+        reply.state = "active".into();
+        reply.step = "verify".into();
+        assert_eq!(startable(&id, 8080, &reply), Err("check_failed".into()));
+    }
+
     #[test]
     fn service_start_requires_verified_active_installation() {
         let id = "ab".repeat(16);

@@ -393,8 +393,7 @@ test('без просмотра склада можно отметить зап�
 	await signInAdmin(page);
 	const request = await api(page);
 	const item = await makeItem(request, `R-${id}`, 3);
-	const order = await createOrder(request);
-	await writeOff(request, order.id, item.id, 1);
+	const order = await createOrder(request, { model: id });
 	const role = await request.post('/api/v1/roles', {
 		data: { name: uniq('Роль'), permissions: ['orders_create', 'orders_edit'] }
 	});
@@ -414,6 +413,39 @@ test('без просмотра склада можно отметить зап�
 
 	const user = await signInAs(browser, login);
 	try {
+		// В ссылке администратора остались закрытые колонки, сортировка и отбор из отчёта.
+		await user.page.goto(
+			`/orders?q=${id}&columns=id,extra_costs,parts_cost,costs,profit,master_pay,storage&sort=profit&zero_expenses=1&handoff_person=open&handoff_side=issue`
+		);
+		await expect(
+			user.page.getByText(
+				'Нет доступа к отчёту «Приём и выдача». Заказы показаны без фильтра из отчёта.'
+			)
+		).toBeVisible();
+		await expect(user.page.getByRole('link', { name: '← К отчёту' })).toHaveCount(0);
+		await expect(user.page.getByRole('list', { name: 'Выбранные фильтры' })).toContainText(
+			/Расходы сервиса 0\s*₽/
+		);
+		const grid = user.page.getByRole('grid', { name: 'Заказы' });
+		const row = grid
+			.getByRole('row')
+			.filter({ has: user.page.getByRole('gridcell', { name: String(order.id), exact: true }) });
+		await expect(row.getByRole('gridcell', { name: /^0\s*₽$/ })).toHaveCount(3);
+		await expect(
+			grid.getByRole('columnheader', { name: /Прибыль|Начислено мастеру|Место устройства/ })
+		).toHaveCount(0);
+		await grid.getByRole('button', { name: 'Колонки' }).click();
+		await expect(
+			user.page.getByRole('checkbox', { name: 'Адрес клиента', exact: true })
+		).toBeVisible();
+		await expect(
+			user.page.getByRole('checkbox', { name: /Прибыль|Начислено мастеру|Место устройства/ })
+		).toHaveCount(0);
+		await user.page.keyboard.press('Escape');
+		// У пользователя нет просмотра склада. Списание у администратора всё равно меняет сумму в открытом списке.
+		await writeOff(request, order.id, item.id, 1);
+		await expect(row.getByRole('gridcell', { name: /^1\s*000\s*₽$/ })).toHaveCount(2);
+		await expect(row.getByRole('gridcell', { name: /^0\s*₽$/ })).toHaveCount(1);
 		await user.page.goto(`/orders/${order.id}`);
 		const block = user.page
 			.getByRole('main')

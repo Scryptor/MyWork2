@@ -30,6 +30,26 @@ it('сохраняет ошибку запроса, статус и время �
 	expect(text).not.toMatch(/secret-ticket|secret-token|000752|Bearer/);
 });
 
+it('скрывает ключ черновика и сохраняет маршрут, код и номер запроса', async () => {
+	const { listDraftAttachments, discardDraft } = await import('#lib/api/attachments.js');
+	const key = 'draft-a1234567b'.repeat(2);
+	const id = 'a4'.repeat(16);
+	const urls: string[] = [];
+	vi.stubGlobal('fetch', async (url: string) => {
+		urls.push(String(url));
+		return Response.json({ code: 'missing' }, { status: 404, headers: { 'X-MW-Request-Id': id } });
+	});
+	await expect(listDraftAttachments(key)).rejects.toMatchObject({ status: 404 });
+	await expect(discardDraft(key)).rejects.toMatchObject({ status: 404 });
+	const { selected, text } = supportReport();
+	expect(urls[0]).toContain('/intake-drafts/' + key + '/attachments');
+	expect(text).not.toContain(key);
+	expect(text).toContain('HTTP 404');
+	expect(text).toContain(id);
+	expect(selected[0]?.message).toContain('/intake-drafts/{key}/attachments');
+	expect(selected[1]?.message).toContain('/intake-drafts/{key} ·');
+});
+
 it('в разделе телефона показывает сбой отправки снимка, отменённый запрос пропускает', async () => {
 	vi.stubGlobal(
 		'fetch',
@@ -162,8 +182,8 @@ it('связывает пробу, отдельные попытки публи�
 		return { operation_id: 'transfer', problem: 'https_failed' };
 	});
 	await desktopCommand('vps_probe');
-	await expect(desktopCommand('vps_publish', { operationId: 'transfer' })).rejects.toThrow();
-	await desktopCommand('vps_publish', { operationId: 'transfer' });
+	await expect(desktopCommand('vps_https', { operationId: 'transfer' })).rejects.toThrow();
+	await desktopCommand('vps_https', { operationId: 'transfer' });
 	expect(new Set(ids).size).toBe(3);
 	const { selected } = supportReport();
 	expect(selected.map((e) => e.operation)).toEqual(['transfer', ids[1], ids[2], ids[2]]);
@@ -256,4 +276,116 @@ it('связывает замену портов с попыткой и сохр
 		'предложена замена'
 	])
 		expect(text).toContain(item);
+});
+
+it('в ответе команды различает отказ проверки HTTPS, проверенный SSH и успешный опрос', async () => {
+	const status = {
+		stage: 'ready',
+		operation_id: 'a'.repeat(32),
+		support_id: '',
+		route: 'ssh',
+		ssh_checked: true,
+		published: false,
+		https: { status: 'pending', local: 'ok' },
+		workstation: 'failed',
+		issue: { source: 'workstation', stage: 'tcp', code: 'timeout', resource: '192.0.2.7:8443' },
+		problem: 'publish_failed',
+		invitation: 'MW1.hidden'
+	};
+	mockIPC((cmd, args) => {
+		if (cmd === 'vps_https') status.support_id = (args as { supportId: string }).supportId;
+		return status;
+	});
+	await expect(
+		desktopCommand('vps_https', { token: 'hidden', action: { kind: 'diagnose' } })
+	).resolves.toEqual(status);
+	await desktopCommand('vps_status');
+	const { text, selected } = supportReport(
+		'vps',
+		'failure',
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		{
+			operation: status.support_id,
+			cause: status.issue
+		}
+	);
+	expect(text).toContain('pending');
+	expect(text).toContain('failed');
+	expect(text).toContain('ssh');
+	expect(text).toContain('tcp/timeout');
+	expect(text).not.toMatch(/выполнено|hidden|vps_status/);
+	expect(selected.at(-1)?.failed).toBe(true);
+	expect(supportReport().selected.at(-1)?.failed).toBe(false);
+});
+
+it('показывает локальный отказ сервера без выдуманной проверки с рабочего места', async () => {
+	mockIPC((_cmd, args) => ({
+		support_id: (args as { supportId: string }).supportId,
+		problem: null,
+		route: 'ssh',
+		workstation: 'unchecked',
+		https: { status: 'confirmed', local: 'failed' }
+	}));
+	await desktopCommand('vps_https');
+	const { selected, text } = supportReport('vps', 'failure');
+	expect(selected.at(-1)?.failed).toBe(true);
+	expect(text).toContain('local=failed');
+	expect(text).toContain('workstation=unchecked');
+	expect(text).not.toMatch(/выполнено|tcp\/timeout/);
+});
+
+it('удаление реквизитов получает свой номер, не приписывает предыдущей попытке старый отказ', async () => {
+	const previous = 'a'.repeat(32);
+	let request: string | undefined;
+	mockIPC((_cmd, args) => {
+		request = (args as { supportId?: string }).supportId;
+		return { support_id: previous, problem: 'publish_failed', remembered: false };
+	});
+	await desktopCommand('vps_forget', { operationId: 'transfer' });
+	const { selected, text } = supportReport();
+	expect(selected.at(-1)?.operation).not.toBe(previous);
+	expect(request).toMatch(/^[a-f0-9]{32}$/);
+	expect(selected.at(-1)?.operation).toBe(request);
+	expect(selected.at(-1)?.failed).toBe(false);
+	expect(text).not.toContain('publish_failed');
+	mockIPC(() => Promise.reject('store_locked'));
+	await expect(desktopCommand('vps_forget', { operationId: 'transfer' })).rejects.toThrow();
+	const failure = supportReport().selected.at(-1);
+	expect(failure?.operation).not.toBe(request);
+	expect(failure?.failed).toBe(true);
+});
+
+it('открытие SSH не выдаёт старый отказ публикации за новый', async () => {
+	mockIPC(() => ({
+		support_id: 'a'.repeat(32),
+		problem: 'publish_failed',
+		workstation: 'failed',
+		route: 'ssh',
+		published: false,
+		https: { status: 'pending', local: 'ok' }
+	}));
+	await desktopCommand('vps_https', { action: { kind: 'open_ssh', review_id: 'hidden' } });
+	const { selected, text } = supportReport();
+	expect(selected.some((e) => e.failed)).toBe(false);
+	expect(text).not.toMatch(/publish_failed|hidden/);
+});
+
+it('успешный опрос состояния не подменяет утраченную попытку свежей записью или повторной проблемой', async () => {
+	const operation = '1'.repeat(32);
+	mockIPC(() => ({
+		support_id: operation,
+		operation_id: operation,
+		problem: 'publish_failed',
+		stage: 'ready'
+	}));
+	await desktopCommand('vps_status');
+	await desktopCommand('vps_status');
+	const report = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation
+	});
+	expect(report.text).toContain('История этой попытки недоступна');
+	expect(supportReport().selected.filter((e) => e.failed)).toHaveLength(0);
 });

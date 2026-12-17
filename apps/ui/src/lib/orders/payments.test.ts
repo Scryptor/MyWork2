@@ -217,8 +217,8 @@ it('revision grows on add and remove and each snapshot emits its own sums', asyn
 	expect(p.revision).toBe(2);
 	expect(events.emitOrderPaid.mock.calls).toEqual([
 		[7, { paid: 0, prepayment: 0, settlement: null, order_version: 1 }],
-		[7, { paid: 150_000, prepayment: 150_000, settlement: null, order_version: 1 }],
-		[7, { paid: 0, prepayment: 0, settlement: null, order_version: 1 }]
+		[7, { paid: 150_000, prepayment: 150_000, settlement: null, order_version: 1, written: true }],
+		[7, { paid: 0, prepayment: 0, settlement: null, order_version: 1, written: true }]
 	]);
 });
 
@@ -296,6 +296,7 @@ it('ручная сверка при закрытом хранилище нах�
 	await expect(state.add(input)).rejects.toThrow();
 	await state.load();
 	expect(state.notice).toContain('отменён');
+	expect(events.emitOrderPaid).toHaveBeenCalledWith(7, expect.objectContaining({ written: true }));
 	expect(api.addOrderPayment).toHaveBeenCalledOnce();
 });
 

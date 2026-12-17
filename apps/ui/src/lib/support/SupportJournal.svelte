@@ -16,6 +16,8 @@
 	import { creatorTelegram, creatorVk } from './contacts.js';
 	import {
 		onSupportReset,
+		primaryProblem,
+		type Attempt,
 		snapshot,
 		problems,
 		type Snapshot,
@@ -30,17 +32,20 @@
 	let {
 		section = 'all',
 		version,
-		label = t.title
-	}: { section?: SupportSection; version?: string; label?: string } = $props();
+		label,
+		attempt
+	}: { section?: SupportSection; version?: string; label?: string; attempt?: Attempt } = $props();
 
 	const sections = (Object.keys(t.sections) as SupportSection[]).map((value) => ({
 		value,
 		label: t.sections[value]
 	}));
-	const periods = (Object.keys(t.periods) as SupportPeriod[]).map((value) => ({
-		value,
-		label: t.periods[value]
-	}));
+	const periods = $derived(
+		(Object.keys(t.periods) as SupportPeriod[]).map((value) => ({
+			value,
+			label: value === 'failure' && pinned ? t.attempt : t.periods[value]
+		}))
+	);
 
 	let selected = $state<SupportSection>('all');
 	let period = $state<SupportPeriod>('recent');
@@ -51,6 +56,7 @@
 	let action = 0;
 	let data = $state.raw<Snapshot>();
 	let issue = $state<string>();
+	let pinned = $state(false);
 	let controller: AbortController | undefined;
 	let busy = $state(false);
 	const failures = $derived(
@@ -81,7 +87,12 @@
 		busy = false;
 	}
 
-	async function show(next: SupportSection, range?: SupportPeriod, choice?: string) {
+	async function show(
+		next: SupportSection,
+		range?: SupportPeriod,
+		choice?: string,
+		selection?: Attempt
+	) {
 		controller?.abort();
 		const active = new AbortController();
 		controller = active;
@@ -97,9 +108,12 @@
 		function render(source: Snapshot) {
 			data = { ...source };
 			const candidates = problems(source, next);
-			period = range ?? (candidates.length ? 'failure' : 'recent');
-			issue = candidates.find((e) => e.id === choice)?.id ?? candidates[0]?.id;
-			report = supportReport(next, period, version, source, issue);
+			pinned = !!selection;
+			period = selection ? 'failure' : (range ?? (candidates.length ? 'failure' : 'recent'));
+			issue = selection
+				? primaryProblem(source, selection)?.id
+				: (candidates.find((e) => e.id === choice)?.id ?? candidates[0]?.id);
+			report = supportReport(next, period, version, source, issue, undefined, selection);
 			return report;
 		}
 		render(local);
@@ -121,7 +135,7 @@
 				]);
 				if (signal.aborted) return;
 				local.notices.push(...notices);
-				report = supportReport(next, period, version, local, issue, messages);
+				report = supportReport(next, period, version, local, issue, messages, selection);
 			}
 		} catch {
 			if (!signal.aborted) {
@@ -164,7 +178,9 @@
 	}
 </script>
 
-<Button icon={FileText} onclick={() => show(section)}>{label}</Button>
+<Button icon={FileText} onclick={() => show(section, undefined, undefined, attempt)}
+	>{label ?? (attempt ? t.attempt : t.title)}</Button
+>
 
 <Dialog
 	bind:open={
@@ -186,11 +202,11 @@
 				/>
 				<Select
 					label={t.period}
-					items={periods.filter((item) => item.value !== 'failure' || failures.length)}
+					items={periods.filter((item) => item.value !== 'failure' || failures.length || pinned)}
 					bind:value={() => period, (value) => show(selected, value ?? period)}
 				/>
 			</div>
-			{#if period === 'failure' && failures.length > 1}
+			{#if period === 'failure' && (failures.length > 1 || (pinned && !issue && failures.length))}
 				<Select
 					label="Проблема"
 					items={failures}

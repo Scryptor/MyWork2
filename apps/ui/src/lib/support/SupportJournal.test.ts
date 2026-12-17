@@ -108,6 +108,7 @@ it('ошибка скачивания оставляет возможность 
 	};
 	render(SupportJournal);
 	await user.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
 	await user.click(button('Сохранить журнал (.txt)'));
 	expect(await screen.findByText(/Не удалось начать загрузку/)).toBeVisible();
 	expect(screen.queryByText(/secret/)).toBeNull();
@@ -248,4 +249,61 @@ it.each(['/capture', '/pair'])('не читает архив и серверны
 	} finally {
 		history.replaceState(null, '', '/');
 	}
+});
+
+it('после перезапуска находит точную попытку по номеру, отделяет проверку с компьютера от пробного запуска и новой ошибки', async () => {
+	const operation = '1'.repeat(32);
+	const entries = [
+		'Connection refused',
+		'Проверка · workstation · tcp/timeout · 192.0.2.7:8443 · <b>текст</b>',
+		'publish_failed',
+		'Посторонняя ошибка'
+	].map((message, i) => ({
+		id: String(i),
+		operation: i === 3 ? '2'.repeat(32) : operation,
+		at: Date.now(),
+		failed: true,
+		section: 'vps',
+		message
+	}));
+	vi.stubGlobal('__TAURI_INTERNALS__', {
+		invoke: vi.fn().mockResolvedValue({ entries, os: 'Linux', version: '0.2.2', run: 'new' })
+	});
+	render(SupportJournal, {
+		section: 'vps',
+		attempt: { operation, cause: { source: 'workstation', stage: 'tcp', code: 'timeout' } }
+	});
+	await userEvent.click(button('Журнал этой попытки'));
+	await waitFor(() => expect(preview().value).toContain('Connection refused'));
+	expect(preview().value.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
+	expect(preview().value).toContain('<b>текст</b>');
+	expect(preview().value).not.toContain('Посторонняя ошибка');
+	expect(screen.getByRole('combobox', { name: 'Проблема' })).toHaveTextContent('tcp/timeout');
+});
+it('после входа показывает итог HTTPS отдельно от пробного отказа и ответа команды', async () => {
+	const operation = 'a'.repeat(32);
+	const entries = [
+		{ failed: true, message: 'Проверка · workstation · tcp/refused · 192.0.2.7:8443' },
+		{ failed: false, message: 'HTTPS · confirmed · SSH', httpsResult: true },
+		{ failed: false, message: 'vps_https · ответ получен' }
+	].map((e, i) => ({ ...e, id: String(i), operation, at: Date.now(), section: 'vps' }));
+	vi.stubGlobal('__TAURI_INTERNALS__', {
+		invoke: vi.fn().mockResolvedValue({ entries, os: 'Linux', version: '0.2.2', run: 'new' })
+	});
+	render(SupportJournal, { section: 'vps', attempt: { operation } });
+	await userEvent.click(button('Журнал этой попытки'));
+	await waitFor(() => expect(preview().value).toContain('tcp/refused'));
+	const header = preview().value.split('\n\n')[0];
+	expect(header).toContain('confirmed');
+	expect(header).not.toMatch(/Первичная причина|tcp\/refused/);
+	expect(preview().value).toContain('ответ получен');
+});
+
+it('при потере истории не подставляет чужую ошибку и оставляет ручной выбор проблемы', async () => {
+	recordSupport('vpsFailed');
+	render(SupportJournal, { section: 'vps', attempt: { operation: 'a'.repeat(32) } });
+	await userEvent.click(button('Журнал этой попытки'));
+	expect(preview().value).toContain('История этой попытки недоступна');
+	expect(preview().value).not.toContain('Последняя проблема');
+	expect(screen.getByRole('combobox', { name: 'Проблема' })).toBeVisible();
 });

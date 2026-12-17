@@ -1,6 +1,7 @@
 //! Установка и обслуживание отдельной мастерской на VPS.
 mod agent;
 mod diagnostics;
+mod inspection;
 mod keys;
 mod release;
 mod secrets;
@@ -23,6 +24,17 @@ pub(crate) fn valid_id(value: &str) -> bool {
 }
 mod transport;
 pub(crate) use transport::Transport;
+
+/// Туннель возвращает исходную причину для журнала. Даже когда сам
+/// журнал закрыт до авторизации, смена закреплённого ключа видна в окне.
+pub(crate) fn connection_error(message: &str) -> &'static str {
+    if ssh::error_code(message) == "host_changed" {
+        "host_changed"
+    } else {
+        "needs_connection"
+    }
+}
+
 mod profile;
 mod reconnect;
 mod remote;
@@ -32,22 +44,39 @@ fn new_id() -> Result<String, String> {
     getrandom::fill(&mut bytes).map_err(|_| "invalid")?;
     Ok(hex::encode(bytes))
 }
+pub(crate) use inspection::Issue;
+use inspection::{Action, Https, Inspection, Review, Selection};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize)]
 pub(crate) struct Status {
     operation_id: String,
     ip: String,
     stage: String,
+    can_cancel: bool,
+    can_reinspect: bool,
+    verify_staging: bool,
     remembered: bool,
     published: bool,
     address: Option<String>,
     code: Option<String>,
     invitation: Option<String>,
+    certificate_expires: Option<i64>,
     version: Option<String>,
     free_bytes: Option<u64>,
     sent_bytes: Option<u64>,
     total_bytes: Option<u64>,
     problem: Option<String>,
+    inspection: Option<Box<Inspection>>,
+    https: Option<Box<Https>>,
+    issue: Option<Box<Issue>>,
+    support_id: Option<String>,
+    previous_support_id: Option<String>,
+    route: Option<Route>,
+    ssh_checked: bool,
+    ssh_restart_required: bool,
+    workstation: Workstation,
+    review_id: Option<String>,
+    actions: Vec<&'static str>,
     backup_at: Option<String>,
     update_version: Option<String>,
 }
@@ -76,6 +105,7 @@ struct Draft {
     session: [u8; 32],
     key: Option<PathBuf>,
     connection: Option<Remote>,
+    review_id: Option<String>,
     existing: bool,
 }
 
@@ -87,6 +117,7 @@ pub(crate) struct Controller {
     cancelled: AtomicBool,
     progress: Mutex<Option<([u8; 32], Status)>>,
     hold: Mutex<Option<VpsHold>>,
+    review: Mutex<Option<Review>>,
 }
 
 impl Controller {
@@ -98,7 +129,10 @@ impl Controller {
         }
     }
     fn set(&self, token: Option<&str>, p: &Profile, stage: &str) -> Status {
-        let view = p.status(stage);
+        let mut view = p.status(stage);
+        if locked(&self.hold).is_some() {
+            view.actions.clear();
+        }
         *locked(&self.progress) = Some((session_key(token), view.clone()));
         view
     }
@@ -110,7 +144,43 @@ impl Controller {
     }
 
     async fn job(&self, net: &Network, token: Option<&str>, id: &str) -> Result<Profile, String> {
-        let p = Profile::read(net.vps_dir())?
+        let p = self.status_job(net, token, id).await?;
+        if p.phase == Phase::Active && net.vps_core().is_ok() {
+            return Err("denied".into());
+        }
+        Ok(p)
+    }
+
+    /// При удержании исходной базы её сеанс позволяет только прочесть
+    /// ход уже принятой установки и перейти ко входу на новом сервере.
+    async fn status_job(
+        &self,
+        net: &Network,
+        token: Option<&str>,
+        id: &str,
+    ) -> Result<Profile, String> {
+        if net.vps_core().is_ok() {
+            return self.authorized_profile(net, token, id).await;
+        }
+        crate::support::maintenance(async {
+            let checked = self.authorized_profile(net, token, id).await;
+            let database = checked
+                .as_ref()
+                .ok()
+                .and_then(|_| crate::support::maintenance_profile());
+            self.retire_stale_review(token, id, database.as_deref());
+            checked
+        })
+        .await
+    }
+
+    async fn authorized_profile(
+        &self,
+        net: &Network,
+        token: Option<&str>,
+        id: &str,
+    ) -> Result<Profile, String> {
+        let mut p = Profile::read(net.vps_dir())?
             .filter(|p| p.id == id)
             .ok_or("denied")?;
         let held = locked(&self.hold).is_some();
@@ -123,19 +193,44 @@ impl Controller {
             }
             net.vps_local(token, p.transfer).await?;
         } else {
-            net.vps_access(token, p.transfer, id).await?;
+            let peer = net.vps_peer().await;
+            if p.phase == Phase::Active
+                && peer.as_ref().is_none_or(|peer| !owner(net.vps_dir(), peer))
+            {
+                return Err("denied".into());
+            }
+            if let Some(peer) = peer.as_ref()
+                && p.phase == Phase::Active
+            {
+                p.route = Some(if matches!(peer.vps, Some(Transport::Private { .. })) {
+                    Route::Ssh
+                } else {
+                    Route::Https
+                });
+            }
+            if let Err(error) = net.vps_access(token, p.transfer, id).await {
+                // На публичном маршруте не открываем доступ при отказе в правах.
+                // При потере связи проверяем ту же сессию через закреплённый SSH.
+                if !matches!(error.as_str(), "needs_connection" | "wrong_server")
+                    || p.route != Some(Route::Https)
+                {
+                    return Err(error);
+                }
+                let remote = self.remote(&p).await?;
+                p.private_peer(&remote)
+                    .vps_rights(token.ok_or("denied")?, id)
+                    .await?;
+            }
+            if p.phase == Phase::Active {
+                p.ssh_restart_required = net.ssh_restart_required(id).await;
+            }
         }
         Ok(p)
     }
 
-    async fn remote(&self, p: &Profile) -> Result<Remote, String> {
-        if let Some(r) = locked(&self.active)
-            .as_ref()
-            .filter(|r| r.session.proof == p.proof)
-            .cloned()
-        {
-            return Ok(r);
-        }
+    async fn saved_session(
+        p: &Profile,
+    ) -> Result<(Arc<ssh::SshSession>, keys::Credential), String> {
         if !p.remembered {
             return Err("needs_connection".into());
         }
@@ -145,11 +240,26 @@ impl Controller {
         let session = ssh::connect(&p.proof, &credential)
             .await
             .map_err(|e| ssh::error_code(&e))?;
+        Ok((Arc::new(session), credential))
+    }
+
+    async fn remote(&self, p: &Profile) -> Result<Remote, String> {
+        {
+            let mut active = locked(&self.active);
+            if let Some(r) = active
+                .as_ref()
+                .filter(|r| r.session.proof == p.proof && !r.session.closed())
+            {
+                return Ok(r.clone());
+            }
+            *active = None;
+        }
+        let (session, credential) = Self::saved_session(p).await?;
         let sudo = match &credential {
             keys::Credential::Password(password) => Some(password.clone()),
             _ => None,
         };
-        let remote = Remote::new(Arc::new(session), sudo).await?;
+        let remote = Remote::new(session, sudo).await?;
         *locked(&self.active) = Some(remote.clone());
         Ok(remote)
     }
@@ -170,7 +280,9 @@ impl Draft {
     }
 }
 mod maintenance;
+mod publication;
 pub(crate) use maintenance::*;
+pub(crate) use publication::*;
 pub(crate) mod return_local;
 pub(crate) use return_local::*;
 
@@ -186,7 +298,7 @@ pub(crate) fn owner(data: &std::path::Path, peer: &crate::network::Peer) -> bool
     let Ok(Some(profile)) = Profile::read(data) else {
         return false;
     };
-    if profile.id != transport.id() || profile.address() != peer.address || profile.can_cancel() {
+    if profile.id != transport.id() || profile.can_cancel() {
         return false;
     }
     match transport {
@@ -194,7 +306,9 @@ pub(crate) fn owner(data: &std::path::Path, peer: &crate::network::Peer) -> bool
             tunnel.proof == profile.proof && tunnel.port == profile.api_port
         }
         Transport::Public { root, .. } => {
-            profile.root.as_ref() == Some(root) && profile.phase == Phase::Active
+            profile.root.as_ref() == Some(root)
+                && profile.phase == Phase::Active
+                && profile.address() == peer.address
         }
     }
 }

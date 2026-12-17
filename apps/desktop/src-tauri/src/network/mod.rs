@@ -227,6 +227,8 @@ pub(crate) struct Network {
 
 struct Session {
     settings: Settings,
+    // Реле сохраняет тот же источник окна до перезапуска, даже после смены маршрута.
+    vps_relay: Option<(String, [u8; 16])>,
     host: Option<Host>,
     pending: Option<Peer>,
     problem: Option<String>,
@@ -245,6 +247,25 @@ async fn local_actor(core: &Core, token: &str) -> Result<mw_core::Actor, String>
 }
 
 impl Network {
+    pub(crate) async fn client_listener(
+        &self,
+        local_port: Option<u16>,
+    ) -> Result<(Peer, tokio::net::TcpListener), mw_server::ServerError> {
+        let mut state = self.state.lock().await;
+        let peer = state.settings.peer.clone().ok_or_else(|| {
+            mw_server::ServerError::Config("Не удалось определить адрес мастерской".into())
+        })?;
+        let listener = state
+            .settings
+            .client_listener(&self.data, &peer, local_port)
+            .await?;
+        state.vps_relay = peer
+            .vps
+            .as_ref()
+            .map(|vps| (vps.id().into(), peer.profile()));
+        Ok((peer, listener))
+    }
+
     pub(crate) fn change_mode(&self) -> Result<OwnedMutexGuard<()>, String> {
         self.mode_change
             .clone()
@@ -296,6 +317,7 @@ impl Network {
     ) -> Arc<Self> {
         let mut state = Session {
             settings,
+            vps_relay: None,
             host: None,
             pending: None,
             problem: None,

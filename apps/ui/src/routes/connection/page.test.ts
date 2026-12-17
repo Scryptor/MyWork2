@@ -172,3 +172,16 @@ it('журнал доступен при отказе подключения и 
 	await userEvent.click(screen.getByRole('button', { name: 'Журнал для поддержки' }));
 	expect(await screen.findByRole('textbox', { name: 'Содержимое файла' })).toBeVisible();
 });
+
+it('при занятом порте после SSH не предлагает бросить базу или повторно запустить службу', async () => {
+	unlock.mockRejectedValueOnce('start_required').mockRejectedValueOnce('occupied');
+	render(Connection);
+	await open();
+	await submit();
+	expect(screen.getByText(/сертификат.*HTTPS/i)).toBeVisible();
+	await userEvent.type(screen.getByLabelText('Пароль SSH'), 'example');
+	await userEvent.click(screen.getByRole('button', { name: 'Запустить MyWork на VPS' }));
+	expect(await screen.findByRole('alert')).toHaveTextContent(/внутренний порт/i);
+	expect(screen.queryByText(/свободный VPS/)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Запустить MyWork на VPS' })).toBeNull();
+});

@@ -1,5 +1,5 @@
 use super::*;
-use crate::vps::{identity::invitation, valid_id};
+use crate::vps::{connection_error, identity::invitation, valid_id};
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
@@ -52,8 +52,10 @@ impl Peer {
     }
 
     pub(super) fn support_profile(&self, headers: &axum::http::HeaderMap) -> Option<String> {
-        let scope = headers.get("x-mw-support-scope")?.to_str().ok()?;
-        valid_id(scope).then(|| format!("{}{scope}", self.support_prefix()))
+        let mut values = headers.get_all("x-mw-support-scope").iter();
+        let scope = values.next()?.to_str().ok()?;
+        (valid_id(scope) && values.next().is_none())
+            .then(|| format!("{}{scope}", self.support_prefix()))
     }
 
     pub(super) async fn finish_inspection(&mut self) -> Result<(), String> {
@@ -108,18 +110,15 @@ impl Network {
             core.check_support_access(&actor).ok()?;
             return Some(core.support_scope());
         }
-        let token = token?;
+        let token = token.filter(|s| !s.is_empty())?;
         let peer = self.vps_peer().await?;
-        let request = Request::get("/api/v1/vps/access")
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .ok()?;
-        peer.verify_vps().await.ok()?;
-        let response = relay::send(&peer, request).await.ok()?;
-        if response.status() != StatusCode::NO_CONTENT {
+        let profile = peer.access_profile(token).await.ok()??;
+        if self.vps_peer().await?.profile() != peer.profile()
+            || profile.starts_with("vps-legacy-") && !crate::vps::owner(self.vps_dir(), &peer)
+        {
             return None;
         }
-        peer.support_profile(response.headers())
+        Some(profile)
     }
 
     pub(crate) fn vps_dir(&self) -> &Path {
@@ -132,6 +131,16 @@ impl Network {
 
     pub(crate) async fn vps_peer(&self) -> Option<Peer> {
         self.state.lock().await.settings.peer.clone()
+    }
+
+    pub(crate) async fn ssh_restart_required(&self, id: &str) -> bool {
+        let state = self.state.lock().await;
+        let (Some((active, profile)), Some(peer)) = (&state.vps_relay, &state.settings.peer) else {
+            return false;
+        };
+        active == id
+            && matches!(&peer.vps, Some(Transport::Private { install_id, .. }) if install_id == id)
+            && *profile != peer.profile()
     }
 
     pub(crate) async fn vps_local(
@@ -173,25 +182,62 @@ impl Network {
         }
         let token = token.filter(|s| !s.is_empty()).ok_or("denied")?;
         let peer = self.vps_peer().await.ok_or("denied")?;
-        if peer.vps.as_ref().is_none_or(|v| v.id() != install_id) {
+        peer.vps_rights(token, install_id).await
+    }
+}
+
+impl Peer {
+    pub(crate) async fn vps_rights(&self, token: &str, install_id: &str) -> Result<(), String> {
+        if token.is_empty() || self.vps.as_ref().is_none_or(|v| v.id() != install_id) {
             return Err("denied".into());
         }
-        peer.verify_vps().await.map_err(|_| "needs_connection")?;
+        let profile = self.access_profile(token).await?;
+        crate::support::authorize_maintenance(profile)
+    }
+
+    async fn access_profile(&self, token: &str) -> Result<Option<String>, String> {
+        let (version, scope) = relay::verified_server(self).await.map_err(|error| {
+            if identity_error(&error) {
+                "wrong_server"
+            } else {
+                connection_error(&error)
+            }
+        })?;
         let req = Request::get("/api/v1/vps/access")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())
             .map_err(|_| "denied")?;
-        if relay::send(&peer, req)
+        let response = relay::send(self, req)
             .await
-            .map_err(|_| "needs_connection")?
-            .status()
-            != StatusCode::NO_CONTENT
-        {
+            .map_err(|error| connection_error(&error))?;
+        if response.status() != StatusCode::NO_CONTENT {
             return Err("denied".into());
         }
-        Ok(())
+        let headers = response.headers();
+        if scope.as_ref() != headers.get("x-mw-support-scope") {
+            return Err("denied".into());
+        }
+        // Эти выпуски уже проверяли право управления VPS, но не передавали номер
+        // базы. Владельцу доступны только технические события своей установки.
+        if matches!(
+            version.as_str(),
+            "0.1.6" | "0.1.7" | "0.1.8" | "0.1.9" | "0.1.10" | "0.2.1" | "0.2.2"
+        ) {
+            let vps = self
+                .vps
+                .as_ref()
+                .filter(|v| valid_id(v.id()))
+                .ok_or("denied")?;
+            if scope.is_some() {
+                return Err("denied".into());
+            }
+            return Ok(Some(format!("vps-legacy-{}", vps.id())));
+        }
+        Ok(self.support_profile(headers))
     }
+}
 
+impl Network {
     pub(crate) async fn reserve_vps(
         &self,
         token: Option<&str>,

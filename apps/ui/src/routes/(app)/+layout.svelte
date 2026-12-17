@@ -52,6 +52,7 @@
 		createPaletteSearch,
 		loadRecent,
 		paletteGroups,
+		type PaletteOrder,
 		type PaletteResults
 	} from '#lib/app/palette.js';
 	import { recentIds } from '#lib/app/recent.js';
@@ -243,7 +244,7 @@
 	let paletteOpen = $state(false);
 	let paletteQuery = $state('');
 	let results = $state.raw<PaletteResults | null>(null);
-	let recent = $state.raw<OrderListItem[]>([]);
+	let recent = $state.raw<PaletteOrder[]>([]);
 	const search = createPaletteSearch(
 		{ listOrders, getOrder, listClients, listStock, listDevices },
 		{

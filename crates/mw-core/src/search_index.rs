@@ -22,8 +22,9 @@ use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_
 /// 2 — NFC и все телефоны клиента, 3 — ключи сортировки и фильтров заказа,
 /// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов,
 /// 7 — номер заказа партнёра или совместимые устройства в отдельных ветках,
-/// 8 — оба изменения вместе с ключами подбора запчастей.
-pub const SEARCH_INDEX_VERSION: i64 = 8;
+/// 8 — оба изменения вместе с ключами подбора запчастей,
+/// 9 — выполненные работы и внутренний комментарий заказа.
+pub const SEARCH_INDEX_VERSION: i64 = 9;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
@@ -71,6 +72,8 @@ pub(crate) fn order_search_text(m: &order::Model) -> String {
         &m.serial,
         &m.barcode,
         &m.malfunction,
+        &m.work_done,
+        &m.internal_comment,
         &m.color,
     ])
 }
@@ -283,5 +286,75 @@ impl Core {
         .await?;
         tx.commit().await?;
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientRef, NewClient, NewOrder, OrderFilter, OrderPatch, SystemClock};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn v8_orders_reindex_work_and_internal_comment_on_open() -> Result<(), CoreError> {
+        for (label, db) in mw_db::testing::all_backends().await {
+            let core = Core::open(db.clone(), Arc::new(SystemClock), "UTC").await?;
+            let admin = Actor::unrestricted("Тест");
+            let order = core
+                .create_order(
+                    &admin,
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Тестовый клиент".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Бренд".into(),
+                        model: "Пример".into(),
+                        malfunction: "Не включается".into(),
+                        internal_comment: "Вызвать курьера".into(),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let updated = core
+                .update_order(
+                    &admin,
+                    order.id,
+                    order.version,
+                    OrderPatch {
+                        work_done: Some("Замена экрана".into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let tx = core.begin_write().await?;
+            order::Entity::update_many()
+                .col_expr(order::Column::SearchText, Expr::value("старый индекс"))
+                .filter(order::Column::Id.eq(order.id))
+                .exec(&tx)
+                .await?;
+            put(&tx, VERSION_KEY, &json!(8)).await?;
+            tx.commit().await?;
+            let reopened = Core::open(db, Arc::new(SystemClock), "UTC").await?;
+            let rows = reopened
+                .list_orders(
+                    &admin,
+                    &OrderFilter {
+                        query: "КУРЬЕРА экран".into(),
+                        ..Default::default()
+                    },
+                    Default::default(),
+                    10,
+                    0,
+                )
+                .await?;
+            assert_eq!(rows.total, 1, "{label}");
+            assert_eq!(
+                (rows.items[0].id, rows.items[0].version),
+                (order.id, updated.version)
+            );
+        }
+        Ok(())
     }
 }

@@ -269,6 +269,10 @@ pub struct Output {
 }
 
 impl SshSession {
+    pub(super) fn closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
     /// Команду строит только код десктопа. Данные и секреты передаются через stdin.
     pub async fn exec(&self, command: &str, stdin: &[u8]) -> Result<Output, String> {
         timeout(Duration::from_secs(60 * 45), async {

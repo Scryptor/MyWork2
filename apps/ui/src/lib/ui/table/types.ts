@@ -24,7 +24,8 @@ export interface Column<Row> {
 	hiddenByDefault?: boolean;
 	/** Место новой колонки при обновлении сохранённого порядка. */
 	initialPosition?: { before: string } | { after: string };
-	cell: Snippet<[Row]>;
+	/** Несколько однотипных колонок могут использовать один шаблон и различаться по ключу. */
+	cell: Snippet<[Row, string]>;
 }
 
 export interface SortState {

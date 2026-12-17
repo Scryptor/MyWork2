@@ -2,7 +2,7 @@
 # Отдельный workspace: основной (`crates/*`) собирается и проверяется без WebKitGTK на Linux.
 [package]
 name = "mw-desktop"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "MIT"
 rust-version = "1.95"
@@ -58,6 +58,7 @@ zeroize = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = "0.7"
 base64 = "0.22"
+flate2 = "1"
 chrono = "0.4"
 # В Windows используем системную ассоциацию напрямую, без PowerShell.
 open = { version = "5", features = ["shellexecute-on-windows"] }

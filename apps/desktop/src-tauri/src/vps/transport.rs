@@ -32,7 +32,7 @@ impl Tunnel {
         id: &str,
     ) -> Result<impl AsyncRead + AsyncWrite + Send + Unpin + 'static, String> {
         let mut slot = self.client.lock().await;
-        if let Some(session) = slot.as_ref() {
+        if let Some(session) = slot.as_ref().filter(|s| !s.closed()) {
             // Не подменяем только что введённый способ входа сохранённым
             // при отказе открыть порт. Следующий запрос сможет подключиться заново.
             let channel = session.direct_tcpip(self.port).await;
@@ -41,6 +41,7 @@ impl Tunnel {
             }
             return channel;
         }
+        *slot = None;
         let credential = secrets::load(id, &self.proof).await?;
         let session = ssh::connect(&self.proof, &credential).await?;
         let channel = session.direct_tcpip(self.port).await?;

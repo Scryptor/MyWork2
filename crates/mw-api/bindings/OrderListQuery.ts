@@ -89,6 +89,18 @@ issued_from?: string,
  */
 issued_to?: string, 
 /**
+ * Ручные расходы сервиса равны нулю, независимо от запчастей.
+ */
+zero_expenses?: boolean, 
+/**
+ * Мастер не назначен.
+ */
+without_master?: boolean, 
+/**
+ * Выполненные работы ещё не записаны.
+ */
+without_work?: boolean, 
+/**
  * Только «давно готовые»; по умолчанию `false`.
  */
 stale_ready?: boolean, 

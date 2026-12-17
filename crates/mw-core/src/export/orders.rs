@@ -2,28 +2,20 @@
 
 use std::collections::HashMap;
 
-use mw_db::entity::{order, order_part, service_point, status};
+use mw_db::entity::{service_point, status};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::phone::format_phone;
 use mw_domain::settlement::SettlementKind;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::EntityTrait;
 
 use super::xlsx::{Cell, Column, Sheet, workbook};
 use super::{EXPORT_ROWS_MAX, ExportFile, XLSX_CONTENT_TYPE, dmy, ensure_rows};
-use crate::sql::ID_CHUNK;
 use crate::{Actor, Core, CoreError, OrderFilter, OrderListItem, OrderSettlement, OrderSort};
-
-/// Поля заказа, которых нет в строке списка.
-struct OrderExtras {
-    work_done: String,
-    extra_costs: i64,
-    warranty_text: String,
-}
 
 const ASCII_NAME: &str = "orders.xlsx";
 
-const COLUMNS: [&str; 30] = [
+const COLUMNS: [&str; 34] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -54,6 +46,10 @@ const COLUMNS: [&str; 30] = [
     "Уступка",
     "Согласовано к выплате за выкуп",
     "Стоимость услуг",
+    "Приёмщик",
+    "Выдал",
+    "Отметки",
+    "Себестоимость",
 ];
 
 fn overflow() -> CoreError {
@@ -65,54 +61,6 @@ fn optional(money: Option<Money>) -> Cell {
 }
 
 impl Core {
-    /// Стоимость запчастей (цена × количество) по заказам из списка.
-    async fn parts_cost(&self, ids: &[i64]) -> Result<HashMap<i64, i64>, CoreError> {
-        let mut sums: HashMap<i64, i64> = HashMap::new();
-        for chunk in ids.chunks(ID_CHUNK) {
-            for p in order_part::Entity::find()
-                .filter(order_part::Column::OrderId.is_in(chunk.iter().copied()))
-                .all(&self.db)
-                .await?
-            {
-                let line = p.price.checked_mul(p.quantity).ok_or_else(overflow)?;
-                let sum = sums.entry(p.order_id).or_default();
-                *sum = sum.checked_add(line).ok_or_else(overflow)?;
-            }
-        }
-        Ok(sums)
-    }
-
-    /// Остальные поля заказов, которых нет в строке списка. Берутся только нужные столбцы: пароль
-    /// и графический ключ устройства в выгрузку не попадают даже из памяти.
-    async fn order_extras(&self, ids: &[i64]) -> Result<HashMap<i64, OrderExtras>, CoreError> {
-        let mut map = HashMap::new();
-        for chunk in ids.chunks(ID_CHUNK) {
-            let rows: Vec<(i64, String, i64, String)> = order::Entity::find()
-                .select_only()
-                .columns([
-                    order::Column::Id,
-                    order::Column::WorkDone,
-                    order::Column::ExtraCosts,
-                    order::Column::WarrantyText,
-                ])
-                .filter(order::Column::Id.is_in(chunk.iter().copied()))
-                .into_tuple()
-                .all(&self.db)
-                .await?;
-            for (id, work_done, extra_costs, warranty_text) in rows {
-                map.insert(
-                    id,
-                    OrderExtras {
-                        work_done,
-                        extra_costs,
-                        warranty_text,
-                    },
-                );
-            }
-        }
-        Ok(map)
-    }
-
     /// Заказы файлом Excel: условия и порядок как у списка, без страниц; нужно право
     /// «Выгрузка». Больше `EXPORT_ROWS_MAX` строк — ошибка `rows`/`too_many_rows`.
     pub async fn export_orders_xlsx(
@@ -127,9 +75,6 @@ impl Core {
             .list_orders_capped(actor, filter, sort, max.saturating_add(1))
             .await?;
         ensure_rows(items.len(), EXPORT_ROWS_MAX)?;
-        let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-        let models = self.order_extras(&ids).await?;
-        let parts = self.parts_cost(&ids).await?;
         let statuses: HashMap<i64, String> = status::Entity::find()
             .all(&self.db)
             .await?
@@ -145,11 +90,7 @@ impl Core {
 
         let mut rows = Vec::with_capacity(items.len());
         for item in &items {
-            let model = models.get(&item.id).ok_or_else(|| {
-                CoreError::Internal(format!("заказ № {} пропал во время выгрузки", item.id))
-            })?;
-            let parts_cost = Money::from_kopecks(parts.get(&item.id).copied().unwrap_or(0));
-            rows.push(order_row(item, model, &statuses, &points, parts_cost)?);
+            rows.push(order_row(item, &statuses, &points)?);
         }
         let sheet = Sheet {
             name: "Заказы".into(),
@@ -174,12 +115,17 @@ impl Core {
 
 fn order_row(
     item: &OrderListItem,
-    m: &OrderExtras,
     statuses: &HashMap<i64, String>,
     points: &HashMap<i64, String>,
-    parts_cost: Money,
 ) -> Result<Vec<Cell>, CoreError> {
     let text = |s: &str| Cell::Text(s.to_owned());
+    let m = &item.details;
+    let flags = match (item.need_call, item.need_parts) {
+        (true, true) => "Позвонить, Заказать запчасть",
+        (true, false) => "Позвонить",
+        (false, true) => "Заказать запчасть",
+        (false, false) => "",
+    };
     let open = OrderSettlement::default();
     let settlement = item.settlement.as_ref().unwrap_or(&open);
     let totals = settlement.totals(item.final_price, item.urgency_fee, item.discount, item.paid)?;
@@ -214,15 +160,19 @@ fn order_row(
         Cell::Money(item.discount),
         Cell::Money(item.urgency_fee),
         Cell::Money(item.prepayment),
-        Cell::Money(Money::from_kopecks(m.extra_costs)),
-        Cell::Money(parts_cost),
+        Cell::Money(m.extra_costs),
+        Cell::Money(m.parts_cost),
         to_pay,
         Cell::Money(item.paid),
         remaining,
-        text(&m.warranty_text),
+        text(&m.warranty),
         text(&item.barcode),
         Cell::Money(settlement.waiver),
         Cell::Money(settlement.buyout),
         optional(totals.service_revenue),
+        text(item.received_by.as_ref().map_or("", |s| &s.name)),
+        text(item.issued_by.as_ref().map_or("", |s| &s.name)),
+        text(flags),
+        Cell::Money(m.costs),
     ])
 }

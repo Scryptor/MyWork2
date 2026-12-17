@@ -1,4 +1,6 @@
-import { onSessionReset, settleQueues } from '#lib/app/session-reset.js';
+import { onSupportReset, operationOf } from '#lib/support/journal.js';
+import { AddressChoice, validIp, canPublish, installable } from './access.svelte.js';
+import { settleQueues } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import {
 	vps,
@@ -10,17 +12,6 @@ import {
 import { errorCode, vpsError } from './errors.js';
 
 const t = ru.vps;
-
-function validIp(ip: string) {
-	const parts = ip.split('.');
-	return (
-		parts.length === 4 &&
-		parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255) &&
-		parts[0] !== '0' &&
-		parts[0] !== '127' &&
-		Number(parts[0]) < 224
-	);
-}
 
 function validZone(zone: string) {
 	try {
@@ -44,7 +35,9 @@ export class WizardState {
 	login = $state('');
 	port = $state('22');
 	remember = $state(true);
-	publish = $state(true);
+	choice = $state.raw<AddressChoice>();
+	docker = $state(false);
+	attempt = $state<string>();
 	method = $state<'password' | 'key'>('password');
 	password = $state('');
 	managedKey = $state(false);
@@ -86,21 +79,49 @@ export class WizardState {
 			(!this.needSudo || !!this.sudoPassword)
 	);
 
+	readonly ready = $derived(!!this.report && installable(this.report));
+	readonly offer = $derived(
+		this.ready && this.report?.actions?.includes('publish') && canPublish(this.report)
+	);
+	readonly needsDocker = $derived(this.report?.inspection?.docker === 'missing');
+	readonly canInstall = $derived.by(
+		() =>
+			this.ready &&
+			(!this.choice || !!this.choice.endpoint) &&
+			(!this.needsDocker || this.docker) &&
+			(!this.firstRun || this.validOwner)
+	);
+
+	chooseHttps() {
+		if (this.offer && !this.busy)
+			this.choice = new AddressChoice(this.ip.trim(), this.report!.inspection!);
+	}
+	retryCheck() {
+		if (this.busy) return;
+		this.report = undefined;
+		this.choice = undefined;
+		this.askPassword = true;
+		this.docker = false;
+		this.attempt = undefined;
+		this.error = '';
+	}
+
 	constructor(
 		firstRun: boolean,
 		oncancel: () => void,
 		profile?: VpsStatus,
 		onconfigured?: (status: VpsStatus) => void,
-		initialIp = ''
+		initialIp = '',
+		private readonly ondenied?: () => void,
+		private readonly ontrustlost?: (problem: string, attempt?: string) => void
 	) {
 		this.firstRun = firstRun;
 		this.oncancel = oncancel;
 		this.profile = profile;
 		this.onconfigured = onconfigured;
 		this.ip = profile?.ip ?? initialIp;
-		if (profile) this.publish = profile.published;
 		this.bridge = vps(firstRun);
-		this.unsubscribe = onSessionReset(() => {
+		this.unsubscribe = onSupportReset(() => {
 			this.dispose();
 			this.oncancel();
 		});
@@ -126,7 +147,12 @@ export class WizardState {
 
 	dispose() {
 		this.alive = false;
-		this.clearSecrets();
+		this.report = undefined;
+		this.proof = undefined;
+		this.status = undefined;
+		this.error = '';
+		this.choice = undefined;
+		this.resetCredential();
 		this.unsubscribe();
 	}
 
@@ -145,14 +171,21 @@ export class WizardState {
 	private async run(label: string, operation: () => Promise<void>) {
 		if (!this.alive || this.busy) return;
 		this.busy = label;
+		this.attempt = undefined;
 		this.error = '';
 		try {
 			await operation();
 		} catch (error) {
 			if (!this.alive) return;
 			const code = errorCode(error);
+			this.attempt = operationOf(error);
+			if (code === 'denied') this.ondenied?.();
+			if (code === 'host_changed' || code === 'host_unknown' || code === 'wrong_server')
+				this.ontrustlost?.(code, this.attempt);
 			if (code === 'denied' || code === 'host_changed' || code === 'host_unknown') {
 				this.resetCredential();
+				this.docker = false;
+				this.choice = undefined;
 				this.report = undefined;
 				this.proof = undefined;
 			}
@@ -167,7 +200,7 @@ export class WizardState {
 		return this.run(t.probing, async () => {
 			const proof = await this.bridge.probe(
 				{ ip: this.ip.trim(), login: this.login.trim(), port: Number(this.port) },
-				this.publish,
+				this.profile?.published ?? false,
 				this.profile?.operation_id
 			);
 			if (!this.alive) return;
@@ -237,6 +270,14 @@ export class WizardState {
 			);
 			if (!this.alive) return;
 			this.clearSecrets();
+			if (
+				report.problem ||
+				(report.issue && !report.status) ||
+				(!this.profile && !installable(report))
+			) {
+				this.report = report;
+				return;
+			}
 			if (this.profile) {
 				if (
 					!report.status ||
@@ -278,13 +319,21 @@ export class WizardState {
 			this.report = undefined;
 			this.proof = undefined;
 			this.confirmed = false;
+			this.docker = false;
+			this.choice = undefined;
 			if (!edit && this.alive) this.oncancel();
 		});
 	}
 
 	install() {
 		const proof = this.proof;
-		if (!proof || !this.report || (this.firstRun && !this.validOwner)) return;
+		const report = this.report;
+		if (!proof || !report?.review_id || !this.canInstall) return;
+		const approval = {
+			review_id: report.review_id,
+			install_docker: this.docker,
+			https: this.choice?.endpoint ?? null
+		};
 		return this.run(t.installing, async () => {
 			if (!this.firstRun && !(await settleQueues())) {
 				this.error = ru.network.unsaved;
@@ -300,12 +349,23 @@ export class WizardState {
 				: null;
 			this.clearSecrets();
 			try {
-				this.status = await this.bridge.install(proof.operation_id, owner);
+				const result = await this.bridge.install(proof.operation_id, owner, approval);
+				if (!this.alive) return;
+				if (result?.operation_id !== proof.operation_id || result.ip !== this.ip.trim())
+					throw new Error('wrong_server');
+				this.status = result;
 			} catch (error) {
 				// После потери ответа сверяем задание, не запускаем перенос второй раз.
 				if (!this.alive || errorCode(error) === 'denied') throw error;
 				const current = await this.bridge.status().catch(() => null);
-				if (current?.operation_id !== proof.operation_id) throw error;
+				if (!this.alive) return;
+				if (current?.operation_id !== proof.operation_id || current.ip !== this.ip.trim()) {
+					this.report = undefined;
+					this.proof = undefined;
+					this.choice = undefined;
+					this.docker = false;
+					throw error;
+				}
 				this.status = current;
 			}
 			if (this.alive) this.onconfigured?.(this.status);

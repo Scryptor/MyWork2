@@ -738,6 +738,7 @@ impl Core {
             }
         }
         let new = load(&tx).await?;
+        let rates_changed = changes.contains_key("master_percent");
         write_audit(
             &tx,
             now,
@@ -753,6 +754,9 @@ impl Core {
         )
         .await?;
         self.commit_with_settings(tx, Some(new)).await?;
+        if rates_changed {
+            self.order_updates.send_replace(());
+        }
         Ok(self.settings())
     }
 }

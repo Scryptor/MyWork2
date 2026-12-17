@@ -286,6 +286,33 @@ async fn personal_rates_at_issue_respect_zero_return_and_old_orders() -> Result<
             .order_report(&admin(), &ReportFilter::default())
             .await?;
         assert_eq!(report.master_percents, [0, 37, 42, 47, 60]);
+        let list = t
+            .core
+            .list_orders(
+                &admin(),
+                &mw_core::OrderFilter::default(),
+                mw_core::OrderSort {
+                    field: mw_core::OrderSortField::MasterPay,
+                    descending: true,
+                },
+                50,
+                0,
+            )
+            .await?;
+        assert_eq!(list.items[0].brand, "Личная");
+        assert_eq!(list.items.last().unwrap().brand, "Ноль");
+        assert!(
+            list_ids(
+                &t,
+                mw_core::OrderFilter {
+                    without_master: true,
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_empty(),
+            "В том числе назначен мастер без номера пользователя"
+        );
         let zero = t.core.order_report(&admin(), &brand_filter("Ноль")).await?;
         assert_eq!(zero.master_percent, 0);
         for (brand, pay) in [
@@ -305,6 +332,21 @@ async fn personal_rates_at_issue_respect_zero_return_and_old_orders() -> Result<
                 .totals;
             assert_eq!(totals.orders, 1);
             assert_eq!(totals.master_pay, rub(pay), "{}: {brand}", t.label);
+            let d = &list
+                .items
+                .iter()
+                .find(|row| row.brand == brand)
+                .unwrap()
+                .details;
+            assert_eq!(
+                d.master_pay,
+                Some(totals.master_pay),
+                "{}: {brand}",
+                t.label
+            );
+            if brand == "Без даты" {
+                assert_eq!(d.repair_days, None);
+            }
         }
     }
     Ok(())

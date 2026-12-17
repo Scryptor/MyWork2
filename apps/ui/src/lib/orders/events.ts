@@ -23,7 +23,10 @@ export function onOrderChanged(fn: Listener): () => void {
 }
 
 export type PaymentSums = Pick<OrderPayments, 'prepayment' | 'paid'> &
-	Partial<Pick<OrderPayments, 'settlement' | 'order_version'>>;
+	Partial<Pick<OrderPayments, 'settlement' | 'order_version'>> & {
+		/** Запись или её отмена подтверждена сервером, в том числе после обрыва связи. */
+		written?: boolean;
+	};
 type PaidListener = (orderId: number, sums: PaymentSums) => void;
 
 let paidListeners: PaidListener[] = [];
@@ -37,5 +40,19 @@ export function onOrderPaid(fn: PaidListener): () => void {
 	paidListeners = [...paidListeners, own];
 	return () => {
 		paidListeners = paidListeners.filter((listener) => listener !== own);
+	};
+}
+
+// Списание и возврат меняют себестоимость, версия самого заказа остаётся прежней.
+const partsListeners = new Set<() => void>();
+
+export function emitOrderPartsChanged(): void {
+	for (const listener of partsListeners) listener();
+}
+
+export function onOrderPartsChanged(fn: () => void): () => void {
+	partsListeners.add(fn);
+	return () => {
+		partsListeners.delete(fn);
 	};
 }

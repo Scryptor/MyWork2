@@ -25,6 +25,7 @@
 		columns,
 		rowId,
 		storageKey,
+		fallbackStorageKey,
 		visibleColumns,
 		oncolumnschange,
 		ariaLabel,
@@ -46,6 +47,8 @@
 		rowId: (r: Row) => RowId;
 		/** Column widths, order and visibility are kept on this device under this key. */
 		storageKey: string;
+		/** Прежние настройки устройства до первой персональной правки. */
+		fallbackStorageKey?: string;
 		visibleColumns?: string[];
 		oncolumnschange?: (ids: string[]) => void;
 		ariaLabel: string;
@@ -80,7 +83,7 @@
 
 	// Columns: what this device changed, saved at once.
 	let colPrefs = $derived.by(() => {
-		const saved = loadColumnPrefs(storageKey, columns);
+		const saved = loadColumnPrefs(storageKey, columns, fallbackStorageKey);
 		if (!visibleColumns) return saved;
 		const hidden = columns.filter((c) => !visibleColumns.includes(c.id)).map((c) => c.id);
 		return { ...saved, hidden };
@@ -541,7 +544,7 @@
 							{/if}
 							{#each visible as c (c.id)}
 								<div class="cell {c.align ?? 'start'}" role="gridcell">
-									<span class="text">{@render c.cell(row)}</span>
+									<span class="text">{@render c.cell(row, c.id)}</span>
 								</div>
 							{/each}
 							<div class="cell tail" aria-hidden="true"></div>

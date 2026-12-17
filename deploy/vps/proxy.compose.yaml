@@ -1,0 +1,34 @@
+# Прокси получает только ключ сервера, открытую цепочку и собственную конфигурацию.
+services:
+  proxy:
+    image: nginx:stable-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90
+    platform: linux/amd64
+    pull_policy: never
+    network_mode: host
+    labels: {io.mywork.installation: "${MW_VPS_ID:?}"}
+    user: "101:101"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # После перезагрузки запускать только после проверки приложения через systemd.
+    restart: "no"
+    entrypoint: ["/usr/sbin/nginx"]
+    command: ["-g", "daemon off;", "-c", "/run/mywork/proxy.conf"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
+    volumes:
+      - type: bind
+        source: ${MW_TLS:?}/chain.crt
+        target: /run/mywork/chain.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MW_TLS:?}/server.key
+        target: /run/mywork/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MW_TLS:?}/proxy.conf
+        target: /run/mywork/proxy.conf
+        read_only: true
+        bind: {create_host_path: false}

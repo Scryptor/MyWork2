@@ -10,7 +10,45 @@ const target = { ip: '203.0.113.42', port: 22, login: 'test-user' };
 const operationId = 'synthetic-id';
 const token = 'test-session';
 const proof = { operation_id: operationId, fingerprint: 'SHA256:synthetic', known: false };
-const report = { system: 'Ubuntu 24.04', free_bytes: 4096, transfer_bytes: 2048, remembered: true };
+const inspection = {
+	version: 1,
+	checked_at: 1700000000,
+	docker: 'compatible',
+	docker_setup: null,
+	engine_version: '29.0.0',
+	compose_version: '2.40.0',
+	running: 3,
+	stopped: 2,
+	services: [
+		{ port: 80, name: 'caddy' },
+		{ port: 443, name: 'caddy' },
+		{ port: 8443, name: null }
+	],
+	services_status: 'checked',
+	addresses: [
+		{ address: '192.168.10.15', network: '192.168.10.0/24' },
+		{ address: target.ip, network: '203.0.113.0/24' }
+	],
+	addresses_known: true,
+	http_port: 8080,
+	https_port: 18443,
+	proxy: 'none',
+	ufw: 'inactive'
+};
+const review_id = 'b'.repeat(32);
+const report = {
+	inspection,
+	actions: ['install', 'publish'],
+	review_id,
+	support_id: 'a'.repeat(32),
+	problem: null,
+	issue: null,
+	status: null,
+	system: 'Ubuntu 24.04',
+	free_bytes: 4096,
+	transfer_bytes: 2048,
+	remembered: true
+};
 const commands: [string, unknown][] = [];
 const probe = vi.fn();
 const check = vi.fn();
@@ -99,14 +137,11 @@ it('отдельно запрашивает IP из панели хостинг�
 	expect(screen.getByText('Шаг 2 из 4')).toBeVisible();
 	expect(screen.getByLabelText('IP сервера')).toHaveAttribute('readonly');
 	expect(screen.getByText(/SSH.*управления сервером/)).toBeVisible();
-	expect(screen.getByText(/приглашение/)).toBeVisible();
-	await fireEvent.click(screen.getByRole('checkbox', { name: /Сразу разрешить/ }));
-	expect(screen.getByText(/Пока доступ будет только/)).toBeVisible();
 	await click('Назад');
 	expect(screen.getByLabelText('IP сервера')).toHaveValue(target.ip);
 	await click('Далее');
 	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
-	expect(screen.getByRole('checkbox', { name: /Сразу разрешить/ })).not.toBeChecked();
+	expect(screen.queryByRole('checkbox', { name: /Сразу разрешить/ })).toBeNull();
 	expect(commands).toEqual([]);
 });
 
@@ -115,7 +150,7 @@ it('password_is_default — до сверки ключа не отправляе
 	await enter();
 	expect(screen.getByRole('radio', { name: 'Пароль' })).toBeChecked();
 	expect(screen.getByRole('checkbox', { name: /Запомнить доступ/ })).toBeChecked();
-	expect(screen.getByRole('checkbox', { name: /Сразу разрешить/ })).toBeChecked();
+	expect(screen.queryByRole('checkbox', { name: /Сразу разрешить/ })).toBeNull();
 	expect(commands).toEqual([]);
 	await click(verify);
 	expect(await screen.findByText(proof.fingerprint)).toBeVisible();
@@ -132,7 +167,7 @@ it('password_is_default — до сверки ключа не отправляе
 				token,
 				target,
 				transfer: true,
-				publish: true
+				publish: false
 			}
 		]
 	]);
@@ -148,6 +183,7 @@ it('password_is_default — до сверки ключа не отправляе
 		{
 			token,
 			operationId,
+			supportId: expect.stringMatching(/^[a-f0-9]{32}$/),
 			credential: { method: 'password', password: 'test-ssh' },
 			remember: true,
 			managedKey: false,
@@ -164,7 +200,10 @@ it('current_workshop_moves_without_file_picker — передаёт только
 	await toReport();
 	await click(move);
 	await waitFor(() => expect(install).toHaveBeenCalledOnce());
-	expect(commands.at(-1)).toEqual(['vps_install', { token, operationId, owner: null }]);
+	expect(commands.at(-1)).toEqual([
+		'vps_install',
+		{ token, operationId, owner: null, approval: { review_id, install_docker: false, https: null } }
+	]);
 	expect(key).not.toHaveBeenCalled();
 });
 
@@ -200,7 +239,7 @@ it('editing_target_invalidates_report — смена адреса, порта и
 			token,
 			target: { ip: '203.0.113.9', port: 2222, login: 'other-user' },
 			transfer: true,
-			publish: true
+			publish: false
 		}
 	]);
 	expect(install).not.toHaveBeenCalled();
@@ -364,7 +403,6 @@ it('после выхода не отправляет пароль даже пр
 it('при первом запуске создаёт отдельную учётную запись MyWork без переноса и токена', async () => {
 	render(Wizard, { oncancel, firstRun: true });
 	await enter();
-	await fireEvent.click(screen.getByRole('checkbox', { name: /Сразу разрешить/ }));
 	await click('Проверить сервер');
 	await click(confirm);
 	await screen.findByText(report.system);
@@ -379,16 +417,17 @@ it('при первом запуске создаёт отдельную учё�
 			publish: false
 		}
 	]);
-	expect(button('Установить')).toBeDisabled();
+	expect(button('Установить рядом')).toBeDisabled();
 	await fill('Логин владельца MyWork', 'owner');
 	await fill('Пароль MyWork', 'test-workshop');
-	await click('Установить');
+	await click('Установить рядом');
 	await waitFor(() => expect(install).toHaveBeenCalledOnce());
 	expect(commands.at(-1)).toEqual([
 		'vps_install',
 		{
 			token: null,
 			operationId,
+			approval: { review_id, install_docker: false, https: null },
 			owner: {
 				login: 'owner',
 				password: 'test-workshop',
@@ -471,7 +510,7 @@ it('не отправляет короткий пароль администра
 	await screen.findByText(report.system);
 	await fill('Логин владельца MyWork', 'owner');
 	await fill('Пароль MyWork', '123');
-	expect(button('Установить')).toBeDisabled();
+	expect(button('Установить рядом')).toBeDisabled();
 });
 
 it('после отказа SSH снова показывает пустое поле пароля, не запрашивая повторную сверку ключа', async () => {
@@ -506,3 +545,254 @@ it.each([
 		expect(install).not.toHaveBeenCalled();
 	}
 );
+
+it('Caddy и занятый 8443 оставляют SSH по умолчанию, выбор 18443 не меняет сервер до переноса', async () => {
+	await toReport();
+	expect(screen.getByText(/Caddy.*80.*443/)).toBeVisible();
+	expect(screen.getByText(/8443.*занят.*18443/)).toBeVisible();
+	expect(screen.getByText(/Только для меня по SSH/)).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Использовать 18443' })).toBeEnabled();
+	await click('Использовать 18443');
+	expect(screen.getByLabelText('Разрешённая сеть или IPv4')).toHaveValue('203.0.113.0/24');
+	expect(screen.getByText(/Сетевой экран Ubuntu выключен/)).toBeVisible();
+	expect(commands.map(([name]) => name)).toEqual(['vps_probe', 'vps_check']);
+	await click(move);
+	await waitFor(() =>
+		expect(commands.at(-1)).toEqual([
+			'vps_install',
+			{
+				token,
+				operationId,
+				owner: null,
+				approval: {
+					review_id,
+					install_docker: false,
+					https: { ip: target.ip, bind: target.ip, source: '203.0.113.0/24', https_port: 18443 }
+				}
+			}
+		])
+	);
+});
+it('после нового адреса удаляет выбор порта и не применяет прежнее согласие', async () => {
+	await toReport();
+	await click('Использовать 18443');
+	await click('Изменить подключение');
+	await screen.findByText('Шаг 1 из 4');
+	await fill('IP сервера', '203.0.113.9');
+	install.mockResolvedValueOnce({
+		operation_id: operationId,
+		ip: '203.0.113.9',
+		stage: 'paused',
+		published: false,
+		remembered: true
+	});
+	await click('Далее');
+	await fill('Пароль SSH', 'test-next');
+	check.mockResolvedValueOnce({
+		...report,
+		review_id: 'd'.repeat(32),
+		inspection: { ...inspection, https_port: 18444 }
+	});
+	await click(verify);
+	await click(confirm);
+	expect(await screen.findByRole('button', { name: 'Использовать 18444' })).toBeEnabled();
+	expect(screen.queryByRole('button', { name: 'Использовать 18443' })).toBeNull();
+	await click(move);
+	await waitFor(() =>
+		expect(commands.at(-1)).toMatchObject([
+			'vps_install',
+			{ approval: { review_id: 'd'.repeat(32), https: null } }
+		])
+	);
+});
+it('за NAT требует выбора местного адреса, проверяет маску и запрашивает отдельное согласие для всех IPv4', async () => {
+	check.mockResolvedValueOnce({
+		...report,
+		inspection: {
+			...inspection,
+			addresses: [inspection.addresses[0], { address: '192.168.9.4', network: '192.168.9.0/24' }]
+		}
+	});
+	await toReport();
+	await click('Использовать 18443');
+	expect(button(move)).toBeDisabled();
+	const select = screen.getByRole('combobox', { name: 'Местный адрес сервера' });
+	Element.prototype.scrollIntoView ??= () => {};
+	select.focus();
+	const { default: user } = await import('@testing-library/user-event');
+	await user.keyboard('{Enter}{Enter}');
+	const label = 'Разрешённая сеть или IPv4';
+	expect(screen.getByLabelText(label)).toHaveValue('192.168.10.0/24');
+	await fill(label, '192.168.10.15/24');
+	expect(button(move)).toBeDisabled();
+	await fill(label, '0.0.0.0/0');
+	expect(button(move)).toBeDisabled();
+	await fireEvent.click(screen.getByRole('checkbox', { name: /Все IPv4/ }));
+	expect(screen.getByText(/из интернета/)).toBeVisible();
+	await click(move);
+	await waitFor(() =>
+		expect(commands.at(-1)).toMatchObject([
+			'vps_install',
+			{ approval: { https: { ip: target.ip, bind: '192.168.10.15', source: '0.0.0.0/0' } } }
+		])
+	);
+});
+it('Docker отсутствует и проверка пакетов прошла — установка только с согласия', async () => {
+	check.mockResolvedValueOnce({
+		...report,
+		inspection: {
+			...inspection,
+			docker: 'missing',
+			engine_version: null,
+			compose_version: null,
+			running: 0,
+			stopped: 0
+		}
+	});
+	await toReport();
+	expect(button(move)).toBeDisabled();
+	await click('Установить Docker и продолжить');
+	expect(commands).toHaveLength(2);
+	await click(move);
+	await waitFor(() =>
+		expect(commands.at(-1)).toMatchObject(['vps_install', { approval: { install_docker: true } }])
+	);
+});
+it('нет HTTPS-портов — оставляет доступ через SSH', async () => {
+	check.mockResolvedValueOnce({
+		...report,
+		inspection: { ...inspection, https_port: null },
+		actions: ['install']
+	});
+	await toReport();
+	expect(screen.getByText(/нет свободного порта HTTPS/i)).toBeVisible();
+	expect(button(move)).toBeEnabled();
+	expect(screen.queryByRole('button', { name: /Использовать 184/ })).toBeNull();
+});
+it.each([
+	['docker', 'stopped', 'docker.service', /Docker остановлен/],
+	['docker', 'unknown', 'docker', /состояние Docker/],
+	['docker', 'incompatible', 'engine', /Docker.*28/],
+	['docker', 'package_conflict', 'containerd', /конфликт.*containerd/i],
+	['port', 'unavailable', 'http', /внутреннего HTTP/],
+	['ownership', 'foreign', 'mywork.service', /mywork.service/],
+	['disk', 'insufficient', '/var/lib/docker', /\/var\/lib\/docker.*2 КБ.*4 КБ/]
+] as const)(
+	'при %s/%s не предлагает установку и разрешает новую проверку',
+	async (stage, code, resource, hint) => {
+		check.mockResolvedValueOnce({
+			...report,
+			actions: [],
+			review_id: null,
+			problem: 'install_failed',
+			issue: {
+				stage,
+				code,
+				resource,
+				source: 'server',
+				expected: '4096',
+				actual: '2048',
+				checked_at: 1700000000
+			}
+		});
+		render(Wizard, { oncancel });
+		await enter();
+		await click(verify);
+		await click(confirm);
+		expect(await screen.findByRole('alert')).toHaveTextContent(hint);
+		expect(screen.queryByRole('button', { name: move })).toBeNull();
+		await click('Проверить после исправления');
+		await fill('Пароль SSH', 'test-ssh');
+		await click(verify);
+		expect(await screen.findByRole('button', { name: move })).toBeEnabled();
+		expect(commands.map(([name]) => name)).toEqual(['vps_probe', 'vps_check', 'vps_check']);
+	}
+);
+it.each([
+	{ inspection: null },
+	{ inspection: { ...inspection, version: 2 } },
+	{ review_id: null },
+	{ actions: ['unsafe'] },
+	{ actions: 'install' },
+	{ inspection: { ...inspection, docker: 'stopped' } }
+])('не разрешает установку без свежего осмотра %#', async (partial) => {
+	check.mockResolvedValueOnce({ ...report, ...partial });
+	render(Wizard, { oncancel });
+	await enter();
+	await click(verify);
+	await click(confirm);
+	expect(await screen.findByRole('button', { name: 'Проверить после исправления' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: move })).toBeNull();
+	expect(install).not.toHaveBeenCalled();
+});
+it('после входа по SSH объясняет отказ SFTP и открывает журнал этой проверки', async () => {
+	check.mockRejectedValueOnce('sftp_unavailable');
+	render(Wizard, { oncancel });
+	await enter();
+	await click(verify);
+	await click(confirm);
+	expect(await screen.findByRole('alert')).toHaveTextContent(/SSH.*SFTP/);
+	await click('Журнал этой попытки');
+	const text = screen.getByLabelText('Содержимое файла') as HTMLTextAreaElement;
+	expect(text.value).toContain((commands[1]![1] as { supportId: string }).supportId);
+	expect(text.value).not.toMatch(/test-ssh|test-session/);
+});
+it('смена токена после выбора порта закрывает старое предложение', async () => {
+	await toReport();
+	await click('Использовать 18443');
+	setToken('next', false, 2);
+	await waitFor(() => expect(screen.queryByRole('button', { name: move })).toBeNull());
+	expect(install).not.toHaveBeenCalled();
+});
+
+it('при неполной проверке пакетов не соглашается установить Docker', async () => {
+	check.mockResolvedValueOnce({
+		...report,
+		inspection: { ...inspection, docker: 'missing', docker_setup: 'unknown' }
+	});
+	render(Wizard, { oncancel });
+	await enter();
+	await click(verify);
+	await click(confirm);
+	expect(await screen.findByRole('button', { name: 'Проверить после исправления' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Установить Docker и продолжить' })).toBeNull();
+});
+
+it('после sudo и остановленного Docker запрашивает очищенные пароли перед повторной проверкой', async () => {
+	probe.mockResolvedValue({ ...proof, known: true });
+	check.mockRejectedValueOnce('sudo_required').mockResolvedValueOnce({
+		...report,
+		actions: [],
+		review_id: null,
+		problem: 'install_failed',
+		inspection: { ...inspection, docker: 'stopped' },
+		issue: {
+			source: 'server',
+			stage: 'docker',
+			code: 'stopped',
+			resource: 'docker.service',
+			expected: 'active',
+			actual: 'inactive',
+			checked_at: 1700000000
+		}
+	});
+	render(Wizard, { oncancel });
+	await enter();
+	await click(verify);
+	await screen.findByLabelText('Пароль sudo');
+	await fill('Пароль sudo', 'test-sudo');
+	await click('Проверить снова');
+	await click('Проверить после исправления');
+	expect(screen.getByLabelText('Пароль SSH')).toHaveValue('');
+	expect(screen.getByLabelText('Пароль sudo')).toHaveValue('');
+	await fill('Пароль sudo', 'next-sudo');
+	expect(button(verify)).toBeDisabled();
+	await fill('Пароль SSH', 'next-ssh');
+	await click(verify);
+	expect(await screen.findByRole('button', { name: move })).toBeEnabled();
+	expect(commands.at(-1)).toMatchObject([
+		'vps_check',
+		{ credential: { method: 'password', password: 'next-ssh' }, sudoPassword: 'next-sudo' }
+	]);
+	expect(install).not.toHaveBeenCalled();
+});

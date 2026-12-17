@@ -47,7 +47,29 @@ test('до настройки местной базы настольный ма�
 							args.credential?.method === 'password' &&
 							args.token === null
 						)
-							return { system: 'Ubuntu 24.04', free_bytes: 4096, remembered: true };
+							return {
+								system: 'Ubuntu 24.04',
+								free_bytes: 4096,
+								remembered: true,
+								inspection: {
+									version: 1,
+									docker: 'compatible',
+									http_port: 8080,
+									https_port: null,
+									services: [],
+									addresses: [],
+									services_status: 'checked',
+									addresses_known: true,
+									checked_at: 1700000000,
+									proxy: 'none',
+									running: 0,
+									stopped: 0,
+									ufw: 'inactive'
+								},
+								actions: ['install'],
+								review_id: 'a'.repeat(32),
+								support_id: 'b'.repeat(32)
+							};
 						if (name === 'vps_cancel' && args?.operationId === 'test') return null;
 						throw new Error('Неожиданный вызов Tauri ' + name);
 					}
@@ -57,7 +79,7 @@ test('до настройки местной базы настольный ма�
 		{ ip }
 	);
 	await page.goto('/setup');
-	await page.getByRole('button', { name: 'Начать на VPS' }).click();
+	await page.getByRole('button', { name: 'Свой сервер' }).click();
 	await expect(page.getByText('Шаг 1 из 4')).toBeVisible();
 	await expect(page.getByLabel('Логин SSH')).toHaveCount(0);
 	await page.getByLabel('IP сервера').fill(ip);
@@ -88,7 +110,7 @@ test('a new base opens the first run; «Начать с пустой базы» 
 	await page.goto('/orders');
 	await expect(page).toHaveURL(/\/setup$/);
 	await expect(page.getByRole('heading', { name: 'Первый запуск' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Начать на VPS' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Свой сервер' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /Перенести из MyWork 2/ })).toBeVisible();
 	await page.getByRole('button', { name: /Начать с пустой базы/ }).click();
 

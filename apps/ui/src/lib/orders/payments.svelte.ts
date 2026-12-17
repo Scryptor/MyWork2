@@ -115,7 +115,7 @@ export function createOrderPayments(
 		return answer;
 	}
 
-	function accept(answer: OrderPayments) {
+	function accept(answer: OrderPayments, written: boolean) {
 		snapshot = checked(answer);
 		error = null;
 		loading = false;
@@ -123,7 +123,8 @@ export function createOrderPayments(
 			paid: answer.paid,
 			prepayment: answer.prepayment,
 			settlement: answer.settlement,
-			order_version: answer.order_version
+			order_version: answer.order_version,
+			...(written ? { written } : {})
 		});
 	}
 
@@ -152,7 +153,7 @@ export function createOrderPayments(
 				void related.loadClient(related.editor.order.client_id);
 			}
 			if (active && mine === sequence) {
-				accept(answer);
+				accept(answer, result === 'recorded' || result === 'removed');
 				if (key && result && !adding && sameContext()) {
 					notice = t[result];
 					if (result !== 'unknown' || !lost) clearMarker(key);
@@ -175,7 +176,7 @@ export function createOrderPayments(
 			const answer = await operation();
 			if (!context.active()) return;
 			sequence += 1;
-			accept(answer);
+			accept(answer, true);
 			revision += 1;
 		});
 		writes = next.catch(() => {});

@@ -7,6 +7,7 @@ import { getToken } from '#lib/api/session.js';
 import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
+import type { VpsStatus } from './vps.js';
 import { causeText } from '#lib/support/sanitize.js';
 import {
 	withOperation,
@@ -47,7 +48,9 @@ const independentAttempts = new Set([
 	'check_network_ports',
 	'vps_unlock',
 	'vps_probe',
-	'vps_publish',
+	'vps_check',
+	'vps_https',
+	'vps_forget',
 	'vps_recheck',
 	'vps_backup',
 	'vps_verify_backup',
@@ -101,6 +104,29 @@ function diagnosticArgs(value: unknown, depth = 0): string {
 	return fields.filter(Boolean).join(' · ');
 }
 
+function httpsDetails(status: Partial<VpsStatus>) {
+	// После потери ответа в профиле могут оставаться сведения прошлого осмотра.
+	const https = status.https?.revision === null ? undefined : status.https;
+	const failed =
+		!!status.issue ||
+		status.workstation === 'failed' ||
+		https?.local === 'failed' ||
+		https?.rollback === 'failed';
+	const fields = [
+		['route', status.route],
+		['workstation', status.workstation],
+		['https', https?.status],
+		['local', https?.local],
+		['rollback', https?.rollback],
+		['problem', failed ? status.problem : null]
+	];
+	const details = fields
+		.filter(([, value]) => typeof value === 'string' && /^[a-z_]{1,32}$/.test(value))
+		.map(([key, value]) => key + '=' + value)
+		.join(' · ');
+	return { failed, details };
+}
+
 export async function desktopCommand<T = void>(command: string, args?: InvokeArgs): Promise<T> {
 	if (!isTauri()) throw new Error(ru.platform.onlyInProgram);
 	const current = currentSupport();
@@ -119,21 +145,32 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 			>;
 			const input = args as Record<string, unknown> | undefined;
 			const probe = command === 'vps_probe' && !failed;
-			const key = probe
-				? (outcome.operation_id ?? attempt)
-				: (attempt ?? input?.operationId ?? outcome.operation_id);
+			// У опроса свой ключ, чтобы он не попал в историю старой попытки
+			// даже у прежнего профиля с совпадающими номерами.
+			const key =
+				command === 'vps_status' && typeof outcome.operation_id === 'string'
+					? 'status-' + outcome.operation_id
+					: probe
+						? (outcome.operation_id ?? attempt)
+						: (attempt ?? outcome.support_id ?? input?.operationId ?? outcome.operation_id);
 			const operation =
 				typeof key === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(key) ? key : supportId();
+			// Открытие SSH может вернуть проблему предыдущей попытки HTTPS.
+			const https = command === 'vps_https';
+			const check = https && outcome.support_id === attempt ? httpsDetails(outcome) : undefined;
 			const message = [
 				failed && def ? def.message : command,
-				failed ? command : 'выполнено',
+				failed ? command : https ? 'ответ получен' : 'выполнено',
 				probe ? 'Проверка SSH · ' + attempt : '',
 				command === 'check_network_ports'
 					? 'Запрошено · ' + diagnosticArgs(args)
-					: diagnosticArgs(args),
+					: https
+						? ''
+						: diagnosticArgs(args),
 				command === 'check_network_ports' && !failed
 					? 'Доступно · ' + diagnosticArgs(outcome)
 					: diagnosticArgs(outcome),
+				check?.details,
 				failed ? causeText(value) : '',
 				'длительность ' + Math.round(performance.now() - start) + ' мс'
 			]
@@ -142,7 +179,7 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 			trace(
 				section,
 				message,
-				failed,
+				failed || !!check?.failed,
 				operation,
 				undefined,
 				/_(status|progress|active)$/.test(command)
@@ -154,7 +191,13 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 			)
 				trace('app', 'Обновление прервано · ' + outcome.interrupted, true, operation);
 			const problem = outcome.problem || outcome.phone_problem;
-			if (typeof problem === 'string') trace(section, command + ' · ' + problem, true, operation);
+			if (
+				typeof problem === 'string' &&
+				command !== 'vps_status' &&
+				command !== 'vps_forget' &&
+				(!https || !outcome.support_id)
+			)
+				trace(section, command + ' · ' + problem, true, operation);
 			return operation;
 		} catch {
 			/* Диагностика не должна прерывать работу. */
@@ -162,6 +205,13 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 	}
 	const { invoke } = await import('@tauri-apps/api/core');
 	try {
+		if (
+			command.startsWith('vps_') &&
+			args &&
+			'token' in args &&
+			(!current() || getToken() !== token)
+		)
+			throw new Error('denied');
 		const result = await invoke<T>(command, attempt ? { ...args, supportId: attempt } : args);
 		const operation = record(false, result);
 		if (

@@ -1,7 +1,9 @@
 //! Один закрытый каталог на попытку. В команды попадают только имя этапа из списка
 //! и случайный идентификатор. Параметры владельца идут через SFTP либо stdin.
 use super::{
-    diagnostics, new_id,
+    diagnostics,
+    inspection::{Https, Inspection, Issue},
+    new_id,
     ssh::{Output, SshSession},
     valid_id,
 };
@@ -39,8 +41,16 @@ use std::{path::Path, sync::Arc};
 use zeroize::Zeroizing;
 
 const SCRIPT: &str = include_str!("../../../../../deploy/vps/vps.py");
-const FILES: [(&str, &str); 4] = [
+const FILES: [(&str, &str); 6] = [
     ("vps.py", SCRIPT),
+    (
+        "https.py",
+        include_str!("../../../../../deploy/vps/https.py"),
+    ),
+    (
+        "proxy.compose.yaml",
+        include_str!("../../../../../deploy/vps/proxy.compose.yaml"),
+    ),
     (
         "compose.yaml",
         include_str!("../../../../../deploy/vps/compose.yaml"),
@@ -74,7 +84,7 @@ pub(super) fn error_code(reason: &str) -> &'static str {
         "database" | "uncertain" | "verify" => "check_failed",
         "initialize" => "missing_admin",
         "transfer" => "transfer_failed",
-        "port" | "certificate" | "proxy" => "publish_failed",
+        "port" | "certificate" | "proxy" | "firewall" => "publish_failed",
         "backup" => "backup_failed",
         _ => "install_failed",
     }
@@ -95,6 +105,9 @@ pub(super) struct Step {
 pub(super) struct Reply {
     #[serde(default)]
     pub steps: Vec<Step>,
+    pub inspection: Option<Inspection>,
+    pub issue: Option<Issue>,
+    pub https: Option<Https>,
     pub ok: bool,
     pub install_id: String,
     pub operation_id: Option<String>,
@@ -126,6 +139,22 @@ impl Reply {
                     step.message.chars().take(1024).collect::<String>()
                 ),
             );
+        }
+        if let Some(issue) = &self.issue {
+            issue.record(action);
+        }
+        if let Some(view) = &self.https {
+            if let Some(issue) = &view.issue
+                && Some(issue) != self.issue.as_ref()
+            {
+                issue.record("HTTPS на сервере");
+            }
+            if let Some(issue) = &view.rollback_issue {
+                issue.record("Откат HTTPS");
+            }
+            if let Some(issue) = &view.archive_issue {
+                issue.record("Возврат мастерской");
+            }
         }
         let status = if self.busy {
             "busy"
@@ -278,8 +307,17 @@ impl Remote {
     pub async fn inspect(&self, status: bool) -> Result<Reply, String> {
         // До подтверждения установки не создаём даже временную папку.
         let step = if status { "status" } else { "inspect" };
-        let program = STANDARD.encode(SCRIPT);
-        let output=self.command(step,&format!("/usr/bin/python3 -I -B -c 'import base64; __file__=\"vps.py\"; exec(base64.b64decode(\"{program}\"))' {step}")).await?;
+        // Запрос exec должен помещаться в пакет SSH. Весь stdin остаётся за sudo.
+        use std::io::Read;
+        let mut bytes = vec![];
+        flate2::read::ZlibEncoder::new(SCRIPT.as_bytes(), flate2::Compression::best())
+            .read_to_end(&mut bytes)
+            .map_err(|_| "check_failed")?;
+        let program = STANDARD.encode(bytes);
+        let command = format!(
+            "/usr/bin/python3 -I -B -c 'import base64,zlib; __file__=\"vps.py\"; exec(zlib.decompress(base64.b64decode(\"{program}\")))' {step}"
+        );
+        let output = self.command(step, &command).await?;
         Self::result(step, output)
     }
 
@@ -301,6 +339,18 @@ impl Remote {
     }
 
     pub async fn run(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
+        let reply = self.call(attempt, step).await?;
+        if !reply.ok
+            && !reply.busy
+            && matches!(step, "start" | "start_private")
+            && reply.error.as_deref() == Some("port")
+        {
+            return Err("occupied".into());
+        }
+        reply.success()
+    }
+
+    pub async fn call(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
         if !matches!(
             step,
             "prepare"
@@ -310,8 +360,13 @@ impl Remote {
                 | "check"
                 | "restart"
                 | "start"
+                | "start_private"
                 | "backup"
                 | "publish"
+                | "diagnose"
+                | "allow_https"
+                | "confirm_https"
+                | "cancel_https"
                 | "cleanup"
                 | "upgrade"
                 | "export_ca"
@@ -330,7 +385,7 @@ impl Remote {
             self.command(step, &format!("/usr/bin/python3 -I -B {dir}/vps.py {step}"))
                 .await?,
         )?;
-        reply.success()
+        Ok(reply)
     }
 
     pub async fn manage(&self, id: &str, action: &'static str) -> Result<Reply, String> {

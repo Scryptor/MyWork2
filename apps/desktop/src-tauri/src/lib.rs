@@ -196,7 +196,7 @@ pub fn run() {
             vps::vps_cancel,
             vps::vps_connect,
             vps::vps_forget,
-            vps::vps_publish,
+            vps::vps_https,
             vps::vps_backup,
             vps::vps_restart,
             vps::vps_recheck,
@@ -360,6 +360,7 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build()?;
     geometry::restore_and_track(&window, data_dir)?;
+    vps::show_archive_warning(app.handle(), data_dir);
     Ok(())
 }
 
@@ -656,7 +657,7 @@ mod tests {
                 "allow-vps-cancel",
                 "allow-vps-connect",
                 "allow-vps-forget",
-                "allow-vps-publish",
+                "allow-vps-https",
                 "allow-vps-backup",
                 "allow-vps-restart",
                 "allow-vps-recheck",

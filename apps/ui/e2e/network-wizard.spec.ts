@@ -6,6 +6,9 @@ test.use({ baseURL: 'http://127.0.0.1:4174', viewport: { width: 1024, height: 72
 
 test.beforeEach(async ({ page }) => {
 	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	await page.addInitScript(() =>
+		localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.25 }))
+	);
 	await page.goto('/settings/general');
 	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
 	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
@@ -21,6 +24,9 @@ test.beforeEach(async ({ page }) => {
 					name: string,
 					args: {
 						port?: number;
+						supportId?: string;
+						target?: { ip: string };
+						operationId?: string;
 						pin?: string;
 						address?: string;
 						id?: string;
@@ -30,6 +36,42 @@ test.beforeEach(async ({ page }) => {
 				) {
 					if (name === 'network_status') return { mode: 'local', addresses: ['192.168.10.2:8443'] };
 					if (name === 'vps_status') return null;
+					const ip = '192.168.10.15';
+					if (name === 'vps_probe' && args.target?.ip === ip)
+						return { operation_id: 'test', known: false, fingerprint: 'SHA256:' + 'x'.repeat(64) };
+					if (name === 'vps_check' && args.operationId === 'test')
+						return {
+							system: 'Ubuntu 24.04',
+							free_bytes: 2e10,
+							transfer_bytes: 4e9,
+							remembered: false,
+							support_id: args.supportId,
+							review_id: 'a'.repeat(32),
+							actions: ['install', 'publish'],
+							inspection: {
+								version: 1,
+								docker: 'compatible',
+								engine_version: '28.4.0',
+								compose_version: '2.40.2',
+								proxy: 'none',
+								services: [
+									{ port: 80, name: 'caddy' },
+									{ port: 443, name: 'caddy' },
+									{ port: 8443, name: null }
+								],
+								services_status: 'checked',
+								checked_at: 1700000000,
+								addresses_known: true,
+								addresses: [{ address: ip, network: '192.168.10.0/24' }],
+								http_port: 8080,
+								https_port: 18443,
+								running: 3,
+								stopped: 2,
+								ufw: 'inactive'
+							}
+						};
+					if (name === 'vps_cancel') return null;
+					if (name === 'vps_install') throw new Error('Без согласия');
 					if (name === 'check_network_ports' && args.request?.phone)
 						return { host: 8443, phone: args.request.phone.port };
 					if (
@@ -148,4 +190,184 @@ test('мастер сети проверяет порт до запуска и �
 	await button('Сохранить журнал (.txt)').click();
 	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);
 	expect(text).not.toMatch(/001–?045|ABCD/);
+});
+
+test('на узком экране при 125% можно с клавиатуры выбрать порт рядом с Caddy и передумать', async ({
+	page
+}) => {
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	await button('Свой сервер (VPS)').click();
+	await button('Перенести на свой сервер').click();
+	await page.setViewportSize({ width: 480, height: 630 });
+	await page.getByLabel('IP сервера').fill('192.168.10.15');
+	await button('Далее').click();
+	await page.getByLabel('Логин SSH').fill('test'.repeat(20));
+	await page.getByLabel('Пароль SSH', { exact: true }).fill('sample');
+	await button('Проверить сервер').click();
+	await button('Отпечаток совпадает').click();
+	await expect(page.getByText(/Caddy.*80.*443/)).toBeVisible();
+	const use = button('Использовать 18443');
+	await use.focus();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Tab');
+	await expect(page.getByLabel('Разрешённая сеть или IPv4')).toHaveValue('192.168.10.0/24');
+	await expect(page.getByText(/Сетевой экран Ubuntu выключен/)).toBeVisible();
+	await expect(button('Перенести и подключиться')).toBeEnabled();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+	await button('Оставить только SSH').click();
+	await expect(page.getByLabel('Разрешённая сеть или IPv4')).toHaveCount(0);
+	await button('Отмена').click();
+	await expect(button('Перенести на свой сервер')).toBeVisible();
+});
+
+test('после перезапуска открывает первичный отказ и добавляет правило UFW только с согласия владельца', async ({
+	page
+}) => {
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	await page.getByRole('link', { name: 'Общие', exact: true }).click();
+	await page.evaluate(() => {
+		const ip = '192.168.10.15',
+			source = '192.168.10.0/24',
+			address = ip + ':18443';
+		const support_id = 'a'.repeat(32),
+			operation_id = 'b'.repeat(32),
+			review_id = 'c'.repeat(32);
+		const endpoint = { ip, bind: ip, source, https_port: 18443 };
+		const https = {
+			...endpoint,
+			proxy: 'container',
+			status: 'pending',
+			revision: 'a'.repeat(64),
+			publication_id: 'd'.repeat(32),
+			ca_sha256: 'e'.repeat(64),
+			local: 'ok',
+			rule: 'available',
+			rollback: 'none'
+		};
+		const issue = {
+			stage: 'tcp',
+			code: 'timeout',
+			source: 'workstation',
+			resource: address,
+			checked_at: 1700000000
+		};
+		const pending = {
+			stage: 'ready',
+			ip,
+			operation_id,
+			route: 'ssh',
+			support_id,
+			remembered: true,
+			problem: 'publish_failed',
+			published: false,
+			workstation: 'failed',
+			issue,
+			https
+		};
+		const inspection = {
+			version: 1,
+			docker: 'compatible',
+			proxy: 'container',
+			services: [],
+			services_status: 'checked',
+			checked_at: 1700000000,
+			addresses_known: true,
+			addresses: [{ address: ip, network: source }],
+			http_port: 8080,
+			https_port: 18443,
+			running: 4,
+			stopped: 2,
+			ufw: 'active'
+		};
+		const entries = [
+			'Connection refused',
+			'Проверка · workstation · tcp/timeout · ' + address,
+			'Ошибка другой операции · предыдущая попытка ' + support_id
+		].map((message, i) => ({
+			id: String(i),
+			operation: i === 2 ? 'f'.repeat(32) : support_id,
+			at: Date.now(),
+			failed: true,
+			section: 'vps',
+			message
+		}));
+		Object.defineProperty(window, '__TAURI_INTERNALS__', {
+			configurable: true,
+			value: {
+				async invoke(
+					name: string,
+					args: {
+						token?: string;
+						action?: { kind: string; review_id: string; endpoint: typeof endpoint };
+						supportId: string;
+					}
+				) {
+					if (name === 'network_status')
+						return { mode: 'client', vps_owner: true, vps_private: true, address };
+					if (name === 'vps_status')
+						return { ...pending, actions: ['diagnose'], ssh_checked: false, inspection: null };
+					if (name === 'support_read')
+						return { entries, os: 'Linux', version: '0.2.2', run: 'new' };
+					if (name === 'vps_https' && args.token) {
+						const result = {
+							...pending,
+							inspection,
+							ssh_checked: true,
+							review_id,
+							support_id: args.supportId,
+							previous_support_id: support_id
+						};
+						if (args.action?.kind === 'diagnose')
+							return { ...result, actions: ['diagnose', 'allow', 'cancel'] };
+						if (
+							args.action?.kind === 'allow' &&
+							args.action.review_id === review_id &&
+							args.action.endpoint.source === source &&
+							args.action.endpoint.bind === ip &&
+							args.action.endpoint.https_port === 18443
+						)
+							return {
+								...result,
+								workstation: 'ok',
+								issue: null,
+								problem: null,
+								actions: ['diagnose', 'renew'],
+								published: true,
+								address,
+								invitation: 'MW1.synthetic',
+								https: { ...https, status: 'confirmed', rule: 'owned' }
+							};
+					}
+					throw new Error('Неожиданный вызов Tauri ' + name);
+				}
+			}
+		});
+	});
+	await page.getByRole('link', { name: 'Сеть', exact: true }).click();
+	await button('Мой сервер').click();
+	await button('Подробности проверки').click();
+	await button('Журнал этой попытки').click();
+	await expect(button('Сохранить журнал (.txt)')).toBeEnabled();
+	const text = await page.getByLabel('Содержимое файла').inputValue();
+	expect(text.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
+	expect(text).toContain('Connection refused');
+	expect(text).not.toContain('Ошибка другой операции');
+	const downloading = page.waitForEvent('download');
+	await button('Сохранить журнал (.txt)').click();
+	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);
+	await page.keyboard.press('Escape');
+	await expect(button('Разрешить в UFW')).toHaveCount(0);
+	await button('Проверить ещё раз').click();
+	await button('Разрешить в UFW').click();
+	await expect(page.getByRole('alertdialog')).toContainText(
+		/192\.168\.10\.0\/24.*TCP.*192\.168\.10\.15.*18443/
+	);
+	await button('Отмена').click();
+	await expect(button('Скопировать приглашение')).toHaveCount(0);
+	await button('Разрешить в UFW').click();
+	await button('Добавить правило и проверить').click();
+	await expect(button('Скопировать приглашение')).toBeEnabled();
+	await expect(button('Разрешить в UFW')).toHaveCount(0);
 });

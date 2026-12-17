@@ -12,6 +12,7 @@ const count = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('#lib/stock/summary.svelte.js', () => ({ stockCount: count }));
 
 import { createOrderParts, orderCost } from './parts.svelte.js';
+import { onOrderPartsChanged } from './events.js';
 
 const part = (id: number, quantity = 2, price = 100_000) => ({
 	id,
@@ -46,6 +47,25 @@ describe('orderCost', () => {
 });
 
 describe('createOrderParts', () => {
+	it('после списания и возврата сообщает списку об изменении себестоимости', async () => {
+		const changed = vi.fn();
+		const stop = onOrderPartsChanged(changed);
+		try {
+			api.listOrderParts.mockResolvedValueOnce(parts());
+			api.addOrderPart.mockResolvedValueOnce(parts(1));
+			api.returnOrderPart.mockResolvedValueOnce(parts());
+			const state = createOrderParts(7);
+			await state.load();
+			expect(changed).not.toHaveBeenCalled();
+			await state.add(5, 2);
+			expect(changed).toHaveBeenCalledOnce();
+			await state.giveBack(1);
+			expect(changed).toHaveBeenCalledTimes(2);
+		} finally {
+			stop();
+		}
+	});
+
 	it('reads the parts of the order', async () => {
 		api.listOrderParts.mockResolvedValue(parts(1, 2));
 		const p = createOrderParts(7);

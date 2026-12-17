@@ -23,9 +23,10 @@ import type { HistoryQuery } from '$api/HistoryQuery';
 import type { SettlementRequest } from '$api/SettlementRequest';
 import type { StatusChange } from '$api/StatusChange';
 import { request, requestWithHeaders } from './client.js';
+import { requestOrderView } from './order-query.js';
 
 export const listOrders = (q: OrderListQuery, signal?: AbortSignal) =>
-	request<OrderPage>('GET', '/orders', { query: q, signal });
+	requestOrderView(q, (query) => request<OrderPage>('GET', '/orders', { query, signal }), signal);
 
 export const handoffPeople = (signal?: AbortSignal) =>
 	request<HandoffPerson[]>('GET', '/orders/handoff-people', { signal });

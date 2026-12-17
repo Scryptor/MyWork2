@@ -3,6 +3,7 @@ import contextlib
 from datetime import datetime
 import errno
 import fcntl
+from functools import cached_property
 import hashlib
 import http.client
 import ipaddress
@@ -25,19 +26,37 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path("/var/lib/mywork-vps")
 UNITS = Path("/etc/systemd/system")
-SCRIPTS = ("vps.py", "compose.yaml", "proxy.conf", "create-db.sh")
-ACTIONS = ("prepare", "reset", "install", "activate", "publish", "backup", "check", "start", "restart",
+DOCKER_KEY = Path("/etc/apt/keyrings/mywork-docker.asc")
+DOCKER_SOURCE = Path("/etc/apt/sources.list.d/mywork-docker.sources")
+SCRIPTS = ("vps.py", "https.py", "compose.yaml", "proxy.compose.yaml", "proxy.conf", "create-db.sh")
+HTTPS_ACTIONS = ("diagnose", "publish", "allow_https", "cancel_https", "confirm_https")
+ACTIONS = HTTPS_ACTIONS + ("prepare", "reset", "install", "activate", "backup", "check", "start", "start_private", "restart",
            "upgrade", "verify_backup", "export_ca", "export_backup", "cleanup",
            "export_local", "cancel_export", "confirm_export")
 FIELDS = ("orders", "clients", "attachments", "rows", "files", "bytes")
 API_PORTS = (8080, *range(18080, 18090))
 TLS_PORTS = (8443, *range(18443, 18453))
+APPROVAL = ("http_port", "https_port", "docker", "engine_version", "compose_version")
 GIB = 1024**3
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class Failure(Exception):
     """Фиксированный код для интерфейса. Технические сведения идут отдельно."""
+
+    def __init__(self, code, cause=None):
+        super().__init__(code)
+        self.cause = cause
+
+
+class DockerUnavailable(Failure):
+    """Отказ до обращения к сокету Docker."""
+
+
+def issue(stage, code, resource, expected=None, actual=None):
+    return dict(stage=stage, code=code, resource=resource, source="server", checked_at=int(time.time()),
+                expected=str(expected) if expected is not None else None,
+                actual=str(actual) if actual is not None else None)
 
 
 def require(condition, error):
@@ -78,8 +97,31 @@ def command_name(args):
     return " ".join(map(str, args))
 
 
+def access_denied(command):
+    # Код 1 сам по себе ничего не говорит о правах. Не распознаём тексты stderr.
+    if command == "docker":
+        path = "/var/run/docker.sock"
+        try:
+            return stat.S_ISSOCK(os.stat(path).st_mode) and not os.access(path, os.W_OK)
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    if command == "ufw":
+        # Для чтения правил netfilter нужен CAP_NET_ADMIN даже у root в контейнере.
+        with contextlib.suppress(OSError):
+            caps = re.search(r"^CapEff:\s*([0-9a-fA-F]+)$", Path("/proc/self/status").read_text(), re.M)
+            return caps is not None and not (int(caps[1], 16) & (1 << 12))
+    return False
+
+
 def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
     started = time.monotonic()
+    if args[0] == "docker":
+        # Даже docker version может запустить службу через docker.socket.
+        Operation.require_docker()
+        # У root может быть выбран удалённый контекст.
+        args = ("docker", "--host=unix:///var/run/docker.sock", *args[1:])
     label = command_name(args)
     try:
         result = subprocess.run(
@@ -93,6 +135,10 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
         return result.stdout
     except (OSError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
+            if (args[:2] == ("systemctl", "show") and exc.returncode == 4
+                    and b"LoadState=not-found" in (exc.stdout or b"").splitlines()):
+                record(f"{label} · код выхода 4 · служба отсутствует", started=started)
+                return exc.stdout
             reason = f"код выхода {exc.returncode}"
         elif isinstance(exc, subprocess.TimeoutExpired):
             reason = f"тайм-аут {timeout} с"
@@ -101,7 +147,9 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
         stderr = getattr(exc, "stderr", None) or b""
         detail = diagnostic(stderr.decode(errors="replace"), stdin)
         record(f"{label} · {reason} · stderr: {detail}", True, started)
-        raise Failure(error) from None
+        denied = isinstance(exc, PermissionError) or (
+            isinstance(exc, subprocess.CalledProcessError) and access_denied(args[0]))
+        raise Failure("permission" if denied else error) from None
 
 
 def write(path, data, mode=0o600):
@@ -167,6 +215,9 @@ def locked(root, readonly=False):
 def port_free(port, *, required=False):
     try:
         with socket.socket() as sock:
+            # Как при повторном bind nginx, закрытые соединения в TIME_WAIT
+            # не мешают замене службы. Живой слушатель занимает порт по-прежнему.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("0.0.0.0", port))
         return True
     except OSError as exc:
@@ -174,9 +225,8 @@ def port_free(port, *, required=False):
         return False
 
 
-def choose_port(ports):
-    # Если весь диапазон занят, возвращаем основной номер для подсказки в мастере.
-    return next((port for port in ports if port_free(port)), ports[0])
+def choose_port(ports, occupied=()):
+    return next((port for port in ports if port not in occupied and port_free(port)), None)
 
 
 def space(path):
@@ -256,16 +306,66 @@ def copy_transfer(source, dest, owner=10001):
         base.rename(dest)
 
 
+def state_bytes(state):
+    saved = dict(state)
+    if saved.get("format") == 2:
+        # Читатель 0.2.2 проверяет допустимость state до любой записи.
+        saved["phase"] = saved.pop("state")
+    return json.dumps(saved).encode()
+
+
+def https_summary(state):
+    public = state["public"]
+    proxy = state.get("proxy", "legacy" if public else "none")
+    legacy = proxy == "legacy"
+    return dict(proxy=proxy, status=state.get("https_status", "confirmed" if public else "off"),
+                local="unchecked", rule="unknown", revision=None,
+                publication_id=state.get("publication_id"), ip=state.get("ip"),
+                bind="0.0.0.0" if legacy else state.get("bind"),
+                source="0.0.0.0/0" if legacy else state.get("source"),
+                https_port=state["tls_port"] if public else None, ca_sha256=state.get("ca"),
+                deadline=state.get("deadline"), rollback=state.get("rollback", "none"),
+                rollback_issue=state.get("rollback_issue"), issue=state.get("https_issue"),
+                archive_issue=state.get("archive_issue"), backup_ready=False)
+
+
 class Operation:
     def __init__(self, root, inbox):
         self.root = root
         self.inbox = inbox
         self.state = {}
         self.reply = {}
+        self.pending = None
+        self.listeners = {}
         self.read_state()
 
+    @cached_property
+    def https(self):
+        # -I не добавляет каталог скрипта в sys.path. При осмотре через python -c
+        # второй файл не нужен, при запуске службы оба файла проверены по суммам.
+        if "Publication" not in globals():
+            path = Path(__file__).absolute().with_name("https.py")
+            exec(compile(read(path, "package", 1024**2), str(path), "exec"), globals())
+        return Publication(self)
+
+    @property
+    def manager(self):
+        if self.state.get("management"):
+            return self.root / ("management-" + self.state["management"])
+        return self.release
+
+    @property
+    def backup_script(self):
+        # При переходе с 0.2.2 у старой пары ещё нет нового скрипта. После
+        # обновления задание запускает поставку актуальной пары, а у прокси
+        # остаётся отдельный проверенный комплект со своим Compose.
+        if self.state.get("upgrade_id") and "https.py" in self.state.get("files_sha256", {}):
+            return self.release
+        return self.manager
+
     def read_state(self):
-        require(not self.root.is_symlink(), "conflict")
+        if self.root.is_symlink():
+            self.fail("ownership", "symlink", str(self.root))
         if not self.root.exists():
             self.state = dict(state="empty", step="inspect", install_id="", operation_id=None, public=False,
                               error=None, report=None, last_backup=None)
@@ -274,14 +374,52 @@ class Operation:
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
                 and info.st_mode & 0o077 == 0, "conflict")
         saved = parse(read(self.root / "status.json", "conflict"), "conflict")
+        if "format" in saved:
+            require(saved["format"] == 2 and "state" not in saved and "phase" in saved, "conflict")
+            saved["state"] = saved.pop("phase")
         require(saved.get("state") in ("staging", "active", "exporting", "archived") and valid_id(saved.get("install_id"))
                 and "config" in saved, "conflict")
         require(saved.get("api_port") in API_PORTS and saved.get("tls_port") in TLS_PORTS, "conflict")
+        require(configuration(saved["config"]) == saved["config"], "conflict")
+        install = saved["install_id"]
+        if "slot" in saved:
+            require(valid_id(saved.get("upgrade_id")) and saved["slot"] == "pair-" + saved["upgrade_id"]
+                    and saved.get("project") == "mywork-test-" + saved["upgrade_id"], "conflict")
+        elif "approval" in saved:
+            require(saved.get("project") == "mywork-" + install, "conflict")
+        else:
+            require(saved.get("project", "mywork-vps") == "mywork-vps", "conflict")
+        if "management" in saved:
+            require(re.fullmatch(r"[a-f0-9]{64}", saved["management"]), "conflict")
         self.state = saved
+        self.check_paths()
+
+    def check_paths(self):
+        for path in (self.root / "releases", self.release, self.root / "secrets", self.root / "backups",
+                     self.data, self.data / "postgres", self.data / "files", self.guard, self.root / "transfer",
+                     self.root / "secrets/db_password", self.root / "secrets/app_password"):
+            if path.is_symlink():
+                self.fail("ownership", "symlink", str(path))
+        if self.state.get("management"):
+            if self.manager.is_symlink() or self.management_digest(self.manager) != self.state["management"]:
+                self.fail("ownership", "modified", str(self.manager))
+        for name in SCRIPTS:
+            path = self.release / name
+            if path.is_symlink():
+                self.fail("ownership", "symlink", str(path))
+            if "files_sha256" in self.state:
+                digest = hashlib.sha256(read(path, "conflict", 1024**2)).hexdigest()
+                if digest != self.state["files_sha256"].get(name):
+                    self.fail("ownership", "modified", str(path))
+
+    @staticmethod
+    def management_digest(folder):
+        digests = {name: hashlib.sha256(read(folder / name, "package", 1024**2)).hexdigest() for name in SCRIPTS}
+        return hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
 
     def save(self, **fields):
         updated = {**self.state, **fields}
-        write(self.root / "status.json", json.dumps(updated).encode())
+        write(self.root / "status.json", state_bytes(updated))
         self.state = updated
 
     def status(self, error=None):
@@ -299,12 +437,19 @@ class Operation:
                 health = parse(read(self.data / "files/mywork-health.json", "verify", 4096), "verify")
                 if health.get("state") in ("Checking", "Ready", "Partial", "Unavailable", "Unsafe"):
                     result["health_state"] = health["state"]
+        result["https"] = https_summary(self.state)
         result.update(self.reply)
         error = error or result.get("error")
         if result["state"] == "empty":
-            result.update(api_port=choose_port(API_PORTS), tls_port=choose_port(TLS_PORTS))
+            inspection = result.get("inspection")
+            http = inspection["http_port"] if inspection else choose_port(API_PORTS)
+            https = inspection["https_port"] if inspection else choose_port(TLS_PORTS)
+            # Старый клиент ожидает числа. Только inspection определяет возможность запуска.
+            result.update(api_port=http or API_PORTS[0], tls_port=https or TLS_PORTS[0])
+        if error and "issue" not in result:
+            result["issue"] = issue(result["step"], error, result["state"])
         result.update(ok=not error, error=error, busy=busy, free_bytes=space(self.root.parent),
-                      port_free=port_free(result["tls_port"]), version=self.state.get("config", {}).get("version"))
+                      port_free=result["tls_port"] not in self.listeners and port_free(result["tls_port"]), version=self.state.get("config", {}).get("version"))
         return result
 
     @property
@@ -315,61 +460,389 @@ class Operation:
     def release(self):
         return self.root / "releases" / self.config["version"]
 
+    def fail(self, stage, code, resource, error="conflict", expected=None, actual=None):
+        cause = issue(stage, code, resource, expected, actual)
+        self.reply.setdefault("issue", cause)
+        raise Failure(error, cause)
+
+    def check_space(self, path, required):
+        available = space(path)
+        if available < required:
+            self.fail("disk", "insufficient", str(path), "disk", required, available)
+
+    def check_units(self, fresh):
+        units = ["mywork-vps-backup.service", "mywork-vps-backup.timer"]
+        if fresh:
+            units.extend(("mywork.service", "mywork-vps-proxy.service"))
+        for unit in units:
+            path = UNITS / unit
+            info = self.unit_status(unit)
+            if info.get("DropInPaths") or path.is_symlink() or os.path.lexists(UNITS / (unit + ".d")):
+                self.fail("ownership", "override", unit)
+            if not os.path.lexists(path):
+                if info.get("LoadState") != "not-found" or info.get("FragmentPath"):
+                    self.fail("ownership", "foreign", unit)
+                continue
+            if fresh or info.get("FragmentPath") != str(path):
+                self.fail("ownership", "foreign", unit)
+            expected = self.backup_units()[unit]
+            allowed = [expected]
+            if self.state.get("management_pending"):
+                allowed.append(expected.replace(str(self.manager).encode(), str(self.release).encode()))
+            previous = self.state.get("previous")
+            if previous and self.state["step"] == "verify":
+                old_release = self.root / "releases" / previous["version"]
+                allowed.append(expected.replace(str(self.release).encode(), str(old_release).encode()))
+                allowed.append(expected.replace(str(self.release).encode(), str(self.manager).encode()))
+            if read(path, "conflict") not in allowed:
+                self.fail("ownership", "modified", unit)
+
+    def network_facts(self, report):
+        if not shutil.which("ufw", path=PATH):
+            report["ufw"] = "missing"
+        else:
+            try:
+                status = run("ufw", "status", error="firewall", timeout=10).splitlines()
+                if status:
+                    report["ufw"] = {b"Status: active": "active", b"Status: inactive": "inactive"}.get(
+                        status[0], "unknown")
+            except Failure as exc:
+                if str(exc) == "permission":
+                    report["ufw"] = "denied"
+        try:
+            links = json.loads(run("ip", "-j", "-4", "addr", "show", "up", "scope", "global",
+                                   error="network", timeout=10))
+            for link in links:
+                if re.fullmatch(r"docker\d+|br-[0-9a-f]{12}|veth.*", link["ifname"]):
+                    continue
+                for addr in link["addr_info"]:
+                    if addr["family"] == "inet" and addr["scope"] == "global":
+                        iface = ipaddress.IPv4Interface((addr["local"], addr["prefixlen"]))
+                        if not (iface.ip.is_loopback or iface.ip.is_multicast or iface.ip.is_unspecified):
+                            report["addresses"].append(dict(address=str(iface.ip), network=str(iface.network)))
+            require(len(report["addresses"]) <= 64, "network")
+            report["addresses_known"] = True
+        except (Failure, ValueError, TypeError, KeyError):
+            report["addresses"] = []
+        try:
+            listeners = run("ss", "-lntpH", error="network", timeout=10)
+        except Failure as exc:
+            report["services_status"] = "denied" if str(exc) == "permission" else "unknown"
+            return
+        report["services_status"] = "checked"
+        for line in listeners.decode(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) < 5:
+                continue
+            number = fields[3].rpartition(":")[2]
+            if number.isdigit() and int(number) in (80, 443, *API_PORTS, *TLS_PORTS):
+                owner = re.search(r'users:\(\("(caddy|nginx|apache2|traefik|docker-proxy|haproxy)"', line)
+                self.listeners[int(number)] = owner[1] if owner else None
+
+    def repository_files(self, complete=False):
+        setup = self.state.get("docker_setup", {})
+        if setup:
+            require(setup.get("install_id") == self.state["install_id"]
+                    and self.state["state"] == "staging" and self.state["approval"]["docker"] == "missing",
+                    "identity")
+        for path, key in ((DOCKER_KEY, "key"), (DOCKER_SOURCE, "source")):
+            if path.parent.is_symlink() or path.is_symlink():
+                self.fail("docker", "foreign", str(path))
+            if os.path.lexists(path):
+                if not setup or hashlib.sha256(read(path, "conflict")).hexdigest() != setup[key]:
+                    self.fail("docker", "foreign", str(path))
+            elif complete:
+                self.fail("docker", "missing", str(path))
+
+    @staticmethod
+    def require_docker(pending=False):
+        unit = "docker.service"
+        code = actual = "unknown"
+        try:
+            info = Operation.unit_status(unit)
+        except (Failure, UnicodeError) as exc:
+            if str(exc) == "permission":
+                code = actual = "denied"
+        else:
+            state = info.get("ActiveState")
+            if info.get("LoadState") == "loaded":
+                if state == "active" or pending and state in ("inactive", "failed"):
+                    return info
+                if state in ("inactive", "failed", "deactivating"):
+                    code, actual = "stopped", state
+            elif info.get("LoadState") == "not-found":
+                actual = "not-found"
+        raise DockerUnavailable("permission" if code == "denied" else "docker",
+                                issue("docker", code, unit, "active", actual))
+
+    def package_fingerprint(self):
+        self.repository_files(complete=True)
+        packages = run("dpkg-query", "-W", "-f=${Package} ${Version}\\n", "docker-ce", "docker-ce-cli",
+                       "containerd.io", "docker-compose-plugin", error="docker")
+        require(packages.strip(), "docker")
+        return hashlib.sha256(packages).hexdigest()
+
+    def pending_service(self):
+        if self.package_fingerprint() != self.state["docker_setup"]["packages"]:
+            self.fail("docker", "changed", "docker-ce")
+        info = self.require_docker(pending=True)
+        if (info.get("FragmentPath") not in ("/usr/lib/systemd/system/docker.service",
+                                             "/lib/systemd/system/docker.service")
+                or info.get("DropInPaths")):
+            self.fail("docker", "foreign", "docker.service")
+        return info.get("ActiveState") == "active"
+
+    def inspect_packages(self, report):
+        packages = run("dpkg-query", "-W", "-f=${db:Status-Status} ${Package}\n", error="docker")
+        require(packages.strip(), "docker")
+        conflicts = {"docker.io", "docker-doc", "docker-compose", "docker-compose-v2", "podman",
+                     "podman-docker", "containerd", "runc", "docker-ce", "docker-ce-cli", "containerd.io",
+                     "docker-compose-plugin", "moby-engine"}
+        for row in packages.decode().splitlines():
+            status, package = row.split()
+            if package in conflicts and status not in ("not-installed", "config-files"):
+                report["docker"] = "conflict"
+                self.fail("docker", "package_conflict", package)
+        self.repository_files()
+        for path in ("/var/run/docker.sock", "/etc/docker/daemon.json", "/var/lib/docker", "/var/snap/docker"):
+            if os.path.lexists(path):
+                report["docker"] = "conflict"
+                self.fail("docker", "foreign", str(path))
+        for unit in ("docker.service", "docker.socket", "containerd.service"):
+            info = self.unit_status(unit)
+            if (info.get("LoadState") != "not-found" or info.get("FragmentPath") or info.get("DropInPaths")
+                    or os.path.lexists(UNITS / unit) or os.path.lexists(UNITS / (unit + ".d"))):
+                report["docker"] = "conflict"
+                self.fail("docker", "foreign", unit)
+        report["docker"] = "missing"
+
+    def docker_version(self, report):
+        version = run("docker", "version", "--format", "{{.Server.Version}}", error="docker", timeout=20)
+        version = version.strip().decode()
+        require(re.fullmatch(r"\d+\.\d+\.\d+[\w.+~-]{0,64}", version), "docker")
+        report["engine_version"] = version
+        if int(version.split(".")[0]) < 28:
+            report["docker"] = "incompatible"
+            self.fail("docker", "incompatible", "engine", "docker", "28+", version)
+        compose = run("docker", "compose", "version", "--short", error="docker", timeout=20)
+        compose = compose.strip().decode().removeprefix("v")
+        require(re.fullmatch(r"\d+\.\d+\.\d+[\w.+~-]{0,64}", compose), "docker")
+        report["compose_version"] = compose
+        if int(compose.split(".")[0]) < 2:
+            report["docker"] = "incompatible"
+            self.fail("docker", "incompatible", "compose", "docker", "2+", compose)
+        report["docker"] = "compatible"
+
+    def containers(self):
+        # Не просим Docker возвращать команды, окружение и чужие метки.
+        fields = '{"ID":{{json .ID}},"Names":{{json .Names}},"State":{{json .State}},"Ports":{{json .Ports}}}'
+        data = run("docker", "ps", "-a", "--no-trunc", "--format", fields, error="docker")
+        result = {}
+        for line in data.splitlines():
+            item = parse(line, "docker")
+            require(all(isinstance(item.get(k), str) for k in ("ID", "Names", "State", "Ports")), "docker")
+            result[item["Names"]] = item
+            if item["State"] == "running":
+                for start, end in re.findall(r":(\d+)(?:-(\d+))?->[\d-]+/tcp", item["Ports"]):
+                    for port in (80, 443, *API_PORTS, *TLS_PORTS):
+                        if int(start) <= port <= int(end or start):
+                            self.listeners.setdefault(port, None)
+        return result
+
+    def check_tag(self, config):
+        tag = "mywork-server:" + config["version"]
+        current = run("docker", "image", "ls", "--no-trunc", "-q", tag, error="docker").strip()
+        if current and current.decode() != self.state.get("loaded", {}).get(tag):
+            self.fail("ownership", "foreign", tag)
+        return tag, current.decode()
+
+    def check_project(self, project, job, containers, fresh):
+        label = "label=com.docker.compose.project=" + project
+        matches = run("docker", "ps", "-aq", "--no-trunc", "--filter", label, error="docker").decode().split()
+        roles = {project + "-db-1": "db", project + "-server-1": "server", job: "server"}
+        for name, item in containers.items():
+            ident = item["ID"]
+            if ident in matches or name in roles:
+                if fresh or name not in roles or ident not in matches:
+                    self.fail("ownership", "foreign", project)
+                matches.remove(ident)
+                self.check_container(ident, roles[name], name == job)
+        if matches:
+            self.fail("ownership", "foreign", project)
+        if run("docker", "volume", "ls", "-q", "--filter", label, error="docker").strip():
+            self.fail("ownership", "foreign", project + " (volume)")
+        network = project + "_default"
+        networks = run("docker", "network", "ls", "--format", "{{.Name}}", error="docker").decode().split()
+        owned = run("docker", "network", "ls", "--format", "{{.Name}}", "--filter", label,
+                    error="docker").decode().split()
+        if owned or network in networks:
+            if fresh or owned != [network] or networks.count(network) != 1:
+                self.fail("ownership", "foreign", network)
+            raw = run("docker", "network", "inspect", "--format", "{{json .Labels}}", network, error="docker")
+            labels = parse(raw, "conflict")
+            if (labels.get("com.docker.compose.network") != "default"
+                    or self.state.get("approval") and labels.get("io.mywork.installation") != self.state["install_id"]):
+                self.fail("ownership", "foreign", network)
+
+    def inspect_docker_resources(self, report):
+        fresh = self.state["state"] == "empty"
+        containers = self.containers()
+        report["running"] = sum(c["State"] == "running" for c in containers.values())
+        report["stopped"] = len(containers) - report["running"]
+        if fresh or self.state["state"] == "staging":
+            store = run("docker", "info", "--format", "{{.DockerRootDir}}", error="docker").strip().decode()
+            require(Path(store).is_absolute(), "docker")
+            self.check_space(Path(store), 3 * GIB)
+        if self.pending:
+            install, operation, config = self.pending
+            self.check_project("mywork-" + install, "mywork-setup-" + (operation or install), containers, True)
+            self.check_tag(config)
+        elif not fresh:
+            self.check_project(self.project, self.job(), containers, not self.state.get("image"))
+
     def preflight(self):
+        fresh = self.state["state"] == "empty"
+        proxy = self.state.get("proxy", "legacy" if self.state["public"] else "none")
+        report = dict(version=1, checked_at=int(time.time()), docker="unknown", engine_version=None,
+                      compose_version=None, running=0, stopped=0, services=[], services_status="unknown", addresses=[],
+                      addresses_known=False, http_port=None, https_port=None, proxy=proxy, ufw="unknown")
+        self.reply["inspection"] = report
         release = platform.freedesktop_os_release()
         require(release.get("ID") == "ubuntu" and release.get("VERSION_ID") == "24.04"
                 and platform.machine() == "x86_64" and Path("/run/systemd/system").is_dir(), "unsupported")
         require(os.geteuid() == 0, "permission")
-        if self.state["state"] != "empty":
-            return
-        require(port_free(choose_port(API_PORTS), required=True), "port")
-        for path in ("/var/lib/mywork", "/etc/mywork", "/opt/mywork",
-                     "/etc/apt/sources.list.d/mywork-docker.sources", "/etc/apt/keyrings/mywork-docker.asc"):
-            require(not os.path.lexists(path), "conflict")
-        for unit in ("mywork.service", "mywork-vps-proxy.service", "mywork-vps-backup.service",
-                     "mywork-vps-backup.timer"):
-            require(not os.path.lexists(UNITS / unit), "conflict")
-        require(space(self.root.parent) >= 3 * GIB, "disk")
-        require(not run("dpkg", "--audit", error="unsupported").strip(), "busy")
-        if shutil.which("docker", path=PATH):
-            self.docker_version()
-            for args in (("ps", "-aq"), ("volume", "ls", "-q")):
-                require(not run("docker", *args, error="docker").strip(), "conflict")
+        self.network_facts(report)
+        if fresh:
+            for path in ("/var/lib/mywork", "/etc/mywork", "/opt/mywork"):
+                if os.path.lexists(path):
+                    self.fail("ownership", "foreign", path)
+            require(not run("dpkg", "--audit", error="unsupported").strip(), "busy")
+        self.check_units(fresh)
+        if fresh or self.state["state"] == "staging":
+            self.check_space(self.root.parent, 3 * GIB)
+        try:
+            enabling = self.state.get("docker_setup", {}).get("packages")
+            if enabling and not self.pending_service():
+                report["docker_setup"] = "enable"
+            elif shutil.which("docker", path=PATH):
+                self.docker_version(report)
+                self.inspect_docker_resources(report)
+            else:
+                self.inspect_packages(report)
+                if not fresh and (self.state.get("image") or self.state.get("approval", {}).get("docker") != "missing"):
+                    self.fail("docker", "missing", "engine", "docker")
+        except DockerUnavailable:
+            raise
+        except Failure as exc:
+            if str(exc) == "permission":
+                report["docker"] = "denied"
+            self.fail("docker", report["docker"] if report["docker"] != "compatible" else "unknown",
+                      "docker", str(exc))
+        report["services"] = [dict(port=p, name=n) for p, n in sorted(self.listeners.items())]
+        report["http_port"] = (self.state.get("api_port") if self.state["state"] in ("active", "exporting")
+                               else choose_port(API_PORTS, self.listeners))
+        report["https_port"] = self.state["tls_port"] if self.state["public"] else choose_port(TLS_PORTS, self.listeners)
+        if report["http_port"] is None:
+            self.fail("port", "unavailable", "http", "port")
 
-    @staticmethod
-    def docker_version():
-        version = run("docker", "version", "--format", "{{.Server.Version}}", error="docker")
-        require(re.match(rb"\d+\.", version) and int(version.split(b".")[0]) >= 28, "docker")
-        run("docker", "compose", "version", error="docker")
+    def confirm_install(self, approval, activating=False):
+        report = self.reply["inspection"]
+        if not isinstance(approval, dict) or set(approval) != set(APPROVAL):
+            self.fail("approval", "missing", "installation", "identity")
+        for field in APPROVAL:
+            if field == "https_port" and approval[field] is None:
+                report[field] = None
+                continue
+            if self.state["state"] == "staging":
+                if field in ("http_port", "https_port"):
+                    # При повторе свободный порт с меньшим номером не меняет согласованный выбор.
+                    selected = approval[field]
+                    if (selected in (API_PORTS if field == "http_port" else TLS_PORTS)
+                            and selected not in self.listeners and port_free(selected, required=True)):
+                        report[field] = selected
+                        continue
+                    if (activating and field == "https_port" and selected in TLS_PORTS
+                            and self.config["mode"] == "transfer" and self.state["step"] == "verify"):
+                        continue
+                    self.fail("port", "occupied", field.removesuffix("_port"), "port", selected, report[field])
+                if self.state.get("docker_setup", {}).get("packages") and approval["docker"] == "missing":
+                    # Уже проверили собственные пакеты и службу, осталось завершить её включение.
+                    continue
+            if type(approval[field]) == type(report[field]) and approval[field] == report[field]:
+                continue
+            if field in ("http_port", "https_port") and approval[field] is not None:
+                port = approval[field]
+                if type(port) is int and port in (API_PORTS if field == "http_port" else TLS_PORTS):
+                    if port in self.listeners or not port_free(port, required=True):
+                        self.fail("port", "occupied", field.removesuffix("_port"), "port", port, report[field])
+            self.fail("approval", "changed", field, "identity", report[field])
 
     def docker(self):
-        if not shutil.which("docker", path=PATH):
-            key = Path("/etc/apt/keyrings/mywork-docker.asc")
+        missing = not shutil.which("docker", path=PATH)
+        approval = self.state.get("installed_docker", self.state.get("approval", {}))
+        setup = self.state.get("docker_setup", {})
+        if missing and not setup.get("packages"):
+            require(approval.get("docker") == "missing" and not self.state.get("image"), "identity")
+            self.inspect_packages({})
+            key = DOCKER_KEY
+            require(not key.parent.is_symlink() and not DOCKER_SOURCE.parent.is_symlink(), "conflict")
             key.parent.mkdir(mode=0o755, exist_ok=True)
-            run("apt-get", "update", error="docker", timeout=600)
-            run("apt-get", "install", "-y", "--no-install-recommends", "ca-certificates", "curl",
-                error="docker", timeout=600)
-            data = run("curl", "--max-time", "60", "-fsS", "https://download.docker.com/linux/ubuntu/gpg",
-                       error="docker")
-            require(data.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----"), "docker")
-            write(key, data, 0o644)
-            write(Path("/etc/apt/sources.list.d/mywork-docker.sources"), (
+            source = (
                 "Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\n"
                 f"Components: stable\nArchitectures: amd64\nSigned-By: {key}\n"
-            ).encode(), 0o644)
+            ).encode()
+            if not key.exists():
+                run("apt-get", "update", error="docker", timeout=600)
+                run("apt-get", "install", "-y", "--no-remove", "--no-upgrade", "--no-install-recommends",
+                    "ca-certificates", "curl", error="docker", timeout=600)
+                data = run("curl", "--max-time", "60", "-fsS", "https://download.docker.com/linux/ubuntu/gpg",
+                           error="docker")
+                require(data.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----"), "docker")
+                expected = dict(install_id=self.state["install_id"], key=hashlib.sha256(data).hexdigest(),
+                                source=hashlib.sha256(source).hexdigest())
+                require(not setup or setup == expected, "conflict")
+                setup = expected
+                self.save(docker_setup=setup)
+                require(not os.path.lexists(key), "conflict")
+                write(key, data, 0o644)
+            if not os.path.lexists(DOCKER_SOURCE):
+                require(setup["source"] == hashlib.sha256(source).hexdigest(), "conflict")
+                write(DOCKER_SOURCE, source, 0o644)
+            self.repository_files(complete=True)
             run("apt-get", "update", error="docker", timeout=600)
+            self.repository_files(complete=True)
             run("apt-get", "install", "-y", "--no-remove", "--no-install-recommends", "docker-ce",
                 "docker-ce-cli", "containerd.io", "docker-compose-plugin", error="docker", timeout=1200)
+            setup = {**setup, "packages": self.package_fingerprint()}
+            self.save(docker_setup=setup)
+        if setup.get("packages"):
+            self.pending_service()
             run("systemctl", "enable", "--now", "docker.service", error="docker")
-        self.docker_version()
+        report = {}
+        self.docker_version(report)
+        if setup.get("packages"):
+            approved = {**approval, **report}
+            self.save(installed_docker=approved, docker_setup={})
+            # До включения службы нельзя узнать раздел Docker и проверить фактические ресурсы.
+            inspection = self.reply["inspection"]
+            inspection.update(report)
+            inspection.pop("docker_setup", None)
+            self.inspect_docker_resources(inspection)
+            inspection["services"] = [dict(port=p, name=n) for p, n in sorted(self.listeners.items())]
+            self.confirm_install(approved)
+        elif approval and not self.state.get("image"):
+            require(all(approval.get(key) == value for key, value in report.items()), "identity")
 
     def load_image(self, image, config):
         self.docker()
-        run("docker", "image", "load", "-i", image, error="package", timeout=1200)
-        tag = "mywork-server:" + config["version"]
+        tag, existing = self.check_tag(config)
+        if not existing:
+            run("docker", "image", "load", "-i", image, error="package", timeout=1200)
         identity = run("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}} {{.Id}}",
                        tag, error="package").strip().decode()
         require(re.fullmatch(r"linux/amd64 sha256:[0-9a-f]{64}", identity), "package")
+        require(not existing or existing == identity.split()[1], "conflict")
+        self.save(loaded={**self.state.get("loaded", {}), tag: identity.split()[1]})
         run("docker", "pull", "--platform=linux/amd64", config["postgres"], timeout=1200, error="docker")
         return identity.split()[1]
 
@@ -386,7 +859,10 @@ class Operation:
         return self.state.get("project", "mywork-vps")
 
     def compose(self, *args, error="database", stdin=None, timeout=600):
-        env = dict(MW_DATA=str(self.data), MW_ROOT=str(self.root), MW_GUARD=str(self.guard),
+        if args[0] != "ps":
+            self.check_paths()
+            self.check_project(self.project, self.job(), self.containers(), False)
+        env = dict(COMPOSE_DISABLE_ENV_FILE="1", MW_DATA=str(self.data), MW_ROOT=str(self.root), MW_GUARD=str(self.guard),
                    MW_VPS_ID=self.state["install_id"], MW_API_PORT=str(self.state["api_port"]),
                    MW_IMAGE=self.state["image"], MW_POSTGRES=self.config["postgres"],
                    MW_TIMEZONE=self.config["timezone"], MW_GATEWAY=self.state.get("gateway", "127.0.0.1"))
@@ -402,7 +878,7 @@ class Operation:
             require(incoming.is_file() and not incoming.is_symlink(), "package")
             size = incoming.stat().st_size
             require(0 < size <= 4 * GIB, "package")
-            require(space(image.parent) > size * 4 + GIB, "disk")
+            self.check_space(image.parent, size * 4 + GIB + 1)
             fd = os.open(incoming, os.O_RDONLY | os.O_NOFOLLOW)
             with os.fdopen(fd, "rb") as src, image.open("xb") as out:
                 require(os.fstat(fd).st_nlink == 1, "package")
@@ -411,10 +887,13 @@ class Operation:
                 require(hashlib.file_digest(src, "sha256").hexdigest() == config["sha256"], "package")
             yield image
 
-    def prepare(self, config, install_id, operation_id):
+    def prepare(self, config, install_id, operation_id, approval):
         with self.checked_image(config) as image:
             if self.state["state"] == "empty":
+                self.pending = install_id, operation_id, config
                 self.preflight()
+                self.pending = None
+                self.confirm_install(approval)
                 staged = image.parent / "installation"
                 staged.mkdir(mode=0o700)
                 bundle = staged / "releases" / config["version"]
@@ -433,14 +912,17 @@ class Operation:
                     password = read(self.inbox / "admin.password", "initialize", 4096).removesuffix(b"\n")
                     require(password and b"\r" not in password and b"\n" not in password, "initialize")
                     write(staged / "secrets/admin.password", password + b"\n")
-                api_port = choose_port(API_PORTS)
+                api_port = approval["http_port"]
                 require(port_free(api_port, required=True), "port")
-                self.state.update(api_port=api_port, tls_port=choose_port(TLS_PORTS),
+                digests = {name: hashlib.sha256((bundle / name).read_bytes()).hexdigest() for name in SCRIPTS}
+                initial = dict(self.state, format=2, api_port=api_port, tls_port=approval["https_port"] or TLS_PORTS[0],
+                                  project="mywork-" + install_id, approval=approval, files_sha256=digests,
                                   state="staging", install_id=install_id, operation_id=operation_id,
                                   config=config, step="prepare")
-                write(staged / "status.json", json.dumps(self.state).encode())
+                write(staged / "status.json", state_bytes(initial))
                 require(not os.path.lexists(self.root), "conflict")
                 staged.rename(self.root)
+                self.state = initial
             (self.inbox / "admin.password").unlink(missing_ok=True)
             image_id = self.load_image(image, config)
             self.save(image=image_id, step="database")
@@ -464,13 +946,20 @@ class Operation:
         self.compose("exec", "-T", "db", "pg_isready", "-h", "127.0.0.1", "-U", "mywork", "-d", "mywork",
                      timeout=15)
 
+    def setup_id(self):
+        ident = run("docker", "container", "inspect", "--format", "{{.Id}}", self.job(),
+                    error="uncertain").strip().decode()
+        self.check_container(ident, "server", True)
+        return ident
+
     def previous_result(self):
         # Контейнер одноразовой команды не удаляем до фиксации её результата.
-        raw = run("docker", "container", "inspect", "--format", "{{json .State}}", self.job(),
+        ident = self.setup_id()
+        raw = run("docker", "container", "inspect", "--format", "{{json .State}}", ident,
                   error="uncertain")
         result = parse(raw, "uncertain")
         require(result.get("Status") == "exited" and result.get("ExitCode") == 0, "uncertain")
-        return run("docker", "logs", "--tail", "20", self.job(), error="uncertain")
+        return run("docker", "logs", "--tail", "20", ident, error="uncertain")
 
     def job(self):
         return "mywork-setup-" + (self.state["operation_id"] or self.state["install_id"])
@@ -490,15 +979,20 @@ class Operation:
             else:
                 args.extend(["server", "create-admin", "--login", self.config["login"]])
                 stdin, step = read(password, "initialize"), "initialize"
+            previous = self.state["step"]
             self.save(attempted=True, step=step)
-            output = self.compose(*args, stdin=stdin, error=step, timeout=7200)
+            try:
+                output = self.compose(*args, stdin=stdin, error=step, timeout=7200)
+            except DockerUnavailable:
+                self.save(attempted=False, step=previous)
+                raise
         report = None
         if transfer:
             report = transfer_report(output)
         self.save(initialized=True, report=report, step="verify")
         password.unlink(missing_ok=True)
         with contextlib.suppress(Failure):
-            run("docker", "rm", self.job(), error="docker")
+            run("docker", "rm", self.setup_id(), error="docker")
 
     def reset(self):
         # Сначала запрещаем даже опоздавшую активацию. Никакой очистки данных:
@@ -508,7 +1002,7 @@ class Operation:
             return
         require(not (self.root / "data/files/mywork-health.json").exists(), "identity")
         if self.state.get("image"):
-            labels = ("--filter", "label=com.docker.compose.project=mywork-vps",
+            labels = ("--filter", "label=com.docker.compose.project=" + self.project,
                       "--filter", "label=com.docker.compose.service=server")
             require(not run("docker", "ps", "-q", *labels, error="docker").strip(), "busy")
             require(not run("docker", "ps", "-aq", *labels, "--filter", "label=com.docker.compose.oneoff=False",
@@ -550,7 +1044,7 @@ class Operation:
                 os.chown(self.root / "data/files", 10001, -1)
                 self.save(step="prepare", operation_id=operation_id)
         if not self.state.get("image"):
-            self.prepare(config, request["install_id"], operation_id)
+            self.prepare(config, request["install_id"], operation_id, request.get("approval"))
         if not self.state.get("initialized"):
             if not self.state.get("attempted"):
                 self.database()
@@ -571,12 +1065,14 @@ class Operation:
     def activate(self):
         require(self.state.get("initialized"), "uncertain")
         self.check_database()
+        self.https.pause()
         # Даже если ответ потерян, после этой записи нельзя начинать новую мастерскую.
         self.save(state="active", step="verify")
         self.compose("up", "-d", "--no-build", "--no-deps", "server", error="restart")
         self.api()
         self.schedule()
         self.save(step="ready" if self.state["public"] else "private_ready")
+        self.https.resume()
         if (self.root / "transfer").is_dir():
             shutil.rmtree(self.root / "transfer")
 
@@ -638,7 +1134,7 @@ class Operation:
         service = (
             "[Unit]\nDescription=Резервная копия MyWork\nAfter=docker.service\n"
             "[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=3h\n"
-            f"ExecStart=/usr/bin/python3 -I -B {self.release}/vps.py scheduled\n"
+            f"ExecStart=/usr/bin/python3 -I -B {self.backup_script}/vps.py scheduled\n"
         ).encode()
         timer = (
             "[Unit]\nDescription=Ежедневная копия MyWork\n[Timer]\n"
@@ -648,6 +1144,7 @@ class Operation:
         return {"mywork-vps-backup.service": service, "mywork-vps-backup.timer": timer}
 
     def schedule(self):
+        self.check_units(False)
         for unit, contents in self.backup_units().items():
             write(UNITS / unit, contents, 0o644)
         run("systemctl", "daemon-reload", error="backup")
@@ -662,6 +1159,7 @@ class Operation:
         require(space(backups) > size + 128 * 1024**2, "disk")
         original = self.project
         before = set(backups.glob("pg-*"))
+        self.https.pause()
         try:
             self.compose("stop", "server", error="backup")
             self.compose("run", "--rm", "--no-deps", "-T", "-v", f"{backups}:/backup", "server",
@@ -681,8 +1179,11 @@ class Operation:
                 promote(path)
         finally:
             if self.project == original:
+                if not port_free(self.state["api_port"], required=True):
+                    self.fail("port", "occupied", "http", "port", self.state["api_port"])
                 self.compose("start", "server", error="restart")
                 self.api()
+                self.https.resume()
 
     def last_copy(self):
         info = self.state.get("last_backup")
@@ -731,29 +1232,33 @@ class Operation:
         size = int(run("du", "-sb", self.data, error="backup").split()[0])
         require(space(self.root) > size + 256 * 1024**2, "disk")
         candidate = Operation(self.root, self.inbox)
+        candidate.state.pop("files_sha256", None)
         candidate.state.update(slot="pair-" + operation_id, project="mywork-test-" + operation_id,
                                config=config, image=image)
-        require(not os.path.lexists(candidate.data), "conflict")
+        name = "mywork-check-" + operation_id
+        candidate.check_project(candidate.project, name, candidate.containers(), True)
+        require(not os.path.lexists(candidate.data) and not candidate.release.is_symlink(), "conflict")
         candidate.data.mkdir(mode=0o700)
         for folder in ("postgres", "files", "guard"):
             (candidate.data / folder).mkdir(mode=0o700)
         os.chown(candidate.data / "files", 10001, -1)
-        name = "mywork-check-" + operation_id
         try:
             candidate.database(persist=False)
             candidate.compose("run", "--rm", "-T", "--no-deps", "-v", f"{backup}:/backup:ro",
                               "server", "pg-restore", "/backup", timeout=7200, error="backup")
             # Новый выпуск применяет миграции только к копии. До проверки доступ
             # снаружи отсутствует, порт основного сервера остаётся свободным.
-            candidate.compose("run", "--name", name, "-d", "-T", "--no-deps",
-                              "-p", "127.0.0.1::8080", "server", error="verify")
+            output = candidate.compose("run", "--name", name, "-d", "-T", "--no-deps",
+                                       "-p", "127.0.0.1::8080", "server", error="verify")
+            ident = output.strip().decode()
+            candidate.check_container(ident, "server", True, temporary=True)
             try:
-                binding = run("docker", "port", name, "8080/tcp", error="verify").strip()
+                binding = run("docker", "port", ident, "8080/tcp", error="verify").strip()
                 require(re.fullmatch(rb"127\.0\.0\.1:[0-9]+", binding), "verify")
                 candidate.api(int(binding.split(b":")[1]))
             finally:
-                run("docker", "stop", "-t", "60", name, error="verify")
-                run("docker", "rm", name, error="verify")
+                run("docker", "stop", "-t", "60", ident, error="verify")
+                run("docker", "rm", ident, error="verify")
         except Exception:
             with contextlib.suppress(Failure):
                 candidate.compose("stop", "db", error="backup")
@@ -776,10 +1281,11 @@ class Operation:
         with self.checked_image(config) as archive:
             image = self.load_image(archive, config)
         bundle = self.root / "releases" / new
+        require(not bundle.is_symlink(), "conflict")
         bundle.mkdir(mode=0o700, exist_ok=True)
         for name in SCRIPTS:
             data = read(self.inbox / name, "package", 1024**2)
-            if (bundle / name).exists():
+            if os.path.lexists(bundle / name):
                 require(read(bundle / name, "package", 1024**2) == data, "conflict")
             else:
                 write(bundle / name, data, 0o555 if name == "create-db.sh" else 0o600)
@@ -790,15 +1296,16 @@ class Operation:
             source = Operation(self.root, self.inbox)
             # До переключения при любой ошибке перезапускается прежняя пара.
             # После переключения её уже нельзя запускать вместо новой вслепую.
-            self.save(slot=candidate.data.name, project=candidate.project, config=config, image=image,
+            self.save(format=2, slot=candidate.data.name, project=candidate.project, config=config, image=image,
                       gateway=candidate.state["gateway"], previous=previous, step="verify",
+                      files_sha256={name: hashlib.sha256(read(bundle / name, "package", 1024**2)).hexdigest()
+                                    for name in SCRIPTS},
                       upgrade_id=operation_id, last_verified_backup=copy.name)
             self.activate()
             # Прежняя пара остаётся на диске для отдельного восстановления.
             with contextlib.suppress(Failure):
                 source.compose("stop", "db")
-            if self.state["public"]:
-                self.verify_https(self.state["ip"], self.root / self.state["tls"] / "ca.crt")
+
 
         self.backup(promote)
         self.cleanup()
@@ -813,42 +1320,32 @@ class Operation:
             f"ExecReload=/usr/sbin/nginx -c {config} -s reload\n"
         ).encode()
 
-    def nginx(self):
-        # Устанавливаем пакет Ubuntu с заранее заданной конфигурацией. До успешного
-        # nginx -t запуск через postinst и при перезагрузке запрещён условием службы.
-        folder = UNITS / "nginx.service.d"
-        override = folder / "mywork.conf"
-        contents = self.nginx_override()
-        if not override.exists():
-            for path in (folder, UNITS / "nginx.service", "/etc/nginx", "/usr/sbin/nginx"):
-                require(not os.path.lexists(path), "conflict")
-            folder.mkdir(mode=0o755)
-            write(override, contents, 0o644)
-        require(read(override, "conflict") == contents, "conflict")
-        run("systemctl", "daemon-reload", error="proxy")
-        if not Path("/usr/sbin/nginx").exists():
-            run("apt-get", "update", error="proxy", timeout=600)
-            run("apt-get", "install", "-y", "--no-remove", "--no-install-recommends", "nginx",
-                error="proxy", timeout=600)
-
-    def verify_https(self, ip, ca):
-        label = f"HTTPS через 127.0.0.1:{self.state['tls_port']} · {ip} · /api/v1/server-info"
+    def verify_https(self, ip, ca, bind="127.0.0.1", port=None):
+        port = port or self.state["tls_port"]
+        label = f"HTTPS через {bind}:{port} · {ip} · /api/v1/server-info"
         started = time.monotonic()
         stage = "загрузка сертификата"
         try:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.load_verify_locations(cafile=ca)
             stage = "TCP"
-            with socket.create_connection(("127.0.0.1", self.state["tls_port"]), 5) as conn:
+            with socket.create_connection((bind, port), 5) as conn:
                 stage = "TLS"
                 with context.wrap_socket(conn, server_hostname=ip) as tls:
+                    # nginx может ещё выдавать предыдущий сертификат после reload.
+                    chain = read(Path(ca).with_name("chain.crt"), "certificate").decode()
+                    leaf, end, _ = chain.partition("-----END CERTIFICATE-----")
+                    if tls.getpeercert(binary_form=True) != ssl.PEM_cert_to_DER_cert(leaf + end):
+                        record(f"{label} · сертификат службы не совпадает с проверенным", True, started)
+                        raise Failure("proxy", issue("https_local", "leaf", label))
                     stage = "ответ HTTP"
-                    tls.sendall((f"GET /api/v1/server-info HTTP/1.1\r\nHost: {ip}:{self.state['tls_port']}\r\n"
+                    tls.sendall((f"GET /api/v1/server-info HTTP/1.1\r\nHost: {ip}:{port}\r\n"
                                  "Connection: close\r\n\r\n").encode())
                     response = http.client.HTTPResponse(tls)
                     response.begin()
                     record(f"{label} · HTTP {response.status}", response.status != 200, started)
-                    require(response.status == 200, "proxy")
+                    if response.status != 200:
+                        raise Failure("proxy", issue("https_local", "http", label, 200, response.status))
                     stage = "проверка мастерской"
                     try:
                         actual = parse(response.read(65536), "proxy").get("vps_id")
@@ -858,89 +1355,18 @@ class Operation:
                     matches = actual == self.state["install_id"]
                     record(f"{label} · мастерская " + ("подтверждена" if matches else "не совпадает"),
                            not matches, started)
-                    require(matches, "proxy")
+                    if not matches:
+                        raise Failure("proxy", issue("https_local", "identity", label))
         except (OSError, ValueError, http.client.HTTPException) as exc:
             record(f"{label} · {stage} · {type(exc).__name__} · {diagnostic(str(exc))}", True, started)
-            raise Failure("proxy") from None
-
-    def publish(self, request):
-        try:
-            ip = str(ipaddress.IPv4Address(request.get("ip", "")))
-        except ValueError:
-            raise Failure("request") from None
-        require(self.state["public"] or port_free(self.state["tls_port"], required=True), "port")
-        self.api()
-        ca = read(self.inbox / "ca.crt", "certificate").strip()
-        leaf = read(self.inbox / "server.crt", "certificate").strip()
-        for cert in (ca, leaf):
-            require(re.fullmatch(rb"-----BEGIN CERTIFICATE-----[a-zA-Z0-9+/=\r\n]+-----END CERTIFICATE-----",
-                                 cert), "certificate")
-        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(ca.decode())).hexdigest()
-        require(self.state.get("ca", fingerprint) == fingerprint, "certificate")
-        tls = self.root / ("tls-" + secrets.token_hex(12))
-        tls.mkdir(mode=0o700)
-        key = self.inbox / "server.key"
-        write(tls / "server.key", read(key, "certificate"))
-        key.unlink()
-        write(tls / "ca.crt", ca + b"\n")
-        write(tls / "chain.crt", leaf + b"\n" + ca + b"\n")
-        run("openssl", "verify", "-purpose", "sslserver", "-verify_ip", ip, "-CAfile", tls / "ca.crt",
-            "-no-CApath", "-no-CAstore", tls / "chain.crt", error="certificate")
-        san = run("openssl", "x509", "-in", tls / "chain.crt", "-noout", "-ext", "subjectAltName",
-                  error="certificate")
-        if not san.strip() or san.splitlines()[-1].strip() != f"IP Address:{ip}".encode():
-            record(f"Сертификат · ожидался единственный IP {ip} в subjectAltName", True)
-            raise Failure("certificate")
-        record(f"Сертификат · IP {ip} проверен · SHA-256 центра сертификации {fingerprint}")
-        self.nginx()
-        rendered = (self.release / "proxy.conf").read_text().replace("@IP@", ip).replace("@TLS@", str(tls))
-        rendered = rendered.replace("@PORT@", str(self.state["tls_port"])).replace(
-            "@API_PORT@", str(self.state["api_port"]))
-        write(tls / "proxy.conf", rendered.encode())
-        run("nginx", "-t", "-q", "-c", tls / "proxy.conf", error="certificate")
-        current = self.root / "proxy.conf"
-        old = current.read_bytes() if current.exists() else None
-        try:
-            write(current, rendered.encode())
-            run("systemctl", "enable", "nginx.service", error="proxy")
-            run("systemctl", "reload-or-restart", "nginx.service", error="proxy")
-            # При reload прежние процессы ещё могут завершать соединения.
-            for attempt in range(10):
-                try:
-                    record(f"HTTPS на VPS · попытка {attempt + 1}")
-                    self.verify_https(ip, tls / "ca.crt")
-                    break
-                except Failure:
-                    if attempt == 9:
-                        raise
-                    time.sleep(0.5)
-            if not shutil.which("ufw", path=PATH):
-                record("ufw не найден")
-            elif b"Status: active" in run("ufw", "status", error="proxy"):
-                run("ufw", "allow", "proto", "tcp", "from", "0.0.0.0/0", "to", "any", "port", str(self.state["tls_port"]),
-                    "comment", "MyWork HTTPS", error="proxy")
-            else:
-                record("ufw не сообщил об активном режиме")
-            self.save(public=True, ca=fingerprint, tls=tls.name, ip=ip, step="ready")
-        except Exception:
-            record("Начат откат конфигурации nginx")
-            try:
-                if old is not None:
-                    write(current, old)
-                    run("systemctl", "reload-or-restart", "nginx.service", error="proxy")
-                else:
-                    current.unlink(missing_ok=True)
-                    run("systemctl", "stop", "nginx.service", error="proxy")
-            except Exception:
-                record("Ошибка отката конфигурации nginx", True)
-                raise
-            record("Откат конфигурации nginx завершён")
-            raise
-        self.cleanup()
+            if isinstance(exc, ssl.SSLCertVerificationError) and getattr(exc, "verify_code", None) == 10:
+                raise Failure("certificate", issue("certificate", "expired", label)) from None
+            code = {"TCP": "tcp", "TLS": "tls", "ответ HTTP": "http"}.get(stage, "certificate")
+            raise Failure("proxy", issue("https_local", code, label, None, type(exc).__name__)) from None
 
     @staticmethod
     def unit_status(unit):
-        raw = run("systemctl", "show", "--property=FragmentPath,DropInPaths,ActiveState,UnitFileState",
+        raw = run("systemctl", "show", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,MainPID,NeedDaemonReload",
                   unit, error="conflict")
         return dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
 
@@ -953,20 +1379,23 @@ class Operation:
             require(info.get("FragmentPath") == str(path) and not info.get("DropInPaths")
                     and read(path, "conflict") == contents, "conflict")
         if self.state["public"]:
-            info = self.unit_status("nginx.service")
-            override = UNITS / "nginx.service.d/mywork.conf"
-            require(info.get("FragmentPath") in ("/usr/lib/systemd/system/nginx.service",
-                                                  "/lib/systemd/system/nginx.service")
-                    and info.get("DropInPaths") == str(override)
-                    and read(override, "conflict") == self.nginx_override(), "conflict")
-            require(re.fullmatch(r"tls-[0-9a-f]{24}", self.state.get("tls", ""))
-                    and read(self.root / "proxy.conf", "conflict")
-                    == read(self.root / self.state["tls"] / "proxy.conf", "conflict"), "conflict")
-            units.append("nginx.service")
+            if self.state.get("proxy") == "container":
+                self.https.check_boot()
+                self.https.inspect_proxy(self.state["container"])
+                units.append(self.https.boot)
+            else:
+                paused = self.state.get("https_paused") is True
+                retry = paused and self.state["state"] == "active"
+                self.https.check_legacy(self.state, None if retry else not paused)
+                units.append("nginx.service")
         return units
 
     def inspect_container(self, role):
         ident = self.compose("ps", "-a", "-q", role, error="verify").strip().decode()
+        require(re.fullmatch(r"[a-f0-9]{64}", ident), "conflict")
+        return ident, self.check_container(ident, role, False)
+
+    def check_container(self, ident, role, one_off, temporary=False):
         require(re.fullmatch(r"[a-f0-9]{64}", ident), "conflict")
         raw = run("docker", "container", "inspect", "--format", "{{json .}}", ident, error="verify")
         details = parse(raw, "conflict")
@@ -978,7 +1407,29 @@ class Operation:
                 and labels.get("com.docker.compose.project.config_files") == str(self.release / "compose.yaml")
                 and any(m["Type"] == "bind" and m["Source"] == str(self.data / source)
                         and m["Destination"] == target for m in details["Mounts"]), "conflict")
-        return ident, details
+        allowed = {target: self.data / source, "/run/secrets/app_password": self.root / "secrets/app_password"}
+        if role == "db":
+            allowed.update({"/run/mywork-guard": self.guard, "/run/secrets/db_password": self.root / "secrets/db_password",
+                            "/docker-entrypoint-initdb.d/10-mywork.sh": self.release / "create-db.sh"})
+        elif one_off and self.config["mode"] == "transfer" and not temporary:
+            allowed["/source"] = self.root / "transfer"
+        for mount in details["Mounts"]:
+            require(mount["Type"] == "bind" and mount["Destination"] in allowed
+                    and mount["Source"] == str(allowed[mount["Destination"]]), "conflict")
+        if "approval" in self.state:
+            require(labels.get("io.mywork.installation") == self.state["install_id"]
+                    and labels.get("com.docker.compose.oneoff", "").lower() == str(one_off).lower()
+                    and details["Config"]["Image"] == (self.state["image"] if role == "server"
+                                                       else self.config["postgres"]), "conflict")
+            ports = details["HostConfig"].get("PortBindings") or {}
+            expected = {} if role == "db" or one_off else {
+                "8080/tcp": [dict(HostIp="127.0.0.1", HostPort=str(self.state["api_port"]))]}
+            if temporary:
+                require(list(ports) == ["8080/tcp"] and len(ports["8080/tcp"]) == 1
+                        and ports["8080/tcp"][0]["HostIp"] == "127.0.0.1", "conflict")
+            else:
+                require(ports == expected, "conflict")
+        return details
 
     def owned_container(self, role, stopped=False):
         ident, details = self.inspect_container(role)
@@ -987,17 +1438,32 @@ class Operation:
                     and details["HostConfig"]["RestartPolicy"]["Name"] == "no", "uncertain")
         return ident
 
-    def start_server(self):
+    def start_server(self, *, resume_https):
         # При открытии туннеля не трогаем работающую службу и не создаём
         # контейнеры взамен пропавших. Запуск БД и активация здесь запрещены.
-        require(self.state["step"] in ("ready", "private_ready"), "identity")
+        require(self.state["state"] == "active" and self.state["step"] in ("ready", "private_ready")
+                and self.state.get("initialized") is True, "identity")
         self.check_database()
         ident, details = self.inspect_container("server")
-        if not details["State"]["Running"]:
-            require(details["State"]["Status"] == "exited"
-                    and details["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped", "uncertain")
+        if details["State"]["Running"] is not True:
+            host = details["HostConfig"]
+            require(details["State"]["Running"] is False and details["State"]["Status"] == "exited"
+                    and host["RestartPolicy"]["Name"] == "unless-stopped", "uncertain")
+            # У 0.2.2 ещё нет approval. Проверяем также исходный образ, сеть
+            # и точную привязку порта, прежде чем запускать существующий контейнер.
+            port = self.state["api_port"]
+            require(("approval" in self.state or details["Config"]["Image"] == self.state["image"])
+                    and host.get("NetworkMode") == self.project + "_default" and not host.get("PublishAllPorts")
+                    and host.get("PortBindings") == {"8080/tcp": [dict(HostIp="127.0.0.1", HostPort=str(port))]},
+                    "conflict")
+            # При отключённом docker-proxy публикация может быть не видна через bind.
+            self.containers()
+            if port in self.listeners or not port_free(port, required=True):
+                self.fail("port", "occupied", "http", "port", port)
             run("docker", "start", ident, error="restart")
         self.api()
+        if resume_https and self.state.get("https_paused"):
+            self.https.resume()
 
     def export_local(self, operation):
         state = self.state["state"]
@@ -1015,6 +1481,7 @@ class Operation:
         self.archive_units()
         server = self.owned_container("server")
         database = self.owned_container("db")
+        self.https.pause()
         self.save(state="exporting", operation_id=operation, step="exporting", report=None,
                   export_server=server, export_db=database,
                   source_operation_id=self.state["operation_id"], source_report=self.state["report"])
@@ -1066,7 +1533,8 @@ class Operation:
             run("docker", "stop", "-t", "90", database, error="restart")
             require(self.owned_container("db", stopped=True) == database, "identity")
             self.stopped()
-            self.save(state="archived", step="archived")
+            warning = self.https.archive()
+            self.save(state="archived", step="archived", archive_issue=warning)
         else:
             require(self.state["step"] != "archiving", "identity")
             require(self.owned_container("db") == self.state["export_db"], "identity")
@@ -1080,6 +1548,7 @@ class Operation:
             self.save(state="active", step="ready" if self.state["public"] else "private_ready",
                       operation_id=self.state["source_operation_id"], report=self.state["source_report"],
                       source_operation_id=None, source_report=None, export_server=None, export_db=None)
+            self.https.resume()
 
     def cleanup_workshop(self, operation):
         require(valid_id(operation), "request")
@@ -1099,14 +1568,34 @@ class Operation:
 
     def execute(self, action):
         self.reply.clear()
+        self.pending = None
+        self.listeners.clear()
+        try:
+            self.execute_checked(action)
+        except Failure as exc:
+            if exc.cause and exc.cause["resource"] == "docker.service" and exc.cause["expected"] == "active":
+                self.reply.get("inspection", {})["docker"] = exc.cause["code"]
+            self.reply.setdefault("issue", exc.cause or issue(action, str(exc), self.state["state"]))
+            raise
+
+    def execute_checked(self, action):
         if action in ("inspect", "status"):
             if action == "inspect":
-                self.preflight()
+                with locked(self.root, readonly=True):
+                    self.read_state()
+                    self.preflight()
+                    if self.state["state"] == "staging" and "approval" in self.state:
+                        self.confirm_install(self.state.get("installed_docker", self.state["approval"]), True)
             return
         with locked(self.root):
             self.read_state()
+            if action in ("rollback", "boot"):
+                require(self.inbox == self.manager, "identity")
+                self.require_docker()
+                self.https.system_action(action)
+                return
             if action == "scheduled":
-                require(self.inbox == self.release, "identity")
+                require(self.inbox == self.backup_script, "identity")
                 if self.state["state"] in ("exporting", "archived"):
                     return
                 request = {"install_id": self.state["install_id"]}
@@ -1117,20 +1606,43 @@ class Operation:
                 request = parse(read(self.inbox / "request.json"), "request")
                 require(valid_id(request.get("install_id")), "request")
             if self.state["state"] == "empty":
-                require(action in ("prepare", "install"), "identity")
+                require(action in ("prepare", "install") and "previous_operation_id" not in request, "identity")
             else:
                 require(request["install_id"] == self.state["install_id"], "identity")
                 if action in ("install", "prepare", "activate", "reset") and self.config["mode"] == "transfer":
+                    require(valid_id(self.state.get("operation_id")), "identity")
+                    if self.state["state"] == "staging":
+                        require(self.state["step"] in ("prepare", "database", "transfer", "verify",
+                                                       "resetting", "cancelled"), "identity")
                     if self.state["step"] == "cancelled" and action == "prepare":
-                        require(self.state["operation_id"] != request.get("operation_id"), "identity")
+                        require(self.state["operation_id"] == request.get("previous_operation_id")
+                                and self.state["operation_id"] != request.get("operation_id"), "identity")
                     else:
                         require(request.get("operation_id") == self.state["operation_id"], "identity")
                         require(action == "reset" or self.state["step"] not in ("cancelled", "resetting"), "identity")
+            if self.state["state"] == "staging" and action in ("install", "prepare", "activate", "reset"):
+                if "approval" in self.state:
+                    if action != "activate":
+                        require(request.get("approval") == self.state["approval"], "identity")
+                    self.preflight()
+                    self.confirm_install(self.state.get("installed_docker", self.state["approval"]), action == "activate")
             if action == "cleanup":
                 self.cleanup()
                 if os.path.lexists(self.inbox / "workshop"):
                     self.cleanup_workshop(request.get("operation_id"))
                 return
+            if action in HTTPS_ACTIONS:
+                try:
+                    require(self.state["state"] == "active", "identity")
+                    if action != "diagnose":
+                        self.require_docker()
+                    self.https.execute(action, request)
+                finally:
+                    if action == "publish":
+                        (self.inbox / "server.key").unlink(missing_ok=True)
+                return
+            if self.state.get("transition"):
+                require(action in ("check", "export_ca", "start", "start_private"), "busy")
             if action in ("export_local", "cancel_export", "confirm_export"):
                 operation = request.get("operation_id")
                 require(valid_id(operation), "request")
@@ -1142,6 +1654,8 @@ class Operation:
                 return
             require(self.state["state"] not in ("exporting", "archived"), "identity")
             try:
+                if self.state["state"] == "active" and action not in ("export_ca", "export_backup"):
+                    self.require_docker()
                 if action in ("prepare", "install"):
                     self.install(request, only_prepare=action == "prepare")
                 elif action == "reset":
@@ -1150,9 +1664,7 @@ class Operation:
                     self.activate()
                 else:
                     require(self.state["state"] == "active", "uncertain")
-                    if action == "publish":
-                        self.publish(request)
-                    elif action == "backup":
+                    if action == "backup":
                         self.backup()
                     elif action == "export_ca":
                         self.export_ca()
@@ -1165,21 +1677,25 @@ class Operation:
                         pair = self.restore_pair(copy, request.get("operation_id"), self.config, self.state["image"])
                         pair.compose("down", error="backup")
                         self.save(last_verified_backup=copy.name)
-                    elif action == "start":
-                        self.start_server()
+                    elif action in ("start", "start_private"):
+                        self.start_server(resume_https=action == "start")
                     elif action == "restart":
                         if self.state["step"] == "verify":
                             self.activate()
                         else:
                             self.check_database()
+                            self.https.pause()
                             self.compose("restart", "server", error="restart")
                             self.api()
+                            self.https.resume()
                     elif action == "check":
                         self.check_database()
                         self.api()
                     else:
                         raise Failure("request")
                 self.save(error=None)
+            except DockerUnavailable:
+                raise
             except Failure as exc:
                 if self.state["state"] != "empty" and self.root.is_dir() and str(exc) != "identity":
                     self.save(error=str(exc))
@@ -1187,8 +1703,6 @@ class Operation:
             finally:
                 if action == "install":
                     (self.inbox / "admin.password").unlink(missing_ok=True)
-                if action == "publish":
-                    (self.inbox / "server.key").unlink(missing_ok=True)
 
 
 def main():
@@ -1196,6 +1710,7 @@ def main():
     os.umask(0o077)
     operation = None
     error = None
+    cause = None
     try:
         require(os.geteuid() == 0, "permission")
         require(len(sys.argv) in (2, 3), "request")
@@ -1215,11 +1730,12 @@ def main():
             require(len(sys.argv) == 3 and sys.argv[2] in ACTIONS, "request")
             command = sys.argv[2]
         else:
-            require(command in ("inspect", "status", "scheduled"), "request")
+            require(command in ("inspect", "status", "scheduled", "rollback", "boot"), "request")
         operation = Operation(ROOT, script.parent)
         operation.execute(command)
     except Failure as exc:
         error = str(exc)
+        cause = exc.cause
     except OSError as exc:
         record(diagnostic(str(exc)), True)
         error = "disk" if exc.errno == errno.ENOSPC else "internal"
@@ -1232,6 +1748,8 @@ def main():
         reply = dict(ok=False, error=error or "internal", state="unknown", step="inspect",
                      install_id="", operation_id=None, busy=False, public=False, port_free=False,
                      api_port=8080, tls_port=8443, free_bytes=0, report=None)
+    if error:
+        reply.setdefault("issue", cause or issue(reply["step"], error, reply["state"]))
     reply["steps"] = steps
     print(json.dumps(reply))
     return 0 if sys.argv[1:2] == ["_run"] or reply["ok"] else 1

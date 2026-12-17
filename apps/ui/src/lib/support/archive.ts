@@ -64,8 +64,8 @@ export function startJournal() {
 				.then(({ invoke }) => {
 					if (current()) return invoke('support_append', { entries, database });
 				})
-				.catch(() => {
-					if (current()) storageFailed();
+				.catch((error: unknown) => {
+					if (current()) storageFailed(error);
 				});
 		}
 		function flush() {
@@ -96,9 +96,10 @@ export function startJournal() {
 			const saved = JSON.parse(raw);
 			if (saved.scope && saved.scope === scope() && Array.isArray(saved.entries)) {
 				restoredDatabase = saved.database;
-				restore = saved.entries
-					.filter(valid)
-					.map((e: Entry) => ({ ...e, message: clean(e.message) }));
+				const original: Entry[] = saved.entries.filter(valid);
+				restore = original.map((e) => ({ ...e, message: clean(e.message) }));
+				if (restore.some((e, i) => e.message !== original[i]?.message))
+					sessionStorage.setItem(key, JSON.stringify({ ...saved, entries: restore }));
 				if (saved.incomplete) storageFailed();
 			} else sessionStorage.removeItem(key);
 		}

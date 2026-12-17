@@ -40,10 +40,10 @@
 	import DeleteOrderButton from '#lib/orders/DeleteOrderButton.svelte';
 	import DeleteOrderDialog from '#lib/orders/DeleteOrderDialog.svelte';
 	import { canDeleteOrder, prepareSelectedDelete } from '#lib/orders/deletion.js';
-	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
+	import { onOrderChanged } from '#lib/orders/events.js';
 	import ExportOrdersButton from '#lib/export/ExportOrdersButton.svelte';
 	import FiltersMenu from '#lib/orders/FiltersMenu.svelte';
-	import { createOrderList, withPaid } from '#lib/orders/list.svelte.js';
+	import { createOrderList, watchLocalListChanges } from '#lib/orders/list.svelte.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import QuickFilters from '#lib/orders/QuickFilters.svelte';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
@@ -51,15 +51,15 @@
 		appliedFilters,
 		deviceOf,
 		displayedChips,
-		estimateText,
 		handoffLabel,
 		handoffName,
 		handoffPersonLabels,
 		hasFilters,
 		isOverdueDiagnostics,
 		quickFilterItems,
+		orderColumnText,
 		orderNumberBadges,
-		orderTotal,
+		orderAmountText,
 		settlementLabel,
 		remaining,
 		resetFilters,
@@ -99,7 +99,7 @@
 
 	const t = ru.orders;
 
-	const view = $derived(viewFromSearch(page.url.searchParams));
+	const view = $derived(viewFromSearch(page.url.searchParams, app.me.permissions));
 
 	// The list filter: its text is ahead of the address while the user types.
 	const filter = createListFilter({
@@ -123,7 +123,7 @@
 	const list = createOrderList();
 	const query = $derived(viewToQuery(view, app.statuses, app.point));
 	const byHandoff = $derived(!!(query.receiver || query.issuer || query.handoff_person));
-	const queryKey = $derived(JSON.stringify(query));
+	const queryKey = $derived(JSON.stringify([app.me.user_id, app.me.permissions, query]));
 	let selected = $state.raw(new Set<RowId>());
 	$effect(() => {
 		void queryKey;
@@ -156,9 +156,9 @@
 			// После удаления из списка перечитываем строки один раз для всей группы.
 			if (change === 'deleted' && deleteOpen) return;
 			// A new order (intake) may belong to the view: the rows come again, the old ones stay meanwhile.
-			if (byHandoff || change === 'deleted') list.refresh();
+			if (change === 'deleted' || (change === 'created' && byHandoff)) list.refresh();
 			else if (change === 'created') list.load(query);
-			else list.replace(o, app.statusById(o.status_id)?.kind);
+			else if (!byHandoff) list.replace(o, app.statusById(o.status_id)?.kind);
 			summary.refresh(app.point);
 		})
 	);
@@ -170,7 +170,8 @@
 			list.dispose();
 		};
 	});
-	$effect(() => onOrderPaid((id, sums) => list.update(id, (row) => withPaid(row, sums))));
+	$effect(() => watchLocalListChanges(list, app.me.open_mode, byHandoff));
+	$effect(() => list.watchDay(app.settings.timezone));
 	const quick = $derived(quickFilterItems(app.statuses, summary.current));
 	const anyOrders = $derived(
 		summary.current === null || summary.current.by_status.some((c) => c.count > 0)
@@ -427,6 +428,8 @@
 	const columns = $derived(
 		orderColumns({
 			showPartnerNumbers: showNumbers,
+			permissions: app.me.permissions,
+			detailCell,
 			cells: {
 				id: numberCell,
 				received: receivedCell,
@@ -507,18 +510,14 @@
 	<span title={name}>{name}</span>
 {/snippet}
 {#snippet amountCell(o: OrderListItem)}
-	{@const total = orderTotal(o)}
+	{@const amount = orderAmountText(o)}
 	{@const label = settlementLabel(o)}
 	{#if label}
-		<span class="amount" title={label}
-			>{total === null ? '—' : formatMoney(total)}<span>{label}</span></span
-		>
-	{:else if total !== null}
-		{formatMoney(total)}
-	{:else if estimateText(o)}
-		<span class="muted">≈ {estimateText(o)}</span>
+		<span class="amount" title={label}>{amount}<span>{label}</span></span>
+	{:else if o.final_price === null}
+		<span class="muted">{amount}</span>
 	{:else}
-		<span class="muted">—</span>
+		{amount}
 	{/if}
 {/snippet}
 {#snippet flagsCell(o: OrderListItem)}
@@ -535,9 +534,7 @@
 		<span class="muted">—</span>
 	{/if}
 {/snippet}
-{#snippet prepaymentCell(o: OrderListItem)}{o.prepayment > 0
-		? formatMoney(o.prepayment)
-		: '—'}{/snippet}
+{#snippet prepaymentCell(o: OrderListItem)}{formatMoney(o.prepayment)}{/snippet}
 {#snippet paidCell(o: OrderListItem)}{formatMoney(o.paid)}{/snippet}
 {#snippet remainingCell(o: OrderListItem)}
 	{@const due = remaining(o, o.paid)}
@@ -545,6 +542,10 @@
 	{#if label}<span title={label}>{label}</span>{:else if due !== null}{formatMoney(due)}{/if}
 {/snippet}
 {#snippet barcodeCell(o: OrderListItem)}{o.barcode || '—'}{/snippet}
+{#snippet detailCell(o: OrderListItem, id: string)}
+	{@const text = orderColumnText(id, o, pointName)}
+	<span title={text}>{text}</span>
+{/snippet}
 
 {#snippet empty()}
 	{#if list.error}
@@ -637,6 +638,9 @@
 			</span>
 		</div>
 	{/if}
+	{#if view.handoffUnavailable}
+		<div class="report-notice" role="status">{t.handoffUnavailable}</div>
+	{/if}
 	{#if applied.length > 0}
 		<ul class="applied" aria-label={t.applied}>
 			{#if view.handoff}
@@ -706,7 +710,8 @@
 				rows={list.rows}
 				{columns}
 				rowId={orderId}
-				storageKey="orders"
+				storageKey={app.me.user_id === null ? 'orders' : `orders.${app.me.user_id}`}
+				fallbackStorageKey="orders"
 				visibleColumns={view.columns}
 				oncolumnschange={(columns) => change((v) => ({ ...v, columns }))}
 				ariaLabel={t.title}
@@ -860,6 +865,10 @@
 		flex: none;
 		margin-left: auto;
 		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+	.report-notice {
+		color: var(--warning-text);
 		font-size: var(--text-sm);
 	}
 	.applied {

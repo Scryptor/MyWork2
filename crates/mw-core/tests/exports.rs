@@ -78,7 +78,7 @@ async fn handoff_export_includes_only_distinct_orders_of_the_selected_person()
     Ok(())
 }
 
-const ORDER_COLUMNS: [&str; 30] = [
+const ORDER_COLUMNS: [&str; 34] = [
     "№ заказа",
     "Принят",
     "Статус",
@@ -109,6 +109,10 @@ const ORDER_COLUMNS: [&str; 30] = [
     "Уступка",
     "Согласовано к выплате за выкуп",
     "Стоимость услуг",
+    "Приёмщик",
+    "Выдал",
+    "Отметки",
+    "Себестоимость",
 ];
 
 #[tokio::test]
@@ -119,6 +123,8 @@ async fn orders_export_follows_the_list_filter() -> Result<(), CoreError> {
         for i in 0..3 {
             let o = create_order_with(&t, |n| {
                 n.brand = brand.into();
+                n.need_parts = true;
+                n.internal_comment = "Не выгружать комментарий".into();
                 n.prepayment = if i != 2 { rub(300) } else { Money::ZERO };
             })
             .await;
@@ -165,6 +171,9 @@ async fn orders_export_follows_the_list_filter() -> Result<(), CoreError> {
             assert_eq!(col("Бренд"), brand);
             assert_eq!(col("Телефон"), "+7 921 123-45-67");
             assert_eq!(col("Гарантия"), "30 дней");
+            assert_eq!(col("Отметки"), "Заказать запчасть");
+            assert_eq!(col("Себестоимость"), "0");
+            assert!(!row.iter().any(|s| s.contains("Не выгружать комментарий")));
             if id == made[2].id {
                 assert_eq!(col("К оплате"), "", "без итога — пусто");
                 assert_eq!(col("Остаток"), "", "без итога — пусто");
@@ -423,6 +432,18 @@ async fn orders_export_uses_verified_balance_and_preserves_service_price() -> Re
         c.import_bundle(&admin(), sample_bundle(), mw_core::ImportMode::IntoEmpty)
             .await?;
         let col = |name: &str| ORDER_COLUMNS.iter().position(|v| *v == name).unwrap();
+        // Остаток этого заказа между суммами до и после доплаты по сверке.
+        let other = c.create_order(&admin(), sample_new_order()).await?;
+        c.update_order(
+            &admin(),
+            other.id,
+            other.version,
+            OrderPatch {
+                final_price: Some(Some(rub(650))),
+                ..Default::default()
+            },
+        )
+        .await?;
         for expected in ["—", "800", "500"] {
             if expected == "800" {
                 settlements::verify_history(c).await?;
@@ -430,10 +451,20 @@ async fn orders_export_uses_verified_balance_and_preserves_service_price() -> Re
             if expected == "500" {
                 settlements::pay_after_verification(c).await?;
             }
+            let sort = OrderSort {
+                field: mw_core::OrderSortField::Remaining,
+                descending: true,
+            };
             let file = c
-                .export_orders_xlsx(&admin(), &OrderFilter::default(), OrderSort::default())
+                .export_orders_xlsx(&admin(), &OrderFilter::default(), sort)
                 .await?;
             let rows = sheet(file.bytes, "Заказы");
+            let first = if expected == "800" { 5 } else { other.id };
+            assert_eq!(rows[1][0], first.to_string());
+            let page = c
+                .list_orders(&admin(), &OrderFilter::default(), sort, 1, 0)
+                .await?;
+            assert_eq!(page.items[0].id, first);
             let row = rows.iter().find(|r| r[0] == "5").unwrap();
             assert_eq!(row[col("Остаток")], expected);
             assert_eq!(row[col("Стоимость услуг")], "1500");
@@ -441,6 +472,92 @@ async fn orders_export_uses_verified_balance_and_preserves_service_price() -> Re
                 row[col("Оплачено")],
                 if expected == "500" { "800" } else { "500" }
             );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn filtered_expenses_export_uses_part_snapshots_and_sorts_before_paging()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let part = c
+            .create_stock_item(
+                &admin(),
+                mw_core::NewStockItem {
+                    name: "Экран".into(),
+                    quantity: 4,
+                    price: rub(600),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let mut selected = Vec::new();
+        for n in 0..5 {
+            let o = c.create_order(&admin(), sample_new_order()).await?;
+            match n {
+                0 | 1 => {
+                    selected.push(o.id);
+                    c.add_order_part(
+                        &admin(),
+                        o.id,
+                        mw_core::NewOrderPart {
+                            stock_item_id: part.id,
+                            service_point_id: None,
+                            quantity: 2 - n,
+                            request_key: format!("part-{n}"),
+                        },
+                    )
+                    .await?;
+                }
+                _ => {
+                    let patch = match n {
+                        2 => OrderPatch {
+                            extra_costs: Some(rub(1)),
+                            ..Default::default()
+                        },
+                        3 => OrderPatch {
+                            work_done: Some("Диагностика".into()),
+                            ..Default::default()
+                        },
+                        _ => OrderPatch {
+                            master_user_id: Some(Some(make_master(c, "Специалист").await)),
+                            ..Default::default()
+                        },
+                    };
+                    c.update_order(&admin(), o.id, o.version, patch).await?;
+                }
+            };
+        }
+        let filter = OrderFilter {
+            zero_expenses: true,
+            without_work: true,
+            without_master: true,
+            ..Default::default()
+        };
+        let sort = OrderSort {
+            field: mw_core::OrderSortField::Costs,
+            descending: true,
+        };
+        let page = c.list_orders(&admin(), &filter, sort, 1, 1).await?;
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items[0].id, selected[1]);
+        let rows = sheet(
+            c.export_orders_xlsx(&admin(), &filter, sort).await?.bytes,
+            "Заказы",
+        );
+        assert_eq!(rows.len(), 3);
+        for (row, (id, price)) in rows[1..]
+            .iter()
+            .zip(selected.into_iter().zip(["1200", "600"]))
+        {
+            let read =
+                |name: &str| row[ORDER_COLUMNS.iter().position(|v| *v == name).unwrap()].as_str();
+            assert_eq!(read("№ заказа"), id.to_string());
+            assert_eq!(read("Расходы"), "0");
+            assert_eq!(read("Запчасти"), price);
+            assert_eq!(read("Себестоимость"), price);
         }
     }
     Ok(())

@@ -18,6 +18,9 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import WizardStep from '#lib/ui/WizardStep.svelte';
 	import Server from './Server.svelte';
+	import Facts from './Facts.svelte';
+	import AddressChoice from './AddressChoice.svelte';
+	import { problemText } from './errors.js';
 	import { WizardState } from './wizard.svelte.js';
 
 	let {
@@ -25,17 +28,22 @@
 		oncancel,
 		profile,
 		initialIp,
+		ondenied,
+		ontrustlost,
 		onconfigured
 	}: {
 		firstRun?: boolean;
 		oncancel: () => void;
 		profile?: VpsStatus;
 		initialIp?: string;
+		ondenied?: () => void;
+		ontrustlost?: (problem: string, attempt?: string) => void;
 		onconfigured?: (status: VpsStatus) => void;
 	} = $props();
 	const t = ru.vps;
 	const model = untrack(
-		() => new WizardState(firstRun, oncancel, profile, onconfigured, initialIp)
+		() =>
+			new WizardState(firstRun, oncancel, profile, onconfigured, initialIp, ondenied, ontrustlost)
 	);
 	onDestroy(() => model.dispose());
 	const busy = $derived(!!model.busy);
@@ -48,6 +56,7 @@
 	const total = $derived(accessStep + (profile ? 1 : 2));
 	const current = $derived.by(() => {
 		if (address) return { step: 1, title: steps.address, hint: steps.host };
+		if (report && !model.ready) return { step: total, title: t.inspect, hint: undefined };
 		if (report)
 			return firstRun
 				? { step: total, title: t.owner, hint: steps.owner }
@@ -70,7 +79,13 @@
 	];
 	const action = $derived.by(() => {
 		if (address) return steps.next;
-		if (report) return firstRun ? t.install : t.transfer;
+		if (report && !model.ready) return t.afterFix;
+		if (report)
+			return firstRun
+				? report.inspection?.services?.length || report.inspection?.running
+					? t.alongside
+					: t.install
+				: t.transfer;
 		if (proof && !model.confirmed) return t.confirm;
 		if (proof) return model.error ? t.checkAgain : t.check;
 		if (model.method === 'key') return ru.network.check;
@@ -79,7 +94,7 @@
 	});
 	const enabled = $derived.by(() => {
 		if (address) return model.validIp;
-		if (report) return !firstRun || model.validOwner;
+		if (report) return !model.ready || model.canInstall;
 		return proof ? model.canCheck : model.validTarget;
 	});
 
@@ -92,6 +107,7 @@
 		event.preventDefault();
 		if (busy || !enabled) return;
 		if (address) addressAccepted = true;
+		else if (report && !model.ready) model.retryCheck();
 		else if (report) void model.install();
 		else if (proof) void model.check();
 		else void model.probe();
@@ -188,18 +204,10 @@
 					bind:checked={model.remember}
 					disabled={busy}
 				/>
-				{#if !profile}
-					<Checkbox
-						label={t.publish}
-						hint={model.publish ? steps.publish : t.private}
-						bind:checked={model.publish}
-						disabled={busy}
-					/>
-				{/if}
 			{:else}
 				<div class="row">
 					<strong>{model.login.trim()}@{model.ip.trim()}:{model.port}</strong>
-					{#if report}<Badge tone="success">{t.confirmed}</Badge>{/if}
+					{#if model.ready}<Badge tone="success">{t.confirmed}</Badge>{/if}
 				</div>
 				{#if !report}
 					{#if !model.confirmed}
@@ -233,7 +241,7 @@
 									>{fingerprint}</Button
 								>
 							{/each}
-						{:else if !model.needSudo && (model.askPassword || model.error)}
+						{:else if model.askPassword || (!model.needSudo && model.error)}
 							{@render password()}
 						{/if}
 					{/if}
@@ -259,7 +267,13 @@
 							bind:value={model.sudoPassword}
 						/>
 					{/if}
+				{:else if !model.ready}
+					<Callout tone="danger"
+						>{problemText(report, false, profile?.verify_staging) || t.unknown}</Callout
+					>
+					<Facts result={report} />
 				{:else}
+					<Facts result={report} />
 					<KeyValue
 						items={[
 							{ label: t.system, value: report.system },
@@ -272,7 +286,30 @@
 					{#if model.remember && !report.remembered}
 						<Callout tone="warning">{t.errors.store_locked}</Callout>
 					{/if}
-					<p>{t.changes} {model.publish ? t.publicChanges : t.private}</p>
+					{#if !report.remembered}<p>{t.nextSsh}</p>{/if}
+					{#if model.needsDocker}
+						{#if model.docker}<p>{t.dockerAccepted}</p>
+						{:else}<p>{t.dockerHint}</p>
+							<div>
+								<Button disabled={busy} onclick={() => (model.docker = true)}>{t.docker}</Button>
+							</div>{/if}
+					{/if}
+					{#if model.choice}
+						<AddressChoice choice={model.choice} ufw={report.inspection!.ufw} {busy} />
+						<div>
+							<Button disabled={busy} onclick={() => (model.choice = undefined)}
+								>{t.leaveSsh}</Button
+							>
+						</div>
+					{:else}
+						<div class="row">
+							<strong>{t.sshOnly}</strong>
+							{#if model.offer}<Button disabled={busy} onclick={() => model.chooseHttps()}
+									>{t.selectPort(report.inspection!.https_port!)}</Button
+								>{/if}
+						</div>
+					{/if}
+					<p>{t.changes} {model.choice ? t.publicChanges : t.private}</p>
 					{#if firstRun}
 						<TextInput
 							label={t.ownerLogin}
@@ -304,6 +341,7 @@
 			{/if}
 			{#if model.error}<Callout tone="danger">{model.error}</Callout><SupportJournal
 					section="vps"
+					attempt={model.attempt ? { operation: model.attempt } : undefined}
 				/>{/if}
 			{#if busy}<div class="row" role="status"><Spinner size="sm" />{model.busy}</div>{/if}
 			{#snippet actions()}
@@ -345,6 +383,12 @@
 	}
 	:global([data-width='xs']) .pair {
 		grid-template-columns: 1fr;
+	}
+	.wizard :global(button.btn) {
+		max-width: 100%;
+		height: auto;
+		min-height: var(--control-md);
+		white-space: normal;
 	}
 	.row {
 		display: flex;

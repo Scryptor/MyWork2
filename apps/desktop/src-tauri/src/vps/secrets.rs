@@ -16,6 +16,9 @@ const UNAVAILABLE: &str =
 const MISSING: &str = "На этом компьютере нет сохранённого доступа. Введите реквизиты SSH.";
 const INVALID: &str = "Не удалось прочитать сохранённый способ входа. Укажите реквизиты снова.";
 
+#[cfg(test)]
+tokio::task_local! { pub(super) static TEST_ENTRY: (String, std::sync::Arc<Entry>); }
+
 pub(super) fn account(profile: &str, proof: &HostProof) -> String {
     // Поля переменной длины разделены длиной. ОС дополнительно изолирует свои хранилища.
     let mut digest = Sha256::new();
@@ -41,6 +44,14 @@ async fn with_entry<T: Send + 'static>(
     name: String,
     operation: impl FnOnce(&Entry) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    #[cfg(test)]
+    if let Ok((account, entry)) = TEST_ENTRY.try_with(Clone::clone) {
+        return if name == account {
+            operation(&entry)
+        } else {
+            Err(MISSING.into())
+        };
+    }
     tokio::task::spawn_blocking(move || {
         let entry = Entry::new(SERVICE, &name).map_err(|_| UNAVAILABLE)?;
         operation(&entry)

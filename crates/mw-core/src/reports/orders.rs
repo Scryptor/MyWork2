@@ -285,6 +285,46 @@ pub(super) fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
         .ok_or_else(overflow)
 }
 
+pub(crate) struct IssuedAmounts {
+    pub revenue: Money,
+    pub profit: Money,
+    pub master_percent: Option<u8>,
+    pub master_pay: Money,
+}
+
+/// Один расчёт для списка и отчёта. Уступка уменьшает выручку, доплата и сверка — только остаток.
+pub(crate) fn issued_amounts(
+    mut input: SettlementInput,
+    costs: Money,
+    buyout: Money,
+    warranty_state: Option<WarrantyState>,
+    rate: Option<u8>,
+) -> Result<IssuedAmounts, CoreError> {
+    // Фиксированная надбавка входит в выручку и до указания цены.
+    input.price = Some(input.price.unwrap_or_default());
+    let revenue = calculate_settlement(input)
+        .map_err(|_| overflow())?
+        .service_revenue
+        .unwrap_or_default();
+    let profit = sub(revenue, costs)?;
+    let master_percent = rate.filter(|_| buyout == Money::ZERO || revenue > Money::ZERO);
+    let covered = matches!(
+        warranty_state,
+        Some(WarrantyState::Covered | WarrantyState::Extras)
+    );
+    let base = if covered {
+        profit.max(Money::ZERO)
+    } else {
+        profit
+    };
+    Ok(IssuedAmounts {
+        revenue,
+        profit,
+        master_percent,
+        master_pay: master_percent.map_or(Money::ZERO, |percent| master_pay(base, percent)),
+    })
+}
+
 impl ReportTotals {
     fn add_row(&mut self, row: &ReportOrderRow) -> Result<(), CoreError> {
         self.orders += 1;
@@ -506,35 +546,34 @@ impl Core {
             let urgency_fee = Money::from_kopecks(r.try_get_by_index(20)?);
             let waiver = Money::from_kopecks(r.try_get_by_index(21)?);
             let buyout = Money::from_kopecks(r.try_get_by_index(22)?);
-            // Сверка и доплаты меняют остаток, но только уступка уменьшает выручку.
-            // Фиксированная надбавка входит в выручку и до указания цены.
-            let revenue = calculate_settlement(SettlementInput {
-                price: Some(price.unwrap_or_default()),
-                urgency_fee,
-                discount,
-                waiver,
-                ..Default::default()
-            })
-            .map_err(|_| overflow())?
-            .service_revenue
-            .unwrap_or_default();
             let costs = add(
                 extra_costs,
                 Money::from_kopecks(parts.get(&id).copied().unwrap_or(0)),
             )?;
-            let profit = sub(revenue, costs)?;
             let has_master = master_user_id.is_some() || !master_key.is_empty();
             let warranty_state = crate::orders::devices::state(
                 &r.try_get::<Option<String>>("", "warranty_state")?
                     .unwrap_or_default(),
             )?;
-            let covered = matches!(
-                warranty_state,
-                Some(WarrantyState::Covered | WarrantyState::Extras)
-            );
             let rate_key: Option<String> = r.try_get("", "rate_key")?;
-            let master_percent = (has_master && (buyout == Money::ZERO || revenue > Money::ZERO))
-                .then(|| rates.percent(master_user_id, issued_at, rate_key.as_deref()));
+            let IssuedAmounts {
+                revenue,
+                profit,
+                master_percent,
+                master_pay,
+            } = issued_amounts(
+                SettlementInput {
+                    price,
+                    urgency_fee,
+                    discount,
+                    waiver,
+                    ..Default::default()
+                },
+                costs,
+                buyout,
+                warranty_state,
+                has_master.then(|| rates.percent(master_user_id, issued_at, rate_key.as_deref())),
+            )?;
             rows.push(ReportOrderRow {
                 id,
                 related_order_id: r.try_get("", "related_order_id")?,
@@ -577,16 +616,7 @@ impl Core {
                 costs,
                 profit,
                 master_percent,
-                master_pay: master_percent.map_or(Money::ZERO, |percent| {
-                    master_pay(
-                        if covered {
-                            profit.max(Money::ZERO)
-                        } else {
-                            profit
-                        },
-                        percent,
-                    )
-                }),
+                master_pay,
             });
         }
         Ok(rows)

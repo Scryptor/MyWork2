@@ -8,6 +8,7 @@ import { addOrderPart, listOrderParts, returnOrderPart } from '#lib/api/stock.js
 import { newDraftKey } from '#lib/intake/draft.js';
 import { ru } from '#lib/i18n/ru.js';
 import { stockCount } from '#lib/stock/summary.svelte.js';
+import { emitOrderPartsChanged } from './events.js';
 
 /** The cost of an order, in kopecks: «Расходы» and the parts written off from the stock. */
 export function orderCost(extra: number, parts: number): number {
@@ -58,6 +59,12 @@ export function createOrderParts(orderId: number): OrderPartsState {
 	/** The rows being given back, with their requests: pressed again, a row is the same request. */
 	const giving = new SvelteMap<number, Promise<void>>();
 
+	function changed() {
+		revision += 1;
+		stockCount.refresh();
+		emitOrderPartsChanged();
+	}
+
 	function take(answer: OrderParts) {
 		if (!Array.isArray(answer?.parts) || typeof answer.total !== 'number') {
 			throw new Error(ru.api.failed);
@@ -103,8 +110,7 @@ export function createOrderParts(orderId: number): OrderPartsState {
 					take(answer);
 					seq += 1;
 				}
-				revision += 1;
-				stockCount.refresh();
+				changed();
 			} catch (e) {
 				// The answer may have been lost after the write-off: the repeat asks with the same key.
 				if (!(e instanceof ApiError) || !e.status || e.status === 408 || e.status >= 500) {
@@ -130,14 +136,12 @@ export function createOrderParts(orderId: number): OrderPartsState {
 					take(answer);
 					seq += 1;
 				}
-				revision += 1;
-				stockCount.refresh();
+				changed();
 			} catch (e) {
 				if (!(e instanceof ApiError && e.status === 404)) throw e;
 				// Given back already (another window): the list shows what is left.
 				await load();
-				revision += 1;
-				stockCount.refresh();
+				changed();
 			} finally {
 				giving.delete(partId);
 			}

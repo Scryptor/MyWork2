@@ -2,6 +2,7 @@
 services:
   db:
     image: ${MW_POSTGRES:?}
+    labels: {io.mywork.installation: "${MW_VPS_ID:?}"}
     pull_policy: never
     restart: unless-stopped
     # После первой инициализации утрата PGDATA не должна создать пустую базу.
@@ -39,6 +40,7 @@ services:
 
   server:
     image: ${MW_IMAGE:?}
+    labels: {io.mywork.installation: "${MW_VPS_ID:?}"}
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 60s
@@ -62,3 +64,7 @@ secrets:
     file: ${MW_ROOT:?}/secrets/db_password
   app_password:
     file: ${MW_ROOT:?}/secrets/app_password
+
+networks:
+  default:
+    labels: {io.mywork.installation: "${MW_VPS_ID:?}"}

@@ -39,9 +39,17 @@ function knownIds(value: unknown, known: (id: string) => boolean): string[] {
  * ones get their initial position (the end by default) and visibility, resized widths are clamped,
  * garbage gives the defaults.
  */
-export function loadColumnPrefs(storageKey: string, columns: Column<never>[]): ColumnPrefs {
+export function loadColumnPrefs(
+	storageKey: string,
+	columns: Column<never>[],
+	fallbackStorageKey?: string
+): ColumnPrefs {
 	const byId = new Map(columns.map((c) => [c.id, c]));
-	const stored = readStored(columnPrefsKey(storageKey));
+	const stored =
+		readStored(columnPrefsKey(storageKey)) ??
+		(fallbackStorageKey && fallbackStorageKey !== storageKey
+			? readStored(columnPrefsKey(fallbackStorageKey))
+			: null);
 	const s = isRecord(stored) ? stored : {};
 
 	const storedOrder = knownIds(s.order, (id) => byId.has(id));
