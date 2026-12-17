@@ -638,6 +638,9 @@
 			</span>
 		</div>
 	{/if}
+	{#if view.handoffUnavailable}
+		<div class="report-notice" role="status">{t.handoffUnavailable}</div>
+	{/if}
 	{#if applied.length > 0}
 		<ul class="applied" aria-label={t.applied}>
 			{#if view.handoff}
@@ -862,6 +865,10 @@
 		flex: none;
 		margin-left: auto;
 		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+	.report-notice {
+		color: var(--warning-text);
 		font-size: var(--text-sm);
 	}
 	.applied {

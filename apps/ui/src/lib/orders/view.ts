@@ -71,6 +71,8 @@ export interface OrdersView {
 	clientId: number | null;
 	/** Отбор из отчёта относится к операциям, а не к датам и точке в карточке. */
 	handoff?: Omit<HandoffDetailsQuery, 'limit' | 'offset'> & { reportSearch: string };
+	/** Сообщение о снятом отборе действует только для исходной ссылки. */
+	handoffUnavailable?: boolean;
 }
 
 export const handoffPersonKey = (person: HandoffPerson) => String(person.user_id ?? 'open');
@@ -263,7 +265,9 @@ export function viewFromSearch(
 	v.query = p.get('q') ?? '';
 	v.clientId = positive(p.get('client')) ?? null;
 	const person = personKey(p.get('handoff_person'));
-	if (person) {
+	if (person && permissions && !permissions.includes('reports_view')) {
+		v.handoffUnavailable = true;
+	} else if (person) {
 		const side = p.get('handoff_side');
 		const from = p.get('handoff_from');
 		const to = p.get('handoff_to');

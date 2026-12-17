@@ -3,6 +3,7 @@ import type { ContactsFormat } from '$api/ContactsFormat';
 import type { OrderExportQuery } from '$api/OrderExportQuery';
 import { downloadBlob } from '#lib/platform/download.js';
 import { requestFile } from './client.js';
+import { requestOrderView } from './order-query.js';
 
 /** The names of the files when the server gave none. */
 const UNNAMED_ORDERS = 'orders.xlsx';
@@ -14,7 +15,7 @@ const UNNAMED_CONTACTS = { csv: 'contacts.csv', vcard: 'contacts.vcf' } as const
  * same filter and order, no paging.
  */
 export async function downloadOrders(query: OrderExportQuery): Promise<void> {
-	const file = await requestFile('/exports/orders', { query });
+	const file = await requestOrderView(query, (q) => requestFile('/exports/orders', { query: q }));
 	downloadBlob(file.filename ?? UNNAMED_ORDERS, file.blob);
 }
 

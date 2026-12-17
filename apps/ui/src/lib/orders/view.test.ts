@@ -320,6 +320,31 @@ describe('the view in the address', () => {
 		}
 	);
 
+	it('без права на отчёты снимает только отбор из отчёта и отмечает это для списка', () => {
+		const search = new URLSearchParams(
+			'chips=all&q=Asus&receiver=3&issuer=open&zero_expenses=1&handoff_person=7&handoff_side=issue&handoff_point_id=5&handoff_from=2026-11-01&handoff_back=tab%3Dhandoffs'
+		);
+		const view = viewFromSearch(search, ['data_export']);
+		expect(view.handoff).toBeUndefined();
+		expect(view.handoffUnavailable).toBe(true);
+		expect(viewToSearch(view)).toBe('chips=all&q=Asus&receiver=3&issuer=open&zero_expenses=1');
+		expect(viewToQuery(view, STATUSES, 2)).toMatchObject({
+			query: 'Asus',
+			receiver: '3',
+			issuer: 'open',
+			zero_expenses: true,
+			service_point_id: 2,
+			handoff_person: undefined,
+			handoff_side: undefined,
+			handoff_point_id: undefined,
+			handoff_from: undefined
+		});
+		const full = viewFromSearch(search, ['reports_view']);
+		expect(full).toEqual(viewFromSearch(search));
+		expect(full.handoff?.person).toBe('7');
+		expect(full.handoffUnavailable).toBeUndefined();
+	});
+
 	it('visible payment columns round-trip without becoming a filter', () => {
 		const v = viewFromSearch(new URLSearchParams('columns=id,paid,unknown,remaining,paid'));
 		expect(v.columns).toEqual(['id', 'paid', 'remaining']);

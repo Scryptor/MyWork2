@@ -694,6 +694,10 @@ export const ru = {
 		filterPlaceholder: 'Имя, телефон, модель, IMEI, работы, комментарий…',
 		filters: 'Фильтры',
 		applied: 'Выбранные фильтры',
+		handoffUnavailable:
+			'Нет доступа к отчёту «Приём и выдача». Заказы показаны без фильтра из отчёта.',
+		updateServerForSort: 'Чтобы применить эту сортировку, обновите сервер MyWork.',
+		updateServerForFilter: 'Чтобы применить выбранный фильтр, обновите сервер MyWork.',
 		apply: 'Применить',
 		clear: 'Очистить',
 		removeFilter: (label: string) => `Убрать «${label}»`,

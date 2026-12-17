@@ -413,9 +413,18 @@ test('без просмотра склада можно отметить зап�
 
 	const user = await signInAs(browser, login);
 	try {
-		// В ссылке администратор оставил свои колонки и сортировку по прибыли.
+		// В ссылке администратора остались закрытые колонки, сортировка и отбор из отчёта.
 		await user.page.goto(
-			`/orders?q=${id}&columns=id,extra_costs,parts_cost,costs,profit,master_pay,storage&sort=profit&zero_expenses=1`
+			`/orders?q=${id}&columns=id,extra_costs,parts_cost,costs,profit,master_pay,storage&sort=profit&zero_expenses=1&handoff_person=open&handoff_side=issue`
+		);
+		await expect(
+			user.page.getByText(
+				'Нет доступа к отчёту «Приём и выдача». Заказы показаны без фильтра из отчёта.'
+			)
+		).toBeVisible();
+		await expect(user.page.getByRole('link', { name: '← К отчёту' })).toHaveCount(0);
+		await expect(user.page.getByRole('list', { name: 'Выбранные фильтры' })).toContainText(
+			/Расходы сервиса 0\s*₽/
 		);
 		const grid = user.page.getByRole('grid', { name: 'Заказы' });
 		const row = grid
