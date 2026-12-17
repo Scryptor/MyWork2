@@ -38,6 +38,7 @@ mod sql;
 mod statuses;
 mod stock;
 pub mod support;
+mod tac;
 mod transfer;
 pub use transfer::{TransferReport, VerifiedTransfer};
 mod usage;
@@ -134,6 +135,7 @@ pub use stock::{
     StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort, StockSortField,
     StockSummary, StockTransfer,
 };
+pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
 pub use usage::CatalogUsage;
 
 pub(crate) use audit::{EditVia, NewAuditEntry, write_audit};

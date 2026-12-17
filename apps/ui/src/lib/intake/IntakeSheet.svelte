@@ -87,6 +87,7 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ClientStep, { PHONE_ID } from './ClientStep.svelte';
 	import CompatibleParts from './CompatibleParts.svelte';
+	import ImeiField from './ImeiField.svelte';
 	import {
 		acceptedAnswer,
 		applyDevice,
@@ -636,6 +637,13 @@
 		draft[field] = value;
 		checkTemplateDevice(draft, previousDevice);
 	}
+	function applyImei(brand: string, model: string) {
+		if (!intake.isOpen || intake.formLocked || draft.device || draft.acceptedAs) return;
+		draft.brand = brand;
+		draft.model = model;
+		checkTemplateDevice(draft, previousDevice);
+		rememberDevice();
+	}
 	function selectDevice(device: DeviceSummary) {
 		applyDevice(draft, device);
 		checkTemplateDevice(draft, previousDevice);
@@ -1144,12 +1152,16 @@
 					<!-- Two by two: «Графический ключ» beside «Пароль», no field alone on a row. -->
 					<div class="grid two">
 						<Combobox label={t.color} items={colorItems} bind:value={draft.color} />
-						<TextInput
-							label={t.serial}
-							help={ru.help.intake.serial}
-							autocomplete="off"
-							bind:value={draft.serial}
-						/>
+						{#key draft.key}
+							<ImeiField
+								bind:value={draft.serial}
+								brand={draft.brand}
+								model={draft.model}
+								active={intake.isOpen && !intake.formLocked && app.can('orders_create')}
+								linked={!!draft.device || !!draft.acceptedAs}
+								onapply={applyImei}
+							/>
+						{/key}
 						<TextInput
 							label={t.password}
 							autocomplete="off"

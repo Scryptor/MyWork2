@@ -227,6 +227,17 @@ async fn camera_only_adds_images_to_its_target_until_the_owner_closes_it() {
         for path in ["/api/v1/auth/me", "/api/v1/orders", FILES] {
             assert_eq!(t.get(path, Some(&cam)).await.status, 401);
         }
+        assert_eq!(
+            send(
+                &t,
+                "/api/v1/devices/tac-lookup",
+                Some(&cam),
+                json!({"tac":"35004084"})
+            )
+            .await
+            .status,
+            401
+        );
         assert_eq!(upload(&t, &owner, OCTET, png()).await.status, 401);
         for mime in ["multipart/form-data", "text/plain", "application/json"] {
             assert_eq!(upload(&t, &cam, mime, png()).await.status, 415);

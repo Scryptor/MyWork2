@@ -6,6 +6,21 @@ use crate::state::AppState;
 use crate::{DEFAULT_PAGE_LIMIT, DeviceHistoryQuery, DeviceListQuery, DevicePage, VersionParam};
 use axum::extract::State;
 use mw_core::{DeviceChange, DeviceFilter, DeviceHistory, Order, PageRequest, WarrantyDecision};
+use mw_core::{TacQuery, TacResult};
+
+/// Проверить марку и модель по первым восьми цифрам IMEI при приёме заказа.
+#[utoipa::path(post,path="/api/v1/devices/tac-lookup",tag="Заказы",security(("bearer"=[])),
+    request_body=TacQuery,
+    responses((status=200,description="Варианты из справочника TAC",body=TacResult),
+        (status=403,description="Нужно право приёма заказов",body=crate::ErrorBody),
+        (status=422,description="Некорректный TAC",body=crate::ErrorBody)))]
+pub(super) async fn lookup_tac(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Json(query): Json<TacQuery>,
+) -> Result<Json<TacResult>, ApiError> {
+    Ok(Json(state.core.lookup_tac(&actor, query)?))
+}
 
 /// Страница устройств с совпадениями по старым и новым номерам.
 #[utoipa::path(get,path="/api/v1/devices",tag="Заказы",security(("bearer"=[])),

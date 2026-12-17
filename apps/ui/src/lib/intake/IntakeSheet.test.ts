@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { Tooltip } from 'bits-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
@@ -64,6 +64,122 @@ async function openIntake(
 
 const edit = { name: 'Изменить дату и время приёма' };
 const partner = { name: 'Номер заказа партнёра' };
+
+const serialInput = () => screen.getByRole('textbox', { name: 'IMEI или серийный номер' });
+const imeiInfo = { name: 'Сведения по IMEI' };
+const tacEndpoint = '/api/v1/devices/tac-lookup';
+const samsung = {
+	brand: 'Samsung',
+	model: 'Galaxy A56 5G',
+	manufacturer: 'Samsung Electronics',
+	sources: [{ name: 'Optus', date: '2026-12-15' }]
+};
+
+function lookupResponse(lookup: (init: RequestInit) => Response | Promise<Response>) {
+	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+		if (url === tacEndpoint) return lookup(init);
+		if (url.startsWith('/api/v1/devices?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
+}
+
+it('дополняет пустое поле только по согласию и сверяет ручную правку без нового запроса', async () => {
+	await openIntake();
+	const lookup = vi.fn(() => Response.json({ devices: [samsung] }));
+	lookupResponse(lookup);
+	const brand = screen.getByRole('combobox', { name: /^Бренд/ });
+	const model = screen.getByRole('combobox', { name: /^Модель/ });
+	await fireEvent.input(brand, { target: { value: 'SAMSUNG' } });
+	await fireEvent.input(serialInput(), { target: { value: '35004084' } });
+	const card = await screen.findByRole('dialog', imeiInfo);
+	expect(card).toHaveTextContent('15.12.2026');
+	expect(model).toHaveValue('');
+	await fireEvent.click(within(card).getByRole('button', { name: 'Заполнить' }));
+	expect(brand).toHaveValue('SAMSUNG');
+	expect(model).toHaveValue('Galaxy A56 5G');
+	expect(screen.getByRole('button', { name: 'Данные совпадают с IMEI' })).toBeVisible();
+	await fireEvent.input(model, { target: { value: 'Galaxy A56' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Данные не совпадают с IMEI' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Заменить по IMEI' }));
+	expect(model).toHaveValue('Galaxy A56');
+	await fireEvent.click(screen.getByRole('button', { name: 'Подтвердить замену' }));
+	expect(model).toHaveValue('Galaxy A56 5G');
+	await fireEvent.input(serialInput(), { target: { value: '350040840000007' } });
+	expect(screen.queryByRole('button', { name: 'Данные совпадают с IMEI' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Проверьте контрольную цифру IMEI' }));
+	expect(screen.getByRole('dialog', imeiInfo)).toHaveTextContent('контрольная цифра');
+	expect(lookup).toHaveBeenCalledTimes(1);
+});
+
+it('игнорирует опоздавший ответ при смене TAC и убирает подсказку для серийного номера', async () => {
+	await openIntake();
+	const first = Promise.withResolvers<Response>();
+	const requests: RequestInit[] = [];
+	lookupResponse((init) => {
+		requests.push(init);
+		return requests.length === 1 ? first.promise : Response.json({ devices: [samsung] });
+	});
+	await fireEvent.input(serialInput(), { target: { value: '01124500' } });
+	await waitFor(() => expect(requests).toHaveLength(1));
+	await fireEvent.input(serialInput(), { target: { value: '350040840000006' } });
+	const card = await screen.findByRole('dialog', imeiInfo);
+	expect(requests[0]?.signal?.aborted).toBe(true);
+	expect(JSON.parse(String(requests[1]?.body))).toEqual({ tac: '35004084' });
+	first.resolve(Response.json({ devices: [] }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(screen.getByRole('button', { name: 'Заполнить по IMEI' })).toHaveAttribute(
+		'aria-expanded',
+		'true'
+	);
+	expect(card).toBeInTheDocument();
+	expect(card).toHaveTextContent('Samsung Galaxy A56 5G');
+	await fireEvent.input(serialInput(), { target: { value: 'SN-35004084' } });
+	expect(card).not.toBeInTheDocument();
+});
+
+it('когда сотрудник уже перешёл к другому полю, подсказка ждёт нажатия на значок', async () => {
+	await openIntake();
+	lookupResponse(() => Response.json({ devices: [samsung] }));
+	const serial = serialInput();
+	serial.focus();
+	await fireEvent.input(serial, { target: { value: '35004084' } });
+	const password = screen.getByLabelText('Пароль');
+	password.focus();
+	const mark = await screen.findByRole('button', { name: 'Заполнить по IMEI' });
+	expect(mark).toHaveAttribute('aria-expanded', 'false');
+	expect(password).toHaveFocus();
+	await fireEvent.click(mark);
+	expect(screen.getByRole('dialog', imeiInfo)).toHaveTextContent('Galaxy A56 5G');
+});
+
+it('со старым сервером оставляет обычное поле и не повторяет неподдерживаемый запрос', async () => {
+	await openIntake();
+	const lookup = vi.fn(() => new Response(null, { status: 404 }));
+	lookupResponse(lookup);
+	await fireEvent.input(serialInput(), { target: { value: '35004084' } });
+	await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+	await fireEvent.input(serialInput(), { target: { value: '350168500000006' } });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(lookup).toHaveBeenCalledTimes(1);
+	expect(screen.queryByRole('button', { name: 'Не удалось проверить IMEI' })).toBeNull();
+	expect(serialInput()).toHaveValue('350168500000006');
+});
+
+it('оставляет ручной приём при сетевом сбое, даёт повторить и отличает неизвестный код', async () => {
+	await openIntake();
+	let offline = true;
+	lookupResponse(() => {
+		if (offline) throw new Error('Сеть отключена');
+		return Response.json({ devices: [] });
+	});
+	await fireEvent.input(serialInput(), { target: { value: '123456780000002' } });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Не удалось проверить IMEI' }));
+	offline = false;
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Модель по IMEI не найдена' }));
+	expect(screen.getByRole('dialog', imeiInfo)).toHaveTextContent('вручную');
+	expect(serialInput()).toHaveValue('123456780000002');
+});
 
 it('показывает пароль при вводе и группирует поля приёма без выбора срока гарантии', async () => {
 	await openIntake();

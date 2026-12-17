@@ -253,7 +253,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 196, "{ops:#?}");
+    assert_eq!(ops.len(), 197, "{ops:#?}");
     for expected in [
         "GET /api/v1/cash",
         "POST /api/v1/cash",
@@ -314,6 +314,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/orders/{id}/comments",
         "POST /api/v1/orders/{id}/comments",
         "GET /api/v1/devices",
+        "POST /api/v1/devices/tac-lookup",
         "GET /api/v1/orders/{id}/device",
         "POST /api/v1/orders/{id}/device",
         "POST /api/v1/orders/{id}/warranty-decision",

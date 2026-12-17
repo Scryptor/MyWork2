@@ -293,6 +293,7 @@ fn stock_map_routes() -> OpenApiRouter<AppState> {
 fn device_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(devices::list_devices))
+        .routes(routes!(devices::lookup_tac))
         .routes(routes!(devices::device_history, devices::change_device))
         .routes(routes!(devices::decide_warranty))
 }

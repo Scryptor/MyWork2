@@ -5,7 +5,12 @@ import type { DeviceHistoryQuery } from '$api/DeviceHistoryQuery';
 import type { DeviceChange } from '$api/DeviceChange';
 import type { WarrantyDecision } from '$api/WarrantyDecision';
 import type { Order } from '$api/Order';
+import type { TacQuery } from '$api/TacQuery';
+import type { TacResult } from '$api/TacResult';
 import { request } from './client.js';
+
+export const lookupTac = (tac: string, signal?: AbortSignal) =>
+	request<TacResult>('POST', '/devices/tac-lookup', { body: { tac } satisfies TacQuery, signal });
 
 export const listDevices = (query: DeviceListQuery, signal?: AbortSignal) =>
 	request<DevicePage>('GET', '/devices', { query, signal });

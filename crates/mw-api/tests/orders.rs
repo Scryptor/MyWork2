@@ -11,6 +11,67 @@ use mw_domain::permission::Permission;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn tac_lookup_needs_intake_access_and_only_eight_digits() {
+    const PATH: &str = "/api/v1/devices/tac-lookup";
+    for t in apis(Listen::Network).await {
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let other = t.token_with("stock", &[Permission::StockView]).await;
+        let query = async |token: Option<&str>, body: Value| {
+            t.send(Method::POST, PATH, token, Some(body)).await
+        };
+        let code = json!({"tac":"35004084"});
+        let found = query(Some(&clerk), code.clone()).await;
+        assert_eq!(found.status, 200, "{}: {}", t.label, found.body);
+        let items = found.body["devices"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["brand"], "Samsung");
+        assert_eq!(items[0]["model"], "Galaxy A56 5G");
+        assert_eq!(items[0]["manufacturer"], "Samsung Electronics");
+        let sources = items[0]["sources"].as_array().unwrap();
+        assert!(
+            sources
+                .iter()
+                .any(|s| s["name"] == "Optus" && s["date"].is_string())
+        );
+        assert_eq!(query(None, code.clone()).await.status, 401);
+        assert_eq!(query(Some(&other), code).await.status, 403);
+        for tac in [
+            "3500408",
+            "35004084x",
+            "350040840000000",
+            " 3500408",
+            "35a04084",
+            "３５００４０８４",
+        ] {
+            let bad = query(Some(&clerk), json!({"tac":tac})).await;
+            assert_eq!(bad.status, 422);
+            assert!(!bad.body.to_string().contains(tac));
+        }
+        for bad in [
+            json!({"tac":35004084}),
+            json!({"tac":"35004084","imei":"extra"}),
+        ] {
+            assert_eq!(query(Some(&clerk), bad).await.status, 400);
+        }
+        let lookup = async |tac: &str| query(Some(&clerk), json!({"tac":tac})).await.body;
+        assert_eq!(lookup("00000000").await, json!({"devices":[]}));
+        let leading_zero = lookup("01161200").await;
+        assert_eq!(leading_zero["devices"][0]["brand"], "Apple");
+        assert_eq!(leading_zero["devices"][0]["model"], "iPhone 3G");
+        let partial = lookup("01124500").await;
+        assert_eq!(partial["devices"][0]["brand"], "");
+        assert!(
+            partial["devices"][0]["model"]
+                .as_str()
+                .unwrap()
+                .contains("Apple")
+        );
+        let conflict = lookup("86967805").await;
+        assert!(conflict["devices"].as_array().unwrap().len() > 1);
+    }
+}
+
+#[tokio::test]
 async fn partner_order_number_round_trip_history_and_permissions() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

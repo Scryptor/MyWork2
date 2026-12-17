@@ -2486,6 +2486,72 @@
         ]
       }
     },
+    "/api/v1/devices/tac-lookup": {
+      "post": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Проверить марку и модель по первым восьми цифрам IMEI при приёме заказа.",
+        "operationId": "lookup_tac",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TacQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Варианты из справочника TAC",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TacResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нужно право приёма заказов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Некорректный TAC",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/dictionaries/{kind}": {
       "get": {
         "tags": [
@@ -21848,6 +21914,81 @@
             "items": {
               "$ref": "#/components/schemas/SupportDetail"
             }
+          }
+        }
+      },
+      "TacDevice": {
+        "type": "object",
+        "description": "Если марка не определена, в model исходная подпись для ручной сверки.",
+        "required": [
+          "brand",
+          "model",
+          "manufacturer",
+          "sources"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "manufacturer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TacSource"
+            }
+          }
+        }
+      },
+      "TacQuery": {
+        "type": "object",
+        "description": "Ровно восемь цифр TAC, включая начальные нули.",
+        "required": [
+          "tac"
+        ],
+        "properties": {
+          "tac": {
+            "type": "string",
+            "pattern": "^[0-9]{8}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TacResult": {
+        "type": "object",
+        "description": "Несколько вариантов означают расхождение, пустой список — неизвестный TAC.",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TacDevice"
+            }
+          }
+        }
+      },
+      "TacSource": {
+        "type": "object",
+        "required": [
+          "name",
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

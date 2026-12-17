@@ -81,6 +81,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::DeviceListQuery::export_all(&cfg)?;
     crate::DeviceHistoryQuery::export_all(&cfg)?;
     crate::DevicePage::export_all(&cfg)?;
+    mw_core::TacQuery::export_all(&cfg)?;
+    mw_core::TacResult::export_all(&cfg)?;
     mw_core::DeviceHistory::export_all(&cfg)?;
     mw_core::DeviceChange::export_all(&cfg)?;
     mw_core::WarrantyDecision::export_all(&cfg)?;
