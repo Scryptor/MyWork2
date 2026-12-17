@@ -8,7 +8,7 @@ import { app } from '#lib/app/context.svelte.js';
 import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
 import { printSettings, DEFAULT_PRINT_SETTINGS } from '#lib/print/settings.svelte.js';
-import { INTAKE_DRAFT_KEY } from './draft.js';
+import { INTAKE_DRAFT_KEY, newDraftKey } from './draft.js';
 import { intake } from './intake.svelte.js';
 import IntakeSheet from './IntakeSheet.svelte';
 
@@ -135,6 +135,38 @@ it('игнорирует опоздавший ответ при смене TAC �
 	expect(card).toHaveTextContent('Samsung Galaxy A56 5G');
 	await fireEvent.input(serialInput(), { target: { value: 'SN-35004084' } });
 	expect(card).not.toBeInTheDocument();
+});
+
+it('закрытие отменяет поиск, а новый черновик с тем же TAC не получит старую модель', async () => {
+	await openIntake();
+	const pending = Promise.withResolvers<Response>();
+	const requests: RequestInit[] = [];
+	lookupResponse((init) => {
+		requests.push(init);
+		return requests.length === 1 ? pending.promise : Response.json({ devices: [samsung] });
+	});
+	await fireEvent.input(serialInput(), { target: { value: '35004084' } });
+	await waitFor(() => expect(requests).toHaveLength(1));
+	await fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+	await waitFor(() => expect(requests[0]?.signal?.aborted).toBe(true));
+	localStorage.setItem(
+		INTAKE_DRAFT_KEY,
+		JSON.stringify({
+			key: newDraftKey(),
+			serial: '350040840000006',
+			brand: samsung.brand,
+			model: samsung.model
+		})
+	);
+	intake.open();
+	const mark = await screen.findByRole('button', { name: 'Данные совпадают с IMEI' });
+	expect(requests).toHaveLength(2);
+	pending.resolve(Response.json({ devices: [{ ...samsung, model: 'Galaxy S24' }] }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(serialInput()).toHaveValue('350040840000006');
+	expect(mark).toHaveAccessibleName('Данные совпадают с IMEI');
+	await fireEvent.click(mark);
+	expect(screen.getByRole('dialog', imeiInfo)).toHaveTextContent('Galaxy A56 5G');
 });
 
 it('когда сотрудник уже перешёл к другому полю, подсказка ждёт нажатия на значок', async () => {

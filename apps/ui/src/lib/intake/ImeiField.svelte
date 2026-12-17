@@ -10,6 +10,7 @@
 	import { ApiError } from '#lib/api/client.js';
 	import { lookupTac } from '#lib/api/devices.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
+	import { matchShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -119,12 +120,32 @@
 		confirming = false;
 	}
 
+	// После действия в подсказке фокус возвращается в поле до отпускания Enter.
+	function stopRepeatedEnter(event: KeyboardEvent) {
+		if (event.key === 'Enter' && event.repeat) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}
+
+	function cardKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Enter') return;
+		// Клавиша в подсказке относится только к её кнопке. Не передаём
+		// Ctrl/⌘+Enter в «Принять» и не считаем автоповтор подтверждением.
+		event.stopPropagation();
+		if (event.repeat) stopRepeatedEnter(event);
+		else if (matchShortcut(event, 'Mod+Enter') && event.target instanceof HTMLButtonElement) {
+			event.preventDefault();
+			event.target.click();
+		}
+	}
+
 	$effect(() => {
 		if (open) return untrack(() => layers.open('popup', () => toggle(false)));
 	});
 </script>
 
-<div class="serial" bind:this={anchor}>
+<div class="serial" bind:this={anchor} onkeydowncapture={stopRepeatedEnter}>
 	<TextInput
 		label={ru.intake.serial}
 		help={ru.help.intake.serial}
@@ -145,6 +166,9 @@
 						aria-label={t[status]}
 						title={t[status]}
 						class="imei-mark {warning ? 'warning' : status}"
+						onkeydown={(event) => {
+							if (event.key === 'Enter') event.stopPropagation();
+						}}
 					>
 						{#if warning}<TriangleAlert size={16} aria-hidden="true" />
 						{:else if status === 'match'}<CircleCheck size={16} aria-hidden="true" />
@@ -163,6 +187,7 @@
 							trapFocus={false}
 							role="dialog"
 							aria-label={t.details}
+							onkeydown={cardKeydown}
 							onOpenAutoFocus={(event) => {
 								if (expanded !== true) event.preventDefault();
 							}}
@@ -209,11 +234,16 @@
 									{#if offer}
 										<Button size="sm" variant="primary" onclick={apply}>{t.fill}</Button>
 									{:else if mismatch && !linked}
-										{#if confirming}
-											<Button size="sm" variant="primary" onclick={apply}>{t.confirm}</Button>
-										{:else}
-											<Button size="sm" onclick={() => (confirming = true)}>{t.replace}</Button>
-										{/if}
+										<Button
+											size="sm"
+											variant={confirming ? 'primary' : 'secondary'}
+											onclick={() => {
+												if (confirming) apply();
+												else confirming = true;
+											}}
+										>
+											{confirming ? t.confirm : t.replace}
+										</Button>
 									{:else if failed}
 										<Button size="sm" onclick={() => retry++}>{ru.common.retry}</Button>
 									{/if}

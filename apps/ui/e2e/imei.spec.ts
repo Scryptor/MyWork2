@@ -121,11 +121,75 @@ test('При переходе клавишей Tab подсказка не за�
 	await expect(sheet.getByLabel('Пароль', { exact: true })).toBeFocused();
 	await expect(card).toBeHidden();
 	await mark.focus();
-	await page.keyboard.press('Enter');
+	await page.keyboard.down('Enter');
+	await expect(card.getByRole('button', { name: 'Заполнить', exact: true })).toBeFocused();
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
 	await expect(card.getByRole('button', { name: 'Заполнить', exact: true })).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(card).toBeHidden();
 	await expect(serial).toBeFocused();
+});
+
+test('Подтверждение замены сохраняет фокус и требует отдельного нажатия Enter', async ({
+	page
+}) => {
+	const { sheet, serial, brand, model, card } = await intake(page);
+	await brand.fill('Apple');
+	await model.fill('iPhone 15');
+	await serial.fill('350040840000006');
+	await sheet.getByRole('button', { name: 'Данные не совпадают с IMEI' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('button', { name: 'Заменить по IMEI' })).toBeFocused();
+	await page.keyboard.down('Enter');
+	const confirm = card.getByRole('button', { name: 'Подтвердить замену' });
+	await expect(confirm).toBeFocused();
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await expect(confirm).toBeFocused();
+	await expect(brand).toHaveValue('Apple');
+	await expect(model).toHaveValue('iPhone 15');
+	await page.keyboard.press('Enter');
+	await expect(card).toBeHidden();
+	await expect(serial).toBeFocused();
+	await expect(brand).toHaveValue('Samsung');
+	await expect(model).toHaveValue('Galaxy A56 5G');
+});
+
+test('Ctrl или ⌘ с Enter в подтверждении меняет только модель и не отдаёт заказ на приём', async ({
+	page
+}) => {
+	const { sheet, serial, brand, model, card } = await intake(page);
+	await sheet.getByRole('combobox', { name: 'Телефон', exact: true }).fill(uniqPhone());
+	await sheet.getByRole('combobox', { name: 'ФИО', exact: true }).fill(uniq('Ввод с клавиатуры'));
+	await sheet.getByRole('combobox', { name: /^Тип устройства/ }).fill('Телефон');
+	await sheet.getByRole('textbox', { name: /^Неисправность/ }).fill('Не заряжается');
+	await brand.fill('Apple');
+	await model.fill('iPhone 15');
+	await serial.fill('350040840000006');
+	await sheet.getByRole('button', { name: 'Данные не совпадают с IMEI' }).click();
+	await card.getByRole('button', { name: 'Заменить по IMEI' }).click();
+	const confirm = card.getByRole('button', { name: 'Подтвердить замену' });
+	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+	const accept = mac ? 'Meta+Enter' : 'Control+Enter';
+	let submissions = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().endsWith('/api/v1/orders')) submissions++;
+	});
+	await confirm.focus();
+	await page.keyboard.down(mac ? 'Meta' : 'Control');
+	await page.keyboard.down('Enter');
+	await expect(card).toBeHidden();
+	await expect(serial).toBeFocused();
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await page.keyboard.up(mac ? 'Meta' : 'Control');
+	await expect(model).toHaveValue('Galaxy A56 5G');
+	await expect(sheet).toBeVisible();
+	expect(submissions).toBe(0);
+	await serial.press(accept);
+	await expect(sheet).toBeHidden();
+	expect(submissions).toBe(1);
 });
 
 test('Неполную подпись справочника можно посмотреть без подстановки в поля', async ({ page }) => {

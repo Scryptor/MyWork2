@@ -36,6 +36,34 @@ WORDS = {
 INVALID = re.compile(r"\b(?:UNKNOWN\w*|INCONNU|FAKETAC|TEST(?:ING)?|PROTOTYPE|DUMMY|TBD)\b")
 GLUED_YEAR = re.compile(r"\d{3,}20[0-2]\d$")
 KEY = re.compile(r"[0-9]{8}")
+# Если кроме признаков производителя, типа или радиосети ничего нет,
+# название не позволяет считать модель установленной.
+GENERIC_WORDS = set("""
+    NA NIL NULL UNDEFINED INC CO COMPANY LTD CORP CORPORATION LIMITED ELECTRONICS
+    TECHNOLOGY COMMUNICATION COMMUNICATIONS MOBILE PHONE HANDSET DEVICE SMART
+    SMARTPHONE FEATURE TABLET ROUTER MODULE MODEM POCKET WIFI WIRELESS SIP
+    SINGLE DUAL TRI QUAD BAND MODE SIM GSM WCDMA UMTS LTE GPRS 2G 3G 4G 5G
+""".split())
+MODEL_LIST = re.compile(r"\d.* (?:&|AND|OR|ET)(?: |$)|^\d{3,} */ *\d{3,}$")
+
+# Только узнаваемые форматы артикула при наличии развёрнутого названия.
+# В частности, iPhone15, Pixel10a и S23FE могут сами обозначать другую модель.
+MODEL_CODES = {
+    "Apple": r"A\d{4}",
+    "Samsung": r"(?:SM|GT|SGH|SCH)-[A-Z0-9/]+",
+    "Google": r"G[A-Z0-9]{4}|[A-Z]{2}\d{3}",
+    "OPPO": r"CPH\d{4}",
+    "realme": r"RMX\d{4}",
+    "vivo": r"V\d{4}[A-Z]{0,2}",
+    "OnePlus": r"CPH\d{4}",
+    "Xiaomi": r"\d{4}[A-Z0-9]{4,8}",
+    "Redmi": r"\d{4}[A-Z0-9]{4,8}",
+    "POCO": r"\d{4}[A-Z0-9]{4,8}",
+    "Huawei": r"[A-Z0-9]{3}-(?:A|L)[A-Z0-9]{2,4}",
+    "Honor": r"[A-Z0-9]{3}-(?:A|L)[A-Z0-9]{2,4}",
+    "Nokia": r"TA-\d{4}",
+    "HMD": r"TA-\d{4}",
+}
 
 
 def clean(field):
@@ -93,7 +121,8 @@ def variant(source, brand, model, maker=""):
         return None
     # Не дописываем модель по названию линейки. Год вплотную к артикулу
     # оставляем в исходном виде для сверки, не отрезаем цифры наугад.
-    if (not brand or "?" in model or model in {"3G", "4G", "5G", "LTE", "MOBILE"}
+    if (not brand or "?" in model or MODEL_LIST.search(model)
+            or set(re.findall(r"[A-Z0-9]+", model)) <= GENERIC_WORDS
             or (brand, model) in {("Samsung", "GALAXY"), ("Apple", "IPHONE")}
             or (source == "M" and GLUED_YEAR.search(model))):
         return source, "", " ".join(filter(None, (brand, model))), ""
@@ -104,14 +133,13 @@ def variant(source, brand, model, maker=""):
     return source, brand, " ".join(WORDS.get(w, w) for w in model.split()), maker
 
 
-def different_name(model, name):
+def different_name(brand, model, name):
     if not name or (name == "GALAXY" and model.startswith("GALAXY ")):
         return False
     # У развёрнутого названия бывает только код исполнения во втором
     # источнике (Pixel 11 Pro и G7SWN). Короткие S23 и 17 считаем моделями.
-    if " " in model and re.fullmatch(r"(?=.*[0-9])[A-Z0-9/-]{5,}", name):
-        return False
-    return True
+    code = MODEL_CODES.get(brand)
+    return not (" " in model and code and re.fullmatch(code, name))
 
 
 def combine(label, details):
@@ -131,9 +159,10 @@ def combine(label, details):
                      or (other == brand.upper() and label in parts
                          and any(p.startswith("XIAOMI ") for p in parts)))):
             variants.append(variant("B", brand, model, "Xiaomi"))
-        elif other == brand.upper() and (name == model or model in parts or label in parts):
+        elif other == brand.upper() and (name.replace(" ", "") == model.replace(" ", "")
+                                        or model in parts or label in parts):
             variants.append(variant("B", brand, model))
-        elif alternate and (alternate != brand or different_name(model, name)):
+        elif alternate and (alternate != brand or different_name(brand, model, name)):
             # Разные марки или разные развёрнутые названия. Оставить обе версии.
             variants.append(primary)
             if item := variant("M", alternate, name):

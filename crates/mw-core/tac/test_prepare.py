@@ -147,3 +147,34 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(index[1][1], index[2][1])
         self.assertEqual(data[48 + index[1][1]:], b"O\tNokia\t1234\t\0")
         self.assertEqual(data, prepare.encode(dict(reversed(rows.items())), "2026-12-15", "2026-12-03"))
+
+    def test_company_device_type_and_several_model_numbers_are_labels_only(self):
+        labels = ["LG ELECTRONICS INC", "HTC TABLET", "AMOI DUAL BAND GSM MOBILE",
+                  "LENOVO NA", "NOKIA 5130 & 5146", "ERICSSON F121 AND F151",
+                  "NOKIA 2100 / 2200", "SAMSUNG ELECTRONICS CO. LTD."]
+        raw = [(str(12345100 + i), name) for i, name in enumerate(labels)]
+        rows = compile_samples(raw + [("12345190", "Samsung Galaxy Note 3 4G LTE"),
+                                      ("12345191", "Alcatel Movetime Track & Talk")],
+                               [("HTC", "12345101", "HTC Tablet, HTC HTC A104 Plus")])
+        for code, name in raw:
+            with self.subTest(label=name):
+                self.assertEqual(rows[code][0][1], "")
+                self.assertEqual(rows[code][0][2].upper(), name)
+        self.assertEqual(rows["12345190"][0][1], "Samsung")
+        self.assertEqual(rows["12345191"][0][1], "Alcatel")
+
+    def test_compact_marketing_names_are_checked_before_technical_codes(self):
+        rows = compile_samples(
+            [("12345671", "APPLE IPHONE 14"), ("12345672", "SAMSUNG GALAXY S23 ULTRA"),
+             ("12345673", "APPLE IPHONE 15"), ("12345674", "GOOGLE PIXEL 10 PRO"),
+             ("12345675", "SAMSUNG GALAXY A56 5G")],
+            [("Apple", "12345671", "Apple iPhone15"),
+             ("Samsung", "12345672", "Samsung S23FE"),
+             ("Apple", "12345673", "Apple iPhone15"),
+             ("Google", "12345674", "Google Pixel10a"),
+             ("Samsung", "12345675", "Samsung SM-A566B/DS")],
+        )
+        for code in ["12345671", "12345672", "12345674"]:
+            self.assertEqual(len(rows[code]), 2)
+        self.assertEqual(rows["12345673"], [("B", "Apple", "iPhone 15", "Apple Inc.")])
+        self.assertEqual(rows["12345675"], [("O", "Samsung", "Galaxy A56 5G", "Samsung Electronics")])
