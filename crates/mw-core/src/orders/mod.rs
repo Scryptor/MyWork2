@@ -28,7 +28,9 @@ pub use devices::{
 };
 pub use handoffs::{HandoffActor, HandoffKind, HandoffPerson, HandoffStamp};
 pub use history::OrderWarrantyCase;
-pub use list::{IssuedFilter, OrderFilter, OrderListItem, OrderSort, OrderSortField};
+pub use list::{
+    IssuedFilter, OrderFilter, OrderListDetails, OrderListItem, OrderSort, OrderSortField,
+};
 pub(crate) use master::{available_master, master_unavailable};
 pub(crate) use payments::restage_payments_for_status;
 pub use payments::{

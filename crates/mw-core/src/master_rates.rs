@@ -357,6 +357,7 @@ impl Core {
         .await?;
         let reload = master_user_id.is_none().then(|| history.base.clone());
         self.commit_with_settings(tx, reload).await?;
+        self.order_updates.send_replace(());
         Ok(history.response(now))
     }
 }

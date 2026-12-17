@@ -3748,6 +3748,33 @@
             }
           },
           {
+            "name": "zero_expenses",
+            "in": "query",
+            "description": "Ручные расходы сервиса равны нулю, независимо от запчастей.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "without_master",
+            "in": "query",
+            "description": "Мастер не назначен.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "without_work",
+            "in": "query",
+            "description": "Выполненные работы ещё не записаны.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "stale_ready",
             "in": "query",
             "description": "Только «давно готовые»; по умолчанию `false`.",
@@ -5081,6 +5108,33 @@
               "type": "string",
               "format": "local-date-time",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+            }
+          },
+          {
+            "name": "zero_expenses",
+            "in": "query",
+            "description": "Ручные расходы сервиса равны нулю, независимо от запчастей.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "without_master",
+            "in": "query",
+            "description": "Мастер не назначен.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "without_work",
+            "in": "query",
+            "description": "Выполненные работы ещё не записаны.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -17445,10 +17499,182 @@
           }
         }
       },
+      "OrderListDetails": {
+        "type": "object",
+        "description": "Дополнительные колонки списка заказов. Суммы в копейках, даты местные.",
+        "required": [
+          "color",
+          "device_condition",
+          "completeness",
+          "work_done",
+          "internal_comment",
+          "warranty",
+          "client_address",
+          "client_source",
+          "storage",
+          "pickup_point_id",
+          "client_part",
+          "warranty_state",
+          "updated_at",
+          "repair_days",
+          "status_days",
+          "prepaid_on",
+          "last_payment_on",
+          "payment_method",
+          "extra_costs",
+          "parts_cost",
+          "costs",
+          "profit",
+          "master_pay"
+        ],
+        "properties": {
+          "client_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Доступен с правом просмотра клиентов или приёма заказов."
+          },
+          "client_part": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClientPartInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "completeness": {
+            "type": "string"
+          },
+          "costs": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Себестоимость с учётом списанных деталей."
+          },
+          "device_condition": {
+            "type": "string"
+          },
+          "extra_costs": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Ручные расходы, не включая склад."
+          },
+          "internal_comment": {
+            "type": "string"
+          },
+          "last_payment_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "master_pay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts_cost": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "payment_method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaymentMethod",
+                "description": "Способ именно последнего платежа."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pickup_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "При отсутствии отдельного назначения — точка приёма."
+          },
+          "prepaid_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Последняя предоплата."
+          },
+          "profit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "Прибыль до оплаты мастеру. Только выданные заказы с правом «Отчёты»."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repair_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status_days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Код ячейки виден при наличии права на просмотр склада."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "warranty": {
+            "type": "string"
+          },
+          "warranty_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WarrantyState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work_done": {
+            "type": "string"
+          }
+        }
+      },
       "OrderListItem": {
         "type": "object",
         "description": "Строка списка заказов.",
         "required": [
+          "details",
           "settlement",
           "id",
           "received_at",
@@ -17516,6 +17742,9 @@
             "format": "local-date-time",
             "description": "Когда удалено (местное время предприятия); пусто, если не удалено.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "details": {
+            "$ref": "#/components/schemas/OrderListDetails"
           },
           "device_type": {
             "type": "string",
@@ -18291,7 +18520,48 @@
           "model",
           "status",
           "master",
-          "final_price"
+          "final_price",
+          "amount",
+          "device",
+          "malfunction",
+          "receiver",
+          "issuer",
+          "flags",
+          "phone",
+          "serial",
+          "point",
+          "prepayment",
+          "paid",
+          "remaining",
+          "barcode",
+          "color",
+          "device_condition",
+          "completeness",
+          "client_address",
+          "client_source",
+          "work_done",
+          "internal_comment",
+          "warranty",
+          "estimate",
+          "discount",
+          "urgency_fee",
+          "need_parts",
+          "extra_costs",
+          "parts_cost",
+          "costs",
+          "profit",
+          "master_pay",
+          "prepaid_on",
+          "last_payment_on",
+          "payment_method",
+          "storage",
+          "pickup_point",
+          "repair_days",
+          "status_days",
+          "partner_order_number",
+          "client_part",
+          "warranty_state",
+          "updated_at"
         ]
       },
       "OrderSummary": {

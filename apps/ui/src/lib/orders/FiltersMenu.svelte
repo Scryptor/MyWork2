@@ -9,6 +9,7 @@
 	import { orderValues } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -65,6 +66,9 @@
 		issued: Period;
 		needCall: boolean | undefined;
 		needParts: boolean | undefined;
+		zeroExpenses: boolean;
+		withoutMaster: boolean;
+		withoutWork: boolean;
 	}
 
 	const toDraft = (f: OrderFilters): Draft => ({
@@ -79,7 +83,10 @@
 		received: f.received ? [...f.received] : [null, null],
 		issued: f.issued ? [...f.issued] : [null, null],
 		needCall: f.needCall,
-		needParts: f.needParts
+		needParts: f.needParts,
+		zeroExpenses: f.zeroExpenses ?? false,
+		withoutMaster: f.withoutMaster ?? false,
+		withoutWork: f.withoutWork ?? false
 	});
 	const period = (p: Period): Period | undefined =>
 		p[0] === null && p[1] === null ? undefined : [p[0], p[1]];
@@ -96,7 +103,10 @@
 			received: period(d.received),
 			issued: period(d.issued),
 			needCall: d.needCall,
-			needParts: d.needParts
+			needParts: d.needParts,
+			zeroExpenses: d.zeroExpenses || undefined,
+			withoutMaster: d.withoutMaster || undefined,
+			withoutWork: d.withoutWork || undefined
 		};
 		return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as OrderFilters;
 	}
@@ -267,6 +277,20 @@
 						if (v === BY_NAME) return;
 						draft.masterId = v === null || v === ANY_MASTER ? undefined : v;
 						draft.master = '';
+						draft.withoutMaster = false;
+					}
+				}
+			/>
+			<Checkbox
+				label={t.withoutMaster}
+				bind:checked={
+					() => draft.withoutMaster,
+					(on) => {
+						draft.withoutMaster = on;
+						if (on) {
+							draft.masterId = undefined;
+							draft.master = '';
+						}
 					}
 				}
 			/>
@@ -345,6 +369,8 @@
 					/>
 				</div>
 			</fieldset>
+			<Checkbox label={t.zeroExpenses(formatMoney(0))} bind:checked={draft.zeroExpenses} />
+			<Checkbox label={t.withoutWork} bind:checked={draft.withoutWork} />
 		</div>
 		<div class="actions">
 			<Button variant="ghost" onclick={() => void startSave()}>{t.saveView}</Button>

@@ -29,7 +29,9 @@ import { filterCommands, type CommandGroup, type CommandItem } from '#lib/ui/com
 export const PALETTE_DELAY_MS = 150;
 const LIMIT = 5;
 
-type OrderLike = OrderListItem | Order;
+/** Недавние заказы собираются из карточки без дополнительных расчётов таблицы. */
+export type PaletteOrder = Omit<OrderListItem, 'details'>;
+type OrderLike = PaletteOrder | Order;
 
 function orderCommand(
 	o: OrderLike,
@@ -68,12 +70,12 @@ function clientCommand(c: ClientListItem): CommandItem {
 export interface PaletteInput {
 	devices?: DeviceSummary[];
 	query: string;
-	orders: OrderListItem[];
+	orders: PaletteOrder[];
 	/** The order whose number is the query, if there is one. */
 	exact: Order | null;
 	clients: ClientListItem[];
 	stock: StockItem[];
-	recent: OrderListItem[];
+	recent: PaletteOrder[];
 	commands: CommandItem[];
 	statusOf?: (id: number) => Status | undefined;
 }
@@ -237,7 +239,7 @@ export function createPaletteSearch(
 }
 
 /** A list row made of an order and its client (the API has no list of orders by numbers). */
-export function listItemOf(o: Order, c: Client | null): OrderListItem {
+export function listItemOf(o: Order, c: Client | null): PaletteOrder {
 	return {
 		id: o.id,
 		received_at: o.received_at,
@@ -278,7 +280,7 @@ export function listItemOf(o: Order, c: Client | null): OrderListItem {
 export async function loadRecent(
 	ids: number[],
 	deps: { getOrder(id: number): Promise<Order>; getClient(id: number): Promise<Client> }
-): Promise<OrderListItem[]> {
+): Promise<PaletteOrder[]> {
 	const orders = await Promise.all(ids.map((id) => deps.getOrder(id).catch(() => null)));
 	const found = orders.filter((o): o is Order => o !== null && o.deleted_at === null);
 	const clientIds = [...new Set(found.map((o) => o.client_id))];

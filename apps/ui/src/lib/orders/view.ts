@@ -9,14 +9,26 @@ import type { OrderListItem } from '$api/OrderListItem';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderSettlement } from '$api/OrderSettlement';
 import type { OrderSummary } from '$api/OrderSummary';
+import type { Permission } from '$api/Permission';
 import type { Status } from '$api/Status';
 import type { StatusKind } from '$api/StatusKind';
 import type { WarrantyTerm } from '$api/WarrantyTerm';
-import { formatDate, parseLocalDateTime, type LocalDateTime } from '#lib/format/date.js';
+import {
+	formatDate,
+	formatFull,
+	parseLocalDateTime,
+	type LocalDateTime
+} from '#lib/format/date.js';
 import { adjustmentAmount, formatMoney } from '#lib/format/money.js';
 import { ru } from '#lib/i18n/ru.js';
 import type { SortState } from '#lib/ui/table/types.js';
-import { ORDER_COLUMN_IDS, SORT_FIELD } from './columns.js';
+import {
+	ORDER_COLUMN_IDS,
+	SORT_FIELD,
+	canShowOrderColumn,
+	isDetailColumn,
+	type DetailColumnId
+} from './columns.js';
 
 export type AttentionKey = 'call' | 'parts' | 'longDiagnostics' | 'longReady';
 export const ATTENTION_KEYS: readonly AttentionKey[] = [
@@ -43,6 +55,9 @@ export interface OrderFilters {
 	issued?: Period;
 	needCall?: boolean;
 	needParts?: boolean;
+	zeroExpenses?: boolean;
+	withoutMaster?: boolean;
+	withoutWork?: boolean;
 }
 
 export interface OrdersView {
@@ -173,14 +188,17 @@ export function viewToQuery(
 		issued: undefined,
 		need_call: f.needCall,
 		need_parts: f.needParts,
+		zero_expenses: f.zeroExpenses,
+		without_master: f.withoutMaster,
+		without_work: f.withoutWork,
 		overdue_diagnostics: undefined,
 		stale_ready: undefined,
 		service_point_id: f.pointId ?? (v.handoff ? undefined : (pointId ?? undefined)),
 		client_id: v.clientId ?? undefined,
 		device_type: f.deviceType || undefined,
 		brand: f.brand || undefined,
-		master: f.master || undefined,
-		master_user_id: f.masterId,
+		master: f.withoutMaster ? undefined : f.master || undefined,
+		master_user_id: f.withoutMaster ? undefined : f.masterId,
 		receiver: f.receiver,
 		issuer: f.issuer,
 		handoff_person: v.handoff?.person,
@@ -229,7 +247,11 @@ function compact(f: OrderFilters): OrderFilters {
 	) as OrderFilters;
 }
 
-export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
+/** Список передаёт права пользователя. В боковой панели сравниваются исходные адреса видов. */
+export function viewFromSearch(
+	p: Pick<URLSearchParams, 'get'>,
+	permissions?: readonly Permission[]
+): OrdersView {
 	const v = defaultView();
 	const chips = p.get('chips');
 	if (chips === '') v.chips = [];
@@ -256,17 +278,21 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
 		};
 	}
 	const columns = new Set((p.get('columns') ?? '').split(','));
-	const visible = ORDER_COLUMN_IDS.filter((id) => columns.has(id));
+	const allowed = (id: string) => !permissions || canShowOrderColumn(id, permissions);
+	const visible = ORDER_COLUMN_IDS.filter((id) => columns.has(id) && allowed(id));
 	if (visible.length) v.columns = visible;
 	const sort = p.get('sort');
-	if (sort !== null && sortable(sort)) v.sort.columnId = sort;
-	v.sort.descending = flag(p.get('desc')) ?? DEFAULT_SORT.descending;
+	if (sort === null || (sortable(sort) && allowed(sort))) {
+		v.sort.columnId = sort ?? DEFAULT_SORT.columnId;
+		v.sort.descending = flag(p.get('desc')) ?? DEFAULT_SORT.descending;
+	}
 	const statusIds = (p.get('st') ?? '').split(',').flatMap((s) => positive(s) ?? []);
+	const withoutMaster = p.get('without_master') === '1' || undefined;
 	v.filters = compact({
 		deviceType: text(p.get('type')),
 		brand: text(p.get('brand')),
-		master: text(p.get('master')),
-		masterId: positive(p.get('master_id')),
+		master: withoutMaster ? undefined : text(p.get('master')),
+		masterId: withoutMaster ? undefined : positive(p.get('master_id')),
 		receiver: personKey(p.get('receiver')),
 		issuer: personKey(p.get('issuer')),
 		pointId: positive(p.get('point')),
@@ -274,7 +300,10 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>): OrdersView {
 		received: period(p.get('rf'), p.get('rt')),
 		issued: period(p.get('if'), p.get('it')),
 		needCall: flag(p.get('call')),
-		needParts: flag(p.get('parts'))
+		needParts: flag(p.get('parts')),
+		zeroExpenses: p.get('zero_expenses') === '1' || undefined,
+		withoutMaster,
+		withoutWork: p.get('without_work') === '1' || undefined
 	});
 	return v;
 }
@@ -308,8 +337,10 @@ export function viewToSearch(v: OrdersView): string {
 	const f = v.filters;
 	put('type', f.deviceType || undefined);
 	put('brand', f.brand || undefined);
-	put('master', f.master || undefined);
-	put('master_id', f.masterId);
+	if (!f.withoutMaster) {
+		put('master', f.master || undefined);
+		put('master_id', f.masterId);
+	}
 	put('receiver', f.receiver);
 	put('issuer', f.issuer);
 	put('point', f.pointId);
@@ -320,6 +351,9 @@ export function viewToSearch(v: OrdersView): string {
 	put('it', f.issued?.[1]);
 	if (f.needCall !== undefined) put('call', f.needCall ? 1 : 0);
 	if (f.needParts !== undefined) put('parts', f.needParts ? 1 : 0);
+	if (f.zeroExpenses) put('zero_expenses', 1);
+	if (f.withoutMaster) put('without_master', 1);
+	if (f.withoutWork) put('without_work', 1);
 	return out
 		.map(([key, value]) => `${key}=${encodeURIComponent(value).replace(/%2C/g, ',')}`)
 		.join('&');
@@ -423,6 +457,9 @@ export function appliedFilters(v: OrdersView, ctx: AppliedContext): AppliedFilte
 	if (f.needParts !== undefined) {
 		out.push({ id: 'needParts', label: flagLabel(ru.flags.needParts, f.needParts) });
 	}
+	if (f.zeroExpenses) out.push({ id: 'zeroExpenses', label: t.zeroExpenses(formatMoney(0)) });
+	if (f.withoutMaster) out.push({ id: 'withoutMaster', label: t.withoutMaster });
+	if (f.withoutWork) out.push({ id: 'withoutWork', label: t.withoutWork });
 	return out;
 }
 
@@ -541,11 +578,83 @@ export function deviceOf(o: Pick<OrderListItem, 'brand' | 'model' | 'device_type
 }
 
 /** «6 000–7 000», «6 000» or '' without an estimate. */
-export function estimateText(o: Pick<OrderListItem, 'estimate_from' | 'estimate_to'>): string {
+export function estimateText(
+	o: Pick<OrderListItem, 'estimate_from' | 'estimate_to'>,
+	withCurrency = false
+): string {
 	const [from, to] = [o.estimate_from, o.estimate_to].filter((v): v is number => v !== null);
 	if (from === undefined) return '';
-	const money = (v: number) => formatMoney(v, { currency: null });
-	return to === undefined || to === from ? money(from) : `${money(from)}–${money(to)}`;
+	const last = formatMoney(to ?? from, withCurrency ? undefined : { currency: null });
+	return to === undefined || to === from
+		? last
+		: `${formatMoney(from, { currency: null })}–${last}`;
+}
+
+/** Подпись о расчёте не заменяет оценку. Сортировка «Суммы» берёт ту же цену. */
+export function orderAmountText(row: OrderListItem): string {
+	const total = orderTotal(row);
+	if (total !== null) return formatMoney(total);
+	const estimate = estimateText(row);
+	return estimate ? `≈ ${estimate}` : '—';
+}
+
+type PointName = (id: number) => string;
+type ColumnValue = (row: OrderListItem, pointName: PointName) => string | number | null | undefined;
+
+const moneyText = (value: number | null | undefined) => (value == null ? null : formatMoney(value));
+
+/** У прежнего сервера нет details. Взятые из основной строки поля доступны и тогда. */
+const detailValues: Record<DetailColumnId, ColumnValue> = {
+	brand: (o) => o.brand,
+	model: (o) => o.model,
+	color: (o) => o.details?.color,
+	device_condition: (o) => o.details?.device_condition,
+	completeness: (o) => o.details?.completeness,
+	client_address: (o) => o.details?.client_address,
+	client_source: (o) => o.details?.client_source,
+	work_done: (o) => o.details?.work_done,
+	internal_comment: (o) => o.details?.internal_comment,
+	warranty: (o) => o.details?.warranty,
+	estimate: (o) => estimateText(o, true),
+	final_price: (o) => moneyText(o.final_price),
+	discount: (o) => formatMoney(o.discount),
+	urgency_fee: (o) => formatMoney(o.urgency_fee),
+	need_parts: (o) => (o.need_parts ? ru.order.yes : ru.order.no),
+	extra_costs: (o) => moneyText(o.details?.extra_costs),
+	parts_cost: (o) => moneyText(o.details?.parts_cost),
+	costs: (o) => moneyText(o.details?.costs),
+	profit: (o) => moneyText(o.details?.profit),
+	master_pay: (o) => moneyText(o.details?.master_pay),
+	prepaid_on: (o) => o.details?.prepaid_on && formatDate(o.details.prepaid_on),
+	last_payment_on: (o) => o.details?.last_payment_on && formatDate(o.details.last_payment_on),
+	payment_method: (o) => {
+		const d = o.details;
+		if (!d?.last_payment_on) return null;
+		return ru.order.payments.methods[d.payment_method ?? 'unknown'];
+	},
+	storage: (o) => o.details?.storage,
+	pickup_point: (o, pointName) => {
+		const id = o.details?.pickup_point_id;
+		return id == null ? null : pointName(id) || ru.order.pointNumber(id);
+	},
+	repair_days: (o) => o.details?.repair_days,
+	status_days: (o) => o.details?.status_days,
+	partner_order_number: (o) => o.partner_order_number,
+	client_part: (o) => {
+		const info = o.details?.client_part;
+		if (!info) return null;
+		const stage = info.pending ? ru.orderParts.clientOrdered : ru.orderParts.clientDelivered;
+		return [stage, info.name].filter(Boolean).join(' · ');
+	},
+	warranty_state: (o) => o.details?.warranty_state && ru.devices[o.details.warranty_state],
+	updated_at: (o) => o.details?.updated_at && formatFull(o.details.updated_at)
+};
+
+/** Ноль дней или рублей отличаем от неизвестного значения. */
+export function orderColumnText(id: string, row: OrderListItem, pointName: PointName): string {
+	if (!isDetailColumn(id)) return '—';
+	const value = detailValues[id](row, pointName);
+	return String(value ?? '').trim() || '—';
 }
 
 /** «Без гарантии» by the term the server derived from the text: «0 мес» and «0 дней» alike. */
@@ -656,7 +765,7 @@ export function isDebt(s: OrderSettlement | undefined | null, balance: number | 
 }
 
 /** Краткая подпись для списка, поиска и заказов клиента. */
-export function settlementLabel(o: OrderListItem | Order): string {
+export function settlementLabel(o: OrderPrice & Pick<Order, 'paid'>): string {
 	const s = o.settlement;
 	const t = ru.settlement;
 	if (s?.kind === 'historical') return t.unknown;

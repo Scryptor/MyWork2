@@ -180,6 +180,9 @@ pub(crate) fn sum_kopecks(amounts: impl IntoIterator<Item = i64>) -> Result<Mone
 pub(crate) struct PaymentSums {
     pub(crate) paid: Money,
     pub(crate) prepayment: Money,
+    pub(super) prepaid_on: Option<NaiveDate>,
+    pub(super) latest: Option<(NaiveDate, Option<NaiveTime>, i64)>,
+    pub(super) method: Option<PaymentMethod>,
 }
 
 /// Предоплата и оплаченная сумма из одной выборки платежей каждого заказа.
@@ -189,22 +192,44 @@ pub(crate) async fn payment_sums_by_order(
 ) -> Result<HashMap<i64, PaymentSums>, CoreError> {
     let mut by_order: HashMap<i64, PaymentSums> = HashMap::new();
     for chunk in ids.chunks(ID_CHUNK) {
-        let rows: Vec<(i64, i64, String)> = order_payment::Entity::find()
+        let rows = order_payment::Entity::find()
             .select_only()
             .columns([
                 order_payment::Column::OrderId,
                 order_payment::Column::Amount,
                 order_payment::Column::Stage,
+                order_payment::Column::Day,
+                order_payment::Column::PaymentTime,
+                order_payment::Column::Id,
+                order_payment::Column::PaymentMethod,
             ])
             .filter(order_payment::Column::OrderId.is_in(chunk.iter().copied()))
-            .into_tuple()
+            .into_tuple::<(
+                i64,
+                i64,
+                String,
+                NaiveDate,
+                Option<NaiveTime>,
+                i64,
+                Option<String>,
+            )>()
             .all(conn)
             .await?;
-        for (order_id, amount, stage) in rows {
+        for (order_id, amount, stage, day, time, id, method) in rows {
             let sums = by_order.entry(order_id).or_default();
+            let key = (day, time, id);
+            if sums.latest.is_none_or(|last| key > last) {
+                sums.latest = Some(key);
+                sums.method = method
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()
+                    .map_err(|_| CoreError::Internal("неизвестный способ оплаты".into()))?;
+            }
             sums.paid = add_kopecks(sums.paid, amount)?;
             if stage == PaymentStage::BeforeIssue.as_str() {
                 sums.prepayment = add_kopecks(sums.prepayment, amount)?;
+                sums.prepaid_on = sums.prepaid_on.max(Some(day));
             }
         }
     }

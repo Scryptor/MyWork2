@@ -105,7 +105,7 @@ test('sorting by device and hiding a column survive a reload', async ({ page, re
 	await expect(page).toHaveURL(/sort=device&desc=0/);
 
 	await gridOf(page).getByRole('button', { name: 'Колонки' }).click();
-	await page.getByRole('checkbox', { name: 'Мастер' }).uncheck();
+	await page.getByRole('checkbox', { name: 'Мастер', exact: true }).uncheck();
 	await page.keyboard.press('Escape');
 	await expect(gridOf(page).getByRole('columnheader', { name: 'Мастер' })).toHaveCount(0);
 

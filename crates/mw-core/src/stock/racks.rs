@@ -612,6 +612,9 @@ impl Core {
         let rack = one(&tx, actor, id).await?;
         tx.commit().await?;
         self.stock_changes.send_replace(());
+        if changed {
+            self.order_updates.send_replace(());
+        }
         Ok(rack)
     }
 

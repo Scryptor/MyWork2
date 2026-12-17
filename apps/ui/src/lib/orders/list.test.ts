@@ -3,8 +3,16 @@ import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderPage } from '$api/OrderPage';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { item, order } from '#lib/app/fixtures.test-helper.js';
-import { PAGE_SIZE, createOrderList, withOrder, withPaid } from './list.svelte.js';
+import {
+	PAGE_SIZE,
+	createOrderList,
+	withOrder,
+	withPaid,
+	watchLocalListChanges
+} from './list.svelte.js';
+import { emitOrderChanged, emitOrderPaid, emitOrderPartsChanged } from './events.js';
 
 interface Call {
 	q: OrderListQuery;
@@ -32,6 +40,142 @@ const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => ite
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('createOrderList', () => {
+	it('после оплаты заказа со следующей страницы обновляет сортировку, но пропускает чтение', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createOrderList(fetchPage);
+		list.load({ sort: 'paid', descending: true });
+		calls[0]!.answer({ items: ids(1, PAGE_SIZE), total: PAGE_SIZE + 1 });
+		await flush();
+		const stop = watchLocalListChanges(list, true);
+		vi.useFakeTimers();
+		try {
+			emitOrderPaid(101, { paid: 0, prepayment: 0 });
+			await vi.runAllTimersAsync();
+			expect(calls).toHaveLength(1);
+			emitOrderPaid(101, { paid: 150_000, prepayment: 150_000, written: true });
+			await vi.runAllTimersAsync();
+			expect(calls[1]?.q).toEqual({ sort: 'paid', descending: true, offset: 0, limit: PAGE_SIZE });
+			calls[1]!.answer({
+				items: [item(101, { paid: 150_000, prepayment: 150_000 }), ...ids(1, PAGE_SIZE - 1)],
+				total: PAGE_SIZE + 1
+			});
+			await vi.runAllTimersAsync();
+			expect(list.rows[0]?.id).toBe(101);
+		} finally {
+			stop();
+			vi.useRealTimers();
+			list.dispose();
+		}
+	});
+
+	it.each([true, false])(
+		'с фильтром по приёмщику обновляет группу заказов одним запросом, режим без входа %s',
+		async (openMode) => {
+			const { calls, fetchPage } = fakeServer();
+			const list = createOrderList(fetchPage);
+			list.load({ receiver: 'open' });
+			calls[0]!.answer({ items: ids(1, 2), total: 2 });
+			await flush();
+			const stop = watchLocalListChanges(list, openMode, true);
+			vi.useFakeTimers();
+			try {
+				emitOrderChanged(order(1));
+				emitOrderChanged(order(2));
+				expect(calls).toHaveLength(1);
+				await vi.runAllTimersAsync();
+				expect(calls).toHaveLength(2);
+				expect(calls[1]?.q.receiver).toBe('open');
+			} finally {
+				stop();
+				vi.useRealTimers();
+				list.dispose();
+			}
+		}
+	);
+
+	it('перечитывает срок ремонта и дни в статусе при смене дня мастерской', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createOrderList(fetchPage);
+		list.load({ sort: 'status_days', descending: true });
+		calls[0]!.answer({ items: [item(7)], total: 1 });
+		await flush();
+		vi.useFakeTimers();
+		let stop: (() => void) | undefined;
+		try {
+			vi.setSystemTime(new Date('2026-01-02T03:04:05Z'));
+			serverClock.sync('2026-12-17T23:59:58', 'Europe/Moscow');
+			stop = list.watchDay('Europe/Moscow');
+			document.dispatchEvent(new Event('visibilitychange'));
+			await vi.advanceTimersByTimeAsync(1999);
+			expect(calls).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(calls[1]?.q).toEqual({
+				sort: 'status_days',
+				descending: true,
+				offset: 0,
+				limit: PAGE_SIZE
+			});
+			const fresh = item(7);
+			fresh.details.status_days = 1;
+			fresh.details.repair_days = 3;
+			calls[1]!.answer({ items: [fresh], total: 1 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(list.rows[0]?.details).toMatchObject({ status_days: 1, repair_days: 3 });
+			document.dispatchEvent(new Event('visibilitychange'));
+			expect(calls).toHaveLength(2);
+			stop();
+			await vi.advanceTimersByTimeAsync(86_400_000);
+			expect(calls).toHaveLength(2);
+		} finally {
+			stop?.();
+			vi.useRealTimers();
+			list.dispose();
+		}
+	});
+
+	it('без подписки перечитывает расчёты после записи, объединяя изменения и пропуская простое чтение', async () => {
+		const { calls, fetchPage } = fakeServer();
+		const list = createOrderList(fetchPage);
+		list.load({ zero_expenses: true });
+		calls[0]!.answer({ items: [item(7)], total: 1 });
+		await flush();
+		const stop = watchLocalListChanges(list, true);
+		vi.useFakeTimers();
+		try {
+			emitOrderPaid(7, { paid: 0, prepayment: 0 });
+			await vi.runAllTimersAsync();
+			expect(calls).toHaveLength(1);
+			emitOrderPaid(7, { paid: 150_000, prepayment: 150_000 });
+			expect(list.rows[0]?.paid).toBe(150_000);
+			await vi.runAllTimersAsync();
+			expect(calls[1]?.q).toEqual({ zero_expenses: true, offset: 0, limit: 100 });
+			const row = item(7, { paid: 150_000, prepayment: 150_000 });
+			row.details.last_payment_on = '2026-12-17';
+			calls[1]!.answer({ items: [row], total: 1 });
+			await vi.runAllTimersAsync();
+			expect(list.rows[0]?.details.last_payment_on).toBe('2026-12-17');
+			emitOrderPartsChanged();
+			emitOrderPartsChanged();
+			await vi.runAllTimersAsync();
+			expect(calls).toHaveLength(3);
+			calls[2]!.answer({ items: [row], total: 1 });
+			await vi.runAllTimersAsync();
+			emitOrderChanged(order(7, { extra_costs: 100 }));
+			await vi.runAllTimersAsync();
+			calls[3]!.answer({ items: [], total: 0 });
+			await vi.runAllTimersAsync();
+			expect(list.rows).toEqual([]);
+			emitOrderPartsChanged();
+			stop();
+			await vi.runAllTimersAsync();
+			expect(calls).toHaveLength(4);
+		} finally {
+			stop();
+			vi.useRealTimers();
+			list.dispose();
+		}
+	});
+
 	it('a new load aborts the previous one and loadMore makes a new array', async () => {
 		const { calls, fetchPage } = fakeServer();
 		const list = createOrderList(fetchPage);

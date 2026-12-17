@@ -6,6 +6,7 @@ import type { StatusKind } from '$api/StatusKind';
 import type { LocalDateTime } from '#lib/format/date.js';
 import { deviceOf } from '#lib/orders/view.js';
 import type { SortState } from '#lib/ui/table/types.js';
+import { demoOrderDetails } from './order-details.js';
 
 function status(id: number, name: string, kind: StatusKind, color: string): Status {
 	return { id, name, kind, color, warranty_intake: id === 6, sort_order: id - 1, archived: false };
@@ -455,7 +456,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 						).join('');
 
 		const master = kind === 'diagnostics' && rng() < 0.5 ? '' : pick(rng, MASTERS);
-		return {
+		const row = {
 			id,
 			received_at: localIso(received),
 			issued_at: issued,
@@ -498,6 +499,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 			deleted_at: null,
 			version: 1 + int(rng, 4)
 		};
+		return { ...row, details: demoOrderDetails(row, DEMO_NOW) };
 	});
 }
 

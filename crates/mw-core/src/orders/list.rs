@@ -1,26 +1,33 @@
 //! Список заказов: поиск по тексту заказа и клиента, фильтры, сортировка, штрихкод, нумерация.
 
-use chrono::{Duration, NaiveDateTime};
+mod details;
+mod sorting;
+
+use crate::core::read_snapshot;
+use crate::master_rates::ReportRates;
+use chrono::{Duration, NaiveDate, NaiveDateTime};
+pub use details::OrderListDetails;
+use details::{Calculation, parts_by_order};
 use mw_db::entity::{client, order, status};
 use mw_db::ids::{IdTable, max_id, next_id, set_next_id};
 use mw_domain::barcode::{normalize_scanned, order_barcode};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::search::{like_contains, normalize_search, partner_number_key, search_tokens};
+use mw_domain::spelling::has_letter;
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{
-    Asterisk, Condition, Expr, ExprTrait, Func, LikeExpr, NullOrdering, Order, Query,
-    SelectStatement, SimpleExpr,
+    Asterisk, Condition, Expr, ExprTrait, Func, LikeExpr, Order, Query, SelectStatement, SimpleExpr,
 };
-use sea_orm::{ConnectionTrait, FromQueryResult, StatementBuilder};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, FromQueryResult, StatementBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::handoffs::{handoffs_by_order, latest_matches};
 use super::{PaymentSums, payment_sums_by_order};
 use crate::page::validate_page;
-use crate::sql::text_sort;
+use crate::sql::ID_CHUNK;
 use crate::{Actor, Core, CoreError, NewAuditEntry, Page, write_audit};
 
 /// Фильтр по тому, выдан ли заказ (по виду его статуса).
@@ -77,6 +84,9 @@ pub struct OrderFilter {
     pub issued_to: Option<NaiveDateTime>,
     /// «Давно готовы»: вид статуса `ready` дольше `ready_stale_days` суток.
     pub stale_ready: bool,
+    pub zero_expenses: bool,
+    pub without_master: bool,
+    pub without_work: bool,
 }
 
 /// Поле, по которому сортируется список заказов.
@@ -106,6 +116,48 @@ pub enum OrderSortField {
     Master,
     /// Итоговая цена.
     FinalPrice,
+    /// Сумма за вычетом скидки и уступки, с наценкой, либо оценка.
+    Amount,
+    Device,
+    Malfunction,
+    Receiver,
+    Issuer,
+    Flags,
+    Phone,
+    Serial,
+    Point,
+    Prepayment,
+    Paid,
+    Remaining,
+    Barcode,
+    Color,
+    DeviceCondition,
+    Completeness,
+    ClientAddress,
+    ClientSource,
+    WorkDone,
+    InternalComment,
+    Warranty,
+    Estimate,
+    Discount,
+    UrgencyFee,
+    NeedParts,
+    ExtraCosts,
+    PartsCost,
+    Costs,
+    Profit,
+    MasterPay,
+    PrepaidOn,
+    LastPaymentOn,
+    PaymentMethod,
+    Storage,
+    PickupPoint,
+    RepairDays,
+    StatusDays,
+    PartnerOrderNumber,
+    ClientPart,
+    WarrantyState,
+    UpdatedAt,
 }
 
 /// Порядок списка. Второй ключ всегда `id` по убыванию.
@@ -131,6 +183,7 @@ impl Default for OrderSort {
 /// Строка списка заказов.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct OrderListItem {
+    pub details: OrderListDetails,
     #[schema(required = true)]
     pub settlement: Option<super::OrderSettlement>,
     /// Номер заказа.
@@ -207,6 +260,18 @@ pub struct OrderListItem {
 
 #[derive(FromQueryResult)]
 struct Row {
+    client_address: Option<String>,
+    client_source: Option<String>,
+    color: String,
+    device_condition: String,
+    completeness: String,
+    work_done: String,
+    internal_comment: String,
+    warranty_text: String,
+    client_part: Option<String>,
+    client_part_pending: bool,
+    updated_at: NaiveDateTime,
+    pickup_point_id: Option<i64>,
     settlement_kind: String,
     settlement_waiver: i64,
     settlement_buyout: i64,
@@ -246,8 +311,14 @@ struct Row {
 }
 
 impl OrderListItem {
-    fn from_row(r: Row, sums: PaymentSums, stamps: super::handoffs::OrderHandoffs) -> Self {
+    fn from_row(
+        r: Row,
+        sums: PaymentSums,
+        stamps: super::handoffs::OrderHandoffs,
+        details: OrderListDetails,
+    ) -> Self {
         Self {
+            details,
             settlement: (r.settlement_kind != "open").then(|| super::OrderSettlement {
                 kind: r
                     .settlement_kind
@@ -328,26 +399,6 @@ fn base(cond: Condition) -> SelectStatement {
     q
 }
 
-fn sort_key(
-    backend: sea_orm::DatabaseBackend,
-    field: OrderSortField,
-) -> (SimpleExpr, NullOrdering) {
-    use OrderSortField::*;
-    let text = |e: Expr| (text_sort(backend, e), NullOrdering::Last);
-    match field {
-        Id => (o(order::Column::Id), NullOrdering::Last),
-        ReceivedAt => (o(order::Column::ReceivedAt), NullOrdering::Last),
-        IssuedAt => (o(order::Column::IssuedAt), NullOrdering::Last),
-        ClientName => text(cl(client::Column::SearchText)),
-        DeviceType => text(o(order::Column::DeviceTypeKey)),
-        Brand => text(o(order::Column::BrandKey)),
-        Model => text(o(order::Column::ModelKey)),
-        Status => (st(status::Column::SortOrder), NullOrdering::Last),
-        Master => text(o(order::Column::MasterKey)),
-        FinalPrice => (o(order::Column::FinalPrice), NullOrdering::Last),
-    }
-}
-
 /// «№ 1220» и «Орбита №1220» ищем без знака номера. Один «№» не должен
 /// превращаться в пустой фильтр, который возвращает все заказы.
 fn order_query(input: &str) -> String {
@@ -362,68 +413,6 @@ fn order_query(input: &str) -> String {
     } else {
         query
     }
-}
-
-fn rank_numbers(q: &mut SelectStatement, numbers: &[&str]) {
-    let ids: Vec<_> = numbers
-        .iter()
-        .filter_map(|&number| {
-            let id = number.parse::<i64>().ok()?;
-            (id > 0 && id.to_string() == number).then_some(id)
-        })
-        .collect();
-    if !ids.is_empty() {
-        q.order_by_expr(
-            Expr::case(o(order::Column::Id).is_in(ids), 1)
-                .finally(0)
-                .into(),
-            Order::Desc,
-        );
-    }
-    let keys: Vec<_> = numbers
-        .iter()
-        .map(|number| partner_number_key(number))
-        .filter(|key| !key.is_empty())
-        .collect();
-    if !keys.is_empty() {
-        q.order_by_expr(
-            Expr::case(o(order::Column::PartnerOrderNumberKey).is_in(keys), 1)
-                .finally(0)
-                .into(),
-            Order::Desc,
-        );
-    }
-}
-
-/// Точные номера идут до прочих совпадений на всех страницах списка и в выгрузке.
-/// Для сравнения нужен исходный запрос, пока search_tokens не сократил длинное число.
-fn order_rows(
-    q: &mut SelectStatement,
-    backend: sea_orm::DatabaseBackend,
-    sort: OrderSort,
-    query: &str,
-) {
-    let query = order_query(query);
-    if !query.is_empty() {
-        rank_numbers(q, &[&query]);
-        // После полного совпадения учитываем номер рядом с названием сервиса.
-        // Части обычного телефонного номера по отдельности не ранжируем.
-        if query.contains(' ') && query.contains(char::is_alphabetic) {
-            let numbers: Vec<_> = query
-                .split_whitespace()
-                .filter(|word| word.chars().any(|c| c.is_ascii_digit()))
-                .collect();
-            rank_numbers(q, &numbers);
-        }
-    }
-    let (key, nulls) = sort_key(backend, sort.field);
-    let direction = if sort.descending {
-        Order::Desc
-    } else {
-        Order::Asc
-    };
-    q.order_by_expr_with_nulls(key, direction, nulls)
-        .order_by_expr(o(order::Column::Id), Order::Desc);
 }
 
 impl Core {
@@ -449,65 +438,127 @@ impl Core {
         )
     }
 
-    async fn select_items(&self, mut q: SelectStatement) -> Result<Vec<OrderListItem>, CoreError> {
-        let backend = self.db.get_database_backend();
-        q.expr_as(o(order::Column::Id), "id")
-            .expr_as(o(order::Column::ReceivedAt), "received_at")
-            .expr_as(o(order::Column::IssuedAt), "issued_at")
-            .expr_as(o(order::Column::ClientId), "client_id")
-            .expr_as(cl(client::Column::FullName), "client_name")
-            .expr_as(o(order::Column::PartnerOrderNumber), "partner_order_number")
-            .expr_as(cl(client::Column::Phone), "client_phone")
-            .expr_as(cl(client::Column::Blacklisted), "client_blacklisted")
-            .expr_as(o(order::Column::ServicePointId), "service_point_id")
-            .expr_as(o(order::Column::StatusId), "status_id")
-            .expr_as(o(order::Column::DeviceType), "device_type")
-            .expr_as(o(order::Column::Brand), "brand")
-            .expr_as(o(order::Column::Model), "model")
-            .expr_as(o(order::Column::Serial), "serial")
-            .expr_as(o(order::Column::Malfunction), "malfunction")
-            .expr_as(o(order::Column::Master), "master")
-            .expr_as(o(order::Column::MasterUserId), "master_user_id")
-            .expr_as(o(order::Column::EstimateFrom), "estimate_from")
-            .expr_as(o(order::Column::EstimateTo), "estimate_to")
-            .expr_as(o(order::Column::FinalPrice), "final_price")
-            .expr_as(o(order::Column::Discount), "discount")
-            .expr_as(o(order::Column::SettlementKind), "settlement_kind")
-            .expr_as(o(order::Column::SettlementWaiver), "settlement_waiver")
-            .expr_as(o(order::Column::SettlementBuyout), "settlement_buyout")
-            .expr_as(o(order::Column::SettlementDebt), "settlement_debt")
-            .expr_as(o(order::Column::SettlementPaid), "settlement_paid")
-            .expr_as(o(order::Column::SettlementReason), "settlement_reason")
-            .expr_as(
-                o(order::Column::SettlementDecisionId),
-                "settlement_decision_id",
-            )
-            .expr_as(o(order::Column::SettlementHistory), "settlement_history")
-            .expr_as(o(order::Column::UrgencyFee), "urgency_fee")
-            .expr_as(o(order::Column::NeedCall), "need_call")
-            .expr_as(o(order::Column::NeedParts), "need_parts")
-            .expr_as(o(order::Column::Barcode), "barcode")
-            .expr_as(o(order::Column::DeletedAt), "deleted_at")
-            .expr_as(o(order::Column::Version), "version");
-        let stmt = StatementBuilder::build(&q, &backend);
-        let rows = Row::find_by_statement(stmt).all(&self.db).await?;
-        let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
-        let mut payments = payment_sums_by_order(&self.db, &ids).await?;
-        let mut stamps = handoffs_by_order(&self.db, &ids).await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
+    async fn select_items(
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        mut q: SelectStatement,
+        today: NaiveDate,
+    ) -> Result<Vec<OrderListItem>, CoreError> {
+        use order::Column as C;
+        let backend = tx.get_database_backend();
+        Calculation::select(&mut q, actor);
+        q.columns(
+            [
+                C::ClientId,
+                C::PartnerOrderNumber,
+                C::ServicePointId,
+                C::StatusId,
+                C::DeviceType,
+                C::Brand,
+                C::Model,
+                C::Serial,
+                C::Malfunction,
+                C::Master,
+                C::EstimateFrom,
+                C::EstimateTo,
+                C::SettlementReason,
+                C::SettlementDecisionId,
+                C::NeedCall,
+                C::NeedParts,
+                C::Barcode,
+                C::Version,
+                C::Color,
+                C::DeviceCondition,
+                C::Completeness,
+                C::WorkDone,
+                C::InternalComment,
+                C::WarrantyText,
+                C::ClientPart,
+                C::ClientPartPending,
+                C::UpdatedAt,
+                C::PickupPointId,
+            ]
+            .map(|c| (order::Entity, c)),
+        )
+        .expr_as(cl(client::Column::FullName), "client_name")
+        .expr_as(cl(client::Column::Phone), "client_phone")
+        .expr_as(cl(client::Column::Blacklisted), "client_blacklisted");
+        if sorting::client_access(actor).is_ok() {
+            q.expr_as(cl(client::Column::Address), "client_address")
+                .expr_as(cl(client::Column::Source), "client_source");
+        } else {
+            q.expr_as(Expr::val(Option::<String>::None), "client_address")
+                .expr_as(Expr::val(Option::<String>::None), "client_source");
+        }
+        let rows = tx
+            .query_all_raw(StatementBuilder::build(&q, &backend))
+            .await?;
+        let ids = rows
+            .iter()
+            .map(|r| r.try_get::<i64>("", "id"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut payments = payment_sums_by_order(tx, &ids).await?;
+        let mut stamps = handoffs_by_order(tx, &ids).await?;
+        let mut parts = parts_by_order(tx, &ids).await?;
+        let rates = if actor.permissions().contains(Permission::ReportsView) && !ids.is_empty() {
+            Some(ReportRates::load(tx).await?)
+        } else {
+            None
+        };
+        rows.into_iter()
+            .map(|raw| {
+                let mut row = Row::from_query_result(&raw, "")?;
+                let calc = Calculation::from_query_result(&raw, "")?;
                 let sums = payments.remove(&row.id).unwrap_or_default();
                 let pair = stamps.remove(&row.id).unwrap_or_default();
-                OrderListItem::from_row(row, sums, pair)
+                let cost = parts.remove(&row.id).unwrap_or_default();
+                let details = calc.details(&mut row, &sums, cost, rates.as_ref(), today)?;
+                Ok(OrderListItem::from_row(row, sums, pair, details))
             })
-            .collect())
+            .collect()
+    }
+
+    async fn page_items(
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        cond: Condition,
+        query: &str,
+        sort: OrderSort,
+        page: (u64, u64),
+        today: NaiveDate,
+    ) -> Result<Vec<OrderListItem>, CoreError> {
+        let (limit, offset) = page;
+        let mut q = base(cond);
+        if sorting::apply(&mut q, tx.get_database_backend(), sort, query) {
+            q.limit(limit).offset(offset);
+            return Self::select_items(tx, actor, q, today).await;
+        }
+        // Вычисляемые показатели сортируются по компактным ключам. Длинные поля
+        // заказа и данные клиента читаем только для записей итоговой страницы.
+        let ids = sorting::sorted_ids(tx, actor, q, sort, query, today).await?;
+        let mut items = Vec::new();
+        let wanted = ids
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect::<Vec<_>>();
+        for chunk in wanted.chunks(ID_CHUNK) {
+            let q = base(Condition::all().add(o(order::Column::Id).is_in(chunk.iter().copied())));
+            let mut by_id = Self::select_items(tx, actor, q, today)
+                .await?
+                .into_iter()
+                .map(|r| (r.id, r))
+                .collect::<std::collections::HashMap<_, _>>();
+            items.extend(chunk.iter().filter_map(|id| by_id.remove(id)));
+        }
+        Ok(items)
     }
 
     /// Условия списка заказов; общие для списка и выгрузки. `include_deleted` требует
     /// `orders_delete`.
-    pub(crate) fn order_list_condition(
+    async fn order_list_condition(
         &self,
+        tx: &DatabaseTransaction,
         actor: &Actor,
         filter: &OrderFilter,
     ) -> Result<Condition, CoreError> {
@@ -569,6 +620,33 @@ impl Core {
         if filter.overdue_diagnostics {
             cond = cond.add(self.overdue_diagnostics_cond());
         }
+        if filter.zero_expenses {
+            cond = cond.add(o(order::Column::ExtraCosts).eq(0));
+        }
+        if filter.without_master {
+            // Имя без ссылки на пользователя тоже занимает заказ. В старых базах
+            // вместо него встречаются числа и прочерки. Как при назначении мастера,
+            // отличаем их по наличию букв независимо от локали СУБД.
+            let mut keys = Query::select();
+            keys.distinct()
+                .column(order::Column::MasterKey)
+                .from(order::Entity)
+                .and_where(o(order::Column::MasterUserId).is_null())
+                .and_where(o(order::Column::MasterKey).ne(""));
+            let mut placeholders = vec![String::new()];
+            for row in tx.query_all(&keys).await? {
+                let key: String = row.try_get_by_index(0)?;
+                if !has_letter(&key) {
+                    placeholders.push(key);
+                }
+            }
+            cond = cond
+                .add(o(order::Column::MasterUserId).is_null())
+                .add(o(order::Column::MasterKey).is_in(placeholders));
+        }
+        if filter.without_work {
+            cond = cond.add(Expr::cust("trim(orders.work_done)").eq(""));
+        }
         if filter.stale_ready {
             cond = cond.add(self.stale_ready_cond());
         }
@@ -606,26 +684,32 @@ impl Core {
         limit: u64,
         offset: u64,
     ) -> Result<Page<OrderListItem>, CoreError> {
-        let cond = self.order_list_condition(actor, filter)?;
         validate_page(limit, offset)?;
+        sorting::authorize(actor, sort.field)?;
+        let tx = read_snapshot(&self.db).await?;
+        let cond = self.order_list_condition(&tx, actor, filter).await?;
         let backend = self.db.get_database_backend();
 
         let mut count = base(cond.clone());
         count.expr(Func::count(Expr::col(Asterisk)));
-        let row = self
-            .db
+        let row = tx
             .query_one_raw(StatementBuilder::build(&count, &backend))
             .await?
             .ok_or_else(|| CoreError::Internal("пустой результат COUNT(*)".to_owned()))?;
         let total = u64::try_from(row.try_get_by_index::<i64>(0)?).unwrap_or(0);
 
-        let mut q = base(cond);
-        order_rows(&mut q, backend, sort, &filter.query);
-        q.limit(limit).offset(offset);
-        Ok(Page {
-            items: self.select_items(q).await?,
-            total,
-        })
+        let items = Self::page_items(
+            &tx,
+            actor,
+            cond,
+            &filter.query,
+            sort,
+            (limit, offset),
+            self.now().date(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(Page { items, total })
     }
 
     /// Строки списка для выгрузки: те же условия и порядок, без страниц; не больше `max` строк.
@@ -636,17 +720,27 @@ impl Core {
         sort: OrderSort,
         max: u64,
     ) -> Result<Vec<OrderListItem>, CoreError> {
-        let cond = self.order_list_condition(actor, filter)?;
-        let mut q = base(cond);
-        order_rows(&mut q, self.db.get_database_backend(), sort, &filter.query);
-        q.limit(max);
-        self.select_items(q).await
+        sorting::authorize(actor, sort.field)?;
+        let tx = read_snapshot(&self.db).await?;
+        let cond = self.order_list_condition(&tx, actor, filter).await?;
+        let items = Self::page_items(
+            &tx,
+            actor,
+            cond,
+            &filter.query,
+            sort,
+            (max, 0),
+            self.now().date(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(items)
     }
 
     /// Поиск по штрихкоду сканера среди неудалённых заказов; старые коды могли совпасть.
     pub async fn find_orders_by_barcode(
         &self,
-        _actor: &Actor,
+        actor: &Actor,
         scanned: &str,
     ) -> Result<Vec<OrderListItem>, CoreError> {
         let code = normalize_scanned(scanned);
@@ -659,7 +753,10 @@ impl Core {
         let mut q = base(cond);
         q.order_by_expr(o(order::Column::ReceivedAt), Order::Desc)
             .order_by_expr(o(order::Column::Id), Order::Desc);
-        self.select_items(q).await
+        let tx = read_snapshot(&self.db).await?;
+        let items = Self::select_items(&tx, actor, q, self.now().date()).await?;
+        tx.commit().await?;
+        Ok(items)
     }
 
     /// Номер, который получит следующий созданный заказ.

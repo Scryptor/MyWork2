@@ -249,7 +249,8 @@ async fn point_label(tx: &DatabaseTransaction, id: Option<i64>) -> Result<String
 }
 
 impl Core {
-    /// Сигнал после фиксации правки, смены статуса или оплаты. Данные выдаёт обычный запрос списка.
+    /// Сигнал после фиксации изменений полей списка, в том числе оплаты, списания,
+    /// возврата детали или смены кода ячейки. Данные выдаёт обычный запрос списка.
     pub fn subscribe_order_updates(&self, _actor: &Actor) -> tokio::sync::watch::Receiver<()> {
         self.order_updates.subscribe()
     }

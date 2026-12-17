@@ -1,4 +1,5 @@
 import { settlement } from '#lib/orders/payments.test-helper.js';
+import type { OrderListDetails } from '$api/OrderListDetails';
 import type { OrderSummary } from '$api/OrderSummary';
 import type { Status } from '$api/Status';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +18,8 @@ import {
 	isOverdueDiagnostics,
 	issueWarranty,
 	orderTotal,
+	orderAmountText,
+	orderColumnText,
 	parseSavedViews,
 	moreFilterMenu,
 	quickFilterItems,
@@ -29,6 +32,99 @@ import {
 	withoutFilter,
 	type OrdersView
 } from './view.js';
+
+describe('значения дополнительных колонок', () => {
+	const details: OrderListDetails = {
+		color: 'Синий',
+		device_condition: 'Потёртости',
+		completeness: 'Кабель',
+		work_done: 'Замена экрана',
+		internal_comment: 'Согласовано',
+		warranty: '3 месяца',
+		client_address: 'Садовая',
+		client_source: 'Реклама',
+		storage: 'Шкаф 5',
+		pickup_point_id: 7,
+		client_part: { name: 'Шлейф', pending: true },
+		warranty_state: 'covered',
+		updated_at: '2026-12-17T17:21:00',
+		repair_days: null,
+		status_days: 0,
+		prepaid_on: '2026-11-30',
+		last_payment_on: '2026-12-01',
+		payment_method: 'transfer',
+		extra_costs: 0,
+		parts_cost: 120000,
+		costs: 120000,
+		profit: -15050,
+		master_pay: 0
+	};
+	const pointName = (id: number) => (id === 7 ? 'Центр' : '');
+	it('показывает нулевые расходы отдельно от запчастей и отрицательной прибыли', () => {
+		const row = item(1, { details, final_price: 0, estimate_from: 0 });
+		const text = (id: string) => orderColumnText(id, row, pointName);
+		for (const id of [
+			'extra_costs',
+			'master_pay',
+			'final_price',
+			'discount',
+			'urgency_fee',
+			'estimate'
+		]) {
+			expect(text(id), id).toBe('0\u00a0₽');
+		}
+		expect(text('parts_cost')).toBe('1\u202f200\u00a0₽');
+		expect(text('costs')).toBe('1\u202f200\u00a0₽');
+		expect(text('profit')).toBe('−150,50\u00a0₽');
+		expect(text('repair_days')).toBe('—');
+		expect(text('status_days')).toBe('0');
+	});
+
+	it('отличает отсутствие сведений от нулевых сумм и наличного расчёта', () => {
+		expect(orderColumnText('extra_costs', item(1), pointName)).toBe('0\u00a0₽');
+		const old = item(1);
+		Reflect.deleteProperty(old, 'details');
+		const open = item(2, {
+			details: { ...details, profit: null, master_pay: null, payment_method: null }
+		});
+		for (const id of ['profit', 'master_pay', 'final_price', 'estimate', 'partner_order_number']) {
+			expect(orderColumnText(id, open, pointName), id).toBe('—');
+		}
+		for (const id of [
+			'extra_costs',
+			'parts_cost',
+			'costs',
+			'status_days',
+			'payment_method',
+			'updated_at',
+			'pickup_point'
+		]) {
+			expect(orderColumnText(id, old, pointName), id).toBe('—');
+		}
+		expect(orderColumnText('payment_method', open, pointName)).toBe('Не указан');
+	});
+
+	it('показывает местные даты, способ оплаты и этап передачи детали', () => {
+		const row = item(1, { details, partner_order_number: '000125' });
+		const text = (id: string) => orderColumnText(id, row, pointName);
+		expect(text('updated_at')).toBe('17 декабря 2026, 17:21');
+		expect(text('prepaid_on')).toBe('30.11.2026');
+		expect(text('last_payment_on')).toBe('01.12.2026');
+		expect(text('payment_method')).toBe('Перевод');
+		expect(text('partner_order_number')).toBe('000125');
+		expect(text('storage')).toBe('Шкаф 5');
+		expect(text('pickup_point')).toBe('Центр');
+		expect(text('warranty_state')).toBe('Гарантия подтверждена');
+		expect(text('client_part')).toBe('Клиент сам заказал · Шлейф');
+		expect(
+			orderColumnText(
+				'client_part',
+				item(2, { details: { ...details, client_part: { pending: false, name: '' } } }),
+				pointName
+			)
+		).toBe('Клиент уже принёс');
+	});
+});
 
 const summaryOf = (counts: Record<number, number>): OrderSummary => ({
 	by_status: Object.entries(counts).map(([id, count]) => ({ status_id: Number(id), count })),
@@ -151,7 +247,7 @@ describe('viewToQuery', () => {
 			issued_to: '2026-11-16T23:59:59',
 			need_call: true,
 			need_parts: false,
-			sort: 'brand',
+			sort: 'device',
 			descending: false
 		});
 		expect(viewToQuery(defaultView(), STATUSES, null)).toMatchObject({
@@ -171,6 +267,59 @@ describe('viewToQuery', () => {
 });
 
 describe('the view in the address', () => {
+	it('сохраняет новые фильтры вместе с периодом, статусом, колонками и сортировкой', () => {
+		const search =
+			'chips=issued&columns=id,extra_costs,parts_cost&sort=amount&desc=0&if=2026-11-15&zero_expenses=1&without_master=1&without_work=1';
+		const v = viewFromSearch(new URLSearchParams(search));
+		expect(v.filters).toEqual({
+			issued: ['2026-11-15', null],
+			zeroExpenses: true,
+			withoutMaster: true,
+			withoutWork: true
+		});
+		expect(viewToSearch(v)).toBe(search);
+		expect(viewToQuery(v, STATUSES, null)).toMatchObject({
+			issued: 'issued',
+			issued_from: '2026-11-15T00:00:00',
+			zero_expenses: true,
+			without_master: true,
+			without_work: true,
+			sort: 'amount',
+			descending: false
+		});
+		const cleared = resetFilters(v);
+		expect(hasFilters(cleared)).toBe(false);
+		expect(viewToSearch(cleared)).toBe('columns=id,extra_costs,parts_cost&sort=amount&desc=0');
+	});
+
+	it('«Без мастера» убирает противоречивый фильтр по имени или номеру из старой ссылки', () => {
+		const v = viewFromSearch(new URLSearchParams('master=Антон&master_id=5&without_master=1'));
+		expect(v.filters).toEqual({ withoutMaster: true });
+		expect(viewToSearch(v)).toBe('without_master=1');
+		expect(viewToQuery(v, STATUSES, null)).toMatchObject({
+			without_master: true,
+			master: undefined,
+			master_user_id: undefined
+		});
+	});
+
+	it.each(['client_source', 'client_address', 'profit', 'master_pay', 'storage'])(
+		'не запрашивает недоступную сортировку %s из сохранённого вида',
+		(id) => {
+			const search = new URLSearchParams(`columns=id,${id}&sort=${id}&desc=0`);
+			const restricted = viewFromSearch(search, []);
+			expect(restricted.columns).toEqual(['id']);
+			expect(viewToQuery(restricted, STATUSES, null)).toMatchObject({
+				sort: 'received_at',
+				descending: true
+			});
+			const full = viewFromSearch(search, ['orders_create', 'stock_view', 'reports_view']);
+			expect(full.columns).toEqual(['id', id]);
+			expect(viewToQuery(full, STATUSES, null)).toMatchObject({ sort: id, descending: false });
+			expect(viewFromSearch(new URLSearchParams(`columns=${id}`), [])).toEqual(defaultView());
+		}
+	);
+
 	it('visible payment columns round-trip without becoming a filter', () => {
 		const v = viewFromSearch(new URLSearchParams('columns=id,paid,unknown,remaining,paid'));
 		expect(v.columns).toEqual(['id', 'paid', 'remaining']);
@@ -253,7 +402,7 @@ describe('the view in the address', () => {
 	it('garbage in the address gives the defaults', () => {
 		const v = viewFromSearch(
 			new URLSearchParams(
-				'attention=later&sort=malfunction&desc=x&client=abc&point=-1&st=x,&rf=15.11.2026&call=yes&chips=work,,7'
+				'attention=later&sort=unknown&desc=x&client=abc&point=-1&st=x,&rf=15.11.2026&call=yes&chips=work,,7'
 			)
 		);
 		expect(v).toEqual({ ...defaultView(), chips: ['work', '7'] });
@@ -317,6 +466,22 @@ describe('applied filters', () => {
 		clientName: 'Тестова Анна',
 		masterName: (id: number) => (id === 5 ? 'Борис' : undefined)
 	};
+
+	it('снимает каждый новый фильтр отдельно', () => {
+		const v = {
+			...defaultView(),
+			filters: { zeroExpenses: true, withoutMaster: true, withoutWork: true }
+		};
+		const chips = appliedFilters(v, ctx);
+		expect(chips).toEqual([
+			{ id: 'zeroExpenses', label: 'Расходы сервиса 0\u00a0₽' },
+			{ id: 'withoutMaster', label: 'Без мастера' },
+			{ id: 'withoutWork', label: 'Без выполненных работ' }
+		]);
+		for (const { id } of chips) {
+			expect(appliedFilters(withoutFilter(v, id), ctx)).toEqual(chips.filter((c) => c.id !== id));
+		}
+	});
 
 	it('одинаковые имена различаются по ID, приёмщик и выдающий выбираются независимо', () => {
 		const people = [
@@ -670,6 +835,18 @@ it('remaining uses all payments and the discount and keeps an overpayment', () =
 	expect(remaining({ final_price: 3500, discount: 500 }, 1000)).toBe(2000);
 	expect(remaining({ final_price: null, discount: 500 }, 1000)).toBeNull();
 	expect(remaining({ final_price: 1000, discount: 100 }, 1100)).toBe(-200);
+});
+
+it('в колонке суммы у старой выдачи без цены сохраняется оценка при неизвестном расчёте', () => {
+	const row = item(7, {
+		settlement: settlement('historical'),
+		final_price: null,
+		estimate_from: 100_000,
+		estimate_to: 120_000
+	});
+	expect(orderAmountText(row)).toBe('≈ 1\u202f000–1\u202f200');
+	expect(orderAmountText({ ...row, estimate_from: null, estimate_to: null })).toBe('—');
+	expect(orderAmountText({ ...row, final_price: 0 })).toMatch(/^0\s*₽$/);
 });
 
 it('остаток старой выдачи неизвестен до сверки и не включает ранее принятые деньги', () => {

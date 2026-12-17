@@ -1440,3 +1440,49 @@ async fn positive_balance_requires_a_decision_and_corrections_are_versioned() {
         );
     }
 }
+
+#[tokio::test]
+async fn extended_columns_obey_rights_for_list_barcode_sort_and_export() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let limited = t.token_with("reader", &[Permission::DataExport]).await;
+        let mut input = new_order("Выборка", "", "Прибор", "Тест");
+        input["client"]["new"]["address"] = json!("Улица макетов");
+        input["client"]["new"]["source"] = json!("Плакат");
+        input["internal_comment"] = json!("Внутренний маркер");
+        input["device_password"] = json!("privateDeviceSecret");
+        let o = create_order(&t, &admin, input).await;
+        let q = "/api/v1/orders?zero_expenses=true&without_work=true&without_master=true&sort=extra_costs";
+        let all = t.get(q, Some(&admin)).await;
+        assert_eq!(all.status, 200, "{}", all.body);
+        let d = &all.body["items"][0]["details"];
+        assert_eq!(d["client_address"], "Улица макетов");
+        assert_eq!(d["client_source"], "Плакат");
+        assert_eq!(d["extra_costs"], 0);
+        let barcode = format!(
+            "/api/v1/orders/by-barcode?code={}",
+            o["barcode"].as_str().unwrap()
+        );
+        for path in [q, barcode.as_str()] {
+            let response = t.get(path, Some(&limited)).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            let text = response.body.to_string();
+            assert!(text.contains("Внутренний маркер"));
+            for hidden in ["Улица макетов", "Плакат", "privateDeviceSecret"] {
+                assert!(!text.contains(hidden), "{path}: {hidden}");
+            }
+        }
+        for sort in [
+            "client_address",
+            "client_source",
+            "profit",
+            "master_pay",
+            "storage",
+        ] {
+            for path in ["orders", "exports/orders"] {
+                let url = format!("/api/v1/{path}?sort={sort}");
+                assert_eq!(t.get(&url, Some(&limited)).await.status, 403, "{url}");
+            }
+        }
+    }
+}

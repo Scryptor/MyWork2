@@ -173,6 +173,20 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	await expect(page.getByRole('heading', { name: 'Первый запуск' })).toHaveCount(0);
 	expect(id).toBeGreaterThan(0);
 
+	// После переноса «Отметки» видны сразу и отражают оба флага прежней базы.
+	const grid = page.getByRole('grid', { name: 'Заказы' });
+	await expect(grid.getByRole('columnheader', { name: 'Отметки' })).toBeVisible();
+	await page.goto('/orders?chips=all');
+	for (const [number, label] of [
+		['2', 'Заказать запчасть'],
+		['3', 'Позвонить']
+	] as const) {
+		const row = grid
+			.getByRole('row')
+			.filter({ has: page.getByRole('gridcell', { name: number, exact: true }) });
+		await expect(row.getByRole('gridcell', { name: label })).toBeVisible();
+	}
+
 	// У двух выданных заказов в MyWork 2 есть цена, но окончательный расчёт не записывался.
 	await page.goto('/reports');
 	await page.getByRole('tab', { name: 'Долги' }).click();

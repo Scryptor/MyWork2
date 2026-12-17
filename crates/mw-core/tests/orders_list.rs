@@ -53,6 +53,20 @@ async fn partner_order_exact_matches_precede_partial_matches_before_paging() -> 
             .list_orders(&admin(), &query, OrderSort::default(), 5, 0)
             .await?;
         assert_eq!(page.total, 9);
+        let dynamic = t
+            .core
+            .list_orders(
+                &admin(),
+                &query,
+                OrderSort {
+                    field: OrderSortField::Profit,
+                    descending: true,
+                },
+                3,
+                0,
+            )
+            .await?;
+        assert_eq!(ids(dynamic.items), [own.id, beacon.id, orbit.id]);
         assert_eq!(page.items[1].partner_order_number.as_deref(), Some("1220"));
         assert_eq!(
             ids(page.items),
@@ -684,6 +698,515 @@ async fn list_rows_carry_the_paid_sum() -> Result<(), CoreError> {
         let found = t.core.find_orders_by_barcode(&admin(), &a.barcode).await?;
         assert_eq!(found.len(), 1, "{}", t.label);
         assert_eq!(found[0].paid, Money::from_rubles(1200), "{}", t.label);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_columns_keep_zero_expenses_and_parts_separate() -> Result<(), CoreError> {
+    use mw_core::{NewOrderPart, NewStockItem, OrderPatch};
+    for t in cores().await {
+        let o = create_order_with(&t, |n| {
+            n.color = "Синий".into();
+            n.device_condition = "Царапина".into();
+            n.completeness = "Чехол".into();
+            n.internal_comment = "Срочная доставка".into();
+        })
+        .await;
+        let item = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    name: "Модуль".into(),
+                    quantity: 2,
+                    price: Money::from_rubles(600),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let parts = t
+            .core
+            .add_order_part(
+                &admin(),
+                o.id,
+                NewOrderPart {
+                    stock_item_id: item.id,
+                    service_point_id: None,
+                    quantity: 2,
+                    request_key: "list-parts".into(),
+                },
+            )
+            .await?;
+        let other = t.core.create_order(&admin(), sample_new_order()).await?;
+        t.core
+            .update_order(
+                &admin(),
+                other.id,
+                other.version,
+                OrderPatch {
+                    extra_costs: Some(Money::from_rubles(300)),
+                    work_done: Some("Заменён разъём".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let filter = OrderFilter {
+            zero_expenses: true,
+            without_work: true,
+            without_master: true,
+            ..Default::default()
+        };
+        let rows = t
+            .core
+            .list_orders(&admin(), &filter, OrderSort::default(), 10, 0)
+            .await?;
+        assert_eq!(rows.total, 1);
+        assert_eq!(rows.items[0].id, o.id);
+        let d = &rows.items[0].details;
+        assert_eq!(d.extra_costs, Money::ZERO);
+        assert_eq!(d.parts_cost, Money::from_rubles(1200));
+        assert_eq!(d.costs, d.parts_cost);
+        assert_eq!(d.profit, None);
+        assert_eq!(d.master_pay, None);
+        assert_eq!(d.color, "Синий");
+        assert_eq!(d.device_condition, "Царапина");
+        assert_eq!(d.completeness, "Чехол");
+        assert_eq!(list_ids(&t, order_query("СРОЧНАЯ доставка")).await, [o.id]);
+        assert_eq!(
+            list_ids(&t, order_query("заменен разъем")).await,
+            [other.id]
+        );
+        assert_eq!(
+            list_sorted(&t, OrderSortField::Costs, false).await,
+            [other.id, o.id]
+        );
+        assert_eq!(
+            list_sorted(&t, OrderSortField::ExtraCosts, false).await,
+            [o.id, other.id]
+        );
+        t.core
+            .return_order_part(&admin(), o.id, parts.parts[0].id)
+            .await?;
+        assert_eq!(
+            list_sorted(&t, OrderSortField::Costs, false).await,
+            [o.id, other.id]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_columns_sort_totals_and_payment_dates_before_paging() -> Result<(), CoreError> {
+    use mw_domain::payment::PaymentMethod;
+    for t in cores().await {
+        let mut order_ids = Vec::new();
+        for (price, discount) in [(1000, 300), (900, 0)] {
+            let o = t.core.create_order(&admin(), sample_new_order()).await?;
+            t.core
+                .update_order(
+                    &admin(),
+                    o.id,
+                    o.version,
+                    mw_core::OrderPatch {
+                        final_price: Some(Some(Money::from_rubles(price))),
+                        discount: Some(Money::from_rubles(discount)),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            order_ids.push(o.id);
+        }
+        let a = order_ids[0];
+        let b = order_ids[1];
+        let c = create_order_with(&t, |n| n.estimate_from = Some(Money::from_rubles(800))).await;
+        let no_price = t.core.create_order(&admin(), sample_new_order()).await?;
+        for (descending, expected) in [
+            (false, [a, c.id, b, no_price.id]),
+            (true, [b, c.id, a, no_price.id]),
+        ] {
+            for (offset, id) in expected.into_iter().enumerate() {
+                let items = t
+                    .core
+                    .list_orders(
+                        &admin(),
+                        &OrderFilter::default(),
+                        OrderSort {
+                            field: OrderSortField::Amount,
+                            descending,
+                        },
+                        1,
+                        offset as u64,
+                    )
+                    .await?;
+                assert_eq!(ids(items.items), [id]);
+            }
+        }
+        t.clock.advance(chrono::Duration::days(3));
+        let pay = |days, hour, method, key: &str| NewOrderPayment {
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
+            payment_method: Some(method),
+            payment_time: chrono::NaiveTime::from_hms_opt(hour, 0, 0),
+            day: t.core.now().date() - chrono::Duration::days(days),
+            amount: Money::from_rubles(200),
+            received_by: String::new(),
+            request_key: key.into(),
+        };
+        let latest = t
+            .core
+            .add_order_payment(&admin(), b, pay(1, 12, PaymentMethod::Card, "later"))
+            .await?;
+        t.core
+            .add_order_payment(&admin(), b, pay(1, 10, PaymentMethod::Cash, "earlier"))
+            .await?;
+        t.core
+            .add_order_payment(&admin(), b, pay(2, 15, PaymentMethod::Transfer, "old"))
+            .await?;
+        let page = t
+            .core
+            .list_orders(
+                &admin(),
+                &OrderFilter::default(),
+                OrderSort {
+                    field: OrderSortField::Paid,
+                    descending: true,
+                },
+                1,
+                0,
+            )
+            .await?;
+        let row = &page.items[0];
+        assert_eq!(row.id, b);
+        let d = &row.details;
+        assert_eq!(
+            d.prepaid_on,
+            Some(t.core.now().date() - chrono::Duration::days(1))
+        );
+        assert_eq!(d.last_payment_on, d.prepaid_on);
+        assert_eq!(d.payment_method, Some(PaymentMethod::Card));
+        assert_eq!(
+            list_sorted(&t, OrderSortField::Remaining, false).await,
+            [b, a, no_price.id, c.id]
+        );
+        t.core
+            .add_order_payment(&admin(), a, pay(0, 8, PaymentMethod::Cash, "today"))
+            .await?;
+        for field in [OrderSortField::PrepaidOn, OrderSortField::LastPaymentOn] {
+            assert_eq!(
+                list_sorted(&t, field, false).await,
+                [b, a, no_price.id, c.id]
+            );
+            assert_eq!(
+                list_sorted(&t, field, true).await,
+                [a, b, no_price.id, c.id]
+            );
+        }
+        assert_eq!(
+            list_sorted(&t, OrderSortField::PaymentMethod, false).await,
+            [b, a, no_price.id, c.id]
+        );
+        assert_eq!(
+            list_sorted(&t, OrderSortField::PaymentMethod, true).await,
+            [a, b, no_price.id, c.id]
+        );
+        t.core
+            .remove_order_payment(&admin(), b, latest.payments[0].id)
+            .await?;
+        let row = t
+            .core
+            .list_orders(
+                &admin(),
+                &OrderFilter::default(),
+                OrderSort {
+                    field: OrderSortField::Prepayment,
+                    descending: true,
+                },
+                1,
+                0,
+            )
+            .await?;
+        assert_eq!(
+            row.items[0].details.payment_method,
+            Some(PaymentMethod::Cash)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_columns_agree_with_reports_and_preserve_private_totals() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let Seed { a, b, c, .. } = seed_orders(&t).await;
+        t.clock.advance(chrono::Duration::days(2));
+        let page = t
+            .core
+            .list_orders(
+                &admin(),
+                &OrderFilter::default(),
+                OrderSort {
+                    field: OrderSortField::Profit,
+                    descending: false,
+                },
+                50,
+                0,
+            )
+            .await?;
+        let report = t
+            .core
+            .order_report_details(
+                &admin(),
+                &mw_core::ReportFilter {
+                    from: Some(t.core.now().date() - chrono::Duration::days(5)),
+                    to: Some(t.core.now().date()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let issued = &page.items[0];
+        assert_eq!(issued.id, c);
+        let d = &issued.details;
+        assert_eq!(d.profit, Some(report.rows[0].profit));
+        assert_eq!(d.master_pay, Some(report.rows[0].master_pay));
+        assert_eq!(d.repair_days, Some(0));
+        assert_eq!(d.status_days, 2);
+        assert_eq!(
+            page.items
+                .iter()
+                .find(|r| r.id == a)
+                .unwrap()
+                .details
+                .repair_days,
+            Some(7)
+        );
+        assert_eq!(
+            list_ids(
+                &t,
+                OrderFilter {
+                    without_master: true,
+                    ..Default::default()
+                }
+            )
+            .await,
+            [b, a]
+        );
+        let limited = t
+            .core
+            .list_orders(
+                &actor_with(&[]),
+                &OrderFilter::default(),
+                OrderSort::default(),
+                50,
+                0,
+            )
+            .await?;
+        let d = &limited.items.iter().find(|r| r.id == c).unwrap().details;
+        assert_eq!((d.profit, d.master_pay), (None, None));
+        for key in [
+            "id",
+            "received_at",
+            "issued_at",
+            "client_name",
+            "device",
+            "device_type",
+            "brand",
+            "model",
+            "status",
+            "master",
+            "final_price",
+            "amount",
+            "malfunction",
+            "receiver",
+            "issuer",
+            "flags",
+            "phone",
+            "serial",
+            "point",
+            "prepayment",
+            "paid",
+            "remaining",
+            "barcode",
+            "color",
+            "device_condition",
+            "completeness",
+            "client_address",
+            "client_source",
+            "work_done",
+            "internal_comment",
+            "warranty",
+            "estimate",
+            "discount",
+            "urgency_fee",
+            "need_parts",
+            "extra_costs",
+            "parts_cost",
+            "costs",
+            "profit",
+            "master_pay",
+            "prepaid_on",
+            "last_payment_on",
+            "payment_method",
+            "storage",
+            "pickup_point",
+            "repair_days",
+            "status_days",
+            "partner_order_number",
+            "client_part",
+            "warranty_state",
+            "updated_at",
+        ] {
+            let field = serde_json::from_value(serde_json::json!(key)).unwrap();
+            let result = list_sorted(&t, field, false).await;
+            assert_eq!(sorted(result), [a, b, c], "{key}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn columns_respect_waivers_rates_and_prepaid_days() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let waived = settlements::waive_balance(c).await?;
+        let ordinary =
+            create_order_with(&t, |n| n.estimate_to = Some(Money::from_rubles(1600))).await;
+        assert_eq!(
+            list_sorted(&t, OrderSortField::Amount, false).await,
+            [waived.id, ordinary.id]
+        );
+        let before = c.find_orders_by_barcode(&admin(), &waived.barcode).await?;
+        let row = &before[0];
+        assert_eq!(row.details.profit, Some(Money::from_rubles(1500)));
+        assert_eq!(row.prepayment, Money::from_rubles(500));
+        assert_eq!(row.paid, Money::from_rubles(1500));
+        assert_eq!(row.details.prepaid_on, Some(waived.received_at.date()));
+        let mut changes = c.subscribe_order_updates(&admin());
+        let change = mw_core::MasterRateChange {
+            version: 0,
+            percent: Some(40),
+            effective_at: Some(waived.issued_at.unwrap()),
+            confirm_past: true,
+            delete: false,
+        };
+        c.change_master_rate(&admin(), waived.master_user_id, change.clone())
+            .await?;
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        let now = c.find_orders_by_barcode(&admin(), &waived.barcode).await?;
+        assert_eq!(now[0].details.master_pay, Some(Money::from_rubles(600)));
+        c.change_master_rate(&admin(), waived.master_user_id, change)
+            .await?;
+        assert!(!changes.has_changed().unwrap());
+        c.update_settings(
+            &admin(),
+            mw_core::SettingsPatch {
+                master_percent: Some(41),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(changes.has_changed().unwrap());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_placeholders_are_not_assigned_technicians_or_work() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut bundle = sample_bundle();
+        let old = bundle.orders.iter_mut().find(|o| o.id == 10).unwrap();
+        old.master = "---".into();
+        old.work_done = "   ".into();
+        let paid = bundle.orders.iter_mut().find(|o| o.id == 5).unwrap();
+        paid.work_done = "Ремонт".into();
+        paid.master = "—".into();
+        let issued = paid.issued_at.unwrap();
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        assert_eq!(
+            list_ids(
+                &t,
+                OrderFilter {
+                    without_master: true,
+                    ..Default::default()
+                }
+            )
+            .await,
+            [10, 5]
+        );
+        assert_eq!(
+            list_ids(
+                &t,
+                OrderFilter {
+                    without_work: true,
+                    ..Default::default()
+                }
+            )
+            .await,
+            [10]
+        );
+        // Отчёт по старым выдачам может считать непустую подпись мастера
+        // даже без привязки к сотруднику. Список не пересчитывает такие начисления.
+        let report = t
+            .core
+            .order_report_details(
+                &admin(),
+                &mw_core::ReportFilter {
+                    from: Some(issued.date()),
+                    to: Some(issued.date()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let rows = t
+            .core
+            .find_orders_by_barcode(&admin(), "123456789012")
+            .await?;
+        assert_eq!(rows[0].details.master_pay, Some(report.rows[0].master_pay));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn imported_status_days_use_the_issue_when_the_history_ends_earlier() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let mut bundle = sample_bundle();
+        let five = bundle.orders.iter().find(|row| row.id == 5).unwrap();
+        let when = five.issued_at.unwrap();
+        let ten = bundle.orders.iter_mut().find(|row| row.id == 10).unwrap();
+        ten.status = "Выдан".into();
+        ten.issued_at = Some(ten.received_at + chrono::Duration::days(4));
+        let ten_issue = ten.issued_at.unwrap();
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        for (index, (id, at)) in [(5, when), (10, ten_issue)].into_iter().enumerate() {
+            let page = t
+                .core
+                .list_orders(
+                    &admin(),
+                    &OrderFilter::default(),
+                    OrderSort {
+                        field: OrderSortField::StatusDays,
+                        descending: true,
+                    },
+                    1,
+                    index as u64,
+                )
+                .await?;
+            let row = &page.items[0];
+            assert_eq!(row.id, id);
+            assert_eq!(
+                row.details.status_days,
+                (t.core.now().date() - at.date()).num_days(),
+                "{}: № {id}",
+                t.label
+            );
+        }
     }
     Ok(())
 }

@@ -7,9 +7,10 @@ import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { Status } from '$api/Status';
+import { demoOrderDetails } from '#lib/demo/order-details.js';
 
 export function item(id: number, over: Partial<OrderListItem> = {}): OrderListItem {
-	return {
+	const row = {
 		id,
 		received_at: '2026-11-15T10:24:00',
 		issued_at: null,
@@ -44,6 +45,7 @@ export function item(id: number, over: Partial<OrderListItem> = {}): OrderListIt
 		version: 1,
 		...over
 	};
+	return { ...row, details: row.details ?? demoOrderDetails(row) };
 }
 
 export function order(id: number, over: Partial<Order> = {}): Order {
