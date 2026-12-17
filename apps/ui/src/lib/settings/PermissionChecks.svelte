@@ -7,6 +7,7 @@
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import { PERMISSION_GROUPS } from './permissions.js';
+	import { app } from '#lib/app/context.svelte.js';
 
 	let {
 		value,
@@ -21,7 +22,10 @@
 		ontoggle: (permission: Permission, on: boolean) => void;
 	} = $props();
 
-	const ORDER = PERMISSION_GROUPS.flatMap((g) => g.permissions);
+	const groups = $derived(
+		PERMISSION_GROUPS.filter((group) => group.id !== 'cash' || app.cashSupported)
+	);
+	const ORDER = $derived(groups.flatMap((g) => g.permissions));
 	let root = $state<HTMLElement | null>(null);
 	let last: Permission | null = null;
 
@@ -37,7 +41,7 @@
 
 {#key resync}
 	<div class="groups" bind:this={root}>
-		{#each PERMISSION_GROUPS as group (group.id)}
+		{#each groups as group (group.id)}
 			<fieldset class="group">
 				<legend>{group.label}</legend>
 				{#each group.permissions as p (p)}

@@ -79,6 +79,8 @@ impl Core {
                 Expr::col(p(order_payment::Column::OrderId))
                     .equals((order::Entity, order::Column::Id)),
             )
+            // Валовые поступления не включают выплаты и восстановление отменённой выплаты.
+            .and_where(Expr::col(p(order_payment::Column::ReversalOf)).is_null())
             .and_where(Expr::col((order::Entity, order::Column::DeletedAt)).is_null());
         if let Some(from) = from {
             query.and_where(Expr::col(day).gte(from));

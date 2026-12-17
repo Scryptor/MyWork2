@@ -366,6 +366,7 @@ where
     // Старые клиенты не передают эти поля. Явный null запрещён.
     let optional: &[(&str, &str)] = match name.as_ref() {
         "NewOrderPayment" => &[
+            ("payment_point_id", "number"),
             ("expected_version", "number"),
             ("payment_method", "PaymentMethod"),
             ("payment_time", "string"),
@@ -376,6 +377,7 @@ where
         "DeviceSelection" => &[("related_version", "number")],
         "NewWarrantyCase" => &[("at", "string")],
         "NewOrder" => &[
+            ("payment_point_id", "number"),
             ("device", "DeviceSelection"),
             ("received_at", "string"),
             ("payment_method", "PaymentMethod"),
@@ -442,7 +444,8 @@ fn request_bodies_agree_on_required_fields() {
     );
     check_new::<NewOrderPayment>(
         json!({ "day": "2026-11-11", "amount": 150000, "received_by": "", "request_key": "k-1",
-                "payment_method": "card", "payment_time": "12:45:00","expected_version":1,"expected_paid":0,"expected_decision":null }),
+                "payment_point_id": 7, "payment_method": "card", "payment_time": "12:45:00",
+                "expected_version":1,"expected_paid":0,"expected_decision":null }),
     );
     check_new::<NewStatus>(json!({ "name": "А", "kind": "open", "color": "blue" }));
     check_new::<NewClient>(
@@ -502,7 +505,7 @@ fn request_bodies_agree_on_required_fields() {
         "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,
         "malfunction": "", "internal_comment": "", "master_user_id": null, "estimate_from": null,
         "estimate_to": null,
-        "prepayment": 1000, "payment_method": "cash", "payment_time": "11:15:00",
+        "prepayment": 1000, "payment_point_id": 0, "payment_method": "cash", "payment_time": "11:15:00",
         "warranty": "30 дней", "need_call": false, "need_parts": false,
         "attachment_draft": null, "request_key": null, "checklist": null
     }));
@@ -572,6 +575,33 @@ where
 
 #[test]
 fn code_enums_use_wire_codes_everywhere() {
+    use mw_domain::cash::CashKind as C;
+    check_code_enum(
+        &[
+            C::Payment,
+            C::PaymentCancel,
+            C::Income,
+            C::Expense,
+            C::Transfer,
+            C::Reverse,
+            C::Opening,
+            C::Refund,
+            C::ShiftOpen,
+            C::ShiftClose,
+        ],
+        &[
+            "payment",
+            "payment_cancel",
+            "income",
+            "expense",
+            "transfer",
+            "reverse",
+            "opening",
+            "refund",
+            "shift_open",
+            "shift_close",
+        ],
+    );
     use mw_domain::warranty::WarrantyState as W;
     check_code_enum(
         &[W::Pending, W::Covered, W::Extras, W::Rejected, W::NoFault],
@@ -608,6 +638,8 @@ fn code_enums_use_wire_codes_everywhere() {
             K::Master,
             K::ClientSource,
             K::Warranty,
+            K::CashIncome,
+            K::CashExpense,
         ],
         &[
             "device_type",
@@ -622,6 +654,8 @@ fn code_enums_use_wire_codes_everywhere() {
             "master",
             "client_source",
             "warranty",
+            "cash_income",
+            "cash_expense",
         ],
     );
 }

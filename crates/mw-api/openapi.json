@@ -1269,6 +1269,305 @@
         ]
       }
     },
+    "/api/v1/cash": {
+      "get": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Остатки и страница журнала за период, обе даты включительно (право cash_view).",
+        "operationId": "book",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "Без фильтра — сеть, 0 — касса без привязки к точке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employee",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "description": "cash, card, transfer либо unknown.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CashKind"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Касса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashBook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Запись операции. Точный повтор запроса возвращает прежний номер операции.",
+        "operationId": "post_cash",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Номер операции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashPosted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cash/xlsx": {
+      "get": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Книга Excel с итогами и всеми отобранными строками, до 50 000 (cash_view и data_export).",
+        "operationId": "book_xlsx",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "Без фильтра — сеть, 0 — касса без привязки к точке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employee",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "description": "cash, card, transfer либо unknown.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CashKind"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Касса в Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/checklist-templates": {
       "get": {
         "tags": [
@@ -13203,6 +13502,642 @@
         },
         "additionalProperties": false
       },
+      "CashBook": {
+        "type": "object",
+        "required": [
+          "shift",
+          "totals",
+          "selected",
+          "by_point",
+          "by_method",
+          "by_category",
+          "by_employee",
+          "items",
+          "total",
+          "estimated"
+        ],
+        "properties": {
+          "by_category": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashGroup"
+            }
+          },
+          "by_employee": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashGroup"
+            }
+          },
+          "by_method": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashGroup"
+            }
+          },
+          "by_point": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashGroup"
+            }
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashLine"
+            }
+          },
+          "selected": {
+            "$ref": "#/components/schemas/CashTotals"
+          },
+          "shift": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CashShift",
+                "description": "Текущая смена выбранной точки независимо от периода журнала."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CashTotals"
+          }
+        }
+      },
+      "CashCommand": {
+        "type": "object",
+        "required": [
+          "request_key",
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "$ref": "#/components/schemas/CashOperation"
+          },
+          "request_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CashGroup": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "totals"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CashTotals"
+          }
+        }
+      },
+      "CashKind": {
+        "type": "string",
+        "enum": [
+          "payment",
+          "payment_cancel",
+          "income",
+          "expense",
+          "transfer",
+          "reverse",
+          "opening",
+          "refund",
+          "shift_open",
+          "shift_close"
+        ]
+      },
+      "CashLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "day",
+          "payment_time",
+          "created_at",
+          "point_id",
+          "point",
+          "target_point_id",
+          "target_point",
+          "method",
+          "amount",
+          "category",
+          "contact",
+          "note",
+          "employee",
+          "received_by",
+          "order_id",
+          "related_id",
+          "estimated",
+          "expected",
+          "counted",
+          "can_reverse",
+          "refundable"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Изменение в выбранной точке, для перевода в сводке сети — в точке отправления."
+          },
+          "can_reverse": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string"
+          },
+          "contact": {
+            "type": "string"
+          },
+          "counted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "expected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CashKind"
+          },
+          "method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "payment_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "received_by": {
+            "type": "string"
+          },
+          "refundable": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Доступная к возврату сумма с учётом уже записанных возвратов и их отмен."
+          },
+          "related_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "target_point": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "CashOperation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "day",
+              "point_id",
+              "method",
+              "amount",
+              "category",
+              "contact",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "category": {
+                "type": "string"
+              },
+              "contact": {
+                "type": "string"
+              },
+              "day": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "income"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "day",
+              "point_id",
+              "method",
+              "amount",
+              "category",
+              "contact",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "category": {
+                "type": "string"
+              },
+              "contact": {
+                "type": "string"
+              },
+              "day": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expense"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "day",
+              "point_id",
+              "target_point_id",
+              "method",
+              "amount",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "day": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "target_point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "day",
+              "point_id",
+              "method",
+              "expected",
+              "counted",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "counted": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "day": {
+                "type": "string",
+                "format": "date"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "opening"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entry_id",
+              "point_id",
+              "method",
+              "amount",
+              "expected",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/Money",
+                "description": "Не возвращённая часть платежа, которую видел сотрудник."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "refund"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "point_id",
+              "counted",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "counted": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "open_shift"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entry_id",
+              "expected",
+              "counted",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "counted": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "close_shift"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entry_id",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reverse"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CashPosted": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CashShift": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "opened_at",
+          "employee",
+          "opening",
+          "expected"
+        ],
+        "properties": {
+          "employee": {
+            "type": "string"
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "opening": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "CashTotals": {
+        "type": "object",
+        "required": [
+          "opening",
+          "income",
+          "expense",
+          "transfer",
+          "adjustment",
+          "closing"
+        ],
+        "properties": {
+          "adjustment": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "closing": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "expense": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "income": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "opening": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Чистое изменение от передачи между точками."
+          }
+        }
+      },
       "CatalogUsage": {
         "type": "object",
         "description": "Сколько неудалённых записей используют значение; значения без использования в ответ не попадают.",
@@ -14515,7 +15450,9 @@
           "work_done",
           "master",
           "client_source",
-          "warranty"
+          "warranty",
+          "cash_income",
+          "cash_expense"
         ]
       },
       "DictionaryMerge": {
@@ -15498,6 +16435,11 @@
           "payment_method": {
             "$ref": "#/components/schemas/PaymentMethod",
             "description": "Способ оплаты."
+          },
+          "payment_point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Точка оплаты, 0 — без точки. По умолчанию берётся из заказа."
           },
           "payment_time": {
             "type": "string",
@@ -16607,6 +17549,11 @@
             "$ref": "#/components/schemas/PaymentMethod",
             "description": "Способ оплаты."
           },
+          "payment_point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Точка оплаты, 0 — без точки. По умолчанию берётся из заказа."
+          },
           "payment_time": {
             "type": "string",
             "description": "Фактическое время платежа по местным часам предприятия, ЧЧ:ММ:00."
@@ -16740,6 +17687,11 @@
           "payment_method": {
             "$ref": "#/components/schemas/PaymentMethod",
             "description": "Способ оплаты."
+          },
+          "payment_point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Точка оплаты, 0 — без точки. По умолчанию берётся из заказа."
           },
           "payment_time": {
             "type": "string",
@@ -18305,6 +19257,7 @@
         "type": "object",
         "description": "Платёж по заказу.",
         "required": [
+          "reversal_of",
           "id",
           "day",
           "payment_method",
@@ -18366,6 +19319,14 @@
           "received_by": {
             "type": "string",
             "description": "Кто принял (текст; может быть пустым)."
+          },
+          "reversal_of": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Ссылка на платёж для возврата, на возврат для его отмены."
           },
           "stage": {
             "$ref": "#/components/schemas/PaymentStage",
@@ -18838,7 +19799,9 @@
           "users_manage",
           "audit_view",
           "assignments_use",
-          "cash"
+          "cash",
+          "cash_view",
+          "cash_manage"
         ]
       },
       "PermissionSet": {
@@ -19424,6 +20387,7 @@
         "type": "object",
         "description": "Сведения о сервере; доступны без входа.",
         "required": [
+          "cash_ledger",
           "vps_id",
           "app",
           "version",
@@ -19447,6 +20411,10 @@
           "auth_required": {
             "type": "boolean",
             "description": "Нужен ли вход: `false` только в режиме без входа на локальном адресе."
+          },
+          "cash_ledger": {
+            "type": "boolean",
+            "description": "Доступны журнал кассы и выбор точки платежа."
           },
           "has_users": {
             "type": "boolean",

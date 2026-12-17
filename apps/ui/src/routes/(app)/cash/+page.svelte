@@ -1,0 +1,395 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import ArrowDownLeft from '@lucide/svelte/icons/arrow-down-left';
+	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
+	import Download from '@lucide/svelte/icons/download';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Wallet from '@lucide/svelte/icons/wallet';
+	import type { CashBook } from '$api/CashBook';
+	import type { CashFilter } from '$api/CashFilter';
+	import type { CashLine } from '$api/CashLine';
+	import { app } from '#lib/app/context.svelte.js';
+	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { cashBook, downloadCash } from '#lib/api/cash.js';
+	import { errorReason } from '#lib/api/client.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
+	import { createPagedList } from '#lib/app/paged-list.svelte.js';
+	import { display } from '#lib/design/prefs.svelte.js';
+	import { formatFull, isoDay } from '#lib/format/date.js';
+	import { formatMoney } from '#lib/format/money.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import { orderPanel } from '#lib/orders/panel.svelte.js';
+	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import DateRangePicker from '#lib/ui/DateRangePicker.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import Skeleton from '#lib/ui/Skeleton.svelte';
+	import Tabs from '#lib/ui/Tabs.svelte';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
+	import {
+		viewFromSearch,
+		viewToSearch,
+		bookQuery,
+		cashAccess,
+		tabs,
+		clearFilters,
+		type CashView,
+		type Tab
+	} from '#lib/cash/view.js';
+	import Overview from '#lib/cash/Overview.svelte';
+	import Journal from '#lib/cash/Journal.svelte';
+	import Filters from '#lib/cash/Filters.svelte';
+	import Breakdown from '#lib/cash/Breakdown.svelte';
+	import OperationDialog, { type Action } from '#lib/cash/OperationDialog.svelte';
+
+	const access = $derived(cashAccess(app.me.permissions, app.cashSupported));
+	const fallback = $derived(app.point ?? (app.points.length === 0 ? 0 : null));
+	const view = $derived(viewFromSearch(page.url.searchParams, fallback));
+	let today = $state(isoDay(serverClock.now()));
+	$effect(() => serverClock.watchDay(app.settings.timezone, (d) => (today = d)));
+	const query = $derived(bookQuery(view, today));
+	const key = $derived(JSON.stringify(query));
+	const reversed = $derived(!!(query.from && query.to && query.from > query.to));
+	const tabItems = Object.entries(tabs).map(([value, label]) => ({ value, label }));
+	const points = $derived([
+		{ value: 'all', label: 'Все точки' },
+		{ value: '0', label: 'Без точки' },
+		...app.points.map((p) => ({
+			value: String(p.id),
+			label: p.archived ? p.name + ' (в архиве)' : p.name
+		}))
+	]);
+	const usable = $derived(view.point === 0 || app.activePoints.some((p) => p.id === view.point));
+	const defaultPoint = $derived(usable ? (view.point ?? 0) : (app.point ?? 0));
+	let pending: CashView | null = null;
+	function navigate(change: (old: CashView) => CashView, replace = false) {
+		const next = change(pending ?? view);
+		const search = viewToSearch(next);
+		if (search === viewToSearch(pending ?? view)) return;
+		pending = next;
+		void goto(resolve(`cash?${search}`), { replace, reset: false }).finally(() => {
+			if (pending === next) pending = null;
+		});
+	}
+	function drill(tab: Tab, value: string) {
+		navigate((v) => {
+			const next = clearFilters(v);
+			switch (tab) {
+				case 'by_point':
+					next.point = Number(value);
+					break;
+				case 'by_category':
+					next.category = value;
+					break;
+				case 'by_employee':
+					next.employee = value;
+					break;
+				case 'by_method':
+					next.method = value;
+					break;
+			}
+			return next;
+		});
+	}
+
+	let loaded = $state.raw<CashBook | null>(null);
+	let loadedKey = $state('');
+	const list = createPagedList<CashLine, CashFilter>(async (q, signal) => {
+		const { offset, limit, ...filters } = q;
+		const result = await cashBook({ ...filters, limit, offset }, signal);
+		if (!signal?.aborted && !offset) {
+			loaded = result;
+			loadedKey = JSON.stringify(filters);
+		}
+		return result;
+	});
+	const book = $derived(
+		access.view && !reversed && loadedKey === key && !list.error ? loaded : null
+	);
+	$effect(() => {
+		const request = query;
+		if (!access.view || reversed) return;
+		untrack(() => {
+			loaded = null;
+			list.load(request);
+		});
+	});
+	$effect(() => () => list.dispose());
+	$effect(() => {
+		if (!access.view || reversed) return;
+		let timer: ReturnType<typeof setTimeout>;
+		function refresh() {
+			clearTimeout(timer);
+			timer = setTimeout(() => list.refresh(), 160);
+		}
+		const local = onOrderChanged(refresh);
+		const paid = onOrderPaid(refresh);
+		const remote = watchListChanges('orders', refresh);
+		window.addEventListener('focus', refresh);
+		return () => {
+			clearTimeout(timer);
+			local();
+			paid();
+			remote();
+			window.removeEventListener('focus', refresh);
+		};
+	});
+
+	let action = $state.raw<Action | null>(null);
+	let exporting = $state(false);
+	async function download() {
+		exporting = true;
+		try {
+			await downloadCash(query);
+		} catch (error) {
+			toast.show({ tone: 'danger', message: errorReason(error) });
+		} finally {
+			exporting = false;
+		}
+	}
+	function saved() {
+		action = null;
+		list.refresh();
+		toast.show({ tone: 'success', message: 'Операция записана' });
+	}
+	function openOrder(id: number) {
+		void orderPanel.open(id, {
+			neighbors: () => [
+				...new Set(list.rows.flatMap((row) => (row.order_id === null ? [] : [row.order_id])))
+			],
+			back: { label: 'В кассу', href: resolve(`cash?${viewToSearch(view)}`) }
+		});
+	}
+</script>
+
+<svelte:head><title>{ru.app.cash}</title></svelte:head>
+
+{#snippet exportButton()}
+	<Button busy={exporting} disabled={!book} icon={Download} onclick={() => void download()}
+		>В Excel</Button
+	>
+{/snippet}
+
+<div class="cash" class:phone={display.phone}>
+	<header>
+		<h1>{ru.app.cash}</h1>
+		{#if access.export && display.phone}{@render exportButton()}{/if}
+		{#if access.income || access.manage || (access.export && !display.phone)}
+			<div class="actions">
+				{#if access.income}
+					<Button
+						variant="primary"
+						icon={ArrowDownLeft}
+						onclick={() => (action = { kind: 'income', point: defaultPoint })}>Приход</Button
+					>
+				{/if}
+				{#if access.manage}
+					<Button
+						icon={ArrowUpRight}
+						onclick={() => (action = { kind: 'expense', point: defaultPoint })}>Расход</Button
+					>
+					<Button
+						icon={ArrowLeftRight}
+						disabled={!app.activePoints.length}
+						onclick={() => (action = { kind: 'transfer', point: defaultPoint })}>Перемещение</Button
+					>
+				{/if}
+				{#if access.export && !display.phone}{@render exportButton()}{/if}
+			</div>
+		{/if}
+	</header>
+	{#if !app.cashSupported}
+		<EmptyState
+			icon={Wallet}
+			title="Обновите сервер для работы с кассой"
+			description="До обновления принимайте платежи в карточке заказа."
+		/>
+	{:else if !access.view}
+		<EmptyState
+			icon={Wallet}
+			title="Нет доступа к кассе"
+			description="Для раздела нужно право «Просмотр кассы»."
+		/>
+	{:else}
+		<div class="controls">
+			<DateRangePicker
+				kind={view.period}
+				from={view.from}
+				to={view.to}
+				{today}
+				title="Период кассы"
+				onchange={(period, from, to) => navigate((v) => ({ ...v, period, from, to }))}
+			/>
+			<div class="point">
+				<Select
+					ariaLabel="Точка"
+					items={points}
+					bind:value={
+						() => (view.point === null ? 'all' : String(view.point)),
+						(value) =>
+							navigate((v) => ({ ...v, point: !value || value === 'all' ? null : Number(value) }))
+					}
+				/>
+			</div>
+			<IconButton
+				icon={RefreshCw}
+				label="Обновить кассу"
+				disabled={list.loading || reversed}
+				onclick={() => list.load(query)}
+			/>
+			{#if book && view.point !== null}
+				<div class="shift">
+					{#if book.shift}
+						{@const shift = book.shift}
+						<span title={shift.employee}
+							>{display.phone
+								? 'Наличные в смене'
+								: 'Смена с ' + formatFull(shift.opened_at) + ' · ожидается'}
+							<strong class="num">{formatMoney(shift.expected)}</strong></span
+						>
+						{#if access.income}
+							<Button
+								onclick={() => (action = { kind: 'close_shift', point: view.point ?? 0, shift })}
+								>Закрыть смену</Button
+							>
+						{/if}
+					{:else if access.income && usable}
+						<Button onclick={() => (action = { kind: 'open_shift', point: defaultPoint })}
+							>Открыть смену</Button
+						>
+					{/if}
+				</div>
+			{:else if view.point === null && access.income}
+				<span class="guide">Для сверки смены выберите точку</span>
+			{/if}
+		</div>
+		{#if reversed}
+			<Callout tone="warning">{ru.period.reversed}</Callout>
+		{:else}
+			{#if book}
+				<Overview
+					{book}
+					onmethod={(v) => drill('by_method', v)}
+					onopening={access.manage
+						? () => (action = { kind: 'opening', point: defaultPoint })
+						: undefined}
+				/>
+			{:else if !list.error}
+				<Skeleton height="7rem" radius="md" />
+			{/if}
+			<Tabs
+				items={tabItems}
+				bind:value={() => view.tab, (tab) => navigate((v) => ({ ...v, tab: tab as Tab }))}
+			/>
+			{#if view.tab === 'journal'}
+				<Filters {view} {book} onchange={navigate} />
+			{/if}
+			{#if list.error}
+				<Callout tone="danger" title="Не удалось обновить кассу"
+					>{errorReason(list.error)}
+					{#snippet actions()}<Button onclick={() => list.load(query)}>Повторить</Button>{/snippet}
+				</Callout>
+			{:else if book}
+				{#if view.tab === 'journal'}
+					<Journal
+						rows={list.rows}
+						total={list.total}
+						{access}
+						scope={view.point}
+						loading={list.loading}
+						onmore={() => list.loadMore()}
+						onorder={openOrder}
+						onaction={(a) => (action = a)}
+					/>
+				{:else}
+					{@const tab = view.tab}
+					<Breakdown {tab} rows={book[tab]} onselect={(v) => drill(tab, v)} />
+				{/if}
+			{/if}
+		{/if}
+		{#if action}
+			<OperationDialog
+				{action}
+				{today}
+				ondone={saved}
+				onclose={() => {
+					action = null;
+					list.refresh();
+				}}
+			/>
+		{/if}
+	{/if}
+</div>
+
+<style>
+	.cash {
+		box-sizing: border-box;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		height: 100%;
+		padding: var(--space-4);
+		overflow: auto;
+	}
+	.cash > :global(*) {
+		min-width: 0;
+		flex-shrink: 0;
+	}
+	header,
+	.controls,
+	.actions,
+	.shift {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+	header {
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+	h1 {
+		margin: 0;
+		font-size: var(--text-2xl);
+		line-height: var(--leading-tight);
+	}
+	.point {
+		flex: 0 1 var(--sidebar-width);
+		min-width: 0;
+	}
+	.shift,
+	.guide {
+		margin-inline-start: auto;
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+	.shift strong {
+		color: var(--text);
+		font-size: var(--text-md);
+	}
+	.phone {
+		padding: var(--space-3);
+	}
+	.phone .actions,
+	.phone .shift {
+		width: 100%;
+		justify-content: space-between;
+	}
+	.phone .actions :global(.btn) {
+		flex-grow: 1;
+	}
+	.phone .point {
+		flex: 1 1 calc(var(--sidebar-width) / 2);
+	}
+	.phone .shift,
+	.phone .guide {
+		margin-inline-start: 0;
+	}
+</style>

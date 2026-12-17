@@ -669,6 +669,7 @@ async fn list_rows_carry_the_paid_sum() -> Result<(), CoreError> {
                 &admin(),
                 a.id,
                 NewOrderPayment {
+                    payment_point_id: None,
                     expected_version: None,
                     expected_paid: None,
                     expected_decision: None,
@@ -844,6 +845,7 @@ async fn extended_columns_sort_totals_and_payment_dates_before_paging() -> Resul
         }
         t.clock.advance(chrono::Duration::days(3));
         let pay = |days, hour, method, key: &str| NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: None,
             expected_decision: None,

@@ -155,6 +155,7 @@ async fn decide(c: &Core, o: &Order, state: WarrantyState) -> Result<Order, Core
 }
 fn deposit(c: &Core) -> NewOrderPayment {
     NewOrderPayment {
+        payment_point_id: None,
         expected_version: None,
         expected_paid: None,
         expected_decision: None,

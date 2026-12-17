@@ -70,6 +70,9 @@ class AppContext {
 	get server(): ServerInfo {
 		return this.#get().server;
 	}
+	get cashSupported(): boolean {
+		return this.#data?.server?.cash_ledger === true;
+	}
 	get me(): CurrentUser {
 		return this.#get().me;
 	}

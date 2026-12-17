@@ -26,6 +26,8 @@ pub struct Model {
     pub legacy: bool,
     /// Ключ повтора запроса; у перенесённых — `None`.
     pub request_key: Option<String>,
+    /// У возврата — номер оплаты, у отмены возврата — номер возврата.
+    pub reversal_of: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

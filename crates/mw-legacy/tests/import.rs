@@ -12,6 +12,41 @@ use mw_legacy::{LegacyError, Severity, WarningCode, import_folder};
 type Res = Result<(), Box<dyn std::error::Error>>;
 
 #[tokio::test]
+async fn replacement_warning_counts_money_without_orders() -> Res {
+    for t in cores().await {
+        let c = &t.core;
+        let command = mw_core::CashCommand {
+            request_key: "paid-to-supplier".into(),
+            operation: mw_core::CashOperation::Expense {
+                day: c.now().date(),
+                point_id: 0,
+                amount: mw_domain::money::Money::from_rubles(500),
+                method: mw_domain::payment::PaymentMethod::Cash,
+                category: "Закупка запчастей".into(),
+                contact: "Поставщик".into(),
+                note: String::new(),
+            },
+        };
+        c.post_cash(&admin(), command).await?;
+        let problem = mw_legacy::check_target(c, false)
+            .await?
+            .unwrap()
+            .problem
+            .unwrap();
+        assert!(problem.contains("операции кассы: 1"), "{problem}");
+        let target = c.import_target_state().await?;
+        assert_eq!(target.orders, 0);
+        assert!(
+            LegacyError::TargetNotEmpty(target)
+                .to_string()
+                .contains("операции кассы: 1")
+        );
+        assert_eq!(c.cash_book(&admin(), &Default::default()).await?.total, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_schema_version_imports_without_losing_rows() -> Res {
     for version in FixtureVersion::ALL {
         for t in cores().await {

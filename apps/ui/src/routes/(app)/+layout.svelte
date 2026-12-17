@@ -20,6 +20,7 @@
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import Users from '@lucide/svelte/icons/users';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
+	import Wallet from '@lucide/svelte/icons/wallet';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -548,6 +549,11 @@
 		{#if canSeeStock}
 			<Button icon={Warehouse} href={resolve('stock')} onclick={() => (moreOpen = false)}
 				>{ru.app.stock}</Button
+			>
+		{/if}
+		{#if app.cashSupported && app.can('cash_view')}
+			<Button icon={Wallet} href={resolve('cash')} onclick={() => (moreOpen = false)}
+				>{ru.app.cash}</Button
 			>
 		{/if}
 		{#if app.can('assignments_use')}

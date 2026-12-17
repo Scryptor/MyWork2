@@ -1,0 +1,49 @@
+//! Касса по точкам. Доступ проверяется в mw-core.
+use super::headers::export_response;
+use crate::{
+    auth::CurrentActor,
+    error::ApiError,
+    extract::{Json, Query},
+    state::AppState,
+};
+use axum::{extract::State, response::Response};
+use mw_core::{CashBook, CashCommand, CashFilter, CashPosted};
+
+/// Остатки и страница журнала за период, обе даты включительно (право cash_view).
+#[utoipa::path(get,path="/api/v1/cash",tag="Касса",security(("bearer"=[])),params(CashFilter),
+    responses((status=200,description="Касса",body=CashBook)))]
+pub(super) async fn book(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(filter): Query<CashFilter>,
+) -> Result<Json<CashBook>, ApiError> {
+    Ok(Json(state.core.cash_book(&actor, &filter).await?))
+}
+
+/// Запись операции. Точный повтор запроса возвращает прежний номер операции.
+#[utoipa::path(post,path="/api/v1/cash",tag="Касса",security(("bearer"=[])),request_body=CashCommand,
+    responses((status=200,description="Номер операции",body=CashPosted)))]
+pub(super) async fn post_cash(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Json(command): Json<CashCommand>,
+) -> Result<Json<CashPosted>, ApiError> {
+    Ok(Json(CashPosted {
+        id: state.core.post_cash(&actor, command).await?,
+    }))
+}
+
+/// Книга Excel с итогами и всеми отобранными строками, до 50 000 (cash_view и data_export).
+#[utoipa::path(get,path="/api/v1/cash/xlsx",tag="Касса",security(("bearer"=[])),params(CashFilter),
+    responses((status=200,description="Касса в Excel",content(
+        (Vec<u8> = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ))))]
+pub(super) async fn book_xlsx(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(filter): Query<CashFilter>,
+) -> Result<Response, ApiError> {
+    Ok(export_response(
+        state.core.cash_book_xlsx(&actor, &filter).await?,
+    ))
+}

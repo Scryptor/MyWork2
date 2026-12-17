@@ -11,6 +11,7 @@ mod attachments;
 mod audit;
 mod auth;
 mod backups;
+mod cash;
 mod catalogs;
 mod clients;
 mod devices;
@@ -59,6 +60,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         .merge(order_payment_routes())
         .merge(document_routes())
         .merge(report_routes())
+        .merge(cash_routes())
         .merge(export_routes())
         .merge(user_routes())
         .merge(legacy_import_routes())
@@ -330,6 +332,13 @@ fn order_payment_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(order_payments::remove_order_payment))
         .routes(routes!(order_payments::order_payment_status))
+}
+
+#[inline(never)]
+fn cash_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(cash::book, cash::post_cash))
+        .routes(routes!(cash::book_xlsx))
 }
 
 /// Отчёты.

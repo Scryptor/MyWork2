@@ -2,6 +2,25 @@
 
 use sea_orm::{ConnectionTrait, DbErr, Statement};
 
+/// Однократный перенос старых положительных платежей при обновлении или полном импорте.
+pub async fn cash_entries(conn: &impl ConnectionTrait) -> Result<u64, DbErr> {
+    let sql = "INSERT INTO cash_entries
+        (kind, day, payment_time, point_id, method, amount, contact, employee,
+         user_id, received_by, created_at, order_id, payment_id, estimated)
+        SELECT 'payment', p.day, p.payment_time, COALESCE(o.service_point_id,0),
+               p.payment_method, p.amount, c.full_name, p.added_by_name, p.added_by_id,
+               p.received_by, p.added_at, p.order_id, p.id, TRUE
+        FROM order_payments p JOIN orders o ON o.id = p.order_id
+        JOIN clients c ON c.id = o.client_id
+        WHERE o.deleted_at IS NULL AND p.reversal_of IS NULL AND p.amount > 0
+          AND NOT EXISTS (SELECT 1 FROM cash_entries e WHERE e.payment_id = p.id)
+        ORDER BY p.id";
+    Ok(conn
+        .execute_raw(Statement::from_string(conn.get_database_backend(), sql))
+        .await?
+        .rows_affected())
+}
+
 /// `orders.status_changed_at` = время последней смены статуса из журнала (в том числе
 /// записи импорта `legacy.status`); без записей — пусто. Возвращает число обновлённых строк.
 pub async fn status_changed_at(conn: &impl ConnectionTrait) -> Result<u64, DbErr> {

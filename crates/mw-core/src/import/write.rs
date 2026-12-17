@@ -272,6 +272,9 @@ async fn target_state(conn: &impl ConnectionTrait) -> Result<ImportTarget, CoreE
         orders: order::Entity::find().count(conn).await?,
         users: user::Entity::find().count(conn).await?,
         audit_entries: audit_log::Entity::find().count(conn).await?,
+        cash_entries: mw_db::entity::cash_entry::Entity::find()
+            .count(conn)
+            .await?,
         stock_items: stock_item::Entity::find().count(conn).await?,
         assignments: assignment::Entity::find().count(conn).await?,
         assignment_notices: assignment_notice::Entity::find()
@@ -318,6 +321,9 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     // Запчасти и платежи держат заказы (запчасти — и позиции) внешними ключами: они стираются раньше.
     order_part::Entity::delete_many().exec(conn).await?;
     returned_part_request::Entity::delete_many()
+        .exec(conn)
+        .await?;
+    mw_db::entity::cash_entry::Entity::delete_many()
         .exec(conn)
         .await?;
     payment_request::Entity::delete_many().exec(conn).await?;
@@ -640,6 +646,7 @@ async fn write_orders(
                 added_at: Set(stamp),
                 legacy: Set(true),
                 request_key: Set(None),
+                reversal_of: Set(None),
             });
         }
         for (i, (number, description)) in o.tracking.iter().enumerate() {
@@ -658,6 +665,7 @@ async fn write_orders(
     mw_db::backfill::devices(conn).await?;
     insert_chunked::<order_tracking::Entity>(conn, tracking).await?;
     insert_chunked::<order_payment::Entity>(conn, payments).await?;
+    mw_db::backfill::cash_entries(conn).await?;
     Ok((tracking_count, payment_count))
 }
 

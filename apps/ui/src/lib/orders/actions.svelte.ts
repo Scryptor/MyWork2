@@ -409,6 +409,9 @@ export class OrderActions {
 							: {
 									payment: values.payment,
 									...(values.payment_method && { payment_method: values.payment_method }),
+									...(values.payment_point_id !== undefined && {
+										payment_point_id: values.payment_point_id
+									}),
 									...(values.payment_time && { payment_time: values.payment_time })
 								})
 					});

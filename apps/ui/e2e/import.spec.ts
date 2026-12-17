@@ -191,6 +191,16 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	await page.goto('/reports');
 	await page.getByRole('tab', { name: 'Долги' }).click();
 	await expect(page.getByText('Задолженности по выданным заказам нет')).toBeVisible();
+
+	// Полный администратор из MyWork 2 сразу видит кассу и стандартные статьи.
+	await page.goto('/cash?period=all&p=all');
+	await expect(page.getByText(/У старых платежей точка определена по заказу/)).toBeVisible();
+	const journal = page.getByRole('table', { name: 'Операции кассы' });
+	await expect(journal.getByText('Точка по заказу').first()).toBeVisible();
+	await expect(journal.getByRole('button', { name: 'Вернуть деньги' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Расход', exact: true }).click();
+	await page.getByRole('combobox', { name: /Статья/ }).click();
+	await expect(page.getByRole('option', { name: 'Закупка запчастей' })).toBeVisible();
 });
 
 test('сверка старого заказа, две кассы, погашение и отмена доплаты', async ({

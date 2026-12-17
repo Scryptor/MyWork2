@@ -5,7 +5,11 @@ import type { PaymentMethod } from "./PaymentMethod";
 /**
  * Приём платежа.
  */
-export type NewOrderPayment = { expected_version?: number, expected_paid?: Money, expected_decision?: number | null, 
+export type NewOrderPayment = { 
+/**
+ * Точка оплаты, 0 — без точки. По умолчанию берётся из заказа.
+ */
+payment_point_id?: number, expected_version?: number, expected_paid?: Money, expected_decision?: number | null, 
 /**
  * День оплаты: не раньше дня приёма заказа и не позже сегодняшнего.
  */

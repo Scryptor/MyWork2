@@ -279,6 +279,7 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
                 .unwrap();
         }
         let payment = |key: &str| mw_core::NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: None,
             expected_decision: None,
@@ -301,6 +302,15 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .add_order_payment(&admin(), 10, payment("recorded"))
             .await
             .unwrap();
+        let start = mw_core::CashCommand {
+            request_key: "shift-before-copy".to_owned(),
+            operation: mw_core::CashOperation::OpenShift {
+                point_id: 0,
+                counted: mw_domain::money::Money::from_rubles(500),
+                note: "Смена до переноса".into(),
+            },
+        };
+        let shift_id = core.post_cash(&admin(), start.clone()).await.unwrap();
         fs::create_dir_all(&server).unwrap();
         let package = root.path().join("package");
         let source_report = core.export_workshop(&admin(), &package).await.unwrap();
@@ -367,6 +377,31 @@ async fn fresh_target_only_and_roundtrip_to_both_backends() {
             .unwrap();
         let restored = Core::open(copy.clone(), t.clock, "UTC").await.unwrap();
         for current in [&again, &restored] {
+            let cash = mw_db::entity::cash_entry::Entity::find();
+            let mut source = cash.clone().all(core.db()).await.unwrap();
+            let mut copied = cash.all(current.db()).await.unwrap();
+            source.sort_by_key(|e| e.id);
+            copied.sort_by_key(|e| e.id);
+            assert!(!source.is_empty());
+            assert_eq!(copied, source);
+            assert_eq!(
+                current.post_cash(&admin(), start.clone()).await.unwrap(),
+                shift_id
+            );
+            let shift = current
+                .cash_book(
+                    &admin(),
+                    &mw_core::CashFilter {
+                        point_id: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .shift
+                .unwrap();
+            assert_eq!(shift.entry_id, shift_id);
+            assert_eq!(shift.expected, mw_domain::money::Money::from_rubles(500));
             assert_eq!(
                 decision.clone().one(current.db()).await.unwrap().as_ref(),
                 Some(&audit)

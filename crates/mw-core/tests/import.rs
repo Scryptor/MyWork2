@@ -246,6 +246,15 @@ async fn legacy_prepayment_becomes_a_payment() {
         );
         let o = t.core.get_order(&admin(), 5).await.unwrap();
         assert_eq!(o.prepayment, mw_domain::money::Money::from_rubles(500));
+        let entries = mw_db::entity::cash_entry::Entity::find()
+            .all(t.core.db())
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].order_id, Some(5));
+        assert_eq!(entries[0].amount, 50_000);
+        assert!(entries[0].estimated);
+        assert!(entries[0].method.is_none());
         let stored = order::Entity::find_by_id(5)
             .one(t.core.db())
             .await
@@ -274,6 +283,7 @@ async fn imported_issue_requires_confirmation_even_after_a_new_payment() -> Resu
         );
 
         let payment = |rubles, key: &str| mw_core::NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: None,
             expected_decision: None,
@@ -780,6 +790,21 @@ async fn file_sqlite_core(path: &std::path::Path) -> Core {
         Utc.with_ymd_and_hms(2026, 11, 11, 9, 0, 0).unwrap(),
     ));
     Core::open(db, clock, "UTC").await.unwrap()
+}
+
+#[tokio::test]
+async fn target_with_only_cash_is_not_empty() {
+    for t in cores().await {
+        let empty = t.core.import_target_state().await.unwrap();
+        assert!(empty.is_empty());
+        assert!(
+            !mw_core::ImportTarget {
+                cash_entries: 1,
+                ..empty
+            }
+            .is_empty()
+        );
+    }
 }
 
 #[tokio::test]

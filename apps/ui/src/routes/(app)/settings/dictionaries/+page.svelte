@@ -34,7 +34,9 @@
 	const t = ru.dictionaries;
 	/** `master` is closed on the server: masters are users. */
 	type Kind = Exclude<DictionaryKind, 'master'>;
-	const KINDS = Object.keys(t.kindNames) as Kind[];
+	const KINDS = $derived(
+		(Object.keys(t.kindNames) as Kind[]).filter((k) => !k.startsWith('cash_') || app.cashSupported)
+	);
 	const catalog = createCatalog(undefined, () => app.can('settings_manage'));
 
 	const kind = $derived.by(() => {
@@ -239,6 +241,9 @@
 	<h1 class="title">{ru.settings.dictionaries}</h1>
 	<HelpHint title={ru.settings.dictionaries} text={ru.help.dictionaries} />
 </div>
+{#if kind === 'cash_income' || kind === 'cash_expense'}
+	<p>Изменения статей действуют для новых операций. В журнале сохраняются прежние названия.</p>
+{/if}
 
 {#if readonly}<Callout tone="info">{ru.settings.readOnly}</Callout>{/if}
 

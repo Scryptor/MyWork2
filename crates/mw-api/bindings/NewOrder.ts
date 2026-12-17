@@ -109,6 +109,10 @@ payment_method?: PaymentMethod,
  */
 payment_time?: string, 
 /**
+ * Точка оплаты, 0 — без точки. По умолчанию берётся из заказа.
+ */
+payment_point_id?: number, 
+/**
  * Гарантия: текст, как он печатается в акте (например, «30 дней»).
  */
 warranty: string, 

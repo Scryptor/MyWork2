@@ -1,0 +1,445 @@
+//! Итоги считаются на том же снимке, что и страница журнала. Денежные суммы не проходят через float.
+use super::{CashBook, CashFilter, CashGroup, CashLine, CashTotals, add, invalid, neg};
+use crate::{Actor, Core, CoreError};
+use chrono::NaiveDate;
+use mw_db::entity::{cash_entry as entry, service_point};
+use mw_domain::{
+    cash::CashKind, money::Money, payment::PaymentMethod, permission::Permission,
+    search::normalize_search,
+};
+use sea_orm::{
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+type Groups = BTreeMap<String, CashTotals>;
+type Names = HashMap<i64, String>;
+
+pub(super) fn kind(row: &entry::Model) -> Result<CashKind, CoreError> {
+    row.kind
+        .parse()
+        .map_err(|_| CoreError::Internal("Неизвестный вид операции кассы".into()))
+}
+
+fn method(row: &entry::Model) -> Result<Option<PaymentMethod>, CoreError> {
+    row.method
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| CoreError::Internal("Неизвестный способ оплаты в кассе".into()))
+}
+
+pub(super) fn point_scope(id: i64) -> Condition {
+    Condition::any()
+        .add(entry::Column::PointId.eq(id))
+        .add(entry::Column::TargetPointId.eq(id))
+}
+
+fn name(names: &Names, id: i64) -> String {
+    names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| format!("Точка №{id}"))
+}
+
+/// Для входящего остатка достаточно оборота по каждой паре точек и способу.
+/// Предыдущие годы не должны появляться в памяти в виде отдельных платежей.
+#[derive(sea_orm::FromQueryResult)]
+struct Balance {
+    point_id: i64,
+    target_point_id: Option<i64>,
+    method: Option<String>,
+    estimated: bool,
+    amount: i64,
+}
+
+impl From<&entry::Model> for Balance {
+    fn from(row: &entry::Model) -> Self {
+        Self {
+            point_id: row.point_id,
+            target_point_id: row.target_point_id,
+            method: row.method.clone(),
+            estimated: row.estimated,
+            amount: row.amount,
+        }
+    }
+}
+
+impl Balance {
+    fn delta(&self, point: Option<i64>) -> Result<Money, CoreError> {
+        let value = Money::from_kopecks(self.amount);
+        match (self.target_point_id, point) {
+            (Some(_), None) => Ok(Money::ZERO),
+            (Some(target), Some(p)) if target == p => neg(value),
+            _ => Ok(value),
+        }
+    }
+}
+
+async fn balances(
+    tx: &DatabaseTransaction,
+    query: sea_orm::Select<entry::Entity>,
+) -> Result<Vec<Balance>, CoreError> {
+    use entry::Column as C;
+    // PostgreSQL расширяет SUM(bigint) до numeric. Возвращаем целые копейки на обеих СУБД.
+    Ok(query
+        .select_only()
+        .columns([C::PointId, C::TargetPointId, C::Method, C::Estimated])
+        .column_as(
+            sea_orm::sea_query::Expr::cust("CAST(SUM(amount) AS BIGINT)"),
+            "amount",
+        )
+        .group_by(C::PointId)
+        .group_by(C::TargetPointId)
+        .group_by(C::Method)
+        .group_by(C::Estimated)
+        .into_model::<Balance>()
+        .all(tx)
+        .await?)
+}
+
+impl CashTotals {
+    fn record(
+        &mut self,
+        kind: CashKind,
+        amount: Money,
+        before: bool,
+        transfer: bool,
+    ) -> Result<(), CoreError> {
+        self.closing = add(self.closing, amount)?;
+        if before {
+            self.opening = add(self.opening, amount)?;
+        } else if transfer {
+            self.transfer = add(self.transfer, amount)?;
+        } else {
+            match kind {
+                CashKind::Income | CashKind::Payment => self.income = add(self.income, amount)?,
+                CashKind::Expense | CashKind::Refund => {
+                    self.expense = add(self.expense, neg(amount)?)?
+                }
+                _ => self.adjustment = add(self.adjustment, amount)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Сверка на начало дня под блокировкой писателя.
+pub(super) async fn opening(
+    tx: &DatabaseTransaction,
+    id: i64,
+    day: NaiveDate,
+    method: PaymentMethod,
+) -> Result<Money, CoreError> {
+    let query = entry::Entity::find()
+        .filter(point_scope(id))
+        .filter(entry::Column::Method.eq(method.as_str()))
+        .filter(
+            Condition::any().add(entry::Column::Day.lt(day)).add(
+                Condition::all()
+                    .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
+                    .add(entry::Column::Day.eq(day)),
+            ),
+        );
+    balances(tx, query)
+        .await?
+        .into_iter()
+        .try_fold(Money::ZERO, |total, row| add(total, row.delta(Some(id))?))
+}
+
+fn matches(row: &entry::Model, f: &CashFilter, search: &str) -> bool {
+    if f.kind.is_some_and(|kind| kind.as_str() != row.kind)
+        || f.method
+            .as_deref()
+            .is_some_and(|m| row.method.as_deref().unwrap_or("unknown") != m)
+        || f.category.as_ref().is_some_and(|s| s != &row.category)
+        || f.employee.as_ref().is_some_and(|s| s != &row.employee)
+    {
+        return false;
+    }
+    search.is_empty()
+        || row
+            .order_id
+            .is_some_and(|id| id.to_string() == search.trim_start_matches('№').trim())
+        || [
+            &row.contact,
+            &row.note,
+            &row.category,
+            &row.employee,
+            &row.received_by,
+        ]
+        .iter()
+        .any(|s| normalize_search(s).contains(search))
+}
+
+fn groups(rows: Groups, label: impl Fn(&str) -> String) -> Vec<CashGroup> {
+    rows.into_iter()
+        .map(|(key, totals)| CashGroup {
+            label: label(&key),
+            key,
+            totals,
+        })
+        .collect()
+}
+
+fn label_or(key: &str, otherwise: &str) -> String {
+    if key.is_empty() {
+        otherwise.to_owned()
+    } else {
+        key.to_owned()
+    }
+}
+
+#[derive(Default)]
+struct Overview {
+    book: CashBook,
+    by_method: Groups,
+    by_point: Groups,
+    by_category: Groups,
+    by_employee: Groups,
+}
+
+impl Overview {
+    fn collect_balance(
+        &mut self,
+        row: Balance,
+        kind: CashKind,
+        scope: Option<i64>,
+        before: bool,
+    ) -> Result<Money, CoreError> {
+        let amount = row.delta(scope)?;
+        let transfer = row.target_point_id.is_some();
+        self.book.estimated |= row.estimated;
+        self.book.totals.record(kind, amount, before, transfer)?;
+        for point in [Some(row.point_id), row.target_point_id]
+            .into_iter()
+            .flatten()
+        {
+            if scope.is_none_or(|id| id == point) {
+                self.by_point.entry(point.to_string()).or_default().record(
+                    kind,
+                    row.delta(Some(point))?,
+                    before,
+                    transfer,
+                )?;
+            }
+        }
+        self.by_method
+            .entry(row.method.unwrap_or_else(|| "unknown".into()))
+            .or_default()
+            .record(kind, amount, before, transfer)?;
+        Ok(amount)
+    }
+
+    fn collect(
+        &mut self,
+        row: &entry::Model,
+        kind: CashKind,
+        scope: Option<i64>,
+        before: bool,
+    ) -> Result<Money, CoreError> {
+        let amount = self.collect_balance(row.into(), kind, scope, before)?;
+        if !before {
+            let transfer = row.target_point_id.is_some();
+            self.by_category
+                .entry(row.category.clone())
+                .or_default()
+                .record(kind, amount, false, transfer)?;
+            self.by_employee
+                .entry(row.employee.clone())
+                .or_default()
+                .record(kind, amount, false, transfer)?;
+        }
+        Ok(amount)
+    }
+
+    fn finish(mut self, names: &Names) -> CashBook {
+        self.book.by_point = groups(self.by_point, |key| {
+            name(names, key.parse().unwrap_or_default())
+        });
+        self.book.by_method = groups(self.by_method, |key| {
+            match key {
+                "cash" => "Наличные",
+                "card" => "Карта",
+                "transfer" => "Перевод",
+                _ => "Не указан",
+            }
+            .into()
+        });
+        self.book.by_category = groups(self.by_category, |key| label_or(key, "Без статьи"));
+        self.book.by_employee = groups(self.by_employee, |key| label_or(key, "Без входа"));
+        self.book
+    }
+}
+
+fn line(
+    row: entry::Model,
+    kind: CashKind,
+    names: &Names,
+    amount: Money,
+) -> Result<CashLine, CoreError> {
+    Ok(CashLine {
+        id: row.id,
+        kind,
+        day: row.day,
+        payment_time: row.payment_time,
+        created_at: row.created_at,
+        point_id: row.point_id,
+        point: name(names, row.point_id),
+        target_point_id: row.target_point_id,
+        target_point: row.target_point_id.map(|id| name(names, id)),
+        method: method(&row)?,
+        amount,
+        category: row.category,
+        contact: row.contact,
+        note: row.note,
+        employee: row.employee,
+        received_by: row.received_by,
+        order_id: row.order_id,
+        related_id: row.related_id,
+        estimated: row.estimated,
+        expected: row.expected.map(Money::from_kopecks),
+        counted: row.counted.map(Money::from_kopecks),
+        can_reverse: kind.reversible(),
+        refundable: Money::ZERO,
+    })
+}
+
+async fn mark_reversed(tx: &DatabaseTransaction, lines: &mut [CashLine]) -> Result<(), CoreError> {
+    let ids: Vec<_> = lines
+        .iter()
+        .filter(|l| l.can_reverse)
+        .map(|l| l.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let reversed: HashSet<i64> = entry::Entity::find()
+        .select_only()
+        .column(entry::Column::RelatedId)
+        .filter(entry::Column::Kind.eq(CashKind::Reverse.as_str()))
+        .filter(entry::Column::RelatedId.is_in(ids))
+        .into_tuple::<i64>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect();
+    for row in lines {
+        row.can_reverse &= !reversed.contains(&row.id);
+    }
+    Ok(())
+}
+
+impl Core {
+    pub async fn cash_book(
+        &self,
+        actor: &Actor,
+        filter: &CashFilter,
+    ) -> Result<CashBook, CoreError> {
+        self.cash_snapshot(actor, filter, false).await
+    }
+
+    pub(crate) async fn cash_snapshot(
+        &self,
+        actor: &Actor,
+        f: &CashFilter,
+        export: bool,
+    ) -> Result<CashBook, CoreError> {
+        actor.require(Permission::CashView)?;
+        crate::reports::check_period(f.from, f.to)?;
+        let (limit, offset) = (f.limit.unwrap_or(50), f.offset.unwrap_or(0));
+        crate::page::validate_page(limit, offset)?;
+        if f.point_id.is_some_and(|id| id < 0) {
+            return Err(invalid("point_id", "Неизвестная точка"));
+        }
+        if f.method
+            .as_deref()
+            .is_some_and(|m| m != "unknown" && m.parse::<PaymentMethod>().is_err())
+        {
+            return Err(invalid("method", "Неизвестный способ оплаты"));
+        }
+        let search = normalize_search(f.search.as_deref().unwrap_or(""));
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let mut names: Names = service_point::Entity::find()
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|p| (p.id, crate::reports::point_title(&p.name, p.archived)))
+            .collect();
+        names.insert(0, "Без точки".into());
+        let mut view = Overview::default();
+        let mut query = entry::Entity::find();
+        if let Some(id) = f.point_id {
+            query = query.filter(point_scope(id));
+        }
+        if let Some(start) = f.from {
+            let history = query.clone().filter(entry::Column::Day.lt(start));
+            for balance in balances(&tx, history).await? {
+                view.collect_balance(balance, CashKind::Opening, f.point_id, true)?;
+            }
+            query = query.filter(entry::Column::Day.gte(start));
+        }
+        if let Some(end) = f.to {
+            query = query.filter(entry::Column::Day.lte(end));
+        }
+        let query = query
+            .order_by_desc(entry::Column::Day)
+            .order_by_desc(entry::Column::Id);
+        let mut cursor = None;
+        // Курсор вместо OFFSET. В памяти только текущая порция и запрошенная страница.
+        loop {
+            let mut chunk = query.clone();
+            if let Some((day, id)) = cursor {
+                chunk = chunk.filter(
+                    Condition::any().add(entry::Column::Day.lt(day)).add(
+                        Condition::all()
+                            .add(entry::Column::Day.eq(day))
+                            .add(entry::Column::Id.lt(id)),
+                    ),
+                );
+            }
+            let rows = chunk.limit(512).all(&tx).await?;
+            let Some(last) = rows.last() else {
+                break;
+            };
+            cursor = Some((last.day, last.id));
+            let done = rows.len() < 512;
+            for row in rows {
+                let kind = kind(&row)?;
+                let before = f.from == Some(row.day) && kind == CashKind::Opening;
+                let amount = view.collect(&row, kind, f.point_id, before)?;
+                if !matches(&row, f, &search) {
+                    continue;
+                }
+                let book = &mut view.book;
+                book.selected
+                    .record(kind, amount, before, row.target_point_id.is_some())?;
+                if export {
+                    crate::export::ensure_rows(book.items.len() + 1, crate::EXPORT_ROWS_MAX)?;
+                }
+                if export || (book.total >= offset && book.total < offset + limit) {
+                    // При просмотре всей сети перемещение показываем со стороны отправителя.
+                    let shown = if f.point_id.is_none() {
+                        Money::from_kopecks(row.amount)
+                    } else {
+                        amount
+                    };
+                    book.items.push(line(row, kind, &names, shown)?);
+                }
+                book.total += 1;
+            }
+            if done {
+                break;
+            }
+        }
+        if !export {
+            mark_reversed(&tx, &mut view.book.items).await?;
+            super::refunds::mark(&tx, &mut view.book.items).await?;
+            if let Some(point) = f.point_id {
+                view.book.shift = super::shifts::current(&tx, point).await?;
+            }
+        }
+        tx.rollback().await?;
+        Ok(view.finish(&names))
+    }
+}

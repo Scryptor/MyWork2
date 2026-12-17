@@ -7,7 +7,14 @@ import { order } from '#lib/app/fixtures.test-helper.js';
 import PaymentDialog from './PaymentDialog.svelte';
 
 const me = vi.hoisted(() => ({ open_mode: false, name: 'Тестовый' }));
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { me } }));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: {
+		me,
+		cashSupported: true,
+		activePoints: [{ id: 7, name: 'Центр' }],
+		points: [{ id: 7, name: 'Центр' }]
+	}
+}));
 beforeEach(() => {
 	me.open_mode = false;
 	serverClock.sync('2026-11-26T23:15:00');
@@ -17,6 +24,17 @@ function show(onaccept = vi.fn().mockResolvedValue(undefined), balance: number |
 	render(PaymentDialog, { open: true, order: order(7), masters: [], balance, onaccept });
 	return onaccept;
 }
+
+it('передаёт точку отдельного платежа', async () => {
+	const post = show();
+	Element.prototype.scrollIntoView ??= () => {};
+	screen.getByRole('combobox', { name: 'Точка оплаты' }).focus();
+	await userEvent.keyboard('{Enter}');
+	const options = await screen.findAllByRole('option', { hidden: true });
+	await userEvent.click(options.find((o) => o.textContent?.trim() === 'Центр')!);
+	await userEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	expect(post).toHaveBeenCalledWith(expect.objectContaining({ payment_point_id: 7 }));
+});
 
 it('starts with today, the remaining and the signed-in name', () => {
 	show();

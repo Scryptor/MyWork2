@@ -1,0 +1,38 @@
+<!-- Выбор «По заказу» оставляет решение серверу в момент приёма платежа. -->
+<script lang="ts">
+	import { app } from '#lib/app/context.svelte.js';
+	import Select from '#lib/ui/Select.svelte';
+	let {
+		point = $bindable(null),
+		fallback,
+		disabled = false,
+		error
+	}: {
+		point: number | null;
+		fallback: number | null;
+		disabled?: boolean;
+		error?: string;
+	} = $props();
+	const automatic = $derived(
+		fallback === null
+			? 'Без точки'
+			: (app.points.find((p) => p.id === fallback)?.name ?? 'По заказу')
+	);
+	const invalid = $derived(
+		point !== null && point !== 0 && !app.activePoints.some((p) => p.id === point)
+	);
+</script>
+
+{#if app.cashSupported && (app.points.length || point !== null)}
+	<Select
+		label="Точка оплаты"
+		{disabled}
+		items={[
+			{ value: -1, label: 'По заказу · ' + automatic },
+			{ value: 0, label: 'Без точки' },
+			...app.activePoints.map((p) => ({ value: p.id, label: p.name }))
+		]}
+		bind:value={() => point ?? -1, (v) => (point = v === -1 ? null : v)}
+		error={error ?? (invalid ? 'Выберите действующую точку' : undefined)}
+	/>
+{/if}

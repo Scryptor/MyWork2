@@ -25,6 +25,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Users from '@lucide/svelte/icons/users';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
+	import Wallet from '@lucide/svelte/icons/wallet';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -42,6 +43,7 @@
 	const CLIENTS = resolve('clients');
 	const STOCK = resolve('stock');
 	const REPORTS = resolve('reports');
+	const CASH = resolve('cash');
 	const SETTINGS = resolve('settings');
 	const ASSIGNMENTS = resolve('assignments');
 
@@ -114,6 +116,9 @@
 							}
 						]
 					: []),
+				...(app.cashSupported && app.can('cash_view')
+					? [{ id: 'cash', label: ru.app.cash, icon: Wallet, href: CASH }]
+					: []),
 				...(canSeeReports
 					? [{ id: 'reports', label: ru.app.reports, icon: ChartColumn, href: REPORTS }]
 					: []),
@@ -159,6 +164,7 @@
 		if (page.url.pathname === CLIENTS) return 'clients';
 		if (page.url.pathname === STOCK) return 'stock';
 		if (page.url.pathname === REPORTS) return 'reports';
+		if (page.url.pathname === CASH) return 'cash';
 		if (page.url.pathname === ASSIGNMENTS) return 'assignments';
 		// The template editor is opened from «Документы и реквизиты»: it belongs to «Настройки» too.
 		if (page.url.pathname.startsWith(SETTINGS) || page.route.id?.startsWith('/(app)/templates/'))

@@ -52,6 +52,7 @@ mod m20261215_000004_master_rates;
 mod m20261216_000001_client_part;
 mod m20261216_000001_stock_compatibility;
 mod m20261216_000002_partner_order_number;
+mod m20261217_000001_cash_ledger;
 
 pub struct Migrator;
 
@@ -107,6 +108,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261216_000001_client_part::Migration),
             Box::new(m20261216_000002_partner_order_number::Migration),
             Box::new(m20261216_000001_stock_compatibility::Migration),
+            Box::new(m20261217_000001_cash_ledger::Migration),
         ]
     }
 }

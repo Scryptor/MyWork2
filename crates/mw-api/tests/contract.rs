@@ -102,6 +102,27 @@ fn master_rate_change_specifies_seconds_percent_range_and_defaults() {
     }
 }
 
+// Внутренний тег должен входить в ту же схему, что и поля движения. Иначе
+// additionalProperties: false в allOf запретит даже корректную операцию.
+#[test]
+fn cash_operation_tag_is_allowed_with_its_fields() {
+    let api = serde_json::to_value(mw_api::openapi()).unwrap();
+    let operations = api["components"]["schemas"]["CashOperation"]["oneOf"]
+        .as_array()
+        .unwrap();
+    for kind in ["expense", "income"] {
+        let variant = operations
+            .iter()
+            .find(|schema| schema["properties"]["kind"]["enum"][0] == kind)
+            .unwrap();
+        for field in [
+            "kind", "method", "day", "point_id", "amount", "category", "contact", "note",
+        ] {
+            assert!(variant["properties"].get(field).is_some(), "{field}");
+        }
+    }
+}
+
 #[test]
 fn operation_ids_are_unique() {
     let api: serde_json::Value =
@@ -232,8 +253,11 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 193, "{ops:#?}");
+    assert_eq!(ops.len(), 196, "{ops:#?}");
     for expected in [
+        "GET /api/v1/cash",
+        "POST /api/v1/cash",
+        "GET /api/v1/cash/xlsx",
         "GET /api/v1/master-rates",
         "PUT /api/v1/master-rates",
         "GET /api/v1/checklist-templates",

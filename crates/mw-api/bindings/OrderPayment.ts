@@ -8,6 +8,10 @@ import type { PaymentStage } from "./PaymentStage";
  */
 export type OrderPayment = { 
 /**
+ * Ссылка на платёж для возврата, на возврат для его отмены.
+ */
+reversal_of: number | null, 
+/**
  * Номер платежа.
  */
 id: number, 

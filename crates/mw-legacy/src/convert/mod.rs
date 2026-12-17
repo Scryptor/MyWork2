@@ -1152,6 +1152,8 @@ mod tests {
         );
         assert!(dictionary(&c, Master).is_empty());
         assert_eq!(dictionary(&c, ClientPart), standard(ClientPart));
+        assert_eq!(dictionary(&c, CashIncome), standard(CashIncome));
+        assert_eq!(dictionary(&c, CashExpense), standard(CashExpense));
 
         // «Значений из одного заказа» — только не попавшие в справочник: «apple» (бренд), «Не
         // включается» (неисправность), «Замена дисплея» (стандартная работа), «30 дней» и «3 мес»

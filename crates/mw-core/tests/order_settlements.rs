@@ -71,6 +71,7 @@ async fn manual_history_is_not_a_receipt() -> Result<(), CoreError> {
         assert_eq!(c.debt_report(&a).await?.total, rub(800));
         assert_eq!(c.list_order_payments(&a, 5).await?.paid, Money::ZERO);
         let pay = |key: &str, n, before| NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             payment_method: None,
             payment_time: None,

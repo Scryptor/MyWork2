@@ -49,6 +49,26 @@ async fn verify_snapshot(tx: &impl ConnectionTrait, data: &Path) -> Result<(), C
             "Не совпадают платежи и ключи их приёма",
         ));
     }
+    // У старых удалённых заказов может не быть строки кассы. Для остальных
+    // проверяем также цепочку платёж → возврат → отмена возврата.
+    if tx.query_one_raw(Statement::from_string(backend,
+        "SELECT 1 FROM order_payments p
+         JOIN orders o ON o.id = p.order_id
+         LEFT JOIN cash_entries e ON e.payment_id = p.id
+         LEFT JOIN cash_entries src ON src.id = e.related_id
+         WHERE (e.id IS NULL AND o.deleted_at IS NULL AND (p.amount > 0 OR p.reversal_of IS NOT NULL))
+            OR (e.id IS NOT NULL AND (
+                 e.amount <> p.amount OR e.order_id IS DISTINCT FROM p.order_id OR e.day <> p.day
+                 OR e.method IS DISTINCT FROM p.payment_method
+                 OR (p.reversal_of IS NULL AND e.kind <> 'payment')
+                 OR (p.reversal_of IS NOT NULL AND (src.payment_id IS DISTINCT FROM p.reversal_of
+                     OR src.order_id IS DISTINCT FROM p.order_id
+                     OR NOT ((e.kind='refund' AND p.amount<0 AND src.kind='payment')
+                          OR (e.kind='reverse' AND p.amount>0 AND src.kind='refund'))))))
+         LIMIT 1",
+    )).await?.is_some(){
+        return Err(CoreError::Unavailable("Не совпадают операции кассы и платежи заказов"));
+    }
     let mut after = None;
     loop {
         let mut query = order::Entity::find()

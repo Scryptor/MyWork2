@@ -9,6 +9,7 @@ const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
 	app: 'mw',
 	version: '0.1.0',
 	api_version: 1,
+	cash_ledger: true,
 	auth_required: false,
 	has_users: false,
 	setup_required: false,

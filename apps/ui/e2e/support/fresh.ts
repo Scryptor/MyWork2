@@ -57,6 +57,8 @@ export function ownOrigin(kind: OwnKind, browserName: string): string {
 // attempts counts an attempt when it is admitted, by account and by address, and the shared server on 4174
 // has every spec that signs in; a spec that makes wrong attempts on purpose has a server of its own.
 export const ADMIN_PORTS = {
+	/** У каждой кассы свои остатки, проверки связи и смены. */
+	cash: { chromium: 4204, webkit: 4205 },
 	/** Два независимых контекста сотрудника и камеры. */
 	mobile: { chromium: 4194, webkit: 4195 },
 	/** `login.spec.ts`: wrong passwords, repeated sign-ins of the same account. */

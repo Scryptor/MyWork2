@@ -418,6 +418,7 @@ impl Core {
                 actor,
                 model.id,
                 PaymentRow {
+                    payment_point_id: new.payment_point_id,
                     day: received_at.date(),
                     payment_method: new.payment_method,
                     payment_time: new.payment_time.or_else(|| {

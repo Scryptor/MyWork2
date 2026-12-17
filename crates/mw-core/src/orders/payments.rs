@@ -34,6 +34,10 @@ pub(crate) const PAYMENT_ENTITY: &str = "платёж заказа";
 /// Платёж по заказу.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct OrderPayment {
+    /// Ссылка на платёж для возврата, на возврат для его отмены.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub reversal_of: Option<i64>,
     /// Номер платежа.
     pub id: i64,
     /// День оплаты.
@@ -77,6 +81,15 @@ pub struct OrderPayments {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewOrderPayment {
+    /// Точка оплаты, 0 — без точки. По умолчанию берётся из заказа.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_point_id: Option<i64>,
     #[serde(
         default,
         deserialize_with = "crate::patch::present",
@@ -150,6 +163,7 @@ pub enum PaymentStatus {
 
 /// Строка платежа для вставки.
 pub(crate) struct PaymentRow {
+    pub payment_point_id: Option<i64>,
     pub day: NaiveDate,
     pub payment_method: Option<PaymentMethod>,
     pub payment_time: Option<NaiveTime>,
@@ -202,6 +216,7 @@ pub(crate) async fn payment_sums_by_order(
                 order_payment::Column::PaymentTime,
                 order_payment::Column::Id,
                 order_payment::Column::PaymentMethod,
+                order_payment::Column::ReversalOf,
             ])
             .filter(order_payment::Column::OrderId.is_in(chunk.iter().copied()))
             .into_tuple::<(
@@ -212,13 +227,14 @@ pub(crate) async fn payment_sums_by_order(
                 Option<NaiveTime>,
                 i64,
                 Option<String>,
+                Option<i64>,
             )>()
             .all(conn)
             .await?;
-        for (order_id, amount, stage, day, time, id, method) in rows {
+        for (order_id, amount, stage, day, time, id, method, linked) in rows {
             let sums = by_order.entry(order_id).or_default();
             let key = (day, time, id);
-            if sums.latest.is_none_or(|last| key > last) {
+            if linked.is_none() && sums.latest.is_none_or(|last| key > last) {
                 sums.latest = Some(key);
                 sums.method = method
                     .as_deref()
@@ -229,7 +245,9 @@ pub(crate) async fn payment_sums_by_order(
             sums.paid = add_kopecks(sums.paid, amount)?;
             if stage == PaymentStage::BeforeIssue.as_str() {
                 sums.prepayment = add_kopecks(sums.prepayment, amount)?;
-                sums.prepaid_on = sums.prepaid_on.max(Some(day));
+                if linked.is_none() {
+                    sums.prepaid_on = sums.prepaid_on.max(Some(day));
+                }
             }
         }
     }
@@ -256,7 +274,7 @@ pub(crate) async fn insert_payment(
     }) {
         return Err(validation("payment_time", "payment_time"));
     }
-    Ok(order_payment::ActiveModel {
+    let payment = order_payment::ActiveModel {
         id: NotSet,
         order_id: Set(order_id),
         day: Set(row.day),
@@ -270,9 +288,12 @@ pub(crate) async fn insert_payment(
         added_at: Set(now),
         legacy: Set(row.legacy),
         request_key: Set(row.request_key),
+        reversal_of: Set(None),
     }
     .insert(tx)
-    .await?)
+    .await?;
+    crate::cash::record_payment(tx, actor, &payment, row.payment_point_id).await?;
+    Ok(payment)
 }
 
 /// Пересчитывает `orders.prepayment` как сумму платежей до выдачи; версию не трогает.
@@ -378,6 +399,7 @@ pub(crate) async fn order_payments(
                 CoreError::Internal(format!("неизвестный этап платежа «{}»", r.stage))
             })?;
             Ok(OrderPayment {
+                reversal_of: r.reversal_of,
                 id: r.id,
                 day: r.day,
                 payment_method: r
@@ -501,6 +523,7 @@ impl Core {
             {
                 return Err(validation("request_key", "duplicate"));
             }
+            crate::cash::check_replayed_point(&tx, row.id, new.payment_point_id).await?;
             let payments = order_payments(&tx, order_id).await?;
             tx.commit().await?;
             return Ok(payments);
@@ -544,6 +567,7 @@ impl Core {
             actor,
             order_id,
             PaymentRow {
+                payment_point_id: new.payment_point_id,
                 day: new.day,
                 payment_method: new.payment_method,
                 payment_time: new.payment_time,
@@ -604,6 +628,19 @@ impl Core {
                 entity: PAYMENT_ENTITY,
                 id: payment_id,
             })?;
+        if row.reversal_of.is_some()
+            || order_payment::Entity::find()
+                .filter(order_payment::Column::ReversalOf.eq(row.id))
+                .one(&tx)
+                .await?
+                .is_some()
+        {
+            return Err(CoreError::Validation(vec![FieldError::with_message(
+                "payment",
+                "linked_refund",
+                "Платежи с возвратами защищены от удаления. Отменить возврат можно в кассе",
+            )]));
+        }
         if order.settlement_kind == "verified_history" && row.id <= order.settlement_payment_id {
             order::Entity::update_many()
                 .col_expr(order::Column::SettlementKind, Expr::value("review"))
@@ -611,6 +648,7 @@ impl Core {
                 .exec(&tx)
                 .await?;
         }
+        crate::cash::cancel_payment(&tx, actor, self.now(), &row).await?;
         order_payment::Entity::delete_by_id(row.id)
             .exec(&tx)
             .await?;

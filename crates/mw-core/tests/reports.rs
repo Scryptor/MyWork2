@@ -1062,6 +1062,7 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
             .unwrap()
             .decision_id;
         let payment = |amount, key: &str, paid, decision| mw_core::NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: Some(rub(paid)),
             expected_decision: Some(decision),

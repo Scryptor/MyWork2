@@ -6,6 +6,7 @@ pub mod attachments;
 mod audit;
 mod auth;
 pub mod backups;
+mod cash;
 mod checklists;
 mod clients;
 mod clients_merge;
@@ -57,6 +58,10 @@ pub use backups::{
     BackupCopy, BackupJob, BackupKind, BackupLegacyChoice, BackupLegacySettings, BackupOverview,
     BackupRestorePending, BackupRestoreRequest, BackupRestoreResult, BackupSettings,
     BackupSettingsPatch,
+};
+pub use cash::{
+    CashBook, CashCommand, CashFilter, CashGroup, CashLine, CashOperation, CashPosted, CashShift,
+    CashTotals,
 };
 pub use checklists::{
     Checklist, ChecklistDevice, ChecklistItem, ChecklistOutline, ChecklistPhoto, ChecklistPosition,

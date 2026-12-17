@@ -192,6 +192,7 @@ export function createOrderPayments(
 			input.expected_decision === lost.expected_decision &&
 			input.day === lost.day &&
 			input.payment_method === lost.payment_method &&
+			input.payment_point_id === lost.payment_point_id &&
 			input.payment_time === lost.payment_time &&
 			input.amount === lost.amount &&
 			input.received_by === lost.received_by;

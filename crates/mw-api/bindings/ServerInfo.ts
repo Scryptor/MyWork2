@@ -5,6 +5,10 @@
  */
 export type ServerInfo = { 
 /**
+ * Доступны журнал кассы и выбор точки платежа.
+ */
+cash_ledger: boolean, 
+/**
  * Постоянный идентификатор установки из мастера VPS.
  */
 vps_id: string | null, 

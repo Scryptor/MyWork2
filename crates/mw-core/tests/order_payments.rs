@@ -36,6 +36,7 @@ fn day(y: i32, m: u32, d: u32) -> NaiveDate {
 
 fn pay(day: NaiveDate, rubles: i64, by: &str, key: &str) -> NewOrderPayment {
     NewOrderPayment {
+        payment_point_id: None,
         expected_version: None,
         expected_paid: None,
         expected_decision: None,

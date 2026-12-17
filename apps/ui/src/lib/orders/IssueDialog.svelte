@@ -12,7 +12,10 @@
 		Order,
 		'work_done' | 'master_user_id' | 'final_price' | 'discount_rule' | 'urgency_rule' | 'warranty'
 	>;
-	export type IssueValues = Pick<IssueRequest, 'payment_method' | 'payment_time'> & {
+	export type IssueValues = Pick<
+		IssueRequest,
+		'payment_method' | 'payment_time' | 'payment_point_id'
+	> & {
 		printAct: boolean;
 		payment: number | null;
 		copies?: number;
@@ -35,6 +38,8 @@
 	import IssueWorkPicker from './IssueWorkPicker.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
 	import IssuePayment from './IssuePayment.svelte';
+	import PaymentPoint from '#lib/cash/PaymentPoint.svelte';
+	import { paymentPoint } from '#lib/cash/view.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, paymentTime } from '#lib/format/date.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -208,6 +213,7 @@
 	);
 	let warranty = $state('');
 	let method = $state<PaymentMethod>('cash');
+	let point = $state<number | null>(null);
 	let time = $state<string | null>(null);
 	let paymentField = $state(0);
 	// undefined — весь остаток автоматически, null — оператор очистил поле.
@@ -328,6 +334,7 @@
 			diagnosticInvalid = false;
 			copies = printSettings.actCopies;
 			method = 'cash';
+			point = null;
 			time = null;
 			serverErrors = {};
 			failure = null;
@@ -443,6 +450,7 @@
 					paid,
 					balance,
 					amount: canCollect ? amount : 0,
+					point,
 					method,
 					time,
 					outcome
@@ -523,6 +531,7 @@
 				...(collecting
 					? {
 							payment_method: method,
+							...paymentPoint(app.cashSupported, point),
 							payment_time: paymentTime(time ?? formatTime(serverClock.now()))
 						}
 					: {}),
@@ -896,6 +905,11 @@
 					</div>
 					{#if collecting}
 						<IssuePayment bind:method bind:time disabled={busy} />
+						<PaymentPoint
+							bind:point
+							fallback={order.pickup_point_id ?? order.service_point_id}
+							disabled={busy}
+						/>
 					{/if}
 				{/if}
 				{#if owes && balance !== null}

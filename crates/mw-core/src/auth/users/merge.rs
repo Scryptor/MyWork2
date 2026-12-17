@@ -209,6 +209,13 @@ impl Core {
         // повторной отправки платежа, комментария или списания с тем же ключом.
         move_links(&tx, order_comment::Column::AuthorId, &ids, target.id).await?;
         move_links(&tx, order_payment::Column::AddedById, &ids, target.id).await?;
+        move_links(
+            &tx,
+            mw_db::entity::cash_entry::Column::UserId,
+            &ids,
+            target.id,
+        )
+        .await?;
         move_links(&tx, payment_request::Column::AddedById, &ids, target.id).await?;
         move_links(&tx, order_part::Column::AddedById, &ids, target.id).await?;
         move_links(

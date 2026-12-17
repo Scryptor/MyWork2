@@ -1,0 +1,431 @@
+<script lang="ts" module>
+	import type { CashLine } from '$api/CashLine';
+	import type { CashShift } from '$api/CashShift';
+	export type Action = { point: number } & (
+		| { kind: 'income' | 'expense' | 'transfer' | 'opening' | 'open_shift' }
+		| { kind: 'refund' | 'reverse'; source: CashLine }
+		| { kind: 'close_shift'; shift: CashShift }
+	);
+</script>
+
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import type { CashCommand } from '$api/CashCommand';
+	import type { CashOperation } from '$api/CashOperation';
+	import type { PaymentMethod } from '$api/PaymentMethod';
+	import { app } from '#lib/app/context.svelte.js';
+	import { listDictionary } from '#lib/api/catalogs.js';
+	import { cashBook, postCash } from '#lib/api/cash.js';
+	import { errorReason } from '#lib/api/client.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import { formatDate, formatFull } from '#lib/format/date.js';
+	import { formatMoney } from '#lib/format/money.js';
+	import { newDraftKey } from '#lib/intake/draft.js';
+	import { uncertainWrite, writeContext } from '#lib/orders/write-context.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import DateInput from '#lib/ui/DateInput.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
+	import MoneyInput from '#lib/ui/MoneyInput.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import Textarea from '#lib/ui/Textarea.svelte';
+	import TextInput from '#lib/ui/TextInput.svelte';
+	import { kinds, methods } from './view.js';
+
+	let {
+		action,
+		today,
+		ondone,
+		onclose
+	}: { action: Action; today: string; ondone: () => void; onclose: () => void } = $props();
+	// Параметры, показанные при открытии, остаются основанием подтверждения.
+	const initial = untrack(() => action);
+	const kind = initial.kind;
+	const source = 'source' in initial ? initial.source : null;
+	const shift = 'shift' in initial ? initial.shift : null;
+	const movement = kind === 'expense' || kind === 'income';
+	const dated = movement || kind === 'opening' || kind === 'transfer';
+	const reason = kind === 'reverse' || kind === 'refund';
+	const count = kind === 'opening' || kind === 'open_shift' || kind === 'close_shift';
+	const cancelRefund = kind === 'reverse' && source?.kind === 'refund';
+	const titles: Record<Action['kind'], string> = {
+		income: 'Приход',
+		expense: 'Расход',
+		transfer: 'Перемещение',
+		opening: 'Начальный остаток',
+		refund: 'Вернуть деньги',
+		reverse: cancelRefund ? 'Отменить возврат' : 'Отменить операцию',
+		open_shift: 'Открыть смену',
+		close_shift: 'Закрыть смену'
+	};
+	const submitLabels = {
+		...titles,
+		income: 'Записать приход',
+		expense: 'Записать расход',
+		transfer: 'Переместить',
+		opening: 'Сохранить остаток'
+	};
+	const options = (['cash', 'card', 'transfer'] as const).map((value) => ({
+		value,
+		label: methods[value]
+	}));
+	const points = $derived([
+		{ value: 0, label: 'Без точки' },
+		...app.activePoints.map((p) => ({ value: p.id, label: p.name }))
+	]);
+	const fixedPoint = $derived(app.points.find((p) => p.id === initial.point)?.name ?? 'Без точки');
+	let open = $state(true);
+	let point = $state<number | null>(
+		untrack(() =>
+			initial.point === 0 || app.activePoints.some((p) => p.id === initial.point)
+				? initial.point
+				: null
+		)
+	);
+	let target = $state<number | null>(null);
+	let day = $state<string | null>(untrack(() => today));
+	let invalidDay = $state(false);
+	let amount = $state<number | null>(kind === 'refund' ? (source?.refundable ?? null) : null);
+	let invalidAmount = $state(false);
+	let method = $state<PaymentMethod>(source?.method ?? 'cash');
+	let note = $state('');
+	let contact = $state('');
+	let category = $state<string | null>(null);
+	let categories = $state<{ value: string; label: string }[]>([]);
+	let expected = $state<number | null>(null);
+	let loadError = $state('');
+	let reload = $state(0);
+	let busy = $state(false);
+	let error = $state('');
+	let uncertain = $state.raw<CashCommand | null>(null);
+	const locked = $derived(busy || !!uncertain);
+	const allowed = $derived.by(() => {
+		if (busy) return false;
+		if (uncertain) return true;
+		if (reason && !note.trim()) return false;
+		if (kind === 'reverse') return true;
+		if (kind !== 'close_shift' && point === null) return false;
+		if (dated && (!day || invalidDay || day > today)) return false;
+		if (amount === null || invalidAmount || amount < 0 || (!count && amount === 0)) return false;
+		if (kind === 'opening' && (expected === null || amount === expected)) return false;
+		if (kind === 'transfer' && (target === null || target === point)) return false;
+		if (movement && !category) return false;
+		return !loadError;
+	});
+
+	$effect(() => {
+		if (!movement) return;
+		void reload;
+		let active = true;
+		loadError = '';
+		listDictionary(kind === 'income' ? 'cash_income' : 'cash_expense').then(
+			(values) => {
+				if (!active) return;
+				categories = values.map((v) => ({ label: v.value, value: v.value }));
+				if (!values.length)
+					loadError = 'Нет доступных статей. Добавьте их в настройках справочников.';
+			},
+			(e) => {
+				if (active) loadError = errorReason(e);
+			}
+		);
+		return () => {
+			active = false;
+		};
+	});
+	$effect(() => {
+		if (kind !== 'opening') return;
+		void reload;
+		const chosen = method;
+		const when = day;
+		const id = point;
+		expected = null;
+		loadError = '';
+		if (!when || invalidDay || when > today || id === null) return;
+		const controller = new AbortController();
+		cashBook({ from: when, to: when, point_id: id, limit: 1 }, controller.signal).then(
+			(result) => {
+				if (!controller.signal.aborted)
+					expected = result.by_method.find((row) => row.key === chosen)?.totals.opening ?? 0;
+			},
+			(e) => {
+				if (!controller.signal.aborted) loadError = errorReason(e);
+			}
+		);
+		return () => controller.abort();
+	});
+
+	function operation(): CashOperation {
+		const id = point ?? 0;
+		const value = amount ?? 0;
+		switch (initial.kind) {
+			case 'income':
+			case 'expense':
+				return {
+					kind: initial.kind,
+					point_id: id,
+					day: day ?? today,
+					method,
+					amount: value,
+					category: category ?? '',
+					contact,
+					note
+				};
+			case 'transfer':
+				return {
+					kind: 'transfer',
+					point_id: id,
+					target_point_id: target ?? 0,
+					day: day ?? today,
+					method,
+					amount: value,
+					note
+				};
+			case 'opening':
+				return {
+					kind: 'opening',
+					point_id: id,
+					day: day ?? today,
+					method,
+					expected: expected ?? 0,
+					counted: value,
+					note
+				};
+			case 'refund':
+				return {
+					kind: 'refund',
+					entry_id: initial.source.id,
+					point_id: id,
+					method,
+					expected: initial.source.refundable,
+					amount: value,
+					note
+				};
+			case 'reverse':
+				return { kind: 'reverse', entry_id: initial.source.id, note };
+			case 'open_shift':
+				return { kind: 'open_shift', point_id: id, counted: value, note };
+			case 'close_shift':
+				return {
+					kind: 'close_shift',
+					entry_id: initial.shift.entry_id,
+					expected: initial.shift.expected,
+					counted: value,
+					note
+				};
+		}
+	}
+
+	$effect(() => submitShortcut(() => void submit()));
+	const context = writeContext(() => open);
+	async function submit() {
+		if (!allowed || !context.active()) return;
+		error = '';
+		busy = true;
+		const command = uncertain ?? { request_key: newDraftKey(), operation: operation() };
+		try {
+			await postCash(command);
+			if (context.active()) ondone();
+		} catch (e) {
+			if (!context.active()) return;
+			if (uncertainWrite(e)) {
+				uncertain = command;
+			} else {
+				uncertain = null;
+				error = errorReason(e);
+				if (kind === 'opening') reload++;
+			}
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<Dialog bind:open title={titles[kind]} dismissible={!busy && !uncertain} {onclose}>
+	<div class="form">
+		{#if source}
+			<div class="source">
+				<strong>{kinds[source.kind]} № {source.id} · {formatDate(source.day)}</strong>
+				<span
+					>{source.point}{source.target_point ? ' → ' + source.target_point : ''} · {methods[
+						source.method ?? 'unknown'
+					]} · {formatMoney(Math.abs(source.amount))}</span
+				>
+				{#if source.order_id}<span>Заказ № {source.order_id} · {source.contact}</span>{/if}
+				{#if source.category}<span>{source.category} · {source.contact}</span>{/if}
+			</div>
+			{#if kind === 'refund'}
+				<Callout tone="warning"
+					>Можно вернуть до {formatMoney(source.refundable)}. Сумма «Оплачено» уменьшится. Если
+					выданный заказ оплачен не полностью, проверьте долг в заказе.</Callout
+				>
+			{:else}
+				<Callout tone="warning"
+					>{cancelRefund ? 'Сумма «Оплачено» увеличится. ' : ''}В кассе появится встречная запись за
+					сегодня. Исходная операция останется в журнале.</Callout
+				>
+			{/if}
+		{/if}
+		{#if kind === 'open_shift' || kind === 'close_shift'}
+			<strong>{fixedPoint}</strong>
+			{#if shift}
+				<div class="source">
+					<span>Открытие · {formatFull(shift.opened_at)} {shift.employee}</span>
+					<div>При открытии <strong class="num">{formatMoney(shift.opening)}</strong></div>
+					<div>
+						Движение наличных <strong class="num"
+							>{formatMoney(shift.expected - shift.opening)}</strong
+						>
+					</div>
+					<div>Ожидается <strong class="num">{formatMoney(shift.expected)}</strong></div>
+				</div>
+			{/if}
+			<p>
+				В смену входят наличные, записанные после её открытия, включая операции задним числом.
+				Пересчёт не изменит остаток кассы.
+			</p>
+		{:else if kind !== 'reverse'}
+			<div class="pair">
+				<Select
+					label={kind === 'transfer' ? 'Откуда' : 'Точка'}
+					bind:value={point}
+					items={points}
+					required
+					disabled={locked}
+				/>
+				{#if kind === 'transfer'}
+					<Select
+						label="Куда"
+						bind:value={target}
+						items={points.filter((p) => p.value !== point)}
+						required
+						disabled={locked}
+					/>
+				{:else if dated}
+					<DateInput
+						label={kind === 'opening' ? 'На начало дня' : 'Дата'}
+						bind:value={day}
+						bind:invalid={invalidDay}
+						max={today}
+						required
+						disabled={locked}
+					/>
+				{/if}
+			</div>
+			{#if kind === 'transfer'}
+				<DateInput
+					label="Дата"
+					bind:value={day}
+					bind:invalid={invalidDay}
+					max={today}
+					required
+					disabled={locked}
+				/>
+			{/if}
+			<SegmentedControl label="Способ оплаты" {options} bind:value={method} disabled={locked} />
+		{/if}
+		{#if kind === 'opening'}
+			<p>
+				Остаток к началу дня по выбранному способу <strong class="num"
+					>{expected === null ? '…' : formatMoney(expected)}</strong
+				>. В кассу попадёт только разница, без изменения прихода и расхода.
+			</p>
+		{/if}
+		{#if kind !== 'reverse'}
+			<MoneyInput
+				label={kind === 'opening'
+					? 'Фактический остаток'
+					: count
+						? 'Наличные по пересчёту'
+						: 'Сумма'}
+				bind:value={amount}
+				bind:invalid={invalidAmount}
+				max={kind === 'refund' ? source?.refundable : undefined}
+				required
+				disabled={locked}
+			/>
+		{/if}
+		{#if count && amount !== null && !invalidAmount && (shift || expected !== null)}
+			{@const difference = amount - (shift?.expected ?? expected ?? 0)}
+			<Callout tone={difference ? 'warning' : 'success'}
+				>{shift ? 'Расхождение' : 'Корректировка'}
+				<strong class="num">{formatMoney(difference)}</strong></Callout
+			>
+		{/if}
+		{#if movement}
+			<Select
+				label="Статья"
+				items={categories}
+				bind:value={category}
+				required
+				disabled={locked || !categories.length}
+			/>
+			<TextInput label="Контрагент" bind:value={contact} maxlength={500} disabled={locked} />
+		{/if}
+		<Textarea
+			label={reason ? 'Причина' : 'Примечание'}
+			bind:value={note}
+			required={reason}
+			maxlength={500}
+			disabled={locked}
+		/>
+		{#if loadError}
+			<Callout tone="danger"
+				>{loadError}{#snippet actions()}<Button onclick={() => reload++}>Повторить</Button
+					>{/snippet}</Callout
+			>
+		{/if}
+		{#if uncertain}
+			<Callout tone="warning"
+				>Сервер не подтвердил запись. Повторите этот же запрос, чтобы проверить результат без
+				дубликата, или закройте окно и сверьтесь с журналом.</Callout
+			>
+		{:else if error}
+			<Callout tone="danger">{error}</Callout>
+		{/if}
+	</div>
+	{#snippet footer()}
+		<Button disabled={busy} onclick={onclose}>{uncertain ? 'Сверить журнал' : 'Отмена'}</Button>
+		<Button
+			variant={reason ? 'danger' : 'primary'}
+			disabled={!allowed}
+			{busy}
+			onclick={() => void submit()}>{uncertain ? 'Повторить запрос' : submitLabels[kind]}</Button
+		>
+	{/snippet}
+</Dialog>
+
+<style>
+	.form,
+	.source {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
+	}
+	.pair {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-3);
+	}
+	:global([data-width='xs']) .pair {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.source {
+		padding: var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface-2);
+		gap: var(--space-1);
+		overflow-wrap: anywhere;
+	}
+	.source div {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+	p {
+		margin: 0;
+		color: var(--text-2);
+	}
+</style>

@@ -1,0 +1,810 @@
+//! Связь реальных платежей, кассы, прав и истории на SQLite и PostgreSQL.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+mod common;
+
+use chrono::Duration;
+use common::{actor_with, admin, cores, sample_new_order};
+use mw_core::{
+    CashCommand, CashFilter, CoreError, IssueRequest, NewOrder, NewOrderPayment, OrderPatch,
+};
+use mw_domain::money::Money;
+use mw_domain::payment::PaymentMethod::{Card, Cash};
+use mw_domain::permission::Permission;
+use serde_json::{Value, json};
+
+fn rub(n: i64) -> Money {
+    Money::from_rubles(n)
+}
+fn command(key: &str, operation: Value) -> CashCommand {
+    serde_json::from_value(json!({"request_key":key,"operation":operation})).unwrap()
+}
+fn movement(key: &str, point: i64, n: i64, expense: bool) -> CashCommand {
+    command(
+        key,
+        json!({"kind":if expense {"expense"} else {"income"}, "point_id":point,
+        "day":"2026-11-11","amount":rub(n), "method":if expense {"card"} else {"cash"},
+        "category":if expense {"Закупка запчастей"} else {"Прочие поступления"},
+        "contact":"Пример", "note":"Матрицы"}),
+    )
+}
+fn at(point_id: i64) -> CashFilter {
+    CashFilter {
+        point_id: Some(point_id),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn private_cash_notes_are_not_exposed_in_general_audit() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        c.post_cash(&admin(), movement("expense", 0, 200, true))
+            .await?;
+        let public = c
+            .list_audit(
+                &actor_with(&[Permission::AuditView]),
+                &Default::default(),
+                10,
+                0,
+            )
+            .await?
+            .items
+            .remove(0);
+        assert_eq!(public.summary, "Операция кассы");
+        assert!(public.details.is_none());
+        let private = c
+            .list_audit(&admin(), &Default::default(), 10, 0)
+            .await?
+            .items
+            .remove(0);
+        assert_eq!(private.details.unwrap()["note"], json!("Матрицы"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn excel_uses_all_selected_rows_and_numeric_amounts() -> Result<(), CoreError> {
+    use calamine::{Data, Reader, Xlsx, open_workbook_from_rs};
+    use std::io::Cursor;
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.post_cash(&a, movement("one", 0, 55350, false)).await?;
+        c.post_cash(&a, movement("two", 0, 8000, false)).await?;
+        c.post_cash(&a, movement("three", 0, 19550, true)).await?;
+        let file = c
+            .cash_book_xlsx(
+                &a,
+                &CashFilter {
+                    from: Some(c.now().date()),
+                    method: Some("cash".into()),
+                    limit: Some(1),
+                    offset: Some(1),
+                    ..at(0)
+                },
+            )
+            .await?;
+        assert!(file.name.starts_with("Касса"));
+        let mut book: Xlsx<Cursor<Vec<u8>>> =
+            open_workbook_from_rs(Cursor::new(file.bytes)).unwrap();
+        let data = book.worksheet_range("Операции").unwrap();
+        let col = data
+            .rows()
+            .next()
+            .unwrap()
+            .iter()
+            .position(|v| v == &Data::String("Изменение остатка".into()))
+            .unwrap();
+        assert_eq!(data.height(), 3);
+        assert_eq!(data[(1, col)], Data::Float(8000.0));
+        assert_eq!(data[(2, col)], Data::Float(55350.0));
+        let totals = book.worksheet_range("Итоги").unwrap();
+        assert!(totals.rows().any(|r| r.contains(&Data::Float(43800.0))));
+        assert!(totals.rows().any(|r| r.contains(&Data::Float(63350.0))));
+        assert!(book.worksheet_range("По способам").is_ok());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_boundary_preserves_all_rows_and_filtered_kopecks() -> Result<(), CoreError> {
+    use calamine::{Reader, Xlsx, open_workbook_from_rs};
+    use std::io::Cursor;
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        // Больше размера страницы интерфейса и одной порции кассы на сервере.
+        let mut ids = Vec::new();
+        let day = c.now().date();
+        for n in 0..515 {
+            let cmd = command(
+                &format!("entry-{n}"),
+                json!({"kind":"income","day":day,"point_id":0,"method":"cash",
+                    "amount":Money::from_kopecks(101),"category":"Продажа",
+                    "contact":if n % 2 == 0 {"Покупатель"} else {"Мастерская"},"note":""}),
+            );
+            ids.push(c.post_cash(&a, cmd).await?);
+        }
+        ids.reverse();
+        let filter = CashFilter {
+            from: Some(day),
+            to: Some(day),
+            limit: Some(500),
+            ..at(0)
+        };
+        let first = c.cash_book(&a, &filter).await?;
+        let last = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    offset: Some(500),
+                    ..filter.clone()
+                },
+            )
+            .await?;
+        assert_eq!(
+            (first.total, first.items.len(), last.items.len()),
+            (515, 500, 15)
+        );
+        assert_eq!(first.totals.income, Money::from_kopecks(52_015));
+        assert_eq!(first.totals, last.totals);
+        assert_eq!(
+            first
+                .items
+                .iter()
+                .chain(&last.items)
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+        let selected = CashFilter {
+            search: Some("пОкУпАТЕЛЬ".into()),
+            limit: Some(10),
+            offset: Some(250),
+            ..filter
+        };
+        let page = c.cash_book(&a, &selected).await?;
+        assert_eq!((page.total, page.items.len()), (258, 8));
+        assert_eq!(page.selected.income, Money::from_kopecks(26_058));
+        assert_eq!(page.totals, first.totals);
+        let file = c.cash_book_xlsx(&a, &selected).await?;
+        let mut excel: Xlsx<Cursor<Vec<u8>>> =
+            open_workbook_from_rs(Cursor::new(file.bytes)).unwrap();
+        assert_eq!(excel.worksheet_range("Операции").unwrap().height(), 259);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn payments_keep_their_point() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Выдача").await?.id;
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(100),
+                    master_user_id: Some(common::make_master(c, "Мастер ремонта").await),
+                    payment_method: Some(Cash),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let new = c
+            .update_order(
+                &a,
+                order.id,
+                order.version,
+                OrderPatch {
+                    service_point_id: Some(Some(p)),
+                    work_done: Some("Замена экрана".into()),
+                    final_price: Some(Some(rub(1000))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let issued = c
+            .issue_order_with(
+                &a,
+                new.id,
+                new.version,
+                IssueRequest {
+                    payment: Some(rub(900)),
+                    expected_paid: Some(rub(100)),
+                    payment_method: Some(Card),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.income, rub(100));
+        assert_eq!(c.cash_book(&a, &at(p)).await?.totals.income, rub(900));
+        let input = NewOrderPayment {
+            day: c.now().date(),
+            payment_point_id: Some(0),
+            payment_method: Some(Cash),
+            payment_time: None,
+            amount: rub(30),
+            received_by: "Приёмщик".into(),
+            request_key: "one".into(),
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
+        };
+        let row = c.add_order_payment(&a, new.id, input.clone()).await?;
+        c.add_order_payment(&a, new.id, input.clone()).await?;
+        assert!(
+            c.add_order_payment(
+                &a,
+                new.id,
+                NewOrderPayment {
+                    payment_point_id: Some(p),
+                    ..input
+                }
+            )
+            .await
+            .is_err()
+        );
+        let before = c.cash_book(&a, &at(0)).await?;
+        assert_eq!(before.total, 2);
+        assert_eq!(before.totals.closing, rub(130));
+        c.remove_order_payment(&a, issued.id, row.payments.last().unwrap().id)
+            .await?;
+        c.delete_order(&a, issued.id, issued.version).await?;
+        let book = c.cash_book(&a, &CashFilter::default()).await?;
+        assert_eq!(book.total, 4);
+        assert_eq!(book.totals.income, rub(1030));
+        assert_eq!(book.totals.adjustment, rub(-30));
+        assert_eq!(book.totals.closing, rub(1000));
+        assert!(book.items.iter().all(|e| e.order_id == Some(issued.id)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_operations_and_transfers() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Запад").await?.id;
+        let cashier = actor_with(&[Permission::CashView, Permission::Cash]);
+        let expense = movement("parts", p, 19550, true);
+        assert!(matches!(
+            c.cash_book(&actor_with(&[Permission::Cash]), &at(p)).await,
+            Err(CoreError::Forbidden(Permission::CashView))
+        ));
+        assert!(matches!(
+            c.post_cash(&cashier, expense.clone()).await,
+            Err(CoreError::Forbidden(Permission::CashManage))
+        ));
+        c.post_cash(&cashier, movement("first", p, 55350, false))
+            .await?;
+        c.post_cash(&cashier, movement("second", p, 8000, false))
+            .await?;
+        let (one, two) = tokio::join!(c.post_cash(&a, expense.clone()), c.post_cash(&a, expense));
+        assert_eq!(one?, two?);
+        assert!(
+            c.post_cash(&a, movement("parts", p, 100, true))
+                .await
+                .is_err()
+        );
+        let book = c.cash_book(&a, &at(p)).await?;
+        assert_eq!(book.total, 3);
+        assert_eq!(book.totals.closing, rub(43800));
+        assert_eq!(book.totals.expense, rub(19550));
+        assert_eq!(
+            book.by_method
+                .iter()
+                .find(|r| r.key == "cash")
+                .unwrap()
+                .totals
+                .closing,
+            rub(63350)
+        );
+        let transfer = c
+            .post_cash(
+                &a,
+                command(
+                    "move",
+                    json!({"kind":"transfer","day":"2026-11-11",
+            "point_id":p,"target_point_id":0,"method":"cash","amount":rub(5000),"note":"В центр"}),
+                ),
+            )
+            .await?;
+        let net = c.cash_book(&a, &CashFilter::default()).await?;
+        assert_eq!(net.totals, book.totals);
+        assert_eq!(net.by_point.len(), 2);
+        assert_eq!(c.cash_book(&a, &at(p)).await?.totals.closing, rub(38800));
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.transfer, rub(5000));
+        let reason = json!({"kind":"reverse","entry_id":transfer,"note":"Ошиблись точкой"});
+        c.post_cash(&a, command("cancel", reason.clone())).await?;
+        assert!(c.post_cash(&a, command("cancel2", reason)).await.is_err());
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.closing, rub(0));
+        let reversed = c
+            .cash_book(&a, &CashFilter::default())
+            .await?
+            .items
+            .remove(0);
+        assert_eq!(reversed.related_id, Some(transfer));
+        assert_eq!((reversed.point_id, reversed.target_point_id), (0, Some(p)));
+        assert_eq!(reversed.amount, rub(-5000));
+        t.clock.advance(Duration::days(1));
+        let day = c.now().date();
+        let next = CashFilter {
+            from: Some(day),
+            to: Some(day),
+            ..at(p)
+        };
+        let balance = json!({"kind":"opening","point_id":p,"day":day,"method":"cash","expected":rub(63350),"counted":rub(64000),"note":"Пересчитали"});
+        c.post_cash(&a, command("carry", balance.clone())).await?;
+        assert!(c.post_cash(&a, command("stale", balance)).await.is_err());
+        let current = c.cash_book(&a, &next).await?;
+        assert_eq!(current.totals.opening, rub(44450));
+        assert_eq!(current.totals.closing, rub(44450));
+        assert_eq!(current.totals.income, rub(0));
+        let limited = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    category: Some("Прочие поступления".into()),
+                    limit: Some(1),
+                    ..at(p)
+                },
+            )
+            .await?;
+        assert_eq!(limited.items.len(), 1);
+        assert_eq!(limited.total, 2);
+        assert_eq!(limited.selected.income, rub(63350));
+        assert_eq!(limited.totals.closing, rub(44450));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_commands_leave_no_journal_or_movement() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        for bad in [
+            movement("zero", 0, 0, false),
+            movement("missing", 888, 200, true),
+            command(
+                "date",
+                json!({"kind":"expense","point_id":0,"day":"2026-11-12","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+            ),
+            command(
+                "wrong",
+                json!({"kind":"income","point_id":0,"day":"2026-11-11","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+            ),
+            command(
+                "same",
+                json!({"kind":"transfer","point_id":0,"target_point_id":0,"day":"2026-11-11","amount":rub(1),"method":"cash","note":""}),
+            ),
+        ] {
+            assert!(c.post_cash(&a, bad).await.is_err());
+        }
+        let result = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(100),
+                    payment_point_id: Some(888),
+                    ..sample_new_order()
+                },
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(c.cash_book(&a, &at(0)).await?.total, 0);
+        assert_eq!(c.about_totals(&a).await?, (0, 0));
+    }
+    Ok(())
+}
+
+fn refund(key: &str, entry: i64, n: i64, remaining: i64) -> CashCommand {
+    command(
+        key,
+        json!({"kind":"refund","entry_id":entry,"method":"card","point_id":0,
+        "amount":rub(n),"expected":rub(remaining),"note":"Клиент отказался от части работ"}),
+    )
+}
+
+#[tokio::test]
+async fn partial_refund_and_reversal() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(1000),
+                    payment_method: Some(Cash),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let source = c.cash_book(&a, &at(0)).await?.items.remove(0);
+        assert_eq!(source.refundable, rub(1000));
+        t.clock.advance(Duration::days(1));
+        let manager = actor_with(&[Permission::CashView, Permission::CashManage]);
+        let request = refund("refund", source.id, 300, 1000);
+        assert!(matches!(
+            c.post_cash(&manager, request.clone()).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert!(
+            c.post_cash(&a, refund("too-much", source.id, 1100, 1000))
+                .await
+                .is_err()
+        );
+        let id = c.post_cash(&a, request.clone()).await?;
+        assert_eq!(c.post_cash(&a, request).await?, id);
+        assert!(
+            c.post_cash(&a, refund("stale", source.id, 100, 1000))
+                .await
+                .is_err()
+        );
+        let p = c.list_order_payments(&a, o.id).await?;
+        assert_eq!(p.paid, rub(700));
+        assert_eq!(p.prepayment, rub(700));
+        assert_eq!(p.payments[1].reversal_of, Some(p.payments[0].id));
+        assert_eq!(c.get_order(&a, o.id).await?.prepayment, rub(700));
+        for row in &p.payments {
+            assert!(c.remove_order_payment(&a, o.id, row.id).await.is_err());
+        }
+        let current = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    from: Some(c.now().date()),
+                    ..at(0)
+                },
+            )
+            .await?;
+        assert_eq!(current.totals.opening, rub(1000));
+        assert_eq!(current.totals.expense, rub(300));
+        assert_eq!(current.items[0].amount, rub(-300));
+        assert!(current.items[0].can_reverse);
+        let all = c.cash_book(&a, &at(0)).await?;
+        assert_eq!(all.items[1].refundable, rub(700));
+        assert_eq!(
+            c.receipts_report(&a, None, None, None).await?.totals.total,
+            rub(1000)
+        );
+        let undo = |key| {
+            command(
+                key,
+                json!({"kind":"reverse","entry_id":id,"note":"Деньги остались в кассе"}),
+            )
+        };
+        assert!(matches!(
+            c.post_cash(&manager, undo("reverse")).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        c.post_cash(&a, undo("reverse")).await?;
+        assert!(matches!(
+            c.post_cash(&manager, undo("reverse")).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert!(c.post_cash(&a, undo("reverse2")).await.is_err());
+        let p = c.list_order_payments(&a, o.id).await?;
+        assert_eq!(p.paid, rub(1000));
+        assert_eq!(p.prepayment, rub(1000));
+        assert_eq!(c.receipts_report(&a, None, None, None).await?.days.len(), 1);
+        let all = c.cash_book(&a, &at(0)).await?;
+        assert!(!all.items[1].can_reverse);
+        assert_eq!(all.items[2].refundable, rub(1000));
+        assert_eq!(all.totals.closing, rub(1000));
+        let (r, s) = tokio::join!(
+            c.post_cash(&a, refund("left", source.id, 900, 1000)),
+            c.post_cash(&a, refund("right", source.id, 900, 1000))
+        );
+        assert_ne!(r.is_ok(), s.is_ok());
+        assert_eq!(c.get_order(&a, o.id).await?.paid, rub(100));
+        c.post_cash(&a, refund("last", source.id, 100, 100)).await?;
+        assert_eq!(c.get_order(&a, o.id).await?.paid, Money::ZERO);
+        let data = tempfile::tempdir().unwrap();
+        mw_core::health::verify(c.db(), data.path()).await?;
+        assert!(
+            c.post_cash(&a, refund("extra", source.id, 1, 0))
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refund_respects_settlement_and_reissue() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let master = common::make_master(c, "Мастер смены").await;
+        for debt in [false, true] {
+            let o = c
+                .create_order(
+                    &a,
+                    NewOrder {
+                        master_user_id: Some(master),
+                        ..sample_new_order()
+                    },
+                )
+                .await?;
+            let o = c
+                .update_order(
+                    &a,
+                    o.id,
+                    o.version,
+                    OrderPatch {
+                        work_done: Some("Диагностика".into()),
+                        final_price: Some(Some(rub(if debt { 1500 } else { 1000 }))),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let issued = c
+                .issue_order_with(
+                    &a,
+                    o.id,
+                    o.version,
+                    IssueRequest {
+                        payment: Some(rub(1000)),
+                        payment_method: Some(Cash),
+                        expected_paid: Some(rub(0)),
+                        settlement: debt.then_some(mw_core::IssueSettlement {
+                            kind: mw_core::IssueDecision::Collectible,
+                            reason: None,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let entry = c.cash_book(&a, &at(0)).await?.items[0].id;
+            c.post_cash(&a, refund(&format!("issue-{entry}"), entry, 300, 1000))
+                .await?;
+            let after = c.get_order(&a, o.id).await?;
+            let totals = after.settlement.as_ref().unwrap().totals(
+                after.final_price,
+                after.urgency_fee,
+                after.discount,
+                after.paid,
+            )?;
+            assert_eq!(after.paid, rub(700));
+            assert_eq!(after.prepayment, Money::ZERO);
+            assert_eq!(totals.needs_review, !debt);
+            assert_eq!(
+                c.debt_report(&a).await?.total,
+                rub(if debt { 800 } else { 0 })
+            );
+            let ready = common::status_id_by_name(c, "Готов").await;
+            let back = c.change_status(&a, o.id, issued.version, ready).await?;
+            assert_eq!(back.prepayment, rub(700));
+            let again = c
+                .issue_order_with(
+                    &a,
+                    o.id,
+                    back.version,
+                    IssueRequest {
+                        payment: Some(rub(if debt { 800 } else { 300 })),
+                        payment_method: Some(Cash),
+                        expected_paid: Some(rub(700)),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            assert_eq!(again.final_price, Some(again.paid));
+            c.delete_order(&a, o.id, again.version).await?;
+            assert!(
+                c.post_cash(&a, refund(&format!("removed-{entry}"), entry, 1, 700))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn payment_with_no_method_cannot_be_refunded_as_cash() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(500),
+                    payment_method: None,
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let row = c.cash_book(&a, &at(0)).await?.items.remove(0);
+        assert_eq!(row.method, None);
+        assert_eq!(row.refundable, Money::ZERO);
+        assert!(
+            c.post_cash(&a, refund("unknown", row.id, 100, 500))
+                .await
+                .is_err()
+        );
+        assert_eq!(c.get_order(&a, order.id).await?.paid, rub(500));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_unverified_payment_requires_review() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let book = c.cash_book(&a, &CashFilter::default()).await?;
+        let old = book.items.iter().find(|r| r.order_id == Some(5)).unwrap();
+        assert!(book.estimated && old.estimated);
+        assert_eq!(old.refundable, Money::ZERO);
+        assert!(
+            c.post_cash(&a, refund("old", old.id, 10, 500))
+                .await
+                .is_err()
+        );
+        assert_eq!(c.cash_book(&a, &CashFilter::default()).await?, book);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn carried_balances_separate_network_methods_and_both_sides_of_transfers()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Центр").await?.id;
+        c.post_cash(&a, movement("first", p, 900, false)).await?;
+        c.post_cash(&a, movement("second", p, 350, false)).await?;
+        c.post_cash(&a, movement("third", 0, 100, true)).await?;
+        c.create_order(
+            &a,
+            NewOrder {
+                prepayment: rub(75),
+                ..sample_new_order()
+            },
+        )
+        .await?;
+        let day = c.now().date();
+        let parts = command(
+            "send",
+            json!({"kind":"transfer","day":day,"point_id":p,"target_point_id":0,
+            "method":"cash","amount":rub(250),"note":"На запчасти"}),
+        );
+        c.post_cash(&a, parts).await?;
+        t.clock.advance(Duration::days(1));
+        let next = c.now().date();
+        let period = CashFilter {
+            from: Some(next),
+            ..Default::default()
+        };
+        let book = c.cash_book(&a, &period).await?;
+        assert_eq!(book.total, 0);
+        assert!(book.by_employee.is_empty() && book.by_category.is_empty());
+        assert_eq!(book.totals.opening, rub(1225));
+        assert_eq!(book.totals.closing, rub(1225));
+        assert_eq!(book.selected, Default::default());
+        for (group, key, value) in [
+            (&book.by_method, "unknown", 75),
+            (&book.by_method, "card", -100),
+            (&book.by_method, "cash", 1250),
+            (&book.by_point, "0", 225),
+            (&book.by_point, &p.to_string(), 1000),
+        ] {
+            let item = group.iter().find(|r| r.key == key).unwrap();
+            assert_eq!(item.totals.opening, rub(value));
+            assert_eq!(item.totals.opening, item.totals.closing);
+        }
+        let count = command(
+            "recount",
+            json!({"kind":"opening","day":next,"point_id":0,"method":"cash",
+            "expected":rub(250),"counted":rub(225),"note":""}),
+        );
+        c.post_cash(&a, count).await?;
+        let here = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    from: Some(next),
+                    ..at(0)
+                },
+            )
+            .await?;
+        assert_eq!(here.total, 1);
+        assert_eq!(here.totals.opening, rub(200));
+        assert_eq!(here.totals.adjustment, Money::ZERO);
+        assert_eq!(here.by_point.len(), 1);
+        assert_eq!(c.cash_book(&a, &period).await?.totals.opening, rub(1200));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shift_counts_only_cash() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Касса 2").await?.id;
+        let cashier = actor_with(&[Permission::CashView, Permission::Cash]);
+        let open = |key, point| {
+            command(
+                key,
+                json!({"kind":"open_shift","point_id":point,"counted":rub(5000),"note":""}),
+            )
+        };
+        assert!(
+            c.post_cash(&actor_with(&[Permission::CashView]), open("no-right", 0))
+                .await
+                .is_err()
+        );
+        let (left, right) = tokio::join!(
+            c.post_cash(&cashier, open("open", 0)),
+            c.post_cash(&cashier, open("duplicate", 0))
+        );
+        assert_ne!(left.is_ok(), right.is_ok());
+        let id = left.or(right)?;
+        c.post_cash(&a, open("other", p)).await?;
+        c.post_cash(&a,command("carry",json!({"kind":"opening","point_id":0,"day":c.now().date(),"method":"cash","expected":rub(0),"counted":rub(5000),"note":""}))).await?;
+        c.post_cash(&a, movement("card", 0, 200, true)).await?;
+        let shift = c.cash_book(&a, &at(0)).await?.shift.unwrap();
+        assert_eq!(shift.expected, rub(5000));
+        assert_eq!(shift.opening, rub(5000));
+        assert_eq!(shift.entry_id, id);
+        t.clock.advance(Duration::days(1));
+        c.post_cash(&a, movement("later", 0, 250, false)).await?;
+        let move_id=c.post_cash(&a,command("move",json!({"kind":"transfer","day":c.now().date(),"method":"cash","amount":rub(1000),"point_id":0,"target_point_id":p,"note":""}))).await?;
+        assert_eq!(
+            c.cash_book(&a, &at(p)).await?.shift.unwrap().expected,
+            rub(6000)
+        );
+        assert_eq!(
+            c.cash_book(&a, &at(0)).await?.shift.unwrap().expected,
+            rub(4250)
+        );
+        let close = |key, expected| {
+            command(
+                key,
+                json!({"kind":"close_shift","entry_id":id,"expected":rub(expected),"counted":rub(4200),"note":"Проверить разницу"}),
+            )
+        };
+        assert!(c.post_cash(&cashier, close("stale", 5000)).await.is_err());
+        let closed = c.post_cash(&cashier, close("end", 4250)).await?;
+        assert_eq!(c.post_cash(&cashier, close("end", 4250)).await?, closed);
+        assert!(c.post_cash(&cashier, close("again", 4250)).await.is_err());
+        c.post_cash(
+            &a,
+            command(
+                "cancel-move",
+                json!({"kind":"reverse","entry_id":move_id,"note":"Ошибка передачи"}),
+            ),
+        )
+        .await?;
+        assert_eq!(
+            c.cash_book(&a, &at(p)).await?.shift.unwrap().expected,
+            rub(5000)
+        );
+        let after = c.cash_book(&a, &at(0)).await?;
+        assert!(after.shift.is_none());
+        let row = after.items.iter().find(|r| r.id == closed).unwrap();
+        assert_eq!(row.counted, Some(rub(4200)));
+        assert_eq!(row.expected, Some(rub(4250)));
+        assert_eq!(row.amount, Money::ZERO);
+        assert_eq!(after.totals.closing, rub(5050));
+        c.post_cash(&a, open("second", 0)).await?;
+        assert!(c.post_cash(&cashier, close("old", 4250)).await.is_err());
+        assert!(
+            c.cash_book(&a, &CashFilter::default())
+                .await?
+                .shift
+                .is_none()
+        );
+    }
+    Ok(())
+}

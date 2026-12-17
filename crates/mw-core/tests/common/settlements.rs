@@ -95,6 +95,7 @@ pub async fn pay_after_verification(core: &Core) -> Result<(), CoreError> {
         &admin(),
         5,
         mw_core::NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             day: core.now().date(),
             amount: Money::from_rubles(300),

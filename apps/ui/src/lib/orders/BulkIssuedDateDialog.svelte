@@ -14,6 +14,9 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
+	import PaymentPoint from '#lib/cash/PaymentPoint.svelte';
+	import { paymentPoint } from '#lib/cash/view.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { remaining } from './view.js';
 
 	let {
@@ -40,6 +43,7 @@
 		due: number | null;
 		amount: number | null;
 		method: PaymentMethod;
+		point: number | null;
 		time: string;
 		invalid: boolean;
 		collectible: boolean;
@@ -57,6 +61,7 @@
 				due: remaining(order, order.paid),
 				amount: null,
 				method: 'cash',
+				point: null,
 				time,
 				collectible: false,
 				invalid: false
@@ -89,6 +94,7 @@
 				if (canCash && r.amount) {
 					request.payment = r.amount;
 					request.payment_method = r.method;
+					Object.assign(request, paymentPoint(app.cashSupported, r.point));
 					request.payment_time = paymentTime(r.time);
 				}
 				return [r.order.id, request];
@@ -149,6 +155,10 @@
 				</div>
 				{#if canCash && row.amount && !row.invalid}
 					<PaymentFields bind:method={row.method} bind:time={row.time} />
+					<PaymentPoint
+						bind:point={row.point}
+						fallback={row.order.details?.pickup_point_id ?? row.order.service_point_id}
+					/>
 				{/if}
 				{#if !row.invalid && left(row) > 0}
 					<Checkbox

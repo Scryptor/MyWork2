@@ -5,6 +5,7 @@ pub mod assignment_assignee;
 pub mod assignment_notice;
 pub mod attachment;
 pub mod audit_log;
+pub mod cash_entry;
 pub mod client;
 pub mod client_phone;
 pub mod device;

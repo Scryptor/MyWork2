@@ -99,6 +99,9 @@ pub(crate) fn usage_target(kind: DictionaryKind) -> UsageTarget {
         DictionaryKind::ClientSource => ("clients", "source", false),
         DictionaryKind::ClientPart => ("orders", "client_part", false),
         DictionaryKind::PartType => ("stock_items", "part_type", false),
+        DictionaryKind::CashIncome | DictionaryKind::CashExpense => {
+            ("cash_entries", "category", false)
+        }
     };
     UsageTarget {
         table,
@@ -155,6 +158,13 @@ impl Core {
             Permission::OrdersCreate,
             Permission::OrdersEdit,
         ])?;
+        // Статья в операции — снимок, не ссылка на текущий справочник.
+        if matches!(
+            kind,
+            DictionaryKind::CashIncome | DictionaryKind::CashExpense
+        ) {
+            return Ok(Vec::new());
+        }
         let target = usage_target(kind);
         // Повторы с разным регистром (из MyWork 2) — один ключ на несколько значений: счёт у каждого.
         let mut ids_by_key: HashMap<String, Vec<i64>> = HashMap::new();

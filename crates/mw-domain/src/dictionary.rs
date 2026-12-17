@@ -14,6 +14,8 @@ code_enum! {
         Master => "master",
         ClientSource => "client_source",
         Warranty => "warranty",
+        CashIncome => "cash_income",
+        CashExpense => "cash_expense",
     }
 }
 
@@ -33,6 +35,8 @@ impl DictionaryKind {
             Self::Master => "Мастера",
             Self::ClientSource => "Откуда узнали",
             Self::Warranty => "Гарантия",
+            Self::CashIncome => "Статьи прихода",
+            Self::CashExpense => "Статьи расхода",
         }
     }
 }
@@ -136,6 +140,22 @@ pub const DEFAULT_DICTIONARY: &[(DictionaryKind, &[&str])] = &[
     ),
     (DictionaryKind::Master, &[]),
     (
+        DictionaryKind::CashIncome,
+        &["Прочие поступления", "Продажа", "Внесение средств"],
+    ),
+    (
+        DictionaryKind::CashExpense,
+        &[
+            "Закупка запчастей",
+            "Аренда",
+            "Зарплата",
+            "Доставка",
+            "Расходники",
+            "Реклама",
+            "Прочие расходы",
+        ],
+    ),
+    (
         DictionaryKind::ClientSource,
         &[
             "Рекомендация",
@@ -220,6 +240,16 @@ mod tests {
 
     #[test]
     fn dictionary_kinds_roundtrip_and_defaults_are_unique() {
+        for (code, item) in [
+            ("cash_expense", "Закупка запчастей"),
+            ("cash_income", "Прочие поступления"),
+        ] {
+            assert!(
+                DEFAULT_DICTIONARY
+                    .iter()
+                    .any(|(k, values)| k.as_str() == code && values.contains(&item))
+            );
+        }
         for (kind, values) in DEFAULT_DICTIONARY {
             assert_eq!(kind.as_str().parse::<DictionaryKind>().unwrap(), *kind);
             let mut v = values.to_vec();

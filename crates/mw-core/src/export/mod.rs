@@ -3,6 +3,7 @@
 use crate::CoreError;
 use mw_domain::validation::FieldError;
 
+mod cash;
 pub(crate) mod clients;
 pub(crate) mod contacts;
 pub(crate) mod orders;

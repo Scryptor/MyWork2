@@ -56,6 +56,7 @@
 		children?: Snippet;
 	} = $props();
 	const t = ru.order.payments;
+	const linked = $derived(new Set(payments?.payments.map((p) => p.reversal_of)));
 	const labels = ru.settlement;
 	// Запись платежа меняет расчёт без новой версии. Правка самой цены меняет версию заказа.
 	const settlement = $derived(
@@ -249,7 +250,8 @@
 			{#each payments.payments as p (p.id)}
 				<li>
 					<span class="num"
-						><time datetime={p.day}
+						>{#if p.reversal_of != null}{p.amount < 0 ? 'Возврат' : 'Отмена возврата'} ·
+						{/if}<time datetime={p.day}
 							>{dateText(p.day)}{p.payment_time
 								? ' ' + formatPaymentTime(p.payment_time)
 								: ''}</time
@@ -257,7 +259,7 @@
 						· <strong>{formatMoney(p.amount)}</strong>{p.received_by ? ' · ' + p.received_by : ''} · {t
 							.methods[p.payment_method ?? 'unknown']}</span
 					>
-					{#if editable}
+					{#if editable && p.reversal_of == null && !linked.has(p.id)}
 						<IconButton
 							size="sm"
 							icon={Trash2}

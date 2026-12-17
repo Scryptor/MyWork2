@@ -130,6 +130,10 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::OrderPart::export_all(&cfg)?;
     mw_core::OrderParts::export_all(&cfg)?;
     mw_core::NewOrderPayment::export_all(&cfg)?;
+    mw_core::CashBook::export_all(&cfg)?;
+    mw_core::CashFilter::export_all(&cfg)?;
+    mw_core::CashCommand::export_all(&cfg)?;
+    mw_core::CashPosted::export_all(&cfg)?;
     mw_core::PaymentStatusRequest::export_all(&cfg)?;
     mw_core::PaymentStatus::export_all(&cfg)?;
     mw_core::OrderPayment::export_all(&cfg)?;

@@ -318,6 +318,7 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
             .add_order_comment(&author, order.id, comment.clone())
             .await?;
         let payment = NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: None,
             expected_decision: None,
@@ -331,6 +332,19 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
         let payments = c
             .add_order_payment(&author, order.id, payment.clone())
             .await?;
+        let expense = mw_core::CashCommand {
+            request_key: "petty-cash".into(),
+            operation: mw_core::CashOperation::Expense {
+                day: c.now().date(),
+                point_id: 0,
+                method: mw_domain::payment::PaymentMethod::Cash,
+                amount: Money::from_rubles(10),
+                category: "Расходники".into(),
+                contact: String::new(),
+                note: String::new(),
+            },
+        };
+        let expense_id = c.post_cash(&author, expense.clone()).await?;
         let stock = c
             .create_stock_item(
                 &author,
@@ -370,6 +384,10 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
         ));
         let token = c.login(&keep.login, "обновлённый", "").await?.token;
         let actor = c.authenticate(&token).await?;
+        assert_eq!(c.post_cash(&actor, expense).await?, expense_id);
+        let cash = c.cash_book(&actor, &Default::default()).await?;
+        assert_eq!(cash.total, 2);
+        assert!(cash.items.iter().all(|l| l.employee == "Витя"));
         let received = c.get_order(&actor, order.id).await?.received_by.unwrap();
         assert_eq!(
             (received.user_id, received.name.as_str()),

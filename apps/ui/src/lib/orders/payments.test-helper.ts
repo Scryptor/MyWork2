@@ -3,6 +3,7 @@ import type { OrderPayment } from '$api/OrderPayment';
 import type { OrderPayments } from '$api/OrderPayments';
 
 export const payment: OrderPayment = {
+	reversal_of: null,
 	id: 8,
 	day: '2026-11-18',
 	payment_method: null,

@@ -71,6 +71,22 @@ it('a day in another year includes the year; an empty receiver has no separator'
 	expect(screen.getByRole('listitem')).toHaveTextContent(/^18.11.2025 · 1 500 ₽ · Не указан$/);
 });
 
+it('возврат и его отмена подписаны, удалить исходный платёж или связанные записи нельзя', () => {
+	show(
+		150_000,
+		true,
+		sums(
+			payment,
+			{ ...payment, id: 9, amount: -30_000, reversal_of: 8 },
+			{ ...payment, id: 10, amount: 30_000, reversal_of: 9 }
+		)
+	);
+	const list = screen.getAllByRole('listitem');
+	expect(list[1]).toHaveTextContent('Возврат');
+	expect(list[2]).toHaveTextContent('Отмена возврата');
+	expect(screen.queryByRole('button', { name: 'Удалить платёж' })).toBeNull();
+});
+
 it('overpayment shows «Переплата»', () => {
 	show(90_000);
 	expect(screen.getByRole('region', { name: 'Деньги' })).toHaveTextContent('Переплата 600 ₽');

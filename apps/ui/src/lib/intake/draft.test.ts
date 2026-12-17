@@ -932,6 +932,15 @@ describe('Дата приёма', () => {
 	});
 });
 
+it('сохраняет выбор кассы отдельно от точки заказа и скрывает его для старой версии сервера', () => {
+	const draft = filled({ prepayment: 15000, paymentPointId: 0 });
+	const next = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);
+	expect(toNewOrder(next, 3, true)).toMatchObject({ service_point_id: 3, payment_point_id: 0 });
+	expect(toNewOrder(next, 3, false)).not.toHaveProperty('payment_point_id');
+	expect(attemptOf(next)).not.toBe(attemptOf({ ...next, paymentPointId: 3 }));
+	expect(toNewOrder({ ...next, prepayment: null }, 3, true)).not.toHaveProperty('payment_point_id');
+});
+
 it('сохраняет способ и время внесения предоплаты в черновике', () => {
 	const draft = filled({ prepayment: 12345, paymentMethod: 'transfer', paymentTime: '8:17' });
 	const restored = parseDraft(JSON.stringify(draft), SETTINGS, STATUS_LIST);

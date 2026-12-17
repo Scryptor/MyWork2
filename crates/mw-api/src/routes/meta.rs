@@ -23,6 +23,7 @@ pub(super) async fn server_info(
 ) -> Result<Json<ServerInfo>, ApiError> {
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
+        cash_ledger: true,
         vps_id: state.config.vps_id.clone(),
         app: "mw".into(),
         version: mw_domain::product_version().into(),

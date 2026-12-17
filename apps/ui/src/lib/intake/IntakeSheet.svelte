@@ -32,6 +32,7 @@
 	} from '#lib/format/date.js';
 	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
+	import PaymentPoint from '#lib/cash/PaymentPoint.svelte';
 	import type { Client } from '$api/Client';
 	import type { DictionaryKind } from '$api/DictionaryKind';
 	import type { Order } from '$api/Order';
@@ -813,7 +814,7 @@
 		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
-		const request = toNewOrder(form, point);
+		const request = toNewOrder(form, point, app.cashSupported);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
 		const job = intakePrintJob(
@@ -1299,6 +1300,11 @@
 							}
 							disabled={intake.submitting}
 							error={errors.paymentTime}
+						/>
+						<PaymentPoint
+							bind:point={draft.paymentPointId}
+							fallback={point}
+							disabled={intake.submitting}
 						/>
 					{/if}
 				</Section></Card

@@ -57,6 +57,7 @@ fn tables() -> Vec<Table> {
         table(order_comment::Entity),
         table(order_payment::Entity),
         table(payment_request::Entity),
+        table(cash_entry::Entity),
         table(order_part::Entity),
         table(returned_part_request::Entity),
         table(order_tracking::Entity),

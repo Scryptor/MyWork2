@@ -1555,6 +1555,7 @@ impl Core {
                 actor,
                 id,
                 PaymentRow {
+                    payment_point_id: request.payment_point_id,
                     day: now.date(),
                     payment_method: request.payment_method,
                     payment_time: request.payment_time,

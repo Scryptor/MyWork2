@@ -107,6 +107,7 @@ fn last_payment_method() -> Expr {
     use order_payment::Column as P;
     // Тот же приоритет дня, известного времени и номера, что в payment_sums_by_order.
     payments(false)
+        .and_where(Expr::col(P::ReversalOf).is_null())
         .column(P::PaymentMethod)
         .order_by(P::Day, Order::Desc)
         .order_by_with_nulls(P::PaymentTime, Order::Desc, NullOrdering::Last)
@@ -210,6 +211,7 @@ pub(super) fn apply(
         Field::Prepayment => paid(true),
         Field::Paid => paid(false),
         Field::PrepaidOn | Field::LastPaymentOn => payments(sort.field == Field::PrepaidOn)
+            .and_where(Expr::col(order_payment::Column::ReversalOf).is_null())
             .expr(Expr::col(order_payment::Column::Day).max())
             .take()
             .into(),

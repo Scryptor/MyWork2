@@ -39,6 +39,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
 	},
 	{ id: 'assignments', label: ru.roles.groups.assignments, permissions: ['assignments_use'] },
 	{ id: 'reports', label: ru.roles.groups.reports, permissions: ['reports_view', 'data_export'] },
+	{ id: 'cash', label: ru.roles.groups.cash, permissions: ['cash_view', 'cash_manage'] },
 	{
 		id: 'settings',
 		label: ru.roles.groups.settings,

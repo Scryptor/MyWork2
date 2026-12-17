@@ -3,6 +3,8 @@
 	import type { NewOrderPayment } from '$api/NewOrderPayment';
 	import type { PaymentMethod } from '$api/PaymentMethod';
 	import PaymentFields from '#lib/ui/PaymentFields.svelte';
+	import PaymentPoint from '#lib/cash/PaymentPoint.svelte';
+	import { paymentPoint } from '#lib/cash/view.js';
 	import type { Order } from '$api/Order';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
@@ -60,6 +62,7 @@
 	let amount = $state<number | null>(null);
 	let receivedBy = $state('');
 	let method = $state<PaymentMethod>('cash');
+	let point = $state<number | null>(null);
 	let time = $state('');
 	let invalidDay = $state(false);
 	let invalidAmount = $state(false);
@@ -86,6 +89,7 @@
 			max = isoDay(now);
 			time = formatTime(now);
 			method = 'cash';
+			point = null;
 			day = max;
 			amount = !prepayment && balance !== null && balance > 0 ? balance : null;
 			receivedBy = app.me.open_mode ? '' : app.me.name;
@@ -142,6 +146,7 @@
 				amount,
 				received_by: receivedBy.trim(),
 				payment_method: method,
+				...paymentPoint(app.cashSupported, point),
 				payment_time: paymentTime(time)
 			});
 			open = false;
@@ -239,6 +244,7 @@
 			disabled={busy || checkOnly}
 			error={errors.payment_time}
 		/>
+		<PaymentPoint bind:point fallback={order.service_point_id} disabled={busy || checkOnly} />
 		<Combobox
 			id={uid + '-received_by'}
 			label={t.receivedBy}

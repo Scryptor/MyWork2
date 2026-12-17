@@ -34,7 +34,14 @@ async fn upgrade_marks_only_issued_orders_from_the_old_catalog_once() -> Result<
         let payments = order_payment::Entity::find().order_by_asc(order_payment::Column::Id);
         let before = (
             history.clone().all(&db).await?,
-            payments.clone().all(&db).await?,
+            // Старая схема ещё не знает ссылок возврата. Сравниваем все поля платежа.
+            order_payment::Entity::find()
+                .from_raw_sql(sea_orm::Statement::from_string(
+                    db.get_database_backend(),
+                    "SELECT *, CAST(NULL AS BIGINT) AS reversal_of FROM order_payments ORDER BY id",
+                ))
+                .all(&db)
+                .await?,
         );
         mw_db::migrate(&db).await?;
         assert_eq!(before, (history.all(&db).await?, payments.all(&db).await?));

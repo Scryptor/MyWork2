@@ -13,6 +13,10 @@ use utoipa::{IntoParams, ToSchema};
 /// Сведения о сервере; доступны без входа.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
 pub struct ServerInfo {
+    /// Доступны журнал кассы и выбор точки платежа.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub cash_ledger: bool,
     /// Постоянный идентификатор установки из мастера VPS.
     #[serde(default)]
     #[schema(required = true)]

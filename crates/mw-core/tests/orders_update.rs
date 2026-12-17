@@ -365,6 +365,7 @@ async fn an_edit_after_a_payment_keeps_the_recounted_prepayment() -> Result<(), 
                 &admin(),
                 o.id,
                 mw_core::NewOrderPayment {
+                    payment_point_id: None,
                     expected_version: None,
                     expected_paid: None,
                     expected_decision: None,

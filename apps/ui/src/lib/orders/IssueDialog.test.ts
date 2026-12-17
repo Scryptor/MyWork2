@@ -13,6 +13,9 @@ const required = vi.hoisted(() => [] as string[]);
 const me = vi.hoisted(() => ({ user_id: 3, open_mode: false, name: 'Тестова Анна Александровна' }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
+		cashSupported: true,
+		activePoints: [{ id: 7, name: 'Выдача' }],
+		points: [{ id: 7, name: 'Выдача' }],
 		can,
 		me,
 		settings: {
@@ -23,6 +26,15 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 }));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
+
+it('показывает место выдачи и позволяет выбрать кассу без точки', async () => {
+	const { ui, onissue } = show(0, 100000, { pickup_point_id: 7 });
+	const point = screen.getByRole('combobox', { name: 'Точка оплаты' });
+	expect(point).toHaveTextContent('Выдача');
+	await outcome(ui, 'Без точки', 'Точка оплаты');
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment_point_id: 0 }));
+});
 
 it('число копий действует только для текущей выдачи', async () => {
 	const { ui, onissue } = show();

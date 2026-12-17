@@ -172,7 +172,9 @@ fn field_patch(kind: DictionaryKind, value: String) -> Option<FieldPatch> {
             work_done: v,
             ..Default::default()
         }),
-        DictionaryKind::Master => return None,
+        DictionaryKind::Master | DictionaryKind::CashIncome | DictionaryKind::CashExpense => {
+            return None;
+        }
         DictionaryKind::ClientPart => order(OrderPatch {
             client_part: Some(v),
             ..Default::default()
@@ -214,6 +216,13 @@ impl Core {
         term_field: &'static str,
     ) -> Result<u64, CoreError> {
         crate::dictionaries::refuse_closed(kind)?;
+        // Статья сохраняется на момент операции. Уже записанные суммы и пояснения неизменны.
+        if matches!(
+            kind,
+            DictionaryKind::CashIncome | DictionaryKind::CashExpense
+        ) {
+            return Ok(0);
+        }
         let target = usage_target(kind);
         // Имена берутся только из статической таблицы `usage_target`.
         let sql = format!(

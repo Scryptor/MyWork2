@@ -85,6 +85,10 @@ impl AuditEntry {
     /// дополняет запись только у тех, кто видит склад или полный журнал.
     pub(crate) fn for_reader(row: audit_log::Model, actor: &Actor) -> Self {
         let mut entry = Self::from(row);
+        if entry.action == "cash.recorded" && !actor.permissions().contains(Permission::CashView) {
+            entry.summary = "Операция кассы".to_owned();
+            entry.details = None;
+        }
         if matches!(
             entry.action.as_str(),
             "order.part_added" | "order.part_returned"

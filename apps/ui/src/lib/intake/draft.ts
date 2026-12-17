@@ -11,6 +11,7 @@ import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
 import type { ClientPhone } from '$api/ClientPhone';
 import type { PaymentMethod } from '$api/PaymentMethod';
+import { paymentPoint } from '#lib/cash/view.js';
 import type { NewOrder } from '$api/NewOrder';
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
@@ -98,6 +99,7 @@ export interface IntakeDraft {
 	estimateTo: number | null;
 	prepayment: number | null;
 	paymentMethod: PaymentMethod;
+	paymentPointId: number | null;
 	paymentTime: string;
 	paymentTimeEdited: boolean;
 	warranty: string;
@@ -188,6 +190,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		estimateFrom: null,
 		estimateTo: null,
 		prepayment: null,
+		paymentPointId: null,
 		paymentMethod: 'cash',
 		paymentTime: '',
 		paymentTimeEdited: false,
@@ -376,6 +379,7 @@ export function parseDraft(
 		estimateFrom: readMoney(o, 'estimateFrom'),
 		estimateTo: readMoney(o, 'estimateTo'),
 		prepayment: readMoney(o, 'prepayment'),
+		paymentPointId: o.paymentPointId === 0 ? 0 : positiveId(o.paymentPointId),
 		paymentMethod:
 			o.paymentMethod === 'card' || o.paymentMethod === 'transfer' ? o.paymentMethod : 'cash',
 		paymentTime: time,
@@ -452,7 +456,7 @@ export function lateAnswer(
 /** What a «Принять» of the draft asks the server for, as text: the order without its point and photos. */
 export function attemptOf(d: IntakeDraft): string {
 	// Сохраняем вид попытки из прежних версий. Снимки в сравнении формы не участвуют.
-	return JSON.stringify({ ...toNewOrder(d, null), attachment_draft: null });
+	return JSON.stringify({ ...toNewOrder(d, null, true), attachment_draft: null });
 }
 
 /**
@@ -687,7 +691,11 @@ export function finishClientName(d: IntakeDraft): boolean {
  * The order the draft becomes; text trimmed (except the password), money in kopecks. The key of the
  * draft is the key of the attempt, and the photos of the draft go with it when it has any.
  */
-export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
+export function toNewOrder(
+	d: IntakeDraft,
+	pointId: number | null,
+	cashSupported = false
+): NewOrder {
 	const partnerNumber = d.partnerOrderNumber.trim();
 	const phones = d.phones
 		.map((p) => ({ phone: phoneDigits(p.phone), note: p.note.trim() }))
@@ -728,7 +736,11 @@ export function toNewOrder(d: IntakeDraft, pointId: number | null): NewOrder {
 		estimate_to: d.estimateTo,
 		prepayment: d.prepayment ?? 0,
 		...(d.prepayment
-			? { payment_method: d.paymentMethod, payment_time: paymentTime(d.paymentTime) }
+			? {
+					payment_method: d.paymentMethod,
+					payment_time: paymentTime(d.paymentTime),
+					...paymentPoint(cashSupported, d.paymentPointId)
+				}
 			: {}),
 		warranty: d.device?.warranty ? '' : d.warranty.trim(),
 		need_call: false,

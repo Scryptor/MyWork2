@@ -109,6 +109,8 @@ fn group_permissions(
     {
         set.insert(Permission::AssignmentsUse);
         set.insert(Permission::OrderMasterAssign);
+        set.insert(Permission::CashView);
+        set.insert(Permission::CashManage);
     }
     set
 }

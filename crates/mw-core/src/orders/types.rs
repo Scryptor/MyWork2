@@ -137,6 +137,15 @@ pub struct IssueRequest {
     #[ts(optional)]
     #[schema(nullable = false)]
     pub payment_time: Option<NaiveTime>,
+    /// Точка оплаты, 0 — без точки. По умолчанию берётся из заказа.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_point_id: Option<i64>,
     /// Сколько уже внесено к моменту подтверждения выдачи, в копейках. Сервер сверяет эту
     /// сумму с платежами заказа и при выдаче без нового платежа.
     #[serde(default, deserialize_with = "crate::patch::present")]
@@ -241,6 +250,15 @@ pub struct NewOrder {
     #[ts(optional)]
     #[schema(nullable = false)]
     pub payment_time: Option<NaiveTime>,
+    /// Точка оплаты, 0 — без точки. По умолчанию берётся из заказа.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub payment_point_id: Option<i64>,
     /// Гарантия: текст, как он печатается в акте (например, «30 дней»).
     pub warranty: String,
     /// Нужно позвонить клиенту.

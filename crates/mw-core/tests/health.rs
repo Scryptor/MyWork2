@@ -7,6 +7,29 @@ use mw_domain::money::Money;
 use sea_orm::ConnectionTrait;
 
 #[tokio::test]
+async fn inconsistent_cash_payment_is_reported_without_repair() {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let mut order = sample_new_order();
+        order.prepayment = Money::from_rubles(100);
+        t.core.create_order(&admin(), order).await.unwrap();
+        verify(t.core.db(), dir.path()).await.unwrap();
+        t.core
+            .db()
+            .execute_unprepared("UPDATE cash_entries SET amount=1")
+            .await
+            .unwrap();
+        assert!(verify(t.core.db(), dir.path()).await.is_err());
+        t.core
+            .db()
+            .execute_unprepared("DELETE FROM cash_entries")
+            .await
+            .unwrap();
+        assert!(verify(t.core.db(), dir.path()).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn inconsistent_prepayment_is_reported_without_repair() {
     for t in cores().await {
         let dir = tempfile::tempdir().unwrap();
@@ -51,6 +74,7 @@ async fn missing_payment_request_is_detected_before_restore() {
             .await
             .unwrap();
         let payment = mw_core::NewOrderPayment {
+            payment_point_id: None,
             expected_version: None,
             expected_paid: None,
             expected_decision: None,
