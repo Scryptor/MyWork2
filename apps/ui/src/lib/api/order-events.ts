@@ -1,3 +1,4 @@
+import { beginFailure } from '#lib/support/journal.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { apiUrl, request } from './client.js';
 import { getToken } from './session.js';
@@ -57,8 +58,10 @@ function subscribe(): () => void {
 		disconnect();
 		if (!getToken()) return;
 		const { signal } = (attempt = new AbortController());
-		function reconnect() {
+		const record = beginFailure('Подписка на изменения');
+		function reconnect(reason?: unknown) {
 			if (signal.aborted) return;
+			record(reason instanceof CloseEvent ? 'Соединение прервано · ' + reason.code : reason);
 			retry = setTimeout(connect, delay);
 			delay = Math.min(delay * 2, 30_000);
 		}
@@ -76,8 +79,8 @@ function subscribe(): () => void {
 				dispatch(event.data);
 			});
 			socket.addEventListener('close', reconnect, { once: true });
-		} catch {
-			reconnect();
+		} catch (error) {
+			reconnect(error);
 		}
 	}
 

@@ -234,3 +234,41 @@ fn the_first_failed_inspection_is_visible_and_reconnect_preserves_the_attempt() 
     assert_eq!(profile.phase, Phase::Activating);
     assert_eq!(profile.attempt, attempt);
 }
+
+#[tokio::test]
+async fn transfer_and_publish_have_distinct_results() {
+    let old: Reply = serde_json::from_value(data()).unwrap();
+    assert!(old.steps.is_empty());
+    let mut response = data();
+    response["ok"] = json!(false);
+    response["error"] = json!("proxy");
+    response["steps"] = json!([
+        {"message":"nginx -t · код выхода 0","failed":false,"ms":10},
+        {"message":"HTTPS 127.0.0.1:8443 · TCP · timeout","failed":true,"ms":5001}
+    ]);
+    let reply: Reply = serde_json::from_value(response).unwrap();
+    let events = diagnostics::capture(async {
+        diagnostics::activated(true);
+        reply.record("publish");
+    })
+    .await;
+    assert!(!events[0].0 && events[0].1.contains("Перенос"));
+    assert!(!events[1].0 && events[1].1.contains("nginx -t"));
+    assert!(events[2].0 && events[2].1.contains("TCP") && events[2].1.contains("5001"));
+    assert_eq!(reply.success().err().unwrap(), "publish_failed");
+}
+
+#[tokio::test]
+async fn connection_errors_keep_stage_and_os_cause() {
+    let events = diagnostics::capture(async {
+        for step in ["SSH", "SFTP", "HTTPS с рабочего места"] {
+            diagnostics::failure(step, &std::io::Error::from_raw_os_error(13));
+        }
+    })
+    .await;
+    for ((failed, text), stage) in events.iter().zip(["SSH", "SFTP", "HTTPS с рабочего места"])
+    {
+        assert!(*failed && text.contains(stage) && text.contains("13"));
+    }
+    assert_eq!(events.len(), 3);
+}

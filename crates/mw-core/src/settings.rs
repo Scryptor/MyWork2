@@ -383,6 +383,7 @@ pub(crate) async fn follow_dictionary_value(
 pub(crate) struct CachedSettings {
     pub(crate) base: AppSettings,
     general: Schedule,
+    pub(crate) support_scope: String,
 }
 
 impl CachedSettings {
@@ -390,6 +391,7 @@ impl CachedSettings {
         Ok(Self {
             base,
             general: Schedule::load(tx, None).await?,
+            support_scope: crate::support::ensure_scope(tx).await?,
         })
     }
 

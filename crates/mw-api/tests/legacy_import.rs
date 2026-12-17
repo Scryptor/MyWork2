@@ -106,6 +106,15 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
     for t in apis(Listen::Loopback).await {
         let src = fixture(0).await;
         assert_eq!(t.get(CURRENT, None).await.body, Value::Null, "{}", t.label);
+        let invalid = t.send(Method::POST, START, None, Some(json!({}))).await;
+        assert_eq!(invalid.status, 400);
+        let id_before = invalid.headers["x-mw-request-id"].to_str().unwrap();
+        let body = json!({"request_ids":[id_before]});
+        let diagnostics = "/api/v1/support/diagnostics";
+        let before = t
+            .send(Method::POST, diagnostics, None, Some(body.clone()))
+            .await;
+        assert_eq!(before.body["entries"][0]["request_id"], id_before);
         let check = t
             .send(
                 Method::POST,
@@ -142,12 +151,24 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
         let job = wait_finished(&t, &mut token).await;
         assert!(job["error"].is_null(), "{}: {job}", t.label);
         assert_eq!(job["percent"], 100);
+        assert_eq!(
+            started.headers["x-mw-support-scope"],
+            check.headers["x-mw-support-scope"]
+        );
+        assert_ne!(
+            started.headers["x-mw-support-scope"],
+            t.get("/api/v1/server-info", None).await.headers["x-mw-support-scope"]
+        );
         let id = job["import_id"].as_i64().expect("номер импорта");
         let token = match token {
             Some(token) => token,
             None => login_imported_admin(&t).await,
         };
 
+        let after = t
+            .send(Method::POST, diagnostics, Some(&token), Some(body))
+            .await;
+        assert_eq!(after.body, json!({"entries":[]}));
         let list = t.get(LIST, Some(&token)).await;
         assert_eq!(list.status, 200, "{}: {}", t.label, list.body);
         assert_eq!(list.body.as_array().unwrap().len(), 1);
@@ -431,6 +452,23 @@ async fn not_empty_database_without_replace_ends_with_a_hint() {
             t.label
         );
         assert!(job["import_id"].is_null());
+        let failed = t.get(CURRENT, None).await;
+        assert_eq!(failed.headers["x-mw-support-error"], "1");
+        let id = failed.headers["x-mw-request-id"].to_str().unwrap();
+        let details = t
+            .send(
+                Method::POST,
+                "/api/v1/support/diagnostics",
+                None,
+                Some(json!({"request_ids":[id]})),
+            )
+            .await;
+        assert!(
+            details.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("/legacy-import/current")
+        );
         // После ошибки можно начать заново.
         let again = t.send(Method::POST, START, None, Some(body)).await;
         assert_eq!(again.status, 202, "{}: {}", t.label, again.body);

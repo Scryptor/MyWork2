@@ -224,26 +224,33 @@ pub(crate) async fn recover(data: &Path) -> Result<(), String> {
             p.phase == Phase::Active && p.id == pending.installation && valid_id(&pending.attempt)
         })
         .ok_or(UNKNOWN)?;
-    let remote = Controller::default().remote(&profile).await?;
-    let reply = remote.inspect(true).await?;
-    match pending.recovery(&reply)? {
-        Recovery::Cancel => pending.cancel(data, &remote).await,
-        Recovery::Confirm => {
-            if let Err(error) = pending.verify(data).await {
-                if reply.step == "export_ready" {
-                    return pending.cancel(data, &remote).await;
+    super::diagnostics::attempt(
+        &profile.id.clone(),
+        "Продолжение возврата",
+        async {
+            let remote = Controller::default().remote(&profile).await?;
+            let reply = remote.inspect(true).await?;
+            match pending.recovery(&reply)? {
+                Recovery::Cancel => pending.cancel(data, &remote).await,
+                Recovery::Confirm => {
+                    if let Err(error) = pending.verify(data).await {
+                        if reply.step == "export_ready" {
+                            return pending.cancel(data, &remote).await;
+                        }
+                        return Err(error);
+                    }
+                    pending.finish(data, &remote).await
                 }
-                return Err(error);
+                Recovery::Commit => {
+                    pending.verify(data).await?;
+                    pending.commit(data)?;
+                    let _ = remote.run(&pending.attempt, "cleanup").await;
+                    Ok(())
+                }
             }
-            pending.finish(data, &remote).await
-        }
-        Recovery::Commit => {
-            pending.verify(data).await?;
-            pending.commit(data)?;
-            let _ = remote.run(&pending.attempt, "cleanup").await;
-            Ok(())
-        }
-    }
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -269,29 +276,32 @@ pub(crate) async fn vps_return_local(
     }
     // До остановки сервера убеждаемся, что и при аварии сможем завершить
     // передачу через SSH с закреплённым ключом и прежними реквизитами.
-    let remote = Controller::default().remote(&profile).await?;
-    let mut pending = Return::new(profile.id)?;
-    remote
-        .stage(
-            &pending.attempt,
-            &serde_json::json!({
-                "install_id": pending.installation, "operation_id": pending.attempt,
-            }),
-        )
-        .await?;
-    state.job(&net, token.as_deref(), &operation_id).await?;
-    pending.save(data)?;
-    let copied = pending.download(data, &remote).await.and_then(|()| {
-        pending.confirming = true;
-        pending.save(data)
-    });
-    if let Err(error) = copied {
-        pending.cancel(data, &remote).await?;
-        return Err(error);
-    }
-    pending.finish(data, &remote).await?;
-    crate::system::restart_app(app);
-    Ok(())
+    super::diagnostics::attempt(&profile.id.clone(), "Возврат с VPS", async {
+        let remote = Controller::default().remote(&profile).await?;
+        let mut pending = Return::new(profile.id)?;
+        remote
+            .stage(
+                &pending.attempt,
+                &serde_json::json!({
+                    "install_id": pending.installation, "operation_id": pending.attempt,
+                }),
+            )
+            .await?;
+        state.job(&net, token.as_deref(), &operation_id).await?;
+        pending.save(data)?;
+        let copied = pending.download(data, &remote).await.and_then(|()| {
+            pending.confirming = true;
+            pending.save(data)
+        });
+        if let Err(error) = copied {
+            pending.cancel(data, &remote).await?;
+            return Err(error);
+        }
+        pending.finish(data, &remote).await?;
+        crate::system::restart_app(app);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

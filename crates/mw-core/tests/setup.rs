@@ -41,10 +41,21 @@ async fn setup_is_not_required_when_the_database_already_has_an_order() -> Resul
 async fn an_import_marks_setup_done() -> Result<(), CoreError> {
     for t in cores().await {
         assert!(t.core.setup_required().await?, "{}", t.label);
+        assert_eq!(
+            setting_value(&t.core, "support_scope")
+                .await
+                .as_str()
+                .unwrap()
+                .len(),
+            32
+        );
+        let old_scope = t.core.support_scope();
+        assert_eq!(t.core.clone().support_scope(), old_scope);
         t.core
             .import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
             .await?;
         assert!(!t.core.setup_required().await?, "{}", t.label);
+        assert_ne!(t.core.support_scope(), old_scope);
         assert_eq!(
             setting_value(&t.core, "setup_done").await,
             true,

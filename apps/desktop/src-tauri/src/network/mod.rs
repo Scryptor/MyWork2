@@ -766,6 +766,13 @@ impl Session {
         if let Some(previous) = old
             && previous != &peer.pin
         {
+            crate::support::network(
+                true,
+                format!(
+                    "TLS {} · сохранённый отпечаток {previous}, получен {}",
+                    peer.address, peer.pin
+                ),
+            );
             if self.active(&peer.address) {
                 return Err(format!(
                     "{CHANGED} Для сброса вернитесь к локальной базе с отметкой «Забыть сертификат этой мастерской»."
@@ -817,9 +824,13 @@ impl Session {
 pub(crate) async fn inspect_workshop(
     net: State<'_, Arc<Network>>,
     address: String,
+    support_id: Option<String>,
 ) -> Result<Candidate, String> {
-    let peer = vps::inspect(address.trim()).await?;
-    net.state.lock().await.inspect(peer)
+    crate::support::connection(support_id.as_deref(), async {
+        let peer = vps::inspect(address.trim()).await?;
+        net.state.lock().await.inspect(peer)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -839,10 +850,14 @@ pub(crate) async fn use_workshop(
     code: String,
     pin: Option<String>,
     manual: Option<bool>,
+    support_id: Option<String>,
 ) -> Result<(), String> {
     let _mode = net.change_mode()?;
-    net.select_workshop(&address, &code, pin.as_deref(), manual.unwrap_or(false))
-        .await?;
+    crate::support::connection(
+        support_id.as_deref(),
+        net.select_workshop(&address, &code, pin.as_deref(), manual.unwrap_or(false)),
+    )
+    .await?;
     crate::system::restart_app(app);
     Ok(())
 }

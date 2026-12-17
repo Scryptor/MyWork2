@@ -72,6 +72,11 @@ impl crate::Core {
         if actor.user_id().is_none() {
             return Err(CoreError::Unauthenticated);
         }
+        self.check_support_access(actor)
+    }
+
+    /// Для локального режима без входа HTTP-слой уже проверил доступ владельца.
+    pub fn check_support_access(&self, actor: &Actor) -> Result<(), CoreError> {
         actor.require(Permission::SettingsManage)?;
         actor.require(Permission::UsersManage)
     }

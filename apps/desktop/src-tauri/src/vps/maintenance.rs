@@ -107,10 +107,14 @@ macro_rules! maintenance {
             state: Manager<'_>,
             token: Option<String>,
             operation_id: String,
+            support_id: Option<String>,
         ) -> Result<Status, String> {
-            state
-                .maintenance(&net, token.as_deref(), &operation_id, $step)
-                .await
+            diagnostics::attempt(
+                diagnostics::request_id(support_id.as_deref(), &operation_id),
+                $step,
+                state.maintenance(&net, token.as_deref(), &operation_id, $step),
+            )
+            .await
         }
     };
 }
@@ -135,18 +139,21 @@ pub(crate) async fn vps_export_certificate(
         return Err("denied".into());
     }
     let root = p.root.as_deref().ok_or("publish_failed")?;
-    let r = state.remote(&p).await?;
-    let reply = r.manage(&p.id, "export_ca").await?;
-    check_certificate(&reply.ca_data.ok_or("publish_failed")?, root)?;
-    let Some(dest) = destination(app, "MyWork-VPS.cer").await? else {
-        return Ok(false);
-    };
-    state.job(&net, token.as_deref(), &operation_id).await?;
-    let mut temp =
-        tempfile::NamedTempFile::new_in(dest.parent().ok_or("invalid")?).map_err(|_| "no_space")?;
-    temp.write_all(root).map_err(|_| "no_space")?;
-    temp.persist_noclobber(dest).map_err(|_| "no_space")?;
-    Ok(true)
+    diagnostics::attempt(&operation_id, "Экспорт сертификата", async {
+        let r = state.remote(&p).await?;
+        let reply = r.manage(&p.id, "export_ca").await?;
+        check_certificate(&reply.ca_data.ok_or("publish_failed")?, root)?;
+        let Some(dest) = destination(app, "MyWork-VPS.cer").await? else {
+            return Ok(false);
+        };
+        state.job(&net, token.as_deref(), &operation_id).await?;
+        let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("invalid")?)
+            .map_err(|_| "no_space")?;
+        temp.write_all(root).map_err(|_| "no_space")?;
+        temp.persist_noclobber(dest).map_err(|_| "no_space")?;
+        Ok(true)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -165,39 +172,43 @@ pub(crate) async fn vps_download_backup(
     let Some(dest) = destination(app, "MyWork-VPS.tar").await? else {
         return Ok(false);
     };
-    let r = state.remote(&p).await?;
-    state.job(&net, token.as_deref(), &operation_id).await?;
-    let attempt = new_id()?;
-    r.stage(
-        &attempt,
-        &serde_json::json!({"install_id":p.id,"operation_id":attempt}),
-    )
-    .await?;
-    let reply = r.run(&attempt, "export_backup").await?;
-    let result = async {
-        if reply.install_id != p.id {
-            return Err("wrong_server".into());
-        }
-        let dir = tempfile::tempdir_in(dest.parent().ok_or("invalid")?).map_err(|_| "no_space")?;
-        let tmp = dir.path().join("backup.tar");
-        let archive = format!("{}/backup.tar", remote::directory(&attempt)?);
-        r.session
-            .download_file(&archive, &tmp)
-            .await
-            .map_err(|_| "backup_failed")?;
-        let path = tmp.clone();
-        let size = reply.size.ok_or("backup_failed")?;
-        let digest = reply.sha256.ok_or("backup_failed")?;
-        tokio::task::spawn_blocking(move || verify_archive(&path, size, &digest))
-            .await
-            .map_err(|_| "backup_failed")??;
+    diagnostics::attempt(&operation_id, "Скачивание копии", async {
+        let r = state.remote(&p).await?;
         state.job(&net, token.as_deref(), &operation_id).await?;
-        std::fs::hard_link(&tmp, dest).map_err(|_| "backup_failed")?;
-        Ok(true)
-    }
-    .await;
-    let _ = r.run(&attempt, "cleanup").await;
-    result
+        let attempt = new_id()?;
+        r.stage(
+            &attempt,
+            &serde_json::json!({"install_id":p.id,"operation_id":attempt}),
+        )
+        .await?;
+        let reply = r.run(&attempt, "export_backup").await?;
+        let result = async {
+            if reply.install_id != p.id {
+                return Err("wrong_server".into());
+            }
+            let dir =
+                tempfile::tempdir_in(dest.parent().ok_or("invalid")?).map_err(|_| "no_space")?;
+            let tmp = dir.path().join("backup.tar");
+            let archive = format!("{}/backup.tar", remote::directory(&attempt)?);
+            r.session
+                .download_file(&archive, &tmp)
+                .await
+                .map_err(|_| "backup_failed")?;
+            let path = tmp.clone();
+            let size = reply.size.ok_or("backup_failed")?;
+            let digest = reply.sha256.ok_or("backup_failed")?;
+            tokio::task::spawn_blocking(move || verify_archive(&path, size, &digest))
+                .await
+                .map_err(|_| "backup_failed")??;
+            state.job(&net, token.as_deref(), &operation_id).await?;
+            std::fs::hard_link(&tmp, dest).map_err(|_| "backup_failed")?;
+            Ok(true)
+        }
+        .await;
+        let _ = r.run(&attempt, "cleanup").await;
+        result
+    })
+    .await
 }
 
 impl Profile {
@@ -237,7 +248,13 @@ pub(crate) async fn vps_maintain(
     }
     let _task = state.task.try_lock().map_err(|_| "busy")?;
     net.vps_access(Some(&token), p.transfer, &p.id).await?;
-    if let Err(problem) = p.renew(&net, &state).await {
+    if let Err(problem) = diagnostics::attempt(
+        &p.id.clone(),
+        "Обновление сертификата",
+        p.renew(&net, &state),
+    )
+    .await
+    {
         *locked(&state.active) = None;
         p.problem = Some(problem);
         p.save(net.vps_dir())?;
@@ -265,51 +282,63 @@ pub(super) async fn resume_with(net: &Network, supplied: Option<Remote>) -> Resu
     let Some(transport) = peer.vps.as_ref().filter(|v| v.id() == p.id) else {
         return Ok(());
     };
-    let state = Controller::default();
-    match transport {
-        Transport::Private { tunnel, .. }
-            if p.phase == Phase::Activating
-                && p.transfer
-                && tunnel.proof == p.proof
-                && tunnel.port == p.api_port =>
-        {
-            let r = match supplied {
-                Some(r) => r,
-                None => state.remote(&p).await?,
-            };
-            let current = r.inspect(true).await?;
-            if current.busy {
-                return Err("busy".into());
-            }
-            use install::Continuation;
-            match p.continuation(&current, true) {
-                Continuation::Activate => {
-                    r.run(&p.attempt, "activate").await?;
+    let setup = p.phase == Phase::Activating
+        && p.transfer
+        && matches!(transport, Transport::Private { .. });
+    let id = p.id.clone();
+    let resume = diagnostics::attempt(&id, "Возобновление VPS", async {
+        let state = Controller::default();
+        match transport {
+            Transport::Private { tunnel, .. }
+                if p.phase == Phase::Activating
+                    && p.transfer
+                    && tunnel.proof == p.proof
+                    && tunnel.port == p.api_port =>
+            {
+                let r = match supplied {
+                    Some(r) => r,
+                    None => state.remote(&p).await?,
+                };
+                let current = r.inspect(true).await?;
+                if current.busy {
+                    return Err("busy".into());
                 }
-                Continuation::Connect if current.step == "verify" || !current.ok => {
-                    r.manage(&p.id, "restart").await?;
+                use install::Continuation;
+                match p.continuation(&current, true) {
+                    Continuation::Activate => {
+                        r.run(&p.attempt, "activate").await?;
+                    }
+                    Continuation::Connect if current.step == "verify" || !current.ok => {
+                        r.manage(&p.id, "restart").await?;
+                    }
+                    Continuation::Connect => {}
+                    _ => return Err("wrong_server".into()),
                 }
-                Continuation::Connect => {}
-                _ => return Err("wrong_server".into()),
+                p.private_peer(&r)
+                    .verify_vps()
+                    .await
+                    .map_err(|_| "needs_connection")?;
+                diagnostics::activated(p.transfer);
+                p.phase = Phase::Active;
+                p.problem = None;
+                p.save(net.vps_dir())
             }
-            p.private_peer(&r)
-                .verify_vps()
-                .await
-                .map_err(|_| "needs_connection")?;
-            p.phase = Phase::Active;
-            p.problem = None;
-            p.save(net.vps_dir())
+            Transport::Public { root, .. }
+                if p.root.as_ref() == Some(root)
+                    && p.remembered
+                    && p.phase == Phase::Active
+                    && p.published
+                    && p.expires
+                        .is_some_and(|end| end <= mw_core::SystemClock.now_utc().timestamp()) =>
+            {
+                p.renew(net, &state).await
+            }
+            _ => Ok(()),
         }
-        Transport::Public { root, .. }
-            if p.root.as_ref() == Some(root)
-                && p.remembered
-                && p.phase == Phase::Active
-                && p.published
-                && p.expires
-                    .is_some_and(|end| end <= mw_core::SystemClock.now_utc().timestamp()) =>
-        {
-            p.renew(net, &state).await
-        }
-        _ => Ok(()),
+    });
+    if setup {
+        crate::support::setup_attempt(&id, resume).await
+    } else {
+        resume.await
     }
 }

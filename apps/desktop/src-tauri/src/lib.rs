@@ -13,6 +13,7 @@ mod network;
 mod order_file;
 pub mod print;
 mod recovery;
+mod support;
 pub mod system;
 mod updates;
 mod vps;
@@ -127,6 +128,9 @@ pub fn run() {
             guard
         }
     };
+    if let Some(dir) = &log_dir {
+        support::initialize(dir);
+    }
     install_crash_report(log_dir.map(|dir| dir.join(CRASH_FILE)));
     tracing::info!("MyWork {} для компьютера", mw_server::product_version());
 
@@ -149,6 +153,8 @@ pub fn run() {
         .manage(std::sync::Arc::new(vps::Controller::default()))
         .manage(updates::Updates::new(previous))
         .invoke_handler(tauri::generate_handler![
+            support::support_append,
+            support::support_read,
             print::list_printers,
             print::print_format,
             print::printer_dpi,
@@ -209,6 +215,7 @@ pub fn run() {
                 Start::Ready { data_dir, log_dir } => {
                     tracing::info!("папка данных {}", data_dir.display());
                     if let Err(e) = open(app, &data_dir) {
+                        support::app(true, format!("Ошибка запуска MyWork · {e}"));
                         if let Some(error) = e.downcast_ref::<mw_server::ServerError>()
                             && recovery::can_offer(&data_dir, error)
                         {
@@ -274,6 +281,7 @@ pub fn run() {
 fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let ui_dir = app.path().resource_dir()?.join("ui");
     let running = tauri::async_runtime::block_on(launch::start(data_dir, &ui_dir))?;
+    tauri::async_runtime::block_on(support::started(&running.network, &running.url));
     let url: Url = running.url.parse()?;
     let profile = running.profile;
     app.manage(running.network.clone());
@@ -474,6 +482,7 @@ fn write_crash(path: &Path, info: &std::panic::PanicHookInfo<'_>) {
     let backtrace = std::backtrace::Backtrace::force_capture();
     let entry = format!("{CRASH_MARK}{when} сбой программы: {info}\n{backtrace}\n\n");
     let _ = append_crash(path, &entry, CRASH_LIMIT);
+    support::crash(&entry);
 }
 
 /// Дописывает запись в файл сбоев не больше `limit` байт: если не помещается, отбрасываются самые старые
@@ -604,6 +613,8 @@ mod tests {
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",
                 "dialog:allow-open",
+                "allow-support-append",
+                "allow-support-read",
                 "allow-list-printers",
                 "allow-print-format",
                 "allow-printer-dpi",

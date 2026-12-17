@@ -11,6 +11,8 @@ use serde_json::json;
 
 #[tokio::test]
 async fn logs_never_contain_passwords_tokens_or_search_text() {
+    server_diagnostics_require_current_permissions_and_selected_requests().await;
+    invalid_request_id_is_replaced_and_local_owner_can_export().await;
     let logs = capture_logs();
     let mut secrets = vec![
         TEST_PASSWORD.to_owned(),
@@ -51,4 +53,161 @@ async fn logs_never_contain_passwords_tokens_or_search_text() {
         text.contains("/api/v1/auth/me"),
         "запросы всё же журналируются"
     );
+}
+
+const SUPPORT: &str = "/api/v1/support/diagnostics";
+const REQUEST_ID: &str = "x-mw-request-id";
+const ID: &str = "0123456789abcdef0123456789abcdef";
+
+async fn report(t: &common::TestApi, token: Option<&str>, ids: Vec<&str>) -> common::TestResponse {
+    t.send(
+        Method::POST,
+        SUPPORT,
+        token,
+        Some(json!({"request_ids": ids})),
+    )
+    .await
+}
+
+async fn server_diagnostics_require_current_permissions_and_selected_requests() {
+    use mw_domain::permission::Permission::{SettingsManage, UsersManage};
+    use sea_orm::ConnectionTrait;
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let scope = t.get("/api/v1/server-info", None).await.headers["x-mw-support-scope"].clone();
+        assert_eq!(scope.as_bytes().len(), 32);
+        assert_eq!(
+            t.get("/api/v1/vps/access", Some(&admin)).await.headers["x-mw-support-scope"],
+            scope
+        );
+        assert_eq!(
+            t.get("/api/v1/unknown", None).await.headers["x-mw-support-scope"],
+            scope
+        );
+        let manager = t
+            .token_with("Старший", &[SettingsManage, UsersManage])
+            .await;
+        let mut req = common::get_with_host("/api/v1/clients", "localhost");
+        req.headers_mut().insert(REQUEST_ID, ID.parse().unwrap());
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {admin}").parse().unwrap());
+        t.core
+            .db()
+            .execute_unprepared("ALTER TABLE clients RENAME TO lost_clients")
+            .await
+            .unwrap();
+        let r = t.request(req).await;
+        let info = t.get("/api/v1/server-info", None).await;
+        t.core
+            .db()
+            .execute_unprepared("ALTER TABLE lost_clients RENAME TO clients")
+            .await
+            .unwrap();
+        assert_eq!(info.status, 500);
+        let info_id = info.headers[REQUEST_ID].to_str().unwrap();
+        let info_details = report(&t, Some(&admin), vec![info_id]).await;
+        assert!(
+            info_details.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("ошибка базы данных")
+        );
+        assert_eq!(r.status, 500);
+        assert_eq!(r.headers["x-mw-support-scope"], scope);
+        assert!(!r.body.to_string().contains("clients"));
+        assert_eq!(r.headers.get(REQUEST_ID).unwrap(), ID);
+        assert_eq!(report(&t, None, vec![ID]).await.status, 401);
+        let limited = t.token_with("Сотрудник", &[UsersManage]).await;
+        assert_eq!(report(&t, Some(&limited), vec![ID]).await.status, 403);
+        let r = report(&t, Some(&manager), vec![ID]).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let entry = &r.body["entries"][0];
+        assert_eq!(entry["request_id"], ID);
+        assert_eq!(entry["at_ms"], t.core.now_utc().timestamp_millis());
+        let message = entry["message"].as_str().unwrap();
+        assert!(message.contains("GET /api/v1/clients"), "{message}");
+        assert!(
+            message.contains("Сотрудник admin") && message.contains("№"),
+            "{message}"
+        );
+        assert!(
+            message.contains("TCP") && message.contains(":50000"),
+            "{message}"
+        );
+        assert!(
+            message.contains(mw_domain::product_version())
+                && message.contains(std::env::consts::ARCH),
+            "{message}"
+        );
+        assert!(message.contains("ошибка базы данных"), "{message}");
+        assert!(
+            message.contains(if t.label == "sqlite" {
+                "код 1"
+            } else {
+                "код 42P01"
+            }),
+            "{message}"
+        );
+        assert!(!entry.to_string().contains(&admin));
+        let other = r.headers[REQUEST_ID].to_str().unwrap();
+        assert_eq!(
+            report(&t, Some(&admin), vec![other]).await.body,
+            json!({"entries":[]})
+        );
+        assert_eq!(report(&t, Some(&admin), vec![ID; 101]).await.status, 400);
+        let role = common::role_by_name(&t.core, "Роль Старший").await;
+        let changed = t
+            .send(
+                Method::PATCH,
+                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
+                Some(&admin),
+                Some(json!({"permissions":["settings_manage"]})),
+            )
+            .await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        assert!(matches!(
+            report(&t, Some(&manager), vec![ID]).await.status,
+            401 | 403
+        ));
+    }
+}
+
+async fn invalid_request_id_is_replaced_and_local_owner_can_export() {
+    for t in apis(Listen::Loopback).await {
+        let mut req = common::get_with_host("/api/v1/orders/9999", "localhost");
+        req.headers_mut()
+            .insert(REQUEST_ID, "invalid".parse().unwrap());
+        let (r, other) = tokio::join!(t.request(req), t.get("/api/v1/clients/9999", None));
+        let id = r.headers.get(REQUEST_ID).unwrap().to_str().unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(
+            id.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        let r = report(&t, None, vec![id]).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body["entries"][0]["request_id"], id);
+        assert!(
+            r.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Без входа")
+        );
+        let other_id = other.headers[REQUEST_ID].to_str().unwrap();
+        assert_ne!(other_id, id);
+        assert!(
+            r.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("/orders/")
+        );
+        let both = report(&t, None, vec![other_id, id]).await;
+        assert_eq!(both.body["entries"].as_array().unwrap().len(), 2);
+        assert!(
+            both.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("/clients/")
+        );
+    }
 }

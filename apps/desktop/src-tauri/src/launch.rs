@@ -405,6 +405,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn startup_future_does_not_embed_the_whole_vps_setup() {
+        // Запуск входит и в кадр block_on, и в кадр вызывающей функции.
+        let task = start(Path::new("."), Path::new("."));
+        let bytes = std::mem::size_of_val(&task);
+        assert!(bytes < 128 * 1024, "Размер задачи запуска — {bytes} байт");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn serves_the_api_and_the_interface_and_stops_closing_the_database() {
         let root = tempfile::tempdir().unwrap();

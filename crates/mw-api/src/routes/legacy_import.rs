@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use mw_core::{Actor, Core, CoreError, LegacyStockState, StockImportSummary};
 use mw_legacy::{
     FolderCheck, ImportJob, ImportOptions, ImportReport, ImportReportView, LegacyError,
@@ -130,14 +131,22 @@ pub(super) async fn start_legacy_import(
 pub(super) async fn current_legacy_import(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-) -> Result<Json<Option<ImportJob>>, ApiError> {
+) -> Result<Response, ApiError> {
     local_import_allowed(&state, &actor)?;
-    Ok(Json(
-        state
-            .import
-            .current()
-            .or_else(|| state.config.interrupted_import.clone()),
-    ))
+    let snapshot = state.import.snapshot();
+    let job = snapshot
+        .job
+        .or_else(|| state.config.interrupted_import.clone());
+    let detail = snapshot
+        .detail
+        .or_else(|| job.as_ref().and_then(|job| job.error.clone()));
+    let mut response = Json(job).into_response();
+    if let Some(detail) = detail {
+        response
+            .extensions_mut()
+            .insert(crate::support::Detail(detail));
+    }
+    Ok(response)
 }
 
 /// Прошлые импорты, новые первыми (права `settings_manage` и `users_manage`).
@@ -235,6 +244,7 @@ impl Drop for FinishOnDrop {
             jobs.finish(
                 None,
                 Some("Импорт прерван внутренней ошибкой сервера".into()),
+                None,
             );
         }
     }
@@ -255,16 +265,19 @@ async fn run_import(
         Arc::new(move |stage, percent| jobs.progress(stage, percent))
     };
     options.progress = Some(progress);
-    let (import_id, error) = match mw_legacy::import_folder(&core, &actor, &options).await {
+    let (import_id, error, detail) = match mw_legacy::import_folder(&core, &actor, &options).await {
         Ok(report) => {
             let import_id = report.summary.import_id;
             write_reports(&core, data_dir, report).await;
-            (Some(import_id), None)
+            (Some(import_id), None, None)
         }
         Err(error) => {
             let message = mw_legacy::import_error_message(&error, StartedFrom::Interface);
-            // В лог — полный текст (с путём промежуточной папки), человеку — `message`.
-            tracing::warn!("импорт из интерфейса не удался: {error}");
+            let detail = crate::support_store::scrub(&match &error {
+                LegacyError::Core(error) => mw_core::support::error_detail(error),
+                error => error.to_string(),
+            });
+            tracing::warn!("импорт из интерфейса не удался: {detail}");
             // База уже записана, файлы остались в промежуточной папке: отчёт всё равно нужен.
             let import_id = match error {
                 LegacyError::FilesNotPlaced { report, .. } => {
@@ -274,14 +287,14 @@ async fn run_import(
                 }
                 _ => None,
             };
-            (import_id, Some(message))
+            (import_id, Some(message), Some(detail))
         }
     };
     guard.0 = None;
     if error.is_none() {
         tracing::info!(import_id, "импорт из интерфейса завершён");
     }
-    jobs.finish(import_id, error);
+    jobs.finish(import_id, error, detail);
 }
 
 /// Файлы отчёта, как у команды `import-legacy`. Отчёт есть и в базе (`GET /legacy-imports/{id}`),

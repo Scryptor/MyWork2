@@ -7,6 +7,17 @@ import { exportPhoneCa, setLanHttp, setPhoneHttps, setHost, pickPhonePem } from 
 afterEach(leaveDesktop);
 afterEach(clearToken);
 
+it('связывает восстановление по SSH с той же попыткой в журнале', async () => {
+	let payload: unknown;
+	mockIPC((_, args) => {
+		payload = args;
+		throw new Error('ssh_unreachable');
+	});
+	const { desktopCommand } = await import('./app.js');
+	await expect(desktopCommand('vps_unlock', { start: false })).rejects.toThrow('ssh_unreachable');
+	expect(payload).toEqual({ start: false, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+});
+
 it('передаёт параметры телефона при запуске хоста, из системного диалога берёт лишь путь', async () => {
 	const commands: [string, unknown][] = [];
 	mockIPC((command, args) => {
@@ -95,11 +106,20 @@ it('проверяет порты и передаёт PIN отдельно от 
 	await useWorkshop(address, 'ABCD', { pin: '000015' });
 	await useWorkshop(address, 'ABCD', { manual: true });
 	expect(commands).toEqual([
-		['check_network_ports', { token: 'test-session', request }],
+		[
+			'check_network_ports',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token: 'test-session', request }
+		],
 		['start_desktop_pairing', { token: 'test-session' }],
 		['desktop_pairing_active', { token: 'test-session', id: 'test-id' }],
 		['cancel_desktop_pairing', { token: 'test-session', id: 'test-id' }],
-		['use_workshop', { address, code: 'ABCD', pin: '000015' }],
-		['use_workshop', { address, code: 'ABCD', manual: true }]
+		[
+			'use_workshop',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), address, code: 'ABCD', pin: '000015' }
+		],
+		[
+			'use_workshop',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), address, code: 'ABCD', manual: true }
+		]
 	]);
 });

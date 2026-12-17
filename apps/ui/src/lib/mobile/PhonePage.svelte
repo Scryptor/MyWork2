@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
+	import { resetSupport } from '#lib/support/journal.js';
 	import { page } from '$app/state';
 	import '#lib/app/page-card.css';
 	import { ru } from '#lib/i18n/ru.js';
@@ -17,6 +18,7 @@
 	const check = $derived(page.url.searchParams.get('check') === '1');
 	let invitation = $state.raw<{ code: string | null }>();
 	function readInvitation() {
+		resetSupport();
 		if (check) {
 			discardCode();
 			invitation = undefined;

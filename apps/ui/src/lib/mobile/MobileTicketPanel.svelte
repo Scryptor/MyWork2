@@ -95,8 +95,8 @@
 		const started = Date.now();
 		const finish = beginSupport();
 
-		function failed(message: string, status?: number) {
-			if (!pollProblem) finish('qrPollingError', status);
+		function failed(message: string, status?: number, reason?: unknown) {
+			if (!pollProblem) finish('qrPollingError', status, reason);
 			pollProblem = message;
 			// Если связь восстановится, уже открытый предпросмотр останется доступен.
 			showJournal = true;
@@ -143,12 +143,12 @@
 				finish('qrClosed', status);
 			} else if (status === 404) {
 				watching = false;
-				failed(t.pollUnavailable, status);
+				failed(t.pollUnavailable, status, error);
 			} else if (error instanceof ApiError && status === 429) {
 				retryAt = Date.now() + 1000 * (error.body?.retry_after_secs ?? 60);
-				failed(t.pollLimit, status);
+				failed(t.pollLimit, status, error);
 			} else {
-				failed(t.pollFailed, status);
+				failed(t.pollFailed, status, error);
 			}
 		} finally {
 			clearTimeout(timeout);
@@ -214,7 +214,7 @@
 			if (!closed) finish(seconds ? 'qrIssued' : 'qrExpired');
 		} catch (error) {
 			problem = ticket ? t.revokeFailed : t.failed;
-			finish('qrFailed', error instanceof ApiError ? error.status : undefined);
+			finish('qrFailed', error instanceof ApiError ? error.status : undefined, error);
 		} finally {
 			busy = false;
 		}

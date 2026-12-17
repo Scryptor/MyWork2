@@ -174,6 +174,7 @@ test('проверка с телефона и сохранение журнал�
 		await expect(page.getByText('Телефон подключён', { exact: true })).toHaveCount(0);
 		await click('Журнал для поддержки');
 		const journal = page.getByRole('dialog', { name: 'Журнал для поддержки' });
+		await expect(journal.getByRole('button', { name: 'Сохранить журнал (.txt)' })).toBeEnabled();
 		const preview = await journal.getByLabel('Содержимое файла').inputValue();
 		const downloading = page.waitForEvent('download');
 		await click('Сохранить журнал (.txt)');
@@ -183,6 +184,8 @@ test('проверка с телефона и сохранение журнал�
 		expect(text).toBe(preview);
 		expect(text).toContain('Пользователь подтвердил открытие проверочной страницы');
 		expect(text).toContain('Вход · HTTP · порт 8080');
+		expect(text).toContain(link.hostname);
+		expect(text).toContain('Формат 2');
 		expect(text).not.toContain('Подтверждён вход с телефона');
 		const session = await sessionToken(page);
 		expect(session).toBeTruthy();
@@ -191,7 +194,6 @@ test('проверка с телефона и сохранение журнал�
 			link.hash.slice(1),
 			pin,
 			pin.replace('–', ''),
-			link.hostname,
 			E2E_ADMIN_LOGIN,
 			E2E_ADMIN_PASSWORD
 		]) {

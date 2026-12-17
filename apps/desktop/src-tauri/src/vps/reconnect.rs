@@ -42,7 +42,14 @@ pub(super) async fn available(peer: &Peer) -> Result<bool, String> {
     match tokio::time::timeout(std::time::Duration::from_secs(12), peer.verify_vps()).await {
         Ok(Ok(())) => Ok(true),
         Ok(Err(message)) if identity_error(&message) => Err("wrong_server".into()),
-        _ => Ok(false),
+        Ok(Err(message)) => {
+            super::diagnostics::failure("Проверка доступности", &message);
+            Ok(false)
+        }
+        Err(_) => {
+            super::diagnostics::record(true, "Проверка доступности · общий тайм-аут 12 с");
+            Ok(false)
+        }
     }
 }
 

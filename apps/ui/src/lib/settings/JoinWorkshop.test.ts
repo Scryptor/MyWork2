@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearToken, setToken } from '#lib/api/session.js';
 import { resetSession, trackQueue } from '#lib/app/session-reset.js';
-import { supportReport } from '#lib/support/journal.js';
+import { trace, withOperation, supportReport } from '#lib/support/journal.js';
 import JoinWorkshop from './JoinWorkshop.svelte';
 
 const bridge = vi.hoisted(() => ({
@@ -138,7 +138,8 @@ it('перед подключением к знакомому серверу п�
 });
 
 it('после смены сертификата в момент подключения предлагает проверку заново', async () => {
-	bridge.useWorkshop.mockRejectedValue(new Error('certificate_changed'));
+	bridge.useWorkshop.mockRejectedValue(withOperation(new Error('certificate_changed'), 'switch'));
+	trace('network', 'use_workshop · ' + address, true, 'switch');
 	start();
 	await click(paste);
 	await userEvent.type(field(addressLabel), address + '{Enter}');
@@ -149,6 +150,10 @@ it('после смены сертификата в момент подключ�
 		pin: '000123'
 	});
 	expect(bridge.forgetWorkshop).not.toHaveBeenCalled();
+	const { text } = supportReport('network', 'failure');
+	expect(text).toContain('use_workshop');
+	expect(text).toContain(address);
+	expect(text).not.toContain('000123');
 	await click('Проверить адрес');
 	expect(field(pinLabel)).toHaveValue('');
 	expect(bridge.inspectWorkshop).toHaveBeenCalledTimes(2);
@@ -192,4 +197,17 @@ it('после ручного переноса для самостоятельн
 	await userEvent.type(field(addressLabel), address);
 	await click('Проверить адрес');
 	expect(field('Код с главного компьютера')).toBeVisible();
+});
+
+it('при смене сертификата показывает в последней ошибке проверенный адрес без кода', async () => {
+	trace('network', 'inspect_workshop · ' + address, false, 'attempt');
+	bridge.inspectWorkshop.mockResolvedValue(
+		withOperation({ ...candidate, changed: true }, 'attempt')
+	);
+	start(true);
+	await userEvent.type(field(addressLabel), address + '{Enter}');
+	const { text } = supportReport('network', 'failure');
+	expect(text).toContain('inspect_workshop');
+	expect(text).toContain(address);
+	expect(text).not.toContain(candidate.code);
 });

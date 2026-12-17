@@ -1,7 +1,7 @@
 //! Один закрытый каталог на попытку. В команды попадают только имя этапа из списка
 //! и случайный идентификатор. Параметры владельца идут через SFTP либо stdin.
 use super::{
-    new_id,
+    diagnostics, new_id,
     ssh::{Output, SshSession},
     valid_id,
 };
@@ -14,11 +14,16 @@ pub(super) async fn content_name(path: &Path) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path)
         .await
+        .inspect_err(|e| diagnostics::failure("Файл переноса", e))
         .map_err(|_| "transfer_failed")?;
     let mut sha = Sha256::new();
     let mut block = vec![0u8; 65536];
     loop {
-        let n = file.read(&mut block).await.map_err(|_| "transfer_failed")?;
+        let n = file
+            .read(&mut block)
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+            .map_err(|_| "transfer_failed")?;
         if n == 0 {
             break;
         }
@@ -80,7 +85,16 @@ pub(super) struct Backup {
     pub local_time: Option<String>,
 }
 #[derive(Deserialize)]
+pub(super) struct Step {
+    message: String,
+    failed: bool,
+    ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct Reply {
+    #[serde(default)]
+    pub steps: Vec<Step>,
     pub ok: bool,
     pub install_id: String,
     pub operation_id: Option<String>,
@@ -102,6 +116,33 @@ pub(super) struct Reply {
 }
 
 impl Reply {
+    pub(super) fn record(&self, action: &str) {
+        for step in self.steps.iter().take(97) {
+            let time = step.ms.map(|n| format!(" · {n} мс")).unwrap_or_default();
+            diagnostics::record(
+                step.failed,
+                format!(
+                    "{action} · {}{time}",
+                    step.message.chars().take(1024).collect::<String>()
+                ),
+            );
+        }
+        let status = if self.busy {
+            "busy"
+        } else if self.ok {
+            "ok"
+        } else {
+            self.error.as_deref().unwrap_or("причина не передана")
+        };
+        diagnostics::record(
+            !self.ok || self.busy,
+            format!(
+                "vps.py {action} · {status} · состояние {} · этап {}",
+                self.state, self.step
+            ),
+        );
+    }
+
     pub fn success(self) -> Result<Self, String> {
         if self.busy {
             return Err("busy".into());
@@ -130,6 +171,42 @@ impl Reply {
     }
 }
 
+// В stderr оболочки могут быть секреты. Извлекаем только известные причины.
+// Команды самого установщика возвращают отдельные очищенные шаги.
+fn log_exit(label: &str, output: &Output) {
+    let mut message = format!("{label} · код выхода {}", output.status);
+    if output.status != 0 {
+        let detail = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        let cause = [
+            "permission denied",
+            "a password is required",
+            "incorrect password attempt",
+            "not in the sudoers file",
+            "not allowed to execute",
+            "command not found",
+            "no such file or directory",
+            "no space left on device",
+            "read-only file system",
+            "connection refused",
+            "timed out",
+            "operation not permitted",
+            "syntaxerror",
+            "modulenotfounderror",
+        ]
+        .into_iter()
+        .find(|text| detail.contains(text))
+        .unwrap_or(if detail.is_empty() {
+            "отсутствует"
+        } else {
+            "не удалось выделить причину"
+        });
+        message.push_str(&format!(" · stderr: {cause}"));
+    }
+    // Сначала проверяем возможность работы без пароля. Если он требуется,
+    // окончательный результат даст повтор с паролем или ошибка sudo_required.
+    diagnostics::record(output.status != 0 && label != "sudo -n -- true", message);
+}
+
 #[derive(Clone)]
 pub(super) struct Remote {
     pub session: Arc<SshSession>,
@@ -143,6 +220,7 @@ impl Remote {
             .exec("id -u", &[])
             .await
             .map_err(|_| "ssh_unreachable")?;
+        log_exit("id -u", &id);
         if id.status != 0 {
             return Err("denied".into());
         }
@@ -152,39 +230,45 @@ impl Remote {
             sudo: None,
             root,
         };
-        if !root && this.command("true").await?.status != 0 {
+        if !root && this.command("true", "true").await?.status != 0 {
             let password = password
                 .filter(|p| !p.is_empty() && !p.contains(['\n', '\r', '\0']))
                 .ok_or("sudo_required")?;
             this.sudo = Some(Zeroizing::new(format!("{password}\n")));
-            if this.command("true").await?.status != 0 {
+            if this.command("true", "true").await?.status != 0 {
                 return Err("sudo_denied".into());
             }
         }
         Ok(this)
     }
 
-    async fn command(&self, command: &str) -> Result<Output, String> {
+    async fn command(&self, action: &str, command: &str) -> Result<Output, String> {
         let prefix = match (self.root, self.sudo.is_some()) {
             (true, _) => "",
             (_, false) => "sudo -n -- ",
             _ => "sudo -k -S -p '' -- ",
         };
         let stdin = self.sudo.as_ref().map(|s| s.as_bytes()).unwrap_or_default();
-        self.session
+        let output = self
+            .session
             .exec(&format!("{prefix}{command}"), stdin)
             .await
-            .map_err(|_| "retry".into())
+            .inspect_err(|e| diagnostics::failure(action, e))
+            .map_err(|_| "retry")?;
+        log_exit(&format!("{prefix}{action}"), &output);
+        Ok(output)
     }
 
-    fn result(output: Output) -> Result<Reply, String> {
-        let reply: Reply = serde_json::from_slice(&output.stdout).map_err(|_| {
+    fn result(step: &str, output: Output) -> Result<Reply, String> {
+        let reply: Reply = serde_json::from_slice(&output.stdout).map_err(|e| {
+            diagnostics::failure("Ответ vps.py", &e);
             if output.status != 0 && !output.stderr.is_empty() {
                 "install_failed"
             } else {
                 "check_failed"
             }
         })?;
+        reply.record(step);
         if output.status != 0 && reply.ok {
             return Err("check_failed".into());
         }
@@ -195,12 +279,13 @@ impl Remote {
         // До подтверждения установки не создаём даже временную папку.
         let step = if status { "status" } else { "inspect" };
         let program = STANDARD.encode(SCRIPT);
-        let output=self.command(&format!("/usr/bin/python3 -I -B -c 'import base64; __file__=\"vps.py\"; exec(base64.b64decode(\"{program}\"))' {step}")).await?;
-        Self::result(output)
+        let output=self.command(step,&format!("/usr/bin/python3 -I -B -c 'import base64; __file__=\"vps.py\"; exec(base64.b64decode(\"{program}\"))' {step}")).await?;
+        Self::result(step, output)
     }
 
     pub async fn stage(&self, attempt: &str, request: &serde_json::Value) -> Result<(), String> {
         let folder = directory(attempt)?;
+        diagnostics::record(false, format!("SFTP · подготовка {folder}"));
         self.session.mkdir(&folder).await.map_err(|_| "retry")?;
         for (name, data) in FILES {
             self.session
@@ -239,8 +324,10 @@ impl Remote {
             return Err("invalid".into());
         }
         let dir = directory(attempt)?;
+        diagnostics::record(false, format!("vps.py {step} · попытка {attempt}"));
         let reply = Self::result(
-            self.command(&format!("/usr/bin/python3 -I -B {dir}/vps.py {step}"))
+            step,
+            self.command(step, &format!("/usr/bin/python3 -I -B {dir}/vps.py {step}"))
                 .await?,
         )?;
         reply.success()
@@ -263,6 +350,7 @@ impl Remote {
     pub async fn csr(&self, attempt: &str) -> Result<Vec<u8>, String> {
         let dir = directory(attempt)?;
         let out=self.session.exec(&format!("cd {dir} && umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=MyWork -keyout server.key -outform DER"),&[]).await.map_err(|_|"retry")?;
+        log_exit("openssl req -new -newkey ec", &out);
         if out.status != 0 || out.stdout.is_empty() || out.stdout.len() > 8192 {
             return Err("publish_failed".into());
         }
@@ -288,13 +376,26 @@ impl Remote {
         let mut pending = vec![attachments];
         let mut sent = 0;
         while let Some(folder) = pending.pop() {
-            for item in folder.read_dir().map_err(|_| "transfer_failed")? {
-                let item = item.map_err(|_| "transfer_failed")?;
-                let kind = item.file_type().map_err(|_| "transfer_failed")?;
+            for item in folder
+                .read_dir()
+                .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                .map_err(|_| "transfer_failed")?
+            {
+                let item = item
+                    .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                    .map_err(|_| "transfer_failed")?;
+                let kind = item
+                    .file_type()
+                    .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                    .map_err(|_| "transfer_failed")?;
                 if kind.is_dir() {
                     pending.push(item.path());
                 } else if kind.is_file() {
-                    let len = item.metadata().map_err(|_| "transfer_failed")?.len();
+                    let len = item
+                        .metadata()
+                        .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                        .map_err(|_| "transfer_failed")?
+                        .len();
                     if len < LARGE_FILE {
                         continue;
                     }
@@ -327,9 +428,18 @@ impl Remote {
         let mut bytes = 0;
         while let Some((source, target)) = folders.pop() {
             self.session.mkdir(&target).await.map_err(|_| "retry")?;
-            for entry in source.read_dir().map_err(|_| "transfer_failed")? {
-                let item = entry.map_err(|_| "transfer_failed")?;
-                let kind = item.file_type().map_err(|_| "transfer_failed")?;
+            for entry in source
+                .read_dir()
+                .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                .map_err(|_| "transfer_failed")?
+            {
+                let item = entry
+                    .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                    .map_err(|_| "transfer_failed")?;
+                let kind = item
+                    .file_type()
+                    .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                    .map_err(|_| "transfer_failed")?;
                 let name = item
                     .file_name()
                     .into_string()
@@ -341,7 +451,11 @@ impl Remote {
                 if kind.is_dir() {
                     folders.push((item.path(), dest));
                 } else if kind.is_file() {
-                    let len = item.metadata().map_err(|_| "transfer_failed")?.len();
+                    let len = item
+                        .metadata()
+                        .inspect_err(|e| diagnostics::failure("Файл переноса", e))
+                        .map_err(|_| "transfer_failed")?
+                        .len();
                     let reusable = if len >= LARGE_FILE && !warm.is_empty() {
                         warm.take(&content_name(&item.path()).await?)
                     } else {
@@ -367,4 +481,23 @@ impl Remote {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn passwordless_sudo_probe_does_not_report_a_failed_login() {
+    let events = diagnostics::capture(async {
+        let mut output = Output {
+            status: 1,
+            stdout: vec![],
+            stderr: b"a password is required".to_vec(),
+        };
+        log_exit("sudo -n -- true", &output);
+        log_exit("sudo -k -S -p '' -- true", &output);
+        output.status = 0;
+        log_exit("sudo -k -S -p '' -- true", &output);
+    })
+    .await;
+    assert!(!events[0].0 && events[0].1.contains("код выхода 1"));
+    assert!(events[1].0 && !events[2].0);
 }

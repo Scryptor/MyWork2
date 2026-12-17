@@ -80,6 +80,11 @@ impl Profile {
 
     /// Проверка изнутри VPS не гарантирует, что провайдер разрешил подключение извне.
     pub(super) async fn publish_to(&mut self, net: &Network, r: &Remote) -> Result<(), String> {
+        let request = crate::support::operation().unwrap_or_else(|| self.id.clone());
+        diagnostics::attempt(&request, "Публикация HTTPS", self.publish_inner(net, r)).await
+    }
+
+    async fn publish_inner(&mut self, net: &Network, r: &Remote) -> Result<(), String> {
         let attempt = new_id()?;
         let ip = self.proof.target.ip;
         let dir = remote::directory(&attempt)?;
@@ -113,7 +118,17 @@ impl Profile {
         r.stage(&attempt, &json!({"install_id":self.id,"ip":ip}))
             .await?;
         let csr = r.csr(&attempt).await?;
-        let cert = ca.issue(ip, now, &csr)?;
+        let cert = ca
+            .issue(ip, now, &csr)
+            .inspect_err(|e| diagnostics::failure("Выпуск сертификата", e))?;
+        diagnostics::record(
+            false,
+            format!(
+                "Сертификат {ip} · отпечаток {} · действует до {} (Unix)",
+                crate::network::fingerprint(&cert.der),
+                cert.expires
+            ),
+        );
         for (name, data) in [("ca.crt", root), ("server.crt", cert.der)] {
             r.session
                 .upload(&format!("{dir}/{name}"), identity::pem(&data).as_bytes())
@@ -126,7 +141,18 @@ impl Profile {
             return Err("publish_failed".into());
         }
         let peer = self.public_peer()?;
-        peer.verify_vps().await.map_err(|_| "publish_failed")?;
+        diagnostics::record(
+            false,
+            format!(
+                "HTTPS с рабочего места · {} · /api/v1/server-info",
+                peer.address
+            ),
+        );
+        peer.verify_vps()
+            .await
+            .inspect_err(|e| diagnostics::failure("HTTPS с рабочего места", e))
+            .map_err(|_| "publish_failed")?;
+        diagnostics::record(false, "HTTPS с рабочего места · мастерская подтверждена");
         net.route_vps(peer, self.transfer).await?;
         self.published = true;
         self.publish = true;
@@ -145,6 +171,7 @@ struct Installation<'a> {
 }
 impl Installation<'_> {
     fn stage(&self, p: &Profile, label: &str) -> Result<(), String> {
+        diagnostics::record(false, format!("Этап {label} · попытка {}", p.attempt));
         self.state.set(self.token, p, label);
         p.save(self.net.vps_dir())?;
         self.state.check_cancel()
@@ -230,7 +257,11 @@ impl Installation<'_> {
         p.update(&current)?;
         state.set(self.token, p, "checking");
         let private = p.private_peer(r);
-        private.verify_vps().await.map_err(|_| "ssh_forwarding")?;
+        private
+            .verify_vps()
+            .await
+            .inspect_err(|e| diagnostics::failure("Проверка мастерской по SSH", e))
+            .map_err(|_| "ssh_forwarding")?;
         if !p.transfer && locked(&state.hold).is_none() {
             *locked(&state.hold) = Some(net.reserve_vps(self.token, false).await?);
         }
@@ -238,10 +269,15 @@ impl Installation<'_> {
         p.phase = Phase::Active;
         p.problem = None;
         p.save(net.vps_dir())?;
+        diagnostics::activated(p.transfer);
         if p.publish
             && let Err(error) = p.publish_to(net, r).await
         {
             // Доступ владельца по SSH остаётся. Повторно переносить данные не требуется.
+            diagnostics::failure(
+                "Публикация не выполнена · ранее проверен доступ по SSH",
+                &error,
+            );
             p.problem = Some(error);
             p.save(net.vps_dir())?;
         }
@@ -257,11 +293,14 @@ impl Installation<'_> {
                 .vps_local(self.token, true)
                 .await?
                 .ok_or("denied")?;
-            let temp = tempfile::tempdir_in(self.net.vps_dir()).map_err(|_| "no_space")?;
+            let temp = tempfile::tempdir_in(self.net.vps_dir())
+                .inspect_err(|e| diagnostics::failure("Временная папка", e))
+                .map_err(|_| "no_space")?;
             let copy = temp.path().join("source");
             let estimate = core
                 .export_workshop(&actor, &copy)
                 .await
+                .inspect_err(|e| diagnostics::failure("Подготовка переноса", e))
                 .map_err(|_| "transfer_failed")?;
             r.warm(&p.attempt, &copy, |bytes| {
                 self.state.bytes(bytes, estimate.bytes);
@@ -276,15 +315,19 @@ impl Installation<'_> {
             .vps_local(self.token, true)
             .await?
             .ok_or("denied")?;
-        let source = tempfile::tempdir_in(self.net.vps_dir()).map_err(|_| "no_space")?;
+        let source = tempfile::tempdir_in(self.net.vps_dir())
+            .inspect_err(|e| diagnostics::failure("Временная папка", e))
+            .map_err(|_| "no_space")?;
         let folder = source.path().join("transfer");
         let report = core
             .export_workshop(&actor, &folder)
             .await
+            .inspect_err(|e| diagnostics::failure("Подготовка переноса", e))
             .map_err(|_| "transfer_failed")?;
         let size = folder
             .join("mywork.db")
             .metadata()
+            .inspect_err(|e| diagnostics::failure("Подготовка переноса", e))
             .map_err(|_| "transfer_failed")?
             .len()
             + report.bytes;
@@ -301,7 +344,16 @@ impl Installation<'_> {
         .await?;
         self.stage(p, "checking")?;
         let checked = r.run(&p.attempt, "install").await?;
-        checked.check_transfer(&p.id, &p.attempt, &report)?;
+        checked
+            .check_transfer(&p.id, &p.attempt, &report)
+            .inspect_err(|e| diagnostics::failure("Сверка отчёта переноса", e))?;
+        diagnostics::record(
+            false,
+            format!(
+                "Перенос · отчёт проверен · {} файлов · {} байт",
+                report.files, report.bytes
+            ),
+        );
         self.state.check_cancel()?;
         self.net.vps_local(self.token, true).await?;
         // После этой границы никакого автоматического возврата к старым данным.
@@ -318,7 +370,7 @@ impl Installation<'_> {
 
     async fn run(&self, p: &mut Profile) {
         let mut last = String::from("retry");
-        for delay in [0, 5, 15, 60] {
+        for (index, delay) in [0, 5, 15, 60].into_iter().enumerate() {
             if delay > 0 {
                 tokio::time::sleep(Duration::from_secs(delay)).await;
                 if self.state.check_cancel().is_err() {
@@ -326,10 +378,14 @@ impl Installation<'_> {
                     break;
                 }
             }
-            let answer = async {
-                let remote = self.state.remote(p).await?;
-                self.attempt(p, &remote).await
-            }
+            let answer = diagnostics::attempt(
+                &p.id.clone(),
+                &format!("Установка №{}", index + 1),
+                async {
+                    let remote = self.state.remote(p).await?;
+                    self.attempt(p, &remote).await
+                },
+            )
             .await;
             match answer {
                 Ok(()) => {
@@ -383,7 +439,7 @@ impl Controller {
                 token: token.as_deref(),
                 owner: owner.as_ref(),
             };
-            install.run(&mut profile).await;
+            crate::support::setup_attempt(&profile.id.clone(), install.run(&mut profile)).await;
         });
         Ok(status)
     }

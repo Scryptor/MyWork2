@@ -1,6 +1,6 @@
 //! Отдельное знакомство с VPS и повторная проверка перед каждым входом.
 use super::{
-    agent,
+    agent, diagnostics,
     keys::{self, AuthMethod, Credential},
 };
 use russh::{
@@ -125,14 +125,32 @@ async fn handshake(
         expected: expected.map(str::to_owned),
         observed: observed.clone(),
     };
+    let label = format!("SSH {}:{}", target.ip, target.port);
+    let started = std::time::Instant::now();
     let result = timeout(
         CONNECT_TIMEOUT,
         client::connect(Arc::new(config), (target.ip, target.port), check),
     )
     .await;
+    let label = format!("{label} · {} мс", started.elapsed().as_millis());
+    match &result {
+        Err(e) => diagnostics::failure(&label, e),
+        Ok(Err(e)) => diagnostics::failure(&label, e),
+        Ok(Ok(_)) => diagnostics::record(
+            false,
+            format!(
+                "{label} · ключ {}",
+                observed.get().map_or("не получен", String::as_str)
+            ),
+        ),
+    }
     if let (Some(expected), Some(actual)) = (expected, observed.get())
         && expected != actual
     {
+        diagnostics::record(
+            true,
+            format!("{label} · ожидался {expected}, получен {actual}"),
+        );
         return Err(CHANGED.into());
     }
     let connection = result.ok().and_then(Result::ok).ok_or_else(|| {
@@ -158,9 +176,21 @@ pub async fn connect(proof: &HostProof, credential: &Credential) -> Result<SshSe
         authenticate(&mut client, login, credential),
     )
     .await
+    .inspect_err(|e| diagnostics::failure("Вход SSH", e))
     .map_err(
         |_| "Истекло время ожидания входа по SSH. Проверьте подключение и доступ к ключу.",
     )??;
+    diagnostics::record(
+        !accepted.success(),
+        format!(
+            "SSH · вход {method:?} · {}",
+            if accepted.success() {
+                "подтверждён"
+            } else {
+                "отклонён"
+            }
+        ),
+    );
     if !accepted.success() {
         return Err(if method == AuthMethod::Password {
             PASSWORD_REJECTED
@@ -187,6 +217,7 @@ async fn authenticate(
     } = client
         .authenticate_none(login)
         .await
+        .inspect_err(|e| diagnostics::failure("SSH", e))
         .map_err(|_| DISCONNECTED)?
     else {
         return Err(
@@ -200,6 +231,7 @@ async fn authenticate(
         return client
             .authenticate_password(login, password.as_str())
             .await
+            .inspect_err(|e| diagnostics::failure("SSH", e))
             .map_err(|_| DISCONNECTED.to_owned());
     }
     if !remaining_methods.contains(&MethodKind::PublicKey) {
@@ -208,6 +240,7 @@ async fn authenticate(
     let hash = client
         .best_supported_rsa_hash()
         .await
+        .inspect_err(|e| diagnostics::failure("SSH", e))
         .map_err(|_| DISCONNECTED)?
         .flatten();
     if let Credential::Agent { fingerprint } = credential {
@@ -216,12 +249,14 @@ async fn authenticate(
         client
             .authenticate_publickey_with(login, key, hash, &mut signer)
             .await
+            .inspect_err(|e| diagnostics::failure("SSH-агент", e))
             .map_err(|_| AGENT_FAILED.to_owned())
     } else {
         let key = keys::unlocked(credential).await?;
         client
             .authenticate_publickey(login, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
             .await
+            .inspect_err(|e| diagnostics::failure("SSH", e))
             .map_err(|_| DISCONNECTED.to_owned())
     }
 }
@@ -241,15 +276,25 @@ impl SshSession {
                 .client
                 .channel_open_session()
                 .await
+                .inspect_err(|e| diagnostics::failure("SSH", e))
                 .map_err(|_| DISCONNECTED)?;
             channel
                 .exec(true, command)
                 .await
+                .inspect_err(|e| diagnostics::failure("Команда SSH", e))
                 .map_err(|_| COMMAND_FAILED)?;
             let (mut reader, writer) = channel.split();
             let send = async {
-                writer.data(stdin).await.map_err(|_| DISCONNECTED)?;
-                writer.eof().await.map_err(|_| DISCONNECTED)
+                writer
+                    .data(stdin)
+                    .await
+                    .inspect_err(|e| diagnostics::failure("SSH", e))
+                    .map_err(|_| DISCONNECTED)?;
+                writer
+                    .eof()
+                    .await
+                    .inspect_err(|e| diagnostics::failure("SSH", e))
+                    .map_err(|_| DISCONNECTED)
             };
             let receive = async {
                 let mut status = None;
@@ -284,6 +329,7 @@ impl SshSession {
             Ok(output)
         })
         .await
+        .inspect_err(|e| diagnostics::failure("Команда SSH", e))
         .map_err(|_| COMMAND_FAILED)?
     }
 
@@ -300,8 +346,10 @@ impl SshSession {
                 .channel_open_direct_tcpip("127.0.0.1", u32::from(port), "127.0.0.1", 0),
         )
         .await
+        .inspect_err(|e| diagnostics::failure("Канал SSH", e))
         .map_err(|_| TUNNEL_UNAVAILABLE)?
         .map(|channel| channel.into_stream())
+        .inspect_err(|e| diagnostics::failure("Канал SSH", e))
         .map_err(|_| TUNNEL_UNAVAILABLE.into())
     }
 
@@ -311,20 +359,24 @@ impl SshSession {
                 .client
                 .channel_open_session()
                 .await
+                .inspect_err(|e| diagnostics::failure("SSH", e))
                 .map_err(|_| DISCONNECTED)?;
             channel
                 .request_subsystem(true, "sftp")
                 .await
+                .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
                 .map_err(|_| SFTP_UNAVAILABLE)?;
             Ok(channel.into_stream())
         })
         .await
+        .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
         .map_err(|_| SFTP_UNAVAILABLE)?
     }
 
     async fn sftp(&self) -> Result<SftpSession, String> {
         SftpSession::new(self.sftp_channel().await?)
             .await
+            .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
             .map_err(|_| SFTP_UNAVAILABLE.into())
     }
 
@@ -333,12 +385,16 @@ impl SshSession {
             .await?
             .close()
             .await
+            .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
             .map_err(|_| SFTP_UNAVAILABLE.into())
     }
 
     pub async fn mkdir(&self, remote: &str) -> Result<(), String> {
         let sftp = RawSftpSession::new(self.sftp_channel().await?);
-        sftp.init().await.map_err(|_| SFTP_UNAVAILABLE)?;
+        sftp.init()
+            .await
+            .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
+            .map_err(|_| SFTP_UNAVAILABLE)?;
         sftp.mkdir(
             remote,
             FileAttributes {
@@ -347,6 +403,7 @@ impl SshSession {
             },
         )
         .await
+        .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
         .map_err(|_| FILE_FAILED)?;
         Ok(())
     }
@@ -366,8 +423,18 @@ impl SshSession {
                 },
             )
             .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
             .map_err(|_| FILE_FAILED)?;
-        if tokio::io::copy(&mut data, &mut file).await.is_err() || file.close().await.is_err() {
+        if tokio::io::copy(&mut data, &mut file)
+            .await
+            .inspect_err(|e| diagnostics::failure("Запись SFTP", e))
+            .is_err()
+            || file
+                .close()
+                .await
+                .inspect_err(|e| diagnostics::failure("Закрытие SFTP", e))
+                .is_err()
+        {
             let _ = sftp.remove_file(remote).await;
             return Err(FILE_FAILED.into());
         }
@@ -383,12 +450,14 @@ impl SshSession {
             .await?
             .rename(source, target)
             .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
             .map_err(|_| FILE_FAILED.into())
     }
 
     pub async fn upload_file(&self, remote: &str, local: &Path) -> Result<(), String> {
         let file = tokio::fs::File::open(local)
             .await
+            .inspect_err(|e| diagnostics::failure("Локальный файл SFTP", e))
             .map_err(|_| "Не удалось открыть выбранный файл на компьютере.")?;
         Self::write(&self.sftp().await?, remote, file).await
     }
@@ -409,6 +478,7 @@ impl SshSession {
             let attrs = sftp
                 .symlink_metadata(source.as_str())
                 .await
+                .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
                 .map_err(|_| FILE_FAILED)?;
             if !attrs.file_type().is_dir() {
                 return Err(FILE_FAILED.into());
@@ -419,10 +489,14 @@ impl SshSession {
                 use std::os::unix::fs::DirBuilderExt;
                 mkdir.mode(0o700);
             }
-            mkdir.create(&dest).map_err(|_| FILE_FAILED)?;
+            mkdir
+                .create(&dest)
+                .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+                .map_err(|_| FILE_FAILED)?;
             for item in sftp
                 .read_dir(source.as_str())
                 .await
+                .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
                 .map_err(|_| FILE_FAILED)?
             {
                 let name = item.file_name();
@@ -434,6 +508,7 @@ impl SshSession {
                 let attrs = sftp
                     .symlink_metadata(path.as_str())
                     .await
+                    .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
                     .map_err(|_| FILE_FAILED)?;
                 let kind = attrs.file_type();
                 if dest == local {
@@ -467,6 +542,7 @@ impl SshSession {
         let attrs = sftp
             .symlink_metadata(remote)
             .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
             .map_err(|_| FILE_FAILED)?;
         if !attrs.file_type().is_file() {
             return Err(FILE_FAILED.into());
@@ -481,8 +557,16 @@ impl SshSession {
         size: u64,
     ) -> Result<(), String> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut source = sftp.open(remote).await.map_err(|_| FILE_FAILED)?;
-        let attrs = source.metadata().await.map_err(|_| FILE_FAILED)?;
+        let mut source = sftp
+            .open(remote)
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+            .map_err(|_| FILE_FAILED)?;
+        let attrs = source
+            .metadata()
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+            .map_err(|_| FILE_FAILED)?;
         if !attrs.file_type().is_file() || attrs.len() != size {
             return Err(FILE_FAILED.into());
         }
@@ -490,12 +574,17 @@ impl SshSession {
         options.create_new(true).write(true);
         #[cfg(unix)]
         options.mode(0o600);
-        let mut destination = options.open(local).await.map_err(|_| FILE_FAILED)?;
+        let mut destination = options
+            .open(local)
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+            .map_err(|_| FILE_FAILED)?;
         if tokio::io::copy(
             &mut (&mut source).take(size.saturating_add(1)),
             &mut destination,
         )
         .await
+        .inspect_err(|e| diagnostics::failure("Чтение SFTP", e))
         .ok()
             != Some(size)
             || source.close().await.is_err()

@@ -8,7 +8,7 @@
 // - a tab of its own (signed in without «remember», sessionStorage) is reset too when another user signs
 //   in to the shared storage: a shared computer must not keep the earlier employee open;
 // - a page without a session (the login page) takes a session that appears (`setSessionFoundHandler`).
-import { resetSupport } from '#lib/support/journal.js';
+import { resetSupport, supportId } from '#lib/support/journal.js';
 
 const KEY = 'mw.session';
 
@@ -123,6 +123,11 @@ export function setToken(token: string, remember: boolean, userId: number | null
 	} catch {
 		// storage is unavailable: the user will have to sign in again after a reload
 		kept = false;
+	}
+	try {
+		(remember ? localStorage : sessionStorage).setItem('mw.support.session', supportId());
+	} catch {
+		/* Журнал остаётся в памяти. */
 	}
 }
 

@@ -156,6 +156,117 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FailedStep {
+    Tcp,
+    Tls,
+    Timeout,
+}
+
+fn certificate_summary(bytes: &[u8]) -> String {
+    use x509_parser::prelude::*;
+    let digest = fingerprint(bytes);
+    match X509Certificate::from_der(bytes) {
+        Ok((_, cert)) => format!(
+            "SHA-256 {digest} · срок {} — {}",
+            cert.validity().not_before,
+            cert.validity().not_after
+        ),
+        Err(_) => format!("SHA-256 {digest} · сертификат не разобран"),
+    }
+}
+
+// Оба шага делят прежний общий срок. Для первого знакомства с хостом намеренно
+// останавливаем рукопожатие после чтения сертификата, это штатная проверка.
+async fn open_tls(
+    address: &str,
+    name: ServerName<'static>,
+    config: ClientConfig,
+    limit: Duration,
+    probe: Option<&Verifier>,
+) -> Result<TlsStream<TcpStream>, FailedStep> {
+    let started = std::time::Instant::now();
+    let mut stage = "TCP";
+    let result = tokio::time::timeout(limit, async {
+        let tcp = TcpStream::connect(address).await.map_err(|e| {
+            crate::support::network(
+                true,
+                format!(
+                    "TCP {address} · {e} · {} мс · TLS и HTTP не проверялись",
+                    started.elapsed().as_millis()
+                ),
+            );
+            FailedStep::Tcp
+        })?;
+        stage = "TLS";
+        crate::support::network(
+            false,
+            format!(
+                "TCP {address} · подключено · {} мс",
+                started.elapsed().as_millis()
+            ),
+        );
+        let tls = TlsConnector::from(Arc::new(config))
+            .connect(name, tcp)
+            .await
+            .map_err(|e| {
+                if let Some(verifier) = probe
+                    && let Some(observed) = verifier.observed.get()
+                {
+                    if let Some(expected) = &verifier.expected {
+                        crate::support::network(
+                            true,
+                            format!(
+                                "TLS {address} · ожидался {expected}, получен {observed} · {e}"
+                            ),
+                        );
+                    } else {
+                        crate::support::network(
+                            false,
+                            format!("TLS {address} · получен отпечаток {observed}"),
+                        );
+                    }
+                } else {
+                    crate::support::network(
+                        true,
+                        format!(
+                            "TLS {address} · {e} · {} мс · HTTP не проверялся",
+                            started.elapsed().as_millis()
+                        ),
+                    );
+                }
+                FailedStep::Tls
+            })?;
+        if (cfg!(test) || crate::support::operation().is_some())
+            && let Some(leaf) = tls
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(|certs| certs.first())
+        {
+            crate::support::network(
+                false,
+                format!(
+                    "TLS {address} · сертификат проверен · {}",
+                    certificate_summary(leaf.as_ref())
+                ),
+            );
+        }
+        Ok(tls)
+    })
+    .await;
+    result.unwrap_or_else(|_| {
+        crate::support::network(
+            true,
+            format!(
+                "{stage} {address} · превышено время ожидания · {} мс",
+                started.elapsed().as_millis()
+            ),
+        );
+        Err(FailedStep::Timeout)
+    })
+}
+
 async fn handshake(address: &str, verifier: Arc<Verifier>) -> Result<TlsStream<TcpStream>, String> {
     let host = address
         .rsplit_once(':')
@@ -166,17 +277,20 @@ async fn handshake(address: &str, verifier: Arc<Verifier>) -> Result<TlsStream<T
         .with_safe_default_protocol_versions()
         .map_err(|_| "Не удалось настроить HTTPS")?
         .dangerous()
-        .with_custom_certificate_verifier(verifier)
+        .with_custom_certificate_verifier(verifier.clone())
         .with_no_client_auth();
-    tokio::time::timeout(Duration::from_secs(6), async {
-        let tcp = TcpStream::connect(address).await?;
-        TlsConnector::from(Arc::new(config))
-            .connect(name, tcp)
-            .await
-    })
+    open_tls(
+        address,
+        name,
+        config,
+        Duration::from_secs(6),
+        Some(&verifier),
+    )
     .await
-    .map_err(|_| "Мастерская не отвечает. Проверьте адрес и включён ли хост")?
-    .map_err(|_| "Не удалось подключиться по HTTPS. Проверьте адрес и включён ли хост".into())
+    .map_err(|step| match step {
+        FailedStep::Timeout => "Мастерская не отвечает. Проверьте адрес и включён ли хост".into(),
+        _ => "Не удалось подключиться по HTTPS. Проверьте адрес и включён ли хост".into(),
+    })
 }
 
 #[cfg(test)]
@@ -253,6 +367,13 @@ pub(super) async fn connect_root(
     pin: &str,
 ) -> Result<TlsStream<TcpStream>, String> {
     if fingerprint(root) != pin || !workshop_root(root) {
+        crate::support::network(
+            true,
+            format!(
+                "TLS {address} · проверка корня · ожидался {pin} · {}",
+                certificate_summary(root)
+            ),
+        );
         return Err(super::CHANGED.into());
     }
     let mut store = tokio_rustls::rustls::RootCertStore::empty();
@@ -264,18 +385,20 @@ pub(super) async fn connect_root(
         .map_err(|_| super::INVALID)?
         .with_root_certificates(store)
         .with_no_client_auth();
-    let address = address
+    let endpoint = address
         .parse::<std::net::SocketAddrV4>()
         .map_err(|_| super::INVALID)?;
-    tokio::time::timeout(Duration::from_secs(8), async {
-        let tcp = TcpStream::connect(address)
-            .await
-            .map_err(|_| "Мастерская не отвечает. Проверяем подключение.")?;
-        TlsConnector::from(Arc::new(config))
-            .connect(ServerName::from(*address.ip()), tcp)
-            .await
-            .map_err(|_| super::CHANGED.to_owned())
-    })
+    open_tls(
+        address,
+        ServerName::from(*endpoint.ip()),
+        config,
+        Duration::from_secs(8),
+        None,
+    )
     .await
-    .map_err(|_| "Проверьте соединение с мастерской")?
+    .map_err(|step| match step {
+        FailedStep::Tcp => "Мастерская не отвечает. Проверяем подключение.".into(),
+        FailedStep::Tls => super::CHANGED.to_owned(),
+        FailedStep::Timeout => "Проверьте соединение с мастерской".into(),
+    })
 }

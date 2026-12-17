@@ -169,3 +169,83 @@ it('при смене раздела обновляет предпросмотр
 	expect(preview().value).toContain('Открыта помощь');
 	expect(screen.queryByText('Текст скопирован')).toBeNull();
 });
+
+it('по умолчанию выбирает последний отказ с началом операции, ответ сервера только по выбранному запросу', async () => {
+	const { trace } = await import('./journal.js');
+	const id = '1'.repeat(32);
+	trace('api', 'Старый отказ', true);
+	trace('api', 'Начало', false, id);
+	trace('api', 'Конфликт', true, id, id);
+	trace('api', 'Повтор');
+	const fetch = vi.fn().mockResolvedValue(
+		Response.json({
+			entries: [
+				{ request_id: id, at_ms: Date.now(), message: 'Ограничение таблицы' },
+				{ request_id: '2'.repeat(32), at_ms: Date.now(), message: 'Постороннее' }
+			]
+		})
+	);
+	vi.stubGlobal('fetch', fetch);
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(preview().value).toContain('Ограничение таблицы'));
+	expect(preview().value).toContain('Начало');
+	expect(preview().value).not.toMatch(/Повтор|Постороннее|Старый отказ/);
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ request_ids: [id] });
+});
+
+it('при смене пользователя не показывает запоздалый отчёт', async () => {
+	const { trace } = await import('./journal.js');
+	const id = '1'.repeat(32);
+	trace('api', 'Отказ', true, id, id);
+	const pending = Promise.withResolvers<Response>();
+	vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending.promise));
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	setToken('new', false, 2);
+	pending.resolve(
+		Response.json({ entries: [{ request_id: id, at_ms: Date.now(), message: 'Причина' }] })
+	);
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	await userEvent.click(button('Журнал для поддержки'));
+	expect(preview().value).not.toMatch(/Причина|Отказ/);
+});
+
+it('при запасном рендеринге HTTP 200 и отказе диагностики сохраняет местный отчёт', async () => {
+	const { requestFile } = await import('#lib/api/client.js');
+	const fetch = vi
+		.fn()
+		.mockResolvedValueOnce(new Response('pdf', { headers: { 'x-mw-support-error': '1' } }))
+		.mockResolvedValueOnce(new Response(null, { status: 401 }));
+	vi.stubGlobal('fetch', fetch);
+	await requestFile('/print');
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
+	expect(preview().value).toContain('HTTP 200');
+	expect(preview().value).toContain('запасной');
+	expect(preview().value).toContain('Нет доступа');
+	expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['/capture', '/pair'])('не читает архив и серверные детали на %s', async (path) => {
+	const { trace } = await import('./journal.js');
+	setToken('employee', true, 1);
+	history.replaceState(null, '', path);
+	try {
+		const invoke = vi.fn();
+		const fetch = vi.fn();
+		vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+		vi.stubGlobal('fetch', fetch);
+		trace('phone', 'Ошибка приглашения', true, 'a', 'a');
+		render(SupportJournal);
+		await userEvent.click(button('Журнал для поддержки'));
+		await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
+		expect(preview().value).toContain('Ошибка приглашения');
+		expect(invoke).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		history.replaceState(null, '', '/');
+	}
+});

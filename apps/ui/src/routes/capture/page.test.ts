@@ -127,6 +127,7 @@ it('предлагает заднюю камеру без микрофона и 
 		render(Page, {}, { wrapper: Tooltip.Provider });
 		await fireEvent.click(await screen.findByRole('button', { name: 'Снять фото' }));
 		await screen.findByRole('alert');
+		expect(screen.getByRole('button', { name: 'Журнал для поддержки' })).toBeEnabled();
 		expect(getUserMedia).toHaveBeenCalledWith({
 			video: expect.objectContaining({ facingMode: { ideal: 'environment' } }),
 			audio: false

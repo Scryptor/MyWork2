@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { parseDate } from '@internationalized/date';
 import type { ServicePoint } from '$api/ServicePoint';
@@ -846,4 +847,31 @@ test('уступка при частичной оплате показывает
 	const payments = await fetchPayments(request, order.id);
 	expect(payments.paid).toBe(150_000);
 	expect(payments.payments).toHaveLength(2);
+});
+
+test('журнал сохраняет отказ записи удалённого заказа после загрузки страницы заново', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Журнал') });
+	await openCard(page, order.id);
+	await deleteOrder(request, order.id);
+	const card = cardOf(page);
+	await card.getByRole('textbox', { name: 'Выполненные работы' }).fill('Замена кнопки');
+	await expect(card.getByText('Не сохранено: заказ удалён')).toBeVisible();
+	await card.getByRole('button', { name: 'Отбросить мои правки' }).click();
+	await page.goto('/settings/about');
+	await page.getByRole('button', { name: 'Журнал для поддержки' }).click();
+	const save = page.getByRole('button', { name: 'Сохранить журнал (.txt)' });
+	await expect(save).toBeEnabled();
+	const text = await page.getByLabel('Содержимое файла').inputValue();
+	expect(text).toContain('Последняя проблема');
+	expect(text).toContain('/orders/' + order.id);
+	expect(text).toMatch(/HTTP 4\d\d/);
+	expect(text).toContain('Сервер ·');
+	expect(text).toContain('Без входа');
+	expect(text).toContain('Запись удалена');
+	const downloading = page.waitForEvent('download');
+	await save.click();
+	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);
 });

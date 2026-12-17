@@ -92,6 +92,7 @@ fn job_limits(max_total_pages: usize) -> JobLimits {
 
 /// Ошибка рендера как ошибка ядра.
 fn docs_error(e: DocsError, kind: DocumentKind) -> CoreError {
+    crate::support::render_failure(kind.as_str(), &e);
     match e {
         DocsError::Dpi(_) => CoreError::Validation(vec![FieldError::new("dpi", "out_of_range")]),
         DocsError::TooManyPages(_) => {
@@ -196,7 +197,10 @@ impl JobFailure {
         match self {
             Self::Core(e) => e,
             Self::Docs(e) => docs_error(e, kind),
-            Self::NoCodeRenderer => CoreError::Unavailable(NO_CODE_RENDERER),
+            Self::NoCodeRenderer => {
+                crate::support::render_failure(kind.as_str(), Self::NoCodeRenderer);
+                CoreError::Unavailable(NO_CODE_RENDERER)
+            }
         }
     }
 }
@@ -705,6 +709,12 @@ impl Core {
         let PrintSource::Custom(version) = source else {
             let mut file = self.render_job(job, kind).await?;
             file.standard_fallback = matches!(source, PrintSource::Unusable);
+            if file.standard_fallback {
+                crate::support::render_failure(
+                    kind.as_str(),
+                    "сохранённый шаблон непригоден, выбран стандартный",
+                );
+            }
             return Ok(file);
         };
         if !job.template.has_code() {
@@ -718,6 +728,7 @@ impl Core {
         match self.build(job).await {
             Ok(result) => Ok(DocumentFile::from_job(result, layout)),
             Err(e) if e.is_code_refusal() => {
+                crate::support::render_failure(kind.as_str(), &e);
                 let (kind_name, summary) = (kind.as_str(), refusal_summary(&e));
                 if e.renderer_missing() {
                     tracing::error!(

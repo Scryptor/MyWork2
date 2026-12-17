@@ -173,6 +173,9 @@ impl russh_sftp::server::Handler for Files {
         flags: OpenFlags,
         attrs: FileAttributes,
     ) -> Result<Handle, StatusCode> {
+        if name.as_bytes().ends_with(b"/denied") {
+            return Err(StatusCode::PermissionDenied);
+        }
         if !flags.contains(OpenFlags::READ) {
             assert_eq!(attrs.permissions, Some(0o600));
             assert!(flags.contains(OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE));
@@ -495,4 +498,52 @@ async fn locked_store_keeps_session_only() {
     let (target, _) = start(vec![key(); 2], false).await;
     let proof = ssh::probe_host(target).await.unwrap();
     ssh::connect(&proof, &credential).await.unwrap();
+}
+
+#[tokio::test]
+async fn diagnostics_include_real_ssh_and_sftp_refusals() {
+    let events = super::super::diagnostics::capture(async {
+        let (target, _) = start(vec![key(); 3], false).await;
+        let proof = ssh::probe_host(target).await.unwrap();
+        assert!(
+            ssh::connect(&proof, &Credential::Password("hidden-example".into()))
+                .await
+                .is_err()
+        );
+        let session = ssh::connect(&proof, &Credential::Password("valid-example".into()))
+            .await
+            .unwrap();
+        assert!(
+            session
+                .upload(".mw-example/denied", b"hidden-data")
+                .await
+                .is_err()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut target = proof.target;
+        target.port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(ssh::probe_host(target).await.is_err());
+    })
+    .await;
+    assert!(
+        events
+            .iter()
+            .any(|(failed, text)| *failed && text.contains("отклонён"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(failed, text)| *failed && text.contains("SFTP"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(failed, text)| *failed && text.contains("SSH 127.0.0.1:"))
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(_, text)| !text.contains("hidden-") && !text.contains("valid-example"))
+    );
 }

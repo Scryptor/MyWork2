@@ -1,3 +1,4 @@
+import { beginFailure } from '#lib/support/journal.js';
 import { ru } from '#lib/i18n/ru.js';
 
 type FrameReader = (video: HTMLVideoElement) => string | null;
@@ -22,8 +23,10 @@ export function readCamera(
 		video.srcObject = null;
 	}
 
+	const record = beginFailure('Камера сканера', 'phone');
 	function fail(e: unknown) {
 		if (closed) return;
+		record(e);
 		stop();
 		onerror(
 			e instanceof DOMException && e.name === 'NotAllowedError' ? ru.scan.denied : ru.scan.noCamera

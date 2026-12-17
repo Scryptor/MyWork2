@@ -577,3 +577,52 @@ async fn block_code_over_http() {
         assert_eq!(r.status, 403, "{}: {}", t.label, r.body);
     }
 }
+
+#[tokio::test]
+async fn fallback_without_renderer_has_private_support_detail() {
+    for mut t in apis(Listen::Network).await {
+        let core = mw_core::Core::open(t.core.db().clone(), t.clock.clone(), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(t.core.data_dir_path().unwrap().to_owned());
+        t.router = mw_api::router(
+            core,
+            mw_api::ApiConfig::for_listen_addr(([0, 0, 0, 0], 8080).into()),
+        );
+        let token = t.admin_token().await;
+        let mut template = standard(&t, &token, "intake_act").await;
+        template["blocks"].as_array_mut().unwrap().insert(
+            1,
+            json!({"copies":"both","body":{"type":"typst_code","code":"#text[Тест]"}}),
+        );
+        let saved = t
+            .send(
+                Method::PUT,
+                &format!("{BASE}/intake_act"),
+                Some(&token),
+                Some(json!({"template":template,"version":0})),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let printed = t
+            .get("/api/v1/documents/intake_act?format=png", Some(&token))
+            .await;
+        assert_eq!(printed.status, 200);
+        assert_eq!(printed.headers["x-mw-support-error"], "1");
+        let id = printed.headers["x-mw-request-id"].to_str().unwrap();
+        let details = t
+            .send(
+                Method::POST,
+                "/api/v1/support/diagnostics",
+                Some(&token),
+                Some(json!({"request_ids":[id]})),
+            )
+            .await;
+        assert!(
+            details.body["entries"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("рендерер не настроен")
+        );
+    }
+}

@@ -45,16 +45,17 @@ impl FromRequestParts<AppState> for CurrentActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match bearer_token(&parts.headers)? {
-            Some(token) => Ok(CurrentActor(state.core.authenticate(token).await?)),
-            None => {
-                if state.config.loopback() && state.core.is_open_mode().await? {
-                    Ok(CurrentActor(Actor::unrestricted(OPEN_MODE_ACTOR)))
-                } else {
-                    Err(CoreError::Unauthenticated.into())
-                }
+        let actor = match bearer_token(&parts.headers)? {
+            Some(token) => state.core.authenticate(token).await?,
+            None if state.config.loopback() && state.core.is_open_mode().await? => {
+                Actor::unrestricted(OPEN_MODE_ACTOR)
             }
+            None => return Err(CoreError::Unauthenticated.into()),
+        };
+        if let Some(participant) = parts.extensions.get::<crate::support::Participant>() {
+            participant.authenticated(&actor);
         }
+        Ok(CurrentActor(actor))
     }
 }
 

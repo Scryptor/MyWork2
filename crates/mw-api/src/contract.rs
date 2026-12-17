@@ -32,6 +32,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::AssignmentNoticeUpdate::export_all(&cfg)?;
     ErrorBody::export_all(&cfg)?;
     ServerInfo::export_all(&cfg)?;
+    crate::SupportQuery::export_all(&cfg)?;
+    crate::SupportReport::export_all(&cfg)?;
     LoginRequest::export_all(&cfg)?;
     LoginResponse::export_all(&cfg)?;
     mw_core::MobileTarget::export_all(&cfg)?;

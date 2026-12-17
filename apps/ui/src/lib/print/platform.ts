@@ -1,7 +1,9 @@
+import { beginFailure } from '#lib/support/journal.js';
 // Printing on this computer: the commands of the desktop program (`apps/desktop/src-tauri/src/print`).
 // The module of the bridge is loaded only in the program; a browser never downloads it and prints
 // through a PDF instead.
 
+import { desktopCommand } from '#lib/platform/app.js';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
@@ -23,13 +25,7 @@ export function canPrintDirectly(): boolean {
 /** A command of the program; its error (a Russian string) becomes an `Error` with that text. */
 async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
 	if (!isTauri()) throw new Error(ru.print.onlyInProgram);
-	const { invoke } = await import('@tauri-apps/api/core');
-	try {
-		return await invoke<T>(command, args);
-	} catch (e) {
-		const message = typeof e === 'string' ? e : e instanceof Error ? e.message : ru.print.failed;
-		throw new Error(message, { cause: e });
-	}
+	return desktopCommand<T>(command, args);
 }
 
 export const listPrinters = () => call<PrinterInfo[]>('list_printers');
@@ -42,8 +38,12 @@ export const printerDpi = (printer: string) => call<number>('printer_dpi', { pri
 /** The name to print on: the chosen printer, or for null the system's default one. */
 async function resolvePrinter(printer: string | null): Promise<string> {
 	if (printer !== null) return printer;
+	const failed = beginFailure('Печать');
 	const found = (await listPrinters()).find((p) => p.is_default);
-	if (!found) throw new Error(ru.print.noDefaultPrinter);
+	if (!found) {
+		failed(ru.print.noDefaultPrinter);
+		throw new Error(ru.print.noDefaultPrinter);
+	}
 	return found.name;
 }
 

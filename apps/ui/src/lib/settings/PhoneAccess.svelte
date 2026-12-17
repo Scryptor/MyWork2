@@ -155,11 +155,11 @@
 			}
 			if (!active || epoch !== sessionEpoch() || token !== getToken()) return;
 			if (ports.host !== port || ports.phone !== value) {
-				record('portsSuggested');
+				record('portsSuggested', undefined, ports);
 				suggestion = ports;
 				return;
 			}
-			record('portsReady');
+			record('portsReady', undefined, ports);
 			if (value === null) return setHost(port);
 			if (!ip) throw new Error(t.phoneNoAddress);
 			started = true;

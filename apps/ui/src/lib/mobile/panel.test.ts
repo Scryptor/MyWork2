@@ -418,7 +418,8 @@ it('предлагает проверку на порту только для с
 	expect(screen.getByText('http://192.168.10.2:88/capture?check=1')).toBeVisible();
 	const report = supportReport('phone').text;
 	expect(report).toContain('Съёмка · HTTP · порт 88');
-	expect(report).not.toMatch(/secret|192\.168|capture/);
+	expect(report).toContain('192.168.10.2:88');
+	expect(report).not.toMatch(/secret|capture/);
 	expect(document.body.textContent).not.toContain('secret');
 	await clickButton('Вернуться к QR-коду');
 	api.status.mockResolvedValue({ kind: 'camera', ttl_seconds: 600 });

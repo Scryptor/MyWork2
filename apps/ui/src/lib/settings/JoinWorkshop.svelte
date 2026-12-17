@@ -123,10 +123,10 @@
 			const message = reason instanceof Error ? reason.message : ru.platform.failed;
 			if (action === 'switch' && message === 'certificate_changed') {
 				clearCandidate();
-				record('certificateChanged');
+				record('certificateChanged', undefined, reason);
 				error = t.changed + '. ' + t.blocked;
 			} else {
-				record(action === 'switch' ? 'pairFailed' : 'networkError');
+				record(action === 'switch' ? 'pairFailed' : 'networkError', undefined, reason);
 				error = message;
 			}
 		} finally {
@@ -163,7 +163,7 @@
 			candidate = checked;
 			address = checked.address;
 			manual = checked.vps === true || afterTransfer;
-			record(checked.changed ? 'certificateChanged' : 'addressChecked');
+			record(checked.changed ? 'certificateChanged' : 'addressChecked', undefined, checked);
 		});
 	}
 

@@ -1,3 +1,4 @@
+import { beginFailure } from '#lib/support/journal.js';
 // Printing a document (plan 6): the desktop program prints on the printer of its kind (acts, labels) of
 // this computer; a browser, or a computer without a printer, shows the preview — the pages and «Сохранить
 // PDF». A failure is a notice with «Предпросмотр»: printing never throws at whoever asked for it (an
@@ -274,10 +275,17 @@ class NoPrinter extends Error {
 }
 
 async function printerName(chosen: string | null): Promise<string> {
+	const failed = beginFailure('Печать · ' + (chosen ?? 'принтер по умолчанию'));
 	const printers = await listPrinters();
-	if (printers.length === 0) throw new NoPrinter(false);
+	if (printers.length === 0) {
+		failed(ru.print.noPrintersFound);
+		throw new NoPrinter(false);
+	}
 	const name = chosen ?? printers.find((p) => p.is_default)?.name;
-	if (name === undefined) throw new NoPrinter(true);
+	if (name === undefined) {
+		failed(ru.print.noPrinterChosen);
+		throw new NoPrinter(true);
+	}
 	return name;
 }
 

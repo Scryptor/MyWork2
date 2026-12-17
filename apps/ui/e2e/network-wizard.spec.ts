@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD } from './support/api';
 
@@ -139,7 +140,12 @@ test('мастер сети проверяет порт до запуска и �
 	await expect(page.getByText('Для проверки нужен новый код')).toBeVisible();
 	await expect(field).toHaveValue('');
 	await button('Помощь и журнал').click();
+	await expect(button('Сохранить журнал (.txt)')).toBeEnabled();
 	const text = await page.getByLabel('Содержимое файла').inputValue();
-	expect(text).toContain('предложена замена');
-	expect(text).not.toMatch(/192\.168|001–?045|ABCD/);
+	expect(text).toContain('192.168.10.2:8444');
+	expect(text).toContain('Для проверки нужен новый код');
+	const downloading = page.waitForEvent('download');
+	await button('Сохранить журнал (.txt)').click();
+	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);
+	expect(text).not.toMatch(/001–?045|ABCD/);
 });

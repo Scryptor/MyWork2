@@ -37,7 +37,7 @@ PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class Failure(Exception):
-    """Только фиксированный код ошибки. Текст команд не передаём в IPC и журнал."""
+    """Фиксированный код для интерфейса. Технические сведения идут отдельно."""
 
 
 def require(condition, error):
@@ -45,17 +45,62 @@ def require(condition, error):
         raise Failure(error)
 
 
+# Один процесс обслуживает одну команду. История не записывается в состояние VPS.
+steps = []
+
+
+def record(message, failed=False, started=None):
+    ms = int((time.monotonic() - started) * 1000) if started is not None else None
+    if len(steps) >= 96:
+        del steps[:2]
+        steps.insert(0, dict(message="Часть этапов пропущена", failed=False, ms=None))
+    if len(message) > 1024:
+        message = message[:1000] + " … [вывод обрезан]"
+    steps.append(dict(message=message, failed=failed, ms=ms))
+
+
+def diagnostic(text, stdin=None):
+    if stdin and stdin.strip():
+        text = text.replace(stdin.strip().decode(errors="replace"), "[скрыто]")
+    if "PRIVATE KEY" in text.upper():
+        return "[ключ скрыт]"
+    hidden = re.compile(r"password|passphrase|authorization|cookie|token|secret|bearer|"
+                        r"парол|приглаш|mw1\.|ticket|api[_-]?key|\bpin\b|invitation|invite|код входа|"
+                        r"://\S*@|[?&]\w+=|[a-z0-9+/=_-]{48,}", re.I)
+    return " ".join("[скрыто]" if hidden.search(line) else line
+                    for line in text.splitlines()) or "причина не передана"
+
+
+def command_name(args):
+    # Никогда не сериализуем окружение, ввод и логин владельца.
+    if "--login" in args:
+        args = args[:args.index("--login")]
+    return " ".join(map(str, args))
+
+
 def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
+    started = time.monotonic()
+    label = command_name(args)
     try:
         result = subprocess.run(
             args, stdin=subprocess.DEVNULL if stdin is None else None, input=stdin,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
             env={"PATH": PATH, "HOME": "/root", "LC_ALL": "C.UTF-8",
                  "DEBIAN_FRONTEND": "noninteractive", **(env or {})},
             timeout=timeout, check=True,
         )
+        record(f"{label} · код выхода 0", started=started)
         return result.stdout
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            reason = f"код выхода {exc.returncode}"
+        elif isinstance(exc, subprocess.TimeoutExpired):
+            reason = f"тайм-аут {timeout} с"
+        else:
+            reason = diagnostic(str(exc), stdin)
+        stderr = getattr(exc, "stderr", None) or b""
+        detail = diagnostic(stderr.decode(errors="replace"), stdin)
+        record(f"{label} · {reason} · stderr: {detail}", True, started)
         raise Failure(error) from None
 
 
@@ -86,7 +131,9 @@ def read(path, error="request", limit=65536):
             data = f.read(limit + 1)
             require(len(data) <= limit, error)
             return data
-    except OSError:
+    except OSError as exc:
+        if path.name != "mywork-health.json":
+            record(f"Чтение файла · {diagnostic(str(exc))}", True)
         raise Failure(error) from None
 
 
@@ -117,12 +164,13 @@ def locked(root, readonly=False):
         os.close(fd)
 
 
-def port_free(port):
+def port_free(port, *, required=False):
     try:
         with socket.socket() as sock:
             sock.bind(("0.0.0.0", port))
         return True
-    except OSError:
+    except OSError as exc:
+        record(f"bind 0.0.0.0:{port} · {diagnostic(str(exc))}", required)
         return False
 
 
@@ -274,7 +322,7 @@ class Operation:
         require(os.geteuid() == 0, "permission")
         if self.state["state"] != "empty":
             return
-        require(port_free(choose_port(API_PORTS)), "port")
+        require(port_free(choose_port(API_PORTS), required=True), "port")
         for path in ("/var/lib/mywork", "/etc/mywork", "/opt/mywork",
                      "/etc/apt/sources.list.d/mywork-docker.sources", "/etc/apt/keyrings/mywork-docker.asc"):
             require(not os.path.lexists(path), "conflict")
@@ -386,7 +434,7 @@ class Operation:
                     require(password and b"\r" not in password and b"\n" not in password, "initialize")
                     write(staged / "secrets/admin.password", password + b"\n")
                 api_port = choose_port(API_PORTS)
-                require(port_free(api_port), "port")
+                require(port_free(api_port, required=True), "port")
                 self.state.update(api_port=api_port, tls_port=choose_port(TLS_PORTS),
                                   state="staging", install_id=install_id, operation_id=operation_id,
                                   config=config, step="prepare")
@@ -560,20 +608,25 @@ class Operation:
 
     def api(self, port=None):
         for attempt in range(30):
+            started = time.monotonic()
+            label = f"HTTP 127.0.0.1:{port or self.state['api_port']} · попытка {attempt + 1}"
             connection = http.client.HTTPConnection("127.0.0.1", port or self.state["api_port"], timeout=3)
             try:
                 connection.request("GET", "/api/v1/server-info")
                 response = connection.getresponse()
+                record(f"{label} · /api/v1/server-info · HTTP {response.status}", response.status != 200, started)
                 if response.status == 200:
                     info = parse(response.read(65536), "verify")
                     require(info.get("app") == "mw" and info.get("version") == self.config["version"]
                             and info.get("vps_id") == self.state["install_id"]
                             and info.get("auth_required") is True and info.get("has_users") is True, "verify")
                     connection.request("GET", "/api/v1/about")
-                    require(connection.getresponse().status == 401, "verify")
+                    status = connection.getresponse().status
+                    record(f"{label} · /api/v1/about · HTTP {status}, ожидался 401", status != 401, started)
+                    require(status == 401, "verify")
                     return
-            except (OSError, http.client.HTTPException):
-                pass
+            except (OSError, http.client.HTTPException) as exc:
+                record(f"{label} · {diagnostic(str(exc))}", True, started)
             finally:
                 connection.close()
             if attempt < 29:
@@ -779,19 +832,35 @@ class Operation:
                 error="proxy", timeout=600)
 
     def verify_https(self, ip, ca):
+        label = f"HTTPS через 127.0.0.1:{self.state['tls_port']} · {ip} · /api/v1/server-info"
+        started = time.monotonic()
+        stage = "загрузка сертификата"
         try:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.load_verify_locations(cafile=ca)
+            stage = "TCP"
             with socket.create_connection(("127.0.0.1", self.state["tls_port"]), 5) as conn:
+                stage = "TLS"
                 with context.wrap_socket(conn, server_hostname=ip) as tls:
+                    stage = "ответ HTTP"
                     tls.sendall((f"GET /api/v1/server-info HTTP/1.1\r\nHost: {ip}:{self.state['tls_port']}\r\n"
                                  "Connection: close\r\n\r\n").encode())
                     response = http.client.HTTPResponse(tls)
                     response.begin()
-                    require(response.status == 200 and
-                            parse(response.read(65536), "proxy").get("vps_id") == self.state["install_id"],
-                            "proxy")
-        except (OSError, ValueError, http.client.HTTPException):
+                    record(f"{label} · HTTP {response.status}", response.status != 200, started)
+                    require(response.status == 200, "proxy")
+                    stage = "проверка мастерской"
+                    try:
+                        actual = parse(response.read(65536), "proxy").get("vps_id")
+                    except Failure:
+                        record(f"{label} · некорректный JSON", True, started)
+                        raise
+                    matches = actual == self.state["install_id"]
+                    record(f"{label} · мастерская " + ("подтверждена" if matches else "не совпадает"),
+                           not matches, started)
+                    require(matches, "proxy")
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            record(f"{label} · {stage} · {type(exc).__name__} · {diagnostic(str(exc))}", True, started)
             raise Failure("proxy") from None
 
     def publish(self, request):
@@ -799,7 +868,7 @@ class Operation:
             ip = str(ipaddress.IPv4Address(request.get("ip", "")))
         except ValueError:
             raise Failure("request") from None
-        require(self.state["public"] or port_free(self.state["tls_port"]), "port")
+        require(self.state["public"] or port_free(self.state["tls_port"], required=True), "port")
         self.api()
         ca = read(self.inbox / "ca.crt", "certificate").strip()
         leaf = read(self.inbox / "server.crt", "certificate").strip()
@@ -819,7 +888,10 @@ class Operation:
             "-no-CApath", "-no-CAstore", tls / "chain.crt", error="certificate")
         san = run("openssl", "x509", "-in", tls / "chain.crt", "-noout", "-ext", "subjectAltName",
                   error="certificate")
-        require(san.splitlines()[-1].strip() == f"IP Address:{ip}".encode(), "certificate")
+        if not san.strip() or san.splitlines()[-1].strip() != f"IP Address:{ip}".encode():
+            record(f"Сертификат · ожидался единственный IP {ip} в subjectAltName", True)
+            raise Failure("certificate")
+        record(f"Сертификат · IP {ip} проверен · SHA-256 центра сертификации {fingerprint}")
         self.nginx()
         rendered = (self.release / "proxy.conf").read_text().replace("@IP@", ip).replace("@TLS@", str(tls))
         rendered = rendered.replace("@PORT@", str(self.state["tls_port"])).replace(
@@ -835,23 +907,34 @@ class Operation:
             # При reload прежние процессы ещё могут завершать соединения.
             for attempt in range(10):
                 try:
+                    record(f"HTTPS на VPS · попытка {attempt + 1}")
                     self.verify_https(ip, tls / "ca.crt")
                     break
                 except Failure:
                     if attempt == 9:
                         raise
                     time.sleep(0.5)
-            if shutil.which("ufw", path=PATH) and b"Status: active" in run("ufw", "status", error="proxy"):
+            if not shutil.which("ufw", path=PATH):
+                record("ufw не найден")
+            elif b"Status: active" in run("ufw", "status", error="proxy"):
                 run("ufw", "allow", "proto", "tcp", "from", "0.0.0.0/0", "to", "any", "port", str(self.state["tls_port"]),
                     "comment", "MyWork HTTPS", error="proxy")
+            else:
+                record("ufw не сообщил об активном режиме")
             self.save(public=True, ca=fingerprint, tls=tls.name, ip=ip, step="ready")
         except Exception:
-            if old is not None:
-                write(current, old)
-                run("systemctl", "reload-or-restart", "nginx.service", error="proxy")
-            else:
-                current.unlink(missing_ok=True)
-                run("systemctl", "stop", "nginx.service", error="proxy")
+            record("Начат откат конфигурации nginx")
+            try:
+                if old is not None:
+                    write(current, old)
+                    run("systemctl", "reload-or-restart", "nginx.service", error="proxy")
+                else:
+                    current.unlink(missing_ok=True)
+                    run("systemctl", "stop", "nginx.service", error="proxy")
+            except Exception:
+                record("Ошибка отката конфигурации nginx", True)
+                raise
+            record("Откат конфигурации nginx завершён")
             raise
         self.cleanup()
 
@@ -1109,6 +1192,7 @@ class Operation:
 
 
 def main():
+    steps.clear()
     os.umask(0o077)
     operation = None
     error = None
@@ -1124,6 +1208,7 @@ def main():
                          "--property=UMask=0077", "--property=RuntimeMaxSec=4h",
                          "/usr/bin/python3", "-I", "-B", script, "_run", command, timeout=14500)
             reply = parse(output, "internal")
+            reply.setdefault("steps", []).extend(steps)
             print(json.dumps(reply))
             return 0 if reply["ok"] else 1
         if command == "_run":
@@ -1136,8 +1221,10 @@ def main():
     except Failure as exc:
         error = str(exc)
     except OSError as exc:
+        record(diagnostic(str(exc)), True)
         error = "disk" if exc.errno == errno.ENOSPC else "internal"
-    except Exception:
+    except Exception as exc:
+        record(f"{type(exc).__name__} · причина не передана", True)
         error = "internal"
     if operation:
         reply = operation.status(error)
@@ -1145,6 +1232,7 @@ def main():
         reply = dict(ok=False, error=error or "internal", state="unknown", step="inspect",
                      install_id="", operation_id=None, busy=False, public=False, port_free=False,
                      api_port=8080, tls_port=8443, free_bytes=0, report=None)
+    reply["steps"] = steps
     print(json.dumps(reply))
     return 0 if sys.argv[1:2] == ["_run"] or reply["ok"] else 1
 

@@ -7,7 +7,15 @@ import { getToken } from '#lib/api/session.js';
 import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
-import { beginSupport, type SupportEvent } from '#lib/support/journal.js';
+import { causeText } from '#lib/support/sanitize.js';
+import {
+	withOperation,
+	currentSupport,
+	eventLabel,
+	supportId,
+	trace,
+	type SupportEvent
+} from '#lib/support/journal.js';
 
 /** Only the program can restart itself and open a folder of this computer. */
 export function canControlProgram(): boolean {
@@ -34,19 +42,139 @@ const networkFailures = new Map<string, SupportEvent>([
 	['vps_connect', 'vpsConnectFailed']
 ]);
 
-/** A command of the program; its error (a Russian string) becomes an `Error` with that text. */
+// Серверные операции могут повторяться в рамках одного переноса.
+const independentAttempts = new Set([
+	'check_network_ports',
+	'vps_unlock',
+	'vps_probe',
+	'vps_publish',
+	'vps_recheck',
+	'vps_backup',
+	'vps_verify_backup',
+	'vps_restart',
+	'vps_upgrade',
+	'inspect_workshop',
+	'use_workshop'
+]);
+function diagnosticArgs(value: unknown, depth = 0): string {
+	if (
+		depth > 2 ||
+		!value ||
+		typeof value !== 'object' ||
+		Array.isArray(value) ||
+		ArrayBuffer.isView(value)
+	)
+		return '';
+	const fields = [];
+	for (const [key, item] of Object.entries(value)) {
+		if ((key === 'host' || key === 'phone') && typeof item === 'number')
+			fields.push(key + '=' + item);
+		if (
+			[
+				'address',
+				'path',
+				'subfolder',
+				'port',
+				'login',
+				'ip',
+				'version',
+				'mode',
+				'parent',
+				'printer',
+				'copies',
+				'hostname',
+				'publish',
+				'transfer',
+				'filename',
+				'stage',
+				'published',
+				'fingerprint',
+				'http_port',
+				'https_port'
+			].includes(key) &&
+			['string', 'number', 'boolean'].includes(typeof item)
+		)
+			fields.push(key + '=' + item);
+		if (['target', 'config', 'request', 'phone', 'http', 'owner'].includes(key))
+			fields.push(diagnosticArgs(item, depth + 1));
+	}
+	return fields.filter(Boolean).join(' · ');
+}
+
 export async function desktopCommand<T = void>(command: string, args?: InvokeArgs): Promise<T> {
 	if (!isTauri()) throw new Error(ru.platform.onlyInProgram);
-	const finish = beginSupport();
+	const current = currentSupport();
+	const start = performance.now();
+	const attempt = independentAttempts.has(command) ? supportId() : undefined;
 	const token = getToken();
+	const event = networkFailures.get(command) ?? (command.startsWith('vps_') ? 'vpsFailed' : null);
+	const def = event && eventLabel(event);
+	const section = def?.section ?? 'app';
+	function record(failed: boolean, value: unknown) {
+		if (!current() || getToken() !== token) return;
+		try {
+			const outcome = (!failed && value && typeof value === 'object' ? value : {}) as Record<
+				string,
+				unknown
+			>;
+			const input = args as Record<string, unknown> | undefined;
+			const probe = command === 'vps_probe' && !failed;
+			const key = probe
+				? (outcome.operation_id ?? attempt)
+				: (attempt ?? input?.operationId ?? outcome.operation_id);
+			const operation =
+				typeof key === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(key) ? key : supportId();
+			const message = [
+				failed && def ? def.message : command,
+				failed ? command : 'выполнено',
+				probe ? 'Проверка SSH · ' + attempt : '',
+				command === 'check_network_ports'
+					? 'Запрошено · ' + diagnosticArgs(args)
+					: diagnosticArgs(args),
+				command === 'check_network_ports' && !failed
+					? 'Доступно · ' + diagnosticArgs(outcome)
+					: diagnosticArgs(outcome),
+				failed ? causeText(value) : '',
+				'длительность ' + Math.round(performance.now() - start) + ' мс'
+			]
+				.filter(Boolean)
+				.join(' · ');
+			trace(
+				section,
+				message,
+				failed,
+				operation,
+				undefined,
+				/_(status|progress|active)$/.test(command)
+			);
+			if (
+				command === 'update_status' &&
+				typeof outcome.interrupted === 'string' &&
+				outcome.interrupted
+			)
+				trace('app', 'Обновление прервано · ' + outcome.interrupted, true, operation);
+			const problem = outcome.problem || outcome.phone_problem;
+			if (typeof problem === 'string') trace(section, command + ' · ' + problem, true, operation);
+			return operation;
+		} catch {
+			/* Диагностика не должна прерывать работу. */
+		}
+	}
 	const { invoke } = await import('@tauri-apps/api/core');
 	try {
-		return await invoke<T>(command, args);
+		const result = await invoke<T>(command, attempt ? { ...args, supportId: attempt } : args);
+		const operation = record(false, result);
+		if (
+			(command === 'check_network_ports' || command === 'inspect_workshop') &&
+			result &&
+			typeof result === 'object'
+		)
+			withOperation(result, operation);
+		return result;
 	} catch (e) {
-		const event = networkFailures.get(command) ?? (command.startsWith('vps_') ? 'vpsFailed' : null);
-		if (event && token === getToken()) finish(event);
+		const id = record(true, e);
 		const message = typeof e === 'string' ? e : e instanceof Error ? e.message : ru.platform.failed;
-		throw new Error(message, { cause: e });
+		throw withOperation(new Error(message, { cause: e }), id);
 	}
 }
 

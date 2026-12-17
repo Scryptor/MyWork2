@@ -1,5 +1,6 @@
 <!-- Доступно и без связи с хостом. Загрузка этой страницы не требует входа и запросов API. -->
 <script lang="ts">
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import { resolve } from '$app/paths';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import { ru } from '#lib/i18n/ru.js';
@@ -29,6 +30,7 @@
 			</Card>
 		{/if}
 		<Network onstatus={(value) => (network = value)} />
+		<SupportJournal />
 		<Button href={resolve('orders')}>{ru.network.back}</Button>
 	</div>
 </main>

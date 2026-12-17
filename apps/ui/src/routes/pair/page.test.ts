@@ -1,3 +1,4 @@
+import { recordSupport, supportReport } from '#lib/support/journal.js';
 import { ApiError } from '#lib/api/client.js';
 import * as transport from '#lib/mobile/transport.js';
 import { render, screen, waitFor } from '@testing-library/svelte';
@@ -37,6 +38,7 @@ it('сохраняет отдельный вход и передаёт шест�
 	api.redeemLogin.mockResolvedValue({ token: 'phone', user: { login: 'test', id: 10 } });
 	await renderPair();
 	const field = await screen.findByLabelText('Код с компьютера');
+
 	expect(location.hash).toBe('');
 	expect(api.redeemLogin).not.toHaveBeenCalled();
 	const button = screen.getByRole('button', { name: 'Войти' });
@@ -57,10 +59,12 @@ it('после ошибки открывает новый QR в той же вк
 	await userEvent.click(screen.getByRole('button', { name: 'Войти' }));
 	await screen.findByText(/Не удалось войти/);
 
+	recordSupport('qrIssued');
 	const next = '2d'.repeat(32);
 	history.replaceState(null, '', '/pair#' + next);
 	window.dispatchEvent(new HashChangeEvent('hashchange'));
 	const field = await screen.findByLabelText('Код с компьютера');
+	expect(supportReport().text).not.toContain('Показан QR-код');
 	expect(location.hash).toBe('');
 	expect(field).toHaveValue('');
 	expect(api.redeemLogin).toHaveBeenCalledOnce();

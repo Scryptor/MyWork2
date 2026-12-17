@@ -1,5 +1,6 @@
 //! Установка и обслуживание отдельной мастерской на VPS.
 mod agent;
+mod diagnostics;
 mod keys;
 mod release;
 mod secrets;
@@ -208,4 +209,12 @@ pub(crate) fn archived_installation(data: &std::path::Path) -> Result<Option<Str
 /// управление ею через анонимный сеанс мастера первого запуска.
 pub(crate) fn local_setup_allowed(data: &std::path::Path, id: &str) -> Result<bool, String> {
     Ok(Profile::read(data)?.is_none_or(|p| p.phase != Phase::Active || p.id != id))
+}
+
+pub(crate) fn unfinished_setup(data: &std::path::Path) -> Option<String> {
+    Profile::read(data)
+        .ok()
+        .flatten()
+        .filter(|p| p.phase != Phase::Active || p.problem.is_some())
+        .map(|p| p.id)
 }

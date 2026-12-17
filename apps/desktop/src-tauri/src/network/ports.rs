@@ -45,6 +45,9 @@ pub(super) fn find_free(
                         socket.set_reuseaddr(true)?;
                         socket.bind((ip, port).into())
                     })
+                    .inspect_err(|error| {
+                        crate::support::network(true, format!("TCP bind {ip}:{port} · {error}"))
+                    })
                     .is_ok()
         })
 }
@@ -101,6 +104,7 @@ pub(crate) async fn check_network_ports(
     net: tauri::State<'_, Arc<Network>>,
     token: String,
     request: PortRequest,
+    support_id: Option<String>,
 ) -> Result<AvailablePorts, String> {
-    net.port_check(&token, request).await
+    crate::support::connection(support_id.as_deref(), net.port_check(&token, request)).await
 }

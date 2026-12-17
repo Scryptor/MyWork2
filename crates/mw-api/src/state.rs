@@ -92,6 +92,7 @@ impl ApiConfig {
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) core: Core,
+    pub(crate) support: Option<Arc<crate::support_store::Archive>>,
     pub(crate) config: ApiConfig,
     /// Готовый документ OpenAPI (JSON), чтобы не собирать его на каждый запрос.
     pub(crate) openapi_json: Bytes,
@@ -104,27 +105,40 @@ pub(crate) struct AppState {
 /// Импорт из MyWork 2 из интерфейса: одна задача на сервер; последний итог хранится до нового запуска.
 #[derive(Default)]
 pub(crate) struct ImportJobs {
-    current: std::sync::Mutex<Option<ImportJob>>,
+    current: std::sync::Mutex<ImportState>,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct ImportState {
+    pub job: Option<ImportJob>,
+    pub detail: Option<String>,
 }
 
 impl ImportJobs {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<ImportJob>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ImportState> {
         self.current.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Ход текущего или последнего импорта.
     pub(crate) fn current(&self) -> Option<ImportJob> {
+        self.lock().job.clone()
+    }
+
+    pub(crate) fn snapshot(&self) -> ImportState {
         self.lock().clone()
     }
 
     /// Начинает новый импорт; `None`, если прежний ещё идёт.
     pub(crate) fn try_start(&self) -> Option<ImportJob> {
         let mut current = self.lock();
-        if current.as_ref().is_some_and(ImportJob::is_running) {
+        if current.job.as_ref().is_some_and(ImportJob::is_running) {
             return None;
         }
         let job = ImportJob::started();
-        *current = Some(job.clone());
+        *current = ImportState {
+            job: Some(job.clone()),
+            detail: None,
+        };
         Some(job)
     }
 
@@ -133,15 +147,21 @@ impl ImportJobs {
         if stage == ImportStage::Done {
             return;
         }
-        if let Some(job) = self.lock().as_mut().filter(|job| job.is_running()) {
+        if let Some(job) = self.lock().job.as_mut().filter(|job| job.is_running()) {
             job.stage = stage;
             job.percent = percent;
         }
     }
 
     /// Итог: номер записанного импорта и ошибка (её нет — импорт готов).
-    pub(crate) fn finish(&self, import_id: Option<i64>, error: Option<String>) {
-        if let Some(job) = self.lock().as_mut().filter(|job| job.is_running()) {
+    pub(crate) fn finish(
+        &self,
+        import_id: Option<i64>,
+        error: Option<String>,
+        detail: Option<String>,
+    ) {
+        let mut current = self.lock();
+        if let Some(job) = current.job.as_mut().filter(|job| job.is_running()) {
             job.import_id = import_id;
             match error {
                 Some(error) => job.error = Some(error),
@@ -150,6 +170,7 @@ impl ImportJobs {
                     job.percent = 100;
                 }
             }
+            current.detail = detail;
         }
     }
 }

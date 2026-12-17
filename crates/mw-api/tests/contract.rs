@@ -232,7 +232,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 192, "{ops:#?}");
+    assert_eq!(ops.len(), 193, "{ops:#?}");
     for expected in [
         "GET /api/v1/master-rates",
         "PUT /api/v1/master-rates",
@@ -299,6 +299,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/orders/next-number",
         "GET /api/v1/about",
         "GET /api/v1/vps/access",
+        "POST /api/v1/support/diagnostics",
         "GET /api/v1/backups",
         "POST /api/v1/backups",
         "DELETE /api/v1/backups/{name}",

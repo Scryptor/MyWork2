@@ -1,3 +1,4 @@
+import { supportReport } from '#lib/support/journal.js';
 import { ru } from '#lib/i18n/ru.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
@@ -392,6 +393,7 @@ describe('without a printer: the preview', () => {
 		printSettings.set({ actPrinter: 'Акты HP' });
 		await printDocument('intake_act', { orderId: 7 }, { noPreview: true });
 		expect(preview.current).toBeNull();
+		expect(supportReport().text).toContain('Принтеры не найдены');
 		expect(toasts()).toEqual([['Принтеры не найдены', 'danger', 'Настройки печати']]);
 	});
 

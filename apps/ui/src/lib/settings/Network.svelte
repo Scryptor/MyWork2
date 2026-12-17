@@ -155,7 +155,7 @@
 			await operation(record);
 		} catch (e) {
 			const message = e instanceof Error ? e.message : ru.platform.failed;
-			record(action === 'phone' && stage === 'phone' ? 'phoneError' : 'networkError');
+			record(action === 'phone' && stage === 'phone' ? 'phoneError' : 'networkError', undefined, e);
 			if (action === 'phone') phoneError = message;
 			else error = message;
 		} finally {

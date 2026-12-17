@@ -1,5 +1,6 @@
 <!-- Sign-in (spec 6.11): only when the program has users; afterwards back where the user was. -->
 <script lang="ts">
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import { plainNetwork } from '#lib/mobile/transport.js';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -143,6 +144,7 @@
 				<p>{ru.auth.recoveryPassword}</p>
 			</details>
 		{/if}
+		<SupportJournal />
 	</form>
 </main>
 

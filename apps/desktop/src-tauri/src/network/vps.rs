@@ -44,6 +44,18 @@ pub(super) async fn inspect(text: &str) -> Result<Peer, String> {
 }
 
 impl Peer {
+    fn support_prefix(&self) -> String {
+        match &self.vps {
+            Some(vps) => format!("vps-{}-", vps.id()),
+            None => format!("lan-{}-", hex::encode(self.profile())),
+        }
+    }
+
+    pub(super) fn support_profile(&self, headers: &axum::http::HeaderMap) -> Option<String> {
+        let scope = headers.get("x-mw-support-scope")?.to_str().ok()?;
+        valid_id(scope).then(|| format!("{}{scope}", self.support_prefix()))
+    }
+
     pub(super) async fn finish_inspection(&mut self) -> Result<(), String> {
         if matches!(&self.vps,Some(Transport::Public{install_id,..}) if install_id.is_empty()) {
             let req = Request::get("/api/v1/server-info")
@@ -78,6 +90,38 @@ pub(crate) struct VpsHold {
     _db: OwnedRwLockWriteGuard<()>,
 }
 impl Network {
+    pub(crate) async fn support_profile(&self) -> Option<String> {
+        if let Some(core) = &self.core {
+            let _guard = core.try_hold_api_access().ok()?;
+            return Some(core.support_scope());
+        }
+        let peer = self.vps_peer().await?;
+        crate::support::known_remote(&peer.support_prefix())
+    }
+
+    pub(crate) async fn support_authorized_profile(&self, token: Option<&str>) -> Option<String> {
+        if let Some(core) = &self.core {
+            let _hold = core.try_hold_api_access().ok()?;
+            let actor = super::local_actor(core, token.unwrap_or_default())
+                .await
+                .ok()?;
+            core.check_support_access(&actor).ok()?;
+            return Some(core.support_scope());
+        }
+        let token = token?;
+        let peer = self.vps_peer().await?;
+        let request = Request::get("/api/v1/vps/access")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .ok()?;
+        peer.verify_vps().await.ok()?;
+        let response = relay::send(&peer, request).await.ok()?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return None;
+        }
+        peer.support_profile(response.headers())
+    }
+
     pub(crate) fn vps_dir(&self) -> &Path {
         &self.data
     }

@@ -1,5 +1,6 @@
 <!-- Live camera in a dialog: «Снять» (or Space) shoots a JPEG into `oncapture`, several in a row. -->
 <script lang="ts">
+	import { beginFailure } from '#lib/support/journal.js';
 	import Camera from '@lucide/svelte/icons/camera';
 	import { untrack, type Snippet } from 'svelte';
 	import { nowLocal } from '#lib/format/date.js';
@@ -50,7 +51,9 @@
 	// Starts the camera when the dialog opens (or another camera is chosen), stops it when it closes.
 	$effect(() => {
 		if (!open) return;
+		const record = beginFailure('Камера', 'phone');
 		if (!canStreamVideo()) {
+			record('Камера недоступна');
 			error = cameraErrorText();
 			return;
 		}
@@ -78,7 +81,10 @@
 				const all = await navigator.mediaDevices.enumerateDevices();
 				if (!cancelled) devices = all.filter((d) => d.kind === 'videoinput');
 			} catch (e) {
-				if (!cancelled) error = cameraErrorText(e);
+				if (!cancelled) {
+					record(e);
+					error = cameraErrorText(e);
+				}
 			}
 		})();
 		return () => {

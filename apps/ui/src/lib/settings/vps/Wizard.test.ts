@@ -124,7 +124,18 @@ it('password_is_default — до сверки ключа не отправляе
 	expect(screen.getByText(/поддержк.*хостинга/)).toBeVisible();
 	expect(screen.queryByLabelText('Пароль SSH')).toBeNull();
 	expect(screen.queryByRole('button', { name: move })).toBeNull();
-	expect(commands).toEqual([['vps_probe', { token, target, transfer: true, publish: true }]]);
+	expect(commands).toEqual([
+		[
+			'vps_probe',
+			{
+				supportId: expect.stringMatching(/^[a-f0-9]{32}$/),
+				token,
+				target,
+				transfer: true,
+				publish: true
+			}
+		]
+	]);
 	await click(confirm);
 	expect(await screen.findByText(report.system)).toBeVisible();
 	expect(screen.getByText('Шаг 4 из 4')).toBeVisible();
@@ -185,6 +196,7 @@ it('editing_target_invalidates_report — смена адреса, порта и
 	expect(commands.at(-1)).toEqual([
 		'vps_probe',
 		{
+			supportId: expect.stringMatching(/^[a-f0-9]{32}$/),
 			token,
 			target: { ip: '203.0.113.9', port: 2222, login: 'other-user' },
 			transfer: true,
@@ -359,7 +371,13 @@ it('при первом запуске создаёт отдельную учё�
 	expect(screen.getByText(/часовой пояс.*заказ/i)).toBeVisible();
 	expect(commands[0]).toEqual([
 		'vps_probe',
-		{ token: null, target, transfer: false, publish: false }
+		{
+			supportId: expect.stringMatching(/^[a-f0-9]{32}$/),
+			token: null,
+			target,
+			transfer: false,
+			publish: false
+		}
 	]);
 	expect(button('Установить')).toBeDisabled();
 	await fill('Логин владельца MyWork', 'owner');

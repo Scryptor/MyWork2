@@ -132,6 +132,7 @@ fn meta_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(meta::server_info))
         .routes(routes!(meta::vps_access))
+        .routes(routes!(crate::support::diagnostics))
         .routes(routes!(meta::openapi_json))
         .routes(routes!(meta::about))
         .routes(routes!(setup::run_setup))

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { onDestroy, untrack } from 'svelte';
@@ -301,7 +302,9 @@
 					{/if}
 				{/if}
 			{/if}
-			{#if model.error}<Callout tone="danger">{model.error}</Callout>{/if}
+			{#if model.error}<Callout tone="danger">{model.error}</Callout><SupportJournal
+					section="vps"
+				/>{/if}
 			{#if busy}<div class="row" role="status"><Spinner size="sm" />{model.busy}</div>{/if}
 			{#snippet actions()}
 				<Button disabled={busy} onclick={() => void model.cancel()}>{ru.common.cancel}</Button>

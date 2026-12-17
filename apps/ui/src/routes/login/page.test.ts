@@ -49,3 +49,11 @@ it('в локальной сети без TLS предупреждает до в
 		plain.mockRestore();
 	}
 });
+
+it('показывает журнал до входа без отправки формы', async () => {
+	const { getByRole, findByRole } = render(LoginPage);
+	const button = getByRole('button', { name: 'Журнал для поддержки' });
+	expect(button).toHaveAttribute('type', 'button');
+	button.click();
+	expect(await findByRole('textbox', { name: 'Содержимое файла' })).toBeVisible();
+});

@@ -872,12 +872,18 @@ async fn vps_transfer_requires_a_session_and_rechecks_before_locking() {
         )
         .await;
         assert!(net.vps_local(None, false).await.is_ok());
+        assert_eq!(
+            net.support_authorized_profile(None).await,
+            Some(core.support_scope())
+        );
         assert!(net.vps_local(None, true).await.is_err());
         mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
             .await
             .unwrap();
         assert!(net.vps_local(None, false).await.is_err());
         let denied = login_for_update(&core, "roles", &[Permission::UsersManage]).await;
+        assert_eq!(net.support_authorized_profile(None).await, None);
+        assert_eq!(net.support_authorized_profile(Some(&denied)).await, None);
         assert!(net.vps_local(Some(&denied), true).await.is_err());
         let admin = core
             .login("admin", "тестовый-пароль", "настройка")
@@ -885,10 +891,49 @@ async fn vps_transfer_requires_a_session_and_rechecks_before_locking() {
             .unwrap()
             .token;
         net.vps_local(Some(&admin), true).await.unwrap();
+        assert_eq!(
+            net.support_authorized_profile(Some(&admin)).await,
+            Some(core.support_scope())
+        );
         let _hold = net.reserve_vps(Some(&admin), true).await.unwrap();
+        assert_eq!(net.support_authorized_profile(Some(&admin)).await, None);
         assert!(core.try_hold_api_access().is_err());
         assert!(net.change_mode().is_err());
     }
+}
+
+#[tokio::test]
+async fn support_reports_the_socket_error_and_requested_port_before_substitution() {
+    let active = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = active.local_addr().unwrap();
+    let (port, details) = crate::support::capture(async {
+        super::ports::find_free(std::net::Ipv4Addr::LOCALHOST, address.port(), &[], None)
+    })
+    .await;
+    assert_eq!(port, None);
+    assert!(
+        details.contains("bind")
+            && details.contains(&address.to_string())
+            && details.contains("os error"),
+        "{details}"
+    );
+}
+
+#[tokio::test]
+async fn support_reports_a_failed_tcp_connection_before_tls() {
+    let address = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let (result, events) = crate::support::capture(tls::probe_chain(&address)).await;
+    assert!(result.is_err());
+    assert!(
+        events.contains(&address) && events.contains("TCP"),
+        "{events}"
+    );
+    assert!(!events.contains("сертификат просрочен"));
 }
 
 #[tokio::test]
@@ -943,10 +988,22 @@ async fn vps_rechecks_root_and_ip_for_every_new_tls_channel() {
         assert_eq!(observed.as_ref(), Some(&root));
         assert_ne!(leaf, pin);
         assert!(tls::connect_root(&address, &root, &leaf).await.is_err());
-        assert_eq!(
-            tls::connect_root(&address, &root, &pin).await.is_ok(),
-            ip.is_loopback()
+        let (result, events) =
+            crate::support::capture(tls::connect_root(&address, &root, &pin)).await;
+        assert_eq!(result.is_ok(), ip.is_loopback());
+        assert!(
+            events.contains("TCP") && events.contains(&address),
+            "{events}"
         );
+        assert!(events.contains("TLS"), "{events}");
+        if ip.is_loopback() {
+            assert!(events.contains(&leaf), "{events}");
+        } else {
+            assert!(
+                events.contains("192.0.2.7") || events.contains("NotValidForName"),
+                "{events}"
+            );
+        }
         task.await.unwrap();
     }
 }

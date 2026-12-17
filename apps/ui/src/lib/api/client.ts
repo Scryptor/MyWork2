@@ -1,7 +1,16 @@
 import type { ErrorBody } from '$api/ErrorBody';
 import type { ErrorCode } from '$api/ErrorCode';
 import { ru } from '#lib/i18n/ru.js';
-import { beginSupport, type SupportEvent } from '#lib/support/journal.js';
+import { causeText, clean } from '#lib/support/sanitize.js';
+import {
+	withOperation,
+	currentSupport,
+	beginSupportRequest,
+	eventLabel,
+	supportId,
+	trace,
+	type SupportEvent
+} from '#lib/support/journal.js';
 import { followStorage, getToken, loseSession } from './session.js';
 
 type Scalar = string | number | boolean;
@@ -67,14 +76,43 @@ export function apiUrl(path: string, query?: Query): string {
 	return `${BASE}${path}${qs ? `?${qs}` : ''}`;
 }
 
+type Finish = (data?: unknown, reason?: string) => void;
+const pending = new WeakMap<Response, Finish>();
+
 async function readBody(response: Response): Promise<unknown> {
-	const text = await response.text();
-	if (!text) return undefined;
+	const finish = pending.get(response);
+	let text: string;
 	try {
-		return JSON.parse(text);
-	} catch {
+		text = await response.text();
+	} catch (error) {
+		finish?.(undefined, 'чтение ответа · ' + causeText(error));
+		throw error;
+	}
+	let data: unknown;
+	try {
+		if (text) data = JSON.parse(text);
+	} catch (error) {
+		finish?.(
+			undefined,
+			'разбор JSON · ' + (error instanceof SyntaxError ? 'ошибка синтаксиса' : 'ошибка')
+		);
 		return undefined;
 	}
+	finish?.(data);
+	return data;
+}
+
+function describeFailure(data: unknown) {
+	if (!data || typeof data !== 'object' || !('code' in data)) return 'Причина недоступна';
+	const body = data as ErrorBody;
+	const parts = [body.code, body.message];
+	if (Array.isArray(body.fields))
+		for (const field of body.fields.slice(0, 30))
+			if (field) parts.push([field.field, field.code, field.message].join(' · '));
+	if (body.current_version != null) parts.push('Текущая версия ' + body.current_version);
+	if (body.permission) parts.push('Право ' + body.permission);
+	if (body.retry_after_secs != null) parts.push('Повтор через ' + body.retry_after_secs + ' с');
+	return parts.filter(Boolean).join(' · ');
 }
 
 /**
@@ -101,7 +139,7 @@ export function currentSessionToken(): string | null {
 	return getToken();
 }
 
-// В журнал передаём только тип события из словаря и статус ответа.
+// Для сети и телефона дополнительно показываем назначение запроса.
 const supportRequests = new Map<string, SupportEvent>([
 	['/server-info', 'serverInfo'],
 	['/mobile/tickets', 'ticketRequest'],
@@ -118,29 +156,110 @@ async function send(
 	query: Query | undefined,
 	init: { headers: Headers; body?: BodyInit; signal?: AbortSignal; keepalive?: boolean }
 ): Promise<Response> {
-	const finish = beginSupport();
+	const id = supportId();
+	const accept = beginSupportRequest();
+	let current = currentSupport();
 	const token = getToken();
+	const start = performance.now();
 	const event = supportRequests.get(path);
-	function report(status: number) {
-		if (init.signal?.aborted || getToken() !== token || path === '/auth/logout') return;
-		// Панель может отзывать прежний билет, уже когда вошёл другой сотрудник.
+	const def = event && eventLabel(event);
+	const url = apiUrl(path, query);
+	const header = 'X-MW-Request-Id';
+	init.headers.set(header, id);
+	function report(response?: Response, data?: unknown, reason?: string) {
 		if (
-			(event === 'ticketStatus' || event === 'ticketRevoke' || event === 'ticketRequest') &&
-			init.headers.get('Authorization') !== (token ? `Bearer ${token}` : null)
+			!current() ||
+			init.signal?.aborted ||
+			getToken() !== token ||
+			path === '/auth/logout' ||
+			path === '/support/diagnostics'
 		)
 			return;
-		// Частые успешные опросы вытеснили бы из журнала начало подключения.
-		if (status >= 200 && status < 300 && (!event || event === 'ticketStatus')) return;
-		finish(event ?? 'requestFailed', status);
+		if (
+			event?.startsWith('ticket') &&
+			init.headers.get('Authorization') !== (token ? 'Bearer ' + token : null)
+		)
+			return;
+		try {
+			const echoed = response?.headers?.get(header);
+			const requestId = echoed && /^[a-f0-9]{32}$/.test(echoed) ? echoed : id;
+			const address = new URL(url, location.href);
+			for (const key of [...address.searchParams.keys()])
+				if (
+					/token|key|passw|ticket|code|pin|invit|secret|auth/i.test(key) ||
+					clean(key) !== key ||
+					address.searchParams.getAll(key).some((value) => clean(value) !== value)
+				)
+					address.searchParams.delete(key);
+			const parts = [
+				def?.message,
+				response ? 'HTTP ' + response.status : ru.support.noResponse,
+				method + ' ' + address.origin + address.pathname + address.search
+			];
+			if (init.body instanceof Blob)
+				parts.push(
+					[
+						init.body instanceof File ? init.body.name : '',
+						init.body.type,
+						init.body.size + ' байт'
+					]
+						.filter(Boolean)
+						.join(' · ')
+				);
+			if (typeof init.body === 'string') {
+				const version = /"version"\s*:\s*(\d+)/.exec(init.body)?.[1];
+				if (version) parts.push('Отправлена версия ' + version);
+			}
+			if (reason) parts.push(reason);
+			else if (!response?.ok) parts.push(describeFailure(data));
+			const fallback = response?.headers?.get('X-MW-Support-Error') === '1';
+			if (fallback)
+				parts.push(
+					path.startsWith('/legacy-import/')
+						? 'Ошибка импорта базы'
+						: 'Ошибка формирования документа · использован запасной вариант'
+				);
+			const failed = fallback || !!reason || !response?.ok;
+			const auth = init.headers.get('Authorization')?.slice(7);
+			parts.push('длительность ' + Math.round(performance.now() - start) + ' мс');
+			trace(
+				def?.section ?? 'api',
+				auth
+					? parts.filter(Boolean).join(' · ').replaceAll(auth, '[…]')
+					: parts.filter(Boolean).join(' · '),
+				failed,
+				id,
+				requestId,
+				method === 'GET' || event === 'ticketStatus'
+			);
+		} catch {
+			/* Ошибка диагностики не меняет результат запроса. */
+		}
 	}
 	try {
-		const response = await fetch(apiUrl(path, query), { method, ...init });
-		report(response.status);
+		const response = await fetch(url, { method, ...init });
+		if (!init.signal?.aborted && token === getToken() && accept(response.headers)) {
+			current = currentSupport();
+			pending.set(response, (data, reason) => report(response, data, reason));
+		}
 		return response;
 	} catch (error) {
-		if (error instanceof DOMException && error.name === 'AbortError') throw error;
-		report(0);
-		throw new ApiError(0, 'network', ru.api.offline, null);
+		if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
+			throw error;
+		if (!init.signal?.aborted && token === getToken() && accept())
+			report(undefined, undefined, 'Сеть · ' + causeText(error));
+		throw withOperation(new ApiError(0, 'network', ru.api.offline, null), id);
+	}
+}
+
+async function readFile(response: Response, read: () => Promise<Blob>) {
+	try {
+		const blob = await read();
+		pending.get(response)?.();
+		return blob;
+	} catch (error) {
+		pending.get(response)?.(undefined, 'чтение файла · ' + causeText(error));
+		throw error;
 	}
 }
 
@@ -170,11 +289,14 @@ async function fail(
 		if (followStorage()) loseSession();
 		else if (getToken() === token) onUnauthenticated();
 	}
-	throw new ApiError(
-		response.status,
-		errorBody?.code ?? 'internal',
-		errorBody?.message || ru.api.failed,
-		errorBody
+	throw withOperation(
+		new ApiError(
+			response.status,
+			errorBody?.code ?? 'internal',
+			errorBody?.message || ru.api.failed,
+			errorBody
+		),
+		headers.get('X-MW-Request-Id') ?? undefined
 	);
 }
 
@@ -285,7 +407,7 @@ export async function requestFile(
 	});
 	if (!response.ok) return fail(response, method, path, headers);
 	return {
-		blob: await response.blob(),
+		blob: await readFile(response, () => response.blob()),
 		filename: fileNameOf(response.headers.get('Content-Disposition'))
 	};
 }
@@ -309,19 +431,21 @@ export async function requestPreview(
 	const headers = new Headers();
 	const response = await send('GET', path, { ticket }, { headers, signal });
 	if (!response.ok) return fail(response, 'GET', path, headers, true);
-	const reader = response.body?.getReader();
-	if (!reader) throw new Error(ru.folders.previewFailed);
-	let size = 0;
-	const parts: BlobPart[] = [];
-	if (Number(response.headers.get('Content-Length')) <= limit) {
-		while (true) {
-			const { value, done } = await reader.read();
-			if (done) return new Blob(parts);
-			size += value.byteLength;
-			if (size > limit) break;
-			parts.push(value);
+	return readFile(response, async () => {
+		const reader = response.body?.getReader();
+		if (!reader) throw new Error(ru.folders.previewFailed);
+		let size = 0;
+		const parts: BlobPart[] = [];
+		if (Number(response.headers.get('Content-Length')) <= limit) {
+			while (true) {
+				const { value, done } = await reader.read();
+				if (done) return new Blob(parts);
+				size += value.byteLength;
+				if (size > limit) break;
+				parts.push(value);
+			}
 		}
-	}
-	await reader.cancel();
-	throw new ApiError(413, 'validation', ru.folders.previewLimit, null);
+		await reader.cancel();
+		throw new ApiError(413, 'validation', ru.folders.previewLimit, null);
+	});
 }

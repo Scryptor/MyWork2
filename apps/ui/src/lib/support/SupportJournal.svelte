@@ -3,6 +3,8 @@
 	import Download from '@lucide/svelte/icons/download';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import { publicPhonePage, desktopHistory } from './archive.js';
+	import { serverDetails } from './details.js';
 	import { onMount } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import { downloadText } from '#lib/platform/download.js';
@@ -14,6 +16,9 @@
 	import { creatorTelegram, creatorVk } from './contacts.js';
 	import {
 		onSupportReset,
+		snapshot,
+		problems,
+		type Snapshot,
 		supportReport,
 		type SupportPeriod,
 		type SupportSection
@@ -44,22 +49,92 @@
 	let preview = $state<HTMLTextAreaElement>();
 	let feedback = $state<HTMLDivElement>();
 	let action = 0;
-	onMount(() => onSupportReset(close));
+	let data = $state.raw<Snapshot>();
+	let issue = $state<string>();
+	let controller: AbortController | undefined;
+	let busy = $state(false);
+	const failures = $derived(
+		data
+			? problems(data, selected).map((e) => ({
+					value: e.id,
+					label: new Date(e.at).toLocaleString('ru-RU') + ' · ' + e.message.slice(0, 100)
+				}))
+			: []
+	);
+	onMount(() => {
+		const stop = onSupportReset(close);
+		return () => {
+			stop();
+			controller?.abort();
+		};
+	});
 
 	$effect(() => {
 		if (result) feedback?.scrollIntoView?.({ block: 'nearest' });
 	});
 
 	function close() {
+		controller?.abort();
+		data = undefined;
 		report = null;
 		result = null;
+		busy = false;
 	}
 
-	function show(next: SupportSection, range: SupportPeriod) {
+	async function show(next: SupportSection, range?: SupportPeriod, choice?: string) {
+		controller?.abort();
+		const active = new AbortController();
+		controller = active;
+		const signal = active.signal;
+		const local = snapshot();
 		selected = next;
-		period = range;
-		report = supportReport(next, range, version);
 		result = null;
+		busy = true;
+		let timer: ReturnType<typeof setTimeout>;
+		const deadline = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error()), 4500);
+		});
+		function render(source: Snapshot) {
+			data = { ...source };
+			const candidates = problems(source, next);
+			period = range ?? (candidates.length ? 'failure' : 'recent');
+			issue = candidates.find((e) => e.id === choice)?.id ?? candidates[0]?.id;
+			report = supportReport(next, period, version, source, issue);
+			return report;
+		}
+		render(local);
+		try {
+			if (publicPhonePage()) return;
+			if (isTauri()) {
+				try {
+					await Promise.race([desktopHistory(local, signal), deadline]);
+				} catch {
+					local.notices.push('Архив компьютера недоступен.');
+				}
+			}
+			if (signal.aborted) return;
+			const shown = render(local);
+			if (shown.selected.some((e) => e.failed && e.requestId)) {
+				const { messages, notices } = await Promise.race([
+					serverDetails(shown.selected, signal),
+					deadline
+				]);
+				if (signal.aborted) return;
+				local.notices.push(...notices);
+				report = supportReport(next, period, version, local, issue, messages);
+			}
+		} catch {
+			if (!signal.aborted) {
+				local.notices.push('Время ожидания истекло. Подробности недоступны.');
+				render(local);
+			}
+		} finally {
+			clearTimeout(timer!);
+			if (!signal.aborted) {
+				active.abort();
+				busy = false;
+			}
+		}
 	}
 
 	async function copy() {
@@ -89,7 +164,7 @@
 	}
 </script>
 
-<Button icon={FileText} onclick={() => show(section, 'recent')}>{label}</Button>
+<Button icon={FileText} onclick={() => show(section)}>{label}</Button>
 
 <Dialog
 	bind:open={
@@ -107,14 +182,22 @@
 				<Select
 					label={t.section}
 					items={sections}
-					bind:value={() => selected, (value) => show(value ?? selected, period)}
+					bind:value={() => selected, (value) => show(value ?? selected)}
 				/>
 				<Select
 					label={t.period}
-					items={periods}
+					items={periods.filter((item) => item.value !== 'failure' || failures.length)}
 					bind:value={() => period, (value) => show(selected, value ?? period)}
 				/>
 			</div>
+			{#if period === 'failure' && failures.length > 1}
+				<Select
+					label="Проблема"
+					items={failures}
+					bind:value={() => issue ?? null, (value) => show(selected, 'failure', value ?? undefined)}
+				/>
+			{/if}
+			{#if busy}<p role="status">Собираем подробности…</p>{/if}
 			<textarea bind:this={preview} aria-label={t.content} rows={9} readonly value={report.text}
 			></textarea>
 			<p class="limits">{t.limits}</p>
@@ -151,8 +234,8 @@
 	{/if}
 
 	{#snippet footer()}
-		<Button icon={Copy} onclick={copy}>{t.copy}</Button>
-		<Button icon={Download} variant="primary" onclick={save}>{t.save}</Button>
+		<Button disabled={busy} icon={Copy} onclick={copy}>{t.copy}</Button>
+		<Button disabled={busy} icon={Download} variant="primary" onclick={save}>{t.save}</Button>
 	{/snippet}
 </Dialog>
 

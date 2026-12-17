@@ -66,14 +66,16 @@ pub struct ErrorBody {
 #[derive(Debug)]
 pub(crate) struct ApiError {
     pub(crate) status: StatusCode,
-    pub(crate) body: ErrorBody,
+    pub(crate) body: Box<ErrorBody>,
+    detail: Option<String>,
 }
 
 impl ApiError {
     fn new(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Self {
         ApiError {
             status,
-            body: ErrorBody {
+            detail: None,
+            body: Box::new(ErrorBody {
                 code,
                 message: message.into(),
                 fields: Vec::new(),
@@ -81,7 +83,7 @@ impl ApiError {
                 permission: None,
                 retry_after_secs: None,
                 diagnostics: Vec::new(),
-            },
+            }),
         }
     }
 
@@ -305,12 +307,15 @@ impl From<CoreError> for ApiError {
                 message,
             ),
             err @ (CoreError::Db(_) | CoreError::Internal(_)) => {
-                tracing::error!(error = %err, "внутренняя ошибка");
-                Self::new(
+                let detail = crate::support_store::scrub(&mw_core::support::error_detail(&err));
+                tracing::error!(error = %detail, "внутренняя ошибка");
+                let mut error = Self::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     ErrorCode::Internal,
                     "Внутренняя ошибка сервера",
-                )
+                );
+                error.detail = Some(detail);
+                error
             }
         }
     }
@@ -377,6 +382,11 @@ impl IntoResponse for ApiError {
         let status = self.status;
         let retry_after = self.body.retry_after_secs;
         let mut response = (status, axum::Json(self.body)).into_response();
+        if let Some(detail) = self.detail {
+            response
+                .extensions_mut()
+                .insert(crate::support::Detail(detail));
+        }
         let headers = response.headers_mut();
         crate::middleware::set_security_headers(headers);
         if status == StatusCode::UNAUTHORIZED {

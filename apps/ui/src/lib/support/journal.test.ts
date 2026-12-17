@@ -13,7 +13,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it('в отчёт о подключении попадают только назначение, протокол и порт', () => {
+it('в отчёт о подключении попадают назначение, протокол, адрес и порт', () => {
 	recordPhoneRoute(true, 'https://workshop.example');
 	recordPhoneRoute(false, 'http://192.168.0.10:8080');
 	for (const origin of [
@@ -28,10 +28,12 @@ it('в отчёт о подключении попадают только наз
 	expect(report).toContain('Вход · HTTPS · порт 443');
 	expect(report).toContain('Съёмка · HTTP · порт 8080');
 	expect(report.match(/ · порт /g)).toHaveLength(2);
-	expect(report).not.toMatch(/192\.168|workshop|secret|9876|token|name|code|shop\.example/);
+	expect(report).toContain('192.168.0.10');
+	expect(report).toContain('workshop.example');
+	expect(report).not.toMatch(/secret|9876|token|name|code/);
 });
 
-it('по умолчанию показывает последние 15 минут, за сеанс хранит не больше суток', () => {
+it('по умолчанию показывает последние 15 минут, за сеанс хранит не больше недели', () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(2026, 11, 14, 19, 9, 10));
 	recordSupport('qrIssued');
@@ -44,21 +46,21 @@ it('по умолчанию показывает последние 15 мину�
 	expect(report.text).not.toContain('19:09:10');
 	expect(report.name).toBe('MyWork-2026-12-14-1924.txt');
 	expect(supportReport('phone', 'session').text).toContain('19:09:10');
-	vi.advanceTimersByTime(24 * 60 * 60_000);
+	vi.advanceTimersByTime(7 * 24 * 60 * 60_000);
 	expect(supportReport('all', 'session').text).not.toContain('19:09:10');
 });
 
-it('хранит последние 300 событий и позволяет выбрать раздел', () => {
+it('хранит больше 300 событий и позволяет выбрать раздел', () => {
 	recordSupport('qrIssued');
 	for (let i = 0; i < 299; i++) recordSupport('networkOpen');
 	recordSupport('vpsOpen');
 	const all = supportReport().text;
 	expect(all.match(/Открыты настройки сети/g)).toHaveLength(299);
 	expect(all).toContain('Открыта настройка своего сервера');
-	expect(all).not.toContain('Показан QR-код');
+	expect(all).toContain('Показан QR-код');
 	expect(supportReport('network').text).not.toContain('Открыта настройка своего сервера');
 	expect(supportReport('vps').text).not.toContain('Открыты настройки сети');
-	expect(supportReport('phone').text).toContain('Нет событий');
+	expect(supportReport('phone').text).toContain('Показан QR-код');
 });
 
 it('отбрасывает неизвестные события, строковые статусы и произвольный текст в номере версии', () => {
@@ -80,4 +82,14 @@ it('при смене сеанса очищает события и игнори
 	resetSession();
 	finish('pairFailed');
 	expect(supportReport('all', 'session').text).toContain('Нет событий');
+});
+
+it('сохраняет диагностические коды и пути, удаляет только секреты', async () => {
+	const { clean } = await import('./sanitize.js');
+	const facts =
+		'код выхода 7 · code: error · code=ECONNREFUSED · заказ #123 · foreign key constraint · /tmp/заказ #123.pdf';
+	expect(clean(facts)).toBe(facts);
+	expect(
+		clean('api_key=hidden\n/pair#hidden\n/capture#hidden\nкод: 123456\ncode=123456')
+	).not.toMatch(/hidden|123456/);
 });

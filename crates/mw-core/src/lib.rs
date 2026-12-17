@@ -36,6 +36,7 @@ mod setup;
 mod sql;
 mod statuses;
 mod stock;
+pub mod support;
 mod transfer;
 pub use transfer::{TransferReport, VerifiedTransfer};
 mod usage;

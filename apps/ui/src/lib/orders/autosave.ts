@@ -1,3 +1,4 @@
+import { beginFailure } from '#lib/support/journal.js';
 import { createSubscriber } from 'svelte/reactivity';
 import { ApiError } from '#lib/api/client.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -114,6 +115,7 @@ export function createAutosave<T extends object>(opts: {
 		typed = { ...typed, ...patch };
 		error = null;
 		refresh();
+		const record = beginFailure('Автосохранение · ' + Object.keys(patch).join(', '));
 		opts.save(patch).then(
 			() => {
 				sending = null;
@@ -132,6 +134,7 @@ export function createAutosave<T extends object>(opts: {
 				sending = null;
 				// Everything it carried was dropped: nothing that is still wanted failed.
 				const failure = isEmpty(waiting) ? null : asApiError(e);
+				if (failure && !(e instanceof ApiError)) record(e);
 				error = failure;
 				const failed = waiters;
 				waiters = [];

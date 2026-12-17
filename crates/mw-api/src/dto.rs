@@ -1343,3 +1343,26 @@ pub struct BlockCode {
     /// Код для блока «Свой Typst-код».
     pub code: String,
 }
+
+/// Номера запросов для отчёта, не более ста.
+#[derive(Serialize, Deserialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SupportQuery {
+    #[schema(max_items = 100)]
+    pub request_ids: Vec<String>,
+}
+
+/// Сохранённые причины сбоев запрошенных операций.
+#[derive(Serialize, Deserialize, TS, ToSchema)]
+pub struct SupportReport {
+    pub entries: Vec<SupportDetail>,
+}
+
+/// Время сервера в миллисекундах Unix и описание этапа.
+#[derive(Serialize, Deserialize, TS, ToSchema)]
+pub struct SupportDetail {
+    pub request_id: String,
+    #[ts(type = "number")]
+    pub at_ms: i64,
+    pub message: String,
+}

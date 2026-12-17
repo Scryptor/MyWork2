@@ -55,7 +55,12 @@ it('предлагает доступ коллег отдельно, после 
 	expect(screen.queryByText('База на VPS')).toBeNull();
 	expect(screen.getByRole('region', { name: 'Доступ коллег' })).toHaveTextContent(shared.address);
 	expect(screen.getByRole('region', { name: 'Резервные копии' })).toHaveTextContent('03:00');
-	expect(commands).toEqual(Array(2).fill(['vps_publish', { token, operationId }]));
+	expect(commands).toEqual(
+		Array(2).fill([
+			'vps_publish',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token, operationId }
+		])
+	);
 });
 
 it('копирует только приглашение, по отдельному запросу сохраняет сертификат, не меняет доверие ОС', async () => {
@@ -88,7 +93,12 @@ it('сбой SSH не запускает установку и не блокир
 	expect(await screen.findByRole('alert')).toHaveTextContent('SSH');
 	await click('Проверить сервер');
 	await waitFor(() =>
-		expect(commands).toEqual(Array(2).fill(['vps_recheck', { token, operationId }]))
+		expect(commands).toEqual(
+			Array(2).fill([
+				'vps_recheck',
+				{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token, operationId }
+			])
+		)
 	);
 	expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -116,7 +126,12 @@ it('показывает время последней успешной копи
 	expect(await screen.findByRole('alert')).toHaveTextContent(/копи/);
 	await click('Создать копию на VPS');
 	expect(await screen.findByText('1 марта 2026, 12:33')).toBeVisible();
-	expect(commands).toEqual(Array(2).fill(['vps_backup', { token, operationId }]));
+	expect(commands).toEqual(
+		Array(2).fill([
+			'vps_backup',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token, operationId }
+		])
+	);
 });
 
 it('для команды продолжения берёт текущий сеанс и показывает только проверенный итог', async () => {
@@ -206,7 +221,10 @@ it('скачивает и проверяет только имеющуюся к�
 	await click('Скачать на этот компьютер');
 	expect(await screen.findByText(/Копия сохранена/)).toBeVisible();
 	expect(commands).toEqual([
-		['vps_verify_backup', { token, operationId }],
+		[
+			'vps_verify_backup',
+			{ supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token, operationId }
+		],
 		['vps_download_backup', { token, operationId }]
 	]);
 });
@@ -222,7 +240,9 @@ it('обновление сервера требует согласия и пр�
 	expect(commands).toEqual([]);
 	await click('Обновить и перезапустить');
 	expect(await screen.findByRole('alert')).toHaveTextContent(/версии/);
-	expect(commands).toEqual([['vps_upgrade', { token, operationId }]]);
+	expect(commands).toEqual([
+		['vps_upgrade', { supportId: expect.stringMatching(/^[a-f0-9]{32}$/), token, operationId }]
+	]);
 });
 
 it('для возврата с VPS объясняет остановку и перенос в новую папку, ждёт подтверждения', async () => {

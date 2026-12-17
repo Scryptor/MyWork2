@@ -1,137 +1,309 @@
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
+import { clean, causeText } from './sanitize.js';
 
 const t = ru.support;
 type Events = typeof t.events;
 export type SupportEvent = { [K in keyof Events]: keyof Events[K] }[keyof Events];
 export type SupportSection = keyof typeof t.sections;
 export type SupportPeriod = keyof typeof t.periods;
-
-const limit = 300;
-const day = 24 * 60 * 60_000;
-const recent = 15 * 60_000;
-
-// События выбираем только по точному совпадению с закрытым словарём.
-// Ни аргументов команд, ни тел запросов, ни строк ошибок в буфере нет.
+type Section = Exclude<SupportSection, 'all'>;
+export interface Entry {
+	id: string;
+	at: number;
+	section: Section;
+	message: string;
+	failed: boolean;
+	operation: string;
+	requestId?: string;
+	run?: string;
+}
+export interface Snapshot {
+	nativeRun?: string;
+	entries: Entry[];
+	notices: string[];
+	at: number;
+}
+const day = 86400000;
+export function supportId() {
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+		b.toString(16).padStart(2, '0')
+	).join('');
+}
+const run = supportId();
 const dictionary = new Map<string, { section: keyof Events; message: string }>();
 for (const section of Object.keys(t.events) as (keyof Events)[]) {
-	for (const [key, message] of Object.entries(t.events[section])) {
+	for (const [key, message] of Object.entries(t.events[section]))
 		dictionary.set(key, { section, message });
-	}
 }
-
-interface Entry {
-	at: number;
-	section: keyof Events;
-	message: string;
-}
-
-const entries: Entry[] = [];
+let entries: Entry[] = [];
 let generation = 0;
+let database: string | null = null;
+let restored: Entry[] = [];
+let sequence = 0;
+let lastScopeRequest = 0;
+export function supportDatabase() {
+	return database;
+}
+let skipped = 0;
+let bytes = 0;
+function sizeOf(entry: Entry) {
+	return 512 + entry.message.length * 3;
+}
+let storageError = false;
+let persist: ((entry: Entry) => void) | undefined;
 const resets = new Set<() => void>();
-
 export function onSupportReset(reset: () => void) {
 	resets.add(reset);
 	return () => void resets.delete(reset);
 }
-
 export function resetSupport() {
 	generation++;
-	entries.length = 0;
+	restored = [];
+	database = null;
+	entries = [];
+	bytes = 0;
+	skipped = 0;
+	storageError = false;
 	for (const reset of resets) reset();
 }
 onSessionReset(resetSupport);
+export function currentSupport() {
+	const epoch = generation;
+	return () => epoch === generation;
+}
+function validDatabase(value: unknown): value is string {
+	return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+}
+export function connectJournal(restore: Entry[], save: (entry: Entry) => void, scope?: unknown) {
+	persist = save;
+	restored = restore;
+	if (validDatabase(scope)) database = scope;
+}
 
+/** Отложенная история видна после сверки базы. При обрыве связи и на старом
+ * сервере остаёмся в том же сеансе. Поздний ответ не переключает базу назад. */
+export function beginSupportRequest() {
+	const number = ++sequence;
+	let current = currentSupport();
+	return (headers?: Headers) => {
+		if (!current()) return false;
+		const scope = headers?.get('X-MW-Support-Scope');
+		if (validDatabase(scope)) {
+			if (database !== scope && number < lastScopeRequest) return false;
+			if (database !== scope && (database !== null || restored.length)) {
+				resetSupport();
+				current = currentSupport();
+			}
+			database = scope;
+			lastScopeRequest = Math.max(lastScopeRequest, number);
+		}
+		if (restored.length) {
+			entries = [...restored, ...entries];
+			restored = [];
+			bytes = entries.reduce((sum, e) => sum + sizeOf(e), 0);
+			prune(Date.now());
+		}
+		return true;
+	};
+}
+export function storageFailed() {
+	storageError = true;
+}
 function prune(now: number) {
-	while (entries.length && entries[0]!.at < now - day) entries.shift();
+	while (entries.length && entries[0]!.at < now - 7 * day) bytes -= sizeOf(entries.shift()!);
+	while (entries.length > 2000 || bytes > 20 * 1024 * 1024) {
+		const index = entries.findIndex((e) => !e.failed && e.section === 'api');
+		bytes -= sizeOf(entries.splice(Math.max(0, index), 1)[0]!);
+		skipped++;
+	}
 }
-
-function append(event: SupportEvent, elapsed?: number, status?: number) {
-	const definition = dictionary.get(event);
-	if (!definition) return;
-	let { message } = definition;
-	if (status === 0) message += ' · ' + t.noResponse;
-	else if (status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599)
-		message += ' · HTTP ' + status;
-	if (elapsed !== undefined) message += ' · ' + Math.round(elapsed) + ' ' + t.ms;
-	push(definition.section, message);
-}
-
-function push(section: keyof Events, message: string) {
-	if (typeof window === 'undefined') return;
+export function snapshot(): Snapshot {
 	const at = Date.now();
 	prune(at);
-	if (entries.length === limit) entries.shift();
-	entries.push({ at, section, message });
+	const notices = [];
+	if (skipped) notices.push('Пропущено событий · ' + skipped);
+	if (storageError)
+		notices.push('Хранилище журнала недоступно или заполнено. История может быть неполной.');
+	return { entries: [...entries], notices, at };
 }
 
-/** Уточняем, с каким портом возникла проблема. Адрес и содержимое QR в буфер не попадают. */
-export function recordPhoneRoute(login: boolean, origin: string) {
-	let url: URL;
+export function trace(
+	section: Section,
+	message: string,
+	failed = false,
+	operation = supportId(),
+	requestId?: string,
+	poll = false
+) {
+	if (typeof window === 'undefined') return;
+	const at = Date.now();
+	const entry: Entry = {
+		id: supportId(),
+		run,
+		at,
+		section,
+		message: clean(message),
+		failed,
+		operation,
+		requestId
+	};
+	const last = entries.at(-1);
+	if (
+		poll &&
+		!failed &&
+		last &&
+		!last.failed &&
+		last.run === run &&
+		last.section === section &&
+		last.message.split(' · длительность')[0] === entry.message.split(' · длительность')[0]
+	) {
+		const times = Number(/ ×(\d+) /.exec(last.message)?.[1] ?? 1) + 1;
+		const first = /начало (.+)$/.exec(last.message)?.[1] ?? stamp(last.at);
+		entry.message += ' ×' + times + ' · начало ' + first;
+		entry.id = last.id;
+		entries.pop();
+		bytes -= sizeOf(last);
+	}
+	entries.push(entry);
+	bytes += sizeOf(entry);
+	prune(at);
 	try {
-		url = new URL(origin);
+		persist?.(entry);
+	} catch {
+		storageFailed();
+	}
+}
+
+export function beginFailure(action: string, section: Section = 'app') {
+	const current = currentSupport();
+	return (error: unknown) => {
+		if (
+			current() &&
+			!((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
+		)
+			trace(section, action + ' · ' + causeText(error), true);
+	};
+}
+export function eventLabel(event: SupportEvent) {
+	return dictionary.get(event);
+}
+export function recordPhoneRoute(login: boolean, origin: string) {
+	try {
+		const url = new URL(origin);
+		if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) return;
+		const secure = url.protocol === 'https:';
+		const port = url.port ? Number(url.port) : secure ? 443 : 80;
+		if (port > 0) trace('phone', t.phoneRoute(login, secure, port) + ' · ' + origin);
 	} catch {
 		return;
 	}
-	if (url.origin !== origin || (url.protocol !== 'http:' && url.protocol !== 'https:')) return;
-	const secure = url.protocol === 'https:';
-	const port = url.port ? Number(url.port) : secure ? 443 : 80;
-	if (Number.isInteger(port) && port > 0 && port <= 65535)
-		push('phone', t.phoneRoute(login, secure, port));
 }
-
-export function recordSupport(event: SupportEvent): void {
-	append(event);
+export function recordSupport(event: SupportEvent) {
+	beginSupport()(event);
 }
-
-/** Вызвать до первого await. Ответ, пришедший после выхода, не попадёт в новый сеанс. */
+const operations = new WeakMap<object, string>();
+export function withOperation<T extends object>(value: T, id?: string) {
+	if (id) operations.set(value, id);
+	return value;
+}
 export function beginSupport() {
-	const epoch = generation;
+	const current = currentSupport();
 	const start = performance.now();
-	return (event: SupportEvent, status?: number) => {
-		if (epoch === generation) append(event, performance.now() - start, status);
+	const operation = supportId();
+	return (event: SupportEvent, status?: number, related?: unknown) => {
+		const def = dictionary.get(event);
+		if (!current() || !def) return;
+		let message = def.message;
+		if (status === 0) message += ' · ' + t.noResponse;
+		else if (typeof status === 'number' && Number.isInteger(status)) message += ' · HTTP ' + status;
+		trace(
+			def.section,
+			message + ' · ' + Math.round(performance.now() - start) + ' ' + t.ms,
+			event === 'portsSuggested' ||
+				/(Failed|Error|Issue|Missing|Changed|Warning)$/.test(event) ||
+				status === 0 ||
+				Number(status) >= 400,
+			(typeof related === 'object' && related !== null && operations.get(related)) || operation
+		);
 	};
 }
 
-const dateTime = new Intl.DateTimeFormat('ru-RU', {
-	year: 'numeric',
-	month: '2-digit',
-	day: '2-digit',
-	hour: '2-digit',
-	minute: '2-digit',
-	second: '2-digit'
-});
-
-function fileName(at: number) {
+const two = (n: number) => String(n).padStart(2, '0');
+function stamp(at: number) {
 	const d = new Date(at);
-	const two = (n: number) => String(n).padStart(2, '0');
-	const date = [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join('-');
-	return 'MyWork-' + date + '-' + two(d.getHours()) + two(d.getMinutes()) + '.txt';
+	const offset = -d.getTimezoneOffset();
+	return (
+		[d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join('-') +
+		' ' +
+		[two(d.getHours()), two(d.getMinutes()), two(d.getSeconds())].join(':') +
+		'.' +
+		String(d.getMilliseconds()).padStart(3, '0') +
+		' ' +
+		(offset >= 0 ? '+' : '-') +
+		two(Math.floor(Math.abs(offset) / 60)) +
+		':' +
+		two(Math.abs(offset) % 60)
+	);
 }
-
-/** В предпросмотр, файл и буфер обмена идёт один снимок журнала. */
+export function problems(data: Snapshot, section: SupportSection) {
+	return data.entries
+		.filter((e) => e.failed && (section === 'all' || e.section === section))
+		.reverse();
+}
 export function supportReport(
 	section: SupportSection = 'all',
 	period: SupportPeriod = 'recent',
-	version?: string
+	version?: string,
+	data = snapshot(),
+	issue?: string,
+	details?: Map<string, string[]>
 ) {
-	const at = Date.now();
-	prune(at);
-	const lines: string[] = [t.header, t.deviceTime + ' — ' + dateTime.format(at)];
+	const { at, notices } = data;
+	const latest = problems(data, section).find((e) => !issue || e.id === issue);
+	const selected = data.entries.filter((e) => {
+		if (period === 'failure') return e.operation === latest?.operation;
+		if (section !== 'all' && e.section !== section) return false;
+		if (period === 'session')
+			return e.run === run || (!!data.nativeRun && e.run === data.nativeRun);
+		return at - e.at <= (period === 'recent' ? 900000 : period === 'day' ? day : 7 * day);
+	});
+	const lines = [t.header, t.deviceTime + ' — ' + stamp(at)];
 	if (
 		typeof version === 'string' &&
 		/^\d{1,4}\.\d{1,4}\.\d{1,4}(-(alpha|beta|rc)\.\d{1,4})?$/.test(version)
 	)
 		lines.push(t.server + ' — ' + version);
-	lines.push(t.sections[section] + ' · ' + t.periods[period], '');
-	const selected = entries.filter(
-		(entry) =>
-			(section === 'all' || section === entry.section) &&
-			(period === 'session' || at - entry.at <= recent)
-	);
+	const problem = period === 'failure' ? latest : selected.findLast((e) => e.failed);
+	if (problem)
+		lines.push(
+			'Последняя проблема · ' +
+				stamp(problem.at) +
+				' · операция ' +
+				problem.operation +
+				' · ' +
+				problem.message
+		);
+	lines.push(...notices, t.sections[section] + ' · ' + t.periods[period], '');
 	if (!selected.length) lines.push(t.empty);
-	for (const entry of selected) {
-		lines.push([dateTime.format(entry.at), t.sections[entry.section], entry.message].join(' · '));
+	for (const e of selected) {
+		lines.push(
+			[
+				stamp(e.at),
+				e.operation,
+				e.requestId && e.requestId !== e.operation ? 'запрос ' + e.requestId : '',
+				t.sections[e.section],
+				e.failed ? 'Ошибка' : '',
+				e.message
+			]
+				.filter(Boolean)
+				.join(' · ')
+		);
+		if (e.requestId) lines.push(...(details?.get(e.requestId) ?? []));
 	}
-	return { name: fileName(at), text: lines.join('\n') };
+	return {
+		name: 'MyWork-' + stamp(at).slice(0, 16).replace(' ', '-').replace(':', '') + '.txt',
+		text: lines.join('\n'),
+		selected
+	};
 }

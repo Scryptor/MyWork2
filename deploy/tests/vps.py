@@ -27,6 +27,9 @@ REQUEST = dict(
 )
 
 
+real_run = vps.run
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -80,7 +83,7 @@ class Fixture(unittest.TestCase):
 
 class Install(Fixture):
     def test_fallback_ports_are_kept_across_reboots(self):
-        self.port_free.side_effect = lambda port: port not in (8080, 18080, 8443, 18443, 18444)
+        self.port_free.side_effect = lambda port, **kwargs: port not in (8080, 18080, 8443, 18443, 18444)
         self.op.execute("inspect")
         self.assertEqual(self.op.status()["api_port"], 18081)
         self.assertEqual(self.op.status()["tls_port"], 18445)
@@ -89,14 +92,14 @@ class Install(Fixture):
         self.new_process()
         self.assertEqual(self.op.status()["api_port"], 18081)
         self.assertEqual(self.op.status()["tls_port"], 18445)
-        self.port_free.side_effect = lambda port: port != 18445
+        self.port_free.side_effect = lambda port, **kwargs: port != 18445
         self.request(ip="203.0.113.1")
         with self.assertRaisesRegex(vps.Failure, "port"):
             self.op.execute("publish")
         self.assertEqual(self.op.status()["tls_port"], 18445)
 
     def test_occupied_public_range_keeps_private_access(self):
-        self.port_free.side_effect = lambda port: port == 8080
+        self.port_free.side_effect = lambda port, **kwargs: port == 8080
         self.op.execute("install")
         self.assertFalse(self.op.status()["port_free"])
         self.assertEqual(self.op.status()["api_port"], 8080)
@@ -592,6 +595,60 @@ class Return(Fixture):
 
 
 class Proxy(Fixture):
+    def test_rollback_and_bound(self):
+        self.op.execute("install")
+        self.request(ip="203.0.113.11")
+        for name in ("ca.crt", "server.crt"):
+            (self.inbox / name).write_bytes(b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----")
+        (self.inbox / "server.key").write_bytes(b"synthetic-key")
+        self.run.return_value = b"IP Address:203.0.113.11"
+        vps.steps.clear()
+        for _ in range(120):
+            vps.record("x" * 2048)
+        with patch.object(self.op, "nginx"), patch.object(self.op, "verify_https",
+                side_effect=vps.Failure("proxy")), patch.object(vps.time, "sleep"):
+            with self.assertRaisesRegex(vps.Failure, "proxy"):
+                self.op.execute("publish")
+        self.assertIn("Начат откат", vps.steps[-2]["message"])
+        self.assertIn("завершён", vps.steps[-1]["message"])
+        self.assertLessEqual(len(vps.steps), 96)
+        self.assertTrue(all(len(item["message"]) <= 1024 for item in vps.steps))
+        self.assertIn("пропущена", vps.steps[0]["message"])
+
+    def test_no_access_material_in_diagnostics(self):
+        for text in ["mw1.hidden", "ticket=hidden", "https://server/invite/hidden",
+                     "pin=hidden", "-----BEGIN PRIVATE KEY-----\nhidden", "password=hidden",
+                     "https://user:hidden@example.org", "cookie: hidden", "api_key=hidden"]:
+            self.assertNotIn("hidden", vps.diagnostic(text), text)
+
+    def test_command_diagnostics(self):
+        for command, cause in [(("nginx", "-t"), b"bind failed"),
+                               (("openssl", "verify"), b"certificate expired")]:
+            with self.subTest(command=command), patch.object(vps.subprocess, "run") as call:
+                call.side_effect = subprocess.CalledProcessError(
+                    1, command, stderr=cause + b"\npassword=hidden\nAuthorization: Bearer abc")
+                with self.assertRaises(vps.Failure):
+                    real_run(*command, stdin=PASSWORD)
+                self.assertEqual(call.call_args.kwargs["stderr"], subprocess.PIPE)
+                event = vps.steps[-1]
+                self.assertTrue(event["failed"])
+                self.assertIn(" ".join(command), event["message"])
+                self.assertIn("код выхода 1", event["message"])
+                self.assertIn(cause.decode(), event["message"])
+                for secret in ("hidden", "abc", PASSWORD.decode()):
+                    self.assertNotIn(secret, event["message"])
+
+    def test_https_loopback_timeout(self):
+        self.op.state["tls_port"] = 8443
+        with patch.object(vps.ssl, "SSLContext"), patch.object(
+                vps.socket, "create_connection", side_effect=TimeoutError("timed out")):
+            with self.assertRaisesRegex(vps.Failure, "proxy"):
+                self.op.verify_https("203.0.113.11", "ca.crt")
+        event = vps.steps[-1]
+        self.assertTrue(event["failed"])
+        for text in ("127.0.0.1:8443", "203.0.113.11", "TCP", "timed out"):
+            self.assertIn(text, event["message"])
+
     def test_spoofed_client_ip_ignored(self):
         config = (self.inbox / "proxy.conf").read_text()
         self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", config)

@@ -12,6 +12,8 @@ mod public_status;
 mod routes;
 mod state;
 mod static_ui;
+mod support;
+pub mod support_store;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,8 +42,8 @@ pub use dto::{
     OrderCommentQuery, OrderDeleteQuery, OrderExportQuery, OrderListQuery, OrderPage,
     OrderReportQuery, OrderSummaryQuery, OrderValuesQuery, PageQuery, PhoneQuery,
     ReceiptsReportQuery, ReorderRequest, ServerInfo, SetPasswordRequest, StatusChange,
-    StockDeviceValuesQuery, StockListQuery, StockPage, StockRackQuery, TemplatePreview,
-    VersionParam,
+    StockDeviceValuesQuery, StockListQuery, StockPage, StockRackQuery, SupportDetail, SupportQuery,
+    SupportReport, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
 pub use middleware::request_timeout;
@@ -70,6 +72,11 @@ HTTP API учёта сервисного центра MyWork 3.
 `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет \
 пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и \
 задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).
+
+**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) \
+или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. \
+Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, \
+например при печати запасным шаблоном.
 
 **Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное \
 время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, \
@@ -228,11 +235,12 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
         Some(dir) => routes.fallback(static_ui::handler(dir)),
         None => routes.fallback(not_found_fallback),
     };
+    let support = support::archive(&core);
     let mut app = routes
         .route("/status", axum::routing::get(public_status::page))
         .method_not_allowed_fallback(method_not_allowed_fallback)
         .layer(axum::middleware::from_fn_with_state(
-            core.clone(),
+            (core.clone(), support.clone()),
             middleware::guard_database_access,
         ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -242,8 +250,12 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
         app = app.layer(from_fn(require_local_host));
     }
     with_timeout(app, REQUEST_TIMEOUT)
-        .layer(from_fn(request_log))
+        .layer(axum::middleware::from_fn_with_state(
+            core.clone(),
+            request_log,
+        ))
         .with_state(AppState {
+            support,
             core,
             config,
             openapi_json,

@@ -29,7 +29,21 @@ pub(crate) struct Preflight {
     status: Option<Status>,
 }
 
+fn check_fingerprint(expected: Option<&str>, observed: &str) -> Result<(), String> {
+    if let Some(expected) = expected
+        && expected != observed
+    {
+        diagnostics::record(
+            true,
+            format!("SSH · ожидался ключ {expected}, получен {observed}"),
+        );
+        return Err("host_changed".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn vps_probe(
     net: Net<'_>,
     state: Manager<'_>,
@@ -38,6 +52,7 @@ pub(crate) async fn vps_probe(
     transfer: bool,
     publish: bool,
     profile_id: Option<String>,
+    support_id: Option<String>,
 ) -> Result<Probe, String> {
     let _task = state.task.try_lock().map_err(|_| "busy")?;
     let old = Profile::read(net.vps_dir())?
@@ -56,20 +71,44 @@ pub(crate) async fn vps_probe(
     {
         return Err("denied".into());
     }
-    let proof = ssh::probe_host(target)
-        .await
-        .map_err(|e| ssh::error_code(&e))?;
-    let same = old
-        .as_ref()
-        .filter(|p| p.proof.target.ip == proof.target.ip);
-    if same.is_some_and(|p| p.proof.fingerprint != proof.fingerprint) {
-        return Err("host_changed".into());
-    }
+    let same = old.as_ref().filter(|p| p.proof.target.ip == target.ip);
+    let id = match same {
+        Some(p) => p.id.clone(),
+        None => new_id()?,
+    };
+    let request = diagnostics::request_id(support_id.as_deref(), &id);
+    let probe = diagnostics::attempt(request, "Проверка узла", async {
+        let proof = ssh::probe_host(target)
+            .await
+            .map_err(|e| ssh::error_code(&e))?;
+        check_fingerprint(
+            same.map(|p| p.proof.fingerprint.as_str()),
+            &proof.fingerprint,
+        )?;
+        if request != id {
+            diagnostics::record(false, format!("Проверка SSH · профиль {id}"));
+            crate::support::vps(
+                &id,
+                false,
+                format!(
+                    "Получен ключ SSH · запрос {request} · {}",
+                    proof.fingerprint
+                ),
+            );
+        }
+        Ok(proof)
+    });
+    let proof = if profile_id.is_none() {
+        crate::support::setup_attempt(same.map_or(request, |p| p.id.as_str()), probe).await?
+    } else {
+        probe.await?
+    };
     let known = same.is_some();
     let mut profile = match same {
         Some(p) => p.clone(),
         None => Profile::new(proof.clone(), transfer, publish)?,
     };
+    profile.id = id;
     profile.remembered &= profile.proof == proof;
     profile.proof = proof;
     let existing = profile.editing(profile_id.as_deref());
@@ -191,92 +230,106 @@ pub(crate) async fn vps_check(
     let mut guard = state.draft.lock().await;
     let d = guard.as_mut().ok_or("denied")?;
     d.check(&net, token.as_deref(), &operation_id).await?;
-    d.connection = None;
-    let mut auth = d.credential(credential).await?;
-    let proof = &d.profile.proof;
-    let session = Arc::new(
-        ssh::connect(proof, &auth)
-            .await
-            .map_err(|e| ssh::error_code(&e))?,
-    );
-    session.check_sftp().await.map_err(|_| "check_failed")?;
-    let sudo_password = sudo_password.or_else(|| match &auth {
-        keys::Credential::Password(password) => Some(password.clone()),
-        _ => None,
-    });
-    let remote = Remote::new(session, sudo_password).await?;
-    let reply = remote.inspect(false).await?;
-    if reply.state != "empty" && reply.install_id != d.profile.id {
-        return Err("occupied".into());
-    }
-    if reply.state == "empty" && !d.profile.can_cancel() {
-        return Err("wrong_server".into());
-    }
-    if reply.state == "empty" {
-        d.profile.update(&reply)?;
-    }
-    let reply = reply.success()?;
-    d.check(&net, token.as_deref(), &operation_id).await?;
-    let transfer_bytes = if !d.existing && d.profile.transfer {
-        let actor = net
-            .vps_local(token.as_deref(), true)
-            .await?
-            .ok_or("denied")?;
-        let estimate = net
-            .vps_core()?
-            .workshop_estimate(&actor)
-            .await
-            .map_err(|_| "transfer_failed")?;
-        if estimate.saturating_mul(4) > reply.free_bytes {
-            return Err("no_space".into());
-        }
-        Some(estimate)
-    } else {
-        None
-    };
-    if managed_key {
-        if !remember || !matches!(auth, keys::Credential::Password(_)) {
-            return Err("invalid".into());
-        }
-        auth = keys::enroll(&operation_id, &d.profile.proof, &remote.session)
-            .await
-            .map_err(|_| "key_enrollment")?;
-    }
-    let saved = remember
-        && secrets::save(&operation_id, &d.profile.proof, &auth)
-            .await
-            .is_ok();
-    if managed_key && !saved {
-        return Err("store_locked".into());
-    }
-    d.profile.remembered = saved;
-    let status = if d.existing {
-        let active = d.profile.phase == Phase::Active;
-        if !d.profile.can_cancel() && !d.profile.published {
-            net.route_vps(d.profile.private_peer(&remote), d.profile.transfer)
-                .await?;
-        }
-        d.profile.problem = None;
-        d.profile.save(net.vps_dir())?;
-        *locked(&state.active) = Some(remote);
-        let status = state.set(
-            token.as_deref(),
-            &d.profile,
-            if active { "ready" } else { "paused" },
+    let initial = !d.existing;
+    let check = diagnostics::attempt(&operation_id, "Проверка VPS", async {
+        let d = guard.as_mut().ok_or("denied")?;
+        d.connection = None;
+        let mut auth = d.credential(credential).await?;
+        let proof = &d.profile.proof;
+        let session = Arc::new(
+            ssh::connect(proof, &auth)
+                .await
+                .map_err(|e| ssh::error_code(&e))?,
         );
-        *guard = None;
-        Some(status)
+        session
+            .check_sftp()
+            .await
+            .inspect_err(|e| diagnostics::failure("SFTP", e))
+            .map_err(|_| "check_failed")?;
+        diagnostics::record(false, "Сеанс SFTP открыт и закрыт");
+        let sudo_password = sudo_password.or_else(|| match &auth {
+            keys::Credential::Password(password) => Some(password.clone()),
+            _ => None,
+        });
+        let remote = Remote::new(session, sudo_password).await?;
+        let reply = remote.inspect(false).await?;
+        if reply.state != "empty" && reply.install_id != d.profile.id {
+            return Err("occupied".into());
+        }
+        if reply.state == "empty" && !d.profile.can_cancel() {
+            return Err("wrong_server".into());
+        }
+        if reply.state == "empty" {
+            d.profile.update(&reply)?;
+        }
+        let reply = reply.success()?;
+        d.check(&net, token.as_deref(), &operation_id).await?;
+        let transfer_bytes = if !d.existing && d.profile.transfer {
+            let actor = net
+                .vps_local(token.as_deref(), true)
+                .await?
+                .ok_or("denied")?;
+            let estimate = net
+                .vps_core()?
+                .workshop_estimate(&actor)
+                .await
+                .map_err(|_| "transfer_failed")?;
+            if estimate.saturating_mul(4) > reply.free_bytes {
+                return Err("no_space".into());
+            }
+            Some(estimate)
+        } else {
+            None
+        };
+        if managed_key {
+            if !remember || !matches!(auth, keys::Credential::Password(_)) {
+                return Err("invalid".into());
+            }
+            auth = keys::enroll(&operation_id, &d.profile.proof, &remote.session)
+                .await
+                .map_err(|_| "key_enrollment")?;
+        }
+        let saved = remember
+            && secrets::save(&operation_id, &d.profile.proof, &auth)
+                .await
+                .is_ok();
+        if managed_key && !saved {
+            return Err("store_locked".into());
+        }
+        d.profile.remembered = saved;
+        let status = if d.existing {
+            let active = d.profile.phase == Phase::Active;
+            if !d.profile.can_cancel() && !d.profile.published {
+                net.route_vps(d.profile.private_peer(&remote), d.profile.transfer)
+                    .await?;
+            }
+            d.profile.problem = None;
+            d.profile.save(net.vps_dir())?;
+            *locked(&state.active) = Some(remote);
+            let status = state.set(
+                token.as_deref(),
+                &d.profile,
+                if active { "ready" } else { "paused" },
+            );
+            *guard = None;
+            Some(status)
+        } else {
+            d.connection = Some(remote);
+            None
+        };
+        Ok(Preflight {
+            transfer_bytes,
+            system: "Ubuntu Server 24.04 LTS x86_64",
+            free_bytes: reply.free_bytes,
+            remembered: saved,
+            status,
+        })
+    });
+    if initial {
+        crate::support::setup_attempt(&operation_id, check).await
     } else {
-        d.connection = Some(remote);
-        None
-    };
-    Ok(Preflight {
-        transfer_bytes,
-        system: "Ubuntu Server 24.04 LTS x86_64",
-        free_bytes: reply.free_bytes,
-        remembered: saved,
-        status,
-    })
+        check.await
+    }
 }
 
 #[tauri::command]
@@ -330,7 +383,9 @@ pub(crate) async fn vps_connect(
     if peer.vps.as_ref().is_none_or(|v| v.id() != p.id) {
         return Err("wrong_server".into());
     }
-    peer.verify_vps().await.map_err(|_| "needs_connection")?;
+    diagnostics::attempt(&p.id, "Подключение", peer.verify_vps())
+        .await
+        .map_err(|_| "needs_connection")?;
     crate::system::restart_app(app);
     Ok(())
 }
@@ -436,14 +491,15 @@ pub(crate) async fn vps_resume(
 #[tauri::command]
 pub(crate) async fn vps_unlock(
     app: AppHandle,
-    net: Net<'_>,
     password: Option<String>,
     passphrase: Option<String>,
     file: bool,
     start: bool,
     sudo_password: Option<String>,
+    support_id: Option<String>,
 ) -> Result<(), String> {
     use tauri::Manager as _;
+    let net = app.state::<Arc<Network>>();
     let state = app.state::<Arc<Controller>>();
     let _task = state.task.try_lock().map_err(|_| "busy")?;
     let _mode = net.change_mode().map_err(|_| "busy")?;
@@ -452,59 +508,97 @@ pub(crate) async fn vps_unlock(
         return Err("denied".into());
     }
     let profile = Profile::read(net.vps_dir())?.ok_or("denied")?;
-    if matches!(peer.vps, Some(Transport::Public { .. })) && reconnect::available(&peer).await? {
-        return Ok(());
-    }
-    let fresh = file || password.is_some();
-    if password
-        .as_ref()
-        .is_some_and(|s| s.is_empty() || file || passphrase.is_some())
-        || (!fresh && (start || sudo_password.is_some()))
-    {
-        return Err("invalid".into());
-    }
-    let auth = if file {
-        let picker = app.clone();
-        let path = tokio::task::spawn_blocking(move || {
-            picker
-                .dialog()
-                .file()
-                .set_title("Выберите закрытый ключ OpenSSH")
-                .blocking_pick_file()
-        })
-        .await
-        .map_err(|_| "key_invalid")?
-        .ok_or("cancelled")?
-        .into_path()
-        .map_err(|_| "key_invalid")?;
-        keys::Credential::KeyFile { path, passphrase }
-    } else if let Some(pass) = password {
-        keys::Credential::Password(pass)
-    } else {
-        if !profile.remembered {
-            return Err("needs_connection".into());
-        }
-        secrets::load(&profile.id, &profile.proof)
-            .await
-            .map_err(|_| "store_locked")?
-            .with_passphrase(passphrase)
-    };
-    let session = Arc::new(
-        ssh::connect(&profile.proof, &auth)
-            .await
-            .map_err(|e| ssh::error_code(&e))?,
-    );
-    let sudo = sudo_password.or_else(|| match &auth {
-        keys::Credential::Password(password) if fresh => Some(password.clone()),
-        _ => None,
-    });
-    let request = reconnect::Request {
-        fresh,
-        start,
-        sudo: Zeroizing::new(sudo),
-    };
-    if request.restore(&net, &peer, &profile, session).await? {
-        crate::system::restart_app(app.clone());
-    }
-    Ok(())
+    let id = profile.id.clone();
+    let recovery = format!("unlock-{id}");
+    crate::support::setup_attempt(
+        &recovery,
+        diagnostics::attempt(
+            diagnostics::request_id(support_id.as_deref(), &id),
+            "Восстановление соединения",
+            async {
+                if matches!(peer.vps, Some(Transport::Public { .. }))
+                    && reconnect::available(&peer).await?
+                {
+                    return Ok(());
+                }
+                let fresh = file || password.is_some();
+                if password
+                    .as_ref()
+                    .is_some_and(|s| s.is_empty() || file || passphrase.is_some())
+                    || (!fresh && (start || sudo_password.is_some()))
+                {
+                    return Err("invalid".into());
+                }
+                let auth = if file {
+                    let picker = app.clone();
+                    let path = tokio::task::spawn_blocking(move || {
+                        picker
+                            .dialog()
+                            .file()
+                            .set_title("Выберите закрытый ключ OpenSSH")
+                            .blocking_pick_file()
+                    })
+                    .await
+                    .map_err(|_| "key_invalid")?
+                    .ok_or("cancelled")?
+                    .into_path()
+                    .map_err(|_| "key_invalid")?;
+                    keys::Credential::KeyFile { path, passphrase }
+                } else if let Some(pass) = password {
+                    keys::Credential::Password(pass)
+                } else {
+                    if !profile.remembered {
+                        return Err("needs_connection".into());
+                    }
+                    secrets::load(&profile.id, &profile.proof)
+                        .await
+                        .map_err(|_| "store_locked")?
+                        .with_passphrase(passphrase)
+                };
+                let session = Arc::new(
+                    ssh::connect(&profile.proof, &auth)
+                        .await
+                        .map_err(|e| ssh::error_code(&e))?,
+                );
+                let sudo = sudo_password.or_else(|| match &auth {
+                    keys::Credential::Password(password) if fresh => Some(password.clone()),
+                    _ => None,
+                });
+                let request = reconnect::Request {
+                    fresh,
+                    start,
+                    sudo: Zeroizing::new(sudo),
+                };
+                if request.restore(&net, &peer, &profile, session).await? {
+                    crate::system::restart_app(app.clone());
+                }
+                Ok(())
+            },
+        ),
+    )
+    .await
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn probe_keeps_both_public_fingerprints_and_the_request_id() {
+    let id = "11".repeat(16);
+    let request = "22".repeat(16);
+    assert_eq!(diagnostics::request_id(Some("invalid"), &id), id);
+    let events = diagnostics::capture(async {
+        let result =
+            diagnostics::attempt(diagnostics::request_id(Some(&request), &id), "SSH", async {
+                assert_eq!(
+                    crate::support::operation().as_deref(),
+                    Some(request.as_str())
+                );
+                check_fingerprint(Some("SHA256:expected"), "SHA256:observed")
+            })
+            .await;
+        assert_eq!(result, Err("host_changed".into()));
+    })
+    .await;
+    assert!(events.iter().any(|(failed, text)| *failed
+        && text.contains("SHA256:expected")
+        && text.contains("SHA256:observed")));
 }

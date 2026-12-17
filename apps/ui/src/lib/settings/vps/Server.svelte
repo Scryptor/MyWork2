@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SupportJournal from '#lib/support/SupportJournal.svelte';
 	import Clipboard from '@lucide/svelte/icons/clipboard';
 	import DatabaseBackup from '@lucide/svelte/icons/database-backup';
 	import Globe from '@lucide/svelte/icons/globe';
@@ -265,7 +266,7 @@
 				{ru.updates.progress(formatBytes(current.sent_bytes), formatBytes(current.total_bytes))}
 			</p>
 		{/if}
-		{#if error || current.problem}
+		{#if error || current.problem}<SupportJournal section="vps" />
 			<Callout tone="danger"
 				>{error || (needsOwner ? t.ownerRetryHint : vpsError(current.problem))}</Callout
 			>

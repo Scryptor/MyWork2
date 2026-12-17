@@ -171,7 +171,11 @@
 					bind:open={cameraOpen}
 					max={sending ? 0 : 1}
 					oncapture={send}
-				/>
+				>
+					{#snippet errorAction()}
+						<SupportJournal section="phone" />
+					{/snippet}
+				</CameraDialog>
 			{/if}
 		{/if}
 	</section>

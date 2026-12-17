@@ -97,7 +97,7 @@
 			ticket = next;
 			step = 3;
 		} catch (error) {
-			record('pairFailed');
+			record('pairFailed', undefined, error);
 			problem = error instanceof Error ? error.message : ru.platform.failed;
 		} finally {
 			busy = false;

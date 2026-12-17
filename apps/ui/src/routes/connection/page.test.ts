@@ -165,3 +165,10 @@ it('остановленный сервер запускается только 
 	expect(screen.getByLabelText('Пароль sudo')).toHaveValue('');
 	await waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
 });
+
+it('журнал доступен при отказе подключения и без входа', async () => {
+	status.mockRejectedValueOnce(new Error('Сервер недоступен'));
+	render(Connection);
+	await userEvent.click(screen.getByRole('button', { name: 'Журнал для поддержки' }));
+	expect(await screen.findByRole('textbox', { name: 'Содержимое файла' })).toBeVisible();
+});

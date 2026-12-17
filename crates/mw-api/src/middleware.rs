@@ -12,12 +12,29 @@ use axum::response::{IntoResponse, Response};
 use crate::error::ApiError;
 
 /// Журнал запроса: метод, путь без строки запроса, статус, длительность.
-pub(crate) async fn request_log(req: Request, next: Next) -> Response {
+pub(crate) async fn request_log(
+    axum::extract::State(core): axum::extract::State<mw_core::Core>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let scope = core.support_scope();
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     let started = Instant::now();
-    let response = next.run(req).await;
+    let id = crate::support::request_id(req.headers());
+    let header = HeaderValue::from_str(&id).unwrap_or_else(|_| HeaderValue::from_static("invalid"));
+    req.headers_mut()
+        .insert(crate::support::HEADER, header.clone());
+    let mut response = next.run(req).await;
+    // Отказ защитных слоёв или тайм-аут до получения ответа обработчика.
+    if !response.headers().contains_key(crate::support::SCOPE) {
+        crate::support::set_scope(&mut response, &scope);
+    }
+    response
+        .headers_mut()
+        .insert(crate::support::HEADER, header);
     tracing::info!(
+        request_id = %id,
         method = %method,
         path = %path,
         status = response.status().as_u16(),
@@ -31,26 +48,30 @@ pub(crate) async fn request_log(req: Request, next: Next) -> Response {
 /// Оба слушателя пользуются одним ядром. Сам импорт держит исключительную блокировку
 /// до конца фоновой задачи, а запросы хода переноса остаются доступны.
 pub(crate) async fn guard_database_access(
-    axum::extract::State(core): axum::extract::State<mw_core::Core>,
+    axum::extract::State((core, archive)): axum::extract::State<(
+        mw_core::Core,
+        Option<std::sync::Arc<crate::support_store::Archive>>,
+    )>,
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let path = req.uri().path();
-    if !path.starts_with("/api/v1/")
-        || matches!(
-            path,
-            "/api/v1/legacy-import/current" | "/api/v1/server-info"
-        )
-        || (req.method() == Method::POST && path == "/api/v1/legacy-import")
-    {
+    if !path.starts_with("/api/v1/") {
         return Ok(next.run(req).await);
+    }
+    if matches!(
+        path,
+        "/api/v1/legacy-import/current" | "/api/v1/server-info"
+    ) || (req.method() == Method::POST && path == "/api/v1/legacy-import")
+    {
+        return Ok(crate::support::record(&core, archive, req, next).await);
     }
     let _guard = if path == "/api/v1/auth/login" {
         core.hold_api_access().await
     } else {
         core.try_hold_api_access()?
     };
-    Ok(next.run(req).await)
+    Ok(crate::support::record(&core, archive, req, next).await)
 }
 
 /// Срок ответа для сервера и сетевого рабочего места. Путь передаётся без строки запроса.
