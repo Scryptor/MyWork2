@@ -2,7 +2,11 @@
 import type { Money } from "./Money";
 import type { PaymentMethod } from "./PaymentMethod";
 
-export type CashOperation = { "kind": "income", day: string, point_id: number, method: PaymentMethod, amount: Money, category: string, contact: string, note: string, } | { "kind": "expense", day: string, point_id: number, method: PaymentMethod, amount: Money, category: string, contact: string, note: string, } | { "kind": "transfer", day: string, point_id: number, target_point_id: number, method: PaymentMethod, amount: Money, note: string, } | { "kind": "opening", day: string, point_id: number, method: PaymentMethod, expected: Money, counted: Money, note: string, } | { "kind": "refund", entry_id: number, point_id: number, method: PaymentMethod, amount: Money, 
+export type CashOperation = { "kind": "income", day: string, point_id: number, method: PaymentMethod, amount: Money, category: string, contact: string, note: string, } | { "kind": "expense", day: string, point_id: number, method: PaymentMethod, amount: Money, category: string, contact: string, note: string, } | { "kind": "transfer", day: string, point_id: number, target_point_id: number, method: PaymentMethod, amount: Money, note: string, } | { "kind": "opening", day: string, point_id: number, 
+/**
+ * Явный null позволяет сверить старый остаток без способа оплаты.
+ */
+method: PaymentMethod | null, expected: Money, counted: Money, note: string, } | { "kind": "refund", entry_id: number, point_id: number, method: PaymentMethod, amount: Money, 
 /**
  * Не возвращённая часть платежа, которую видел сотрудник.
  */

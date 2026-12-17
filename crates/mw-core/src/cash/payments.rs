@@ -40,19 +40,19 @@ pub(crate) async fn record_payment(
         .one(tx)
         .await?
         .ok_or(CoreError::Unavailable("Не найден заказ платежа"))?;
-    let point = if let Some(id) = chosen {
-        write::point(tx, id).await.map_err(|e| match e {
-            CoreError::Validation(_) => {
-                invalid("payment_point_id", "Выберите действующую точку оплаты")
-            }
-            other => other,
-        })?;
-        id
-    } else if p.stage == PaymentStage::AtIssue.as_str() {
-        o.pickup_point_id.or(o.service_point_id).unwrap_or_default()
+    let default_point = if p.stage == PaymentStage::AtIssue.as_str() {
+        o.pickup_point_id.or(o.service_point_id)
     } else {
-        o.service_point_id.unwrap_or_default()
+        o.service_point_id
     };
+    let point = chosen.or(default_point).unwrap_or_default();
+    write::point(tx, point).await.map_err(|e| match e {
+        CoreError::Validation(_) => invalid(
+            "payment_point_id",
+            "Точка оплаты недоступна. Выберите действующую точку или «Без точки»",
+        ),
+        other => other,
+    })?;
     let mut row = write::blank(actor, p.added_at, CashKind::Payment, point);
     row.contact = client::Entity::find_by_id(o.client_id)
         .select_only()

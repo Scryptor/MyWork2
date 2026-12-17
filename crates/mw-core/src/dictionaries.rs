@@ -216,6 +216,12 @@ fn check_value(
             "duplicate",
         )]));
     }
+    if matches!(
+        kind,
+        DictionaryKind::CashIncome | DictionaryKind::CashExpense
+    ) {
+        return crate::cash::checked_text(value, "value", true);
+    }
     Ok(value.to_owned())
 }
 
@@ -240,7 +246,15 @@ impl Core {
         kind: DictionaryKind,
         value: &str,
     ) -> Result<DictionaryItem, CoreError> {
-        actor.require_any(&[Permission::SettingsManage, Permission::OrdersCreate])?;
+        // В форме приёма можно дополнять её справочники. Статьи кассы меняют в настройках.
+        if matches!(
+            kind,
+            DictionaryKind::CashIncome | DictionaryKind::CashExpense
+        ) {
+            actor.require(Permission::SettingsManage)?;
+        } else {
+            actor.require_any(&[Permission::SettingsManage, Permission::OrdersCreate])?;
+        }
         refuse_closed(kind)?;
         let tx = self.begin_write().await?;
         let rows = kind_rows(&tx, kind).await?;

@@ -45,8 +45,8 @@
 		/** The count in words, for a screen reader: «в 3 заказах». */
 		countLabel: (n: number) => string;
 		nameTitle?: string;
-		/** The title of the count: what is counted. */
-		countTitle?: string;
+		/** null скрывает столбец для справочника без связанных записей. */
+		countTitle?: string | null;
 		columns?: Column[];
 		selectable?: boolean;
 		selected?: number[];
@@ -95,17 +95,18 @@
 		const line = (cells: string[]) => `"${cells.join(' ')}"`;
 		if (!twoLines) {
 			const a = hasActions ? ['actions'] : [];
+			const count = countTitle === null ? [] : ['count'];
 			return {
 				columns: [
 					...pw,
 					'minmax(0, 1fr)',
-					'var(--cat-count)',
+					...count.map(() => 'var(--cat-count)'),
 					...widths,
 					...(hasActions ? [actions] : [])
 				].join(' '),
-				areas: line([...p, 'name', 'count', ...ids, ...a]),
+				areas: line([...p, 'name', ...count, ...ids, ...a]),
 				// The form has no count: its name takes that room too.
-				add: line([...p, 'name', 'name', ...ids, ...a])
+				add: line([...p, 'name', ...count.map(() => 'name'), ...ids, ...a])
 			};
 		}
 		// The name and the count on the first line, the columns and the buttons under them on the second. The
@@ -198,12 +199,14 @@
 		/>
 	{/if}
 	<div class="name">{@render value(r)}</div>
-	<span class="count">
-		{#if r.count !== null}
-			<span aria-hidden="true">{groupDigits(String(r.count))}</span>
-			<VisuallyHidden>{countLabel(r.count)}</VisuallyHidden>
-		{/if}
-	</span>
+	{#if countTitle !== null}
+		<span class="count">
+			{#if r.count !== null}
+				<span aria-hidden="true">{groupDigits(String(r.count))}</span>
+				<VisuallyHidden>{countLabel(r.count)}</VisuallyHidden>
+			{/if}
+		</span>
+	{/if}
 	{#if extra}{@render extra(r.id)}{/if}
 	{#if hasActions}
 		<span class="actions">
@@ -236,7 +239,9 @@
 			{@render handleSpace()}
 			<div class="grid" data-testid="catalog-head">
 				<span class="title" style:grid-area="name">{nameTitle}</span>
-				<span class="title count-title" style:grid-area="count">{countTitle}</span>
+				{#if countTitle !== null}<span class="title count-title" style:grid-area="count"
+						>{countTitle}</span
+					>{/if}
 				{#each columns as c (c.id)}
 					<span class="title" style:grid-area={c.id}>
 						{c.title}

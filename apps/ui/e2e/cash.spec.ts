@@ -315,3 +315,155 @@ test('Сотрудник с одним правом просмотра види�
 		await viewer.close();
 	}
 });
+
+for (const mode of ['пустой ответ', 'обрыв и отказ при повторе'] as const) {
+	test(`Подтверждение расхода · ${mode}`, async ({ page, api }) => {
+		const id = await makePoint(api, uniq('Сверка'));
+		await page.goto(`/cash?p=${id}`);
+		await page.getByRole('button', { name: 'Расход', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		const amount = dialog.getByRole('textbox', { name: /^Сумма/ });
+		await amount.fill('99,55');
+		await dialog.getByRole('combobox', { name: /Статья/ }).click();
+		await page.getByRole('option', { name: 'Расходники' }).click();
+		const sent: string[] = [];
+		await page.route('**/api/v1/cash', async (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			sent.push(route.request().postData()!);
+			if (sent.length === 1) {
+				const response = await route.fetch();
+				expect(response.ok()).toBe(true);
+				if (mode === 'пустой ответ') return route.fulfill({ status: 200, body: '' });
+				return route.abort();
+			}
+			if (sent.length === 2) {
+				return mode === 'пустой ответ'
+					? route.fulfill({ status: 200, json: { id: 0 } })
+					: route.fulfill({
+							status: 429,
+							json: { code: 'rate_limited', message: 'Повторите позже' }
+						});
+			}
+			return route.continue();
+		});
+		await dialog.getByRole('button', { name: 'Записать расход' }).click();
+		const retry = dialog.getByRole('button', { name: 'Повторить запрос' });
+		await expect(retry).toBeVisible();
+		await expect(amount).toBeDisabled();
+		await Promise.all([
+			page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/cash')),
+			retry.click()
+		]);
+		await expect(retry).toBeEnabled();
+		await expect(amount).toBeDisabled();
+		await retry.click();
+		await expect(dialog).toBeHidden();
+		expect(sent).toHaveLength(3);
+		expect(new Set(sent).size).toBe(1);
+		const book = await read(api, id);
+		expect(book.total).toBe(1);
+		expect(book.totals.closing).toBe(-9955);
+	});
+}
+
+test('Сверка аванса без способа не удваивает наличные', async ({ page, api }) => {
+	const id = await makePoint(api, uniq('Перенос'));
+	const order = await createOrder(api, {
+		received_at: '2020-06-02T10:00:00',
+		prepayment: 50000,
+		service_point_id: id
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/cash?p=' + id);
+	const dialog = page.getByRole('dialog');
+	const start = page.getByRole('button', { name: 'Начальный остаток' });
+	await start.click();
+	await expect(dialog).toContainText(/без способа оплаты/i);
+	await dialog.getByRole('combobox', { name: 'Способ оплаты' }).click();
+	await page.getByRole('option', { name: 'Не указан', exact: true }).click();
+	await dialog.getByRole('textbox', { name: /^Фактический остаток/ }).fill('0');
+	await dialog.getByRole('button', { name: 'Сохранить остаток' }).click();
+	await expect(dialog).toBeHidden();
+	await start.click();
+	await dialog.getByRole('textbox', { name: /^Фактический остаток/ }).fill('500');
+	await dialog.getByRole('button', { name: 'Сохранить остаток' }).click();
+	await expect(dialog).toBeHidden();
+	const book = await read(api, id);
+	expect(book.totals.closing).toBe(50000);
+	expect(book.by_method.find((row) => row.key === 'unknown')?.totals.closing).toBe(0);
+	expect(book.by_method.find((row) => row.key === 'cash')?.totals.closing).toBe(50000);
+	expect((await fetchPayments(api, order.id)).paid).toBe(50000);
+});
+
+test('Архивная точка заказа требует выбрать точку оплаты', async ({ page, api }) => {
+	const src = await makePoint(api, uniq('Закрыта'));
+	const model = uniq('Модель');
+	const order = await createOrder(api, { model, service_point_id: src });
+	const archive = await api.patch('/api/v1/service-points/' + src, { data: { archived: true } });
+	expect(archive.ok(), await archive.text()).toBe(true);
+	await page.goto('/orders?chips=all&q=' + encodeURIComponent(model));
+	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
+	await page.getByRole('button', { name: 'Внести предоплату…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Предоплата по заказу № ' + order.id });
+	await expect(dialog).toContainText(/в архиве/i);
+	await dialog.getByRole('textbox', { name: /^Сумма/ }).fill('520');
+	await choose(page, 'Точка оплаты', 'Без точки');
+	await dialog.getByRole('button', { name: /^Принять/ }).click();
+	await expect(dialog).toBeHidden();
+	expect((await read(api, src)).total).toBe(0);
+	expect(
+		(await read(api, 0)).items.some((row) => row.order_id === order.id && row.amount === 52000)
+	).toBe(true);
+});
+
+test('Объединение статей сохраняет историю кассы и не запрашивает замену в заказах', async ({
+	page,
+	api
+}) => {
+	const point = await makePoint(api, uniq('Склад'));
+	const first = uniq('Поставка');
+	const second = uniq('Запчасти');
+	await page.goto('/settings/dictionaries?kind=cash_expense');
+	const field = page.getByRole('textbox', { name: 'Добавить значение' });
+	for (const name of [first, second]) {
+		await field.fill(name);
+		await field.press('Enter');
+		await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+	}
+	const day = (await (await api.get('/api/v1/server-info')).json()).server_time.slice(0, 10);
+	const expense = await api.post('/api/v1/cash', {
+		data: {
+			request_key: uniq(),
+			operation: {
+				kind: 'expense',
+				point_id: point,
+				day,
+				amount: 1500,
+				method: 'cash',
+				category: first,
+				contact: '',
+				note: ''
+			}
+		}
+	});
+	expect(expense.ok(), await expense.text()).toBe(true);
+	for (const name of [first, second]) {
+		await page.getByRole('checkbox', { name: `Выбрать „${name}“` }).check();
+	}
+	await page.getByRole('button', { name: 'Объединить выбранные' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Объединить значения' });
+	await dialog.getByRole('radio', { name: new RegExp('^' + second) }).check();
+	await expect.soft(dialog.getByRole('checkbox', { name: /Заменить/ })).toHaveCount(0);
+	await expect.soft(dialog).toContainText(/в журнале/i);
+	const [merge] = await Promise.all([
+		page.waitForRequest(
+			(r) => r.method() === 'POST' && r.url().endsWith('/dictionaries/cash_expense/merge')
+		),
+		dialog.getByRole('button', { name: 'Объединить', exact: true }).click()
+	]);
+	await expect(dialog).toBeHidden();
+	expect(merge.postDataJSON()).toMatchObject({ in_orders: false });
+	await expect(page.getByText('Заказов', { exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: first, exact: true })).toHaveCount(0);
+	expect((await read(api, point)).items[0]?.category).toBe(first);
+});

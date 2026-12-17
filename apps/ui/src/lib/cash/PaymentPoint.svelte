@@ -13,11 +13,11 @@
 		disabled?: boolean;
 		error?: string;
 	} = $props();
-	const automatic = $derived(
-		fallback === null
-			? 'Без точки'
-			: (app.points.find((p) => p.id === fallback)?.name ?? 'По заказу')
+	const original = $derived(
+		fallback === null ? undefined : app.points.find((p) => p.id === fallback)
 	);
+	const automatic = $derived(fallback === null ? 'Без точки' : (original?.name ?? 'По заказу'));
+	const archived = $derived(point === null && original?.archived);
 	const invalid = $derived(
 		point !== null && point !== 0 && !app.activePoints.some((p) => p.id === point)
 	);
@@ -33,6 +33,11 @@
 			...app.activePoints.map((p) => ({ value: p.id, label: p.name }))
 		]}
 		bind:value={() => point ?? -1, (v) => (point = v === -1 ? null : v)}
-		error={error ?? (invalid ? 'Выберите действующую точку' : undefined)}
+		error={error ??
+			(archived
+				? 'Точка заказа в архиве. Выберите действующую точку или «Без точки»'
+				: invalid
+					? 'Выберите действующую точку'
+					: undefined)}
 	/>
 {/if}

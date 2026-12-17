@@ -808,3 +808,128 @@ async fn shift_counts_only_cash() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn opening_separately_reconciles_payments_without_a_method() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let original = c.cash_book(&a, &at(0)).await?.items.remove(0);
+        assert!(original.estimated);
+        assert_eq!(original.amount, rub(500));
+        assert_eq!(original.method, None);
+        let today = c.now().date();
+        let reconcile = |key, method: Value, counted, expected| {
+            command(
+                key,
+                json!({
+                    "kind":"opening","point_id":0,"day":today,"method":method,
+                    "counted":rub(counted),"expected":rub(expected),"note":"Пересчёт"
+                }),
+            )
+        };
+        let missing = json!({"request_key":"missing","operation":{
+            "kind":"opening","point_id":0,"day":today,"expected":rub(500),"counted":0,"note":""
+        }});
+        assert!(serde_json::from_value::<CashCommand>(missing).is_err());
+        let unknown = reconcile("unknown", Value::Null, 0, 500);
+        c.post_cash(&a, unknown.clone()).await?;
+        c.post_cash(&a, unknown).await?;
+        assert!(
+            c.post_cash(&a, reconcile("stale", Value::Null, 0, 500))
+                .await
+                .is_err()
+        );
+        c.post_cash(&a, reconcile("cash", json!("cash"), 500, 0))
+            .await?;
+        let book = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    from: Some(today),
+                    ..at(0)
+                },
+            )
+            .await?;
+        assert_eq!(book.total, 2);
+        assert_eq!(book.totals.opening, rub(500));
+        assert_eq!(book.totals.closing, rub(500));
+        assert_eq!(book.totals.income, Money::ZERO);
+        assert_eq!(book.totals.expense, Money::ZERO);
+        assert_eq!(
+            book.by_method
+                .iter()
+                .find(|r| r.key == "unknown")
+                .unwrap()
+                .totals
+                .closing,
+            Money::ZERO
+        );
+        let all = c.cash_book(&a, &at(0)).await?;
+        assert_eq!(all.totals.income, rub(500));
+        assert_eq!(all.totals.closing, rub(500));
+        assert_eq!(all.items.last(), Some(&original));
+        assert_eq!(
+            c.get_order(&a, original.order_id.unwrap()).await?.paid,
+            rub(500)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn archived_default_payment_point_needs_an_active_replacement() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Закрытая мастерская").await?.id;
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(100),
+                    payment_method: Some(Cash),
+                    service_point_id: Some(p),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        c.update_service_point(
+            &a,
+            p,
+            mw_core::ServicePointPatch {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let mut pay = NewOrderPayment {
+            day: c.now().date(),
+            payment_point_id: None,
+            payment_method: Some(Cash),
+            payment_time: None,
+            amount: rub(50),
+            received_by: String::new(),
+            request_key: "archived".into(),
+            expected_version: None,
+            expected_paid: None,
+            expected_decision: None,
+        };
+        for point in [None, Some(p)] {
+            pay.payment_point_id = point;
+            let response = c.add_order_payment(&a, order.id, pay.clone()).await;
+            assert!(
+                matches!(response,Err(CoreError::Validation(ref errors)) if errors[0].field=="payment_point_id"),
+                "{response:?}"
+            );
+        }
+        assert_eq!(c.get_order(&a, order.id).await?.paid, rub(100));
+        pay.payment_point_id = Some(0);
+        c.add_order_payment(&a, order.id, pay).await?;
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.income, rub(50));
+        assert_eq!(c.cash_book(&a, &at(p)).await?.totals.income, rub(100));
+    }
+    Ok(())
+}

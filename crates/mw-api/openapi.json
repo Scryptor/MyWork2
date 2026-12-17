@@ -1308,6 +1308,7 @@
           {
             "name": "category",
             "in": "query",
+            "description": "Пустая строка отбирает записи без статьи. Отсутствие параметра снимает фильтр.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1316,6 +1317,7 @@
           {
             "name": "employee",
             "in": "query",
+            "description": "Пустая строка отбирает записи без сотрудника.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1479,6 +1481,7 @@
           {
             "name": "category",
             "in": "query",
+            "description": "Пустая строка отбирает записи без статьи. Отсутствие параметра снимает фильтр.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1487,6 +1490,7 @@
           {
             "name": "employee",
             "in": "query",
+            "description": "Пустая строка отбирает записи без сотрудника.",
             "required": false,
             "schema": {
               "type": "string"
@@ -13929,7 +13933,15 @@
                 ]
               },
               "method": {
-                "$ref": "#/components/schemas/PaymentMethod"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentMethod",
+                    "description": "Явный null позволяет сверить старый остаток без способа оплаты."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "note": {
                 "type": "string"

@@ -22,8 +22,8 @@
 		rows: { id: number; label: string; count: number | null }[];
 		/** «в 3 заказах» / «у 2 клиентов». */
 		countLabel: (n: number) => string;
-		/** «в заказах» / «у клиентов»: in «Заменить и …». */
-		where: string;
+		/** null для статей кассы. Прежние операции сохраняют свои названия. */
+		where: string | null;
 		/** Warranties: the orders keep their term, so the change in them is off by default. */
 		warranty?: boolean;
 		/** The text of a mistake, or null when it went through (the dialog closes). */
@@ -46,7 +46,7 @@
 					(best, r) => (best === null || (r.count ?? -1) > (best.count ?? -1) ? r : best),
 					null
 				)?.id ?? null;
-			everywhere = !warranty;
+			everywhere = where !== null && !warranty;
 			error = null;
 		});
 	});
@@ -56,7 +56,7 @@
 		busy = true;
 		error = null;
 		try {
-			error = await onconfirm(keep, everywhere);
+			error = await onconfirm(keep, where !== null && everywhere);
 			if (error === null) open = false;
 		} finally {
 			busy = false;
@@ -81,11 +81,16 @@
 			<label class="option">
 				<input type="radio" name="{uid}-keep" value={r.id} bind:group={keep} />
 				<span class="name">{r.label}</span>
-				{#if r.count !== null}<span class="count">{countLabel(r.count)}</span>{/if}
+				{#if where !== null && r.count !== null}<span class="count">{countLabel(r.count)}</span
+					>{/if}
 			</label>
 		{/each}
 	</fieldset>
-	<Checkbox bind:checked={everywhere} label={t.mergeEverywhere(where)} disabled={busy} />
+	{#if where !== null}
+		<Checkbox bind:checked={everywhere} label={t.mergeEverywhere(where)} disabled={busy} />
+	{:else}
+		<p class="note">В журнале кассы сохранятся прежние названия статей.</p>
+	{/if}
 	{#if warranty}<p class="note">{t.warrantyNote}</p>{/if}
 	{#if error}<Callout tone="danger">{error}</Callout>{/if}
 	{#snippet footer()}

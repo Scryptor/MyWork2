@@ -5,7 +5,15 @@ export type CashFilter = { from?: string, to?: string,
 /**
  * Без фильтра — сеть, 0 — касса без привязки к точке.
  */
-point_id?: number, category?: string, employee?: string, 
+point_id?: number, 
+/**
+ * Пустая строка отбирает записи без статьи. Отсутствие параметра снимает фильтр.
+ */
+category?: string, 
+/**
+ * Пустая строка отбирает записи без сотрудника.
+ */
+employee?: string, 
 /**
  * cash, card, transfer либо unknown.
  */

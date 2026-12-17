@@ -103,3 +103,51 @@ async fn missing_payment_request_is_detected_before_restore() {
         );
     }
 }
+
+#[tokio::test]
+async fn cash_payment_needs_its_order_payment_or_a_matching_cancellation() {
+    for t in cores().await {
+        let c = &t.core;
+        let dir = tempfile::tempdir().unwrap();
+        let issued = common::settlements::waive_balance(c).await.unwrap();
+        let payment = c
+            .list_order_payments(&admin(), issued.id)
+            .await
+            .unwrap()
+            .payments
+            .pop()
+            .unwrap();
+        c.remove_order_payment(&admin(), issued.id, payment.id)
+            .await
+            .unwrap();
+        // У исходной строки payment_id уже NULL, но штатная отмена полностью компенсирует её.
+        verify(c.db(), dir.path()).await.unwrap();
+        // Повреждение копии не должно выглядеть как штатная отмена платежа.
+        c.db()
+            .execute_unprepared("UPDATE cash_entries SET amount=-1 WHERE kind='payment_cancel'")
+            .await
+            .unwrap();
+        assert!(verify(c.db(), dir.path()).await.is_err(), "{}", t.label);
+        c.db()
+            .execute_unprepared("DELETE FROM cash_entries WHERE kind='payment_cancel'")
+            .await
+            .unwrap();
+        assert!(verify(c.db(), dir.path()).await.is_err(), "{}", t.label);
+    }
+}
+
+#[tokio::test]
+async fn missing_issue_payment_leaves_an_unmatched_cash_entry() {
+    for t in cores().await {
+        let c = &t.core;
+        let dir = tempfile::tempdir().unwrap();
+        common::settlements::waive_balance(c).await.unwrap();
+        verify(c.db(), dir.path()).await.unwrap();
+        // При потере оплаты на выдаче исходная предоплата остаётся верной.
+        c.db()
+            .execute_unprepared("DELETE FROM order_payments WHERE stage='at_issue'")
+            .await
+            .unwrap();
+        assert!(verify(c.db(), dir.path()).await.is_err(), "{}", t.label);
+    }
+}

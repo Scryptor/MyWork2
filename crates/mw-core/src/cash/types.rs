@@ -16,7 +16,19 @@ pub struct CashFilter {
     pub to: Option<NaiveDate>,
     /// Без фильтра — сеть, 0 — касса без привязки к точке.
     pub point_id: Option<i64>,
+    /// Пустая строка отбирает записи без статьи. Отсутствие параметра снимает фильтр.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub category: Option<String>,
+    /// Пустая строка отбирает записи без сотрудника.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub employee: Option<String>,
     /// cash, card, transfer либо unknown.
     pub method: Option<String>,
@@ -65,7 +77,10 @@ pub enum CashOperation {
     Opening {
         day: NaiveDate,
         point_id: i64,
-        method: PaymentMethod,
+        /// Явный null позволяет сверить старый остаток без способа оплаты.
+        #[serde(deserialize_with = "crate::patch::required_nullable")]
+        #[schema(required = true)]
+        method: Option<PaymentMethod>,
         expected: Money,
         counted: Money,
         note: String,

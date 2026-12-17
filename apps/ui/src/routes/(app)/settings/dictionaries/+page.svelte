@@ -43,8 +43,8 @@
 		const raw = page.url.searchParams.get('kind');
 		return KINDS.find((k) => k === raw) ?? KINDS[0]!;
 	});
-	/** What the values are counted in: the source of a client — clients, a part type — stock items, every
-	 * other dictionary — orders. */
+	// У статьи кассы нет ссылок на заказы. В операции остаётся её название на момент записи.
+	const cashArticle = $derived(kind === 'cash_income' || kind === 'cash_expense');
 	const counted = $derived<'clients' | 'stock' | 'orders'>(
 		kind === 'client_source' ? 'clients' : kind === 'part_type' ? 'stock' : 'orders'
 	);
@@ -146,7 +146,7 @@
 			}
 		}
 		// Unknown usage still deserves a confirmation. Stock is independent of order counts.
-		if (row.count === null || row.count > 0 || stock?.items.length) {
+		if (!cashArticle && (row.count === null || row.count > 0 || stock?.items.length)) {
 			const at = row.count === null ? where : row.count > 0 ? countLabel(row.count) : '';
 			renaming = { id, from: row.label, to: label, where: at, stock };
 			return;
@@ -241,7 +241,7 @@
 	<h1 class="title">{ru.settings.dictionaries}</h1>
 	<HelpHint title={ru.settings.dictionaries} text={ru.help.dictionaries} />
 </div>
-{#if kind === 'cash_income' || kind === 'cash_expense'}
+{#if cashArticle}
 	<p>Изменения статей действуют для новых операций. В журнале сохраняются прежние названия.</p>
 {/if}
 
@@ -323,13 +323,13 @@
 					{rows}
 					{countLabel}
 					nameTitle={ru.catalogRows.value}
-					countTitle={ru.catalogRows[counted]}
+					countTitle={cashArticle ? null : ru.catalogRows[counted]}
 					selectable
 					bind:selected
 					{readonly}
 					onrename={(id, label) => void rename(id, label)}
 					onarchive={(id, a) => void archive(id, a)}
-					onalign={(id) => void align(id)}
+					onalign={cashArticle ? undefined : (id) => void align(id)}
 					alignLabel={t.align(where)}
 					ondelete={(id) => {
 						removing = id;
@@ -367,7 +367,7 @@
 	bind:open={mergeOpen}
 	rows={picked}
 	{countLabel}
-	{where}
+	where={cashArticle ? null : where}
 	warranty={kind === 'warranty'}
 	onconfirm={merge}
 />

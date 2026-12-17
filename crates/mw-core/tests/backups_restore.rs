@@ -1358,3 +1358,64 @@ async fn backup_preserves_verified_balance_and_audit_entry() -> Result<(), CoreE
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn restored_cash_keeps_refund_reversal_and_replay_keys() -> Result<(), CoreError> {
+    use mw_core::{CashCommand, CashFilter, CashOperation};
+    use mw_domain::{money::Money, payment::PaymentMethod};
+    let rub = Money::from_rubles;
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let actor = admin();
+        let mut new = sample_new_order();
+        new.prepayment = rub(500);
+        new.payment_method = Some(PaymentMethod::Cash);
+        let id = core.create_order(&actor, new).await?.id;
+        let filter = CashFilter::default();
+        let original = core.cash_book(&actor, &filter).await?.items[0].id;
+        let refund = CashCommand {
+            request_key: "cash-refund".into(),
+            operation: CashOperation::Refund {
+                entry_id: original,
+                point_id: 0,
+                method: PaymentMethod::Cash,
+                amount: rub(100),
+                expected: rub(500),
+                note: "Операция до копии".into(),
+            },
+        };
+        let refund_id = core.post_cash(&actor, refund.clone()).await?;
+        let undo = CashCommand {
+            request_key: "cash-undo".into(),
+            operation: CashOperation::Reverse {
+                entry_id: refund_id,
+                note: "Ошибка".into(),
+            },
+        };
+        let undo_id = core.post_cash(&actor, undo.clone()).await?;
+        let before = core.cash_book(&actor, &filter).await?;
+        assert_eq!(before.total, 3);
+        assert_eq!(before.totals.closing, rub(500));
+        assert_eq!(before.items[0].related_id, Some(refund_id));
+        assert_eq!(before.items[1].related_id, Some(original));
+        let backup = core.create_backup(&actor, BackupKind::Manual).await?;
+        let mut extra = refund.clone();
+        extra.request_key = "after-copy".into();
+        core.post_cash(&actor, extra).await?;
+        assert_eq!(core.get_order(&actor, id).await?.paid, rub(400));
+        core.request_restore(&actor, &backup.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        assert_eq!(core.post_cash(&actor, refund).await?, refund_id);
+        assert_eq!(core.post_cash(&actor, undo).await?, undo_id);
+        assert_eq!(core.get_order(&actor, id).await?.paid, rub(500));
+        assert_eq!(core.cash_book(&actor, &filter).await?, before);
+        close(core, db).await;
+    }
+    Ok(())
+}

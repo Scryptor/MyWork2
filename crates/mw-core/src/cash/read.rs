@@ -129,11 +129,14 @@ pub(super) async fn opening(
     tx: &DatabaseTransaction,
     id: i64,
     day: NaiveDate,
-    method: PaymentMethod,
+    method: Option<PaymentMethod>,
 ) -> Result<Money, CoreError> {
     let query = entry::Entity::find()
         .filter(point_scope(id))
-        .filter(entry::Column::Method.eq(method.as_str()))
+        .filter(match method {
+            Some(method) => entry::Column::Method.eq(method.as_str()),
+            None => entry::Column::Method.is_null(),
+        })
         .filter(
             Condition::any().add(entry::Column::Day.lt(day)).add(
                 Condition::all()

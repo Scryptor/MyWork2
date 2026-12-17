@@ -70,6 +70,7 @@
 		value,
 		label: methods[value]
 	}));
+	const openingOptions = [...options, { value: 'unknown' as const, label: methods.unknown }];
 	const points = $derived([
 		{ value: 0, label: 'Без точки' },
 		...app.activePoints.map((p) => ({ value: p.id, label: p.name }))
@@ -89,6 +90,8 @@
 	let amount = $state<number | null>(kind === 'refund' ? (source?.refundable ?? null) : null);
 	let invalidAmount = $state(false);
 	let method = $state<PaymentMethod>(source?.method ?? 'cash');
+	let openingMethod = $state<PaymentMethod | 'unknown'>('cash');
+	let unspecified = $state(0);
 	let note = $state('');
 	let contact = $state('');
 	let category = $state<string | null>(null);
@@ -137,17 +140,19 @@
 	$effect(() => {
 		if (kind !== 'opening') return;
 		void reload;
-		const chosen = method;
+		const chosen = openingMethod;
 		const when = day;
 		const id = point;
 		expected = null;
+		unspecified = 0;
 		loadError = '';
 		if (!when || invalidDay || when > today || id === null) return;
 		const controller = new AbortController();
 		cashBook({ from: when, to: when, point_id: id, limit: 1 }, controller.signal).then(
 			(result) => {
-				if (!controller.signal.aborted)
-					expected = result.by_method.find((row) => row.key === chosen)?.totals.opening ?? 0;
+				if (controller.signal.aborted) return;
+				expected = result.by_method.find((row) => row.key === chosen)?.totals.opening ?? 0;
+				unspecified = result.by_method.find((row) => row.key === 'unknown')?.totals.opening ?? 0;
 			},
 			(e) => {
 				if (!controller.signal.aborted) loadError = errorReason(e);
@@ -187,7 +192,7 @@
 					kind: 'opening',
 					point_id: id,
 					day: day ?? today,
-					method,
+					method: openingMethod === 'unknown' ? null : openingMethod,
 					expected: expected ?? 0,
 					counted: value,
 					note
@@ -229,10 +234,11 @@
 			if (context.active()) ondone();
 		} catch (e) {
 			if (!context.active()) return;
-			if (uncertainWrite(e)) {
+			// Отказ при повторе ничего не говорит о результате исходной записи.
+			if (uncertain || uncertainWrite(e)) {
+				if (uncertain) error = errorReason(e);
 				uncertain = command;
 			} else {
-				uncertain = null;
 				error = errorReason(e);
 				if (kind === 'opening') reload++;
 			}
@@ -323,9 +329,24 @@
 					disabled={locked}
 				/>
 			{/if}
-			<SegmentedControl label="Способ оплаты" {options} bind:value={method} disabled={locked} />
+			{#if kind === 'opening'}
+				<Select
+					label="Способ оплаты"
+					items={openingOptions}
+					bind:value={() => openingMethod, (value) => (openingMethod = value ?? 'cash')}
+					disabled={locked}
+				/>
+			{:else}
+				<SegmentedControl label="Способ оплаты" {options} bind:value={method} disabled={locked} />
+			{/if}
 		{/if}
 		{#if kind === 'opening'}
+			{#if unspecified !== 0}
+				<Callout tone="warning">
+					Остаток без способа оплаты составляет {formatMoney(unspecified)}. Если эти деньги уже
+					учтены в других остатках, выберите «Не указан» и укажите 0.
+				</Callout>
+			{/if}
 			<p>
 				Остаток к началу дня по выбранному способу <strong class="num"
 					>{expected === null ? '…' : formatMoney(expected)}</strong
@@ -381,7 +402,8 @@
 				>Сервер не подтвердил запись. Повторите этот же запрос, чтобы проверить результат без
 				дубликата, или закройте окно и сверьтесь с журналом.</Callout
 			>
-		{:else if error}
+		{/if}
+		{#if error}
 			<Callout tone="danger">{error}</Callout>
 		{/if}
 	</div>

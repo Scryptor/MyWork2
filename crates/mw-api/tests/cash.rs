@@ -102,3 +102,74 @@ async fn cash_authorization_validation_and_export() {
         );
     }
 }
+
+#[tokio::test]
+async fn cash_articles_require_settings_management() {
+    for t in apis(Listen::Network).await {
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let settings = t
+            .token_with("settings", &[Permission::SettingsManage])
+            .await;
+        for kind in ["cash_income", "cash_expense"] {
+            let path = format!("/api/v1/dictionaries/{kind}");
+            let value = json!({"value":"Согласованная статья"});
+            let added = t
+                .send(Method::POST, &path, Some(&clerk), Some(value.clone()))
+                .await;
+            assert_eq!(added.status, 403, "{kind} {}", added.body);
+            let added = t
+                .send(Method::POST, &path, Some(&settings), Some(value))
+                .await;
+            assert_eq!(added.status, 201, "{kind} {}", added.body);
+        }
+    }
+}
+
+#[tokio::test]
+async fn cash_articles_accept_only_names_usable_in_operations() {
+    for t in apis(Listen::Network).await {
+        let settings = t
+            .token_with("settings", &[Permission::SettingsManage])
+            .await;
+        for kind in ["cash_income", "cash_expense"] {
+            let path = format!("/api/v1/dictionaries/{kind}");
+            let add = async |len| {
+                t.send(
+                    Method::POST,
+                    &path,
+                    Some(&settings),
+                    Some(json!({"value":"я".repeat(len)})),
+                )
+                .await
+            };
+            assert_eq!(add(501).await.status, 422);
+            assert_eq!(add(500).await.status, 201);
+        }
+    }
+}
+
+#[tokio::test]
+async fn empty_filters_select_only_entries_without_category_or_employee() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let spend = json!({"request_key":"paper","operation":{"kind":"expense","point_id":0,"day":"2026-11-11","amount":5000,"method":"card","category":"Расходники","contact":"","note":""}});
+        assert_eq!(
+            t.send(Method::POST, BOOK, Some(&token), Some(spend))
+                .await
+                .status,
+            200
+        );
+        let mut input = new_order("Клиент", "", "Тест", "Макет");
+        input["prepayment"] = json!(8500);
+        input["payment_method"] = json!("cash");
+        create_order(&t, &token, input).await;
+        let all = t.get(BOOK, Some(&token)).await.body;
+        assert_eq!(all["total"], 2);
+        let no_article = t.get("/api/v1/cash?category=", Some(&token)).await.body;
+        assert_eq!(no_article["total"], 1);
+        assert_eq!(no_article["selected"]["expense"], 0);
+        assert_eq!(no_article["selected"]["closing"], 8500);
+        let anonymous = t.get("/api/v1/cash?employee=", Some(&token)).await.body;
+        assert_eq!(anonymous["total"], 0);
+    }
+}

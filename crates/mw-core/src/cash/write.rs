@@ -67,7 +67,7 @@ pub(super) async fn point(tx: &DatabaseTransaction, id: i64) -> Result<(), CoreE
     Ok(())
 }
 
-pub(super) fn text(value: &str, field: &'static str, required: bool) -> Result<String, CoreError> {
+pub(crate) fn text(value: &str, field: &'static str, required: bool) -> Result<String, CoreError> {
     let value = value.trim();
     if required && value.is_empty() {
         return Err(invalid(field, "Заполните поле"));
@@ -262,7 +262,7 @@ impl CashOperation {
                     return Err(invalid("counted", "Остаток уже совпадает"));
                 }
                 row.amount = add(counted, neg(current)?)?.kopecks();
-                row.method = Some(method.as_str().into());
+                row.method = method.map(|m| m.as_str().to_owned());
                 row.counted = Some(counted.kopecks());
                 row.expected = Some(expected.kopecks());
                 row.payment_time = None;

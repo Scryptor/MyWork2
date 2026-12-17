@@ -8,6 +8,7 @@ mod write;
 
 pub(crate) use payments::{cancel_payment, check_replayed_point, record_payment};
 pub use types::*;
+pub(crate) use write::text as checked_text;
 
 use crate::CoreError;
 use mw_domain::money::Money;

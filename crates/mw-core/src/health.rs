@@ -69,6 +69,32 @@ async fn verify_snapshot(tx: &impl ConnectionTrait, data: &Path) -> Result<(), C
     )).await?.is_some(){
         return Err(CoreError::Unavailable("Не совпадают операции кассы и платежи заказов"));
     }
+    // Проверяем и обратную связь. При штатном удалении оплаты внешний ключ
+    // обнуляется, а в кассе остаётся ровно одна равная ей встречная запись.
+    let cash_links = "SELECT 1 FROM cash_entries e
+        LEFT JOIN order_payments p ON p.id = e.payment_id
+        LEFT JOIN cash_entries src ON src.id = e.related_id
+        WHERE (e.payment_id IS NOT NULL AND p.id IS NULL)
+           OR (e.kind = 'payment' AND e.payment_id IS NULL AND
+               (SELECT COUNT(*) FROM cash_entries c
+                WHERE c.related_id = e.id AND c.kind = 'payment_cancel') <> 1)
+           OR (e.kind = 'payment_cancel' AND (
+                 src.id IS NULL OR src.kind <> 'payment' OR src.payment_id IS NOT NULL
+                 OR e.order_id IS NULL OR e.order_id IS DISTINCT FROM src.order_id
+                 OR e.point_id <> src.point_id OR e.method IS DISTINCT FROM src.method
+                 OR e.amount <> -src.amount))
+           OR (e.payment_id IS NULL AND (e.kind = 'refund'
+               OR (e.kind = 'reverse' AND (e.order_id IS NOT NULL OR src.kind = 'refund'))))
+        LIMIT 1";
+    if tx
+        .query_one_raw(Statement::from_string(backend, cash_links))
+        .await?
+        .is_some()
+    {
+        return Err(CoreError::Unavailable(
+            "Нарушена связь оплаты, возврата или отмены с кассой",
+        ));
+    }
     let mut after = None;
     loop {
         let mut query = order::Entity::find()
