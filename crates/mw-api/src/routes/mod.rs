@@ -42,29 +42,38 @@ mod users;
 /// полумегабайта стека — на Windows (1 МБ у главного потока) сервер падал при запуске. Новые
 /// маршруты — в свой раздел; размер держит тест `tests/stack.rs`.
 pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
-        .merge(file_routes())
-        .merge(folder_routes())
-        .merge(meta_routes())
-        .merge(mobile_routes())
-        .merge(catalog_routes())
-        .merge(assignment_routes())
-        .merge(client_routes())
-        .merge(stock_routes())
-        .merge(stock_category_routes())
-        .merge(stock_balance_routes())
-        .merge(stock_map_routes())
-        .merge(order_routes())
-        .merge(device_routes())
-        .merge(order_event_routes())
-        .merge(order_payment_routes())
-        .merge(document_routes())
-        .merge(report_routes())
-        .merge(cash_routes())
-        .merge(export_routes())
-        .merge(user_routes())
-        .merge(legacy_import_routes())
-        .merge(backup_routes())
+    // В цикле всем разделам хватает одного слота для результата merge.
+    // Храним только функции, чтобы и сами разделы строились по одному.
+    const SECTIONS: &[fn() -> OpenApiRouter<AppState>] = &[
+        file_routes,
+        folder_routes,
+        meta_routes,
+        mobile_routes,
+        catalog_routes,
+        assignment_routes,
+        client_routes,
+        stock_routes,
+        stock_category_routes,
+        stock_balance_routes,
+        stock_map_routes,
+        order_list_routes,
+        order_routes,
+        device_routes,
+        order_event_routes,
+        order_payment_routes,
+        document_routes,
+        report_routes,
+        cash_routes,
+        export_routes,
+        user_routes,
+        legacy_import_routes,
+        backup_routes,
+    ];
+    let mut api = OpenApiRouter::new();
+    for section in SECTIONS {
+        api = api.merge(section());
+    }
+    api
 }
 
 #[inline(never)]
@@ -279,7 +288,7 @@ fn stock_map_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(stock_map::cell_sticker))
 }
 
-/// Заказы, их журнал, комментарии и запчасти.
+/// Аппараты и их история.
 #[inline(never)]
 fn device_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -288,8 +297,9 @@ fn device_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(devices::decide_warranty))
 }
 
+/// Список заказов. Описание фильтров OrderListQuery требует большого кадра стека.
 #[inline(never)]
-fn order_routes() -> OpenApiRouter<AppState> {
+fn order_list_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(orders::list_orders, orders::create_order))
         .routes(routes!(orders::order_summary))
@@ -300,6 +310,12 @@ fn order_routes() -> OpenApiRouter<AppState> {
             orders::set_next_order_number,
             orders::get_next_order_number
         ))
+}
+
+/// Отдельный заказ, его журнал, комментарии и запчасти.
+#[inline(never)]
+fn order_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(
             orders::get_order,
             orders::update_order,
