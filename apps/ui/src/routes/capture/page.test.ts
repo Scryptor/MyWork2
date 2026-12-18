@@ -114,6 +114,38 @@ it.each([true, false])('после разрыва сохраняет очере�
 	);
 });
 
+it.each([new TypeError('Load failed'), new DOMException('Aborted', 'AbortError')])(
+	'оставляет снимок для повтора при обрыве ответа с ошибкой $name',
+	async (error) => {
+		upload.mockRejectedValueOnce(error);
+		render(Page, {}, { wrapper: Tooltip.Provider });
+		await screen.findByRole('button', { name: 'Выбрать фото' });
+		await choose([heic, last]);
+		const retry = await screen.findByRole('button', { name: 'Повторить отправку' });
+		expect(upload).toHaveBeenCalledExactlyOnceWith('camera', heic);
+		await fireEvent.click(retry);
+		await screen.findByText('Отправлено фото: 2 из 10');
+		expect(upload).toHaveBeenNthCalledWith(2, 'camera', heic);
+		expect(upload).toHaveBeenNthCalledWith(3, 'camera', last);
+	}
+);
+
+it('оставляет последнее место для исправного снимка после повреждённого файла', async () => {
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Выбрать фото' });
+	await choose(Array<File>(9).fill(photo));
+	await screen.findByText('Отправлено фото: 9 из 10');
+	upload.mockRejectedValueOnce(
+		new ApiError(422, 'validation', 'Не удалось прочитать картинку', null)
+	);
+	await choose([heic, last]);
+	await screen.findByText('Отправлено фото: 10 из 10');
+	expect(upload).toHaveBeenLastCalledWith('camera', last);
+	expect(screen.getByRole('alert')).toHaveTextContent(heic.name);
+	expect(screen.queryByText(/Не отправлено из-за лимита/)).toBeNull();
+	expect(screen.queryByText(/Все снимки отправлены/)).toBeNull();
+});
+
 it('считает оставшиеся места и предупреждает о лишних фото в конце передачи', async () => {
 	render(Page, {}, { wrapper: Tooltip.Provider });
 	await screen.findByRole('button', { name: 'Снять фото' });

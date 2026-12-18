@@ -27,10 +27,10 @@
 	let connecting = $state(true);
 	let sending = $state(false);
 	let queue = $state.raw<File[]>([]);
-	let batchSize = $state(0);
+	let next = $state(0);
 	let overLimit = $state(0);
 	let errors = $state<string[]>([]);
-	const paused = $derived(sending ? undefined : queue[0]);
+	const paused = $derived(sending ? undefined : queue[next]);
 	let sent = $state(0);
 	let remaining = $state(0);
 	let ended = $state('');
@@ -84,21 +84,23 @@
 		if (!token || sending || paused || !files.length) return;
 		cameraOpen = false;
 		errors = [];
-		queue = files.slice(0, limit - sent);
-		batchSize = queue.length;
-		overLimit = files.length - batchSize;
+		queue = files;
+		next = 0;
+		overLimit = 0;
 		void sendQueue();
 	}
 
 	async function sendQueue(skip = false) {
 		if (sending || !token) return;
-		if (skip) queue = queue.slice(1);
+		if (skip) next += 1;
 		sending = true;
 		try {
-			while (queue[0]) {
+			// Повреждённый файл не занимает место. Считаем только принятые фото.
+			while (sent < limit) {
+				const photo = queue[next];
+				if (!photo) break;
 				checkTime();
 				if (!token) return;
-				const photo = queue[0];
 				const complete = beginSupport();
 				try {
 					await uploadMobilePhoto(token, photo);
@@ -107,22 +109,20 @@
 					sent += 1;
 				} catch (e) {
 					if (!token) return;
-					if (e instanceof ApiError) {
-						if ([401, 403, 404, 410].includes(e.status)) return finish(t.closed);
-						// Ответ мог потеряться уже после записи. Оставляем снимок первым
-						// в очереди до явного выбора пользователя, чтобы не создать дубль.
-						if (e.code === 'network' || e.status >= 500) return;
-						if (e.body?.fields?.some((field) => field.code === 'too_many')) {
-							errors.push(errorReason(e));
-							overLimit += queue.length;
-							queue = [];
-							return;
-						}
+					// При обрыве во время чтения ответа браузер может вернуть свою ошибку.
+					// Снимок мог сохраниться, поэтому ждём решения пользователя.
+					if (!(e instanceof ApiError) || e.code === 'network' || e.status >= 500) return;
+					if ([401, 403, 404, 410].includes(e.status)) return finish(t.closed);
+					if (e.body?.fields?.some((field) => field.code === 'too_many')) {
+						errors.push(errorReason(e));
+						break;
 					}
 					errors.push(t.failed(photo.name, errorReason(e)));
 				}
-				queue = queue.slice(1);
+				next += 1;
 			}
+			overLimit = queue.length - next;
+			queue = [];
 			if (sent >= limit) finish(overLimit ? t.limitReached : t.complete);
 		} finally {
 			sending = false;
@@ -163,7 +163,7 @@
 			{:else}
 				{#if plainNetwork()}<Callout tone="warning">{t.plain}</Callout>{/if}
 				{#if sending}
-					<p role="status">{t.sending(batchSize - queue.length + 1, batchSize)}</p>
+					<p role="status">{t.sending(next + 1, queue.length)}</p>
 				{:else if errors.length || paused}
 					<SupportJournal section="phone" />
 				{:else}
