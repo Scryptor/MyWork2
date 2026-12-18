@@ -314,6 +314,34 @@ pub(crate) async fn recover(data: &Path) -> Result<(), String> {
     .await
 }
 
+// При потере связи восстановление создаёт новый сеанс из хранилища.
+// Проверяем именно этот вход до записи намерения и остановки службы.
+pub(super) async fn check_access(profile: &Profile) -> Result<Remote, String> {
+    use super::diagnostics;
+    diagnostics::record(false, "До остановки сервера · проверяем сохранённый доступ");
+    let checked = async {
+        let remote = Controller::saved_remote(profile).await?;
+        remote
+            .session
+            .check_sftp()
+            .await
+            .inspect_err(|e| diagnostics::failure("SFTP перед возвратом", e))
+            .map_err(|_| "sftp_unavailable")?;
+        Ok::<_, String>(remote)
+    }
+    .await;
+    match checked {
+        Ok(remote) => {
+            diagnostics::record(false, "До остановки сервера · проверены SSH, sudo и SFTP");
+            Ok(remote)
+        }
+        Err(code) => {
+            diagnostics::failure("Возврат не начат · команда остановки не отправлена", &code);
+            Err(format!("return_access:{code}"))
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn vps_return_local(
     app: AppHandle,
@@ -338,7 +366,7 @@ pub(crate) async fn vps_return_local(
     // До остановки сервера убеждаемся, что и при аварии сможем завершить
     // передачу через SSH с закреплённым ключом и прежними реквизитами.
     super::diagnostics::attempt(&profile.id.clone(), "Возврат с VPS", async {
-        let remote = Controller::default().remote(&profile).await?;
+        let remote = check_access(&profile).await?;
         let mut pending = Return::new(profile.id)?;
         remote
             .stage(

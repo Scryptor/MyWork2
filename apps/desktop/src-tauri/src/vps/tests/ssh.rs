@@ -47,6 +47,7 @@ struct Server {
     renewal: Arc<Mutex<Renewal>>,
     channels: Arc<Mutex<std::collections::HashMap<ChannelId, Channel<server::Msg>>>>,
     reject_sftp: Arc<std::sync::atomic::AtomicBool>,
+    passwordless_sudo: Arc<std::sync::atomic::AtomicBool>,
     sftp: Files,
 }
 
@@ -138,6 +139,7 @@ impl server::Handler for Server {
             return Ok(());
         }
         let command = command.to_owned();
+        let passwordless_sudo = self.passwordless_sudo.load(Ordering::SeqCst);
         let scripts = self.scripts.clone();
         let busy_once = self.busy_once.clone();
         let start_status = self.start_status.clone();
@@ -219,7 +221,10 @@ impl server::Handler for Server {
             let (code, stdout, stderr) = match command.as_slice() {
                 b"test-sudo" => (1, input, "denied"),
                 b"id -u" if input.is_empty() => (0, b"1000\n".to_vec(), ""),
-                b"sudo -n -- true" if input.is_empty() => (1, vec![], "a password is required"),
+                // Ранее выданный допуск не доказывает, что сработает новый вход.
+                b"sudo -n -- true" if input.is_empty() => (0, vec![], ""),
+                b"sudo -k -n -- true" if input.is_empty() && passwordless_sudo => (0, vec![], ""),
+                b"sudo -k -n -- true" if input.is_empty() => (1, vec![], "a password is required"),
                 b"sudo -k -S -p '' -- true" if sudo => (0, vec![], ""),
                 cmd if cmd.starts_with(b"sudo -k -S -p '' -- /usr/bin/python3 -I -B .mw-")
                     && (cmd.ends_with(b"/vps.py start")
@@ -728,7 +733,7 @@ async fn vps_open_ssh_after_restart_uses_a_separate_profile_and_same_workshop() 
             MockCredential::default(),
         )));
         if remembered {
-            let encoded = secrets::encode(&Credential::Password("valid-example".into()))
+            let encoded = secrets::encode(&Credential::Password("valid-example".into()), None)
                 .await
                 .unwrap();
             secrets::write(&saved, &encoded).unwrap();
@@ -1314,7 +1319,7 @@ async fn vps_launch_binds_the_ui_to_the_verified_private_route_on_expiry() {
     let saved = Arc::new(Entry::new_with_credential(Box::new(
         MockCredential::default(),
     )));
-    let password = secrets::encode(&Credential::Password("valid-example".into()))
+    let password = secrets::encode(&Credential::Password("valid-example".into()), None)
         .await
         .unwrap();
     secrets::write(&saved, &password).unwrap();
@@ -1596,7 +1601,7 @@ async fn check_lost_cancel_response(disconnect: bool) {
         MockCredential::default(),
     )));
     if disconnect {
-        let password = secrets::encode(&Credential::Password("valid-example".into()))
+        let password = secrets::encode(&Credential::Password("valid-example".into()), None)
             .await
             .unwrap();
         secrets::write(&saved, &password).unwrap();
@@ -1715,7 +1720,7 @@ async fn vps_lost_private_session_reports_changed_host_before_login_or_history()
     let saved = Arc::new(Entry::new_with_credential(Box::new(
         MockCredential::default(),
     )));
-    secrets::write(&saved, &secrets::encode(&password).await.unwrap()).unwrap();
+    secrets::write(&saved, &secrets::encode(&password, None).await.unwrap()).unwrap();
     let account = secrets::account(&profile.id, &proof);
     let events = diagnostics::capture(secrets::TEST_ENTRY.scope((account, saved), async {
         let reopened = Network::start(
@@ -2062,6 +2067,188 @@ async fn sudo_denial_and_tunnel_are_independent() {
 }
 
 #[tokio::test]
+async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
+    use super::super::{Login, return_local::check_access, vps_check, vps_probe};
+    use keyring::{Entry, mock::MockCredential};
+    use serde_json::json;
+    use tauri::Manager;
+    for (_, db) in mw_db::testing::all_backends().await {
+        let (target, server) = start(vec![key(); 12], true).await;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join("id_ed25519");
+        std::fs::write(&path, keys::generate().unwrap().as_bytes()).unwrap();
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let net = Network::start(dir, dir, Some(core), crate::network::Settings::default()).await;
+        let state = Arc::new(Controller::default());
+        let app = tauri::test::mock_app();
+        app.manage(net);
+        app.manage(state.clone());
+        vps_probe(
+            app.state(),
+            app.state(),
+            None,
+            target,
+            false,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let mut p = {
+            let mut guard = state.draft.lock().await;
+            let draft = guard.as_mut().unwrap();
+            draft.key = Some(path);
+            draft.profile.clone()
+        };
+        let account = secrets::account(&p.id, &p.proof);
+        let saved = Arc::new(Entry::new_with_credential(Box::new(
+            MockCredential::default(),
+        )));
+        let mut reply = super::install::examined();
+        reply["state"] = json!("empty");
+        reply["install_id"] = json!("");
+        reply["tls_port"] = json!(18443);
+        let inspect = || async {
+            *server.start_status.lock().await = Some(serde_json::to_vec(&reply).unwrap());
+        };
+        let id = p.id.clone();
+        let check = |login, password: Option<&str>, consent| {
+            vps_check(
+                app.state(),
+                app.state(),
+                None,
+                id.clone(),
+                login,
+                true,
+                false,
+                password.map(str::to_owned),
+                None,
+                consent,
+            )
+        };
+        let file = || Login::KeyFile { passphrase: None };
+        let events = super::super::diagnostics::capture(secrets::TEST_ENTRY.scope(
+            (account, saved.clone()),
+            Box::pin(async {
+                assert_eq!(
+                    check(file(), None, None).await.err().as_deref(),
+                    Some("sudo_required")
+                );
+                assert_eq!(
+                    check(file(), Some("wrong-sudo"), Some(true))
+                        .await
+                        .err()
+                        .as_deref(),
+                    Some("sudo_denied")
+                );
+                assert!(saved.get_secret().is_err());
+                inspect().await;
+                let view =
+                    serde_json::to_value(check(file(), Some("example-sudo"), None).await.unwrap())
+                        .unwrap();
+                assert_eq!(view["remembered"], true);
+                assert_eq!(view["return_issue"], "sudo_required");
+                assert!(!saved.get_password().unwrap().contains("example-sudo"));
+                p.remembered = true;
+                assert_eq!(
+                    check_access(&p).await.err().as_deref(),
+                    Some("return_access:sudo_required")
+                );
+                inspect().await;
+                let view = serde_json::to_value(
+                    check(file(), Some("example-sudo"), Some(true))
+                        .await
+                        .unwrap(),
+                )
+                .unwrap();
+                assert!(view["return_issue"].is_null());
+                assert!(!view.to_string().contains("example-sudo"));
+                assert!(saved.get_password().unwrap().contains("example-sudo"));
+                inspect().await;
+                let view = check(Login::Saved { passphrase: None }, None, None)
+                    .await
+                    .unwrap();
+                assert!(serde_json::to_value(view).unwrap()["return_issue"].is_null());
+                assert!(saved.get_password().unwrap().contains("example-sudo"));
+                let fresh = check_access(&p).await.unwrap();
+                assert!(!Arc::ptr_eq(
+                    &fresh.session,
+                    &state
+                        .draft
+                        .lock()
+                        .await
+                        .as_ref()
+                        .unwrap()
+                        .connection
+                        .as_ref()
+                        .unwrap()
+                        .session
+                ));
+                server.reject_sftp.store(true, Ordering::SeqCst);
+                assert_eq!(
+                    check_access(&p).await.err().as_deref(),
+                    Some("return_access:sftp_unavailable")
+                );
+                assert!(!dir.join("vps-return.json").exists());
+                assert!(server.starts.lock().await.is_empty());
+                let mut other = p.clone();
+                other.proof.target.login = "other".into();
+                assert_eq!(
+                    check_access(&other).await.err().as_deref(),
+                    Some("return_access:store_locked")
+                );
+                // Удалённый или заменённый файл не означает сбой хранилища.
+                let file = dir.join("id_ed25519");
+                std::fs::write(&file, keys::generate().unwrap().as_bytes()).unwrap();
+                assert_eq!(
+                    check_access(&p).await.err().as_deref(),
+                    Some("return_access:key_invalid")
+                );
+                std::fs::remove_file(file).unwrap();
+                assert_eq!(
+                    check_access(&p).await.err().as_deref(),
+                    Some("return_access:key_invalid")
+                );
+                p.remembered = false;
+                assert_eq!(
+                    check_access(&p).await.err().as_deref(),
+                    Some("return_access:needs_connection")
+                );
+            }),
+        ))
+        .await;
+        assert!(
+            events
+                .iter()
+                .all(|(_, line)| !line.contains("example-sudo") && !line.contains("wrong-sudo"))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|(_, line)| line.contains("SSH, sudo и SFTP"))
+        );
+        assert_eq!(server.passwords.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn an_unused_sudo_password_is_never_saved() {
+    let (target, server) = start(vec![key(); 2], true).await;
+    server.passwordless_sudo.store(true, Ordering::SeqCst);
+    let proof = ssh::probe_host(target).await.unwrap();
+    let auth = Credential::ManagedKey(keys::generate().unwrap().to_string());
+    let ssh = ssh::connect(&proof, &auth).await.unwrap();
+    let remote = Remote::new(Arc::new(ssh), Some("not-needed".into()))
+        .await
+        .unwrap();
+    assert!(remote.sudo_password().is_none());
+}
+
+#[tokio::test]
 async fn vps_check_preserves_sftp_diagnostics_after_successful_ssh() {
     use tauri::Manager;
     for (_, db) in mw_db::testing::all_backends().await {
@@ -2111,6 +2298,7 @@ async fn vps_check_preserves_sftp_diagnostics_after_successful_ssh() {
                 false,
                 None,
                 Some("bc".repeat(16)),
+                None,
             )
             .await;
             assert_eq!(result.err().as_deref(), Some("sftp_unavailable"));
@@ -2207,10 +2395,10 @@ async fn password_and_file_work_without_system_ssh() {
         path,
         passphrase: Some("example-phrase".into()),
     };
-    let encoded = secrets::encode(&credential).await.unwrap();
+    let encoded = secrets::encode(&credential, None).await.unwrap();
     assert!(!encoded.contains("example-phrase"));
     assert!(!encoded.contains("PRIVATE KEY"));
-    let loaded = secrets::decode(&encoded).await.unwrap();
+    let loaded = secrets::decode(&encoded, None).await.unwrap().ssh;
     assert_eq!(
         ssh::error_code(&keys::unlocked(&loaded).await.err().unwrap()),
         "key_locked"
@@ -2229,10 +2417,11 @@ async fn remembered_file_cannot_change_after_unlock() {
         path: path.clone(),
         passphrase: None,
     };
-    let encoded = secrets::encode(&chosen).await.unwrap();
-    let loaded = secrets::decode(&encoded)
+    let encoded = secrets::encode(&chosen, None).await.unwrap();
+    let loaded = secrets::decode(&encoded, None)
         .await
         .unwrap()
+        .ssh
         .with_passphrase(None);
     std::fs::write(&path, keys::generate().unwrap().as_bytes()).unwrap();
     assert!(keys::unlocked(&loaded).await.is_err());
@@ -2277,11 +2466,11 @@ async fn other_profile_cannot_use_saved_login() {
     let proof = ssh::probe_host(target).await.unwrap();
     let mut store = std::collections::BTreeMap::new();
     let name = secrets::account("profile-1", &proof);
-    let value = secrets::encode(&Credential::Password("valid-example".into()))
+    let value = secrets::encode(&Credential::Password("valid-example".into()), None)
         .await
         .unwrap();
     store.insert(name.clone(), value);
-    let saved = secrets::decode(&store[&name]).await.unwrap();
+    let saved = secrets::decode(&store[&name], None).await.unwrap().ssh;
     ssh::connect(&proof, &saved).await.unwrap();
 
     assert!(!store.contains_key(&secrets::account("profile-2", &proof)));
@@ -2304,7 +2493,7 @@ async fn locked_store_keeps_session_only() {
     use keyring::{Entry, Error, mock::MockCredential};
     let entry = Entry::new_with_credential(Box::new(MockCredential::default()));
     let credential = Credential::Password("valid-example".into());
-    let value = secrets::encode(&credential).await.unwrap();
+    let value = secrets::encode(&credential, None).await.unwrap();
     let backend = entry
         .get_credential()
         .downcast_ref::<MockCredential>()
@@ -2485,6 +2674,7 @@ async fn vps_reinspection_requires_an_empty_target_and_fresh_consent_after_port_
                 false,
                 Some("example-sudo".into()),
                 None,
+                None,
             )
         };
         let mut value = super::install::examined();
@@ -2571,6 +2761,7 @@ async fn vps_reinspection_rechecks_current_staging_without_resetting_or_reinstal
                 false,
                 false,
                 Some("example-sudo".into()),
+                None,
                 None,
             )
         };
@@ -2723,6 +2914,7 @@ async fn vps_reinspection_activates_only_the_verified_held_transfer_after_port_c
                 false,
                 false,
                 Some("example-sudo".into()),
+                None,
                 None,
             )
         };

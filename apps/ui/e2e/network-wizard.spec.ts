@@ -192,6 +192,58 @@ test('мастер сети проверяет порт до запуска и �
 	expect(text).not.toMatch(/001–?045|ABCD/);
 });
 
+test('ключ подтверждает SSH, отдельный пароль для возврата запоминается только с согласия', async ({
+	page
+}) => {
+	await page.evaluate(() => {
+		const bridge = (
+			window as unknown as {
+				__TAURI_INTERNALS__: {
+					invoke: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+				};
+			}
+		).__TAURI_INTERNALS__;
+		const invoke = bridge.invoke;
+		bridge.invoke = async (name, args) => {
+			if (name === 'vps_choose_key') return 'example_key';
+			if (name !== 'vps_check') return invoke(name, args);
+			if ((args.credential as { method: string }).method !== 'key_file')
+				throw new Error('key_invalid');
+			if (!args.sudoPassword && !args.rememberSudo) throw new Error('sudo_required');
+			if (args.sudoPassword !== 'example' || !args.rememberSudo || !args.remember)
+				throw new Error('sudo_denied');
+			return { ...((await invoke(name, args)) as object), remembered: true };
+		};
+	});
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	await button('Свой сервер (VPS)').click();
+	await button('Перенести на свой сервер').click();
+	await page.setViewportSize({ width: 480, height: 630 });
+	await page.getByLabel('IP сервера').fill('192.168.10.15');
+	await button('Далее').click();
+	await page.getByLabel('Логин SSH').fill('example');
+	await page.getByRole('radio', { name: 'SSH-ключ' }).click();
+	await expect(page.getByText(/сервер может запросить пароль sudo/)).toBeVisible();
+	await button('Проверить адрес').click();
+	await button('Выбрать SSH-ключ').click();
+	await expect(page.getByText('example_key')).toBeVisible();
+	await expect(page.getByLabel('Пароль sudo', { exact: true })).toHaveCount(0);
+	await button('Отпечаток совпадает').click();
+	await page.getByLabel('Пароль sudo', { exact: true }).fill('example');
+	const consent = page.getByRole('checkbox', { name: /Запомнить пароль sudo/ });
+	await expect(consent).not.toBeChecked();
+	await consent.focus();
+	await page.keyboard.press('Space');
+	await expect(consent).toBeChecked();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+	await button('Проверить снова').click();
+	await expect(button('Перенести и подключиться')).toBeEnabled();
+	await button('Отмена').click();
+	await expect(button('Перенести на свой сервер')).toBeVisible();
+});
+
 test('на узком экране при 125% можно с клавиатуры выбрать порт рядом с Caddy и передумать', async ({
 	page
 }) => {

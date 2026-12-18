@@ -49,6 +49,7 @@ export class WizardState {
 	passphrase = $state('');
 	needSudo = $state(false);
 	sudoPassword = $state('');
+	rememberSudo = $state(false);
 	ownerLogin = $state('');
 	ownerPassword = $state('');
 	timezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -140,7 +141,18 @@ export class WizardState {
 		this.password = '';
 		this.passphrase = '';
 		this.sudoPassword = '';
+		this.rememberSudo = false;
 		this.ownerPassword = '';
+	}
+
+	chooseRemember(remember: boolean) {
+		this.remember = remember;
+		if (!remember) this.chooseManagedKey(false);
+	}
+
+	chooseManagedKey(managed: boolean) {
+		this.managedKey = managed;
+		this.rememberSudo = false;
 	}
 
 	private resetCredential() {
@@ -229,6 +241,8 @@ export class WizardState {
 		const proof = this.proof;
 		if (!proof) return;
 		return this.run(t.selectKey, async () => {
+			// При открытии окна выбора Tauri сразу забывает предыдущий файл.
+			if (this.keyFile) this.resetCredential();
 			const file = await this.bridge.chooseKey(proof.operation_id);
 			if (!file || !this.alive) return;
 			this.resetCredential();
@@ -275,7 +289,9 @@ export class WizardState {
 				credential,
 				this.remember,
 				credential.method === 'password' && this.remember && this.managedKey,
-				this.sudoPassword || null
+				this.sudoPassword || null,
+				this.rememberSudo &&
+					(this.needSudo || (credential.method === 'password' && this.managedKey))
 			);
 			if (!this.alive) return;
 			this.clearSecrets();
@@ -294,7 +310,11 @@ export class WizardState {
 					report.status.operation_id !== this.profile.operation_id
 				)
 					throw new Error('wrong_server');
-				this.onconfigured?.(report.status);
+				this.onconfigured?.(
+					report.return_issue
+						? { ...report.status, return_issue: report.return_issue }
+						: report.status
+				);
 			} else this.report = report;
 		} catch (error) {
 			switch (errorCode(error)) {
@@ -321,6 +341,9 @@ export class WizardState {
 					break;
 				case 'password_rejected':
 					this.password = '';
+					this.sudoPassword = '';
+					this.rememberSudo = false;
+					this.needSudo = false;
 					this.askPassword = true;
 					this.useSaved = false;
 					break;

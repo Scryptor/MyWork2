@@ -26,6 +26,7 @@ pub(crate) struct Preflight {
     transfer_bytes: Option<u64>,
     free_bytes: u64,
     remembered: bool,
+    return_issue: Option<&'static str>,
     status: Option<Status>,
     inspection: Option<Inspection>,
     issue: Option<Issue>,
@@ -227,9 +228,9 @@ pub(crate) async fn vps_keys(
 }
 
 impl Draft {
-    async fn credential(&self, login: Login) -> Result<keys::Credential, String> {
+    async fn credential(&self, login: Login) -> Result<secrets::Access, String> {
         use keys::Credential;
-        Ok(match login {
+        let ssh = match login {
             Login::Password { password } if !password.is_empty() => Credential::Password(password),
             Login::KeyFile { passphrase } => Credential::KeyFile {
                 path: self.key.clone().ok_or("key_invalid")?,
@@ -237,15 +238,35 @@ impl Draft {
             },
             Login::Agent { fingerprint } => Credential::Agent { fingerprint },
             Login::Saved { passphrase } if self.profile.remembered => {
-                let saved = secrets::load(&self.profile.id, &self.profile.proof)
+                let mut saved = secrets::load_access(&self.profile.id, &self.profile.proof)
                     .await
-                    .map_err(|_| "store_locked")?;
-                saved.with_passphrase(passphrase)
+                    .map_err(secrets::login_error)?;
+                saved.ssh = saved.ssh.with_passphrase(passphrase);
+                return Ok(saved);
             }
             _ => return Err("invalid".into()),
-        })
+        };
+        Ok(secrets::Access { ssh, sudo: None })
     }
 }
+
+async fn return_issue(
+    auth: &keys::Credential,
+    saved: bool,
+    needs_sudo: bool,
+) -> Option<&'static str> {
+    if !saved {
+        return Some("needs_connection");
+    }
+    if let keys::Credential::KeyFile { path, .. } | keys::Credential::SavedKeyFile { path, .. } =
+        auth
+        && keys::needs_passphrase(path).await.unwrap_or(true)
+    {
+        return Some("key_locked");
+    }
+    needs_sudo.then_some("sudo_required")
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn vps_check(
@@ -258,6 +279,7 @@ pub(crate) async fn vps_check(
     managed_key: bool,
     sudo_password: Option<String>,
     support_id: Option<String>,
+    remember_sudo: Option<bool>,
 ) -> Result<Preflight, String> {
     let _task = state.task.try_lock().map_err(|_| "busy")?;
     let mut guard = state.draft.lock().await;
@@ -269,7 +291,13 @@ pub(crate) async fn vps_check(
         let d = guard.as_mut().ok_or("denied")?;
         d.connection = None;
         d.review_id = None;
-        let mut auth = d.credential(credential).await?;
+        let access = d.credential(credential).await?;
+        // При повторе со старой записью сохраняем прежнее согласие только
+        // для того же пароля. Введённый заново пароль требует нового выбора.
+        let keep_sudo =
+            remember && remember_sudo.unwrap_or(access.sudo.is_some() && sudo_password.is_none());
+        let sudo_password = sudo_password.or_else(|| access.sudo_password());
+        let mut auth = access.ssh;
         let proof = &d.profile.proof;
         let session = Arc::new(
             ssh::connect(proof, &auth)
@@ -285,10 +313,6 @@ pub(crate) async fn vps_check(
             .inspect_err(|e| diagnostics::failure("SFTP", e))
             .map_err(|_| "sftp_unavailable")?;
         diagnostics::record(false, "Сеанс SFTP открыт и закрыт");
-        let sudo_password = sudo_password.or_else(|| match &auth {
-            keys::Credential::Password(password) => Some(password.clone()),
-            _ => None,
-        });
         let remote = Remote::new(session, sudo_password).await?;
         let reply = remote.inspect(false).await?;
         d.check(&net, token.as_deref(), &operation_id).await?;
@@ -297,6 +321,7 @@ pub(crate) async fn vps_check(
             transfer_bytes: None,
             free_bytes: reply.free_bytes,
             remembered: false,
+            return_issue: None,
             status: None,
             inspection: reply.inspection.clone(),
             issue: reply.issue.clone(),
@@ -411,13 +436,31 @@ pub(crate) async fn vps_check(
                 .await
                 .map_err(|_| "key_enrollment")?;
         }
+        // Сначала учитываем переход на управляемый ключ. У него уже нет
+        // пароля SSH, который при обычном входе подходит и для sudo.
+        let separate_sudo = remote.sudo_password().filter(
+            |password| !matches!(&auth, keys::Credential::Password(ssh) if ssh == password),
+        );
+        let saved_sudo = separate_sudo.filter(|_| keep_sudo);
         let saved = remember
-            && secrets::save(&operation_id, &d.profile.proof, &auth)
+            && secrets::save(&operation_id, &d.profile.proof, &auth, saved_sudo)
                 .await
+                .inspect_err(|e| diagnostics::failure("Сохранение доступа SSH", e))
                 .is_ok();
-        if managed_key && !saved {
+        if (managed_key || saved_sudo.is_some()) && !saved {
             return Err("store_locked".into());
         }
+        view.return_issue = return_issue(&auth, saved, separate_sudo.is_some() && !keep_sudo).await;
+        diagnostics::record(
+            false,
+            format!(
+                "Доступ для возврата · вход {:?} · сохранён {saved} · sudo требовал пароль {} · отдельный пароль сохранён {} · ограничение {}",
+                auth.method(),
+                remote.sudo_password().is_some(),
+                saved_sudo.is_some(),
+                view.return_issue.unwrap_or("нет")
+            ),
+        );
         d.profile.remembered = saved;
         view.transfer_bytes = transfer_bytes;
         view.remembered = saved;
@@ -710,7 +753,7 @@ pub(crate) async fn vps_unlock(
                     }
                     secrets::load(&profile.id, &profile.proof)
                         .await
-                        .map_err(|_| "store_locked")?
+                        .map_err(secrets::login_error)?
                         .with_passphrase(passphrase)
                 };
                 let session = Arc::new(

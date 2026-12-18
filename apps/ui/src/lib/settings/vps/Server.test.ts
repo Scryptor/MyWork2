@@ -343,9 +343,38 @@ it('для возврата с VPS объясняет остановку и пе
 	const dialog = await screen.findByRole('alertdialog');
 	expect(dialog).toHaveTextContent(/всех сотрудников/);
 	expect(dialog).toHaveTextContent(/новую папку/);
+	expect(dialog).toHaveTextContent(/До остановки.*SSH.*sudo.*SFTP/);
 	expect(commands).toEqual([]);
 	await click('Остановить и перенести');
 	await waitFor(() => expect(commands).toEqual([['vps_return_local', { token, operationId }]]));
+});
+
+it.each(['sudo_required', 'key_locked', 'sftp_unavailable', 'store_locked'])(
+	'при отказе до остановки (%s) направляет к настройке SSH',
+	async (reason) => {
+		respond.mockRejectedValueOnce('return_access:' + reason);
+		const onreturn = vi.fn();
+		render(Server, { status: shared, oncancel, onreturn });
+		await click('Управление сервером');
+		await click('Вернуться на этот компьютер');
+		await click('Остановить и перенести');
+		const alert = await screen.findByRole('alert');
+		expect(alert).toHaveTextContent(/MyWork не останавливал сервер/);
+		expect(alert).toHaveTextContent(/Изменить подключение SSH/);
+		if (reason === 'sudo_required') expect(alert).toHaveTextContent(/Запомнить пароль sudo/);
+		expect(onreturn).not.toHaveBeenCalled();
+		expect(commands).toHaveLength(1);
+		expect(find('Изменить подключение SSH')).toBeEnabled();
+	}
+);
+
+it('после потери связи в процессе возврата не обещает, что сервер остался включён', async () => {
+	respond.mockRejectedValueOnce('retry');
+	render(Server, { status: shared, oncancel });
+	await click('Управление сервером');
+	await click('Вернуться на этот компьютер');
+	await click('Остановить и перенести');
+	expect(await screen.findByRole('alert')).not.toHaveTextContent(/не останавливал сервер/);
 });
 
 it('при подключении после переноса ещё не предлагает обратный перенос', () => {

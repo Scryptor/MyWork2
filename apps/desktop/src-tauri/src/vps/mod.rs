@@ -228,19 +228,17 @@ impl Controller {
         Ok(p)
     }
 
-    async fn saved_session(
-        p: &Profile,
-    ) -> Result<(Arc<ssh::SshSession>, keys::Credential), String> {
+    async fn saved_session(p: &Profile) -> Result<(Arc<ssh::SshSession>, secrets::Access), String> {
         if !p.remembered {
             return Err("needs_connection".into());
         }
-        let credential = secrets::load(&p.id, &p.proof)
+        let access = secrets::load_access(&p.id, &p.proof)
             .await
-            .map_err(|_| "store_locked")?;
-        let session = ssh::connect(&p.proof, &credential)
+            .map_err(secrets::login_error)?;
+        let session = ssh::connect(&p.proof, &access.ssh)
             .await
             .map_err(|e| ssh::error_code(&e))?;
-        Ok((Arc::new(session), credential))
+        Ok((Arc::new(session), access))
     }
 
     pub(crate) async fn sync_journals(&self, net: &Network, profile: &str) -> Result<(), String> {
@@ -295,12 +293,8 @@ impl Controller {
     }
 
     async fn saved_remote(p: &Profile) -> Result<Remote, String> {
-        let (session, credential) = Self::saved_session(p).await?;
-        let sudo = match &credential {
-            keys::Credential::Password(password) => Some(password.clone()),
-            _ => None,
-        };
-        Remote::new(session, sudo).await
+        let (session, access) = Self::saved_session(p).await?;
+        Remote::new(session, access.sudo_password()).await
     }
 }
 

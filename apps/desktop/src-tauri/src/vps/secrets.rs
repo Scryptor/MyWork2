@@ -132,7 +132,33 @@ enum Saved {
     ManagedKey,
 }
 
-pub(super) async fn encode(credential: &Credential) -> Result<Zeroizing<String>, String> {
+// Без отдельного пароля храним прежнее значение. При замене способа
+// входа или удалении доступа оба реквизита меняются одной записью ОС.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Stored {
+    WithSudo { ssh: Saved, sudo: String },
+    Login(Saved),
+}
+
+pub(super) struct Access {
+    pub ssh: Credential,
+    pub sudo: Option<Zeroizing<String>>,
+}
+
+impl Access {
+    pub fn sudo_password(&self) -> Option<String> {
+        self.sudo.as_deref().cloned().or_else(|| match &self.ssh {
+            Credential::Password(value) => Some(value.clone()),
+            _ => None,
+        })
+    }
+}
+
+pub(super) async fn encode(
+    credential: &Credential,
+    sudo: Option<&str>,
+) -> Result<Zeroizing<String>, String> {
     let saved = match credential {
         Credential::Password(password) => Saved::Password(password.clone()),
         Credential::KeyFile { path, .. } => Saved::KeyFile {
@@ -150,43 +176,81 @@ pub(super) async fn encode(credential: &Credential) -> Result<Zeroizing<String>,
         },
         Credential::ManagedKey(_) => Saved::ManagedKey,
     };
-    serde_json::to_string(&saved)
+    let record = match sudo {
+        Some(password) => Stored::WithSudo {
+            ssh: saved,
+            sudo: password.to_owned(),
+        },
+        None => Stored::Login(saved),
+    };
+    serde_json::to_string(&record)
         .map(Zeroizing::new)
         .map_err(|_| INVALID.into())
 }
 
-pub(super) async fn decode(value: &str) -> Result<Credential, String> {
-    match serde_json::from_str::<Saved>(value).map_err(|_| INVALID)? {
-        Saved::Password(password) => Ok(Credential::Password(password)),
-        Saved::Agent { fingerprint } => Ok(Credential::Agent { fingerprint }),
+pub(super) async fn decode(
+    value: &str,
+    source: Option<(&str, &HostProof)>,
+) -> Result<Access, String> {
+    let (saved, sudo) = match serde_json::from_str::<Stored>(value).map_err(|_| INVALID)? {
+        Stored::WithSudo { ssh, sudo } => (ssh, Some(Zeroizing::new(sudo))),
+        Stored::Login(ssh) => (ssh, None),
+    };
+    let ssh = match saved {
+        Saved::Password(password) => Credential::Password(password),
+        Saved::Agent { fingerprint } => Credential::Agent { fingerprint },
         Saved::KeyFile { path, fingerprint } => {
             if keys::fingerprint(&path).await? != fingerprint {
                 return Err(keys::CHANGED.into());
             }
-            Ok(Credential::SavedKeyFile {
+            Credential::SavedKeyFile {
                 path,
                 fingerprint,
                 passphrase: None,
-            })
+            }
         }
-        Saved::ManagedKey => Err(MISSING.into()),
-    }
+        Saved::ManagedKey => {
+            let (profile, proof) = source.ok_or(MISSING)?;
+            Credential::ManagedKey(managed_key(profile, proof, false).await?.to_string())
+        }
+    };
+    Ok(Access { ssh, sudo })
 }
 
-pub async fn save(profile: &str, proof: &HostProof, credential: &Credential) -> Result<(), String> {
-    let value = encode(credential).await?;
-    with_entry(account(profile, proof), move |entry| write(entry, &value)).await
+pub async fn save(
+    profile: &str,
+    proof: &HostProof,
+    credential: &Credential,
+    sudo: Option<&str>,
+) -> Result<(), String> {
+    let value = encode(credential, sudo).await?;
+    with_entry(account(profile, proof), move |entry| {
+        write(entry, &value)?;
+        if read(entry)?.as_deref() != Some(&*value) {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(())
+    })
+    .await
 }
 
-pub async fn load(profile: &str, proof: &HostProof) -> Result<Credential, String> {
+pub(super) async fn load_access(profile: &str, proof: &HostProof) -> Result<Access, String> {
     let value = with_entry(account(profile, proof), read)
         .await?
         .ok_or(MISSING)?;
-    if matches!(serde_json::from_str::<Saved>(&value), Ok(Saved::ManagedKey)) {
-        let private = managed_key(profile, proof, false).await?;
-        return Ok(Credential::ManagedKey(private.to_string()));
+    decode(&value, Some((profile, proof))).await
+}
+
+pub(super) fn login_error(reason: String) -> &'static str {
+    super::diagnostics::failure("Чтение сохранённого доступа SSH", &reason);
+    match reason.as_str() {
+        keys::KEY_ERROR | keys::CHANGED => "key_invalid",
+        _ => "store_locked",
     }
-    decode(&value).await
+}
+
+pub async fn load(profile: &str, proof: &HostProof) -> Result<Credential, String> {
+    Ok(load_access(profile, proof).await?.ssh)
 }
 
 pub async fn forget(profile: &str, proof: &HostProof) -> Result<(), String> {

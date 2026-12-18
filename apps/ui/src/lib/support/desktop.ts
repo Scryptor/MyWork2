@@ -16,6 +16,8 @@ const fields = new Set([
 	'remember',
 	'remembered',
 	'managedKey',
+	'rememberSudo',
+	'return_issue',
 	'file',
 	'start',
 	'manual',

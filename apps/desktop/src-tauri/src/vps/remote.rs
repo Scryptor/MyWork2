@@ -341,7 +341,7 @@ fn log_exit(label: &str, output: &Output) {
     }
     // Сначала проверяем возможность работы без пароля. Если он требуется,
     // окончательный результат даст повтор с паролем или ошибка sudo_required.
-    diagnostics::record(output.status != 0 && label != "sudo -n -- true", message);
+    diagnostics::record(output.status != 0 && label != "sudo -k -n -- true", message);
 }
 
 #[derive(Clone)]
@@ -380,6 +380,11 @@ impl Remote {
             }
         }
         Ok(this)
+    }
+
+    /// Только пароль, который сервер действительно потребовал и принял.
+    pub(super) fn sudo_password(&self) -> Option<&str> {
+        self.sudo.as_ref()?.strip_suffix('\n')
     }
 
     pub(crate) fn journal_host(&self) -> String {
@@ -444,7 +449,8 @@ impl Remote {
     fn prefix(&self) -> &'static str {
         match (self.root, self.sudo.is_some()) {
             (true, _) => "",
-            (_, false) => "sudo -n -- ",
+            // Временный допуск от другой команды не поможет после перезапуска.
+            (_, false) => "sudo -k -n -- ",
             _ => "sudo -k -S -p '' -- ",
         }
     }
@@ -763,7 +769,7 @@ async fn passwordless_sudo_probe_does_not_report_a_failed_login() {
             stdout: vec![],
             stderr: b"a password is required".to_vec(),
         };
-        log_exit("sudo -n -- true", &output);
+        log_exit("sudo -k -n -- true", &output);
         log_exit("sudo -k -S -p '' -- true", &output);
         output.status = 0;
         log_exit("sudo -k -S -p '' -- true", &output);

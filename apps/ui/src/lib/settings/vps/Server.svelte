@@ -218,7 +218,13 @@
 		} catch (reason) {
 			if (!alive || before !== current) return;
 			attempt = operationOf(reason);
-			const code = errorCode(reason);
+			// После отправки команды остановки итог может быть неизвестен.
+			// Только новый вход до отправки команды даёт такую гарантию.
+			const beforeStop =
+				action === 'returnLocal' &&
+				reason instanceof Error &&
+				reason.message.startsWith('return_access:');
+			const code = errorCode(beforeStop ? reason.message.slice('return_access:'.length) : reason);
 			if (code === 'denied') clear();
 			else if (
 				action === 'https' ||
@@ -230,7 +236,18 @@
 			) {
 				invalidate(code, attempt);
 			} else if (action === 'resume') current = { ...current, stage: 'paused', problem: code };
-			error = vpsError(reason);
+			if (beforeStop) {
+				management = true;
+				const detail =
+					code === 'sudo_required' || code === 'sudo_denied'
+						? t.returnSudo
+						: code === 'store_locked'
+							? t.returnStorage
+							: code === 'key_locked'
+								? t.returnIssues.key_locked
+								: vpsError(code);
+				error = t.returnBlocked(detail, before.remembered ? t.changeSsh : t.loginSsh);
+			} else error = vpsError(reason);
 		} finally {
 			busy = '';
 		}
@@ -629,6 +646,9 @@
 						{/if}
 					</div>
 					{#if !firstRun && trusted}
+						{#if current.return_issue}<Callout tone="warning"
+								>{t.returnIssues[current.return_issue]}</Callout
+							>{/if}
 						{#if archived}<p>{t.archived}</p>{/if}
 						<div>
 							<Button

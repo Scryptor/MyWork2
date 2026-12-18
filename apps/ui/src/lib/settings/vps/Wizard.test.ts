@@ -341,6 +341,103 @@ it('при недоступном агенте сохраняет выбор ф�
 	expect(check).toHaveBeenCalledOnce();
 });
 
+it('после входа по ключу просит sudo по требованию сервера и запоминает только с отдельного согласия', async () => {
+	check.mockRejectedValueOnce('sudo_required');
+	render(Wizard, { oncancel });
+	await enter();
+	await fireEvent.click(screen.getByRole('radio', { name: 'SSH-ключ' }));
+	expect(screen.getByText(/сервер может запросить пароль sudo/i)).toBeVisible();
+	expect(screen.queryByLabelText('Пароль sudo')).toBeNull();
+	await click('Проверить адрес');
+	await click('Выбрать SSH-ключ');
+	await screen.findByText('id_ed25519');
+	await click(confirm);
+	const consent = await screen.findByRole('checkbox', { name: /Запомнить пароль sudo/ });
+	expect(consent).not.toBeChecked();
+	expect(screen.getByText(/Вход по SSH выполнен/)).toBeVisible();
+	expect(commands.at(-1)?.[1]).not.toHaveProperty('rememberSudo');
+	await fill('Пароль sudo', 'demo-admin');
+	await fireEvent.click(consent);
+	await click('Проверить снова');
+	expect(await screen.findByText(report.system)).toBeVisible();
+	expect(commands.at(-1)).toMatchObject([
+		'vps_check',
+		{
+			credential: { method: 'key_file', passphrase: null },
+			remember: true,
+			rememberSudo: true,
+			sudoPassword: 'demo-admin'
+		}
+	]);
+	const journal = JSON.stringify(snapshot().entries);
+	expect(journal).toContain('rememberSudo=true');
+	expect(journal).not.toContain('demo-admin');
+});
+
+it('при смене ключа сбрасывает согласие и сообщает, чего не хватает для возврата', async () => {
+	key.mockResolvedValueOnce('id_ed25519').mockResolvedValueOnce('other_key');
+	check
+		.mockRejectedValueOnce('sudo_required')
+		.mockRejectedValueOnce('sudo_required')
+		.mockResolvedValueOnce({ ...report, return_issue: 'sudo_required' });
+	render(Wizard, { oncancel });
+	await enter();
+	await fireEvent.click(screen.getByRole('radio', { name: 'SSH-ключ' }));
+	await click('Проверить адрес');
+	await click('Выбрать SSH-ключ');
+	await screen.findByText('id_ed25519');
+	await click(confirm);
+	const consent = () => screen.findByRole('checkbox', { name: /Запомнить пароль sudo/ });
+	await fireEvent.click(await consent());
+	await fill('Пароль sudo', 'first');
+	await click('Выбрать SSH-ключ');
+	await screen.findByText('other_key');
+	expect(screen.queryByLabelText('Пароль sudo')).toBeNull();
+	expect(button(verify)).toBeEnabled();
+	await click(verify);
+	expect(await consent()).not.toBeChecked();
+	await fill('Пароль sudo', 'second');
+	await click('Проверить снова');
+	expect(await screen.findByText(/Для возврата мастерской.*сохранить пароль sudo/)).toBeVisible();
+	expect(commands.at(-1)?.[1]).not.toHaveProperty('rememberSudo');
+});
+
+it('если другой ключ отклонён, мастер не показывает прежний выбор и согласие для sudo', async () => {
+	check.mockRejectedValueOnce('sudo_required');
+	key.mockResolvedValueOnce('id_ed25519').mockRejectedValueOnce('key_public');
+	render(Wizard, { oncancel });
+	await enter();
+	await fireEvent.click(screen.getByRole('radio', { name: 'SSH-ключ' }));
+	await click('Проверить адрес');
+	await click('Выбрать SSH-ключ');
+	await screen.findByText('id_ed25519');
+	await click(confirm);
+	await fireEvent.click(await screen.findByRole('checkbox', { name: /Запомнить пароль sudo/ }));
+	await fill('Пароль sudo', 'example');
+	await click('Выбрать SSH-ключ');
+	await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('.pub'));
+	expect(screen.queryByText('id_ed25519')).toBeNull();
+	expect(screen.queryByLabelText('Пароль sudo')).toBeNull();
+	expect(button('Проверить снова')).toBeDisabled();
+});
+
+it('дополнительное согласие для создаваемого ключа сбрасывается при отказе от сохранения', async () => {
+	render(Wizard, { oncancel });
+	await enter();
+	await click('Дополнительные настройки');
+	const select = (name: RegExp) => screen.getByRole('checkbox', { name });
+	await fireEvent.click(select(/Создать отдельный SSH-ключ/));
+	await fireEvent.click(select(/Запомнить пароль sudo/));
+	await fireEvent.click(select(/Запомнить доступ/));
+	expect(screen.queryByRole('checkbox', { name: /Запомнить пароль sudo/ })).toBeNull();
+	await fireEvent.click(select(/Запомнить доступ/));
+	expect(select(/Создать отдельный SSH-ключ/)).not.toBeChecked();
+	await click(verify);
+	await click(confirm);
+	await screen.findByText(report.system);
+	expect(commands.at(-1)?.[1]).not.toHaveProperty('rememberSudo');
+});
+
 it('запрашивает sudo отдельно и различает отказ в правах и ошибку SSH', async () => {
 	probe.mockResolvedValue({ ...proof, known: true });
 	check.mockRejectedValueOnce('sudo_required').mockRejectedValueOnce('sudo_denied');
