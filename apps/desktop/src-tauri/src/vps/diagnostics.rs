@@ -1,5 +1,6 @@
 //! Операция сохраняется в профиле. У каждого запуска свои номер и длительность.
 use super::{Action, Route, Status, Workstation};
+use crate::support::HttpsContext;
 use std::{fmt::Display, future::Future, time::Instant};
 
 tokio::task_local! { static ATTEMPT: String; }
@@ -90,7 +91,17 @@ pub(super) fn https_attempt<'a>(
                 issue.source, issue.stage, issue.code
             ));
         }
-        Some((failed, summary))
+        let current = status.support_id.as_deref() == Some(id);
+        let context = HttpsContext {
+            action: action.name().to_owned(),
+            previous: if current {
+                status.previous_support_id.clone()
+            } else {
+                status.support_id.clone()
+            },
+            cause: if current { status.issue.clone() } else { None },
+        };
+        Some((failed, summary, context))
     })
 }
 
@@ -98,7 +109,7 @@ fn attempt_with<'a, T: 'a>(
     id: &'a str,
     name: &'a str,
     work: impl Future<Output = Result<T, String>> + 'a,
-    outcome: impl FnOnce(&T) -> Option<(bool, String)> + 'a,
+    outcome: impl FnOnce(&T) -> Option<(bool, String, HttpsContext)> + 'a,
 ) -> impl Future<Output = Result<T, String>> + 'a {
     let work = Box::pin(work);
     async move {
@@ -115,8 +126,8 @@ fn attempt_with<'a, T: 'a>(
                 let elapsed = start.elapsed().as_millis();
                 match &result {
                     Ok(value) => match outcome(value) {
-                        Some((failed, text)) => {
-                            emit(failed, format!("{text} · {elapsed} мс"), true)
+                        Some((failed, text, context)) => {
+                            emit(failed, format!("{text} · {elapsed} мс"), Some(context))
                         }
                         None => record(false, format!("выполнено · {elapsed} мс")),
                     },
@@ -130,11 +141,10 @@ fn attempt_with<'a, T: 'a>(
 }
 
 pub(super) fn record(failed: bool, message: impl Into<String>) {
-    emit(failed, message.into(), false);
+    emit(failed, message.into(), None);
 }
 
-fn emit(failed: bool, message: String, https_result: bool) {
-    let message = mw_api::support_store::scrub(&message);
+fn emit(failed: bool, message: String, context: Option<HttpsContext>) {
     #[cfg(test)]
     if CAPTURE.with_borrow_mut(|slot| {
         if let Some(events) = slot {
@@ -149,8 +159,8 @@ fn emit(failed: bool, message: String, https_result: bool) {
         let message = ATTEMPT
             .try_with(|tag| format!("{tag} · {message}"))
             .unwrap_or(message);
-        if https_result {
-            crate::support::https_result(&id, failed, &message);
+        if let Some(context) = context {
+            crate::support::https_result(&id, failed, &message, context);
         } else {
             crate::support::vps(&id, failed, message);
         }

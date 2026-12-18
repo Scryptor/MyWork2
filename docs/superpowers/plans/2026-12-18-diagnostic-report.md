@@ -26,35 +26,35 @@
 
 ---
 
-### 1. Исходные сообщения и результаты действий
+### Task 1 — Исходные сообщения и результаты действий
 
-**Файлы** — `crates/mw-api/src/{support_store,support,error,routes/legacy_import}.rs`, `crates/mw-api/tests/logging.rs`, `apps/desktop/src-tauri/src/{support,vps/diagnostics}.rs`, `apps/ui/src/lib/{support,api/client.ts,platform/app.ts,settings/vps}`.
+**Файлы** — `crates/mw-api/src/{support_store,support,error,routes/legacy_import}.rs`, `crates/mw-api/tests/logging.rs`, `crates/mw-server/src/{config,cli,lib,server}.rs`, `crates/mw-server/tests/server.rs`, `apps/desktop/src-tauri/src/{support,vps/diagnostics}.rs`, `apps/ui/src/lib/{support,api/client.ts,platform/app.ts,settings/vps}`.
 
 **Интерфейсы** — прежние `Archive::read`, `trace`, `serverDetails` и `causeText(error: unknown): string`. Дополняем результаты действий в пределах имеющегося API.
 
-- [ ] Сначала проверки чтения старого файла и вкладки, ошибки и параметров API, рабочего места. Проверяем `assert_eq!(entries[0]["message"], message)` и `expect(text).toContain('tokenizer=123-456')`.
-- [ ] Получить отказ на старом коде командой `cargo test -p mw-api --lib support_store` и в `apps/ui` командой `npm test -- src/lib/support`.
-- [ ] Удалить переписывание сообщений и старых файлов. Оставить сбор цепочки причин и результатов операций. Проверить права через `cargo test -p mw-api --test logging` на обеих СУБД.
-- [ ] Повторить затронутые проверки. Сверить diff для первого этапа.
+- [x] Сначала проверки чтения старого файла и вкладки, ошибки и параметров API, рабочего места. Проверяем `assert_eq!(entries[0]["message"], message)` и `expect(text).toContain('tokenizer=123-456')`.
+- [x] Получить отказ на старом коде командой `cargo test -p mw-api --lib support_store` и в `apps/ui` командой `npm test -- src/lib/support`.
+- [x] Удалить переписывание сообщений и старых файлов. Оставить сбор цепочки причин и результатов операций. Проверить права через `cargo test -p mw-api --test logging` на обеих СУБД.
+- [x] Повторить затронутые проверки. Сверить diff для первого этапа.
 
-### 2. Результаты команд и решений VPS
+### Task 2 — Результаты команд и решений VPS
 
 **Файлы** — `deploy/{tests/vps,vps/vps,vps/https}.py`, `apps/desktop/src-tauri/src/vps/{remote,publication,diagnostics}.rs`.
 
 **Интерфейсы** — `record(message, failed=False, started=None)` передаёт время вместе с результатом, `Reply::record(&self, action: &str)` сохраняет его с осмотром и итогом. Результат не участвует в принятии решений.
 
-- [ ] Добавить успешный и неуспешный запуск с выводом. Проверить `self.assertIn("Status: active", event["message"])`, сохранение хеша, тайм-аута, порядка и ограничений. В Rust проверить наличие портов, службы и значения UFW из ответа без времени.
-- [ ] Убедиться, что `python3 -B deploy/tests/vps.py Proxy` и `cargo test --lib vps::remote` из каталога Tauri показывают недостающие факты.
-- [ ] Записать результаты, время, подробности осмотра, состояние до и после, причину пропуска HTTPS и потерю ответа. Ограничить размер в пределах протокола SSH, отмечать пропуски.
-- [ ] Прогнать `python3 -B deploy/tests/vps.py`, тесты Tauri и проверить совместимость ответов.
+- [x] Добавить успешный и неуспешный запуск с выводом. Проверить `self.assertIn("Status: active", event["message"])`, сохранение хеша, тайм-аута, порядка и ограничений. В Rust проверить наличие портов, службы и значения UFW из ответа без времени.
+- [x] Убедиться, что `python3 -B deploy/tests/vps.py Proxy` и `cargo test --lib vps::remote` из каталога Tauri показывают недостающие факты.
+- [x] Записать результаты, время, подробности осмотра, состояние до и после, причину пропуска HTTPS и потерю ответа. Ограничить размер в пределах протокола SSH, отмечать пропуски.
+- [x] Прогнать `python3 -B deploy/tests/vps.py`, тесты Tauri и проверить совместимость ответов.
 
-### 3. Одна выгрузка для владельца
+### Task 3 — Одна выгрузка для владельца
 
-**Файлы** — `apps/ui/src/lib/support/{journal,details,archive}.ts`, `SupportJournal.svelte` и соседние тесты, `apps/ui/src/lib/i18n/ru.ts`, `apps/ui/e2e/{network-wizard,order-card,mobile-login}.spec.ts`, `docs/mobile.md`.
+**Файлы** — `apps/ui/src/lib/support/{journal,summary,details,archive,cause,desktop}.ts`, `SupportJournal.svelte` и соседние тесты, `apps/ui/src/routes/error.test.ts`, `apps/ui/src/lib/i18n/ru.ts`, `apps/ui/e2e/{network-wizard,order-card,mobile-login}.spec.ts`, `docs/mobile.md` и `docs/server-vps.md`.
 
 **Интерфейсы** — `supportReport` возвращает текст и список событий. Начальное состояние — `all` и `history`. Явный выбор попытки, раздела и периода доступен отдельно.
 
-- [ ] Проверить итог после отказа и повторной проверки, предупреждение в начале и в окне, полную историю и равенство `expect(downloaded).toBe(preview)`. Проверить отказ чтения и отзыв доступа.
-- [ ] Убедиться в падении новых сценариев через `npm test -- src/lib/support`. Разделить фокус и фильтрацию. В сводке показывать подтверждённые причины, успехи, пропущенные проверки и откат по каждой связанной попытке.
-- [ ] Проверить итоговый текст после реальной загрузки в Chromium и WebKit. Обновить справку и согласовать описания с интерфейсом.
-- [ ] Выполнить недостающие проверки затронутых связей по AGENTS.md, сверить `git diff --check`, состав коммита и сохранить проверенные изменения в ветке.
+- [x] Проверить итог после отказа и повторной проверки, предупреждение в начале и в окне, полную историю и равенство `expect(downloaded).toBe(preview)`. Проверить отказ чтения и отзыв доступа.
+- [x] Убедиться в падении новых сценариев через `npm test -- src/lib/support`. Разделить фокус и фильтрацию. В сводке показывать подтверждённые причины, успехи, пропущенные проверки и откат по каждой связанной попытке.
+- [x] Проверить итоговый текст после реальной загрузки в Chromium и WebKit. Обновить справку и согласовать описания с интерфейсом.
+- [x] Выполнить недостающие проверки затронутых связей по AGENTS.md, сверить `git diff --check`, состав коммита и сохранить проверенные изменения в ветке.

@@ -186,6 +186,8 @@ test('проверка с телефона и сохранение журнал�
 		expect(text).toContain('Вход · HTTP · порт 8080');
 		expect(text).toContain(link.hostname);
 		expect(text).toContain('Формат 2');
+		expect(text).toContain('Все разделы · Вся история');
+		expect(text).toMatch(/личные данные.*Не пересылайте/);
 		expect(text).not.toContain('Подтверждён вход с телефона');
 		const session = await sessionToken(page);
 		expect(session).toBeTruthy();

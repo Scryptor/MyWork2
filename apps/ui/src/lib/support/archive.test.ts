@@ -79,7 +79,7 @@ it('передаёт в архив номер базы, с которой при
 	vi.unstubAllGlobals();
 });
 
-it('скрывает ключ черновика при чтении журнала прежней версии', async () => {
+it('читает журнал прежней версии без подмен в памяти и на диске', async () => {
 	const { beginSupportRequest } = await import('./journal.js');
 	resetSession();
 	const message =
@@ -96,10 +96,8 @@ it('скрывает ключ черновика при чтении журна�
 	startJournal();
 	beginSupportRequest()();
 	const { text } = supportReport();
-	expect(text).toContain('HTTP 409 · /intake-drafts/{key}/attachments');
-	expect(text).toContain('attachments/drafts/{key}/1.jpg');
-	expect(text).not.toContain('fixture_key');
-	expect(sessionStorage.getItem('mw.support.v2')).not.toContain('fixture_key');
+	expect(text).toContain(message);
+	expect(JSON.parse(sessionStorage.getItem('mw.support.v2')!).entries[0].message).toBe(message);
 	resetSession();
 });
 

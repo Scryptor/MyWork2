@@ -1,5 +1,5 @@
 use crate::admin::{create_admin, read_password};
-use crate::config::{Config, DEFAULT_LISTEN, ServerError, redact_database_url, validate_timezone};
+use crate::config::{Config, DEFAULT_LISTEN, ServerError, validate_timezone};
 use crate::import::run_import_with_db;
 use crate::lock::{DataDirLock, LockError};
 use crate::paths::{os_data_dir, resolve_data_dir};
@@ -51,16 +51,12 @@ pub struct Cli {
 }
 
 impl std::fmt::Debug for Cli {
-    // Адрес базы может содержать пароль, поэтому в отладочный вывод он попадает только скрытым.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cli")
             .field("listen", &self.listen)
             .field("trusted_proxy", &self.trusted_proxy)
             .field("data_dir", &self.data_dir)
-            .field(
-                "database_url",
-                &self.database_url.as_deref().map(redact_database_url),
-            )
+            .field("database_url_set", &self.database_url.is_some())
             .field("timezone", &self.timezone)
             .field("ui_dir", &self.ui_dir)
             .field("log_dir", &self.log_dir)
@@ -513,10 +509,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debug_output_hides_the_database_password() {
+    fn debug_reports_an_explicit_database() {
         let cli = Cli::try_parse_from(["mw-server", "--database-url", "postgres://mw:secret@h/db"])
             .unwrap();
-        assert!(!format!("{cli:?}").contains("secret"));
+        let debug = format!("{cli:?}");
+        assert!(debug.contains("database_url_set: true"));
+        assert!(!debug.contains("secret") && !debug.contains("***"));
     }
 
     #[test]

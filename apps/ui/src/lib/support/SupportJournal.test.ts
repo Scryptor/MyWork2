@@ -54,7 +54,7 @@ it('повторная запись того же токена оставляе�
 	expect(supportReport().text).toContain('Открыта помощь');
 });
 
-it('без связи скачивает и копирует точно просмотренный текст, предлагает только личные контакты автора', async () => {
+it('без связи скачивает и копирует точно просмотренный текст, предупреждает о личных данных в окне и самом файле', async () => {
 	const user = userEvent.setup();
 	const fetch = vi.fn().mockRejectedValue(new Error('offline'));
 	vi.stubGlobal('fetch', fetch);
@@ -79,7 +79,10 @@ it('без связи скачивает и копирует точно прос
 	const shown = preview().value;
 	expect(preview()).toHaveAttribute('readonly');
 	expect(shown).toContain('Показан QR-код');
-	expect(shown).not.toContain('Включён доступ с других компьютеров');
+	expect(shown).toContain('Включён доступ с других компьютеров');
+	expect(shown).toContain('Все разделы · Вся история');
+	expect(shown).toMatch(/личные данные.*[Нн]е пересылайте/);
+	expect(screen.getByText(/личные данные.*[Нн]е пересылайте/, { selector: 'p' })).toBeVisible();
 	recordSupport('qrExpired');
 	await user.click(button('Скопировать текст'));
 	expect(copy).toHaveBeenCalledExactlyOnceWith(shown);
@@ -88,18 +91,12 @@ it('без связи скачивает и копирует точно прос
 	expect(saved?.type).toBe('text/plain;charset=utf-8');
 	expect(await saved?.text()).toBe(shown);
 	expect(screen.getByText(name)).toBeVisible();
-	expect(screen.getByText(/скрепк/)).toBeVisible();
-	const links = screen.getAllByRole('link');
-	expect(links.map((link) => link.getAttribute('href')).sort()).toEqual([
-		'https://t.me/scrpto89',
-		'https://vk.com/scrypto'
-	]);
-	for (const link of links)
-		expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'));
+	expect(screen.queryByText(/отправить журнал автору/)).toBeNull();
+	expect(screen.queryAllByRole('link')).toHaveLength(0);
 	expect(fetch).not.toHaveBeenCalled();
 });
 
-it('ошибка скачивания оставляет возможность передать текст, в программе ссылки открывает система', async () => {
+it('ошибка скачивания оставляет возможность скопировать текст', async () => {
 	const user = userEvent.setup();
 	vi.stubGlobal('__TAURI_INTERNALS__', {});
 	vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -113,11 +110,7 @@ it('ошибка скачивания оставляет возможность 
 	expect(await screen.findByText(/Не удалось начать загрузку/)).toBeVisible();
 	expect(screen.queryByText(/secret/)).toBeNull();
 	await user.click(button('Скопировать текст'));
-	expect(await screen.findByText(/Вставьте скопированный текст/)).toBeVisible();
-	for (const link of screen.getAllByRole('link')) {
-		expect(link).not.toHaveAttribute('target', '_blank');
-		expect(link).toHaveAttribute('rel', expect.stringContaining('external'));
-	}
+	expect(await screen.findByText('Текст скопирован')).toBeVisible();
 });
 
 it('при запрете копирования выделяет текст для ручного копирования и при выходе закрывает окно', async () => {
@@ -151,7 +144,7 @@ it('показывает подсказку на узком экране и не
 	pending.resolve();
 	await pending.promise;
 	await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest' }));
-	expect(screen.getByText(/скрепк/)).toBeVisible();
+	expect(screen.getByText(/папку загрузок/)).toBeVisible();
 });
 
 it('при смене раздела обновляет предпросмотр и убирает сообщение от предыдущего файла', async () => {
@@ -171,7 +164,7 @@ it('при смене раздела обновляет предпросмотр
 	expect(screen.queryByText('Текст скопирован')).toBeNull();
 });
 
-it('по умолчанию выбирает последний отказ с началом операции, ответ сервера только по выбранному запросу', async () => {
+it('по умолчанию показывает всю историю и подробности только известных запросов', async () => {
 	const { trace } = await import('./journal.js');
 	const id = '1'.repeat(32);
 	trace('api', 'Старый отказ', true);
@@ -191,7 +184,9 @@ it('по умолчанию выбирает последний отказ с н
 	await userEvent.click(button('Журнал для поддержки'));
 	await waitFor(() => expect(preview().value).toContain('Ограничение таблицы'));
 	expect(preview().value).toContain('Начало');
-	expect(preview().value).not.toMatch(/Повтор|Постороннее|Старый отказ/);
+	expect(preview().value).toContain('Повтор');
+	expect(preview().value).toContain('Старый отказ');
+	expect(preview().value).not.toContain('Постороннее');
 	expect(fetch).toHaveBeenCalledOnce();
 	expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ request_ids: [id] });
 });
@@ -277,7 +272,13 @@ it('после перезапуска находит точную попытку
 	await waitFor(() => expect(preview().value).toContain('Connection refused'));
 	expect(preview().value.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
 	expect(preview().value).toContain('<b>текст</b>');
-	expect(preview().value).not.toContain('Посторонняя ошибка');
+	expect(preview().value.split('\n\n')[0]).not.toContain('Посторонняя ошибка');
+	expect(preview().value).toContain('Посторонняя ошибка');
+	expect(screen.getByRole('combobox', { name: 'Период' })).toHaveTextContent('Вся история');
+	expect(screen.getByRole('combobox', { name: 'Раздел' })).toHaveTextContent('Все разделы');
+	screen.getByRole('combobox', { name: 'Период' }).focus();
+	await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
+	await waitFor(() => expect(preview().value).not.toContain('Посторонняя ошибка'));
 	expect(screen.getByRole('combobox', { name: 'Проблема' })).toHaveTextContent('tcp/timeout');
 });
 it('после входа показывает итог HTTPS отдельно от пробного отказа и ответа команды', async () => {
@@ -305,5 +306,54 @@ it('при потере истории не подставляет чужую о
 	await userEvent.click(button('Журнал этой попытки'));
 	expect(preview().value).toContain('История этой попытки недоступна');
 	expect(preview().value).not.toContain('Последняя проблема');
-	expect(screen.getByRole('combobox', { name: 'Проблема' })).toBeVisible();
+	expect(preview().value).toContain('Вся история');
+	expect(screen.getByRole('combobox', { name: 'Период' })).toBeVisible();
+});
+
+it('запрашивает подробности всех отказов партиями, при отзыве доступа убирает предыдущие ответы', async () => {
+	const { serverDetails } = await import('./details.js');
+	const entries = Array.from({ length: 501 }, (_, i) => ({
+		requestId: i.toString(16).padStart(32, '0'),
+		at: Date.now(),
+		id: String(i),
+		message: 'Отказ',
+		section: 'api' as const,
+		operation: String(i),
+		failed: true
+	}));
+	const batches: number[] = [];
+	let deny = false;
+	let offline = false;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (_url: string, init: RequestInit) => {
+			const ids = JSON.parse(init.body as string).request_ids as string[];
+			batches.push(ids.length);
+			if (offline && batches.length > 1) throw new TypeError('network');
+			if (deny && batches.length > 1) return new Response(null, { status: 403 });
+			return Response.json({
+				entries: ids.map((request_id) => ({
+					request_id,
+					at_ms: Date.now(),
+					message: 'token=параметр · 123-456'
+				}))
+			});
+		})
+	);
+	const all = await serverDetails(entries, new AbortController().signal);
+	expect(batches).toEqual([100, 100, 100, 100, 100, 1]);
+	expect(all.messages.size).toBe(501);
+	expect(all.messages.get(entries[0]!.requestId)?.[0]).toContain('token=параметр · 123-456');
+	expect(all.notices).toHaveLength(0);
+	batches.length = 0;
+	deny = true;
+	const revoked = await serverDetails(entries, new AbortController().signal);
+	expect(revoked.messages.size).toBe(0);
+	expect(revoked.notices[0]).toContain('Нет доступа');
+	batches.length = 0;
+	deny = false;
+	offline = true;
+	const partial = await serverDetails(entries, new AbortController().signal);
+	expect(partial.messages.size).toBe(100);
+	expect(partial.notices[0]).toContain('недоступны');
 });

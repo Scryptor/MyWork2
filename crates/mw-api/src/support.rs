@@ -21,7 +21,7 @@ use crate::{
     error::ApiError,
     extract::Json,
     state::AppState,
-    support_store::{Archive, scrub},
+    support_store::Archive,
 };
 
 pub(crate) const HEADER: &str = "x-mw-request-id";
@@ -88,6 +88,7 @@ pub(crate) async fn record(
 ) -> Response {
     let scope = core.support_scope();
     let route = req.extensions().get::<MatchedPath>().cloned();
+    let uri = req.uri().clone();
     let id = request_id(req.headers());
     let method = req.method().clone();
     let peer = req
@@ -115,7 +116,7 @@ pub(crate) async fn record(
     {
         let mut message = format!(
             "{method} {} → HTTP {} за {} мс · MyWork {} · {} {}",
-            route.as_str(),
+            uri.path(),
             status.as_u16(),
             started.elapsed().as_millis(),
             mw_domain::product_version(),
@@ -136,7 +137,7 @@ pub(crate) async fn record(
             message.push_str(&format!("\n{reason}"));
         }
         let now = core.now_utc().timestamp_millis();
-        let entry = json!({"at":now,"request_id":id,"scope":scope,"message":scrub(&message)});
+        let entry = json!({"at":now,"request_id":id,"scope":scope,"message":message});
         if !matches!(
             tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
             Ok(Ok(()))

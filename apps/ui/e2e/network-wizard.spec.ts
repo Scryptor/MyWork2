@@ -281,18 +281,57 @@ test('после перезапуска открывает первичный о
 			stopped: 2,
 			ufw: 'active'
 		};
+		const previous = 'e'.repeat(32);
+		const event = { section: 'vps', at: Date.now(), operation: support_id, failed: false };
 		const entries = [
-			'Connection refused',
-			'Проверка · workstation · tcp/timeout · ' + address,
-			'Ошибка другой операции · предыдущая попытка ' + support_id
-		].map((message, i) => ({
-			id: String(i),
-			operation: i === 2 ? 'f'.repeat(32) : support_id,
-			at: Date.now(),
-			failed: true,
-			section: 'vps',
-			message
-		}));
+			{
+				...event,
+				id: '0',
+				operation: previous,
+				message: 'Проверка · server · nginx/config · /tmp/Заказ 123-456/token.conf',
+				failed: true
+			},
+			{ ...event, id: '1', operation: previous, message: 'Откат публикации HTTPS завершён' },
+			{
+				...event,
+				id: '2',
+				operation: previous,
+				message: 'Публикация не удалась',
+				failed: true,
+				httpsResult: true,
+				httpsContext: {
+					action: 'publish',
+					cause: { source: 'server', stage: 'nginx', code: 'config' }
+				}
+			},
+			{ ...event, id: '3', message: 'Connection refused', failed: true },
+			{
+				...event,
+				id: '4',
+				message: 'ufw status · код выхода 0\nstdout · Status: active\n18443/tcp ALLOW ' + source
+			},
+			{
+				...event,
+				id: '5',
+				message: 'Проверка · workstation · tcp/timeout · ' + address,
+				failed: true
+			},
+			{
+				...event,
+				id: '6',
+				message: 'Маршрут SSH · HTTPS с рабочего места failed',
+				failed: true,
+				httpsResult: true,
+				httpsContext: { action: 'diagnose', previous, cause: issue }
+			},
+			{
+				...event,
+				id: '7',
+				operation: 'f'.repeat(32),
+				message: 'Ошибка другой операции · предыдущая попытка ' + support_id,
+				failed: true
+			}
+		];
 		Object.defineProperty(window, '__TAURI_INTERNALS__', {
 			configurable: true,
 			value: {
@@ -353,7 +392,20 @@ test('после перезапуска открывает первичный о
 	const text = await page.getByLabel('Содержимое файла').inputValue();
 	expect(text.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
 	expect(text).toContain('Connection refused');
-	expect(text).not.toContain('Ошибка другой операции');
+	expect(text.split('\n\n')[0]).not.toContain('Ошибка другой операции');
+	expect(text.split('\n\n')[0]).toContain('Откат публикации HTTPS завершён');
+	expect(text.split('\n\n')[0]).toMatch(/Первичная причина.*nginx\/config.*123-456\/token.conf/);
+	expect(text).toContain('Ошибка другой операции');
+	expect(text).toContain('Все разделы · Вся история');
+	expect(text).toContain('stdout · Status: active\n18443/tcp ALLOW 192.168.10.0/24');
+	expect(text).toMatch(/личные данные.*Не пересылайте/);
+	await expect(
+		page
+			.getByRole('dialog')
+			.getByText(/Не пересылайте/)
+			.filter({ visible: true })
+			.first()
+	).toBeVisible();
 	const downloading = page.waitForEvent('download');
 	await button('Сохранить журнал (.txt)').click();
 	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);

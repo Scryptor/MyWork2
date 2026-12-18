@@ -307,7 +307,7 @@ impl From<CoreError> for ApiError {
                 message,
             ),
             err @ (CoreError::Db(_) | CoreError::Internal(_)) => {
-                let detail = crate::support_store::scrub(&mw_core::support::error_detail(&err));
+                let detail = mw_core::support::error_detail(&err);
                 tracing::error!(error = %detail, "внутренняя ошибка");
                 let mut error = Self::new(
                     StatusCode::INTERNAL_SERVER_ERROR,

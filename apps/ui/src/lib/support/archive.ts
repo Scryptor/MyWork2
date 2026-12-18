@@ -10,7 +10,6 @@ import {
 	type Entry,
 	type Snapshot
 } from './journal.js';
-import { clean } from './sanitize.js';
 
 const key = 'mw.support.v2';
 interface Archive {
@@ -96,10 +95,7 @@ export function startJournal() {
 			const saved = JSON.parse(raw);
 			if (saved.scope && saved.scope === scope() && Array.isArray(saved.entries)) {
 				restoredDatabase = saved.database;
-				const original: Entry[] = saved.entries.filter(valid);
-				restore = original.map((e) => ({ ...e, message: clean(e.message) }));
-				if (restore.some((e, i) => e.message !== original[i]?.message))
-					sessionStorage.setItem(key, JSON.stringify({ ...saved, entries: restore }));
+				restore = saved.entries.filter(valid);
 				if (saved.incomplete) storageFailed();
 			} else sessionStorage.removeItem(key);
 		}
@@ -170,11 +166,10 @@ export async function desktopHistory(data: Snapshot, signal: AbortSignal) {
 	if (signal.aborted) return;
 	const merged = new Map<string, Entry>();
 	for (const item of entries.filter(valid))
-		if (data.at - item.at <= 604800000)
-			merged.set(item.id, { ...item, message: clean(item.message) });
+		if (data.at - item.at <= 604800000) merged.set(item.id, item);
 	for (const item of data.entries) merged.set(item.id, item);
 	data.entries = [...merged.values()].sort((a, b) => a.at - b.at);
 	data.nativeRun = run;
-	data.notices.push(clean('Клиент ' + version + ' · ' + os));
-	if (notice) data.notices.push(clean(notice));
+	data.notices.push('Клиент ' + version + ' · ' + os);
+	if (notice) data.notices.push(notice);
 }

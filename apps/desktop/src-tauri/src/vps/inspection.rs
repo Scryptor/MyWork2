@@ -480,8 +480,26 @@ impl Profile {
     pub async fn test_workstation(&mut self) {
         self.published = false;
         self.workstation = Workstation::Unchecked;
-        let Some(h) = &self.https else { return };
+        let Some(h) = &self.https else {
+            diagnostics::record(
+                false,
+                "HTTPS с рабочего места не проверялся · сервер не передал состояние публикации",
+            );
+            return;
+        };
         if h.local != "ok" || !matches!(h.status.as_str(), "confirmed" | "pending") {
+            let reason = if h.status == "off" {
+                "публикация выключена".to_owned()
+            } else {
+                format!(
+                    "публикация {} · проверка на сервере {} · требуется confirmed или pending и локальная проверка ok",
+                    h.status, h.local
+                )
+            };
+            diagnostics::record(
+                false,
+                format!("HTTPS с рабочего места не проверялся · {reason}"),
+            );
             return;
         }
         let confirmed = h.status == "confirmed";

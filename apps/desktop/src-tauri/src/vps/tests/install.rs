@@ -1253,3 +1253,49 @@ fn vps_reinspection_rejects_an_unrelated_cancelled_snapshot_and_preserves_a_know
     let empty = serde_json::from_value(value).unwrap();
     assert_eq!(restored.continuation(&empty, false), Continuation::Stop);
 }
+
+#[tokio::test]
+async fn diagnosis_includes_actual_services_times_outputs_and_skipped_check() {
+    let mut value = examined();
+    let mut steps = vec![json!({"message":"старый шаг","failed":false,"ms":12}); 103];
+    let message = format!(
+        "{}\nStatus: active · token=лексема · {}",
+        "x".repeat(1800),
+        "ab".repeat(32)
+    );
+    steps.push(json!({"message":message,"failed":false,"ms":107,"at_ms":1743000000123i64}));
+    value["steps"] = json!(steps);
+    let reply: Reply = serde_json::from_value(value).unwrap();
+    let mut p = active();
+    let events = diagnostics::capture(async {
+        reply.record("diagnose");
+        p.accept_diagnosis(reply).unwrap();
+        p.test_workstation().await;
+    })
+    .await;
+    let text = events
+        .into_iter()
+        .map(|e| e.1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for part in [
+        "старый шаг",
+        "2025-03-26T",
+        "107 мс",
+        &message,
+        "443",
+        "caddy",
+        "10.0.0.2",
+        "10.0.0.0/24",
+        "Docker",
+        "28.3.0",
+        "2.38",
+        "UFW",
+        "active",
+        "18443",
+        "публикация выключена",
+        "3000",
+    ] {
+        assert!(text.contains(part), "Пропуск: {part}");
+    }
+}

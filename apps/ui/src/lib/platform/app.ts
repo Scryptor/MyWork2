@@ -7,8 +7,8 @@ import { getToken } from '#lib/api/session.js';
 import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { isTauri } from '#lib/platform/tauri.js';
-import type { VpsStatus } from './vps.js';
-import { causeText } from '#lib/support/sanitize.js';
+import { commandFields, commandResult, httpsDetails } from '#lib/support/desktop.js';
+import { causeText } from '#lib/support/cause.js';
 import {
 	withOperation,
 	currentSupport,
@@ -59,73 +59,6 @@ const independentAttempts = new Set([
 	'inspect_workshop',
 	'use_workshop'
 ]);
-function diagnosticArgs(value: unknown, depth = 0): string {
-	if (
-		depth > 2 ||
-		!value ||
-		typeof value !== 'object' ||
-		Array.isArray(value) ||
-		ArrayBuffer.isView(value)
-	)
-		return '';
-	const fields = [];
-	for (const [key, item] of Object.entries(value)) {
-		if ((key === 'host' || key === 'phone') && typeof item === 'number')
-			fields.push(key + '=' + item);
-		if (
-			[
-				'address',
-				'path',
-				'subfolder',
-				'port',
-				'login',
-				'ip',
-				'version',
-				'mode',
-				'parent',
-				'printer',
-				'copies',
-				'hostname',
-				'publish',
-				'transfer',
-				'filename',
-				'stage',
-				'published',
-				'fingerprint',
-				'http_port',
-				'https_port'
-			].includes(key) &&
-			['string', 'number', 'boolean'].includes(typeof item)
-		)
-			fields.push(key + '=' + item);
-		if (['target', 'config', 'request', 'phone', 'http', 'owner'].includes(key))
-			fields.push(diagnosticArgs(item, depth + 1));
-	}
-	return fields.filter(Boolean).join(' · ');
-}
-
-function httpsDetails(status: Partial<VpsStatus>) {
-	// После потери ответа в профиле могут оставаться сведения прошлого осмотра.
-	const https = status.https?.revision === null ? undefined : status.https;
-	const failed =
-		!!status.issue ||
-		status.workstation === 'failed' ||
-		https?.local === 'failed' ||
-		https?.rollback === 'failed';
-	const fields = [
-		['route', status.route],
-		['workstation', status.workstation],
-		['https', https?.status],
-		['local', https?.local],
-		['rollback', https?.rollback],
-		['problem', failed ? status.problem : null]
-	];
-	const details = fields
-		.filter(([, value]) => typeof value === 'string' && /^[a-z_]{1,32}$/.test(value))
-		.map(([key, value]) => key + '=' + value)
-		.join(' · ');
-	return { failed, details };
-}
 
 export async function desktopCommand<T = void>(command: string, args?: InvokeArgs): Promise<T> {
 	if (!isTauri()) throw new Error(ru.platform.onlyInProgram);
@@ -162,14 +95,8 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 				failed && def ? def.message : command,
 				failed ? command : https ? 'ответ получен' : 'выполнено',
 				probe ? 'Проверка SSH · ' + attempt : '',
-				command === 'check_network_ports'
-					? 'Запрошено · ' + diagnosticArgs(args)
-					: https
-						? ''
-						: diagnosticArgs(args),
-				command === 'check_network_ports' && !failed
-					? 'Доступно · ' + diagnosticArgs(outcome)
-					: diagnosticArgs(outcome),
+				(command === 'check_network_ports' ? 'Запрошено · ' : '') + commandFields(args),
+				failed ? '' : commandResult(command, value),
 				check?.details,
 				failed ? causeText(value) : '',
 				'длительность ' + Math.round(performance.now() - start) + ' мс'

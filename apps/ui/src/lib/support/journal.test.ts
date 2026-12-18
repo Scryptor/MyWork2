@@ -34,7 +34,7 @@ it('в отчёт о подключении попадают назначени�
 	expect(report).not.toMatch(/secret|9876|token|name|code/);
 });
 
-it('по умолчанию показывает последние 15 минут, за сеанс хранит не больше недели', () => {
+it('по умолчанию показывает всю историю за неделю, короткий период доступен отдельно', () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(2026, 11, 14, 19, 9, 10));
 	recordSupport('qrIssued');
@@ -44,7 +44,8 @@ it('по умолчанию показывает последние 15 мину�
 	recordSupport('qrExpired');
 	const report = supportReport();
 	expect(report.text).toContain('Срок действия QR-кода истёк');
-	expect(report.text).not.toContain('19:09:10');
+	expect(report.text).toContain('19:09:10');
+	expect(supportReport('all', 'recent').text).not.toContain('19:09:10');
 	expect(report.name).toBe('MyWork-2026-12-14-1924.txt');
 	expect(supportReport('phone', 'session').text).toContain('19:09:10');
 	vi.advanceTimersByTime(7 * 24 * 60 * 60_000);
@@ -85,21 +86,23 @@ it('при смене сеанса очищает события и игнори
 	expect(supportReport('all', 'session').text).toContain('Нет событий');
 });
 
-it('сохраняет диагностические коды и пути, удаляет только секреты', async () => {
-	const { clean } = await import('./sanitize.js');
+it('сохраняет исходный текст, хеши, имена и коды без подмен', async () => {
+	const { trace } = await import('./journal.js');
 	const facts =
-		'код выхода 7 · code: error · code=ECONNREFUSED · заказ #123 · foreign key constraint · /tmp/заказ #123.pdf';
-	expect(clean(facts)).toBe(facts);
-	expect(
-		clean('api_key=hidden\n/pair#hidden\n/capture#hidden\nкод: 123456\ncode=123456')
-	).not.toMatch(/hidden|123456/);
+		'Сотрудник Иван · /tmp/Заказы/123-456.pdf · tokenizer=123-456\n' +
+		'code=123456 · token=неизвестная лексема · SHA-256 ' +
+		'ab'.repeat(32) +
+		'\nпароль не задан · ticket: заказ #123 · https://user@shop.example/a#раздел';
+	trace('api', facts, true);
+	expect(snapshot().entries.at(-1)?.message).toBe(facts);
+	expect(supportReport().text).toContain(facts);
 });
 
 it('в отчёте выбранной попытки остаются перенос, первичная причина и отдельный результат отката', async () => {
 	const { trace } = await import('./journal.js');
 	const operation = '1'.repeat(32);
 	trace('vps', 'Перенос завершён', false, operation);
-	trace('vps', 'Connection refused · password=hidden · MW1.test', true, operation);
+	trace('vps', 'Connection refused · token=ошибка синтаксиса · MW1.test', true, operation);
 	trace('vps', 'Откат HTTPS · server · rollback/failed · nginx.service', true, operation);
 	trace('vps', 'publish_failed', true, operation);
 	trace('vps', 'Ошибка подписи · предыдущая попытка ' + operation, true, '2'.repeat(32));
@@ -110,7 +113,8 @@ it('в отчёте выбранной попытки остаются пере�
 	expect(report.text).toContain('Перенос завершён');
 	expect(report.text.split('\n\n')[0]).toMatch(/Первичная причина.*Connection refused/);
 	expect(report.text.split('\n\n')[0]).toMatch(/Откат HTTPS.*rollback\/failed/);
-	expect(report.text).not.toMatch(/hidden|MW1\.test|Ошибка подписи/);
+	expect(report.text).toContain('token=ошибка синтаксиса · MW1.test');
+	expect(report.text).not.toContain('Ошибка подписи');
 });
 
 it('после утраты точной записи не выдаёт пробную ошибку за причину отказа', async () => {
@@ -196,4 +200,167 @@ it('по номеру предыдущей попытки берёт подтв�
 	});
 	expect(report.text.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
 	expect(report.text).toContain('Connection refused');
+});
+
+it('успешный осмотр по SSH сохраняет отказ публикации, пояснение пропуска и историю остальных разделов', () => {
+	const previous = '1'.repeat(32);
+	const current = '2'.repeat(32);
+	const data = snapshot();
+	const common = { section: 'vps' as const, at: data.at, failed: false };
+	const publish = { ...common, operation: previous };
+	const check = { ...common, operation: current };
+	const cause = { source: 'workstation', stage: 'tcp', code: 'timeout' };
+	data.entries.push(
+		{ ...common, id: '0', section: 'app', operation: 'order', message: 'Заказ 73 сохранён' },
+		{ ...publish, id: '1', message: 'nginx -t · код выхода 0' },
+		{
+			...publish,
+			id: '2',
+			message: 'Проверка · workstation · tcp/timeout · 192.0.2.10:8443',
+			failed: true
+		},
+		{ ...publish, id: '3', message: 'Откат публикации HTTPS завершён' },
+		{
+			...publish,
+			id: '4',
+			message: 'Маршрут SSH · HTTPS с рабочего места failed · откат ok',
+			failed: true,
+			httpsResult: true,
+			httpsContext: { action: 'publish', cause }
+		},
+		{
+			...check,
+			id: '5',
+			message: 'ufw status · код выхода 0\nstdout · Status: active\n8443/tcp ALLOW 192.0.2.0/24'
+		},
+		{ ...check, id: '6', message: 'HTTPS с рабочего места не проверялся · публикация выключена' },
+		{
+			...check,
+			id: '7',
+			message: 'Маршрут SSH · HTTPS с рабочего места unchecked · публикация off',
+			httpsResult: true,
+			httpsContext: { action: 'diagnose', previous }
+		},
+		{ ...common, operation: 'unrelated', id: '8', message: 'Ошибка другой операции', failed: true }
+	);
+	const { text, selected } = supportReport(
+		'all',
+		'history',
+		undefined,
+		data,
+		undefined,
+		undefined,
+		{ operation: current }
+	);
+	const heading = text.split('\n\n')[0]!;
+	expect(heading).toContain('Попытка · ' + current);
+	expect(heading).toContain('Предыдущая попытка · ' + previous);
+	expect(heading).toMatch(/Первичная причина.*tcp\/timeout.*192.0.2.10/);
+	expect(heading).toMatch(/Последний успешный шаг.*nginx -t/);
+	expect(heading).toContain('Откат публикации HTTPS завершён');
+	expect(heading).toContain('публикация выключена');
+	expect(heading).not.toContain('Ошибка другой операции');
+	expect(text).toContain('Заказ 73 сохранён');
+	expect(text).toContain('8443/tcp ALLOW 192.0.2.0/24');
+	expect(text).toContain('Ошибка другой операции');
+	expect(selected).toHaveLength(9);
+	const general = supportReport('all', 'history', undefined, {
+		...data,
+		entries: data.entries.slice(0, -1)
+	});
+	const top = general.text.split('\n\n')[0]!;
+	expect(top).toContain('Попытка · ' + current);
+	expect(top).toContain('Предыдущая попытка · ' + previous);
+	expect(top).toContain('публикация выключена');
+	expect(top).toMatch(/Первичная причина.*tcp\/timeout/);
+	const narrowed = supportReport('vps', 'failure', undefined, data, undefined, undefined, {
+		operation: current
+	});
+	expect(narrowed.selected.map((e) => e.id)).toEqual(['5', '6', '7']);
+	expect(narrowed.text).not.toMatch(/Заказ 73|nginx -t/);
+});
+
+it('показывает нехватку данных предыдущей попытки и завершает обход циклических ссылок', () => {
+	const current = '3'.repeat(32);
+	const previous = '4'.repeat(32);
+	const data = snapshot();
+	const common = {
+		section: 'vps' as const,
+		at: data.at,
+		failed: false,
+		httpsResult: true,
+		message: 'Осмотр'
+	};
+	data.entries.push({
+		...common,
+		id: '1',
+		operation: current,
+		httpsContext: { action: 'diagnose', previous }
+	});
+	const report = () =>
+		supportReport('all', 'history', undefined, data, undefined, undefined, { operation: current })
+			.text;
+	expect(report()).toContain('История этой попытки недоступна');
+	data.entries.push({
+		...common,
+		id: '2',
+		operation: previous,
+		httpsContext: { action: 'diagnose', previous: current }
+	});
+	expect(report().match(/Предыдущая попытка ·/g)).toHaveLength(1);
+});
+
+it('в общем отчёте пробный отказ из успешно завершённой проверки не становится последней проблемой', () => {
+	const data = snapshot();
+	const operation = '4'.repeat(32);
+	const common = { section: 'vps' as const, at: data.at, operation };
+	data.entries.push(
+		{ ...common, id: 'a', message: 'Пробный TCP', failed: true },
+		{ ...common, id: 'b', message: 'Маршрут HTTPS', failed: false, httpsResult: true }
+	);
+	const report = supportReport('all', 'history', undefined, data).text;
+	expect(report.split('\n\n')[0]).not.toMatch(/Последняя проблема|Пробный TCP/);
+	expect(report).toContain('Пробный TCP');
+});
+
+it('отличает проверку ресурса от отката с тем же кодом и начало запроса от его успеха', () => {
+	const data = snapshot();
+	const operation = '5'.repeat(32);
+	const resource = '192.0.2.17:8443';
+	const cause = { source: 'server', stage: 'tls', code: 'timeout', resource, actual: '5000 мс' };
+	const common = { section: 'vps' as const, at: data.at, operation, failed: true };
+	data.entries.push(
+		{ ...common, id: 'a', message: 'SSH · мастерская подтверждена', failed: false },
+		{
+			...common,
+			id: 'b',
+			message: 'HTTPS с рабочего места · ' + resource + ' · /api/v1/server-info',
+			failed: false
+		},
+		{
+			...common,
+			id: 'c',
+			message: 'Проверка · server · tls/timeout · ' + resource + ' · получено 5000 мс'
+		},
+		{ ...common, id: 'd', message: 'Откат HTTPS · server · tls/timeout · nginx.service' },
+		{
+			...common,
+			id: 'e',
+			message: 'Проверка HTTPS не удалась',
+			httpsResult: true,
+			httpsContext: { action: 'publish', cause }
+		}
+	);
+	const top = () =>
+		supportReport('vps', 'history', undefined, data, undefined, undefined, {
+			operation
+		}).text.split('\n\n')[0]!;
+	expect(top()).toMatch(/Первичная причина.*192\.0\.2\.17:8443/);
+	expect(top()).toMatch(/Последний успешный шаг.*мастерская подтверждена/);
+	expect(top()).toContain('Откат HTTPS · server · tls/timeout · nginx.service');
+	data.entries.splice(2, 1);
+	expect(top()).toMatch(
+		/Первичная причина.*192\.0\.2\.17:8443.*5000 мс.*Подробная запись недоступна/
+	);
+	expect(top()).not.toMatch(/Первичная причина.*nginx/);
 });

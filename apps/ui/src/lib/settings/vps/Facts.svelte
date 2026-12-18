@@ -4,7 +4,6 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import type { Assessment, VpsStatus } from '#lib/platform/vps.js';
 	import SupportJournal from '#lib/support/SupportJournal.svelte';
-	import { clean } from '#lib/support/sanitize.js';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	let { result, status }: { result: Assessment; status?: VpsStatus } = $props();
 	const t = ru.vps;
@@ -110,11 +109,9 @@
 					{['Причина', 'Откат HTTPS', 'Возврат мастерской'][index]} · {issue.source ===
 					'workstation'
 						? 'компьютер'
-						: 'сервер'} · {clean(
-						issue.stage + '/' + issue.code + ' · ' + issue.resource
-					)}{issue.expected ? ' · ожидалось ' + clean(issue.expected) : ''}{issue.actual
-						? ' · получено ' + clean(issue.actual)
-						: ''}
+						: 'сервер'} · {issue.stage + '/' + issue.code + ' · ' + issue.resource}{issue.expected
+						? ' · ожидалось ' + issue.expected
+						: ''}{issue.actual ? ' · получено ' + issue.actual : ''}
 				</p>{/if}
 		{/each}
 		{#key result.support_id}<div class="row">

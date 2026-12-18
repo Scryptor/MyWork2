@@ -99,6 +99,7 @@ pub(super) struct Step {
     message: String,
     failed: bool,
     ms: Option<u64>,
+    at_ms: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +116,8 @@ pub(super) struct Reply {
     pub busy: bool,
     pub error: Option<String>,
     pub free_bytes: u64,
+    health_state: Option<String>,
+    port_free: Option<bool>,
     pub report: Option<TransferReport>,
     pub last_backup: Option<Backup>,
     #[serde(default)]
@@ -130,16 +133,24 @@ pub(super) struct Reply {
 
 impl Reply {
     pub(super) fn record(&self, action: &str) {
-        for step in self.steps.iter().take(97) {
-            let time = step.ms.map(|n| format!(" · {n} мс")).unwrap_or_default();
+        for step in &self.steps {
+            let time = step
+                .at_ms
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|at| {
+                    format!(
+                        "VPS {} · ",
+                        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    )
+                })
+                .unwrap_or_default();
+            let duration = step.ms.map(|n| format!(" · {n} мс")).unwrap_or_default();
             diagnostics::record(
                 step.failed,
-                format!(
-                    "{action} · {}{time}",
-                    step.message.chars().take(1024).collect::<String>()
-                ),
+                format!("{action} · {time}{}{duration}", step.message),
             );
         }
+        self.record_facts(action);
         if let Some(issue) = &self.issue {
             issue.record(action);
         }
@@ -172,6 +183,81 @@ impl Reply {
         );
     }
 
+    fn record_facts(&self, action: &str) {
+        let port = |value: Option<u16>| value.map_or_else(|| "—".to_owned(), |p| p.to_string());
+        let mut facts = format!(
+            "{action} · VPS · установка {} · операция {} · версия {} · свободно {} байт · HTTP {} · порт TLS {} · публикация {}",
+            self.install_id,
+            self.operation_id.as_deref().unwrap_or("—"),
+            self.version.as_deref().unwrap_or("—"),
+            self.free_bytes,
+            port(self.api_port),
+            port(self.tls_port),
+            self.public
+        );
+        if let Some(free) = self.port_free {
+            facts.push_str(&format!(" · порт TLS свободен {free}"));
+        }
+        if let Some(health) = &self.health_state {
+            facts.push_str(&format!(" · состояние файлов {health}"));
+        }
+        if let Some(inspection) = &self.inspection {
+            let services = inspection
+                .services
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} ({})",
+                        s.port,
+                        s.name.as_deref().unwrap_or("служба неизвестна")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let addresses = inspection
+                .addresses
+                .iter()
+                .map(|a| format!("{} ({})", a.address, a.network))
+                .collect::<Vec<_>>()
+                .join(", ");
+            facts.push_str(&format!(
+                "\nОсмотр {} · Docker {} · Engine {} · Compose {} · запущено {} · остановлено {} · UFW {} · прокси {}\nАдреса (получены {}) · {}\nЗанятые порты ({}) · {}\nВыбор портов · HTTP {} · HTTPS {}",
+                inspection.checked_at, inspection.docker, inspection.engine_version.as_deref().unwrap_or("—"),
+                inspection.compose_version.as_deref().unwrap_or("—"), inspection.running, inspection.stopped, inspection.ufw,
+                inspection.proxy, inspection.addresses_known, if addresses.is_empty() {"—"} else {&addresses},
+                inspection.services_status, if services.is_empty() {"—"} else {&services},
+                port(inspection.http_port), port(inspection.https_port)
+            ));
+        }
+        if let Some(h) = &self.https {
+            facts.push_str(&format!(
+                "\nHTTPS · {} · проверка на сервере {} · правило UFW {} · откат {} · {}",
+                h.status,
+                h.local,
+                h.rule,
+                h.rollback,
+                serde_json::to_string(h).unwrap_or_default()
+            ));
+        }
+        if let Some(report) = &self.report {
+            facts.push_str(&format!("\nПеренос · заказов {} · клиентов {} · строк {} · вложений {} · файлов {} · {} байт", report.orders, report.clients, report.rows, report.attachments, report.files, report.bytes));
+        }
+        if let Some(time) = self
+            .last_backup
+            .as_ref()
+            .and_then(|backup| backup.local_time.as_deref())
+        {
+            facts.push_str(&format!("\nПоследняя копия · {time}"));
+        }
+        if let Some(size) = self.size {
+            facts.push_str(&format!(" · размер {} байт", size));
+        }
+        if let Some(digest) = &self.sha256 {
+            facts.push_str(&format!(" · SHA-256 {digest}"));
+        }
+        diagnostics::record(false, facts);
+    }
+
     pub fn success(self) -> Result<Self, String> {
         if self.busy {
             return Err("busy".into());
@@ -200,36 +286,21 @@ impl Reply {
     }
 }
 
-// В stderr оболочки могут быть секреты. Извлекаем только известные причины.
-// Команды самого установщика возвращают отдельные очищенные шаги.
+// Вызов установщика возвращает структурированный ответ отдельными шагами.
+// Стандартный ввод и содержимое запроса сюда не передаются.
 fn log_exit(label: &str, output: &Output) {
     let mut message = format!("{label} · код выхода {}", output.status);
-    if output.status != 0 {
-        let detail = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-        let cause = [
-            "permission denied",
-            "a password is required",
-            "incorrect password attempt",
-            "not in the sudoers file",
-            "not allowed to execute",
-            "command not found",
-            "no such file or directory",
-            "no space left on device",
-            "read-only file system",
-            "connection refused",
-            "timed out",
-            "operation not permitted",
-            "syntaxerror",
-            "modulenotfounderror",
-        ]
-        .into_iter()
-        .find(|text| detail.contains(text))
-        .unwrap_or(if detail.is_empty() {
-            "отсутствует"
-        } else {
-            "не удалось выделить причину"
-        });
-        message.push_str(&format!(" · stderr: {cause}"));
+    if label == "id -u" && !output.stdout.is_empty() {
+        message.push_str(&format!(
+            "\nstdout · {}",
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+    if !output.stderr.is_empty() {
+        message.push_str(&format!(
+            "\nstderr · {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     // Сначала проверяем возможность работы без пароля. Если он требуется,
     // окончательный результат даст повтор с паролем или ошибка sudo_required.
@@ -282,7 +353,12 @@ impl Remote {
             .session
             .exec(&format!("{prefix}{command}"), stdin)
             .await
-            .inspect_err(|e| diagnostics::failure(action, e))
+            .inspect_err(|e| {
+                diagnostics::failure(
+                    &format!("{action} · ответ SSH не получен, этапы команды на VPS недоступны"),
+                    e,
+                )
+            })
             .map_err(|_| "retry")?;
         log_exit(&format!("{prefix}{action}"), &output);
         Ok(output)
@@ -290,7 +366,17 @@ impl Remote {
 
     fn result(step: &str, output: Output) -> Result<Reply, String> {
         let reply: Reply = serde_json::from_slice(&output.stdout).map_err(|e| {
-            diagnostics::failure("Ответ vps.py", &e);
+            let mut message = format!(
+                "Ответ vps.py {step} · получено {} байт, этапы команды на VPS недоступны · {e}",
+                output.stdout.len()
+            );
+            if !output.stdout.is_empty() {
+                message.push_str(&format!(
+                    "\nstdout · {}",
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+            }
+            diagnostics::record(true, message);
             if output.status != 0 && !output.stderr.is_empty() {
                 "install_failed"
             } else {
@@ -309,8 +395,21 @@ impl Remote {
         let step = if status { "status" } else { "inspect" };
         // Запрос exec должен помещаться в пакет SSH. Весь stdin остаётся за sudo.
         use std::io::Read;
+        // Для осмотра передаём код без строк комментариев, сохраняя номера
+        // строк traceback. При установке через SFTP передаём исходник целиком.
+        let source = SCRIPT
+            .split('\n')
+            .map(|line| {
+                if line.trim_start().starts_with('#') {
+                    ""
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut bytes = vec![];
-        flate2::read::ZlibEncoder::new(SCRIPT.as_bytes(), flate2::Compression::best())
+        flate2::read::ZlibEncoder::new(source.as_bytes(), flate2::Compression::best())
             .read_to_end(&mut bytes)
             .map_err(|_| "check_failed")?;
         let program = STANDARD.encode(bytes);
@@ -555,4 +654,29 @@ async fn passwordless_sudo_probe_does_not_report_a_failed_login() {
     .await;
     assert!(!events[0].0 && events[0].1.contains("код выхода 1"));
     assert!(events[1].0 && !events[2].0);
+}
+
+#[tokio::test]
+async fn command_diagnostics_preserve_remote_reason_and_distinguish_lost_replies() {
+    let events = diagnostics::capture(async {
+        let output = Output {
+            status: 1,
+            stdout: b"{\"steps\":[{\"message\":\"ufw status\\nStatus: active\"}".to_vec(),
+            stderr: b"nginx: token=unexpected on line 17\nfile /etc/nginx/proxy.conf".to_vec(),
+        };
+        log_exit("nginx -t", &output);
+        assert!(Remote::result("diagnose", output).is_err());
+    })
+    .await;
+    assert!(
+        events[0]
+            .1
+            .contains("token=unexpected on line 17\nfile /etc/nginx/proxy.conf")
+    );
+    assert!(events[1].0 && events[1].1.contains("diagnose") && events[1].1.contains("этапы"));
+    assert!(
+        events[1].1.contains(r"ufw status\nStatus: active"),
+        "{}",
+        events[1].1
+    );
 }

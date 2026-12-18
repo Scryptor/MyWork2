@@ -1,6 +1,6 @@
 //! Локальный журнал рабочего места.
 use crate::{locked, network::Network};
-use mw_api::support_store::{Archive, scrub};
+use mw_api::support_store::Archive;
 use mw_core::Clock;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -75,6 +75,14 @@ static JOURNAL: OnceLock<Log> = OnceLock::new();
 const PROFILE_UNAVAILABLE: &str = "profile_unavailable";
 const UNAVAILABLE: &str = "Не удалось сохранить часть журнала компьютера. Проверьте свободное место и доступ к папке данных.";
 
+// Связь попыток хранится вместе с итогом, независимо от текстов команд.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct HttpsContext {
+    pub action: String,
+    pub previous: Option<String>,
+    pub cause: Option<Box<crate::vps::Issue>>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Entry {
@@ -90,6 +98,8 @@ pub(crate) struct Entry {
     run: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     https_result: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    https_context: Option<HttpsContext>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,13 +127,21 @@ struct Log {
     warning: Mutex<Option<String>>,
 }
 
+// В архиве одна строка JSON должна помещаться в сегмент 1 МиБ даже при
+// экранировании управляющих символов. Итог команды часто в последних строках.
 fn limited(raw: &str) -> String {
-    let mut text = scrub(raw);
-    if text.len() > 16384 {
-        text.truncate(text.floor_char_boundary(16384));
-        text.push_str(" … [вывод сокращён]");
+    const HALF: usize = 64 * 1024;
+    if raw.len() <= 2 * HALF {
+        return raw.to_owned();
     }
-    text
+    let start = raw.floor_char_boundary(HALF);
+    let end = raw.ceil_char_boundary(raw.len() - HALF);
+    format!(
+        "{}\n[Пропущено {} байт по размеру записи]\n{}",
+        &raw[..start],
+        end - start,
+        &raw[end..]
+    )
 }
 
 impl Log {
@@ -139,7 +157,7 @@ impl Log {
         *locked(&self.profile) = profile.to_owned();
     }
     fn record(&self, section: &str, operation: &str, failed: bool, message: &str) {
-        self.record_native(section, operation, failed, message, false);
+        self.record_native(section, operation, failed, message, None);
     }
     fn record_native(
         &self,
@@ -147,7 +165,7 @@ impl Log {
         operation: &str,
         failed: bool,
         message: &str,
-        https_result: bool,
+        https_context: Option<HttpsContext>,
     ) {
         let at = now();
         let event = Stored {
@@ -167,7 +185,8 @@ impl Log {
                 operation: operation.to_owned(),
                 request_id: None,
                 run: Some(self.run.clone()),
-                https_result,
+                https_result: https_context.is_some(),
+                https_context,
             },
         };
         let saved = serde_json::to_value(event)
@@ -185,6 +204,7 @@ impl Log {
                 e.section.as_str(),
                 "network" | "api" | "phone" | "app" | "vps"
             ) || e.https_result
+                || e.https_context.is_some()
                 || !crate::vps::valid_id(&e.id)
                 || e.run.as_ref().is_some_and(|id| !crate::vps::valid_id(id))
                 || e.request_id
@@ -301,9 +321,9 @@ pub(crate) fn vps(operation: &str, failed: bool, message: impl Into<String>) {
     }
 }
 
-pub(crate) fn https_result(operation: &str, failed: bool, message: &str) {
+pub(crate) fn https_result(operation: &str, failed: bool, message: &str, context: HttpsContext) {
     if let Some(log) = JOURNAL.get() {
-        log.record_native("vps", operation, failed, message, true);
+        log.record_native("vps", operation, failed, message, Some(context));
     }
 }
 
@@ -461,6 +481,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn https_context_survives_restart_and_is_not_accepted_from_ui() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let id = "ab".repeat(16);
+        let old = "cd".repeat(16);
+        let context = json!({"action":"publish","previous":old,
+            "cause":{"source":"workstation","stage":"tcp","code":"timeout","resource":"192.0.2.16:8443","checked_at":12,"expected":null,"actual":null}});
+        let value = json!({"profile":"A","native":true,"at":now(),"operation":id,"id":id,"section":"vps","failed":true,
+            "message":"Публикация","httpsResult":true,"httpsContext":context});
+        log.archive.append(&[value], now()).unwrap();
+        let rows = Log::new(home.path()).load().unwrap();
+        let mut shown = select(&rows, "A", true, None);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&shown[0]).unwrap()["httpsContext"],
+            context
+        );
+        shown[0].https_result = false;
+        assert!(log.append(shown, "A").is_err());
+    }
+
     #[tokio::test]
     async fn journal_switch_keeps_only_native_https_results_after_reopening() {
         let home = tempfile::tempdir().unwrap();
@@ -469,7 +511,17 @@ mod tests {
         let operation = "bc".repeat(16);
         setup_attempt(&setup, async {
             log.record("vps", &operation, false, "Начало");
-            log.record_native("vps", &operation, true, "HTTPS pending · tcp/timeout", true);
+            log.record_native(
+                "vps",
+                &operation,
+                true,
+                "HTTPS pending · tcp/timeout",
+                Some(HttpsContext {
+                    action: "publish".into(),
+                    previous: Some("ee".repeat(16)),
+                    cause: None,
+                }),
+            );
         })
         .await;
         let rows = Log::new(home.path()).load().unwrap();
@@ -479,6 +531,7 @@ mod tests {
             assert!(entries[0].get("httpsResult").is_none());
             assert_eq!(entries[1]["operation"], operation);
             assert_eq!(entries[1]["httpsResult"], true);
+            assert_eq!(entries[1]["httpsContext"]["previous"], "ee".repeat(16));
             assert_eq!(entries[1]["failed"], true);
             assert!(log.append(selected, "workshop").is_err());
         }
@@ -531,19 +584,36 @@ mod tests {
     }
 
     #[test]
-    fn support_ui_cannot_forge_recovery_events_or_preserve_credentials() {
+    fn long_diagnostic_output_survives_a_restart_with_its_last_line() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let text = format!(
+            "{}\nПоследняя строка · nginx: проверка завершена",
+            "Строка\n".repeat(6000)
+        );
+        log.record("vps", &"ab".repeat(16), true, &text);
+        let rows = Log::new(home.path()).load().unwrap();
+        assert_eq!(rows[0].entry.message.len(), text.len());
+        assert_eq!(rows[0].entry.message, text);
+    }
+
+    #[test]
+    fn support_ui_preserves_messages_but_cannot_forge_recovery_events() {
         let home = tempfile::tempdir().unwrap();
         let log = Log::new(home.path());
         log.set_profile("workshop");
         let id = "bc".repeat(16);
-        let raw = json!({"at":now(),"operation":id,"id":id,"section":"vps","failed":true,"message":"Ошибка 409\nBearer dummy_secret"});
+        let message = format!(
+            "Ошибка 409\ntoken=лексема · путь /intake-drafts/abc-42 · {}",
+            "ab".repeat(32)
+        );
+        let raw = json!({"at":now(),"operation":id,"id":id,"section":"vps","failed":true,"message":message});
         let entry: Entry = serde_json::from_value(raw).unwrap();
         log.append(vec![entry], "workshop").unwrap();
         let saved = log.load().unwrap();
         assert!(select(&saved, "workshop", false, Some(&id)).is_empty());
         let shown = select(&saved, "workshop", true, None);
-        assert!(shown[0].message.contains("Ошибка 409"));
-        assert!(!shown[0].message.contains("dummy_secret"));
+        assert_eq!(shown[0].message, message);
     }
 
     #[test]

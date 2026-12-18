@@ -118,7 +118,7 @@ class Publication:
         except (Failure, OSError) as exc:
             detail = getattr(exc, "cause", None)
             if isinstance(exc, OSError):
-                record(diagnostic(str(exc)), True)
+                record(str(exc), True)
             if str(exc) == "permission":
                 code = "denied"
             raise Failure(error, detail or issue(stage, code, resource)) from None

@@ -1,6 +1,4 @@
-use crate::config::{
-    Config, ServerError, redact_database_url, scrub_url, validate_timezone, validate_ui_dir,
-};
+use crate::config::{Config, ServerError, validate_timezone, validate_ui_dir};
 use axum::Router;
 use mw_api::ApiConfig;
 use mw_core::documents::code_render_pool;
@@ -22,7 +20,7 @@ pub struct Server {
     grace: std::time::Duration,
 }
 
-/// Подключает базу и применяет миграции; сообщение ошибки не содержит адреса базы.
+/// Подключает базу и применяет миграции. Сообщение драйвера сохраняем целиком.
 ///
 /// Для базы папки данных проверяет отметку и остаток прерванного восстановления:
 /// подключение могло бы создать пустую базу вместо перенесённой в страховочную копию.
@@ -30,7 +28,7 @@ pub(crate) async fn connect_and_migrate(
     config: &Config,
 ) -> Result<DatabaseConnection, ServerError> {
     let db = connect(config).await?;
-    migrate(&db, Some(&config.database_url())).await?;
+    migrate(&db).await?;
     Ok(db)
 }
 
@@ -47,22 +45,30 @@ async fn connect(config: &Config) -> Result<DatabaseConnection, ServerError> {
         source,
     })?;
     let url = config.database_url();
-    tracing::info!("база данных: {}", redact_database_url(&url));
+    // Строка настройки может идти из окружения. Записываем параметры
+    // подключения отдельно от исходного сообщения об ошибке драйвера.
+    if config.database_url.is_none() {
+        tracing::info!("база данных: {url}");
+    } else if let Ok(endpoint) = url::Url::parse(&url) {
+        tracing::info!(
+            driver = endpoint.scheme(),
+            host = endpoint.host_str(),
+            port = endpoint.port(),
+            user = endpoint.username(),
+            path = endpoint.path(),
+            "Подключение к базе данных"
+        );
+    }
     let db = mw_db::connect(&url).await.map_err(|e| {
-        ServerError::Database(format!(
-            "не удалось подключиться к базе данных: {}",
-            scrub_url(&e.to_string(), &url)
-        ))
+        ServerError::Database(format!("не удалось подключиться к базе данных: {e}"))
     })?;
     Ok(db)
 }
 
-async fn migrate(db: &DatabaseConnection, url: Option<&str>) -> Result<(), ServerError> {
+async fn migrate(db: &DatabaseConnection) -> Result<(), ServerError> {
     mw_db::migrate(db).await.map_err(|e| {
-        let message = e.to_string();
-        let message = url.map_or(message.clone(), |url| scrub_url(&message, url));
         ServerError::Database(format!(
-            "не удалось применить миграции (возможно, база создана более новой версией программы): {message}"
+            "не удалось применить миграции (возможно, база создана более новой версией программы): {e}"
         ))
     })
 }
@@ -150,7 +156,7 @@ impl Server {
             validate_ui_dir(dir)?;
         }
         health.schema(&db, false).await?;
-        migrate(&db, Some(&config.database_url())).await?;
+        migrate(&db).await?;
         health.schema(&db, true).await?;
         let mut core = Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config))
             .await?

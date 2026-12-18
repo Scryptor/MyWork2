@@ -1,7 +1,7 @@
 import type { ErrorBody } from '$api/ErrorBody';
 import type { ErrorCode } from '$api/ErrorCode';
 import { ru } from '#lib/i18n/ru.js';
-import { causeText, clean } from '#lib/support/sanitize.js';
+import { causeText } from '#lib/support/cause.js';
 import {
 	withOperation,
 	currentSupport,
@@ -92,14 +92,43 @@ async function readBody(response: Response): Promise<unknown> {
 	try {
 		if (text) data = JSON.parse(text);
 	} catch (error) {
-		finish?.(
-			undefined,
-			'разбор JSON · ' + (error instanceof SyntaxError ? 'ошибка синтаксиса' : 'ошибка')
-		);
+		finish?.(undefined, 'разбор JSON · ' + causeText(error));
 		return undefined;
 	}
 	finish?.(data);
 	return data;
+}
+
+// Сводка результата нужна и при HTTP 200. Данные записей и файлов не сериализуем.
+function describeResult(data: unknown, response: Response) {
+	const parts: string[] = [];
+	if (data instanceof Blob) {
+		parts.push(data.type || response.headers.get('Content-Type') || 'Файл', data.size + ' байт');
+	} else if (Array.isArray(data)) {
+		parts.push('Записей ' + data.length);
+	} else if (data && typeof data === 'object') {
+		const result = data as Record<string, unknown>;
+		for (const key of [
+			'id',
+			'version',
+			'order_id',
+			'client_id',
+			'status',
+			'state',
+			'ok',
+			'items',
+			'rows',
+			'total',
+			'count',
+			'has_more'
+		]) {
+			const value = result[key];
+			if (Array.isArray(value)) parts.push(key + '=' + value.length);
+			else if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string')
+				parts.push(key + '=' + value);
+		}
+	}
+	return parts.length ? 'Результат · ' + parts.join(' · ') : '';
 }
 
 function describeFailure(data: unknown) {
@@ -107,7 +136,7 @@ function describeFailure(data: unknown) {
 	const body = data as ErrorBody;
 	const parts = [body.code, body.message];
 	if (Array.isArray(body.fields))
-		for (const field of body.fields.slice(0, 30))
+		for (const field of body.fields)
 			if (field) parts.push([field.field, field.code, field.message].join(' · '));
 	if (body.current_version != null) parts.push('Текущая версия ' + body.current_version);
 	if (body.permission) parts.push('Право ' + body.permission);
@@ -154,7 +183,8 @@ async function send(
 	method: Method,
 	path: string,
 	query: Query | undefined,
-	init: { headers: Headers; body?: BodyInit; signal?: AbortSignal; keepalive?: boolean }
+	init: { headers: Headers; body?: BodyInit; signal?: AbortSignal; keepalive?: boolean },
+	previewTicket?: string
 ): Promise<Response> {
 	const id = supportId();
 	const accept = beginSupportRequest();
@@ -184,13 +214,6 @@ async function send(
 			const echoed = response?.headers?.get(header);
 			const requestId = echoed && /^[a-f0-9]{32}$/.test(echoed) ? echoed : id;
 			const address = new URL(url, location.href);
-			for (const key of [...address.searchParams.keys()])
-				if (
-					/token|key|passw|ticket|code|pin|invit|secret|auth/i.test(key) ||
-					clean(key) !== key ||
-					address.searchParams.getAll(key).some((value) => clean(value) !== value)
-				)
-					address.searchParams.delete(key);
 			const parts = [
 				def?.message,
 				response ? 'HTTP ' + response.status : ru.support.noResponse,
@@ -212,6 +235,7 @@ async function send(
 			}
 			if (reason) parts.push(reason);
 			else if (!response?.ok) parts.push(describeFailure(data));
+			else parts.push(describeResult(data, response));
 			const fallback = response?.headers?.get('X-MW-Support-Error') === '1';
 			if (fallback)
 				parts.push(
@@ -220,13 +244,10 @@ async function send(
 						: 'Ошибка формирования документа · использован запасной вариант'
 				);
 			const failed = fallback || !!reason || !response?.ok;
-			const auth = init.headers.get('Authorization')?.slice(7);
 			parts.push('длительность ' + Math.round(performance.now() - start) + ' мс');
 			trace(
 				def?.section ?? 'api',
-				auth
-					? parts.filter(Boolean).join(' · ').replaceAll(auth, '[…]')
-					: parts.filter(Boolean).join(' · '),
+				parts.filter(Boolean).join(' · '),
 				failed,
 				id,
 				requestId,
@@ -237,7 +258,10 @@ async function send(
 		}
 	}
 	try {
-		const response = await fetch(url, { method, ...init });
+		const response = await fetch(
+			previewTicket === undefined ? url : apiUrl(path, { ticket: previewTicket }),
+			{ method, ...init }
+		);
 		if (!init.signal?.aborted && token === getToken() && accept(response.headers)) {
 			current = currentSupport();
 			pending.set(response, (data, reason) => report(response, data, reason));
@@ -255,7 +279,7 @@ async function send(
 async function readFile(response: Response, read: () => Promise<Blob>) {
 	try {
 		const blob = await read();
-		pending.get(response)?.();
+		pending.get(response)?.(blob);
 		return blob;
 	} catch (error) {
 		pending.get(response)?.(undefined, 'чтение файла · ' + causeText(error));
@@ -429,7 +453,7 @@ export async function requestPreview(
 	limit: number
 ): Promise<Blob> {
 	const headers = new Headers();
-	const response = await send('GET', path, { ticket }, { headers, signal });
+	const response = await send('GET', path, undefined, { headers, signal }, ticket);
 	if (!response.ok) return fail(response, 'GET', path, headers, true);
 	return readFile(response, async () => {
 		const reader = response.body?.getReader();

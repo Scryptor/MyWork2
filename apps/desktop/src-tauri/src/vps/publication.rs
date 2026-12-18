@@ -380,6 +380,10 @@ impl Publication<'_> {
             Review::consume(review, self.token, p, &id, kind.name())?;
         }
         if kind == Action::Diagnose {
+            diagnostics::record(
+                false,
+                "Выбрана проверка · изменение публикации и правил UFW не запрашивалось",
+            );
             return Ok(());
         }
         let endpoint = endpoint

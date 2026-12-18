@@ -2,7 +2,7 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import FileText from '@lucide/svelte/icons/file-text';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { publicPhonePage, desktopHistory } from './archive.js';
 	import { serverDetails } from './details.js';
 	import { onMount } from 'svelte';
@@ -13,7 +13,6 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import { creatorTelegram, creatorVk } from './contacts.js';
 	import {
 		onSupportReset,
 		primaryProblem,
@@ -27,8 +26,6 @@
 	} from './journal.js';
 
 	const t = ru.support;
-	// В программе обычный переход на внешний сайт открывает системный браузер.
-	const target = isTauri() ? undefined : '_blank';
 	let {
 		section = 'all',
 		version,
@@ -48,7 +45,7 @@
 	);
 
 	let selected = $state<SupportSection>('all');
-	let period = $state<SupportPeriod>('recent');
+	let period = $state<SupportPeriod>('history');
 	let report = $state.raw<ReturnType<typeof supportReport> | null>(null);
 	let result = $state<'download' | 'copied' | 'copyFailed' | 'saveFailed' | null>(null);
 	let preview = $state<HTMLTextAreaElement>();
@@ -101,18 +98,16 @@
 		selected = next;
 		result = null;
 		busy = true;
-		let timer: ReturnType<typeof setTimeout>;
-		const deadline = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new Error()), 4500);
-		});
 		function render(source: Snapshot) {
 			data = { ...source };
 			const candidates = problems(source, next);
 			pinned = !!selection;
-			period = selection ? 'failure' : (range ?? (candidates.length ? 'failure' : 'recent'));
+			period = range ?? 'history';
 			issue = selection
 				? primaryProblem(source, selection)?.id
-				: (candidates.find((e) => e.id === choice)?.id ?? candidates[0]?.id);
+				: (candidates.find((e) => e.id === choice)?.id ??
+					candidates.find((e) => e.section === section)?.id ??
+					candidates[0]?.id);
 			report = supportReport(next, period, version, source, issue, undefined, selection);
 			return report;
 		}
@@ -120,30 +115,35 @@
 		try {
 			if (publicPhonePage()) return;
 			if (isTauri()) {
+				const read = new AbortController();
+				const timer = setTimeout(() => read.abort(), 4500);
 				try {
-					await Promise.race([desktopHistory(local, signal), deadline]);
+					await Promise.race([
+						desktopHistory(local, AbortSignal.any([signal, read.signal])),
+						new Promise<never>((_, reject) =>
+							read.signal.addEventListener('abort', () => reject(new Error()))
+						)
+					]);
 				} catch {
 					local.notices.push('Архив компьютера недоступен.');
+				} finally {
+					clearTimeout(timer);
 				}
 			}
 			if (signal.aborted) return;
 			const shown = render(local);
 			if (shown.selected.some((e) => e.failed && e.requestId)) {
-				const { messages, notices } = await Promise.race([
-					serverDetails(shown.selected, signal),
-					deadline
-				]);
+				const { messages, notices } = await serverDetails(shown.selected, signal);
 				if (signal.aborted) return;
 				local.notices.push(...notices);
 				report = supportReport(next, period, version, local, issue, messages, selection);
 			}
 		} catch {
 			if (!signal.aborted) {
-				local.notices.push('Время ожидания истекло. Подробности недоступны.');
+				local.notices.push('Не удалось собрать подробности. Показаны доступные записи.');
 				render(local);
 			}
 		} finally {
-			clearTimeout(timer!);
 			if (!signal.aborted) {
 				active.abort();
 				busy = false;
@@ -178,7 +178,7 @@
 	}
 </script>
 
-<Button icon={FileText} onclick={() => show(section, undefined, undefined, attempt)}
+<Button icon={FileText} onclick={() => show('all', 'history', undefined, attempt)}
 	>{label ?? (attempt ? t.attempt : t.title)}</Button
 >
 
@@ -203,7 +203,16 @@
 				<Select
 					label={t.period}
 					items={periods.filter((item) => item.value !== 'failure' || failures.length || pinned)}
-					bind:value={() => period, (value) => show(selected, value ?? period)}
+					bind:value={
+						() => period,
+						(value) =>
+							show(
+								selected,
+								value ?? period,
+								issue,
+								pinned && value === 'failure' ? attempt : undefined
+							)
+					}
 				/>
 			</div>
 			{#if period === 'failure' && (failures.length > 1 || (pinned && !issue && failures.length))}
@@ -213,14 +222,14 @@
 					bind:value={() => issue ?? null, (value) => show(selected, 'failure', value ?? undefined)}
 				/>
 			{/if}
+			<div class="privacy">
+				<TriangleAlert size={20} aria-hidden="true" />
+				<p>{t.privacy}</p>
+			</div>
 			{#if busy}<p role="status">Собираем подробности…</p>{/if}
 			<textarea bind:this={preview} aria-label={t.content} rows={9} readonly value={report.text}
 			></textarea>
 			<p class="limits">{t.limits}</p>
-			<div class="privacy">
-				<ShieldCheck size={20} aria-hidden="true" />
-				<p>{t.privacy}</p>
-			</div>
 			{#if result}
 				<div bind:this={feedback}>
 					{#if result === 'saveFailed' || result === 'copyFailed'}
@@ -228,20 +237,6 @@
 					{:else}
 						<Callout tone="info" title={result === 'copied' ? t.copied : report.name}>
 							{#if result === 'download'}<p>{t.download}</p>{/if}
-							<h3>{t.send}</h3>
-							<ol>
-								<li>
-									{t.chat} —
-									<a href={creatorTelegram} {target} rel="external noopener noreferrer"
-										>{ru.settings.creatorTelegram}</a
-									>
-									{t.or}
-									<a href={creatorVk} {target} rel="external noopener noreferrer"
-										>{ru.settings.creatorVk}</a
-									>.
-								</li>
-								<li>{result === 'download' ? t.attach : t.paste}</li>
-							</ol>
 						</Callout>
 					{/if}
 				</div>
@@ -295,18 +290,7 @@
 		flex: none;
 		color: var(--accent-text);
 	}
-	p,
-	ol {
+	p {
 		margin: 0;
-	}
-	h3 {
-		margin: var(--space-2) 0 var(--space-1);
-		font-size: var(--text-md);
-	}
-	ol {
-		padding-left: var(--space-4);
-	}
-	a {
-		color: inherit;
 	}
 </style>

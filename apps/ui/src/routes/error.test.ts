@@ -26,6 +26,7 @@ it('при сбое загрузки заказов после входа по Q
 	const preview = screen.getByRole('textbox', { name: 'Содержимое файла' }) as HTMLTextAreaElement;
 	expect(preview.value).toContain('Последняя проблема');
 	expect(preview.value).toContain('Нет ответа');
-	expect(preview.value).not.toContain('secret');
+	expect(preview.value).toContain('Error: password=secret');
+	expect(preview.value).toMatch(/личные данные.*Не пересылайте/);
 	expect(fetch).toHaveBeenCalledTimes(2);
 });

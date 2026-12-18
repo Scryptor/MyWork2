@@ -1,0 +1,166 @@
+import type { Attempt, Entry } from './journal.js';
+import { ru } from '#lib/i18n/ru.js';
+
+// Для подтверждённого итога сверяем происхождение и этап. В той же попытке
+// бывают пробные отказы, а откат может закончиться своей ошибкой.
+export function problemFor(entries: Entry[], hint?: Attempt['cause']) {
+	const outcome = entries.findLast((e) => e.httpsResult);
+	const cause = outcome?.httpsContext?.cause ?? hint;
+	if (outcome && (!outcome.failed || !cause)) return;
+	const failed = entries.filter((e) => e.failed);
+	if (cause) {
+		const key = ' · ' + cause.source + ' · ' + cause.stage + '/' + cause.code + ' · ';
+		return failed.findLast((e) => {
+			if (e.httpsResult) return false;
+			const first = e.message.split('\n', 1)[0]!;
+			const index = first.indexOf(key);
+			if (index < 0 || /(?:Откат HTTPS|Возврат мастерской)$/.test(first.slice(0, index)))
+				return false;
+			if (!cause.resource) return true;
+			const detail = first.slice(index + key.length);
+			return detail === cause.resource || detail.startsWith(cause.resource + ' · ');
+		});
+	}
+	return (
+		failed.findLast((e) => /Проверка · (workstation|server) · /.test(e.message)) ??
+		failed.find((e) => !e.message.includes('Откат HTTPS · ')) ??
+		failed[0]
+	);
+}
+
+type Stamp = (time: number) => string;
+
+function lastSuccess(entries: Entry[], failure: Entry, stamp: Stamp) {
+	const before = entries.slice(0, entries.indexOf(failure));
+	const step = before.findLast((e) => {
+		if (e.failed || e.httpsResult) return false;
+		const line = e.message.split('\n', 1)[0]!;
+		// Начало запроса или снимок состояния сами по себе не доказывают успех.
+		if (e.section === 'vps')
+			return /код выхода 0\b|HTTP [23]\d\d|HTTP 401, ожидался 401|мастерская подтверждена|заверш[её]н|выполнено| · ok · /i.test(
+				line
+			);
+		return !/(?:^| · )Начало$/.test(line);
+	});
+	return step
+		? ['Последний успешный шаг · ' + stamp(step.at) + ' · ' + step.message.split('\n', 1)[0]]
+		: [];
+}
+
+function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
+	const lines: string[] = [];
+	const outcome = entries.findLast((e) => e.httpsResult);
+	const context = outcome?.httpsContext;
+	const cause = context?.cause ?? hint.cause;
+	if (context) lines.push('Действие · ' + context.action);
+	if (!entries.length) lines.push(ru.support.historyLost);
+	const problem = problemFor(entries, cause);
+	if (problem) {
+		lines.push('Первичная причина · ' + stamp(problem.at) + ' · ' + problem.message);
+		lines.push(...lastSuccess(entries, problem, stamp));
+	} else if (cause && outcome?.failed !== false) {
+		lines.push(
+			'Первичная причина · ' +
+				cause.source +
+				' · ' +
+				cause.stage +
+				'/' +
+				cause.code +
+				(cause.resource ? ' · ' + cause.resource : '') +
+				(cause.expected ? ' · ожидалось ' + cause.expected : '') +
+				(cause.actual ? ' · получено ' + cause.actual : '') +
+				' · Подробная запись недоступна.'
+		);
+	} else if (outcome?.failed) lines.push('Причина отказа не подтверждена.');
+	const skipped = entries.findLast((e) =>
+		e.message.includes('HTTPS с рабочего места не проверялся')
+	);
+	if (skipped) lines.push(skipped.message);
+	else if (
+		outcome?.message.includes('публикация off') &&
+		outcome.message.includes('с рабочего места unchecked')
+	)
+		lines.push('HTTPS с рабочего места не проверялся · публикация выключена');
+	const rollback = entries.findLast(
+		(e) =>
+			e.message.includes('Откат HTTPS · ') ||
+			e.message.includes('Откат публикации HTTPS завершён') ||
+			e.message.includes('Откат сертификата nginx завершён')
+	);
+	if (rollback && rollback !== problem) lines.push(rollback.message);
+	const end = entries.at(-1);
+	if (outcome) lines.push('Итог проверки HTTPS · ' + outcome.message);
+	else if (end && end !== problem && (!cause || end.failed))
+		lines.push('Последняя запись попытки · ' + end.message);
+	return { lines, previous: context?.previous ?? hint.previous };
+}
+
+// Фокус в карточке определяет начало отчёта. Границы выгрузки задают
+// только фильтры. Цепочку строим по номерам, не по соседству или часам.
+export function summary(
+	selected: Entry[],
+	stamp: Stamp,
+	attempt?: Attempt,
+	single = false,
+	choice?: Entry
+) {
+	const grouped = new Map<string, Entry[]>();
+	const outcomes = new Map<string, Entry>();
+	for (const entry of selected) {
+		const group = grouped.get(entry.operation);
+		if (group) group.push(entry);
+		else grouped.set(entry.operation, [entry]);
+		if (entry.httpsResult) outcomes.set(entry.operation, entry);
+	}
+	const lines: string[] = [];
+	let focus = attempt;
+	if (!focus) {
+		const problem = single
+			? choice
+			: selected.findLast((e) => e.failed && outcomes.get(e.operation)?.failed !== false);
+		if (problem) {
+			lines.push(
+				'Последняя проблема · ' +
+					stamp(problem.at) +
+					' · операция ' +
+					problem.operation +
+					' · ' +
+					problem.message
+			);
+			if (problem.section !== 'vps') {
+				lines.push(...lastSuccess(grouped.get(problem.operation) ?? [], problem, stamp));
+				return lines;
+			}
+			let operation = problem.operation;
+			if (!single) {
+				// Последняя перепроверка может быть успешной. Следуем только по
+				// явным ссылкам на выбранную проблему, даже после перезапуска.
+				const related = new Set([operation]);
+				for (const event of outcomes.values()) {
+					const previous = event.httpsContext?.previous;
+					if (previous && related.has(previous)) {
+						operation = event.operation;
+						related.add(operation);
+					}
+				}
+			}
+			focus = { operation };
+		} else {
+			const last = selected.findLast((e) => e.httpsResult);
+			if (last) focus = { operation: last.operation };
+		}
+	}
+	const visited = new Set<string>();
+	while (focus && !visited.has(focus.operation)) {
+		lines.push((visited.size ? 'Предыдущая попытка · ' : 'Попытка · ') + focus.operation);
+		visited.add(focus.operation);
+		const result = describeAttempt(grouped.get(focus.operation) ?? [], stamp, focus);
+		lines.push(...result.lines);
+		if (single) {
+			if (result.previous) lines.push('Предыдущая попытка · ' + result.previous);
+			break;
+		}
+		focus = result.previous ? { operation: result.previous } : undefined;
+	}
+	return lines;
+}

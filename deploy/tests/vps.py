@@ -3159,32 +3159,89 @@ class Proxy(Fixture):
         self.assertTrue(any("завершён" in s["message"] for s in vps.steps))
         self.assertEqual(self.op.status()["https"]["rollback"], "ok")
         self.assertEqual(self.op.status()["issue"]["stage"], "https_local")
-        self.assertLessEqual(len(vps.steps), 96)
-        self.assertTrue(all(len(item["message"]) <= 1024 for item in vps.steps))
-        self.assertIn("пропущена", vps.steps[0]["message"])
+        self.assertIn("x" * 2048, vps.steps[0]["message"])
+        vps.steps.clear()
+        vps.record("Первая причина", True)
+        for _ in range(520):
+            vps.record("я" * 3000)
+        vps.record("Откат завершён")
+        steps = vps.report_steps()
+        self.assertLess(len(json.dumps(steps)), 1500000)
+        text = "\n".join(s["message"] for s in steps)
+        for expected in ("Первая причина", "Пропущено", "Откат завершён"):
+            self.assertIn(expected, text)
+        vps.steps.clear()
 
-    def test_no_access_material_in_diagnostics(self):
-        for text in ["mw1.hidden", "ticket=hidden", "https://server/invite/hidden",
-                     "pin=hidden", "-----BEGIN PRIVATE KEY-----\nhidden", "password=hidden",
-                     "https://user:hidden@example.org", "cookie: hidden", "api_key=hidden"]:
-            self.assertNotIn("hidden", vps.diagnostic(text), text)
+    def test_command_result_keeps_output_warning_and_time(self):
+        out = b"Status: active\n8443/tcp  ALLOW  192.0.2.0/24\n" + b"ab"*32
+        warning = b"token=invalid syntax: code=123456\nsecond line"
+        with patch.object(vps.subprocess, "run", return_value=subprocess.CompletedProcess(
+                ["ufw"], 0, stdout=out, stderr=warning)), patch.object(vps.time, "time", return_value=123.456):
+            self.assertEqual(real_run("ufw", "status"), out)
+        event = vps.steps[-1]
+        self.assertFalse(event["failed"])
+        self.assertIn("Status: active", event["message"])
+        self.assertIn(out.decode(), event["message"])
+        self.assertIn(warning.decode(), event["message"])
+        self.assertEqual(event["at_ms"], 123456)
 
     def test_command_diagnostics(self):
         for command, cause in [(("nginx", "-t"), b"bind failed"),
                                (("openssl", "verify"), b"certificate expired")]:
             with self.subTest(command=command), patch.object(vps.subprocess, "run") as call:
                 call.side_effect = subprocess.CalledProcessError(
-                    1, command, stderr=cause + b"\npassword=hidden\nAuthorization: Bearer abc")
+                    1, command, output=b"192.0.2.87:8443", stderr=cause + b"\ncode=123456\n" + b"cd"*32)
                 with self.assertRaises(vps.Failure):
-                    real_run(*command, stdin=PASSWORD)
+                    real_run(*command, stdin=PASSWORD, env={"TEST": "unrelated-env"})
                 self.assertEqual(call.call_args.kwargs["stderr"], subprocess.PIPE)
                 event = vps.steps[-1]
                 self.assertTrue(event["failed"])
-                self.assertIn(" ".join(command), event["message"])
-                self.assertIn("код выхода 1", event["message"])
-                self.assertIn(cause.decode(), event["message"])
-                for secret in ("hidden", "abc", PASSWORD.decode()):
-                    self.assertNotIn(secret, event["message"])
+                for value in (" ".join(command), "код выхода 1", cause.decode(), "192.0.2.87:8443",
+                              "code=123456", "cd"*32):
+                    self.assertIn(value, event["message"])
+                for value in ("unrelated-env", PASSWORD.decode()):
+                    self.assertNotIn(value, event["message"])
+
+    def test_command_timeout_keeps_partial_results(self):
+        with patch.object(vps.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                "ss", 5, output=b"LISTEN 8443", stderr=b"delayed")):
+            with self.assertRaises(vps.Failure):
+                real_run("ss", "-lntpH", timeout=5)
+        for detail in ("тайм-аут 5", "LISTEN 8443", "delayed"):
+            self.assertIn(detail, vps.steps[-1]["message"])
+
+    def test_container_diagnostics_include_runtime_facts_only(self):
+        info = {"Name": "/example-db", "Id": "ef"*32, "Config": {"Env": ["OTHER=sample-env"]},
+                "State": {"Status": "running", "Pid": 123, "Health": {"Status": "healthy", "Log": ["other-log"]}},
+                "NetworkSettings": {"Ports": {"8080/tcp": [{"HostPort": "18085"}]}}}
+        raw = json.dumps(info).encode()
+        with patch.object(vps.Operation, "require_docker"), patch.object(vps.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=raw)):
+            self.assertEqual(real_run("docker", "container", "inspect", "--format", "{{json .}}", "test"), raw)
+        event = vps.steps[-1]["message"]
+        for part in ("/example-db", "ef"*32, "running", "123", "healthy", "18085"):
+            self.assertIn(part, event)
+        self.assertNotIn("sample-env", event)
+        self.assertNotIn("other-log", event)
+
+    def test_server_info_disagrees_after_successful_http(self):
+        self.op.state.update(api_port=8080, install_id=REQUEST["install_id"], config=REQUEST)
+        info = dict(app="mw", version="0.0.2", vps_id="ab"*16, has_users=True, auth_required=True)
+        with patch.object(vps.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(info).encode()
+            with self.assertRaises(vps.Failure):
+                vps.Operation.api(self.op)
+        event = vps.steps[-1]
+        self.assertTrue(event["failed"])
+        for part in (REQUEST["version"], REQUEST["install_id"], info["version"], info["vps_id"]):
+            self.assertIn(part, event["message"])
+
+    def test_embedded_inspection_without_comments_preserves_line_numbers_and_code(self):
+        source = SCRIPT.read_text()
+        compact = "\n".join("" if line.lstrip().startswith("#") else line for line in source.splitlines()) + "\n"
+        self.assertEqual(compile(source, "vps.py", "exec"), compile(compact, "vps.py", "exec"))
 
     def test_https_loopback_timeout(self):
         self.op.state["tls_port"] = 8443

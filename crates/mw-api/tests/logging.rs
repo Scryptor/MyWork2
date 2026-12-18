@@ -199,7 +199,7 @@ async fn invalid_request_id_is_replaced_and_local_owner_can_export() {
             r.body["entries"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("/orders/")
+                .contains("/orders/9999")
         );
         let both = report(&t, None, vec![other_id, id]).await;
         assert_eq!(both.body["entries"].as_array().unwrap().len(), 2);
@@ -207,7 +207,7 @@ async fn invalid_request_id_is_replaced_and_local_owner_can_export() {
             both.body["entries"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("/clients/")
+                .contains("/clients/9999")
         );
     }
 }

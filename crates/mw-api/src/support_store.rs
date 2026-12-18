@@ -96,21 +96,12 @@ impl Archive {
         fs::File::open(path)?.take(LIMIT).read_to_end(&mut bytes)?;
         let mut kept = Vec::new();
         for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if let Ok(mut entry) = serde_json::from_slice::<Value>(line) {
-                if entry["at"]
+            if let Ok(entry) = serde_json::from_slice::<Value>(line)
+                && entry["at"]
                     .as_i64()
                     .is_some_and(|at| at < now.saturating_sub(7 * DAY))
-                {
-                    continue;
-                }
-                // При первом открытии старого журнала удаляем ключи и с диска.
-                if redact_entry(&mut entry) {
-                    serde_json::to_writer(&mut kept, &entry)?;
-                    if line.ends_with(b"\n") {
-                        kept.push(b'\n');
-                    }
-                    continue;
-                }
+            {
+                continue;
             }
             kept.extend_from_slice(line);
         }
@@ -148,10 +139,6 @@ impl Archive {
                 serde_json::from_slice::<Value>(line)
                     .inspect_err(|_| self.incomplete.store(true, Ordering::Relaxed))
                     .ok()
-            })
-            .map(|mut entry| {
-                redact_entry(&mut entry);
-                entry
             })
             .filter(|entry| {
                 entry["at"]
@@ -221,139 +208,6 @@ impl Archive {
     }
 }
 
-fn redact_entry(entry: &mut Value) -> bool {
-    if let Some(Value::String(message)) = entry.get_mut("message") {
-        return hide_draft_keys(message);
-    }
-    false
-}
-
-fn hide_draft_keys(text: &mut String) -> bool {
-    let mut changed = false;
-    for prefix in [
-        "/intake-drafts/",
-        "attachments/drafts/",
-        r"attachments\drafts\",
-    ] {
-        let mut offset = 0;
-        while let Some(index) = text[offset..].find(prefix) {
-            offset += index + prefix.len();
-            let length = text[offset..]
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'%'))
-                .count();
-            if length > 0 {
-                // Подмена в старом журнале не должна удлинять заполненный сегмент.
-                let mask = if length < "{key}".len() { "*" } else { "{key}" };
-                text.replace_range(offset..offset + length, mask);
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
-/// Дополнительная защита для текста внешних инструментов. Аргументы с паролями,
-/// стандартный ввод, тела HTTP и заголовки не должны попадать сюда вообще.
-pub fn scrub(message: &str) -> String {
-    let mut private = false;
-    let mut lines = Vec::new();
-    for line in message.lines() {
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("-----begin") && lower.contains("private key") {
-            private = true;
-        }
-        if private {
-            if lower.contains("-----end") && lower.contains("private key") {
-                private = false;
-            }
-            continue;
-        }
-        let mut safe = String::new();
-        // Удаляем пароль из URI подключения, сохраняя адрес и путь.
-        let mut rest = line;
-        while let Some((head, tail)) = rest.split_once("://") {
-            safe.push_str(head);
-            safe.push_str("://");
-            let authority = tail
-                .split(['/', '?', '#', ' ', '\t'])
-                .next()
-                .unwrap_or_default();
-            if let Some((user, _)) = authority.rsplit_once('@') {
-                if let Some((name, _)) = user.split_once(':') {
-                    safe.push_str(name);
-                    safe.push_str(":***@");
-                }
-                rest = &tail[user.len() + 1..];
-            } else {
-                rest = tail;
-            }
-        }
-        safe.push_str(rest);
-        hide_draft_keys(&mut safe);
-        let lower = safe.to_ascii_lowercase();
-        let hidden = [
-            "authorization:",
-            "bearer ",
-            "basic ",
-            "passwd",
-            "invite",
-            "api-key",
-            "private-key",
-            "cookie:",
-            "set-cookie:",
-            "mw1.",
-            "password",
-            "passphrase",
-            "private_key",
-            "privatekey",
-            "secret",
-            "api_key",
-            "apikey",
-            "access_token",
-            "token",
-            "ticket",
-            "invitation",
-            "pin",
-            "пароль",
-        ]
-        .iter()
-        .filter_map(|&key| {
-            lower.match_indices(key).find_map(|(pos, _)| {
-                let tail = lower[pos + key.len()..].trim_start_matches(['"', '\'', ' ', '\t']);
-                (key.ends_with([':', ' ', '.']) || tail.starts_with([':', '='])).then_some(pos)
-            })
-        })
-        .min();
-        let fragment = ["/capture#", "/pair#", "/capture/#", "/pair/#"]
-            .iter()
-            .filter_map(|key| lower.find(key).map(|pos| pos + key.len()))
-            .min();
-        let code = ["code=", "код=", "code:", "код:"]
-            .iter()
-            .filter_map(|key| {
-                lower.match_indices(key).find_map(|(pos, _)| {
-                    let value = lower[pos + key.len()..]
-                        .trim_start_matches([' ', '"', '\''])
-                        .split([' ', '&', '"', '\''])
-                        .next()?;
-                    (value.len() >= 24
-                        || value.bytes().filter(u8::is_ascii_digit).count() == 6
-                            && value
-                                .chars()
-                                .all(|c| c.is_ascii_digit() || matches!(c, '-' | '–')))
-                    .then_some(pos)
-                })
-            })
-            .min();
-        if let Some(pos) = hidden.into_iter().chain(fragment).chain(code).min() {
-            safe.truncate(pos);
-            safe.push_str("[данные доступа скрыты]");
-        }
-        lines.push(safe);
-    }
-    lines.join("\n")
-}
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -442,36 +296,22 @@ mod tests {
     }
 
     #[test]
-    fn hides_draft_keys_without_losing_the_route_or_technical_context() {
-        let line = "HTTP 403 · https://host/api/v1/intake-drafts/draft-A/attachments?name=example.pdf · \
-                    DELETE /intake-drafts/draft-B · attachments/drafts/draft-C/1.jpg · \
-                    C:\\attachments\\drafts\\draft-D\\2.jpg";
-        let expected = "HTTP 403 · https://host/api/v1/intake-drafts/{key}/attachments?name=example.pdf · \
-                        DELETE /intake-drafts/{key} · attachments/drafts/{key}/1.jpg · \
-                        C:\\attachments\\drafts\\{key}\\2.jpg";
-        assert_eq!(scrub(line), expected);
-        assert_eq!(scrub(expected), expected);
-    }
-
-    #[test]
-    fn existing_journals_remove_draft_keys_on_reopening_and_keep_request_ids() {
+    fn reopening_does_not_rewrite_the_message_on_disk_or_in_the_report() {
         let home = tempfile::tempdir().unwrap();
         let store = Archive::new(home.path().to_owned());
         let id = "bc".repeat(16);
-        let message = "HTTP 404 · /api/v1/intake-drafts/example-draft/attachments · 123 мс";
+        let message = format!(
+            "HTTP 404 · /api/v1/intake-drafts/example-draft/attachments · 123 мс\n\
+             C:\\attachments\\drafts\\draft-D\\2.jpg · token=ошибка разбора · SHA-256 {}",
+            "ab".repeat(32)
+        );
         let row = json!({"at":DAY,"requestId":id,"message":message});
-        fs::write(store.file(0), format!("{row}\n")).unwrap();
+        let original = format!("{row}\n");
+        fs::write(store.file(0), &original).unwrap();
         let entries = store.read(DAY).unwrap();
         assert_eq!(entries[0]["requestId"], id);
-        assert_eq!(
-            entries[0]["message"],
-            "HTTP 404 · /api/v1/intake-drafts/{key}/attachments · 123 мс"
-        );
-        assert!(
-            !fs::read_to_string(store.file(0))
-                .unwrap()
-                .contains("example-draft")
-        );
+        assert_eq!(entries[0]["message"], message);
+        assert_eq!(fs::read_to_string(store.file(0)).unwrap(), original);
     }
 
     #[test]
@@ -508,53 +348,8 @@ mod tests {
         );
         assert!(!reopened.incomplete());
         assert_eq!(size(&path).unwrap(), original);
-        assert!(
-            !fs::read_to_string(path)
-                .unwrap()
-                .contains("/intake-drafts/x/")
-        );
-        assert!(records.iter().all(|entry| {
-            entry["message"]
-                .as_str()
-                .unwrap()
-                .starts_with("POST /intake-drafts/*/attachments")
-        }));
-    }
-
-    #[test]
-    fn keeps_status_codes_but_not_one_time_links_or_basic_credentials() {
-        let text = scrub(
-            "HTTP 403 · code=not_allowed\nBasic marker_a\npasswd=marker_b\nhttps://host/pair#marker_c\n/capture#marker_d\ncode=318-476",
-        );
-        assert!(text.contains("code=not_allowed"));
-        assert!(
-            !text.contains("marker_") && !text.contains("318-476"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn preserves_technical_context_but_never_copies_credentials() {
-        let err = scrub(
-            "ssh://peter:s3cr3t@192.0.2.5:22 /Users/peter/key.pem\nAuthorization: Bearer sk_key\n{\"password\":\"my pass\",\"sudoPassword\":\"another\"}\nhttps://host/capture?ticket=ab012&token=token123\n-----BEGIN PRIVATE KEY-----\nPRIVATEBYTES\n-----END PRIVATE KEY-----\nnginx: invalid directive",
-        );
-        for secret in [
-            "s3cr3t",
-            "sk_key",
-            "my pass",
-            "another",
-            "ab012",
-            "token123",
-            "PRIVATEBYTES",
-        ] {
-            assert!(!err.contains(secret), "{err}");
-        }
-        for detail in [
-            "192.0.2.5:22",
-            "/Users/peter/key.pem",
-            "nginx: invalid directive",
-        ] {
-            assert!(err.contains(detail), "{err}");
+        for (record, row) in records.iter().zip(rows) {
+            assert_eq!(record, &row);
         }
     }
 }

@@ -70,31 +70,62 @@ steps = []
 
 def record(message, failed=False, started=None):
     ms = int((time.monotonic() - started) * 1000) if started is not None else None
-    if len(steps) >= 96:
-        del steps[:2]
-        steps.insert(0, dict(message="Часть этапов пропущена", failed=False, ms=None))
-    if len(message) > 1024:
-        message = message[:1000] + " … [вывод обрезан]"
-    steps.append(dict(message=message, failed=failed, ms=ms))
+    # Вместе с заголовком и временем шаг помещается в одну запись рабочего места.
+    if len(message) > 30000:
+        message = message[:15000] + f"\n[Пропущено {len(message)-30000} символов]\n" + message[-15000:]
+    if len(steps) >= 512:
+        # Оставляем первичную ошибку и хвост со сведениями об откате.
+        index = next((i for i, item in enumerate(steps) if not item["failed"]), 1)
+        lost = steps.pop(index)
+        steps[0]["omitted"] = steps[0].get("omitted", 0) + lost.get("omitted", 0) + 1
+    steps.append(dict(message=message, failed=failed, ms=ms, at_ms=int(time.time() * 1000)))
 
 
-def diagnostic(text, stdin=None):
-    if stdin and stdin.strip():
-        text = text.replace(stdin.strip().decode(errors="replace"), "[скрыто]")
-    if "PRIVATE KEY" in text.upper():
-        return "[ключ скрыт]"
-    hidden = re.compile(r"password|passphrase|authorization|cookie|token|secret|bearer|"
-                        r"парол|приглаш|mw1\.|ticket|api[_-]?key|\bpin\b|invitation|invite|код входа|"
-                        r"://\S*@|[?&]\w+=|[a-z0-9+/=_-]{48,}", re.I)
-    return " ".join("[скрыто]" if hidden.search(line) else line
-                    for line in text.splitlines()) or "причина не передана"
+def report_steps():
+    # SSH принимает до 2 МиБ вместе с ответом, служебными полями и stderr.
+    # Сначала отказы, затем последние события. При выдаче сохраняем исходный порядок.
+    budget = 1300 * 1024
+    keep = set()
+    failures = [i for i, s in enumerate(steps) if s["failed"]]
+    success = [i for i, s in enumerate(steps) if not s["failed"]]
+    for i in failures + success[::-1]:
+        size = len(json.dumps(steps[i])) + 2
+        if size <= budget:
+            keep.add(i)
+            budget -= size
+    result = [item for i, item in enumerate(steps) if i in keep]
+    skipped = len(steps) - len(keep) + sum(item.get("omitted", 0) for item in steps)
+    if skipped:
+        result.insert(0, dict(message=f"Пропущено этапов по размеру отчёта: {skipped}", failed=False, ms=None))
+    return result
 
 
-def command_name(args):
-    # Никогда не сериализуем окружение, ввод и логин владельца.
-    if "--login" in args:
-        args = args[:args.index("--login")]
-    return " ".join(map(str, args))
+def command_output(args, data):
+    if not data:
+        return ""
+    if args[0] == "systemd-run":
+        return f"ответ установщика передан отдельно, {len(data)} байт"
+    if args[0] == "curl":
+        return f"получено {len(data)} байт, SHA-256 {hashlib.sha256(data).hexdigest()}"
+    if args[0] == "docker" and args[2:3] == ("logs",):
+        return f"журнал контейнера обработан отдельно, {len(data)} байт"
+    # У inspect берём факты проверки, без окружения контейнера и чужих журналов.
+    if args[0] == "docker" and "inspect" in args and any(a in args for a in (
+            "{{json .}}", "{{json .State}}", "{{json .Labels}}")):
+        try:
+            obj = json.loads(data)
+            if "{{json .Labels}}" in args:
+                return "io.mywork.installation=" + str((obj or {}).get("io.mywork.installation"))
+            state = obj if "{{json .State}}" in args else obj.get("State", {})
+            facts = {k: obj[k] for k in ("Id", "Name", "Image", "Created", "RestartCount") if k in obj}
+            facts["State"] = {k: state[k] for k in ("Status", "Running", "Pid", "ExitCode", "Error", "OOMKilled",
+                                                  "StartedAt", "FinishedAt") if k in state}
+            facts["Health"] = (state.get("Health") or {}).get("Status")
+            facts["Ports"] = (obj.get("NetworkSettings") or {}).get("Ports")
+            return json.dumps(facts, ensure_ascii=False)
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            return f"не удалось разобрать ответ Docker, {len(data)} байт"
+    return data.decode(errors="replace")
 
 
 def access_denied(command):
@@ -122,7 +153,18 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
         Operation.require_docker()
         # У root может быть выбран удалённый контекст.
         args = ("docker", "--host=unix:///var/run/docker.sock", *args[1:])
-    label = command_name(args)
+    label = " ".join(map(str, args))
+
+    def report(reason, output):
+        text = f"{label} · {reason}"
+        stdout = command_output(args, getattr(output, "stdout", None))
+        stderr = getattr(output, "stderr", None)
+        if stdout:
+            text += "\nstdout · " + stdout
+        if stderr:
+            text += "\nstderr · " + stderr.decode(errors="replace")
+        return text
+
     try:
         result = subprocess.run(
             args, stdin=subprocess.DEVNULL if stdin is None else None, input=stdin,
@@ -131,22 +173,20 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
                  "DEBIAN_FRONTEND": "noninteractive", **(env or {})},
             timeout=timeout, check=True,
         )
-        record(f"{label} · код выхода 0", started=started)
+        record(report("код выхода 0", result), started=started)
         return result.stdout
     except (OSError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
             if (args[:2] == ("systemctl", "show") and exc.returncode == 4
                     and b"LoadState=not-found" in (exc.stdout or b"").splitlines()):
-                record(f"{label} · код выхода 4 · служба отсутствует", started=started)
+                record(report("код выхода 4 · служба отсутствует", exc), started=started)
                 return exc.stdout
             reason = f"код выхода {exc.returncode}"
         elif isinstance(exc, subprocess.TimeoutExpired):
             reason = f"тайм-аут {timeout} с"
         else:
-            reason = diagnostic(str(exc), stdin)
-        stderr = getattr(exc, "stderr", None) or b""
-        detail = diagnostic(stderr.decode(errors="replace"), stdin)
-        record(f"{label} · {reason} · stderr: {detail}", True, started)
+            reason = f"{type(exc).__name__} · {exc}"
+        record(report(reason, exc), True, started)
         denied = isinstance(exc, PermissionError) or (
             isinstance(exc, subprocess.CalledProcessError) and access_denied(args[0]))
         raise Failure("permission" if denied else error) from None
@@ -181,7 +221,7 @@ def read(path, error="request", limit=65536):
             return data
     except OSError as exc:
         if path.name != "mywork-health.json":
-            record(f"Чтение файла · {diagnostic(str(exc))}", True)
+            record(f"Чтение файла · {exc}", True)
         raise Failure(error) from None
 
 
@@ -221,7 +261,7 @@ def port_free(port, *, required=False):
             sock.bind(("0.0.0.0", port))
         return True
     except OSError as exc:
-        record(f"bind 0.0.0.0:{port} · {diagnostic(str(exc))}", required)
+        record(f"bind 0.0.0.0:{port} · {exc}", required)
         return False
 
 
@@ -1113,16 +1153,19 @@ class Operation:
                 record(f"{label} · /api/v1/server-info · HTTP {response.status}", response.status != 200, started)
                 if response.status == 200:
                     info = parse(response.read(65536), "verify")
-                    require(info.get("app") == "mw" and info.get("version") == self.config["version"]
-                            and info.get("vps_id") == self.state["install_id"]
-                            and info.get("auth_required") is True and info.get("has_users") is True, "verify")
+                    expected = dict(app="mw", version=self.config["version"], vps_id=self.state["install_id"],
+                                    auth_required=True, has_users=True)
+                    actual = {k: info.get(k) for k in expected}
+                    matches = actual == expected and actual["auth_required"] is True and actual["has_users"] is True
+                    record(f"{label} · ожидалось {expected} · получено {actual}", not matches, started)
+                    require(matches, "verify")
                     connection.request("GET", "/api/v1/about")
                     status = connection.getresponse().status
                     record(f"{label} · /api/v1/about · HTTP {status}, ожидался 401", status != 401, started)
                     require(status == 401, "verify")
                     return
             except (OSError, http.client.HTTPException) as exc:
-                record(f"{label} · {diagnostic(str(exc))}", True, started)
+                record(f"{label} · {exc}", True, started)
             finally:
                 connection.close()
             if attempt < 29:
@@ -1353,12 +1396,13 @@ class Operation:
                         record(f"{label} · некорректный JSON", True, started)
                         raise
                     matches = actual == self.state["install_id"]
-                    record(f"{label} · мастерская " + ("подтверждена" if matches else "не совпадает"),
+                    record(f"{label} · мастерская " + ("подтверждена" if matches else "не совпадает")
+                           + f" · ожидалось {self.state['install_id']} · получено {actual}",
                            not matches, started)
                     if not matches:
                         raise Failure("proxy", issue("https_local", "identity", label))
         except (OSError, ValueError, http.client.HTTPException) as exc:
-            record(f"{label} · {stage} · {type(exc).__name__} · {diagnostic(str(exc))}", True, started)
+            record(f"{label} · {stage} · {type(exc).__name__} · {exc}", True, started)
             if isinstance(exc, ssl.SSLCertVerificationError) and getattr(exc, "verify_code", None) == 10:
                 raise Failure("certificate", issue("certificate", "expired", label)) from None
             code = {"TCP": "tcp", "TLS": "tls", "ответ HTTP": "http"}.get(stage, "certificate")
@@ -1570,6 +1614,12 @@ class Operation:
         self.reply.clear()
         self.pending = None
         self.listeners.clear()
+
+        def snapshot(when):
+            fields = ("state", "step", "public", "api_port", "tls_port", "proxy", "https_status", "rollback")
+            record(f"{when} {action} · " + " · ".join(f"{k}={self.state[k]}" for k in fields if k in self.state))
+
+        snapshot("До")
         try:
             self.execute_checked(action)
         except Failure as exc:
@@ -1577,6 +1627,8 @@ class Operation:
                 self.reply.get("inspection", {})["docker"] = exc.cause["code"]
             self.reply.setdefault("issue", exc.cause or issue(action, str(exc), self.state["state"]))
             raise
+        finally:
+            snapshot("После")
 
     def execute_checked(self, action):
         if action in ("inspect", "status"):
@@ -1723,7 +1775,7 @@ def main():
                          "--property=UMask=0077", "--property=RuntimeMaxSec=4h",
                          "/usr/bin/python3", "-I", "-B", script, "_run", command, timeout=14500)
             reply = parse(output, "internal")
-            reply.setdefault("steps", []).extend(steps)
+            reply.setdefault("steps", []).extend(report_steps())
             print(json.dumps(reply))
             return 0 if reply["ok"] else 1
         if command == "_run":
@@ -1737,10 +1789,11 @@ def main():
         error = str(exc)
         cause = exc.cause
     except OSError as exc:
-        record(diagnostic(str(exc)), True)
+        record(str(exc), True)
         error = "disk" if exc.errno == errno.ENOSPC else "internal"
-    except Exception as exc:
-        record(f"{type(exc).__name__} · причина не передана", True)
+    except Exception:
+        import traceback
+        record(traceback.format_exc(), True)
         error = "internal"
     if operation:
         reply = operation.status(error)
@@ -1750,7 +1803,7 @@ def main():
                      api_port=8080, tls_port=8443, free_bytes=0, report=None)
     if error:
         reply.setdefault("issue", cause or issue(reply["step"], error, reply["state"]))
-    reply["steps"] = steps
+    reply["steps"] = report_steps()
     print(json.dumps(reply))
     return 0 if sys.argv[1:2] == ["_run"] or reply["ok"] else 1
 

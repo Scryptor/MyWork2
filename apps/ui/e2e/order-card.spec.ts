@@ -866,6 +866,8 @@ test('журнал сохраняет отказ записи удалённог
 	await expect(save).toBeEnabled();
 	const text = await page.getByLabel('Содержимое файла').inputValue();
 	expect(text).toContain('Последняя проблема');
+	expect(text).toContain('Все разделы · Вся история');
+	expect(text).toMatch(/личные данные.*Не пересылайте/);
 	expect(text).toContain('/orders/' + order.id);
 	expect(text).toMatch(/HTTP 4\d\d/);
 	expect(text).toContain('Сервер ·');
