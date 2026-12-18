@@ -1,4 +1,5 @@
 //! Локальный журнал рабочего места.
+pub(crate) mod save;
 pub(crate) mod transcript;
 use crate::{locked, network::Network};
 use mw_api::support_store::Archive;

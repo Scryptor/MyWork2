@@ -48,7 +48,11 @@
 	let selected = $state<SupportSection>('all');
 	let period = $state<SupportPeriod>('history');
 	let report = $state.raw<ReturnType<typeof supportReport> | null>(null);
-	let result = $state<'download' | 'copied' | 'copyFailed' | 'saveFailed' | null>(null);
+	let result = $state<
+		'download' | 'copied' | 'copyFailed' | 'saveFailed' | 'saved' | 'writeFailed' | null
+	>(null);
+	let saveDetail = $state('');
+	let saving = $state(false);
 	let preview = $state<HTMLTextAreaElement>();
 	let feedback = $state<HTMLDivElement>();
 	let action = 0;
@@ -184,14 +188,34 @@
 		}
 	}
 
-	function save() {
-		if (!report) return;
-		action++;
+	async function save() {
+		const current = report;
+		if (!current || saving) return;
+		const attempt = ++action;
+		result = null;
+		const native = isTauri() && '__MW_SUPPORT_SAVE__' in window;
 		try {
-			downloadText(report.name, report.text);
-			result = 'download';
-		} catch {
-			result = 'saveFailed';
+			if (!native) {
+				downloadText(current.name, current.text);
+				result = 'download';
+				return;
+			}
+			saving = true;
+			const { invoke } = await import('@tauri-apps/api/core');
+			if (report !== current || attempt !== action) return;
+			const path = await invoke<string | null>('support_save', {
+				name: current.name,
+				text: current.text
+			});
+			if (report !== current || attempt !== action || !path) return;
+			saveDetail = path;
+			result = 'saved';
+		} catch (error) {
+			if (report !== current || attempt !== action) return;
+			saveDetail = native ? String(error) : '';
+			result = native ? 'writeFailed' : 'saveFailed';
+		} finally {
+			saving = false;
 		}
 	}
 </script>
@@ -250,7 +274,11 @@
 			<p class="limits">{t.limits}</p>
 			{#if result}
 				<div bind:this={feedback}>
-					{#if result === 'saveFailed' || result === 'copyFailed'}
+					{#if result === 'saved' || result === 'writeFailed'}
+						<Callout tone={result === 'saved' ? 'info' : 'warning'} title={t[result]}>
+							<p>{saveDetail}</p>
+						</Callout>
+					{:else if result === 'saveFailed' || result === 'copyFailed'}
 						<Callout tone="warning">{t[result]}</Callout>
 					{:else}
 						<Callout tone="info" title={result === 'copied' ? t.copied : report.name}>
@@ -264,7 +292,9 @@
 
 	{#snippet footer()}
 		<Button disabled={busy} icon={Copy} onclick={copy}>{t.copy}</Button>
-		<Button disabled={busy} icon={Download} variant="primary" onclick={save}>{t.save}</Button>
+		<Button disabled={busy || saving} icon={Download} variant="primary" onclick={save}
+			>{t.save}</Button
+		>
 	{/snippet}
 </Dialog>
 

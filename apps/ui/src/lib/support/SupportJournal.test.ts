@@ -96,6 +96,57 @@ it('без связи скачивает и копирует точно прос
 	expect(fetch).not.toHaveBeenCalled();
 });
 
+it('на Mac сохраняет открытый снимок через системное окно даже при недоступном архиве', async () => {
+	const user = userEvent.setup();
+	vi.stubGlobal('__MW_SUPPORT_SAVE__', true);
+	const invoke = vi.fn().mockImplementation(async (command: string) => {
+		if (command === 'support_save') return '/tmp/Мой журнал.txt';
+		throw new Error('offline');
+	});
+	vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+	const blob = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	const save = button('Сохранить журнал (.txt)');
+	await waitFor(() => expect(save).toBeEnabled());
+	const shown = preview().value;
+	recordSupport('qrIssued');
+	await user.click(save);
+	expect(invoke).toHaveBeenLastCalledWith(
+		'support_save',
+		{
+			name: expect.stringMatching(/^MyWork-\d{4}-\d{2}-\d{2}-\d{4}\.txt$/),
+			text: shown
+		},
+		undefined
+	);
+	expect(await screen.findByText('/tmp/Мой журнал.txt')).toBeVisible();
+	expect(blob).not.toHaveBeenCalled();
+});
+
+it('отмена на Mac не сообщает об успехе, отказ показывает причину и сохраняет текст', async () => {
+	const user = userEvent.setup();
+	vi.stubGlobal('__MW_SUPPORT_SAVE__', true);
+	const invoke = vi
+		.fn()
+		.mockResolvedValue({ entries: [], os: 'macos', version: '0.2.4', run: 'new' });
+	vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	const save = button('Сохранить журнал (.txt)');
+	await waitFor(() => expect(save).toBeEnabled());
+	const shown = preview().value;
+	invoke.mockResolvedValueOnce(null).mockRejectedValueOnce('Файл уже есть');
+	await user.click(save);
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(invoke).toHaveBeenLastCalledWith('support_save', expect.anything(), undefined);
+	expect(screen.queryByText(/Журнал сохранён|Загрузка началась/)).toBeNull();
+	await user.click(save);
+	expect(await screen.findByText(/Файл уже есть/)).toBeVisible();
+	expect(button('Скопировать текст')).toBeEnabled();
+	expect(preview().value).toBe(shown);
+});
+
 it('ошибка скачивания оставляет возможность скопировать текст', async () => {
 	const user = userEvent.setup();
 	vi.stubGlobal('__TAURI_INTERNALS__', {});

@@ -12,6 +12,7 @@
 		"dialog:allow-open",
 		"allow-support-append",
 		"allow-support-read",
+		"allow-support-save",
 		"allow-list-printers",
 		"allow-print-format",
 		"allow-printer-dpi",

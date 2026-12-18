@@ -155,6 +155,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             support::support_append,
             support::support_read,
+            support::save::support_save,
             print::list_printers,
             print::print_format,
             print::printer_dpi,
@@ -305,6 +306,10 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         ),
         None => builder,
     };
+    // В WebKit запрос доступа к «Загрузкам» может блокировать поток окна.
+    // Сохранение доступно даже при ошибке чтения архива рабочего места.
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script("window.__MW_SUPPORT_SAVE__ = true;");
     let window = builder
         .visible(false)
         .on_navigation(move |to| match navigation::navigation(to, &origin) {
@@ -616,6 +621,7 @@ mod tests {
                 "dialog:allow-open",
                 "allow-support-append",
                 "allow-support-read",
+                "allow-support-save",
                 "allow-list-printers",
                 "allow-print-format",
                 "allow-printer-dpi",
