@@ -155,13 +155,22 @@ impl Reply {
             issue.record(action);
         }
         if let Some(view) = &self.https {
+            let inspected = action == "diagnose" && self.ok && !self.busy;
             if let Some(issue) = &view.issue
                 && Some(issue) != self.issue.as_ref()
             {
-                issue.record("HTTPS на сервере");
+                if inspected && view.local != "failed" {
+                    issue.history("HTTPS на сервере");
+                } else {
+                    issue.record("HTTPS на сервере");
+                }
             }
             if let Some(issue) = &view.rollback_issue {
-                issue.record("Откат HTTPS");
+                if inspected {
+                    issue.history("Откат HTTPS");
+                } else {
+                    issue.record("Откат HTTPS");
+                }
             }
             if let Some(issue) = &view.archive_issue {
                 issue.record("Возврат мастерской");

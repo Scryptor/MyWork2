@@ -18,6 +18,7 @@
 		primaryProblem,
 		type Attempt,
 		snapshot,
+		reportEntries,
 		problems,
 		type Snapshot,
 		supportReport,
@@ -98,46 +99,61 @@
 		selected = next;
 		result = null;
 		busy = true;
-		function render(source: Snapshot) {
-			data = { ...source };
+		pinned = !!selection;
+		period = range ?? 'history';
+		function issueFor(source: Snapshot) {
+			if (selection) return primaryProblem(source, selection)?.id;
 			const candidates = problems(source, next);
-			pinned = !!selection;
-			period = range ?? 'history';
-			issue = selection
-				? primaryProblem(source, selection)?.id
-				: (candidates.find((e) => e.id === choice)?.id ??
-					candidates.find((e) => e.section === section)?.id ??
-					candidates[0]?.id);
-			report = supportReport(next, period, version, source, issue, undefined, selection);
-			return report;
+			return (
+				candidates.find((e) => e.id === choice)?.id ??
+				candidates.find((e) => e.section === section)?.id ??
+				candidates[0]?.id
+			);
+		}
+		function render(source: Snapshot, details?: Map<string, string[]>) {
+			data = source;
+			issue = issueFor(source);
+			report = supportReport(next, period, version, source, issue, details, selection);
 		}
 		render(local);
+		let source = local;
+		let privileged = false;
 		try {
 			if (publicPhonePage()) return;
 			if (isTauri()) {
+				// Не меняем снимок сеанса и не показываем архив других сотрудников,
+				// пока сервер собирает подробности и повторно проверяет права.
+				source = { ...local, notices: [...local.notices] };
 				const read = new AbortController();
 				const timer = setTimeout(() => read.abort(), 4500);
 				try {
-					await Promise.race([
-						desktopHistory(local, AbortSignal.any([signal, read.signal])),
-						new Promise<never>((_, reject) =>
-							read.signal.addEventListener('abort', () => reject(new Error()))
-						)
-					]);
+					privileged =
+						(await Promise.race([
+							desktopHistory(source, AbortSignal.any([signal, read.signal])),
+							new Promise<never>((_, reject) =>
+								read.signal.addEventListener('abort', () => reject(new Error()))
+							)
+						])) ?? true;
 				} catch {
-					local.notices.push('Архив компьютера недоступен.');
+					source.notices.push('Архив компьютера недоступен.');
 				} finally {
 					clearTimeout(timer);
 				}
 			}
 			if (signal.aborted) return;
-			const shown = render(local);
-			if (shown.selected.some((e) => e.failed && e.requestId)) {
-				const { messages, notices } = await serverDetails(shown.selected, signal);
+			const { selected: events } = reportEntries(next, period, source, issueFor(source), selection);
+			if (events.some((e) => e.failed && e.requestId)) {
+				const { messages, notices, denied } = await serverDetails(events, signal);
 				if (signal.aborted) return;
-				local.notices.push(...notices);
-				report = supportReport(next, period, version, local, issue, messages, selection);
-			}
+				if (denied && privileged) {
+					source = local;
+					source.notices.push(
+						'Доступ к архиву других сеансов не подтверждён. Показаны события текущего сеанса.'
+					);
+				}
+				source.notices.push(...notices);
+				render(source, messages);
+			} else if (source !== local) render(source);
 		} catch {
 			if (!signal.aborted) {
 				local.notices.push('Не удалось собрать подробности. Показаны доступные записи.');

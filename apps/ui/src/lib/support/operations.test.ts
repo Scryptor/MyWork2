@@ -552,3 +552,69 @@ it('показывает выбранный при установке адрес
 	expect(messages[2]).toContain('config=null');
 	expect(messages[3]).toContain('port=null');
 });
+
+it('сохраняет в локальном журнале текст, место и подсказки диагностики Typst', async () => {
+	const diagnostics = [
+		{
+			place: { block: [5, 1, 2], line: 47, column: 9 },
+			message: 'unknown variable: token_123456',
+			hints: ['did you mean total?']
+		},
+		{ place: null, message: 'Ошибка без привязки к блоку', hints: [] }
+	];
+	vi.stubGlobal(
+		'fetch',
+		vi
+			.fn()
+			.mockResolvedValue(
+				Response.json(
+					{ code: 'validation', message: 'Ошибка в своём Typst-коде', fields: [], diagnostics },
+					{ status: 422 }
+				)
+			)
+	);
+	await expect(request('POST', '/preview')).rejects.toMatchObject({ status: 422 });
+	const { text } = supportReport();
+	for (const part of [
+		'unknown variable: token_123456',
+		'5.1.2',
+		'строка 47',
+		'столбец 9',
+		'did you mean total?',
+		'Ошибка без привязки к блоку'
+	])
+		expect(text).toContain(part);
+});
+
+it('при успешном осмотре со старой причиной VPS отличает её от новой ошибки с рабочего места', async () => {
+	const old = {
+		source: 'server',
+		resource: '8443',
+		code: 'occupied',
+		stage: 'port',
+		checked_at: 12
+	};
+	const status = {
+		workstation: 'unchecked',
+		problem: 'publish_failed',
+		ssh_checked: true,
+		issue: old,
+		https: { revision: '01', status: 'off', local: 'unchecked', issue: old, rollback: 'ok' }
+	};
+	mockIPC((_cmd, args) => ({ ...status, support_id: (args as { supportId: string }).supportId }));
+	await desktopCommand('vps_https', { action: { kind: 'diagnose' } });
+	const archived = supportReport().selected.at(-1)!;
+	expect(archived.failed).toBe(false);
+	expect(archived.message).toContain('Сохранённая причина');
+	expect(archived.message).toContain('occupied');
+	status.workstation = 'failed';
+	status.issue = {
+		source: 'workstation',
+		resource: '192.0.2.15:18443',
+		code: 'timeout',
+		stage: 'tcp',
+		checked_at: 15
+	};
+	await desktopCommand('vps_https', { action: { kind: 'diagnose' } });
+	expect(supportReport().selected.at(-1)?.failed).toBe(true);
+});

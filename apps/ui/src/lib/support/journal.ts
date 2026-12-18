@@ -282,16 +282,14 @@ export function primaryProblem(data: Snapshot, attempt: Attempt) {
 	);
 }
 
-export function supportReport(
-	section: SupportSection = 'all',
-	period: SupportPeriod = 'history',
-	version?: string,
-	data = snapshot(),
+export function reportEntries(
+	section: SupportSection,
+	period: SupportPeriod,
+	data: Snapshot,
 	issue?: string,
-	details?: Map<string, string[]>,
 	attempt?: Attempt
 ) {
-	const { at, notices } = data;
+	const { at } = data;
 	const pinned = period === 'failure' ? attempt : undefined;
 	const latest = pinned
 		? primaryProblem(data, pinned)
@@ -303,6 +301,19 @@ export function supportReport(
 			return e.run === run || (!!data.nativeRun && e.run === data.nativeRun);
 		return at - e.at <= (period === 'recent' ? 900000 : period === 'day' ? day : 7 * day);
 	});
+	return { pinned, latest, selected };
+}
+export function supportReport(
+	section: SupportSection = 'all',
+	period: SupportPeriod = 'history',
+	version?: string,
+	data = snapshot(),
+	issue?: string,
+	details?: Map<string, string[]>,
+	attempt?: Attempt
+) {
+	const { at, notices } = data;
+	const { pinned, latest, selected } = reportEntries(section, period, data, issue, attempt);
 	const lines = [t.header, t.privacy, t.deviceTime + ' — ' + stamp(at)];
 	if (
 		typeof version === 'string' &&
@@ -334,7 +345,9 @@ export function supportReport(
 	}
 	return {
 		name: 'MyWork-' + stamp(at).slice(0, 16).replace(' ', '-').replace(':', '') + '.txt',
-		text: lines.join('\n'),
+		// Поле просмотра HTML использует LF. Копия и файл берут тот же
+		// снимок текста, исходные сообщения в архиве остаются без изменений.
+		text: lines.join('\n').replace(/\r\n?/g, '\n'),
 		selected
 	};
 }

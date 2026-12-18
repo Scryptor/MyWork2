@@ -126,14 +126,32 @@ export function commandResult(command: string, value: unknown) {
 	return parts.filter(Boolean).join(' · ');
 }
 
-export function httpsDetails(status: Partial<VpsStatus>) {
+export function httpsDetails(status: Partial<VpsStatus>, diagnose = false) {
 	// После потери ответа в профиле могут оставаться сведения прошлого осмотра.
 	const https = status.https?.revision === null ? undefined : status.https;
+	const issue = status.issue;
+	const saved =
+		diagnose &&
+		status.workstation !== 'failed' &&
+		https?.local !== 'failed' &&
+		issue &&
+		[https?.issue, https?.rollback_issue].some(
+			(old) =>
+				old &&
+				old.source === issue.source &&
+				old.stage === issue.stage &&
+				old.code === issue.code &&
+				old.resource === issue.resource &&
+				old.checked_at === issue.checked_at &&
+				old.expected === issue.expected &&
+				old.actual === issue.actual
+		);
 	const failed =
-		!!status.issue ||
-		status.workstation === 'failed' ||
-		https?.local === 'failed' ||
-		https?.rollback === 'failed';
+		!saved &&
+		(!!issue ||
+			status.workstation === 'failed' ||
+			https?.local === 'failed' ||
+			https?.rollback === 'failed');
 	const fields = [
 		['route', status.route],
 		['workstation', status.workstation],
@@ -141,7 +159,7 @@ export function httpsDetails(status: Partial<VpsStatus>) {
 		['local', https?.local],
 		['rollback', https?.rollback],
 		['problem', failed ? status.problem : null],
-		['проверка', status.issue ? JSON.stringify(status.issue) : null],
+		[saved ? 'Сохранённая причина' : 'проверка', issue ? JSON.stringify(issue) : null],
 		['публикация', https ? JSON.stringify(https) : null]
 	];
 	const details = fields

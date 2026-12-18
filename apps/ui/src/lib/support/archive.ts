@@ -14,6 +14,7 @@ import {
 const key = 'mw.support.v2';
 interface Archive {
 	entries: Entry[];
+	privileged?: boolean;
 	notice: string | null;
 	os: string;
 	version: string;
@@ -160,7 +161,7 @@ export function startJournal() {
 export async function desktopHistory(data: Snapshot, signal: AbortSignal) {
 	const { invoke } = await import('@tauri-apps/api/core');
 	if (signal.aborted) return;
-	const { entries, notice, version, os, run } = await invoke<Archive>('support_read', {
+	const { entries, notice, version, os, run, privileged } = await invoke<Archive>('support_read', {
 		token: getToken()
 	});
 	if (signal.aborted) return;
@@ -172,4 +173,6 @@ export async function desktopHistory(data: Snapshot, signal: AbortSignal) {
 	data.nativeRun = run;
 	data.notices.push('Клиент ' + version + ' · ' + os);
 	if (notice) data.notices.push(notice);
+	// Старые версии не различали данные сеанса и архив администратора.
+	return privileged !== false;
 }

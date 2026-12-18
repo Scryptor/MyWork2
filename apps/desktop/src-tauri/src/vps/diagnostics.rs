@@ -1,9 +1,39 @@
 //! Операция сохраняется в профиле. У каждого запуска свои номер и длительность.
 use super::{Action, Route, Status, Workstation};
 use crate::support::HttpsContext;
-use std::{fmt::Display, future::Future, time::Instant};
+use std::{cell::RefCell, fmt::Display, future::Future, time::Instant};
 
-tokio::task_local! { static ATTEMPT: String; }
+struct Attempt {
+    label: String,
+    interrupted: RefCell<Option<HttpsContext>>,
+}
+
+tokio::task_local! { static ATTEMPT: Attempt; }
+
+// При обрыве SSH команда может вернуть только код ошибки, без Status.
+// Запоминаем подтверждённые факты в контексте текущей задачи.
+pub(super) fn remember_profile(profile: &super::Profile) {
+    let _ = ATTEMPT.try_with(|attempt| {
+        if let Some(context) = attempt.interrupted.borrow_mut().as_mut() {
+            let previous = if profile.support_id == crate::support::operation() {
+                &profile.previous_support_id
+            } else {
+                &profile.support_id
+            };
+            if previous.is_some() {
+                context.previous.clone_from(previous);
+            }
+        }
+    });
+}
+
+pub(super) fn remember_issue(issue: &super::Issue) {
+    let _ = ATTEMPT.try_with(|attempt| {
+        if let Some(context) = attempt.interrupted.borrow_mut().as_mut() {
+            context.cause = Some(Box::new(issue.clone()));
+        }
+    });
+}
 
 // Номер запроса интерфейса нужен только для журнала. По нему нельзя выбирать профиль.
 pub(super) fn request_id<'a>(support: Option<&'a str>, profile: &'a str) -> &'a str {
@@ -48,7 +78,7 @@ pub(super) fn attempt<'a, T: 'a>(
     name: &'a str,
     work: impl Future<Output = Result<T, String>> + 'a,
 ) -> impl Future<Output = Result<T, String>> + 'a {
-    attempt_with(id, name, work, |_| None)
+    attempt_with(id, name, None, work, |_| None)
 }
 
 // Команда может вернуть готовую мастерскую, хотя HTTPS не прошёл проверку.
@@ -59,7 +89,7 @@ pub(super) fn https_attempt<'a>(
     action: Action,
     work: impl Future<Output = Result<Status, String>> + 'a,
 ) -> impl Future<Output = Result<Status, String>> + 'a {
-    attempt_with(id, name, work, move |status| {
+    attempt_with(id, name, Some(action), work, move |status| {
         if action == Action::OpenSsh {
             return None;
         }
@@ -75,8 +105,16 @@ pub(super) fn https_attempt<'a>(
         };
         let mut summary = format!("Маршрут {route} · HTTPS с рабочего места {workstation}");
         let mut failed = status.workstation == Workstation::Failed;
+        let mut saved = false;
         if let Some(h) = status.https.as_ref().filter(|h| h.revision().is_some()) {
-            failed |= h.local == "failed" || h.rollback == "failed";
+            // При успешном осмотре VPS возвращает и причину прежнего отката.
+            saved = action == Action::Diagnose
+                && !failed
+                && h.local != "failed"
+                && status.issue.as_deref().is_some_and(|issue| {
+                    Some(issue) == h.issue.as_ref() || Some(issue) == h.rollback_issue.as_ref()
+                });
+            failed |= h.local == "failed" || (h.rollback == "failed" && !saved);
             summary.push_str(&format!(
                 " · публикация {} · HTTPS на сервере {} · откат {}",
                 h.status, h.local, h.rollback
@@ -85,7 +123,14 @@ pub(super) fn https_attempt<'a>(
         if status.support_id.as_deref() == Some(id)
             && let Some(issue) = &status.issue
         {
-            failed = true;
+            if saved {
+                summary.push_str(&format!(
+                    " · Сохранённая причина · {} (Unix)",
+                    issue.checked_at
+                ));
+            } else {
+                failed = true;
+            }
             summary.push_str(&format!(
                 " · {} {}/{}",
                 issue.source, issue.stage, issue.code
@@ -99,7 +144,11 @@ pub(super) fn https_attempt<'a>(
             } else {
                 status.support_id.clone()
             },
-            cause: if current { status.issue.clone() } else { None },
+            cause: if current && !saved {
+                status.issue.clone()
+            } else {
+                None
+            },
         };
         Some((failed, summary, context))
     })
@@ -108,6 +157,7 @@ pub(super) fn https_attempt<'a>(
 fn attempt_with<'a, T: 'a>(
     id: &'a str,
     name: &'a str,
+    action: Option<Action>,
     work: impl Future<Output = Result<T, String>> + 'a,
     outcome: impl FnOnce(&T) -> Option<(bool, String, HttpsContext)> + 'a,
 ) -> impl Future<Output = Result<T, String>> + 'a {
@@ -117,9 +167,21 @@ fn attempt_with<'a, T: 'a>(
             return work.await;
         }
         let label = format!("{name} {}", &id[..8]);
+        // При первой публикации внешний контекст принадлежит установке.
+        let interrupted = action
+            .filter(|a| *a != Action::OpenSsh)
+            .map(|action| HttpsContext {
+                action: action.name().to_owned(),
+                previous: crate::support::operation().filter(|outer| outer != id),
+                cause: None,
+            });
+        let attempt = Attempt {
+            label,
+            interrupted: RefCell::new(interrupted),
+        };
         crate::support::scope(
             id,
-            ATTEMPT.scope(label, async {
+            ATTEMPT.scope(attempt, async {
                 let start = Instant::now();
                 record(false, "Начало");
                 let result = work.await;
@@ -131,7 +193,16 @@ fn attempt_with<'a, T: 'a>(
                         }
                         None => record(false, format!("выполнено · {elapsed} мс")),
                     },
-                    Err(error) => record(error != "cancelled", format!("{error} · {elapsed} мс")),
+                    Err(error) => {
+                        let context = ATTEMPT.with(|a| a.interrupted.take());
+                        if let Some(context) = context {
+                            let previous = context.previous.as_deref().unwrap_or("—");
+                            let message = format!("Действие HTTPS прервано · {error} · предыдущая попытка {previous} · {elapsed} мс");
+                            emit(error != "cancelled", message, Some(context));
+                        } else {
+                            record(error != "cancelled", format!("{error} · {elapsed} мс"));
+                        }
+                    }
                 }
                 result
             }),
@@ -157,7 +228,7 @@ fn emit(failed: bool, message: String, context: Option<HttpsContext>) {
     }
     if let Some(id) = crate::support::operation() {
         let message = ATTEMPT
-            .try_with(|tag| format!("{tag} · {message}"))
+            .try_with(|tag| format!("{} · {message}", tag.label))
             .unwrap_or(message);
         if let Some(context) = context {
             crate::support::https_result(&id, failed, &message, context);

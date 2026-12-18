@@ -9,6 +9,7 @@ export async function serverDetails(selected: Entry[], signal: AbortSignal) {
 	].reverse();
 	const messages = new Map<string, string[]>();
 	const notices: string[] = [];
+	let denied = false;
 	try {
 		for (let i = 0; i < ids.length; i += 100) {
 			if (signal.aborted) break;
@@ -29,14 +30,15 @@ export async function serverDetails(selected: Entry[], signal: AbortSignal) {
 		if (messages.size < ids.length) notices.push('По части запросов у сервера нет сведений.');
 	} catch (error) {
 		const status = error instanceof ApiError ? error.status : 0;
-		if (status === 403 || status === 401 || signal.aborted) messages.clear();
+		denied = status === 403 || status === 401;
+		if (denied || signal.aborted) messages.clear();
 		notices.push(
-			status === 403 || status === 401
+			denied
 				? 'Нет доступа к подробностям сервера.'
 				: status === 404 || status === 405
 					? 'Сервер не поддерживает выгрузку подробностей.'
 					: 'Подробности сервера недоступны.'
 		);
 	}
-	return { messages, notices };
+	return { messages, notices, denied };
 }

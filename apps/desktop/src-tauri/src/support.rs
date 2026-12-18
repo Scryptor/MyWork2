@@ -114,6 +114,7 @@ struct Stored {
 #[derive(Serialize)]
 pub(crate) struct Report {
     entries: Vec<Entry>,
+    privileged: bool,
     notice: Option<String>,
     version: String,
     os: String,
@@ -439,6 +440,7 @@ pub(crate) async fn support_read(
         });
     Ok(Report {
         entries,
+        privileged: admin,
         notice,
         version: mw_server::product_version().to_owned(),
         os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),

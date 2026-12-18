@@ -357,3 +357,115 @@ it('запрашивает подробности всех отказов пар
 	expect(partial.messages.size).toBe(100);
 	expect(partial.notices[0]).toContain('недоступны');
 });
+
+it.each([401, 403])(
+	'после отзыва доступа %i с обрывом тела не показывает архив других сеансов и уже загруженные ответы',
+	async (status) => {
+		const { trace } = await import('./journal.js');
+		trace('app', 'Мой текущий сеанс');
+		const entries = Array.from({ length: 101 }, (_, i) => ({
+			id: String(i),
+			section: 'api',
+			operation: String(i),
+			at: Date.now() - 1000,
+			failed: true,
+			requestId: i.toString(16).padStart(32, '0'),
+			message: 'Другой сеанс ' + i
+		}));
+		vi.stubGlobal('__TAURI_INTERNALS__', {
+			invoke: vi.fn().mockResolvedValue({
+				entries,
+				notice: null,
+				privileged: true,
+				os: 'macOS',
+				version: '0.2.4',
+				run: 'new'
+			})
+		});
+		const last = Promise.withResolvers<Response>();
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					entries: [
+						{
+							request_id: entries.at(-1)!.requestId,
+							at_ms: Date.now(),
+							message: 'Подробности доступа'
+						}
+					]
+				})
+			)
+			.mockReturnValueOnce(last.promise);
+		vi.stubGlobal('fetch', fetch);
+		render(SupportJournal);
+		await userEvent.click(button('Журнал для поддержки'));
+		await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+		const during = preview().value;
+		last.resolve(
+			new Response(
+				new ReadableStream({
+					start(c) {
+						c.error(new Error('connection closed'));
+					}
+				}),
+				{ status }
+			)
+		);
+		await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
+		expect(preview().value).toContain('Нет доступа');
+		expect(preview().value).toContain('Мой текущий сеанс');
+		expect(preview().value).not.toMatch(/Другой сеанс|Подробности доступа/);
+		expect(during).not.toMatch(/Другой сеанс|Подробности доступа/);
+	}
+);
+
+it('без доступа к серверу сохраняет уже разрешённые местные события первой установки', async () => {
+	const { trace } = await import('./journal.js');
+	const id = '4'.repeat(32);
+	trace('api', 'Запрос без входа', true, id, id);
+	const entries = [
+		{
+			id: '2',
+			at: Date.now(),
+			section: 'vps',
+			operation: '3'.repeat(32),
+			failed: false,
+			message: 'Проба SSH первой установки'
+		}
+	];
+	vi.stubGlobal('__TAURI_INTERNALS__', {
+		invoke: vi
+			.fn()
+			.mockResolvedValue({ entries, privileged: false, os: 'macOS', version: '0.2.4', run: 'new' })
+	});
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
+	expect(preview().value).toContain('Нет доступа');
+	expect(preview().value).toContain('Проба SSH первой установки');
+});
+
+it('сохраняет в файле и буфере те же строки многострочной ошибки Windows, что в поле просмотра', async () => {
+	const { trace, snapshot } = await import('./journal.js');
+	const raw = 'Путь C:\\Заказы\\123-456\r\nОшибка: token=синтаксис\rкод выхода 5';
+	trace('app', raw, true);
+	const user = userEvent.setup();
+	const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+	let blob: Blob | undefined;
+	URL.createObjectURL = (value) => {
+		if (value instanceof Blob) blob = value;
+		return 'blob:test';
+	};
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+	render(SupportJournal);
+	await user.click(button('Журнал для поддержки'));
+	const shown = preview().value;
+	await user.click(button('Скопировать текст'));
+	await user.click(button('Сохранить журнал (.txt)'));
+	expect(await blob?.text()).toBe(shown);
+	expect(copy).toHaveBeenCalledWith(shown);
+	expect(shown).toContain('Путь C:\\Заказы\\123-456\nОшибка: token=синтаксис\nкод выхода 5');
+	expect(snapshot().entries.at(-1)?.message).toBe(raw);
+});

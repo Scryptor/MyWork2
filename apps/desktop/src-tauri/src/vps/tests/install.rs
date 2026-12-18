@@ -1299,3 +1299,76 @@ async fn diagnosis_includes_actual_services_times_outputs_and_skipped_check() {
         assert!(text.contains(part), "Пропуск: {part}");
     }
 }
+
+#[tokio::test]
+async fn interrupted_first_publication_keeps_installation_link_and_actual_error() {
+    let installation = "77".repeat(16);
+    let publication = "88".repeat(16);
+    let events = diagnostics::capture(async {
+        diagnostics::attempt(&installation, "Установка", async {
+            diagnostics::activated(false);
+            let result = diagnostics::https_attempt(
+                &publication,
+                "Публикация HTTPS",
+                Action::Publish,
+                async { Err("ssh_forwarding".into()) },
+            )
+            .await;
+            assert_eq!(result.err().as_deref(), Some("ssh_forwarding"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+    let error = events
+        .iter()
+        .find(|(fail, text)| *fail && text.contains("ssh_forwarding"))
+        .unwrap();
+    assert!(
+        error.1.contains(&installation) && error.1.contains("прервано"),
+        "{}",
+        error.1
+    );
+    assert!(!events.last().unwrap().0);
+}
+
+#[tokio::test]
+async fn successful_diagnosis_reports_saved_publication_failure_as_history() {
+    let mut p = active();
+    let previous = "ae".repeat(16);
+    p.link_attempt(&previous);
+    let attempt = "bc".repeat(16);
+    let mut reply = examined();
+    reply["https"]["issue"] = json!({"stage":"port","code":"occupied","source":"server","resource":"8443",
+        "checked_at":12,"expected":"free","actual":"nginx"});
+    let events = diagnostics::capture(async {
+        let view =
+            diagnostics::https_attempt(&attempt, "Доступ коллег", Action::Diagnose, async {
+                let reply: Reply = serde_json::from_value(reply).unwrap();
+                reply.record("diagnose");
+                p.accept_diagnosis(reply)?;
+                p.test_workstation().await;
+                Ok(p.status("ready"))
+            })
+            .await
+            .unwrap();
+        assert_eq!(view.issue.as_ref().unwrap().code, "occupied");
+        assert_eq!(view.previous_support_id, Some(previous.clone()));
+    })
+    .await;
+    let (failed, last) = events.last().unwrap();
+    assert!(
+        !failed
+            && last.contains("публикация off")
+            && last.contains("Сохранённая причина")
+            && last.contains("port/occupied"),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(failed, line)| *failed && line.contains("port/occupied")),
+        "{events:?}"
+    );
+}

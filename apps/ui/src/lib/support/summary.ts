@@ -32,9 +32,16 @@ type Stamp = (time: number) => string;
 
 function lastSuccess(entries: Entry[], failure: Entry, stamp: Stamp) {
 	const before = entries.slice(0, entries.indexOf(failure));
-	const step = before.findLast((e) => {
-		if (e.failed || e.httpsResult) return false;
+	// Структурированная причина приходит и после команд отката. Оболочка
+	// systemd-run может успешно доставить отчёт об отказе установщика.
+	const rollback = before.findLastIndex((e) =>
+		/Начат откат (публикации HTTPS|сертификата nginx)/.test(e.message.split('\n', 1)[0]!)
+	);
+	const step = before.findLast((e, index) => {
+		if (e.failed || e.httpsResult || (rollback >= 0 && index >= rollback)) return false;
 		const line = e.message.split('\n', 1)[0]!;
+		if (/(?:^| · )(?:systemd-run |Откат (?:публикации HTTPS|сертификата nginx))/.test(line))
+			return false;
 		// Начало запроса или снимок состояния сами по себе не доказывают успех.
 		if (e.section === 'vps')
 			return /код выхода 0\b|HTTP [23]\d\d|HTTP 401, ожидался 401|мастерская подтверждена|заверш[её]н|выполнено| · ok · /i.test(
@@ -72,10 +79,18 @@ function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
 				' · Подробная запись недоступна.'
 		);
 	} else if (outcome?.failed) lines.push('Причина отказа не подтверждена.');
-	const skipped = entries.findLast((e) =>
-		e.message.includes('HTTPS с рабочего места не проверялся')
+	// Публикация начинается с осмотра. Его пропуск теряет силу после
+	// следующего запроса с рабочего места в рамках этой же операции.
+	const lastCheck = entries.findLast((e) =>
+		/HTTPS с рабочего места (не проверялся|· )|Проверка · workstation · (tcp|tls|http|identity)\//.test(
+			e.message.split('\n', 1)[0]!
+		)
 	);
-	if (skipped) lines.push(skipped.message);
+	if (
+		lastCheck?.message.includes('HTTPS с рабочего места не проверялся') &&
+		!outcome?.message.match(/HTTPS с рабочего места (?:ok|failed)\b/)
+	)
+		lines.push(lastCheck.message);
 	else if (
 		outcome?.message.includes('публикация off') &&
 		outcome.message.includes('с рабочего места unchecked')

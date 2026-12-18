@@ -84,7 +84,7 @@ impl Profile {
             self.expected_certificate = None;
         }
         if let Some(issue) = h.issue.clone().or_else(|| h.rollback_issue.clone()) {
-            self.failure("publish_failed", issue);
+            self.report_failure("publish_failed", issue, h.local != "failed");
         }
         Ok(())
     }
@@ -538,6 +538,7 @@ impl Controller {
         if p.phase != Phase::Active {
             return Err("busy".into());
         }
+        diagnostics::remember_profile(&p);
         let review = self.begin_check(token, &mut p, net, selection.kind)?;
         let remote = self.remote(&p).await?;
         let access = Publication {

@@ -138,6 +138,23 @@ function describeFailure(data: unknown) {
 	if (Array.isArray(body.fields))
 		for (const field of body.fields)
 			if (field) parts.push([field.field, field.code, field.message].join(' · '));
+	if (Array.isArray(body.diagnostics)) {
+		for (const diagnostic of body.diagnostics) {
+			const place = diagnostic?.place;
+			if (place && Array.isArray(place.block))
+				parts.push(
+					'Typst · блок ' +
+						place.block.join('.') +
+						' · строка ' +
+						place.line +
+						' · столбец ' +
+						place.column
+				);
+			if (diagnostic?.message) parts.push(diagnostic.message);
+			if (Array.isArray(diagnostic?.hints))
+				for (const hint of diagnostic.hints) parts.push('Подсказка · ' + hint);
+		}
+	}
 	if (body.current_version != null) parts.push('Текущая версия ' + body.current_version);
 	if (body.permission) parts.push('Право ' + body.permission);
 	if (body.retry_after_secs != null) parts.push('Повтор через ' + body.retry_after_secs + ' с');
@@ -298,7 +315,13 @@ async function fail(
 	headers: Headers,
 	quiet = false
 ): Promise<never> {
-	const data = await readBody(response);
+	// Отказ в доступе к архиву действует уже с момента получения статуса.
+	// Прерванное чтение тела не превращает его в обычную потерю связи.
+	const data = await readBody(response).catch((error: unknown) => {
+		if (path === '/support/diagnostics' && (response.status === 401 || response.status === 403))
+			return undefined;
+		throw error;
+	});
 	const isBody = typeof data === 'object' && data !== null && 'code' in data;
 	const errorBody = isBody ? (data as ErrorBody) : null;
 	// Во время фонового запроса могли выйти или сменить пользователя в другой вкладке.

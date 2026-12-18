@@ -15,8 +15,16 @@ pub(crate) struct Issue {
 
 impl Issue {
     pub(super) fn record(&self, label: &str) {
+        self.record_as(label, true);
+    }
+
+    pub(super) fn history(&self, label: &str) {
+        self.record_as(&format!("Сохранённая причина · {label}"), false);
+    }
+
+    fn record_as(&self, label: &str, failed: bool) {
         super::diagnostics::record(
-            true,
+            failed,
             format!(
                 "{label} · {} · {}/{} · {} · ожидалось {} · получено {} · {} (Unix)",
                 self.source,
@@ -471,7 +479,16 @@ impl Profile {
     }
 
     pub fn failure(&mut self, problem: &str, issue: Issue) {
-        issue.record("Проверка");
+        self.report_failure(problem, issue, false);
+    }
+
+    pub(super) fn report_failure(&mut self, problem: &str, issue: Issue, saved: bool) {
+        if saved {
+            issue.history("Проверка");
+        } else {
+            issue.record("Проверка");
+            diagnostics::remember_issue(&issue);
+        }
         self.issue = Some(Box::new(issue));
         self.problem = Some(problem.into());
         self.link_attempt(&crate::support::operation().unwrap_or_else(|| self.id.clone()));

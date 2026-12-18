@@ -364,3 +364,76 @@ it('отличает проверку ресурса от отката с тем
 	);
 	expect(top()).not.toMatch(/Первичная причина.*nginx/);
 });
+
+it.each(['ok', 'failed'])(
+	'не выносит предварительный пропуск в итог после проверки HTTPS с результатом %s',
+	(result) => {
+		const data = snapshot();
+		const operation = '1'.repeat(32);
+		const common = { operation, at: data.at, failed: false, section: 'vps' as const };
+		const skip = 'HTTPS с рабочего места не проверялся · публикация выключена';
+		data.entries.push(
+			{ ...common, id: '1', message: skip },
+			{
+				...common,
+				id: '2',
+				message: 'HTTPS с рабочего места · 192.0.2.10:8443 · /api/v1/server-info'
+			},
+			{
+				...common,
+				id: '3',
+				failed: result === 'failed',
+				message: 'Маршрут SSH · HTTPS с рабочего места ' + result + ' · публикация pending',
+				httpsResult: true,
+				httpsContext: { action: 'publish' }
+			}
+		);
+		const [header, full] = supportReport('vps', 'history', undefined, data, undefined, undefined, {
+			operation
+		}).text.split('\n\n');
+		expect(header).not.toContain(skip);
+		expect(full).toContain(skip);
+		expect(header).toContain('с рабочего места ' + result);
+	}
+);
+
+it('находит успех перед ошибкой, даже когда после отката успешно завершилась служебная команда', () => {
+	const data = snapshot();
+	const operation = '2'.repeat(32);
+	const common = { operation, at: data.at, section: 'vps' as const };
+	const cause = { source: 'server', stage: 'proxy', code: 'reload', resource: 'nginx.service' };
+	for (const [i, [failed, message]] of (
+		[
+			[false, 'nginx -t · код выхода 0'],
+			[true, 'systemctl reload nginx.service · код выхода 1'],
+			[false, 'Начат откат публикации HTTPS'],
+			[false, 'systemctl reload nginx.service · код выхода 0'],
+			[false, 'Откат публикации HTTPS завершён'],
+			[false, 'systemd-run --quiet --wait --pipe · код выхода 0'],
+			[true, 'publish · server · proxy/reload · nginx.service'],
+			[true, 'Проверка · server · proxy/reload · nginx.service']
+		] as const
+	).entries())
+		data.entries.push({
+			...common,
+			id: String(i),
+			failed,
+			message: 'Доступ коллег · publish · ' + message
+		});
+	data.entries.push({
+		...common,
+		id: 'h',
+		failed: true,
+		message: 'Маршрут SSH · откат ok',
+		httpsResult: true,
+		httpsContext: { action: 'publish', cause }
+	});
+	const top = () =>
+		supportReport('vps', 'history', undefined, data, undefined, undefined, {
+			operation
+		}).text.split('\n\n')[0]!;
+	expect(top()).toMatch(/Последний успешный шаг.*nginx -t/);
+	expect(top()).toContain('Откат публикации HTTPS завершён');
+	data.entries.splice(2, 3);
+	expect(top()).toMatch(/Последний успешный шаг.*nginx -t/);
+});

@@ -90,7 +90,13 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 				typeof key === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(key) ? key : supportId();
 			// Открытие SSH может вернуть проблему предыдущей попытки HTTPS.
 			const https = command === 'vps_https';
-			const check = https && outcome.support_id === attempt ? httpsDetails(outcome) : undefined;
+			const check =
+				https && outcome.support_id === attempt
+					? httpsDetails(
+							outcome,
+							(input?.action as { kind?: string } | undefined)?.kind === 'diagnose'
+						)
+					: undefined;
 			const message = [
 				failed && def ? def.message : command,
 				failed ? command : https ? 'ответ получен' : 'выполнено',
