@@ -14,6 +14,57 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it.each([false, true])(
+	'отделяет итог службы VPS после разрыва SSH от ошибки рабочего места (%s)',
+	(ok) => {
+		const data = snapshot();
+		const operation = 'a'.repeat(32);
+		const trace = '1'.repeat(32);
+		const common = { at: data.at, operation, section: 'vps' as const };
+		const cause = { source: 'workstation', stage: 'publish', code: 'retry', resource: 'ssh' };
+		const issue = { source: 'server', stage: 'proxy', code: 'stopped', resource: 'nginx' };
+		data.entries = [
+			{
+				...common,
+				id: trace + '-1',
+				message: 'Результат службы',
+				failed: !ok,
+				commandResult: { trace, action: 'publish', ok, issue: ok ? undefined : issue }
+			},
+			{ ...common, id: 'e', message: 'Проверка · workstation · publish/retry · ssh', failed: true },
+			{
+				...common,
+				id: 'h',
+				message: 'Публикация прервана',
+				failed: true,
+				httpsResult: true,
+				httpsContext: { action: 'publish', cause }
+			},
+			{
+				...common,
+				id: 'd',
+				operation: 'b'.repeat(32),
+				message: 'Другой запуск',
+				failed: true,
+				commandResult: {
+					trace: '2'.repeat(32),
+					action: 'publish',
+					ok: false,
+					issue: { ...issue, resource: 'foreign' }
+				}
+			}
+		];
+		const top = supportReport('vps', 'history', undefined, data, undefined, undefined, {
+			operation
+		}).text.split('\n\n')[0]!;
+		expect(top).toContain('publish/retry');
+		expect(top).toContain('Ответ службы VPS · publish · ' + trace);
+		expect(top).toContain(ok ? 'выполнено' : 'server · proxy/stopped · nginx');
+		expect(top).not.toContain('foreign');
+		expect(top).not.toContain('Первичная причина');
+	}
+);
+
 it('показывает успешный повтор при запуске и оставляет первый отказ в полном тексте', () => {
 	const data = snapshot();
 	const operation = '4'.repeat(32);

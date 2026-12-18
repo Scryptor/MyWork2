@@ -45,6 +45,23 @@ GIB = 1024**3
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
+def inspect_fields(group, names):
+    return '"%s":{' % group + ",".join(
+        '"%s":{{json .%s.%s}}' % (name, group, name) for name in names.split()) + "}"
+
+
+# Запрашиваем у Docker поля для проверки владения, запуска и прокси.
+# Это применяется и при осмотре ещё не подтверждённого контейнера.
+CONTAINER_DETAILS = "{" + ",".join((
+    '"Image":{{json .Image}}', '"Mounts":{{json .Mounts}}',
+    inspect_fields("Config", "Labels Image User Entrypoint Cmd"),
+    inspect_fields("State", "Running Status"),
+    inspect_fields("NetworkSettings", "Ports"),
+    inspect_fields("HostConfig", "PortBindings RestartPolicy NetworkMode PublishAllPorts ReadonlyRootfs "
+                   "Privileged CapAdd CapDrop SecurityOpt"),
+)) + "}"
+
+
 class Failure(Exception):
     """Фиксированный код для интерфейса. Технические сведения идут отдельно."""
 
@@ -75,18 +92,40 @@ steps = []
 sink = None
 
 
+def forward(line):
+    sys.stderr.buffer.write(b"\x1eMW " + line)
+    sys.stderr.buffer.flush()
+
+
+def discard(line):
+    pass
+
+
 def record(message, failed=False, started=None, **fields):
     global sink
     ms = int((time.monotonic() - started) * 1000) if started is not None else None
     event = dict(message=message, failed=failed, ms=ms, at_ms=int(time.time() * 1000), **fields)
-    if sink is not None:
+    if sink is None:
+        steps.append(event)
+        return
+    if sink is discard:
+        return
+    # Даже при сбое диска вывод команды не должен попасть в ограниченный
+    # управляющий ответ. Пока жив SSH, передаём и строку, на которой упала запись.
+    line = json.dumps(event, ensure_ascii=False).encode("utf-8", "backslashreplace") + b"\n"
+    while sink is not discard:
         try:
-            sink(json.dumps(event, ensure_ascii=False).encode("utf-8", "backslashreplace") + b"\n")
+            sink(line)
             return
         except OSError as exc:
+            lost = sink is forward
             sink = None
-            record(f"Не удалось записать журнал VPS · {exc}", True)
-    steps.append(event)
+            if lost:
+                record(f"Не удалось передать журнал по SSH · {exc}", True)
+                sink = discard
+            else:
+                record(f"Не удалось записать журнал VPS · {exc}", True, journal_failure="partial")
+                sink = forward
 
 
 @contextlib.contextmanager
@@ -97,9 +136,6 @@ def journal(trace, action, install):
     sink = None
     try:
         if trace is None:
-            def forward(line):
-                sys.stderr.buffer.write(b"\x1eMW " + line)
-                sys.stderr.buffer.flush()
             sink = forward
         else:
             try:
@@ -126,7 +162,8 @@ def journal(trace, action, install):
                     file.flush()
                 sink = append
             except OSError as exc:
-                record(f"Не удалось открыть журнал VPS · {exc}", True)
+                record(f"Не удалось открыть журнал VPS · {exc}", True, journal_failure="stream")
+                sink = forward
         record(f"Начало · {action}", action=action, install=install, trace=trace)
         try:
             yield
@@ -243,7 +280,7 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
         else:
             result = subprocess.run(
                 args, stdin=subprocess.DEVNULL if stdin is None else None, input=stdin,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                stdout=subprocess.PIPE, stderr=None if args[0] == "systemd-run" else subprocess.PIPE, cwd=cwd,
                 env=environment, timeout=timeout, check=True,
             )
             stdout = result.stdout
@@ -1520,7 +1557,7 @@ class Operation:
 
     def check_container(self, ident, role, one_off, temporary=False):
         require(re.fullmatch(r"[a-f0-9]{64}", ident), "conflict")
-        raw = run("docker", "container", "inspect", "--format", "{{json .}}", ident, error="verify")
+        raw = run("docker", "container", "inspect", "--format", CONTAINER_DETAILS, ident, error="verify")
         details = parse(raw, "conflict")
         labels = details["Config"]["Labels"]
         source, target = (("postgres", "/var/lib/postgresql/data") if role == "db"
@@ -1856,6 +1893,10 @@ def worker(command, script):
         operation = Operation(ROOT, script.parent)
         operation.execute(command)
         reply = response(operation)
+        # При успешном чтении состояния поле error может относиться к
+        # прежней команде. Сохраняем сам ответ и его код для старых клиентов.
+        if command in ("inspect", "status") and not reply["ok"] and not reply["busy"]:
+            reply["saved_error"] = True
     except Failure as exc:
         record(traceback.format_exc(), True)
         reply = response(operation, str(exc), exc.cause)
@@ -1866,12 +1907,14 @@ def worker(command, script):
         record(traceback.format_exc(), True)
         reply = response(operation, "internal")
     # Ответ остаётся доступным и при потере канала после завершения службы.
-    record("Результат · " + json.dumps(reply, ensure_ascii=False), not reply["ok"], started)
+    record("Результат · " + json.dumps(reply, ensure_ascii=False),
+           not reply["ok"] and not reply.get("saved_error", False), started)
     return reply
 
 
 def main():
     steps.clear()
+    requested = None
     os.umask(0o077)
     try:
         require(os.geteuid() == 0, "permission")
@@ -1880,14 +1923,16 @@ def main():
         script = Path(__file__).absolute()
         if command in ACTIONS:
             require(len(sys.argv) <= 3, "request")
-            trace = sys.argv[2] if len(sys.argv) == 3 else secrets.token_hex(16)
+            trace = sys.argv[2] if len(sys.argv) == 3 else sys._xoptions.get("mywork_journal", secrets.token_hex(16))
             require(valid_id(trace), "request")
+            requested = trace
             # Закрытие SSH не прерывает запись внутри службы. Управляющий
             # ответ не содержит копию журнального файла.
             output = run("systemd-run", "--quiet", "--collect", "--wait", "--pipe",
                          "--property=UMask=0077", "--property=RuntimeMaxSec=4h",
                          "/usr/bin/python3", "-I", "-B", script, "_run", command, trace, timeout=14500)
             reply = parse(output, "internal")
+            reply["journal_trace"] = trace
             reply.setdefault("steps", []).extend(steps)
             print(json.dumps(reply))
             return 0 if reply["ok"] else 1
@@ -1914,6 +1959,8 @@ def main():
     except Exception:
         record(traceback.format_exc(), True)
         reply = response(None, "internal")
+    if requested:
+        reply["journal_trace"] = requested
     reply["steps"] = steps
     print(json.dumps(reply))
     return 0 if sys.argv[1:2] == ["_run"] or reply["ok"] else 1

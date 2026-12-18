@@ -72,6 +72,15 @@ pub(super) fn directory(id: &str) -> Result<String, String> {
     Ok(format!(".mw-{id}"))
 }
 
+// В папке прерванной установки может лежать vps.py 0.2.4. Он принимает
+// ровно одно действие. Новый идентификатор передаём самому интерпретатору.
+fn script_command(dir: &str, step: &str, trace: Option<&str>) -> String {
+    let option = trace
+        .map(|id| format!(" -X mywork_journal={id}"))
+        .unwrap_or_default();
+    format!("/usr/bin/python3 -I -B{option} {dir}/vps.py {step}")
+}
+
 pub(super) fn error_code(reason: &str) -> &'static str {
     match reason {
         "unsupported" => "unsupported_system",
@@ -103,6 +112,7 @@ pub(super) struct Step {
     #[serde(default)]
     success: bool,
     stream: Option<String>,
+    journal_failure: Option<String>,
 }
 
 impl Step {
@@ -140,7 +150,7 @@ pub(super) fn inline_step(line: &[u8]) -> bool {
         return false;
     };
     if !crate::support::transcript::inline(json) {
-        step.record("Осмотр VPS");
+        step.record("Поток VPS");
     }
     true
 }
@@ -148,6 +158,9 @@ pub(super) fn inline_step(line: &[u8]) -> bool {
 pub(super) struct Reply {
     #[serde(default)]
     pub steps: Vec<Step>,
+    journal_trace: Option<String>,
+    #[serde(default)]
+    saved_error: bool,
     pub inspection: Option<Inspection>,
     pub issue: Option<Issue>,
     pub https: Option<Https>,
@@ -174,34 +187,52 @@ pub(super) struct Reply {
 }
 
 impl Reply {
+    fn prior_failure(&self, action: &str) -> bool {
+        self.saved_error && !self.busy && !self.ok && matches!(action, "inspect" | "status")
+    }
+
     pub(super) fn record(&self, action: &str) {
         for step in &self.steps {
             step.record(action);
         }
         self.record_facts(action);
+        let prior = self.prior_failure(action);
         if let Some(issue) = &self.issue {
-            issue.record(action);
+            if prior {
+                issue.history(action);
+            } else {
+                issue.record(action);
+            }
         }
         if let Some(view) = &self.https {
-            let inspected = action == "diagnose" && self.ok && !self.busy;
+            // Снимок HTTPS включает старый отказ даже у успешной команды
+            // создания копии. Новую локальную ошибку даёт свежая проверка TLS.
+            let history = !matches!(
+                action,
+                "publish" | "allow_https" | "confirm_https" | "cancel_https" | "rollback"
+            ) || self.ok && !self.busy;
             if let Some(issue) = &view.issue
                 && Some(issue) != self.issue.as_ref()
             {
-                if inspected && view.local != "failed" {
+                if history && view.local != "failed" {
                     issue.history("HTTPS на сервере");
                 } else {
                     issue.record("HTTPS на сервере");
                 }
             }
             if let Some(issue) = &view.rollback_issue {
-                if inspected {
+                if history {
                     issue.history("Откат HTTPS");
                 } else {
                     issue.record("Откат HTTPS");
                 }
             }
             if let Some(issue) = &view.archive_issue {
-                issue.record("Возврат мастерской");
+                if action == "confirm_export" {
+                    issue.record("Возврат мастерской");
+                } else {
+                    issue.history("Возврат мастерской");
+                }
             }
         }
         let status = if self.busy {
@@ -211,10 +242,15 @@ impl Reply {
         } else {
             self.error.as_deref().unwrap_or("причина не передана")
         };
+        let prefix = if prior {
+            "сохранённый отказ · "
+        } else {
+            ""
+        };
         diagnostics::record(
-            !self.ok || self.busy,
+            (!self.ok && !prior) || self.busy,
             format!(
-                "vps.py {action} · {status} · состояние {} · этап {}",
+                "vps.py {action} · {prefix}{status} · состояние {} · этап {}",
                 self.state, self.step
             ),
         );
@@ -341,7 +377,16 @@ fn log_exit(label: &str, output: &Output) {
     }
     // Сначала проверяем возможность работы без пароля. Если он требуется,
     // окончательный результат даст повтор с паролем или ошибка sudo_required.
-    diagnostics::record(output.status != 0 && label != "sudo -k -n -- true", message);
+    let prior = output.status == 1
+        && label.split_whitespace().last().is_some_and(|action| {
+            matches!(action, "inspect" | "status")
+                && serde_json::from_slice::<Reply>(&output.stdout)
+                    .is_ok_and(|reply| reply.prior_failure(action))
+        });
+    diagnostics::record(
+        output.status != 0 && !prior && label != "sudo -k -n -- true",
+        message,
+    );
 }
 
 #[derive(Clone)]
@@ -388,7 +433,10 @@ impl Remote {
     }
 
     pub(crate) fn journal_host(&self) -> String {
-        let proof = &self.session.proof;
+        Self::host_key(&self.session.proof)
+    }
+
+    pub(super) fn host_key(proof: &super::ssh::HostProof) -> String {
         format!(
             "{}@{}:{} · {}",
             proof.target.login, proof.target.ip, proof.target.port, proof.fingerprint
@@ -595,19 +643,39 @@ impl Remote {
         let dir = directory(attempt)?;
         diagnostics::record(false, format!("vps.py {step} · попытка {attempt}"));
         let capture = crate::support::transcript::begin(self, step);
-        let suffix = capture
-            .as_ref()
-            .map(|c| format!(" {}", c.id()))
-            .unwrap_or_default();
-        let command = format!("/usr/bin/python3 -I -B {dir}/vps.py {step}{suffix}");
-        let output = self.command(step, &command).await;
-        if let Some(capture) = capture
-            && !self.session.closed()
-            && let Err(error) = Box::pin(capture.download(self)).await
-        {
-            diagnostics::failure("Не удалось получить журнал VPS", &error);
+        let command = script_command(&dir, step, capture.as_ref().map(|c| c.id()));
+        let output = crate::support::transcript::relay(step, self.command(step, &command)).await;
+        let result = output.and_then(|output| Self::result(step, output));
+        if let Some(mut capture) = capture {
+            let issue = result.as_ref().ok().and_then(|reply| {
+                if reply.journal_trace.as_deref() != Some(capture.id()) {
+                    Some("legacy")
+                } else {
+                    reply
+                        .steps
+                        .iter()
+                        .find_map(|s| s.journal_failure.as_deref())
+                }
+            });
+            let received = async {
+                match issue {
+                    Some("legacy") => capture.finish("Установщик не подтвердил отдельный журнал. Доступны только шаги ответа.").await,
+                    Some("stream") => capture.finish("Не удалось создать файл на VPS. Вывод передавался по SSH.").await,
+                    _ if self.session.closed() => Ok(()),
+                    _ => {
+                        capture.download(self).await?;
+                        if issue == Some("partial") {
+                            capture.finish("Запись файла на VPS прервалась. Продолжение передавалось по SSH.").await?;
+                        }
+                        Ok(())
+                    }
+                }
+            };
+            if let Err(error) = Box::pin(received).await {
+                diagnostics::failure("Не удалось получить журнал VPS", &error);
+            }
         }
-        Self::result(step, output?)
+        result
     }
 
     pub(super) async fn manage(&self, id: &str, action: &'static str) -> Result<Reply, String> {
@@ -757,6 +825,79 @@ impl Remote {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn successful_inspection_with_stored_error_does_not_report_a_new_failure() {
+    use serde_json::json;
+    for saved in [true, false] {
+        let output = Output { status:1, stderr:vec![], stdout:json!({
+            "ok":false,"error":"backup","state":"active","install_id":"synthetic","step":"ready",
+            "issue":{"source":"server","resource":"active","stage":"ready","code":"backup","checked_at":1},
+            "busy":false,"public":false,"free_bytes":100,"saved_error":saved,
+        }).to_string().into_bytes() };
+        let events = diagnostics::capture(async {
+            log_exit("sudo -k -n -- inspect", &output);
+            let reply = Remote::result("inspect", output).unwrap();
+            assert!(!reply.ok);
+        })
+        .await;
+        assert_eq!(events.iter().any(|(failed, _)| *failed), !saved);
+        assert!(
+            events
+                .iter()
+                .any(|(_, message)| message.contains("ready/backup"))
+        );
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn old_https_issue_is_not_a_new_ssh_or_backup_failure() {
+    use serde_json::json;
+    let issue = json!({"stage":"proxy","code":"start","source":"server","resource":"proxy","checked_at":12});
+    let mut reply: Reply = serde_json::from_value(json!({
+        "ok":true,"install_id":"example","busy":false,"state":"active","public":false,"free_bytes":1000,
+        "https":{"proxy":"none","status":"off","rule":"available","local":"unchecked",
+        "rollback":"failed","rollback_issue":issue,"issue":issue,"backup_ready":false}
+    })).unwrap();
+    for action in ["inspect", "backup", "status", "diagnose"] {
+        let events = diagnostics::capture(async { reply.record(action) }).await;
+        assert!(events.iter().all(|(failed, _)| !failed), "{action}");
+        assert!(
+            events
+                .iter()
+                .any(|(_, m)| m.contains("Сохранённая причина") && m.contains("proxy/start"))
+        );
+    }
+    reply.ok = false;
+    reply.error = Some("proxy".into());
+    reply.issue = Some(serde_json::from_value(issue).unwrap());
+    let events = diagnostics::capture(async { reply.record("publish") }).await;
+    assert!(
+        events
+            .iter()
+            .any(|(failed, m)| *failed && m.contains("proxy/start"))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_legacy_install_still_receives_a_single_action() {
+    let id = "ab".repeat(16);
+    let dir = directory(&id).unwrap();
+    for step in ["install", "activate", "reset"] {
+        let command = script_command(&dir, step, Some(&id));
+        assert_eq!(
+            command,
+            format!("/usr/bin/python3 -I -B -X mywork_journal={id} {dir}/vps.py {step}")
+        );
+        assert_eq!(
+            script_command(&dir, step, None),
+            format!("/usr/bin/python3 -I -B {dir}/vps.py {step}")
+        );
     }
 }
 

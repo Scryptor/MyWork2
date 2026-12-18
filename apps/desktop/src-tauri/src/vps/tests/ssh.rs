@@ -186,6 +186,15 @@ impl server::Handler for Server {
             let mut input = vec![];
             channel.into_stream().read_to_end(&mut input).await.unwrap();
             let sudo = input == b"example-sudo\n" || input == b"valid-example\n";
+            if sudo
+                && command.starts_with(b"sudo -k -S -p '' -- /usr/bin/python3 -I -B -c ")
+                && command.ends_with(b" copy 13131313131313131313131313131313 0")
+            {
+                handle.data(id, b"{\"message\":\"confirmed\",\"at_ms\":30,\"failed\":false,\"done\":true}\n".to_vec()).await.unwrap();
+                handle.exit_status_request(id, 0).await.unwrap();
+                handle.close(id).await.unwrap();
+                return;
+            }
             if command == b"journal-interrupted" {
                 handle
                     .data(id, "часть ответа".as_bytes().to_vec())
@@ -219,6 +228,30 @@ impl server::Handler for Server {
                 return;
             }
             let (code, stdout, stderr) = match command.as_slice() {
+                cmd if sudo
+                    && cmd.starts_with(
+                        b"sudo -k -S -p '' -- /usr/bin/python3 -I -B -X mywork_journal=",
+                    )
+                    && (cmd.ends_with(b"vps.py cancel_export")
+                        || cmd.ends_with(b"vps.py cleanup")) =>
+                {
+                    let label = std::str::from_utf8(cmd)
+                        .unwrap()
+                        .split_whitespace()
+                        .last()
+                        .unwrap();
+                    starts.lock().await.push(label.into());
+                    // Ранее загруженный скрипт понимает прежние аргументы.
+                    (
+                        0,
+                        serde_json::to_vec(&serde_json::json!({
+                            "ok":true,"install_id":"aa".repeat(16),"state":"active","busy":false,
+                            "public":false,"free_bytes":3000,
+                        }))
+                        .unwrap(),
+                        "",
+                    )
+                }
                 b"test-sudo" => (1, input, "denied"),
                 b"id -u" if input.is_empty() => (0, b"1000\n".to_vec(), ""),
                 // Ранее выданный допуск не доказывает, что сработает новый вход.
@@ -2152,6 +2185,19 @@ async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
                         .unwrap();
                 assert_eq!(view["remembered"], true);
                 assert_eq!(view["return_issue"], "sudo_required");
+                assert!(
+                    saved.get_secret().is_err(),
+                    "проверка не должна оставлять реквизиты черновика"
+                );
+                // Имитируем только подтверждение записи. Сервер не устанавливаем.
+                {
+                    let guard = state.draft.lock().await;
+                    let draft = guard.as_ref().unwrap();
+                    draft
+                        .confirm_login(draft.connection.as_ref().unwrap())
+                        .await
+                        .unwrap();
+                }
                 assert!(!saved.get_password().unwrap().contains("example-sudo"));
                 p.remembered = true;
                 assert_eq!(
@@ -2167,6 +2213,15 @@ async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
                 .unwrap();
                 assert!(view["return_issue"].is_null());
                 assert!(!view.to_string().contains("example-sudo"));
+                assert!(!saved.get_password().unwrap().contains("example-sudo"));
+                {
+                    let guard = state.draft.lock().await;
+                    let draft = guard.as_ref().unwrap();
+                    draft
+                        .confirm_login(draft.connection.as_ref().unwrap())
+                        .await
+                        .unwrap();
+                }
                 assert!(saved.get_password().unwrap().contains("example-sudo"));
                 inspect().await;
                 let view = check(Login::Saved { passphrase: None }, None, None)
@@ -2218,6 +2273,12 @@ async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
                     check_access(&p).await.err().as_deref(),
                     Some("return_access:needs_connection")
                 );
+                let before = saved.get_secret().unwrap();
+                super::super::vps_cancel(app.state(), app.state(), None, p.id.clone())
+                    .await
+                    .unwrap();
+                assert!(state.draft.lock().await.is_none());
+                assert_eq!(saved.get_secret().unwrap(), before);
             }),
         ))
         .await;
@@ -2233,6 +2294,37 @@ async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
         );
         assert_eq!(server.passwords.load(Ordering::SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn old_login_is_retired_only_after_switching_endpoint() {
+    use keyring::{Entry, mock::MockCredential};
+    let (mut profile, _, _) = active_server().await;
+    let old = profile.proof.clone();
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    let account = secrets::account(&profile.id, &old);
+    secrets::TEST_ENTRY
+        .scope((account, entry.clone()), async {
+            secrets::save(
+                &profile.id,
+                &old,
+                &Credential::Agent {
+                    fingerprint: "sample".into(),
+                },
+                Some("example-sudo"),
+            )
+            .await
+            .unwrap();
+            profile.remembered = true;
+            secrets::retire_login(&profile, &old).await.unwrap();
+            assert!(entry.get_password().unwrap().contains("example-sudo"));
+            profile.proof.target.login = "another".to_owned();
+            secrets::retire_login(&profile, &old).await.unwrap();
+            assert!(entry.get_secret().is_err());
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -3123,6 +3215,132 @@ async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_
         assert!(net.vps_peer().await.is_none());
         assert_eq!(saved.issue.unwrap().stage, "port");
     }
+}
+
+#[tokio::test]
+async fn interrupted_return_actually_recovers_to_the_same_journal_before_startup() {
+    use keyring::{Entry, mock::MockCredential};
+    use serde_json::{Value, json};
+    use std::fs;
+    let (mut profile, _, server) = active_server().await;
+    profile.remembered = true;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    profile.save(data).unwrap();
+    let operation = "ad".repeat(16);
+    let scope = format!("vps-{}-{}", profile.id, "de".repeat(16));
+    let pending = json!({"installation":profile.id,"attempt":"cd".repeat(16),"confirming":false,
+        "support_profile":scope,"support_id":operation});
+    fs::write(data.join("vps-return.json"), pending.to_string()).unwrap();
+    *server.start_status.lock().await = Some(
+        json!({"ok":true,"busy":false,"state":"active",
+        "public":false,"free_bytes":100,"install_id":profile.id})
+        .to_string()
+        .into_bytes(),
+    );
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    let account = secrets::account(&profile.id, &profile.proof);
+    secrets::TEST_ENTRY
+        .scope((account, entry), async {
+            secrets::save(
+                &profile.id,
+                &profile.proof,
+                &Credential::Password("valid-example".into()),
+                Some("example-sudo"),
+            )
+            .await
+            .unwrap();
+            super::super::recover(data).await.unwrap();
+        })
+        .await;
+    assert!(!data.join("vps-return.json").exists());
+    assert!(!data.join("vps-local.json").exists());
+    assert_eq!(*server.starts.lock().await, ["cancel_export", "cleanup"]);
+    let mut actions = Vec::new();
+    for file in fs::read_dir(data.join("logs/support-desktop/commands")).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().unwrap() != "json" {
+            continue;
+        }
+        let meta: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(meta["row"]["operation"], operation);
+        assert_eq!(meta["row"]["profile"], scope);
+        let action = meta["action"].as_str().unwrap();
+        if action != "status" {
+            assert!(meta["local_end"].is_string());
+        }
+        actions.push(action.to_owned());
+    }
+    actions.sort();
+    assert_eq!(actions, ["cancel_export", "cleanup", "status"]);
+}
+
+#[tokio::test]
+async fn returned_journal_contacts_only_a_verified_parent_with_unfinished_output() {
+    use keyring::{Entry, mock::MockCredential};
+    use serde_json::json;
+    use std::fs;
+    let (mut profile, remote, server) = active_server().await;
+    profile.remembered = true;
+    profile.transfer = true;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    profile.save(data).unwrap();
+    let attempt = "cd".repeat(16);
+    let database = "de".repeat(16);
+    let trace = "13".repeat(16);
+    let returned = data.join(format!("vps-return-{attempt}"));
+    fs::create_dir(&returned).unwrap();
+    fs::write(returned.join("mywork.db"), []).unwrap();
+    let files = data.join("logs/support-desktop/commands");
+    fs::create_dir_all(&files).unwrap();
+    let stamp = chrono::Utc::now().timestamp_millis();
+    let meta = json!({
+        "host":remote.journal_host(), "trace":trace,"action":"confirm_export",
+        "row":{"profile":format!("vps-{}-{database}",profile.id),"native":true,"setup":null,
+               "id":trace,"at":stamp,"section":"vps","message":"начало","failed":false,"operation":attempt}
+    });
+    fs::write(files.join(format!("{trace}.json")), meta.to_string()).unwrap();
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    let account = secrets::account(&profile.id, &profile.proof);
+    secrets::TEST_ENTRY
+        .scope((account, entry), async {
+            secrets::save(
+                &profile.id,
+                &profile.proof,
+                &Credential::Password("valid-example".into()),
+                Some("example-sudo"),
+            )
+            .await
+            .unwrap();
+            let initial = server.passwords.load(Ordering::SeqCst);
+            Controller::sync_returned(&returned, &database)
+                .await
+                .unwrap();
+            fs::write(data.join("vps-local.json"), json!(attempt).to_string()).unwrap();
+            Controller::sync_returned(&returned, &"55".repeat(16))
+                .await
+                .unwrap();
+            assert_eq!(server.passwords.load(Ordering::SeqCst), initial);
+            Controller::sync_returned(&returned, &database)
+                .await
+                .unwrap();
+            assert!(
+                fs::read_to_string(files.join(format!("{trace}.jsonl")))
+                    .unwrap()
+                    .contains("confirmed")
+            );
+            Controller::sync_returned(&returned, &database)
+                .await
+                .unwrap();
+            assert_eq!(server.passwords.load(Ordering::SeqCst), initial + 1);
+            assert!(server.starts.lock().await.is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]

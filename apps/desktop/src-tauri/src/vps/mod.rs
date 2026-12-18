@@ -102,6 +102,8 @@ fn session_key(token: Option<&str>) -> [u8; 32] {
 
 struct Draft {
     profile: Profile,
+    previous_login: Option<ssh::HostProof>,
+    pending_login: Option<secrets::Pending>,
     session: [u8; 32],
     key: Option<PathBuf>,
     connection: Option<Remote>,
@@ -241,7 +243,48 @@ impl Controller {
         Ok((Arc::new(session), access))
     }
 
+    // После успешного возврата читаем только недополученные команды
+    // подтверждённой установки. Архивированный сервер запускать не нужно.
+    async fn sync_returned(data: &std::path::Path, database: &str) -> Result<(), String> {
+        use crate::support::{during_return, transcript};
+        if !valid_id(database) {
+            return Ok(());
+        }
+        let mut current = data;
+        while let Some((previous, id, transfer)) = journal_parent(current)? {
+            let old = Profile::read(previous)?
+                .filter(|p| p.id == id && p.phase == Phase::Active)
+                .ok_or("Не удалось подтвердить прежнюю установку VPS")?;
+            let host = Remote::host_key(&old.proof);
+            let profile = format!("vps-{id}-{database}");
+            let legacy = format!("vps-legacy-{id}");
+            let own = transcript::needs_resume(previous, &host, &profile, &id)?;
+            let prior = transcript::needs_resume(previous, &host, &legacy, &id)?;
+            if own || prior {
+                let remote = Self::saved_remote(&old).await.map_err(|code| {
+                    format!("Для чтения недостающей части журнала прежнего VPS нужен SSH · {code}")
+                })?;
+                during_return(previous, &profile, async {
+                    if own {
+                        transcript::resume(&remote, &profile, &id, false).await?;
+                    }
+                    if prior {
+                        transcript::resume(&remote, &legacy, &id, false).await?;
+                    }
+                    Ok::<_, String>(())
+                })
+                .await?;
+            }
+            if !transfer {
+                break;
+            }
+            current = previous;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn sync_journals(&self, net: &Network, profile: &str) -> Result<(), String> {
+        Self::sync_returned(net.vps_dir(), profile).await?;
         let Some(p) = Profile::read(net.vps_dir())? else {
             return Ok(());
         };

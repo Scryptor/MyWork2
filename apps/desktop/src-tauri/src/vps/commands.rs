@@ -82,89 +82,99 @@ pub(crate) async fn vps_probe(
     profile_id: Option<String>,
     support_id: Option<String>,
 ) -> Result<Probe, String> {
-    let _task = state.task.try_lock().map_err(|_| "busy")?;
-    let mut old = Profile::read(net.vps_dir())?
-        .filter(|p| p.phase != Phase::Active || net.vps_core().is_err());
-    if let Some(p) = &mut old {
-        *p = state.job(&net, token.as_deref(), &p.id).await?;
-        if p.verify_staging() && profile_id.as_deref() != Some(&p.id)
-            || p.proof.target.ip != target.ip && !p.can_cancel()
+    let scope = profile_id.clone().filter(|_| net.vps_core().is_err());
+    let work = async {
+        let _task = state.task.try_lock().map_err(|_| "busy")?;
+        let mut old = Profile::read(net.vps_dir())?
+            .filter(|p| p.phase != Phase::Active || net.vps_core().is_err());
+        if let Some(p) = &mut old {
+            *p = state.job(&net, token.as_deref(), &p.id).await?;
+            if p.verify_staging() && profile_id.as_deref() != Some(&p.id)
+                || p.proof.target.ip != target.ip && !p.can_cancel()
+            {
+                return Err("wrong_server".into());
+            }
+        } else {
+            net.vps_access(token.as_deref(), transfer, "").await?;
+        }
+        if old
+            .as_ref()
+            .is_some_and(|p| p.phase == Phase::Active && profile_id.as_deref() != Some(&p.id))
         {
+            return Err("denied".into());
+        }
+        let same = old.as_ref().filter(|p| p.proof.target.ip == target.ip);
+        let id = match same {
+            Some(p) => p.id.clone(),
+            None => new_id()?,
+        };
+        let request = diagnostics::request_id(support_id.as_deref(), &id);
+        let probe = diagnostics::attempt(request, "Проверка узла", async {
+            let proof = ssh::probe_host(target)
+                .await
+                .map_err(|e| ssh::error_code(&e))?;
+            check_fingerprint(
+                same.map(|p| p.proof.fingerprint.as_str()),
+                &proof.fingerprint,
+            )?;
+            if request != id {
+                diagnostics::record(false, format!("Проверка SSH · профиль {id}"));
+                crate::support::vps(
+                    &id,
+                    false,
+                    format!(
+                        "Получен ключ SSH · запрос {request} · {}",
+                        proof.fingerprint
+                    ),
+                );
+            }
+            Ok(proof)
+        });
+        let proof = if profile_id.is_none() {
+            crate::support::setup_attempt(same.map_or(request, |p| p.id.as_str()), probe).await?
+        } else {
+            probe
+                .await
+                .inspect_err(|error| state.reject_host(token.as_deref(), &id, request, error))?
+        };
+        let known = same.is_some();
+        let mut profile = match same {
+            Some(p) => p.clone(),
+            None => Profile::new(proof.clone(), transfer, publish)?,
+        };
+        profile.id = id;
+        profile.remembered &= profile.proof == proof;
+        profile.proof = proof;
+        let existing = profile.editing(profile_id.as_deref());
+        if profile_id.is_some() && !existing {
             return Err("wrong_server".into());
         }
-    } else {
-        net.vps_access(token.as_deref(), transfer, "").await?;
-    }
-    if old
-        .as_ref()
-        .is_some_and(|p| p.phase == Phase::Active && profile_id.as_deref() != Some(&p.id))
-    {
-        return Err("denied".into());
-    }
-    let same = old.as_ref().filter(|p| p.proof.target.ip == target.ip);
-    let id = match same {
-        Some(p) => p.id.clone(),
-        None => new_id()?,
-    };
-    let request = diagnostics::request_id(support_id.as_deref(), &id);
-    let probe = diagnostics::attempt(request, "Проверка узла", async {
-        let proof = ssh::probe_host(target)
-            .await
-            .map_err(|e| ssh::error_code(&e))?;
-        check_fingerprint(
-            same.map(|p| p.proof.fingerprint.as_str()),
-            &proof.fingerprint,
-        )?;
-        if request != id {
-            diagnostics::record(false, format!("Проверка SSH · профиль {id}"));
-            crate::support::vps(
-                &id,
-                false,
-                format!(
-                    "Получен ключ SSH · запрос {request} · {}",
-                    proof.fingerprint
-                ),
-            );
+        if profile.can_cancel() && !existing {
+            profile.publish = publish;
         }
-        Ok(proof)
-    });
-    let proof = if profile_id.is_none() {
-        crate::support::setup_attempt(same.map_or(request, |p| p.id.as_str()), probe).await?
+        let result = Probe {
+            operation_id: profile.id.clone(),
+            fingerprint: profile.proof.fingerprint.clone(),
+            known,
+            remembered: profile.remembered,
+        };
+        *state.draft.lock().await = Some(Draft {
+            profile,
+            previous_login: same.filter(|p| p.remembered).map(|p| p.proof.clone()),
+            pending_login: None,
+            existing,
+            key: None,
+            session: session_key(token.as_deref()),
+            connection: None,
+            review_id: None,
+        });
+        Ok(result)
+    };
+    if let Some(id) = scope {
+        crate::support::maintenance_as(&id, token.as_deref(), work).await
     } else {
-        probe
-            .await
-            .inspect_err(|error| state.reject_host(token.as_deref(), &id, request, error))?
-    };
-    let known = same.is_some();
-    let mut profile = match same {
-        Some(p) => p.clone(),
-        None => Profile::new(proof.clone(), transfer, publish)?,
-    };
-    profile.id = id;
-    profile.remembered &= profile.proof == proof;
-    profile.proof = proof;
-    let existing = profile.editing(profile_id.as_deref());
-    if profile_id.is_some() && !existing {
-        return Err("wrong_server".into());
+        work.await
     }
-    if profile.can_cancel() && !existing {
-        profile.publish = publish;
-    }
-    let result = Probe {
-        operation_id: profile.id.clone(),
-        fingerprint: profile.proof.fingerprint.clone(),
-        known,
-        remembered: profile.remembered,
-    };
-    *state.draft.lock().await = Some(Draft {
-        profile,
-        existing,
-        key: None,
-        session: session_key(token.as_deref()),
-        connection: None,
-        review_id: None,
-    });
-    Ok(result)
 }
 
 #[tauri::command]
@@ -228,6 +238,49 @@ pub(crate) async fn vps_keys(
 }
 
 impl Draft {
+    pub(super) async fn confirm_login(&self, remote: &Remote) -> Result<(), String> {
+        let id = &self.profile.id;
+        let proof = &self.profile.proof;
+        if remote.session.proof != *proof {
+            return Err("wrong_server".into());
+        }
+        let result = match &self.pending_login {
+            None => return Ok(()),
+            Some(secrets::Pending::Login(value)) => {
+                secrets::save_encoded(id, proof, value.clone()).await
+            }
+            Some(secrets::Pending::Managed(sudo)) => {
+                let key = keys::enroll(id, proof, &remote.session)
+                    .await
+                    .map_err(|_| "key_enrollment")?;
+                secrets::save(id, proof, &key, sudo.as_ref().map(|s| s.as_str())).await
+            }
+        };
+        result
+            .inspect_err(|e| diagnostics::failure("Сохранение доступа SSH", e))
+            .map_err(|_| "store_locked".into())
+    }
+
+    async fn retire_previous(&self) {
+        if let Some(old) = self.previous_login.as_ref()
+            && let Err(error) = secrets::retire_login(&self.profile, old).await
+        {
+            diagnostics::failure("Не удалось удалить прежнюю запись SSH и sudo", &error);
+        }
+    }
+
+    // После ошибки записи профиля повторно читаем указатель. Запись могла
+    // состояться до ошибки синхронизации каталога.
+    async fn discard_unlinked(&self, data: &std::path::Path) {
+        if self.pending_login.is_some()
+            && let Ok(saved) = Profile::read(data)
+            && saved.is_none_or(|p| p.id != self.profile.id || p.proof != self.profile.proof)
+            && let Err(error) = secrets::delete_login(&self.profile.id, &self.profile.proof).await
+        {
+            diagnostics::failure("Не удалось удалить неподтверждённую запись SSH", &error);
+        }
+    }
+
     async fn credential(&self, login: Login) -> Result<secrets::Access, String> {
         use keys::Credential;
         let ssh = match login {
@@ -281,233 +334,264 @@ pub(crate) async fn vps_check(
     support_id: Option<String>,
     remember_sudo: Option<bool>,
 ) -> Result<Preflight, String> {
-    let _task = state.task.try_lock().map_err(|_| "busy")?;
-    let mut guard = state.draft.lock().await;
-    let d = guard.as_mut().ok_or("denied")?;
-    d.check(&net, token.as_deref(), &operation_id).await?;
-    let initial = !d.existing;
-    let request = diagnostics::request_id(support_id.as_deref(), &operation_id);
-    let check = diagnostics::attempt(request, "Проверка VPS", async {
+    let scope = Some(operation_id.clone()).filter(|_| net.vps_core().is_err());
+    let work = async {
+        let _task = state.task.try_lock().map_err(|_| "busy")?;
+        let mut guard = state.draft.lock().await;
         let d = guard.as_mut().ok_or("denied")?;
-        d.connection = None;
-        d.review_id = None;
-        let access = d.credential(credential).await?;
-        // При повторе со старой записью сохраняем прежнее согласие только
-        // для того же пароля. Введённый заново пароль требует нового выбора.
-        let keep_sudo =
-            remember && remember_sudo.unwrap_or(access.sudo.is_some() && sudo_password.is_none());
-        let sudo_password = sudo_password.or_else(|| access.sudo_password());
-        let mut auth = access.ssh;
-        let proof = &d.profile.proof;
-        let session = Arc::new(
-            ssh::connect(proof, &auth)
-                .await
-                .map_err(|e| ssh::error_code(&e))
-                .inspect_err(|error| {
-                    state.reject_host(token.as_deref(), &operation_id, request, error)
-                })?,
-        );
-        session
-            .check_sftp()
-            .await
-            .inspect_err(|e| diagnostics::failure("SFTP", e))
-            .map_err(|_| "sftp_unavailable")?;
-        diagnostics::record(false, "Сеанс SFTP открыт и закрыт");
-        let remote = Remote::new(session, sudo_password).await?;
-        let reply = remote.inspect(false).await?;
         d.check(&net, token.as_deref(), &operation_id).await?;
-        let mut view = Preflight {
-            system: "Ubuntu Server 24.04 LTS x86_64",
-            transfer_bytes: None,
-            free_bytes: reply.free_bytes,
-            remembered: false,
-            return_issue: None,
-            status: None,
-            inspection: reply.inspection.clone(),
-            issue: reply.issue.clone(),
-            support_id: request.into(),
-            problem: None,
-            review_id: None,
-            actions: Vec::new(),
-        };
-        let existing_active = d.existing && d.profile.phase == Phase::Active;
-        let staging = d.profile.verify_staging();
-        if staging {
-            if let Some(issue) = &d.profile.issue {
-                issue.record("Предыдущий отказ");
-            }
-            let saved = state.job(&net, token.as_deref(), &operation_id).await?;
-            if !saved.verify_staging()
-                || saved.phase != d.profile.phase
-                || saved.attempt != d.profile.attempt
-                || saved.reset_attempt != d.profile.reset_attempt
-                || saved.phase == Phase::Activating
-                    && net
-                        .vps_peer()
-                        .await
-                        .is_none_or(|peer| !owner(net.vps_dir(), &peer))
-            {
-                return Err("wrong_server".into());
-            }
-        }
-        let problem = if staging {
-            if d.existing {
-                d.profile.staging_problem(&reply).map(|(code, issue)| {
-                    view.issue = issue;
-                    code
-                })
-            } else {
-                Some("wrong_server")
-            }
-        } else if reply.busy {
-            Some("busy")
-        } else if !(reply.ok
-            || existing_active && reply.state == "active" && reply.install_id == d.profile.id)
-        {
-            Some(remote::error_code(
-                reply.error.as_deref().unwrap_or_default(),
-            ))
-        } else if reply.state != "empty" && reply.install_id != d.profile.id {
-            Some("occupied")
-        } else if reply.state == "empty" && !d.profile.can_cancel() {
-            Some("wrong_server")
-        } else if !d.existing && reply.state != "empty" {
-            Some("occupied")
-        } else if reply.inspection.as_ref().is_none_or(|i| i.version != 1) {
-            Some("outdated")
-        } else {
-            None
-        };
-        if let Some(code) = problem {
-            view.problem = Some(code.into());
-            diagnostics::failure("Осмотр VPS", &code);
-            return Ok(view);
-        }
-        let report = reply.inspection.as_ref().ok_or("outdated")?;
-        if !d.existing {
-            report.approval()?;
-            d.profile.update(&reply)?;
-        } else if existing_active {
-            // Старый ответ inspect может нести прошлый отказ публикации.
-            // Проверяем рабочую мастерскую, не меняя маршрут владельца.
-            if reply.api_port != Some(d.profile.api_port) || reply.state != "active" {
-                return Err("wrong_server".into());
-            }
-            let private = d.profile.private_peer(&remote);
-            if net.vps_core().is_ok() {
-                private.verify_vps().await.map_err(|_| "ssh_forwarding")?;
-            } else {
-                private
-                    .vps_rights(token.as_deref().ok_or("denied")?, &operation_id)
-                    .await?;
-            }
-            d.profile.ssh_checked = true;
-        }
-        let transfer_bytes = if !d.existing && d.profile.transfer {
-            let actor = net
-                .vps_local(token.as_deref(), true)
-                .await?
-                .ok_or("denied")?;
-            let estimate = net
-                .vps_core()?
-                .workshop_estimate(&actor)
+        let initial = !d.existing;
+        let request = diagnostics::request_id(support_id.as_deref(), &operation_id);
+        let check = diagnostics::attempt(request, "Проверка VPS", async {
+            let d = guard.as_mut().ok_or("denied")?;
+            d.connection = None;
+            d.review_id = None;
+            d.pending_login = None;
+            let access = d.credential(credential).await?;
+            // При повторе со старой записью сохраняем прежнее согласие только
+            // для того же пароля. Введённый заново пароль требует нового выбора.
+            let keep_sudo = remember
+                && remember_sudo.unwrap_or(access.sudo.is_some() && sudo_password.is_none());
+            let sudo_password = sudo_password.or_else(|| access.sudo_password());
+            let auth = access.ssh;
+            let proof = &d.profile.proof;
+            let session = Arc::new(
+                ssh::connect(proof, &auth)
+                    .await
+                    .map_err(|e| ssh::error_code(&e))
+                    .inspect_err(|error| {
+                        state.reject_host(token.as_deref(), &operation_id, request, error)
+                    })?,
+            );
+            session
+                .check_sftp()
                 .await
-                .map_err(|_| "transfer_failed")?;
-            if estimate.saturating_mul(4) > reply.free_bytes {
-                let mut issue = Issue::client("disk", "insufficient", "/var/lib/mywork-vps");
-                issue.expected = Some(estimate.saturating_mul(4).to_string());
-                issue.actual = Some(reply.free_bytes.to_string());
-                issue.record("Перенос");
-                view.issue = Some(issue);
-                view.problem = Some("no_space".into());
-                view.transfer_bytes = Some(estimate);
+                .inspect_err(|e| diagnostics::failure("SFTP", e))
+                .map_err(|_| "sftp_unavailable")?;
+            diagnostics::record(false, "Сеанс SFTP открыт и закрыт");
+            let remote = Remote::new(session, sudo_password).await?;
+            let reply = remote.inspect(false).await?;
+            d.check(&net, token.as_deref(), &operation_id).await?;
+            let mut view = Preflight {
+                system: "Ubuntu Server 24.04 LTS x86_64",
+                transfer_bytes: None,
+                free_bytes: reply.free_bytes,
+                remembered: false,
+                return_issue: None,
+                status: None,
+                inspection: reply.inspection.clone(),
+                issue: reply.issue.clone(),
+                support_id: request.into(),
+                problem: None,
+                review_id: None,
+                actions: Vec::new(),
+            };
+            let existing_active = d.existing && d.profile.phase == Phase::Active;
+            let staging = d.profile.verify_staging();
+            if staging {
+                if let Some(issue) = &d.profile.issue {
+                    issue.history("Предыдущий отказ");
+                }
+                let saved = state.job(&net, token.as_deref(), &operation_id).await?;
+                if !saved.verify_staging()
+                    || saved.phase != d.profile.phase
+                    || saved.attempt != d.profile.attempt
+                    || saved.reset_attempt != d.profile.reset_attempt
+                    || saved.phase == Phase::Activating
+                        && net
+                            .vps_peer()
+                            .await
+                            .is_none_or(|peer| !owner(net.vps_dir(), &peer))
+                {
+                    return Err("wrong_server".into());
+                }
+            }
+            let problem = if staging {
+                if d.existing {
+                    d.profile.staging_problem(&reply).map(|(code, issue)| {
+                        view.issue = issue;
+                        code
+                    })
+                } else {
+                    Some("wrong_server")
+                }
+            } else if reply.busy {
+                Some("busy")
+            } else if !(reply.ok
+                || existing_active && reply.state == "active" && reply.install_id == d.profile.id)
+            {
+                Some(remote::error_code(
+                    reply.error.as_deref().unwrap_or_default(),
+                ))
+            } else if reply.state != "empty" && reply.install_id != d.profile.id {
+                Some("occupied")
+            } else if reply.state == "empty" && !d.profile.can_cancel() {
+                Some("wrong_server")
+            } else if !d.existing && reply.state != "empty" {
+                Some("occupied")
+            } else if reply.inspection.as_ref().is_none_or(|i| i.version != 1) {
+                Some("outdated")
+            } else {
+                None
+            };
+            if let Some(code) = problem {
+                view.problem = Some(code.into());
+                diagnostics::failure("Осмотр VPS", &code);
                 return Ok(view);
             }
-            Some(estimate)
-        } else {
-            None
-        };
-        d.check(&net, token.as_deref(), &operation_id).await?;
-        if managed_key {
-            if !remember || !matches!(auth, keys::Credential::Password(_)) {
+            let report = reply.inspection.as_ref().ok_or("outdated")?;
+            if !d.existing {
+                report.approval()?;
+                d.profile.update(&reply)?;
+            } else if existing_active {
+                // Старый ответ inspect может нести прошлый отказ публикации.
+                // Проверяем рабочую мастерскую, не меняя маршрут владельца.
+                if reply.api_port != Some(d.profile.api_port) || reply.state != "active" {
+                    return Err("wrong_server".into());
+                }
+                let private = d.profile.private_peer(&remote);
+                if net.vps_core().is_ok() {
+                    private.verify_vps().await.map_err(|_| "ssh_forwarding")?;
+                } else {
+                    private
+                        .vps_rights(token.as_deref().ok_or("denied")?, &operation_id)
+                        .await?;
+                }
+                d.profile.ssh_checked = true;
+            }
+            let transfer_bytes = if !d.existing && d.profile.transfer {
+                let actor = net
+                    .vps_local(token.as_deref(), true)
+                    .await?
+                    .ok_or("denied")?;
+                let estimate = net
+                    .vps_core()?
+                    .workshop_estimate(&actor)
+                    .await
+                    .map_err(|_| "transfer_failed")?;
+                if estimate.saturating_mul(4) > reply.free_bytes {
+                    let mut issue = Issue::client("disk", "insufficient", "/var/lib/mywork-vps");
+                    issue.expected = Some(estimate.saturating_mul(4).to_string());
+                    issue.actual = Some(reply.free_bytes.to_string());
+                    issue.record("Перенос");
+                    view.issue = Some(issue);
+                    view.problem = Some("no_space".into());
+                    view.transfer_bytes = Some(estimate);
+                    return Ok(view);
+                }
+                Some(estimate)
+            } else {
+                None
+            };
+            d.check(&net, token.as_deref(), &operation_id).await?;
+            if managed_key && (!remember || !matches!(auth, keys::Credential::Password(_))) {
                 return Err("invalid".into());
             }
-            auth = keys::enroll(&operation_id, &d.profile.proof, &remote.session)
-                .await
-                .map_err(|_| "key_enrollment")?;
-        }
-        // Сначала учитываем переход на управляемый ключ. У него уже нет
-        // пароля SSH, который при обычном входе подходит и для sudo.
-        let separate_sudo = remote.sudo_password().filter(
-            |password| !matches!(&auth, keys::Credential::Password(ssh) if ssh == password),
-        );
-        let saved_sudo = separate_sudo.filter(|_| keep_sudo);
-        let saved = remember
-            && secrets::save(&operation_id, &d.profile.proof, &auth, saved_sudo)
-                .await
-                .inspect_err(|e| diagnostics::failure("Сохранение доступа SSH", e))
-                .is_ok();
-        if (managed_key || saved_sudo.is_some()) && !saved {
-            return Err("store_locked".into());
-        }
-        view.return_issue = return_issue(&auth, saved, separate_sudo.is_some() && !keep_sudo).await;
-        diagnostics::record(
-            false,
-            format!(
-                "Доступ для возврата · вход {:?} · сохранён {saved} · sudo требовал пароль {} · отдельный пароль сохранён {} · ограничение {}",
-                auth.method(),
-                remote.sudo_password().is_some(),
-                saved_sudo.is_some(),
-                view.return_issue.unwrap_or("нет")
-            ),
-        );
-        d.profile.remembered = saved;
-        view.transfer_bytes = transfer_bytes;
-        view.remembered = saved;
-        if d.existing {
-            let active = d.profile.phase == Phase::Active;
-            if !d.profile.can_cancel() && d.profile.route != Some(Route::Https) {
-                net.route_vps(d.profile.private_peer(&remote), d.profile.transfer)
-                    .await?;
+            // У создаваемого ключа уже нет пароля SSH для повторного входа.
+            let separate_sudo = remote.sudo_password().filter(|password| {
+                managed_key || !matches!(&auth, keys::Credential::Password(ssh) if ssh == password)
+            });
+            let saved_sudo = separate_sudo.filter(|_| keep_sudo);
+            d.pending_login = if managed_key {
+                Some(secrets::Pending::Managed(
+                    saved_sudo.map(|s| Zeroizing::new(s.to_owned())),
+                ))
+            } else if remember {
+                let value = secrets::encode(&auth, saved_sudo)
+                    .await
+                    .map_err(secrets::login_error)?;
+                Some(secrets::Pending::Login(value))
+            } else {
+                None
+            };
+            // Смена SSH у действующей мастерской подтверждается здесь, новая
+            // установка — только после согласия с результатами осмотра.
+            if d.existing {
+                d.confirm_login(&remote).await?;
             }
-            if staging {
-                if d.profile.phase == Phase::Preparing && d.profile.reset_attempt.is_none() {
-                    d.profile.phase = Phase::Staging;
-                }
-                d.profile.failure_target = None;
-                d.profile.issue = None;
-                d.profile.problem = None;
-            }
-            d.profile.inspection = Some(Box::new(report.clone()));
-            *locked(&state.review) = None;
-            d.profile.save(net.vps_dir())?;
-            *locked(&state.active) = Some(remote);
-            let status = state.set(
-                token.as_deref(),
-                &d.profile,
-                if active { "ready" } else { "paused" },
+            view.return_issue =
+                return_issue(&auth, remember, separate_sudo.is_some() && !keep_sudo).await;
+            let method = if managed_key {
+                keys::AuthMethod::ManagedKey
+            } else {
+                auth.method()
+            };
+            let storage = match (remember, d.existing) {
+                (false, _) => "только этот сеанс",
+                (true, false) => "ожидает подтверждения установки",
+                (true, true) => "сохранён",
+            };
+            diagnostics::record(
+                false,
+                format!(
+                    "Доступ для возврата · вход {method:?} · {storage} · sudo требовал пароль {} · согласие на отдельный пароль {} · ограничение {}",
+                    remote.sudo_password().is_some(),
+                    saved_sudo.is_some(),
+                    view.return_issue.unwrap_or("нет")
+                ),
             );
-            view.actions = status.actions.clone();
-            view.issue = status.issue.as_deref().cloned();
-            view.status = Some(status);
-            *guard = None;
-        } else {
-            let review = new_id()?;
-            d.profile.link_attempt(request);
-            d.review_id = Some(review.clone());
-            d.connection = Some(remote);
-            view.review_id = Some(review);
-            view.actions.push("install");
-            if report.can_publish() {
-                view.actions.push("publish");
+            d.profile.remembered = remember;
+            view.transfer_bytes = transfer_bytes;
+            view.remembered = remember;
+            if d.existing {
+                let active = d.profile.phase == Phase::Active;
+                if !d.profile.can_cancel()
+                    && d.profile.route != Some(Route::Https)
+                    && let Err(error) = net
+                        .route_vps(d.profile.private_peer(&remote), d.profile.transfer)
+                        .await
+                {
+                    d.discard_unlinked(net.vps_dir()).await;
+                    return Err(error);
+                }
+                if staging {
+                    if d.profile.phase == Phase::Preparing && d.profile.reset_attempt.is_none() {
+                        d.profile.phase = Phase::Staging;
+                    }
+                    d.profile.failure_target = None;
+                    d.profile.issue = None;
+                    d.profile.problem = None;
+                }
+                d.profile.inspection = Some(Box::new(report.clone()));
+                *locked(&state.review) = None;
+                if let Err(error) = d.profile.save(net.vps_dir()) {
+                    d.discard_unlinked(net.vps_dir()).await;
+                    return Err(error);
+                }
+                d.retire_previous().await;
+                *locked(&state.active) = Some(remote);
+                let status = state.set(
+                    token.as_deref(),
+                    &d.profile,
+                    if active { "ready" } else { "paused" },
+                );
+                view.actions = status.actions.clone();
+                view.issue = status.issue.as_deref().cloned();
+                view.status = Some(status);
+                *guard = None;
+            } else {
+                let review = new_id()?;
+                d.profile.link_attempt(request);
+                d.review_id = Some(review.clone());
+                d.connection = Some(remote);
+                view.review_id = Some(review);
+                view.actions.push("install");
+                if report.can_publish() {
+                    view.actions.push("publish");
+                }
             }
+            Ok(view)
+        });
+        if initial {
+            crate::support::setup_attempt(&operation_id, check).await
+        } else {
+            check.await
         }
-        Ok(view)
-    });
-    if initial {
-        crate::support::setup_attempt(&operation_id, check).await
+    };
+    if let Some(id) = scope {
+        crate::support::maintenance_as(&id, token.as_deref(), work).await
     } else {
-        check.await
+        work.await
     }
 }
 
@@ -657,12 +741,30 @@ pub(crate) async fn vps_install(
         return Err("denied".into());
     }
     d.profile.approve(approval.install_docker, approval.https)?;
-    let remote = d.connection.take().ok_or("check_failed")?;
-    *locked(&state.active) = Some(remote);
-    let status =
-        state
-            .inner()
-            .begin(net.inner().clone(), d.profile.clone(), token, owner, guard)?;
+    let remote = d.connection.as_ref().ok_or("check_failed")?;
+    let commit = crate::support::scope(&operation_id, async {
+        d.confirm_login(remote).await?;
+        if d.profile.remembered {
+            diagnostics::success("Доступ SSH сохранён после подтверждения установки".to_owned());
+        }
+        *locked(&state.active) = Some(remote.clone());
+        let status =
+            state
+                .inner()
+                .begin(net.inner().clone(), d.profile.clone(), token, owner, guard);
+        match status {
+            Ok(view) => {
+                d.retire_previous().await;
+                Ok(view)
+            }
+            Err(error) => {
+                *locked(&state.active) = None;
+                d.discard_unlinked(net.vps_dir()).await;
+                Err(error)
+            }
+        }
+    });
+    let status = crate::support::setup_attempt(&operation_id, commit).await?;
     *slot = None;
     Ok(status)
 }

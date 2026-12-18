@@ -1421,6 +1421,16 @@ class Return(Fixture):
         self.op.api.assert_not_called()
         self.assertFalse(self.running)
 
+    def test_container_query_checks_ownership_and_ports_without_reading_environment(self):
+        self.op.inspect_container("server")
+        format_arg = next(c.args[4] for c in self.run.call_args_list
+                          if c.args[:3] == ("docker", "container", "inspect"))
+        for field in (".Config.Labels", ".Config.Image", ".HostConfig.PortBindings",
+                      ".NetworkSettings.Ports", ".State.Running", ".Mounts"):
+            self.assertIn(field, format_arg)
+        for unrelated in ("{{json .}}", "{{json .Config}}", ".Env", ".Health"):
+            self.assertNotIn(unrelated, format_arg)
+
     def test_start_checks_legacy_container_loopback_binding_even_without_approval(self):
         self.running = False
         state = self.op.state
@@ -1802,6 +1812,17 @@ class Proxy(Fixture):
         self.action("diagnose")
         self.certificates()
         return self.action("publish")
+
+    def test_proxy_queries_only_the_settings_used_for_ownership(self):
+        self.publish()
+        formats = [c.args[4] for c in self.run.call_args_list
+                   if c.args[:3] == ("docker", "container", "inspect") and c.args[-1] in self.proxy]
+        self.assertTrue(formats)
+        for template in formats:
+            self.assertIn(".Config.Entrypoint", template)
+            self.assertIn(".HostConfig.SecurityOpt", template)
+            self.assertNotIn("{{json .}}", template)
+            self.assertNotIn(".Env", template)
 
     def test_publish_isolated_and_diagnose_does_not_change_anything(self):
         result = self.publish()
@@ -3509,6 +3530,20 @@ class Journal(unittest.TestCase):
         self.assertEqual(json.loads(rows[-2]["message"].removeprefix("Результат · ")), sent)
         self.assertTrue(rows[-2]["failed"])
 
+    def test_successful_inspection_with_last_error_preserves_it_as_history(self):
+        reply = dict(ok=False, busy=False, state="active", error="backup", step="ready",
+                     issue=vps.issue("ready", "backup", "active"))
+        with patch.object(vps, "Operation") as operation:
+            operation.return_value.status.return_value = reply.copy()
+            result = vps.worker("inspect", SCRIPT)
+            self.assertEqual(result["error"], "backup")
+            self.assertTrue(result.get("saved_error"))
+            self.assertFalse(vps.steps[-1]["failed"])
+            operation.return_value.execute.side_effect = vps.Failure("backup")
+            operation.return_value.status.return_value = reply.copy()
+            self.assertFalse(vps.worker("inspect", SCRIPT).get("saved_error"))
+            self.assertTrue(vps.steps[-1]["failed"])
+
     def test_running_command_already_wrote_both_streams_before_it_can_exit(self):
         import sys
         code = """import os,sys,time,pathlib
@@ -3559,12 +3594,47 @@ else:
         output = "".join(r["message"] for r in self.rows() if r.get("stream") == "stdout").encode()
         self.assertEqual(output, original)
 
+    def test_legacy_argv_keeps_action_and_forwards_journal_id_to_systemd(self):
+        result = io.StringIO()
+        with patch.object(vps.sys, "argv", ["vps.py", "activate"]), \
+                patch.object(vps.sys, "_xoptions", {"mywork_journal": self.trace}), \
+                patch.object(vps.os, "umask"), patch.object(vps.os, "geteuid", return_value=0), \
+                patch.object(vps.sys, "stdout", result), patch.object(vps.subprocess, "run") as launch:
+            launch.return_value = subprocess.CompletedProcess([], 0, b'{"ok":true}', b'')
+            self.assertEqual(vps.main(), 0)
+        self.assertEqual(launch.call_args.args[0][-3:], ("_run", "activate", self.trace))
+        self.assertIsNone(launch.call_args.kwargs["stderr"])
+        self.assertEqual(json.loads(result.getvalue())["journal_trace"], self.trace)
+
     def test_disk_failure_does_not_change_command_result_or_hide_failure(self):
+        import sys
         self.folder.write_text("busy")
-        with vps.journal(self.trace, "diagnose", self.install):
-            self.assertEqual(real_run("/bin/echo", "output"), b"output\n")
+        errors = io.BytesIO()
+        with patch.object(vps.sys, "stderr", Mock(buffer=errors)), \
+                vps.journal(self.trace, "diagnose", self.install):
+            output = real_run(sys.executable, "-c", "print('output'*500000)")
+        self.assertEqual(output, b"output" * 500000 + b"\n")
         self.assertTrue(any(e["failed"] and "журнал" in e["message"] for e in vps.steps))
-        self.assertTrue(any("output" in e["message"] for e in vps.steps))
+        self.assertLess(len(json.dumps(vps.steps)), 4096)
+        self.assertEqual(vps.steps[0]["journal_failure"], "stream")
+        rows = [json.loads(line.removeprefix(b"\x1eMW ")) for line in errors.getvalue().splitlines()]
+        self.assertTrue(rows[-1]["done"])
+        self.assertEqual("".join(e["message"] for e in rows if e.get("stream") == "stdout").encode(), output)
+
+    def test_disk_fills_during_command_and_ssh_is_lost(self):
+        import sys
+        errors = io.BytesIO()
+        with patch.object(vps.sys, "stderr", Mock(buffer=errors)), \
+                vps.journal(self.trace, "install", self.install):
+            vps.sink = Mock(side_effect=OSError("disk full"))
+            vps.record("last output", stream="stderr")
+            self.assertIn(b"last output", errors.getvalue())
+            errors.write = Mock(side_effect=BrokenPipeError("closed"))
+            self.assertEqual(real_run(sys.executable, "-c", "print('x'*3000000)"), b"x" * 3000000 + b"\n")
+        self.assertLess(len(json.dumps(vps.steps)), 4096)
+        self.assertEqual(vps.steps[0]["journal_failure"], "partial")
+        self.assertIn("closed", vps.steps[-1]["message"])
+        self.assertEqual(len(self.rows()), 1)
 
     def test_reader_reopens_from_exact_offset_and_lists_only_own_background_commands(self):
         import runpy

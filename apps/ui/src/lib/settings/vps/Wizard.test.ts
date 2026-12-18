@@ -360,6 +360,7 @@ it('после входа по ключу просит sudo по требова�
 	await fireEvent.click(consent);
 	await click('Проверить снова');
 	expect(await screen.findByText(report.system)).toBeVisible();
+	expect(screen.getByText(/сохранит доступ.*подтверждения установки/i)).toBeVisible();
 	expect(commands.at(-1)).toMatchObject([
 		'vps_check',
 		{

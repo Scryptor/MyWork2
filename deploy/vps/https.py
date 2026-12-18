@@ -306,7 +306,7 @@ class Publication:
         if (not named or matches != [named["ID"]] or not re.fullmatch("[0-9a-f]{64}", matches[0])
                 or spec.get("id", matches[0]) != matches[0]):
             self.op.fail("ownership", "foreign", project)
-        info = parse(run("docker", "container", "inspect", "--format", "{{json .}}", matches[0],
+        info = parse(run("docker", "container", "inspect", "--format", CONTAINER_DETAILS, matches[0],
                          error="proxy"), "conflict")
         host, config = info["HostConfig"], info["Config"]
         labels = config["Labels"]

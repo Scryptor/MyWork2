@@ -1,15 +1,39 @@
 //! Копия хода работы VPS. Управляющий ответ и журнал идут по разным каналам.
 //! Позиция дозагрузки равна длине файла в байтах, в том числе посреди UTF-8.
-use super::{JOURNAL, Log, Stored, locked, now, operation, random_id};
+use super::{Log, Stored, journal, locked, now, operation, random_id};
 use crate::vps::{Remote, valid_id};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 const WEEK: i64 = 7 * 86_400_000;
 static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-tokio::task_local! { static LIVE: std::sync::Mutex<File>; }
+tokio::task_local! { static LIVE: Mutex<Live>; }
+
+enum Live {
+    Open(File),
+    Waiting(Arc<Log>, String),
+    Unavailable,
+}
+
+impl Live {
+    fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        if let Self::Waiting(log, action) = self {
+            let file = log
+                .begin_remote(&random_id(), action, "")
+                .and_then(|capture| capture.open_tail(&log.files));
+            *self = Self::Unavailable;
+            *self = Self::Open(file?);
+        }
+        if let Self::Open(file) = self {
+            file.write_all(line)
+        } else {
+            Err(io::Error::other("Нет файла журнала VPS"))
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Capture {
@@ -17,10 +41,29 @@ pub(crate) struct Capture {
     trace: String,
     action: String,
     row: Stored,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_end: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct CommandResult {
+    trace: String,
+    action: String,
+    #[serde(flatten)]
+    reply: WorkerReply,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct WorkerReply {
+    ok: bool,
+    error: Option<String>,
+    issue: Option<crate::vps::Issue>,
 }
 
 #[derive(Deserialize)]
 struct Line {
+    trace: Option<String>,
+    action: Option<String>,
     message: String,
     at_ms: i64,
     failed: bool,
@@ -83,7 +126,19 @@ impl Capture {
         options.open(path)
     }
 
+    pub(super) fn finish_locally(&mut self, log: &Log, note: &str) -> io::Result<()> {
+        self.local_end = Some(note.to_owned());
+        let mut tmp = tempfile::NamedTempFile::new_in(&log.files)?;
+        serde_json::to_writer(&mut tmp, &self)?;
+        tmp.flush()?;
+        tmp.persist(log.files.join(format!("{}.json", self.trace)))?;
+        Ok(())
+    }
+
     fn complete(&self, dir: &Path) -> io::Result<bool> {
+        if self.local_end.is_some() {
+            return Ok(true);
+        }
         let path = self.filename(dir);
         if !regular(&path)? {
             return Ok(false);
@@ -104,6 +159,9 @@ impl Capture {
         let path = self.filename(dir);
         let mut complete = false;
         let mut part = None;
+        let mut first = None;
+        let mut verified = false;
+        let mut latest = self.row.entry.at;
         let mut retries = Vec::<usize>::new();
         rows.push(self.row.clone());
         if regular(&path)? {
@@ -116,6 +174,7 @@ impl Capture {
                     break;
                 }
                 let mut item = self.row.clone();
+                item.entry.at = latest;
                 item.entry.id = format!("{}-{index}", self.trace);
                 index += 1;
                 let Ok(line) = serde_json::from_slice::<Line>(&buf) else {
@@ -131,8 +190,33 @@ impl Capture {
                     continue;
                 };
                 complete = line.done && buf.ends_with(b"\n");
+                // Установщик сохраняет JSON ответа до отправки по SSH. Для
+                // сводки берём только его служебную строку из этого запуска.
+                if index == 1 {
+                    verified = line.stream.is_none()
+                        && line.trace.as_deref() == Some(&self.trace)
+                        && line.action.as_deref() == Some(&self.action);
+                } else if verified
+                    && line.stream.is_none()
+                    && buf.ends_with(b"\n")
+                    && let Some(raw) = line.message.strip_prefix("Результат · ")
+                    && let Ok(reply) = serde_json::from_str::<WorkerReply>(raw)
+                    && reply.ok != line.failed
+                {
+                    item.entry.command_result = Some(Box::new(CommandResult {
+                        trace: self.trace.clone(),
+                        action: self.action.clone(),
+                        reply,
+                    }));
+                    verified = false;
+                }
+                // Часы VPS могут отличаться от часов рабочего места. Показываем
+                // локальное начало плюс прошедшее время, сохраняя и метку VPS.
+                let delta = line.at_ms.saturating_sub(*first.get_or_insert(line.at_ms));
+                latest = latest.max(self.row.entry.at.saturating_add(delta));
+                item.entry.at = latest;
                 if line.stream.is_some()
-                    && part == line.stream
+                    && part.as_ref() == Some(&(line.at_ms, line.stream.clone()))
                     && let Some(prev) = rows.last_mut()
                 {
                     prev.entry.message.push_str(&line.message);
@@ -154,11 +238,15 @@ impl Capture {
                 } else if line.stream.is_none() {
                     retries.clear();
                 }
-                part = line.stream;
+                part = Some((line.at_ms, line.stream.clone()));
                 let stamp = chrono::DateTime::from_timestamp_millis(line.at_ms)
                     .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                     .unwrap_or_else(|| line.at_ms.to_string());
-                let stream = part.as_ref().map(|s| format!("{s} · ")).unwrap_or_default();
+                let stream = line
+                    .stream
+                    .as_ref()
+                    .map(|s| format!("{s} · "))
+                    .unwrap_or_default();
                 let duration = line.ms.map(|ms| format!(" · {ms} мс")).unwrap_or_default();
                 item.entry.message = format!(
                     "{} · VPS {stamp} · {stream}{}{duration}",
@@ -171,8 +259,17 @@ impl Capture {
         }
         if !complete {
             let mut end = self.row.clone();
+            end.entry.at = latest;
             end.entry.id = format!("{}-pending", self.trace);
-            end.entry.message = if self.host.is_empty() {
+            end.entry.message = if let Some(note) = &self.local_end {
+                format!("{} · {} · {note}", self.action, self.trace)
+            } else if self.host.is_empty() && !matches!(self.action.as_str(), "inspect" | "status")
+            {
+                format!(
+                    "Поток журнала по SSH прерван · {} · {}",
+                    self.action, self.trace
+                )
+            } else if self.host.is_empty() {
                 format!(
                     "Осмотр прерван · {} · {}. До согласия на установку запись есть только на этом компьютере.",
                     self.action, self.trace
@@ -196,7 +293,7 @@ impl Log {
             .begin_remote(&id, action, "")
             .and_then(|capture| capture.open_tail(&self.files));
         match file {
-            Ok(file) => LIVE.scope(std::sync::Mutex::new(file), work).await,
+            Ok(file) => LIVE.scope(Mutex::new(Live::Open(file)), work).await,
             Err(error) => {
                 *locked(&self.warning) = Some(format!(
                     "Не удалось сохранить осмотр VPS в отдельный файл · {error}"
@@ -204,6 +301,16 @@ impl Log {
                 work.await
             }
         }
+    }
+
+    // В штатном случае у службы свой файл, второй не нужен. Если VPS
+    // передал продолжение по SSH, не смешиваем его с ещё не полученным началом.
+    pub(super) async fn relay<F: Future>(self: &Arc<Self>, action: &str, work: F) -> F::Output {
+        LIVE.scope(
+            Mutex::new(Live::Waiting(self.clone(), action.to_owned())),
+            work,
+        )
+        .await
     }
 
     fn prepare_files(&self) -> io::Result<()> {
@@ -285,6 +392,7 @@ impl Log {
             trace: trace.to_owned(),
             action: action.to_owned(),
             row,
+            local_end: None,
         };
         self.store_file(&format!("{trace}.json"), &capture)?;
         Ok(capture)
@@ -377,8 +485,22 @@ impl Log {
     }
 }
 
+/// Проверяем указатель на прежний архив и незавершённые команды до
+/// обращения к хранилищу реквизитов и создания соединения.
+pub(crate) fn needs_resume(
+    data: &Path,
+    host: &str,
+    profile: &str,
+    installation: &str,
+) -> Result<bool, String> {
+    Log::previous(data)
+        .and_then(|log| log.pending(host, profile, Some(installation)))
+        .map(|list| !list.is_empty())
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) fn begin(remote: &Remote, action: &str) -> Option<Capture> {
-    let log = JOURNAL.get()?;
+    let log = journal()?;
     let id = random_id();
     if !valid_id(&id) {
         return None;
@@ -394,7 +516,7 @@ pub(crate) fn begin(remote: &Remote, action: &str) -> Option<Capture> {
 }
 
 pub(crate) async fn inspect<F: Future>(action: &str, work: F) -> F::Output {
-    if let Some(log) = JOURNAL.get()
+    if let Some(log) = journal()
         && operation().is_some()
     {
         log.inspect(action, work).await
@@ -403,12 +525,20 @@ pub(crate) async fn inspect<F: Future>(action: &str, work: F) -> F::Output {
     }
 }
 
+pub(crate) async fn relay<F: Future>(action: &str, work: F) -> F::Output {
+    if let Some(log) = journal() {
+        log.relay(action, work).await
+    } else {
+        work.await
+    }
+}
+
 pub(crate) fn inline(line: &[u8]) -> bool {
-    match LIVE.try_with(|file| locked(file).write_all(line)) {
+    match LIVE.try_with(|file| locked(file).write(line)) {
         Ok(Ok(())) => true,
         Ok(Err(error)) => {
-            if let Some(log) = JOURNAL.get() {
-                *locked(&log.warning) = Some(format!("Ошибка записи осмотра VPS · {error}"));
+            if let Some(log) = journal() {
+                *locked(&log.warning) = Some(format!("Ошибка записи потока VPS · {error}"));
             }
             false
         }
@@ -421,8 +551,14 @@ impl Capture {
         &self.trace
     }
 
+    pub(crate) async fn finish(&mut self, note: &str) -> Result<(), String> {
+        let Some(log) = journal() else { return Ok(()) };
+        let _guard = DOWNLOAD.lock().await;
+        self.finish_locally(&log, note).map_err(|e| e.to_string())
+    }
+
     pub(crate) async fn download(&self, remote: &Remote) -> Result<(), String> {
-        let Some(log) = JOURNAL.get() else {
+        let Some(log) = journal() else {
             return Ok(());
         };
         let _guard = DOWNLOAD.lock().await;
@@ -444,7 +580,7 @@ pub(crate) async fn resume(
     installation: &str,
     background: bool,
 ) -> Result<(), String> {
-    let Some(log) = JOURNAL.get() else {
+    let Some(log) = journal() else {
         return Ok(());
     };
     let host = remote.journal_host();
@@ -477,6 +613,7 @@ pub(crate) async fn resume(
                         trace: id,
                         action,
                         row,
+                        local_end: None,
                     };
                     if let Err(err) = log.store_file(&name, &capture)
                         && err.kind() != io::ErrorKind::AlreadyExists
@@ -506,8 +643,8 @@ pub(crate) async fn resume(
 /// После восстановления связи добираем уже запрошенные команды этой установки.
 /// Поиск фоновых заданий выполняется только при явной выгрузке владельцем.
 pub(crate) async fn reconnected(remote: &Remote, installation: &str) {
-    let Some(log) = JOURNAL.get() else { return };
-    let profile = super::maintenance_profile().unwrap_or_default();
+    let Some(log) = journal() else { return };
+    let profile = super::maintenance_profile().unwrap_or_else(|| locked(&log.profile).clone());
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         resume(remote, &profile, installation, false),

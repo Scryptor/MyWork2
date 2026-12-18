@@ -79,7 +79,30 @@ function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
 	const problem = problemFor(entries, cause);
 	for (const end of new Set(recoveries(entries).values()))
 		lines.push('Повторная проверка прошла · ' + end.message);
-	if (problem) {
+	// Запрос по SSH мог оборваться до получения ответа. Догруженный
+	// результат команды и последующий осмотр сохраняют собственные номера.
+	const replies = entries.flatMap((e) => (e.commandResult ? [e.commandResult] : []));
+	if (cause?.source === 'workstation' && cause.code === 'retry' && replies.length) {
+		lines.push('Сбой на рабочем месте · ' + (problem?.message ?? cause.stage + '/' + cause.code));
+		for (const reply of replies) {
+			const issue = reply.issue;
+			lines.push(
+				[
+					'Ответ службы VPS',
+					reply.action,
+					reply.trace,
+					reply.ok ? 'выполнено' : reply.error || 'отказ',
+					issue?.source,
+					issue && issue.stage + '/' + issue.code,
+					issue?.resource,
+					issue?.expected && 'ожидалось ' + issue.expected,
+					issue?.actual && 'получено ' + issue.actual
+				]
+					.filter(Boolean)
+					.join(' · ')
+			);
+		}
+	} else if (problem) {
 		lines.push('Первичная причина · ' + stamp(problem.at) + ' · ' + problem.message);
 		lines.push(...lastSuccess(entries, problem, stamp));
 	} else if (cause && outcome?.failed !== false) {

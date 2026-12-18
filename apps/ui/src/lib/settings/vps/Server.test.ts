@@ -346,7 +346,37 @@ it('для возврата с VPS объясняет остановку и пе
 	expect(dialog).toHaveTextContent(/До остановки.*SSH.*sudo.*SFTP/);
 	expect(commands).toEqual([]);
 	await click('Остановить и перенести');
-	await waitFor(() => expect(commands).toEqual([['vps_return_local', { token, operationId }]]));
+	await waitFor(() =>
+		expect(commands).toEqual([
+			[
+				'vps_return_local',
+				{ token, operationId, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) }
+			]
+		])
+	);
+});
+
+it('разделяет неудачные возвраты одной мастерской по номеру попытки', async () => {
+	respond
+		.mockRejectedValueOnce('return_access:sudo_required')
+		.mockRejectedValueOnce('return_access:sftp_unavailable');
+	render(Server, { status: shared, oncancel });
+	await click('Управление сервером');
+	for (let n = 1; n <= 2; n++) {
+		await click('Вернуться на этот компьютер');
+		await click('Остановить и перенести');
+		expect(await screen.findByRole('alert')).toHaveTextContent(/не останавливал сервер/);
+		expect(commands).toHaveLength(n);
+	}
+	const [first, second] = commands.map(([, args]) => (args as { supportId: string }).supportId);
+	expect(first).toMatch(/^[a-f0-9]{32}$/);
+	expect(second).toMatch(/^[a-f0-9]{32}$/);
+	expect(first).not.toBe(second);
+	const { text } = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation: second!
+	});
+	expect(text).toContain('sftp_unavailable');
+	expect(text).not.toContain('sudo_required');
 });
 
 it.each(['sudo_required', 'key_locked', 'sftp_unavailable', 'store_locked'])(

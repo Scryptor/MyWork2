@@ -20,6 +20,13 @@ export interface Entry {
 	run?: string;
 	previousOperation?: string;
 	recoveredBy?: string;
+	commandResult?: {
+		trace: string;
+		action: string;
+		ok: boolean;
+		error?: string | null;
+		issue?: Attempt['cause'];
+	};
 	succeeded?: boolean;
 	httpsResult?: boolean;
 	httpsContext?: Omit<Attempt, 'operation'> & { action: string };

@@ -52,6 +52,7 @@ const independentAttempts = new Set([
 	'vps_check',
 	'vps_https',
 	'vps_forget',
+	'vps_return_local',
 	'vps_recheck',
 	'vps_backup',
 	'vps_verify_backup',

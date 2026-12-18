@@ -301,6 +301,8 @@
 					/>
 					{#if model.remember && !report.remembered}
 						<Callout tone="warning">{t.errors.store_locked}</Callout>
+					{:else if !profile && model.remember && report.remembered}
+						<p>{t.rememberOnInstall}</p>
 					{/if}
 					{#if !report.remembered}<p>{t.nextSsh}</p>{/if}
 					{#if report.return_issue}<Callout tone="warning"

@@ -146,6 +146,13 @@ pub(super) struct Access {
     pub sudo: Option<Zeroizing<String>>,
 }
 
+// До подтверждения новой установки не создаём записей в хранилище
+// и не регистрируем открытый ключ. В записи для файла уже нет фразы.
+pub(super) enum Pending {
+    Login(Zeroizing<String>),
+    Managed(Option<Zeroizing<String>>),
+}
+
 impl Access {
     pub fn sudo_password(&self) -> Option<String> {
         self.sudo.as_deref().cloned().or_else(|| match &self.ssh {
@@ -224,6 +231,14 @@ pub async fn save(
     sudo: Option<&str>,
 ) -> Result<(), String> {
     let value = encode(credential, sudo).await?;
+    save_encoded(profile, proof, value).await
+}
+
+pub(super) async fn save_encoded(
+    profile: &str,
+    proof: &HostProof,
+    value: Zeroizing<String>,
+) -> Result<(), String> {
     with_entry(account(profile, proof), move |entry| {
         write(entry, &value)?;
         if read(entry)?.as_deref() != Some(&*value) {
@@ -232,6 +247,18 @@ pub async fn save(
         Ok(())
     })
     .await
+}
+
+// Удаляем прежнюю пару SSH + sudo только после сохранения нового профиля.
+// Отдельная ключевая пара и центр сертификации нужны для восстановления.
+pub(super) async fn retire_login(
+    current: &super::Profile,
+    previous: &HostProof,
+) -> Result<(), String> {
+    if current.proof != *previous || !current.remembered {
+        delete_login(&current.id, previous).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn load_access(profile: &str, proof: &HostProof) -> Result<Access, String> {
@@ -253,7 +280,11 @@ pub async fn load(profile: &str, proof: &HostProof) -> Result<Credential, String
     Ok(load_access(profile, proof).await?.ssh)
 }
 
+pub(super) async fn delete_login(profile: &str, proof: &HostProof) -> Result<(), String> {
+    with_entry(account(profile, proof), delete).await
+}
+
 pub async fn forget(profile: &str, proof: &HostProof) -> Result<(), String> {
-    with_entry(account(profile, proof), delete).await?;
+    delete_login(profile, proof).await?;
     remove_key(profile, proof).await
 }
