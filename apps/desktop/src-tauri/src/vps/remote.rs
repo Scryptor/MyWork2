@@ -100,8 +100,50 @@ pub(super) struct Step {
     failed: bool,
     ms: Option<u64>,
     at_ms: Option<i64>,
+    #[serde(default)]
+    success: bool,
+    stream: Option<String>,
 }
 
+impl Step {
+    fn record(&self, action: &str) {
+        let time = self
+            .at_ms
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|at| {
+                format!(
+                    "VPS {} · ",
+                    at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                )
+            })
+            .unwrap_or_default();
+        let duration = self.ms.map(|n| format!(" · {n} мс")).unwrap_or_default();
+        let stream = self
+            .stream
+            .as_ref()
+            .map(|s| format!("{s} · "))
+            .unwrap_or_default();
+        let message = format!("{action} · {time}{stream}{}{duration}", self.message);
+        if self.success && !self.failed {
+            diagnostics::success(message)
+        } else {
+            diagnostics::record(self.failed, message);
+        }
+    }
+}
+
+pub(super) fn inline_step(line: &[u8]) -> bool {
+    let Some(json) = line.strip_prefix(b"\x1eMW ") else {
+        return false;
+    };
+    let Ok(step) = serde_json::from_slice::<Step>(json) else {
+        return false;
+    };
+    if !crate::support::transcript::inline(json) {
+        step.record("Осмотр VPS");
+    }
+    true
+}
 #[derive(Deserialize)]
 pub(super) struct Reply {
     #[serde(default)]
@@ -134,21 +176,7 @@ pub(super) struct Reply {
 impl Reply {
     pub(super) fn record(&self, action: &str) {
         for step in &self.steps {
-            let time = step
-                .at_ms
-                .and_then(chrono::DateTime::from_timestamp_millis)
-                .map(|at| {
-                    format!(
-                        "VPS {} · ",
-                        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                    )
-                })
-                .unwrap_or_default();
-            let duration = step.ms.map(|n| format!(" · {n} мс")).unwrap_or_default();
-            diagnostics::record(
-                step.failed,
-                format!("{action} · {time}{}{duration}", step.message),
-            );
+            step.record(action);
         }
         self.record_facts(action);
         if let Some(issue) = &self.issue {
@@ -317,14 +345,17 @@ fn log_exit(label: &str, output: &Output) {
 }
 
 #[derive(Clone)]
-pub(super) struct Remote {
+pub(crate) struct Remote {
     pub session: Arc<SshSession>,
     sudo: Option<Zeroizing<String>>,
     root: bool,
 }
 
 impl Remote {
-    pub async fn new(session: Arc<SshSession>, password: Option<String>) -> Result<Self, String> {
+    pub(super) async fn new(
+        session: Arc<SshSession>,
+        password: Option<String>,
+    ) -> Result<Self, String> {
         let id = session
             .exec("id -u", &[])
             .await
@@ -351,12 +382,76 @@ impl Remote {
         Ok(this)
     }
 
-    async fn command(&self, action: &str, command: &str) -> Result<Output, String> {
-        let prefix = match (self.root, self.sudo.is_some()) {
+    pub(crate) fn journal_host(&self) -> String {
+        let proof = &self.session.proof;
+        format!(
+            "{}@{}:{} · {}",
+            proof.target.login, proof.target.ip, proof.target.port, proof.fingerprint
+        )
+    }
+
+    async fn journal_command(
+        &self,
+        mode: &str,
+        id: &str,
+        offset: u64,
+        file: Option<&mut std::fs::File>,
+    ) -> Result<Vec<u8>, String> {
+        if !valid_id(id) || !matches!(mode, "list" | "copy") {
+            return Err("invalid".into());
+        }
+        let reader = STANDARD.encode(include_bytes!("../../../../../deploy/vps/read_journal.py"));
+        let prefix = self.prefix();
+        let command = format!(
+            "{prefix}/usr/bin/python3 -I -B -c 'import base64;exec(base64.b64decode(\"{reader}\"))' {mode} {id} {offset}"
+        );
+        let stdin = self.sudo.as_ref().map(|s| s.as_bytes()).unwrap_or_default();
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            self.session.exec_to(&command, stdin, file),
+        )
+        .await
+        .map_err(|_| "Истекло время чтения журнала VPS. Полученная часть сохранена.")??;
+        if out.status != 0 {
+            return Err(format!(
+                "Чтение журнала VPS · код выхода {} · {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        Ok(out.stdout)
+    }
+
+    pub(crate) async fn read_journal(
+        &self,
+        id: &str,
+        offset: u64,
+        file: &mut std::fs::File,
+    ) -> Result<(), String> {
+        self.journal_command("copy", id, offset, Some(file))
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn background_journals(
+        &self,
+        installation: &str,
+    ) -> Result<std::collections::BTreeMap<String, (String, i64)>, String> {
+        let data = self.journal_command("list", installation, 0, None).await?;
+        serde_json::from_slice(&data).map_err(|e| format!("Список журналов VPS · {e}"))
+    }
+
+    fn prefix(&self) -> &'static str {
+        match (self.root, self.sudo.is_some()) {
             (true, _) => "",
             (_, false) => "sudo -n -- ",
             _ => "sudo -k -S -p '' -- ",
-        };
+        }
+    }
+
+    async fn command(&self, action: &str, command: &str) -> Result<Output, String> {
+        let prefix = self.prefix();
+        diagnostics::record(false, format!("SSH · запуск {prefix}{action}"));
         let stdin = self.sudo.as_ref().map(|s| s.as_bytes()).unwrap_or_default();
         let output = self
             .session
@@ -399,7 +494,7 @@ impl Remote {
         Ok(reply)
     }
 
-    pub async fn inspect(&self, status: bool) -> Result<Reply, String> {
+    pub(super) async fn inspect(&self, status: bool) -> Result<Reply, String> {
         // До подтверждения установки не создаём даже временную папку.
         let step = if status { "status" } else { "inspect" };
         // Запрос exec должен помещаться в пакет SSH. Весь stdin остаётся за sudo.
@@ -425,11 +520,16 @@ impl Remote {
         let command = format!(
             "/usr/bin/python3 -I -B -c 'import base64,zlib; __file__=\"vps.py\"; exec(zlib.decompress(base64.b64decode(\"{program}\")))' {step}"
         );
-        let output = self.command(step, &command).await?;
+        let output =
+            crate::support::transcript::inspect(step, self.command(step, &command)).await?;
         Self::result(step, output)
     }
 
-    pub async fn stage(&self, attempt: &str, request: &serde_json::Value) -> Result<(), String> {
+    pub(super) async fn stage(
+        &self,
+        attempt: &str,
+        request: &serde_json::Value,
+    ) -> Result<(), String> {
         let folder = directory(attempt)?;
         diagnostics::record(false, format!("SFTP · подготовка {folder}"));
         self.session.mkdir(&folder).await.map_err(|_| "retry")?;
@@ -446,7 +546,7 @@ impl Remote {
             .map_err(|_| "retry".into())
     }
 
-    pub async fn run(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
+    pub(super) async fn run(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
         let reply = self.call(attempt, step).await?;
         if !reply.ok
             && !reply.busy
@@ -458,7 +558,7 @@ impl Remote {
         reply.success()
     }
 
-    pub async fn call(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
+    pub(super) async fn call(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
         if !matches!(
             step,
             "prepare"
@@ -488,15 +588,23 @@ impl Remote {
         }
         let dir = directory(attempt)?;
         diagnostics::record(false, format!("vps.py {step} · попытка {attempt}"));
-        let reply = Self::result(
-            step,
-            self.command(step, &format!("/usr/bin/python3 -I -B {dir}/vps.py {step}"))
-                .await?,
-        )?;
-        Ok(reply)
+        let capture = crate::support::transcript::begin(self, step);
+        let suffix = capture
+            .as_ref()
+            .map(|c| format!(" {}", c.id()))
+            .unwrap_or_default();
+        let command = format!("/usr/bin/python3 -I -B {dir}/vps.py {step}{suffix}");
+        let output = self.command(step, &command).await;
+        if let Some(capture) = capture
+            && !self.session.closed()
+            && let Err(error) = Box::pin(capture.download(self)).await
+        {
+            diagnostics::failure("Не удалось получить журнал VPS", &error);
+        }
+        Self::result(step, output?)
     }
 
-    pub async fn manage(&self, id: &str, action: &'static str) -> Result<Reply, String> {
+    pub(super) async fn manage(&self, id: &str, action: &'static str) -> Result<Reply, String> {
         let attempt = new_id()?;
         self.stage(
             &attempt,
@@ -510,7 +618,7 @@ impl Remote {
         Ok(result)
     }
 
-    pub async fn csr(&self, attempt: &str) -> Result<Vec<u8>, String> {
+    pub(super) async fn csr(&self, attempt: &str) -> Result<Vec<u8>, String> {
         let dir = directory(attempt)?;
         let out=self.session.exec(&format!("cd {dir} && umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=MyWork -keyout server.key -outform DER"),&[]).await.map_err(|_|"retry")?;
         log_exit("openssl req -new -newkey ec", &out);
@@ -523,7 +631,7 @@ impl Remote {
     // До блокировки отправляем крупные вложения из отдельного снимка.
     // Имя файла контролируем сами. Состав итоговой папки определит только
     // последний снимок, где сотрудник мог изменить или удалить любой файл.
-    pub async fn warm(
+    pub(super) async fn warm(
         &self,
         attempt: &str,
         path: &Path,
@@ -579,7 +687,7 @@ impl Remote {
         }
         Ok(files)
     }
-    pub async fn send_tree(
+    pub(super) async fn send_tree(
         &self,
         attempt: &str,
         path: &Path,

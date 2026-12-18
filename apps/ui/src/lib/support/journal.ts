@@ -18,6 +18,9 @@ export interface Entry {
 	operation: string;
 	requestId?: string;
 	run?: string;
+	previousOperation?: string;
+	recoveredBy?: string;
+	succeeded?: boolean;
 	httpsResult?: boolean;
 	httpsContext?: Omit<Attempt, 'operation'> & { action: string };
 }
@@ -190,7 +193,7 @@ export function beginFailure(action: string, section: Section = 'app') {
 			current() &&
 			!((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
 		)
-			trace(section, action + ' · ' + causeText(error), true);
+			trace(section, action + ' · ' + causeText(error), true, operationOf(error));
 	};
 }
 export function eventLabel(event: SupportEvent) {

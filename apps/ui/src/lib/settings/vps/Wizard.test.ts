@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearToken, setToken } from '#lib/api/session.js';
 import { resetSession, trackQueue } from '#lib/app/session-reset.js';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
+import { snapshot } from '#lib/support/journal.js';
 import Wizard from './Wizard.svelte';
 
 const target = { ip: '203.0.113.42', port: 22, login: 'test-user' };
@@ -573,6 +574,24 @@ it('Caddy и занятый 8443 оставляют SSH по умолчанию,
 		])
 	);
 });
+it('при установке пишет выбор адреса, причину блокировки и возврат к SSH до отправки', async () => {
+	await toReport();
+	await click('Использовать 18443');
+	await fill('Разрешённая сеть или IPv4', '203.0.113.9/24');
+	expect(button(move)).toBeDisabled();
+	await fill('Разрешённая сеть или IPv4', '203.0.113.9');
+	await click('Оставить только SSH');
+	await click(move);
+	await waitFor(() => expect(install).toHaveBeenCalledOnce());
+	const rows = snapshot().entries.filter((e) => e.operation === report.support_id);
+	const actions = rows.map((e) => e.message).join('\n');
+	expect(actions).toContain('Открыта настройка HTTPS · 203.0.113.42:18443');
+	expect(actions).toContain('Некорректная сеть · 203.0.113.9/24');
+	expect(actions).toContain('Выбран адрес HTTPS · 203.0.113.42:18443 · сеть 203.0.113.9/32');
+	expect(actions).toContain('Настройка HTTPS закрыта до отправки');
+	expect(actions).toContain('Перенос на VPS · только SSH');
+});
+
 it('после нового адреса удаляет выбор порта и не применяет прежнее согласие', async () => {
 	await toReport();
 	await click('Использовать 18443');

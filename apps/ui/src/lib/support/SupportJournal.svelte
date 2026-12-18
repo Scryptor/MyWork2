@@ -125,7 +125,9 @@
 				// пока сервер собирает подробности и повторно проверяет права.
 				source = { ...local, notices: [...local.notices] };
 				const read = new AbortController();
-				const timer = setTimeout(() => read.abort(), 4500);
+				// Дозагрузка с VPS ограничена 20 секундами. Оставляем время на
+				// сверку прав, чтение местных файлов и передачу большого ответа.
+				const timer = setTimeout(() => read.abort(), 35000);
 				try {
 					privileged =
 						(await Promise.race([

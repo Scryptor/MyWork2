@@ -200,13 +200,10 @@ async fn open_tls(
             FailedStep::Tcp(e.kind())
         })?;
         stage = "TLS";
-        crate::support::network(
-            false,
-            format!(
-                "TCP {address} · подключено · {} мс",
-                started.elapsed().as_millis()
-            ),
-        );
+        crate::support::network_success(format!(
+            "TCP {address} · подключено · {} мс",
+            started.elapsed().as_millis()
+        ));
         let tls = TlsConnector::from(Arc::new(config))
             .connect(name, tcp)
             .await
@@ -245,13 +242,10 @@ async fn open_tls(
                 .peer_certificates()
                 .and_then(|certs| certs.first())
         {
-            crate::support::network(
-                false,
-                format!(
-                    "TLS {address} · сертификат проверен · {}",
-                    certificate_summary(leaf.as_ref())
-                ),
-            );
+            crate::support::network_success(format!(
+                "TLS {address} · сертификат проверен · {}",
+                certificate_summary(leaf.as_ref())
+            ));
         }
         Ok(tls)
     })

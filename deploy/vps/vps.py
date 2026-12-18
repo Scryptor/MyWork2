@@ -1,4 +1,8 @@
 """Мастер MyWork для Ubuntu 24.04. Вход — проверенный каталог SFTP, выход — один JSON."""
+import codecs
+import selectors
+import shlex
+import traceback
 import contextlib
 from datetime import datetime
 import errno
@@ -64,68 +68,134 @@ def require(condition, error):
         raise Failure(error)
 
 
-# Один процесс обслуживает одну команду. История не записывается в состояние VPS.
+# Файл процесса systemd не зависит от живучести SSH. Для осмотра до
+# подтверждения установки направляем те же события сразу на рабочее место.
+JOURNALS = Path("/var/log/mywork-vps")
 steps = []
+sink = None
 
 
-def record(message, failed=False, started=None):
+def record(message, failed=False, started=None, **fields):
+    global sink
     ms = int((time.monotonic() - started) * 1000) if started is not None else None
-    # Вместе с заголовком и временем шаг помещается в одну запись рабочего места.
-    if len(message) > 30000:
-        message = message[:15000] + f"\n[Пропущено {len(message)-30000} символов]\n" + message[-15000:]
-    if len(steps) >= 512:
-        # Оставляем первичную ошибку и хвост со сведениями об откате.
-        index = next((i for i, item in enumerate(steps) if not item["failed"]), 1)
-        lost = steps.pop(index)
-        steps[0]["omitted"] = steps[0].get("omitted", 0) + lost.get("omitted", 0) + 1
-    steps.append(dict(message=message, failed=failed, ms=ms, at_ms=int(time.time() * 1000)))
-
-
-def report_steps():
-    # SSH принимает до 2 МиБ вместе с ответом, служебными полями и stderr.
-    # Сначала отказы, затем последние события. При выдаче сохраняем исходный порядок.
-    budget = 1300 * 1024
-    keep = set()
-    failures = [i for i, s in enumerate(steps) if s["failed"]]
-    success = [i for i, s in enumerate(steps) if not s["failed"]]
-    for i in failures + success[::-1]:
-        size = len(json.dumps(steps[i])) + 2
-        if size <= budget:
-            keep.add(i)
-            budget -= size
-    result = [item for i, item in enumerate(steps) if i in keep]
-    skipped = len(steps) - len(keep) + sum(item.get("omitted", 0) for item in steps)
-    if skipped:
-        result.insert(0, dict(message=f"Пропущено этапов по размеру отчёта: {skipped}", failed=False, ms=None))
-    return result
-
-
-def command_output(args, data):
-    if not data:
-        return ""
-    if args[0] == "systemd-run":
-        return f"ответ установщика передан отдельно, {len(data)} байт"
-    if args[0] == "curl":
-        return f"получено {len(data)} байт, SHA-256 {hashlib.sha256(data).hexdigest()}"
-    if args[0] == "docker" and args[2:3] == ("logs",):
-        return f"журнал контейнера обработан отдельно, {len(data)} байт"
-    # У inspect берём факты проверки, без окружения контейнера и чужих журналов.
-    if args[0] == "docker" and "inspect" in args and any(a in args for a in (
-            "{{json .}}", "{{json .State}}", "{{json .Labels}}")):
+    event = dict(message=message, failed=failed, ms=ms, at_ms=int(time.time() * 1000), **fields)
+    if sink is not None:
         try:
-            obj = json.loads(data)
-            if "{{json .Labels}}" in args:
-                return "io.mywork.installation=" + str((obj or {}).get("io.mywork.installation"))
-            state = obj if "{{json .State}}" in args else obj.get("State", {})
-            facts = {k: obj[k] for k in ("Id", "Name", "Image", "Created", "RestartCount") if k in obj}
-            facts["State"] = {k: state[k] for k in ("Status", "Running", "Pid", "ExitCode", "Error", "OOMKilled",
-                                                  "StartedAt", "FinishedAt") if k in state}
-            facts["Health"] = (state.get("Health") or {}).get("Status")
-            facts["Ports"] = (obj.get("NetworkSettings") or {}).get("Ports")
-            return json.dumps(facts, ensure_ascii=False)
-        except (ValueError, TypeError, AttributeError, RecursionError):
-            return f"не удалось разобрать ответ Docker, {len(data)} байт"
-    return data.decode(errors="replace")
+            sink(json.dumps(event, ensure_ascii=False).encode("utf-8", "backslashreplace") + b"\n")
+            return
+        except OSError as exc:
+            sink = None
+            record(f"Не удалось записать журнал VPS · {exc}", True)
+    steps.append(event)
+
+
+@contextlib.contextmanager
+def journal(trace, action, install):
+    global sink
+    previous = sink
+    file = None
+    sink = None
+    try:
+        if trace is None:
+            def forward(line):
+                sys.stderr.buffer.write(b"\x1eMW " + line)
+                sys.stderr.buffer.flush()
+            sink = forward
+        else:
+            try:
+                if not valid_id(trace):
+                    raise OSError("Неверный номер журнала")
+                JOURNALS.mkdir(mode=0o700, exist_ok=True)
+                meta = JOURNALS.lstat()
+                if (not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or meta.st_mode & 0o077):
+                    raise OSError("Неверная папка журнала")
+                cutoff = time.time() - 7 * 86400
+                for old in JOURNALS.glob("*.jsonl"):
+                    if valid_id(old.stem):
+                        with contextlib.suppress(FileNotFoundError):
+                            info = old.lstat()
+                            if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                                old.unlink()
+                fd = os.open(JOURNALS / (trace + ".jsonl"),
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                file = os.fdopen(fd, "wb")
+
+                def append(line):
+                    file.write(line)
+                    file.flush()
+                sink = append
+            except OSError as exc:
+                record(f"Не удалось открыть журнал VPS · {exc}", True)
+        record(f"Начало · {action}", action=action, install=install, trace=trace)
+        try:
+            yield
+        except Exception:
+            record(traceback.format_exc(), True)
+            raise
+        finally:
+            record(f"Запись завершена · {action}", done=True)
+    finally:
+        sink = previous
+        if file:
+            try:
+                file.close()
+            except OSError as exc:
+                record(f"Не удалось закрыть журнал VPS · {exc}", True)
+
+
+def stream_command(args, stdin, cwd, env, timeout):
+    """Читаем оба потока одновременно. Двоичные результаты команды нужны и вызывающему коду."""
+    output = bytearray()
+    # stdin не попадает в журнал. Пишем его параллельно с чтением обоих
+    # каналов, чтобы заполнение одного из них не остановило команду.
+    with subprocess.Popen(args, cwd=cwd, env=env,
+                          stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child, \
+            selectors.DefaultSelector() as selector:
+        streams = {child.stdout: "stdout", child.stderr: "stderr"}
+        decoders = {pipe: codecs.getincrementaldecoder("utf-8")("backslashreplace") for pipe in streams}
+        for pipe in streams:
+            selector.register(pipe, selectors.EVENT_READ)
+        if stdin:
+            pending = memoryview(stdin)
+            selector.register(child.stdin, selectors.EVENT_WRITE)
+        deadline = time.monotonic() + timeout
+        try:
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                for key, _ in selector.select(remaining):
+                    pipe = key.fileobj
+                    if pipe == child.stdin:
+                        try:
+                            pending = pending[os.write(pipe.fileno(), pending[:512]):]
+                        except BrokenPipeError:
+                            pending = None
+                        if not pending:
+                            selector.unregister(pipe)
+                            pipe.close()
+                        continue
+                    data = os.read(pipe.fileno(), 65536)
+                    if pipe == child.stdout:
+                        output.extend(data)
+                    text = decoders[pipe].decode(data, final=not data)
+                    if text:
+                        record(text, stream=streams[pipe])
+                    if not data:
+                        selector.unregister(pipe)
+            code = child.wait(timeout=max(0, deadline - time.monotonic()))
+        except BaseException:
+            child.kill()
+            for pipe in streams:
+                tail = decoders[pipe].decode(b"", final=True)
+                if tail:
+                    record(tail, stream=streams[pipe])
+            raise
+    if code:
+        raise subprocess.CalledProcessError(code, args, output=bytes(output))
+    return bytes(output)
 
 
 def access_denied(command):
@@ -149,44 +219,48 @@ def access_denied(command):
 def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
     started = time.monotonic()
     if args[0] == "docker":
-        # Даже docker version может запустить службу через docker.socket.
         Operation.require_docker()
-        # У root может быть выбран удалённый контекст.
         args = ("docker", "--host=unix:///var/run/docker.sock", *args[1:])
-    label = " ".join(map(str, args))
+    label = shlex.join(map(str, args))
+    streaming = sink is not None
+    record(f"Запуск · {label} · каталог {cwd} · тайм-аут {timeout} с")
 
     def report(reason, output):
         text = f"{label} · {reason}"
-        stdout = command_output(args, getattr(output, "stdout", None))
-        stderr = getattr(output, "stderr", None)
-        if stdout:
-            text += "\nstdout · " + stdout
-        if stderr:
-            text += "\nstderr · " + stderr.decode(errors="replace")
+        if not streaming:
+            for channel in ("stdout", "stderr"):
+                data = getattr(output, channel, None)
+                if data:
+                    text += f"\n{channel} · " + data.decode(errors="backslashreplace")
         return text
 
+    environment = {"PATH": PATH, "HOME": "/root", "LC_ALL": "C.UTF-8",
+                   "DEBIAN_FRONTEND": "noninteractive", **(env or {})}
     try:
-        result = subprocess.run(
-            args, stdin=subprocess.DEVNULL if stdin is None else None, input=stdin,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
-            env={"PATH": PATH, "HOME": "/root", "LC_ALL": "C.UTF-8",
-                 "DEBIAN_FRONTEND": "noninteractive", **(env or {})},
-            timeout=timeout, check=True,
-        )
-        record(report("код выхода 0", result), started=started)
-        return result.stdout
+        if streaming:
+            stdout = stream_command(args, stdin, cwd, environment, timeout)
+            result = None
+        else:
+            result = subprocess.run(
+                args, stdin=subprocess.DEVNULL if stdin is None else None, input=stdin,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                env=environment, timeout=timeout, check=True,
+            )
+            stdout = result.stdout
+        record(report("код выхода 0", result), started=started, success=True)
+        return stdout
     except (OSError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
             if (args[:2] == ("systemctl", "show") and exc.returncode == 4
                     and b"LoadState=not-found" in (exc.stdout or b"").splitlines()):
-                record(report("код выхода 4 · служба отсутствует", exc), started=started)
+                record(report("код выхода 4 · служба отсутствует", exc), started=started, success=True)
                 return exc.stdout
             reason = f"код выхода {exc.returncode}"
         elif isinstance(exc, subprocess.TimeoutExpired):
             reason = f"тайм-аут {timeout} с"
         else:
             reason = f"{type(exc).__name__} · {exc}"
-        record(report(reason, exc), True, started)
+        record(report(reason, exc) + "\n" + traceback.format_exc(), True, started)
         denied = isinstance(exc, PermissionError) or (
             isinstance(exc, subprocess.CalledProcessError) and access_denied(args[0]))
         raise Failure("permission" if denied else error) from None
@@ -998,8 +1072,10 @@ class Operation:
         raw = run("docker", "container", "inspect", "--format", "{{json .State}}", ident,
                   error="uncertain")
         result = parse(raw, "uncertain")
-        require(result.get("Status") == "exited" and result.get("ExitCode") == 0, "uncertain")
-        return run("docker", "logs", "--tail", "20", ident, error="uncertain")
+        require(result.get("Status") == "exited", "uncertain")
+        output = run("docker", "logs", ident, error="uncertain")
+        require(result.get("ExitCode") == 0, "uncertain")
+        return output
 
     def job(self):
         return "mywork-setup-" + (self.state["operation_id"] or self.state["install_id"])
@@ -1150,22 +1226,25 @@ class Operation:
             try:
                 connection.request("GET", "/api/v1/server-info")
                 response = connection.getresponse()
-                record(f"{label} · /api/v1/server-info · HTTP {response.status}", response.status != 200, started)
+                record(f"{label} · /api/v1/server-info · HTTP {response.status}", response.status != 200, started,
+                       api_attempt=attempt + 1)
                 if response.status == 200:
                     info = parse(response.read(65536), "verify")
                     expected = dict(app="mw", version=self.config["version"], vps_id=self.state["install_id"],
                                     auth_required=True, has_users=True)
                     actual = {k: info.get(k) for k in expected}
                     matches = actual == expected and actual["auth_required"] is True and actual["has_users"] is True
-                    record(f"{label} · ожидалось {expected} · получено {actual}", not matches, started)
+                    record(f"{label} · ожидалось {expected} · получено {actual}", not matches, started,
+                           api_attempt=attempt + 1)
                     require(matches, "verify")
                     connection.request("GET", "/api/v1/about")
                     status = connection.getresponse().status
-                    record(f"{label} · /api/v1/about · HTTP {status}, ожидался 401", status != 401, started)
+                    record(f"{label} · /api/v1/about · HTTP {status}, ожидался 401", status != 401, started,
+                           api_attempt=attempt + 1, success=status == 401)
                     require(status == 401, "verify")
                     return
             except (OSError, http.client.HTTPException) as exc:
-                record(f"{label} · {exc}", True, started)
+                record(f"{label} · {exc}", True, started, api_attempt=attempt + 1)
             finally:
                 connection.close()
             if attempt < 29:
@@ -1649,6 +1728,7 @@ class Operation:
             if action == "scheduled":
                 require(self.inbox == self.backup_script, "identity")
                 if self.state["state"] in ("exporting", "archived"):
+                    record("Плановая копия пропущена · состояние " + self.state["state"])
                     return
                 request = {"install_id": self.state["install_id"]}
                 action = "backup"
@@ -1757,44 +1837,7 @@ class Operation:
                     (self.inbox / "admin.password").unlink(missing_ok=True)
 
 
-def main():
-    steps.clear()
-    os.umask(0o077)
-    operation = None
-    error = None
-    cause = None
-    try:
-        require(os.geteuid() == 0, "permission")
-        require(len(sys.argv) in (2, 3), "request")
-        command = sys.argv[1]
-        script = Path(__file__).absolute()
-        if command in ACTIONS and len(sys.argv) == 2:
-            # Временная служба продолжает работу при потере SSH. stdout нужен
-            # только для последней строки, все результаты уже сохранены на диске.
-            output = run("systemd-run", "--quiet", "--collect", "--wait", "--pipe",
-                         "--property=UMask=0077", "--property=RuntimeMaxSec=4h",
-                         "/usr/bin/python3", "-I", "-B", script, "_run", command, timeout=14500)
-            reply = parse(output, "internal")
-            reply.setdefault("steps", []).extend(report_steps())
-            print(json.dumps(reply))
-            return 0 if reply["ok"] else 1
-        if command == "_run":
-            require(len(sys.argv) == 3 and sys.argv[2] in ACTIONS, "request")
-            command = sys.argv[2]
-        else:
-            require(command in ("inspect", "status", "scheduled", "rollback", "boot"), "request")
-        operation = Operation(ROOT, script.parent)
-        operation.execute(command)
-    except Failure as exc:
-        error = str(exc)
-        cause = exc.cause
-    except OSError as exc:
-        record(str(exc), True)
-        error = "disk" if exc.errno == errno.ENOSPC else "internal"
-    except Exception:
-        import traceback
-        record(traceback.format_exc(), True)
-        error = "internal"
+def response(operation, error=None, cause=None):
     if operation:
         reply = operation.status(error)
     else:
@@ -1803,7 +1846,75 @@ def main():
                      api_port=8080, tls_port=8443, free_bytes=0, report=None)
     if error:
         reply.setdefault("issue", cause or issue(reply["step"], error, reply["state"]))
-    reply["steps"] = report_steps()
+    return reply
+
+
+def worker(command, script):
+    operation = None
+    started = time.monotonic()
+    try:
+        operation = Operation(ROOT, script.parent)
+        operation.execute(command)
+        reply = response(operation)
+    except Failure as exc:
+        record(traceback.format_exc(), True)
+        reply = response(operation, str(exc), exc.cause)
+    except OSError as exc:
+        record(traceback.format_exc(), True)
+        reply = response(operation, "disk" if exc.errno == errno.ENOSPC else "internal")
+    except Exception:
+        record(traceback.format_exc(), True)
+        reply = response(operation, "internal")
+    # Ответ остаётся доступным и при потере канала после завершения службы.
+    record("Результат · " + json.dumps(reply, ensure_ascii=False), not reply["ok"], started)
+    return reply
+
+
+def main():
+    steps.clear()
+    os.umask(0o077)
+    try:
+        require(os.geteuid() == 0, "permission")
+        require(len(sys.argv) in (2, 3, 4), "request")
+        command = sys.argv[1]
+        script = Path(__file__).absolute()
+        if command in ACTIONS:
+            require(len(sys.argv) <= 3, "request")
+            trace = sys.argv[2] if len(sys.argv) == 3 else secrets.token_hex(16)
+            require(valid_id(trace), "request")
+            # Закрытие SSH не прерывает запись внутри службы. Управляющий
+            # ответ не содержит копию журнального файла.
+            output = run("systemd-run", "--quiet", "--collect", "--wait", "--pipe",
+                         "--property=UMask=0077", "--property=RuntimeMaxSec=4h",
+                         "/usr/bin/python3", "-I", "-B", script, "_run", command, trace, timeout=14500)
+            reply = parse(output, "internal")
+            reply.setdefault("steps", []).extend(steps)
+            print(json.dumps(reply))
+            return 0 if reply["ok"] else 1
+        install = None
+        if command == "_run":
+            require(len(sys.argv) in (3, 4) and sys.argv[2] in ACTIONS, "request")
+            command = sys.argv[2]
+            trace = sys.argv[3] if len(sys.argv) == 4 else secrets.token_hex(16)
+            require(valid_id(trace), "request")
+        else:
+            require(len(sys.argv) == 2 and command in ("inspect", "status", "scheduled", "rollback", "boot"), "request")
+            trace = None
+            if command not in ("inspect", "status"):
+                trace = secrets.token_hex(16)
+                with contextlib.suppress(Failure, OSError, AttributeError):
+                    install = parse(read(ROOT / "status.json", "conflict"), "conflict").get("install_id")
+        with journal(trace, command, install):
+            reply = worker(command, script)
+    except Failure as exc:
+        reply = response(None, str(exc), exc.cause)
+    except OSError as exc:
+        record(str(exc), True)
+        reply = response(None, "disk" if exc.errno == errno.ENOSPC else "internal")
+    except Exception:
+        record(traceback.format_exc(), True)
+        reply = response(None, "internal")
+    reply["steps"] = steps
     print(json.dumps(reply))
     return 0 if sys.argv[1:2] == ["_run"] or reply["ok"] else 1
 

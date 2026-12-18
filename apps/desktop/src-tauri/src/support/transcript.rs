@@ -1,0 +1,529 @@
+//! Копия хода работы VPS. Управляющий ответ и журнал идут по разным каналам.
+//! Позиция дозагрузки равна длине файла в байтах, в том числе посреди UTF-8.
+use super::{JOURNAL, Log, Stored, locked, now, operation, random_id};
+use crate::vps::{Remote, valid_id};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+const WEEK: i64 = 7 * 86_400_000;
+static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+tokio::task_local! { static LIVE: std::sync::Mutex<File>; }
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Capture {
+    host: String,
+    trace: String,
+    action: String,
+    row: Stored,
+}
+
+#[derive(Deserialize)]
+struct Line {
+    message: String,
+    at_ms: i64,
+    failed: bool,
+    ms: Option<u64>,
+    stream: Option<String>,
+    api_attempt: Option<u8>,
+    #[serde(default)]
+    success: bool,
+    #[serde(default)]
+    done: bool,
+}
+
+impl Line {
+    fn api_attempt(&self) -> Option<(u8, bool)> {
+        if self.stream.is_some() {
+            return None;
+        }
+        if let Some(attempt) = self.api_attempt {
+            return Some((attempt, self.success && !self.failed));
+        }
+        // Существующие файлы до появления api_attempt. Принимаем только
+        // служебные строки проверки адреса и прав, не произвольный вывод.
+        let (port, check) = self
+            .message
+            .strip_prefix("HTTP 127.0.0.1:")?
+            .split_once(" · попытка ")?;
+        port.parse::<u16>().ok()?;
+        let (n, detail) = check.split_once(" · ")?;
+        Some((
+            n.parse().ok()?,
+            !self.failed && detail == "/api/v1/about · HTTP 401, ожидался 401",
+        ))
+    }
+}
+
+fn regular(path: &Path) -> io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(stat) if stat.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::other("Ожидался файл журнала")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+impl Capture {
+    fn filename(&self, dir: &Path) -> std::path::PathBuf {
+        dir.join(format!("{}.jsonl", self.trace))
+    }
+
+    pub(super) fn open_tail(&self, dir: &Path) -> io::Result<File> {
+        let path = self.filename(dir);
+        let exists = regular(&path)?;
+        let mut options = OpenOptions::new();
+        options.append(true).create_new(!exists);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)
+    }
+
+    fn complete(&self, dir: &Path) -> io::Result<bool> {
+        let path = self.filename(dir);
+        if !regular(&path)? {
+            return Ok(false);
+        }
+        let mut file = File::open(path)?;
+        let start = file.metadata()?.len().saturating_sub(4096);
+        file.seek(SeekFrom::Start(start))?;
+        let mut last = Vec::new();
+        file.read_to_end(&mut last)?;
+        Ok(last
+            .strip_suffix(b"\n")
+            .and_then(|bytes| bytes.rsplit(|b| *b == b'\n').next())
+            .and_then(|bytes| serde_json::from_slice::<Line>(bytes).ok())
+            .is_some_and(|line| line.done))
+    }
+
+    fn show(&self, dir: &Path, rows: &mut Vec<Stored>) -> io::Result<()> {
+        let path = self.filename(dir);
+        let mut complete = false;
+        let mut part = None;
+        let mut retries = Vec::<usize>::new();
+        rows.push(self.row.clone());
+        if regular(&path)? {
+            let mut file = BufReader::new(File::open(path)?);
+            let mut buf = Vec::new();
+            let mut index = 0;
+            loop {
+                buf.clear();
+                if file.read_until(b'\n', &mut buf)? == 0 {
+                    break;
+                }
+                let mut item = self.row.clone();
+                item.entry.id = format!("{}-{index}", self.trace);
+                index += 1;
+                let Ok(line) = serde_json::from_slice::<Line>(&buf) else {
+                    item.entry.message = format!(
+                        "Неполная строка журнала VPS · {}\n{}",
+                        self.trace,
+                        String::from_utf8_lossy(&buf)
+                    );
+                    item.entry.failed = true;
+                    rows.push(item);
+                    part = None;
+                    retries.clear();
+                    continue;
+                };
+                complete = line.done && buf.ends_with(b"\n");
+                if line.stream.is_some()
+                    && part == line.stream
+                    && let Some(prev) = rows.last_mut()
+                {
+                    prev.entry.message.push_str(&line.message);
+                    continue;
+                }
+                let mut confirmed = false;
+                if let Some((attempt, ok)) = line.api_attempt() {
+                    if attempt == 1 {
+                        retries.clear();
+                    }
+                    if line.failed {
+                        retries.push(rows.len());
+                    } else if ok {
+                        confirmed = true;
+                        for index in retries.drain(..) {
+                            rows[index].entry.recovered_by = Some(item.entry.id.clone());
+                        }
+                    }
+                } else if line.stream.is_none() {
+                    retries.clear();
+                }
+                part = line.stream;
+                let stamp = chrono::DateTime::from_timestamp_millis(line.at_ms)
+                    .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .unwrap_or_else(|| line.at_ms.to_string());
+                let stream = part.as_ref().map(|s| format!("{s} · ")).unwrap_or_default();
+                let duration = line.ms.map(|ms| format!(" · {ms} мс")).unwrap_or_default();
+                item.entry.message = format!(
+                    "{} · VPS {stamp} · {stream}{}{duration}",
+                    self.action, line.message
+                );
+                item.entry.failed = line.failed;
+                item.entry.succeeded = line.success || confirmed;
+                rows.push(item);
+            }
+        }
+        if !complete {
+            let mut end = self.row.clone();
+            end.entry.id = format!("{}-pending", self.trace);
+            end.entry.message = if self.host.is_empty() {
+                format!(
+                    "Осмотр прерван · {} · {}. До согласия на установку запись есть только на этом компьютере.",
+                    self.action, self.trace
+                )
+            } else {
+                format!(
+                    "Завершение записи на VPS не подтверждено · {} · {}. При восстановлении SSH повторите выгрузку.",
+                    self.action, self.trace
+                )
+            };
+            rows.push(end);
+        }
+        Ok(())
+    }
+}
+
+impl Log {
+    pub(super) async fn inspect<F: Future>(&self, action: &str, work: F) -> F::Output {
+        let id = random_id();
+        let file = self
+            .begin_remote(&id, action, "")
+            .and_then(|capture| capture.open_tail(&self.files));
+        match file {
+            Ok(file) => LIVE.scope(std::sync::Mutex::new(file), work).await,
+            Err(error) => {
+                *locked(&self.warning) = Some(format!(
+                    "Не удалось сохранить осмотр VPS в отдельный файл · {error}"
+                ));
+                work.await
+            }
+        }
+    }
+
+    fn prepare_files(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.files)?;
+        if !self.files.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("Некорректная папка журналов"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_file(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        self.prepare_files()?;
+        self.expire_files();
+        let mut temp = tempfile::NamedTempFile::new_in(&self.files)?;
+        serde_json::to_writer(&mut temp, value)?;
+        temp.flush()?;
+        temp.persist_noclobber(self.files.join(name))?;
+        Ok(())
+    }
+
+    /// Удаляем устаревшие файлы даже у тех, кто не открывает выгрузку.
+    /// При чтении сверяем также дату события внутри файла.
+    pub(super) fn expire_files(&self) {
+        let day = now() / 86_400_000;
+        if self
+            .last_cleanup
+            .swap(day, std::sync::atomic::Ordering::Relaxed)
+            == day
+        {
+            return;
+        }
+        if !self.files.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        let Ok(files) = fs::read_dir(&self.files) else {
+            return;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("json" | "jsonl")
+            ) || !valid_id(name.strip_prefix("large-").unwrap_or(name))
+            {
+                continue;
+            }
+            if let Ok(stat) = file.metadata()
+                && stat.is_file()
+                && stat
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 7 * 86400)
+                && let Err(e) = fs::remove_file(&path)
+            {
+                *locked(&self.warning) =
+                    Some(format!("Не удалось удалить старый журнал {name} · {e}"));
+            }
+        }
+    }
+
+    pub(super) fn begin_remote(
+        &self,
+        trace: &str,
+        action: &str,
+        host: &str,
+    ) -> io::Result<Capture> {
+        let op = operation().unwrap_or_else(|| trace.to_owned());
+        let mut row = self.native(
+            "vps",
+            &op,
+            false,
+            &format!("Журнал VPS · {action} · запуск {trace}"),
+        );
+        row.entry.id = trace.to_owned();
+        let capture = Capture {
+            host: host.to_owned(),
+            trace: trace.to_owned(),
+            action: action.to_owned(),
+            row,
+        };
+        self.store_file(&format!("{trace}.json"), &capture)?;
+        Ok(capture)
+    }
+
+    fn files(
+        &self,
+        mut visit: impl FnMut(Capture) -> io::Result<()>,
+        mut large: Option<&mut Vec<Stored>>,
+    ) -> io::Result<()> {
+        if !self.files.try_exists()? {
+            return Ok(());
+        }
+        self.prepare_files()?;
+        let cutoff = now() - WEEK;
+        for file in fs::read_dir(&self.files)? {
+            let file = file?;
+            let path = file.path();
+            if !file.file_type()?.is_file() || path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+            let result = (|| -> io::Result<()> {
+                if name.strip_prefix("large-").is_some_and(valid_id) {
+                    let Some(rows) = large.as_deref_mut() else {
+                        return Ok(());
+                    };
+                    let row: Stored = serde_json::from_reader(BufReader::new(File::open(&path)?))?;
+                    if row.entry.at < cutoff {
+                        fs::remove_file(&path)?;
+                    } else {
+                        rows.push(row);
+                    }
+                } else if valid_id(name) {
+                    let capture: Capture = serde_json::from_reader(File::open(&path)?)?;
+                    if capture.trace != name {
+                        return Err(io::Error::other("Изменён номер журнала"));
+                    }
+                    if capture.row.entry.at < cutoff {
+                        let body = capture.filename(&self.files);
+                        if regular(&body)? {
+                            fs::remove_file(body)?;
+                        }
+                        fs::remove_file(&path)?;
+                    } else {
+                        visit(capture)?;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                *locked(&self.warning) = Some(format!(
+                    "Не удалось прочитать файл журнала {name} · {error}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn load_files(&self, rows: &mut Vec<Stored>) -> io::Result<()> {
+        let mut large = Vec::new();
+        self.files(|c| c.show(&self.files, rows), Some(&mut large))?;
+        rows.append(&mut large);
+        Ok(())
+    }
+
+    pub(super) fn pending(
+        &self,
+        host: &str,
+        profile: &str,
+        setup: Option<&str>,
+    ) -> io::Result<Vec<Capture>> {
+        let mut result = Vec::new();
+        self.files(
+            |c| {
+                let own = !profile.is_empty() && c.row.profile == profile;
+                let installation = c
+                    .row
+                    .setup
+                    .as_ref()
+                    .is_some_and(|(id, _)| Some(id.as_str()) == setup);
+                if c.host == host && (own || installation) && !c.complete(&self.files)? {
+                    result.push(c);
+                }
+                Ok(())
+            },
+            None,
+        )?;
+        Ok(result)
+    }
+}
+
+pub(crate) fn begin(remote: &Remote, action: &str) -> Option<Capture> {
+    let log = JOURNAL.get()?;
+    let id = random_id();
+    if !valid_id(&id) {
+        return None;
+    }
+    match log.begin_remote(&id, action, &remote.journal_host()) {
+        Ok(capture) => Some(capture),
+        Err(error) => {
+            *locked(&log.warning) =
+                Some(format!("Не удалось сохранить номер запуска VPS · {error}"));
+            None
+        }
+    }
+}
+
+pub(crate) async fn inspect<F: Future>(action: &str, work: F) -> F::Output {
+    if let Some(log) = JOURNAL.get()
+        && operation().is_some()
+    {
+        log.inspect(action, work).await
+    } else {
+        work.await
+    }
+}
+
+pub(crate) fn inline(line: &[u8]) -> bool {
+    match LIVE.try_with(|file| locked(file).write_all(line)) {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            if let Some(log) = JOURNAL.get() {
+                *locked(&log.warning) = Some(format!("Ошибка записи осмотра VPS · {error}"));
+            }
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+impl Capture {
+    pub(crate) fn id(&self) -> &str {
+        &self.trace
+    }
+
+    pub(crate) async fn download(&self, remote: &Remote) -> Result<(), String> {
+        let Some(log) = JOURNAL.get() else {
+            return Ok(());
+        };
+        let _guard = DOWNLOAD.lock().await;
+        if self.host != remote.journal_host() {
+            return Err("Не совпадает ключ журнала VPS".into());
+        }
+        if self.complete(&log.files).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        let mut output = self.open_tail(&log.files).map_err(|e| e.to_string())?;
+        let offset = output.metadata().map_err(|e| e.to_string())?.len();
+        remote.read_journal(&self.trace, offset, &mut output).await
+    }
+}
+
+pub(crate) async fn resume(
+    remote: &Remote,
+    profile: &str,
+    installation: &str,
+    background: bool,
+) -> Result<(), String> {
+    let Some(log) = JOURNAL.get() else {
+        return Ok(());
+    };
+    let host = remote.journal_host();
+    let mut errors = Vec::new();
+    if background {
+        match remote.background_journals(installation).await {
+            Ok(list) => {
+                for (id, (action, at)) in list {
+                    if !valid_id(&id)
+                        || !matches!(action.as_str(), "scheduled" | "rollback" | "boot")
+                    {
+                        continue;
+                    }
+                    let name = format!("{id}.json");
+                    if log.files.join(&name).exists() {
+                        continue;
+                    }
+                    let mut row = log.native(
+                        "vps",
+                        &id,
+                        false,
+                        &format!("Задание VPS · {action} · запуск {id}"),
+                    );
+                    row.profile = profile.to_owned();
+                    row.setup = None;
+                    row.entry.at = at;
+                    row.entry.id.clone_from(&id);
+                    let capture = Capture {
+                        host: host.clone(),
+                        trace: id,
+                        action,
+                        row,
+                    };
+                    if let Err(err) = log.store_file(&name, &capture)
+                        && err.kind() != io::ErrorKind::AlreadyExists
+                    {
+                        errors.push(err.to_string());
+                    }
+                }
+            }
+            Err(err) => errors.push(err),
+        }
+    }
+    let pending = log
+        .pending(&host, profile, Some(installation))
+        .map_err(|e| e.to_string())?;
+    for capture in pending {
+        if let Err(error) = capture.download(remote).await {
+            errors.push(format!("{} · {error}", capture.id()));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+/// После восстановления связи добираем уже запрошенные команды этой установки.
+/// Поиск фоновых заданий выполняется только при явной выгрузке владельцем.
+pub(crate) async fn reconnected(remote: &Remote, installation: &str) {
+    let Some(log) = JOURNAL.get() else { return };
+    let profile = super::maintenance_profile().unwrap_or_default();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        resume(remote, &profile, installation, false),
+    )
+    .await;
+    let warning = match result {
+        Ok(Ok(())) => return,
+        Ok(Err(reason)) => reason,
+        Err(_) => "Истекло время чтения журнала VPS".to_owned(),
+    };
+    if let Some(id) = operation() {
+        log.record(
+            "vps",
+            &id,
+            false,
+            &format!("Дозагрузка журнала прервана · {warning}"),
+        );
+    }
+}

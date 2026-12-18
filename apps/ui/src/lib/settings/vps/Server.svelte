@@ -10,7 +10,7 @@
 	import Access from './Access.svelte';
 	import Facts from './Facts.svelte';
 	import { canInvite, permitted, mayChange, knownActions } from './access.svelte.js';
-	import { onSupportReset, operationOf, resetSupport } from '#lib/support/journal.js';
+	import { onSupportReset, operationOf, resetSupport, trace } from '#lib/support/journal.js';
 	import { settleQueues } from '#lib/app/session-reset.js';
 	import { formatBytes } from '#lib/format/bytes.js';
 	import { formatFull } from '#lib/format/date.js';
@@ -237,19 +237,31 @@
 	}
 
 	async function access(value: Selection) {
+		function blocked(reason: string) {
+			trace(
+				'vps',
+				'Команда HTTPS не отправлена · ' + value.kind + ' · ' + reason,
+				false,
+				operationOf(value)
+			);
+		}
+		if (!alive) return;
+		if (busy || connectingNow) return blocked('выполняется другая операция');
 		if (
 			value.kind !== 'diagnose' &&
 			(!mayChange(current, value.kind) || value.review_id !== current.review_id)
 		)
-			return;
+			return blocked('подтверждение устарело');
 		const before = current;
 		return run('https', async () => {
 			const switchRoute = value.kind === 'open_ssh';
 			if (switchRoute && !(await settleQueues())) {
 				error = ru.network.unsaved;
+				if (alive) blocked(error);
 				return;
 			}
-			if (!alive || before !== current) return;
+			if (!alive) return;
+			if (before !== current) return blocked('состояние сервера изменилось');
 			const result = await bridge.https(id, value);
 			if (!alive || before !== current) return;
 			if (

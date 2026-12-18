@@ -123,7 +123,7 @@ macro_rules! maintenance {
             if net.vps_core().is_ok() {
                 work.await
             } else {
-                crate::support::maintenance(work).await
+                crate::support::maintenance_as(&operation_id, token.as_deref(), work).await
             }
         }
     };

@@ -53,7 +53,7 @@ impl Archive {
         self.dir.join(format!("events-{n:02}.jsonl"))
     }
 
-    fn rotate(&self) -> io::Result<()> {
+    fn rotate(&self, now: i64) -> io::Result<()> {
         for n in (0..PARTS).rev() {
             let from = self.file(n);
             if size(&from)? == 0 {
@@ -61,6 +61,18 @@ impl Archive {
             }
             if n == PARTS - 1 {
                 self.incomplete.store(true, Ordering::Relaxed);
+                // Сохраняем дату до удаления. Обрыв между этими действиями
+                // может дать лишнее предупреждение, но не скроет потерю.
+                let temp = self.dir.join("rotation.tmp");
+                if temp.try_exists()? {
+                    fs::remove_file(&temp)?;
+                }
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&temp)?
+                    .write_all(&now.to_le_bytes())?;
+                fs::rename(temp, self.dir.join("rotation"))?;
                 fs::remove_file(from)?;
             } else {
                 fs::rename(from, self.file(n + 1))?;
@@ -78,6 +90,17 @@ impl Archive {
             fs::create_dir_all(&self.dir)?;
             if !fs::symlink_metadata(&self.dir)?.is_dir() {
                 return Err(io::Error::other("Неверная папка журнала"));
+            }
+            let marker = self.dir.join("rotation");
+            if marker.try_exists()? {
+                let mut bytes = [0; 8];
+                let lost = size(&marker)? != 8
+                    || fs::File::open(&marker)?.read_exact(&mut bytes).is_err()
+                    || i64::from_le_bytes(bytes) >= now.saturating_sub(7 * DAY);
+                self.incomplete.store(lost, Ordering::Relaxed);
+                if !lost {
+                    fs::remove_file(marker)?;
+                }
             }
             // Сегмент может содержать и свежие, и устаревшие записи.
             for n in 0..PARTS {
@@ -172,7 +195,7 @@ impl Archive {
             if len + line.len() as u64 > LIMIT {
                 Self::flush(&path, &buf)?;
                 buf.clear();
-                self.rotate()?;
+                self.rotate(now)?;
                 len = 0;
             }
             len += line.len() as u64;
@@ -284,6 +307,14 @@ mod tests {
         }
         let entries = archive.read(1900).unwrap();
         assert!(archive.incomplete());
+        let reopened = Archive::new(dir.clone());
+        reopened.read(1900).unwrap();
+        assert!(
+            reopened.incomplete(),
+            "после перезапуска остаётся предупреждение о ротации"
+        );
+        reopened.read(1900 + DAY * 8).unwrap();
+        assert!(!reopened.incomplete(), "срок вытесненных записей уже истёк");
         assert!(entries[0]["at"].as_i64().unwrap() > 1);
         assert_eq!(entries.last().unwrap()["at"], 1900);
         assert!(
@@ -312,6 +343,21 @@ mod tests {
         assert_eq!(entries[0]["requestId"], id);
         assert_eq!(entries[0]["message"], message);
         assert_eq!(fs::read_to_string(store.file(0)).unwrap(), original);
+    }
+
+    #[test]
+    fn interrupted_marker_does_not_block_the_next_rotation() {
+        let home = tempfile::tempdir().unwrap();
+        let archive = Archive::new(home.path().to_owned());
+        fs::write(home.path().join("rotation"), []).unwrap();
+        fs::write(archive.file(PARTS - 1), b"{\"at\":1}\n").unwrap();
+        archive.read(2).unwrap();
+        assert!(archive.incomplete());
+        archive.rotate(3).unwrap();
+        assert_eq!(
+            fs::read(home.path().join("rotation")).unwrap(),
+            3_i64.to_le_bytes()
+        );
     }
 
     #[test]

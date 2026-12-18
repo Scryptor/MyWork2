@@ -14,6 +14,105 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it('показывает успешный повтор при запуске и оставляет первый отказ в полном тексте', () => {
+	const data = snapshot();
+	const operation = '4'.repeat(32);
+	const common = { at: data.at, operation, section: 'vps' as const, failed: false };
+	data.entries = [
+		{
+			...common,
+			id: 'f',
+			message: 'Попытка 1 · сброс соединения',
+			failed: true,
+			recoveredBy: 'ok'
+		},
+		{ ...common, id: 'ok', message: 'Попытка 2 · HTTP 401, ожидался 401', succeeded: true },
+		{ ...common, id: 'end', message: 'Перенос завершён' },
+		{
+			...common,
+			id: 'https',
+			operation: 'a'.repeat(32),
+			message: 'Публикация подтверждена',
+			httpsResult: true,
+			httpsContext: { action: 'publish', previous: operation }
+		}
+	];
+	const report = () => supportReport('all', 'history', undefined, data).text;
+	const top = () => report().split('\n\n')[0]!;
+	expect(top()).toMatch(/Повторная проверка прошла.*Попытка 2/);
+	expect(top()).not.toMatch(/Первичная причина|Последняя проблема/);
+	expect(report()).toContain('Ошибка · Попытка 1 · сброс соединения');
+	data.entries.splice(1, 1);
+	expect(top()).toMatch(/Первичная причина.*сброс соединения/);
+});
+
+it('показывает последнее состояние HTTPS даже при ошибке другой операции, не связывая их', () => {
+	const data = snapshot();
+	const common = { at: data.at, section: 'vps' as const };
+	const publish = 'a'.repeat(32);
+	data.entries = [
+		{
+			...common,
+			id: 'fail',
+			operation: 'b'.repeat(32),
+			message: 'Ранняя проверка SSH',
+			failed: true
+		},
+		{
+			...common,
+			id: 'ok',
+			operation: publish,
+			message: 'Публикация подтверждена',
+			failed: false,
+			httpsResult: true,
+			httpsContext: { action: 'publish' }
+		}
+	];
+	const top = () => supportReport('all', 'history', undefined, data).text.split('\n\n')[0]!;
+	expect(top()).toContain('Последняя проверка HTTPS · ' + publish + ' · Публикация подтверждена');
+	expect(top()).toContain('Ранняя проверка SSH');
+	expect(top()).not.toContain('Предыдущая попытка');
+	data.entries.push({
+		...common,
+		id: 'app',
+		operation: 'update',
+		section: 'app',
+		failed: true,
+		message: 'Сбой обновления'
+	});
+	expect(top()).toContain('Последняя проверка HTTPS · ' + publish + ' · Публикация подтверждена');
+	expect(top()).toContain('Сбой обновления');
+});
+
+it('связывает повтор установки с проверкой и отличает успешный этап от текста команды', () => {
+	const data = snapshot();
+	const common = { at: data.at, section: 'vps' as const, failed: false };
+	const first = '1'.repeat(32),
+		retry = '2'.repeat(32),
+		check = '3'.repeat(32);
+	data.entries = [
+		{ ...common, id: 'a', operation: first, message: 'Установка прервана', failed: true },
+		{ ...common, id: 'b', operation: retry, message: 'Повтор установки', previousOperation: first },
+		{ ...common, id: 'c', operation: retry, message: 'TCP · подключено', succeeded: true },
+		{ ...common, id: 'd', operation: retry, message: 'stdout · HTTP 200', succeeded: false },
+		{ ...common, id: 'e', operation: retry, message: 'TLS · сертификат не принят', failed: true },
+		{
+			...common,
+			id: 'f',
+			operation: check,
+			message: 'Итог',
+			httpsResult: true,
+			httpsContext: { action: 'diagnose', previous: retry }
+		}
+	];
+	const top = supportReport('all', 'history', undefined, data).text.split('Все разделы')[0]!;
+	expect(top).toContain('Попытка · ' + check);
+	expect(top).toContain('Предыдущая попытка · ' + retry);
+	expect(top).toContain('Предыдущая попытка · ' + first);
+	expect(top).toMatch(/Последний успешный шаг.*TCP · подключено/);
+	expect(top).not.toMatch(/Последний успешный шаг.*HTTP 200/);
+});
+
 it('в отчёт о подключении попадают назначение, протокол, адрес и порт', () => {
 	recordPhoneRoute(true, 'https://workshop.example');
 	recordPhoneRoute(false, 'http://192.168.0.10:8080');

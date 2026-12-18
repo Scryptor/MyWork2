@@ -1,4 +1,5 @@
 //! Локальный журнал рабочего места.
+pub(crate) mod transcript;
 use crate::{locked, network::Network};
 use mw_api::support_store::Archive;
 use mw_core::Clock;
@@ -43,6 +44,52 @@ pub(crate) fn authorize_maintenance(profile: Option<String>) -> Result<(), Strin
             Ok(())
         })
         .unwrap_or(Ok(()))
+}
+
+// Отказ в соединении может случиться до ответа /vps/access. Сохраняем
+// его отдельно от разрешений. Само наличие этой метки не даёт доступа.
+tokio::task_local! { static INITIATOR: String; }
+
+fn initiator(install: &str, token: Option<&str>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let session = token.filter(|s| !s.is_empty())?;
+    crate::vps::valid_id(install)
+        .then(|| format!("pending-{install}-{}", hex::encode(Sha256::digest(session))))
+}
+
+pub(crate) fn maintenance_as<F: Future>(
+    install: &str,
+    token: Option<&str>,
+    work: F,
+) -> impl Future<Output = F::Output> + use<F> {
+    // Вложенные контексты Tokio не должны хранить на стеке всю задачу
+    // публикации, включая проверку соединения и повторное подключение.
+    let work = Box::pin(work);
+    let key = initiator(install, token);
+    async move {
+        if let Some(key) = key {
+            INITIATOR.scope(key, maintenance(work)).await
+        } else {
+            maintenance(work).await
+        }
+    }
+}
+
+fn bind_early(rows: &mut [Stored], profile: &str, token: Option<&str>) {
+    let install = profile.strip_prefix("vps-legacy-").or_else(|| {
+        profile
+            .strip_prefix("vps-")?
+            .split_once('-')
+            .map(|(id, _)| id)
+    });
+    let Some(key) = install.and_then(|id| initiator(id, token)) else {
+        return;
+    };
+    for row in rows {
+        if row.native && row.entry.section == "vps" && row.profile == key {
+            row.profile = profile.to_owned();
+        }
+    }
 }
 
 pub(crate) async fn setup_attempt<F: Future>(profile: &str, future: F) -> F::Output {
@@ -100,9 +147,15 @@ pub(crate) struct Entry {
     https_result: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     https_context: Option<HttpsContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_operation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    succeeded: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Stored {
     profile: String,
     native: bool,
@@ -123,32 +176,19 @@ pub(crate) struct Report {
 
 struct Log {
     archive: Archive,
+    files: std::path::PathBuf,
+    last_cleanup: std::sync::atomic::AtomicI64,
     run: String,
     profile: Mutex<String>,
     warning: Mutex<Option<String>>,
-}
-
-// В архиве одна строка JSON должна помещаться в сегмент 1 МиБ даже при
-// экранировании управляющих символов. Итог команды часто в последних строках.
-fn limited(raw: &str) -> String {
-    const HALF: usize = 64 * 1024;
-    if raw.len() <= 2 * HALF {
-        return raw.to_owned();
-    }
-    let start = raw.floor_char_boundary(HALF);
-    let end = raw.ceil_char_boundary(raw.len() - HALF);
-    format!(
-        "{}\n[Пропущено {} байт по размеру записи]\n{}",
-        &raw[..start],
-        end - start,
-        &raw[end..]
-    )
 }
 
 impl Log {
     fn new(dir: &Path) -> Self {
         Self {
             archive: Archive::new(dir.join("support-desktop")),
+            files: dir.join("support-desktop").join("commands"),
+            last_cleanup: Default::default(),
             run: random_id(),
             profile: Mutex::new(String::new()),
             warning: Mutex::new(None),
@@ -160,6 +200,37 @@ impl Log {
     fn record(&self, section: &str, operation: &str, failed: bool, message: &str) {
         self.record_native(section, operation, failed, message, None);
     }
+    fn native(&self, section: &str, operation: &str, failed: bool, message: &str) -> Stored {
+        let profile = if section == "vps" {
+            match maintenance_profile() {
+                Some(id) if id.is_empty() => INITIATOR.try_with(Clone::clone).unwrap_or_default(),
+                Some(id) => id,
+                None => locked(&self.profile).clone(),
+            }
+        } else {
+            locked(&self.profile).clone()
+        };
+        Stored {
+            profile,
+            native: true,
+            setup: SETUP.try_with(Clone::clone).ok(),
+            entry: Entry {
+                id: random_id(),
+                at: now(),
+                section: section.to_owned(),
+                failed,
+                message: message.to_owned(),
+                operation: operation.to_owned(),
+                request_id: None,
+                run: Some(self.run.clone()),
+                https_result: false,
+                https_context: None,
+                previous_operation: None,
+                recovered_by: None,
+                succeeded: false,
+            },
+        }
+    }
     fn record_native(
         &self,
         section: &str,
@@ -168,44 +239,48 @@ impl Log {
         message: &str,
         https_context: Option<HttpsContext>,
     ) {
-        let at = now();
-        let event = Stored {
-            profile: if section == "vps" {
-                maintenance_profile().unwrap_or_else(|| locked(&self.profile).clone())
-            } else {
-                locked(&self.profile).clone()
-            },
-            native: true,
-            setup: SETUP.try_with(Clone::clone).ok(),
-            entry: Entry {
-                id: random_id(),
-                at,
-                section: section.to_owned(),
-                failed,
-                message: limited(message),
-                operation: operation.to_owned(),
-                request_id: None,
-                run: Some(self.run.clone()),
-                https_result: https_context.is_some(),
-                https_context,
-            },
-        };
-        let saved = serde_json::to_value(event)
-            .map_err(io::Error::from)
-            .and_then(|row| self.archive.append(&[row], at));
-        if saved.is_err() {
+        let mut event = self.native(section, operation, failed, message);
+        event.entry.https_result = https_context.is_some();
+        event.entry.https_context = https_context;
+        self.save(event);
+    }
+    fn record_step(
+        &self,
+        operation: &str,
+        message: &str,
+        previous: Option<String>,
+        succeeded: bool,
+    ) {
+        let mut event = self.native("vps", operation, false, message);
+        event.entry.previous_operation = previous;
+        event.entry.succeeded = succeeded;
+        self.save(event);
+    }
+    fn save(&self, event: Stored) {
+        if self.save_row(event, now()).is_err() {
             *locked(&self.warning) = Some(UNAVAILABLE.into());
         }
+    }
+    fn save_row(&self, event: Stored, at: i64) -> io::Result<()> {
+        // Сегмент архива вмещает 1 МиБ с учётом JSON-экранирования.
+        // Крупные сообщения пишем целиком тем же способом, что журнал запуска.
+        if event.entry.message.len() > 128 * 1024 {
+            return self.store_file(&format!("large-{}.json", random_id()), &event);
+        }
+        self.archive.append(&[serde_json::to_value(event)?], at)
     }
     fn append(&self, entries: Vec<Entry>, profile: &str) -> io::Result<()> {
         let at = now();
         let mut rows = Vec::new();
-        for mut e in entries {
+        for e in entries {
             if !matches!(
                 e.section.as_str(),
                 "network" | "api" | "phone" | "app" | "vps"
             ) || e.https_result
                 || e.https_context.is_some()
+                || e.succeeded
+                || e.previous_operation.is_some()
+                || e.recovered_by.is_some()
                 || !crate::vps::valid_id(&e.id)
                 || e.run.as_ref().is_some_and(|id| !crate::vps::valid_id(id))
                 || e.request_id
@@ -221,23 +296,106 @@ impl Log {
             {
                 return Err(io::Error::other("Неверное событие журнала"));
             }
-            e.message = limited(&e.message);
-            rows.push(serde_json::to_value(Stored {
+            rows.push(Stored {
                 profile: profile.to_owned(),
                 native: false,
                 setup: None,
                 entry: e,
-            })?);
+            });
         }
-        self.archive.append(&rows, at)
+        for row in rows {
+            self.save_row(row, at)?;
+        }
+        Ok(())
+    }
+    // Владелец после переноса читает журнал одной и той же базы. Приглашение
+    // на другой сервер с таким же номером базы само по себе этого права не даёт.
+    fn history(&self, data: &Path, profile: &str, owner: bool) -> io::Result<Vec<Stored>> {
+        let mut rows = self.load()?;
+        let database = if crate::vps::valid_id(profile) {
+            profile
+        } else if owner
+            && let Some((install, db)) =
+                profile.strip_prefix("vps-").and_then(|s| s.split_once('-'))
+            && crate::vps::valid_id(db)
+            && crate::vps::archived_installation(data)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(install)
+        {
+            for row in &mut rows {
+                if row.profile == db {
+                    row.profile = profile.to_owned();
+                }
+            }
+            db
+        } else {
+            return Ok(rows);
+        };
+
+        // Каждый возврат меняет папку данных. Идём только по подтверждённым
+        // переходам. Сами файлы остаются у места записи, вместе с отметками ротации.
+        let mut current = data;
+        loop {
+            let (previous, installation, transfer) = match crate::vps::journal_parent(current) {
+                Ok(Some(link)) => link,
+                Ok(None) => break,
+                Err(_) => {
+                    *locked(&self.warning) =
+                        Some("Не удалось проверить связь с журналом до возврата с VPS.".into());
+                    break;
+                }
+            };
+            let dir = previous.join("logs");
+            let source = Self::new(&dir);
+            let older = (|| {
+                for folder in [&dir, &dir.join("support-desktop")] {
+                    if folder.try_exists()? && !folder.symlink_metadata()?.is_dir() {
+                        return Err(io::Error::other("Неверная папка журнала до возврата"));
+                    }
+                }
+                source.load()
+            })();
+            let old = match older {
+                Ok(old) => old,
+                Err(e) => {
+                    *locked(&self.warning) =
+                        Some(format!("Недоступен журнал до возврата с VPS · {e}"));
+                    break;
+                }
+            };
+            if source.archive.incomplete() || locked(&source.warning).is_some() {
+                *locked(&self.warning) = Some("Журнал до возврата с VPS прочитан частично.".into());
+            }
+            let remote = format!("vps-{installation}-{database}");
+            for mut row in old {
+                if row.profile == remote || (transfer && row.profile == database) {
+                    row.profile = profile.to_owned();
+                    row.setup = None;
+                    rows.push(row);
+                }
+            }
+            if !transfer {
+                break;
+            }
+            current = previous;
+        }
+        rows.sort_by_key(|row| row.entry.at);
+        Ok(rows)
     }
     fn load(&self) -> io::Result<Vec<Stored>> {
-        Ok(self
+        let mut rows: Vec<Stored> = self
             .archive
             .read(now())?
             .into_iter()
             .filter_map(|row| serde_json::from_value(row).ok())
-            .collect())
+            .collect();
+        if let Err(error) = self.load_files(&mut rows) {
+            *locked(&self.warning) = Some(format!("Часть файлов журнала недоступна · {error}"));
+        }
+        rows.sort_by_key(|row| row.entry.at);
+        Ok(rows)
     }
 }
 
@@ -296,7 +454,9 @@ pub(crate) fn known_remote(prefix: &str) -> Option<String> {
 }
 
 pub(crate) fn initialize(dir: &Path) {
-    let _ = JOURNAL.set(Log::new(dir));
+    let log = Log::new(dir);
+    log.expire_files();
+    let _ = JOURNAL.set(log);
 }
 
 /// Файл crash.txt уже записан. Не ждём блокировку, если сама запись вызвала панику.
@@ -328,10 +488,26 @@ pub(crate) fn https_result(operation: &str, failed: bool, message: &str, context
     }
 }
 
+pub(crate) fn vps_step(message: &str, previous: Option<String>, succeeded: bool) {
+    if let Some(id) = operation()
+        && let Some(log) = JOURNAL.get()
+    {
+        log.record_step(&id, message, previous, succeeded);
+    }
+}
+
+pub(crate) fn network_success(message: String) {
+    if operation().is_some() {
+        vps_step(&message, None, true);
+    } else {
+        network(false, message);
+    }
+}
+
 pub(crate) fn network(failed: bool, message: impl Into<String>) {
     let message = message.into();
     if failed || cfg!(test) {
-        let _ = TRACE.try_with(|events| events.borrow_mut().push(limited(&message)));
+        let _ = TRACE.try_with(|events| events.borrow_mut().push(message.clone()));
     }
     if let Some(id) = operation() {
         vps(&id, failed, message);
@@ -394,25 +570,52 @@ pub(crate) async fn support_append(
         .map_err(|_| UNAVAILABLE.to_owned())
 }
 
+async fn authorized_profile(net: &Network, token: Option<&str>) -> Option<String> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        connection(None, net.support_authorized_profile(token)),
+    )
+    .await
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 pub(crate) async fn support_read(
+    controller: State<'_, Arc<crate::vps::Controller>>,
     net: State<'_, Arc<Network>>,
     token: Option<String>,
 ) -> Result<Report, String> {
     let log = JOURNAL.get().ok_or(UNAVAILABLE)?;
-    let records = tokio::task::spawn_blocking(move || log.load())
+    let mut profile = authorized_profile(&net, token.as_deref())
         .await
-        .map_err(|_| UNAVAILABLE)?
-        .map_err(|_| UNAVAILABLE)?;
-    let authorized = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        connection(None, net.support_authorized_profile(token.as_deref())),
-    )
+        .unwrap_or_default();
+    let mut remote_notice = None;
+    if profile.starts_with("vps-") || crate::vps::unfinished_setup(net.vps_dir()).is_some() {
+        remote_notice = match tokio::time::timeout(std::time::Duration::from_secs(20),
+            controller.sync_journals(&net, &profile)).await {
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(error),
+                Err(_) => Some("Чтение журналов VPS прервано по времени. Загрузка продолжится при следующем открытии.".into())
+            };
+    }
+    let data = net.vps_dir().to_owned();
+    let scope = profile.clone();
+    let peer = net.vps_peer().await;
+    let records = tokio::task::spawn_blocking(move || {
+        let owner = peer.as_ref().is_some_and(|p| crate::vps::owner(&data, p));
+        log.history(&data, &scope, owner)
+    })
     .await
-    .ok()
-    .flatten();
-    let admin = authorized.is_some();
-    let profile = authorized.unwrap_or_default();
+    .map_err(|_| UNAVAILABLE)?
+    .map_err(|_| UNAVAILABLE)?;
+    // За время чтения больших файлов могли отозвать доступ или сменить базу.
+    if !profile.is_empty()
+        && authorized_profile(&net, token.as_deref()).await.as_ref() != Some(&profile)
+    {
+        profile.clear();
+    }
+    let admin = !profile.is_empty();
     let mut setup = crate::vps::unfinished_setup(net.vps_dir());
     if let Some(peer) = net.vps_peer().await
         && let Some(transport) = peer.vps
@@ -425,19 +628,25 @@ pub(crate) async fn support_read(
             setup = Some(format!("unlock-{}", transport.id()));
         }
     }
+    let mut records = records;
+    if admin {
+        bind_early(&mut records, &profile, token.as_deref());
+    }
     let entries = select(&records, &profile, admin, setup.as_deref());
-    let notice = locked(&log.warning)
-        .clone()
-        .or_else(|| {
-            log.archive.incomplete().then(|| {
-                "Часть событий пропущена при чтении или вытеснена по размеру журнала.".into()
-            })
-        })
-        .or_else(|| {
-            (!admin).then(|| {
-                "История других сеансов недоступна без подтверждения прав администратора.".into()
-            })
-        });
+    let notices = [
+        locked(&log.warning).clone(),
+        log.archive
+            .incomplete()
+            .then(|| "Часть событий пропущена при чтении или вытеснена по размеру журнала.".into()),
+        (!admin).then(|| {
+            "История других сеансов недоступна без подтверждения прав администратора.".into()
+        }),
+        remote_notice.filter(|_| admin),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    let notice = (!notices.is_empty()).then(|| notices.join("\n"));
     Ok(Report {
         entries,
         privileged: admin,
@@ -591,7 +800,7 @@ mod tests {
         let log = Log::new(home.path());
         let text = format!(
             "{}\nПоследняя строка · nginx: проверка завершена",
-            "Строка\n".repeat(6000)
+            "Строка\n".repeat(150000)
         );
         log.record("vps", &"ab".repeat(16), true, &text);
         let rows = Log::new(home.path()).load().unwrap();
@@ -696,6 +905,262 @@ mod tests {
         }
         assert!(select(&rows, &other, true, None).is_empty());
         assert!(select(&rows, "", false, Some(&id)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_resumes_raw_file_without_replaying_before_confirmed_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let profile = format!("vps-{}-{}", "ad".repeat(16), "01".repeat(16));
+        let id = "bc".repeat(16);
+        let trace = "cd".repeat(16);
+        let capture = scope(
+            &id,
+            maintenance(async {
+                authorize_maintenance(Some(profile.clone())).unwrap();
+                log.begin_remote(&trace, "publish", "host-A").unwrap()
+            }),
+        )
+        .await;
+        let body = format!(
+            "{}\n{}\n{}\n{}\n",
+            json!({"message":"Начало","failed":false,"at_ms":11,"trace":trace,"action":"publish"}),
+            json!({"message":"вывод - 1","stream":"stdout","failed":false,"at_ms":12}),
+            json!({"message":"вывод - 2","stream":"stderr","failed":false,"at_ms":13}),
+            json!({"message":"готово","failed":false,"at_ms":14,"done":true})
+        );
+        let cut = body.find("вывод - 2").unwrap() + 1;
+        let mut out = capture.open_tail(&log.files).unwrap();
+        std::io::Write::write_all(&mut out, &body.as_bytes()[..cut]).unwrap();
+        drop(out);
+        drop(log);
+        let log = Log::new(dir.path());
+        let rows = log.load().unwrap();
+        assert!(select(&rows, "another", true, None).is_empty());
+        assert!(select(&rows, &profile, false, None).is_empty());
+        let shown = select(&rows, &profile, true, None);
+        assert!(shown.iter().any(|s| s.message.contains("вывод - 1")));
+        assert!(shown.iter().any(|s| s.message.contains("не подтверждено")));
+        assert!(log.pending("host-B", &profile, None).unwrap().is_empty());
+        assert!(log.pending("host-A", "another", None).unwrap().is_empty());
+        let saved = log
+            .pending("host-A", &profile, None)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut out = saved.open_tail(&log.files).unwrap();
+        assert_eq!(out.metadata().unwrap().len(), cut as u64);
+        std::io::Write::write_all(&mut out, &body.as_bytes()[cut..]).unwrap();
+        drop(out);
+        let shown = select(&log.load().unwrap(), &profile, true, None);
+        assert!(shown.iter().all(|e| e.operation == id));
+        for part in ["вывод - 1", "вывод - 2"] {
+            assert_eq!(shown.iter().filter(|e| e.message.contains(part)).count(), 1);
+        }
+        assert!(!shown.iter().any(|s| s.message.contains("не подтверждено")));
+        assert!(log.pending("host-A", &profile, None).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_read_only_inspection_keeps_the_stream_locally() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let id = "08".repeat(16);
+        let profile = "09".repeat(16);
+        log.set_profile(&profile);
+        scope(
+            &id,
+            log.inspect("inspect", async {
+                let row =
+                    json!({"message":"вход проверен","failed":false,"at_ms":12,"stream":"stdout"});
+                assert!(transcript::inline(format!("{row}\n").as_bytes()));
+            }),
+        )
+        .await;
+        let log = Log::new(dir.path());
+        let records = log.load().unwrap();
+        let entries = select(&records, &profile, true, None);
+        assert!(
+            entries
+                .iter()
+                .any(|row| row.message.contains("вход проверен"))
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|row| row.message.contains("Осмотр прерван"))
+        );
+        assert!(entries.iter().all(|row| row.operation == id));
+        assert!(log.pending("host-A", &profile, None).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_preserves_setup_when_reconnected_from_the_same_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let install = "04".repeat(16);
+        let trace = "05".repeat(16);
+        setup_attempt(&install, async {
+            log.begin_remote(&trace, "install", "host-A").unwrap();
+        })
+        .await;
+        let log = Log::new(dir.path());
+        assert!(log.pending("host-A", "", None).unwrap().is_empty());
+        assert!(
+            log.pending("host-A", "", Some(&"06".repeat(16)))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            log.pending("host-B", "", Some(&install))
+                .unwrap()
+                .is_empty()
+        );
+        let captures = log.pending("host-A", "", Some(&install)).unwrap();
+        assert_eq!(captures.len(), 1);
+        assert_eq!(captures[0].id(), trace);
+        assert!(!select(&log.load().unwrap(), "", false, Some(&install)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_before_access_requires_same_session_and_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let install = "de".repeat(16);
+        let profile = format!("vps-{install}-{}", "01".repeat(16));
+        let operation = "af".repeat(16);
+        log.set_profile("unrelated");
+        maintenance_as(&install, Some("example-session"), async {
+            assert_eq!(maintenance_profile(), Some(String::new()));
+            log.record("vps", &operation, true, "SSH ошибка при открытии порта");
+        })
+        .await;
+        let archive = Log::new(dir.path());
+        let rows = archive.load().unwrap();
+        assert!(select(&rows, "unrelated", true, None).is_empty());
+        for (user, target, expected) in [
+            ("example-session", &profile, 1),
+            ("another-session", &profile, 0),
+            (
+                "example-session",
+                &format!("vps-{}-{}", "df".repeat(16), "01".repeat(16)),
+                0,
+            ),
+        ] {
+            let mut rows = archive.load().unwrap();
+            bind_early(&mut rows, target, Some(user));
+            assert_eq!(select(&rows, target, true, None).len(), expected);
+            assert!(select(&rows, target, false, None).is_empty());
+        }
+    }
+
+    #[test]
+    fn successful_retry_marks_only_failures_in_the_same_api_check() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let trace = "ec".repeat(16);
+        let capture = log.begin_remote(&trace, "activate", "host-A").unwrap();
+        let mut out = capture.open_tail(&log.files).unwrap();
+        let status = "HTTP 127.0.0.1:8080 · попытка 2 · /api/v1/about · HTTP 401, ожидался 401";
+        for item in [
+            json!({"message":"Ошибка файлов","failed":true}),
+            json!({"message":"HTTP 127.0.0.1:8080 · попытка 1 · Connection reset by peer","failed":true}),
+            json!({"message":status,"stream":"stdout","failed":false}),
+            json!({"message":"HTTP 127.0.0.1:8080 · попытка 2 · /api/v1/server-info · HTTP 200","failed":false}),
+            json!({"message":status,"failed":false}),
+            json!({"message":"Потеря соединения","api_attempt":1,"failed":true}),
+            json!({"message":"Проверки прошли","api_attempt":2,"failed":false,"success":true}),
+            json!({"message":"Нет ответа","api_attempt":1,"failed":true}),
+            json!({"message":"Другая проверка","api_attempt":1,"failed":false,"success":true}),
+        ] {
+            let mut row = item;
+            row["at_ms"] = json!(now());
+            writeln!(out, "{row}").unwrap();
+        }
+        drop(out);
+        let rows = log.load().unwrap();
+        let entries = serde_json::to_value(rows).unwrap();
+        assert_eq!(entries[2]["recoveredBy"], entries[5]["id"]);
+        assert_eq!(entries[6]["recoveredBy"], entries[7]["id"]);
+        assert_eq!(entries[2]["failed"], true);
+        assert!(entries[1].get("recoveredBy").is_none());
+        assert!(entries[8].get("recoveredBy").is_none());
+    }
+
+    #[tokio::test]
+    async fn history_follows_an_owned_transfer_and_its_confirmed_return_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let db = "05".repeat(16);
+        let install = "ab".repeat(16);
+        let attempt = "cd".repeat(16);
+        let remote = format!("vps-{install}-{db}");
+        let alt = format!("vps-{}-{db}", "bb".repeat(16));
+        let profile = json!({
+            "id":install, "phase":"Active", "attempt": attempt, "published":true,
+            "proof":{"target":{"ip":"192.0.2.8","port":22,"login":"example"},"fingerprint":"sample"},
+            "transfer":true,"publish":true,"remembered":false,"api_port":8080,"tls_port":8443
+        });
+        let save = |path: &str, value: &serde_json::Value| {
+            std::fs::write(data.join(path), value.to_string()).unwrap();
+        };
+        save("vps.json", &profile);
+        let log = Log::new(&data.join("logs"));
+        log.set_profile(&db);
+        setup_attempt(&attempt, async {
+            log.record("vps", &attempt, true, "SSH до переноса");
+        })
+        .await;
+        let ui = json!({"at":now(),"operation":attempt,"id":attempt,"section":"vps","failed":false,"message":"Выбрана сеть"});
+        log.append(vec![serde_json::from_value(ui).unwrap()], &db)
+            .unwrap();
+        log.set_profile(&remote);
+        log.record("vps", &install, false, "Возврат с VPS");
+        log.set_profile(&alt);
+        log.record("vps", &attempt, true, "Другой сервер");
+        log.set_profile(&"06".repeat(16));
+        log.record("app", &attempt, true, "Чужая база");
+        let view = |dir: &Path, scope: &str, owner: bool| {
+            let log = Log::new(&dir.join("logs"));
+            let rows = log.history(dir, scope, owner).unwrap();
+            assert!(select(&rows, "", false, None).is_empty());
+            select(&rows, scope, true, None)
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+        };
+        let all = ["SSH до переноса", "Выбрана сеть", "Возврат с VPS"];
+        assert_eq!(view(data, &remote, false), ["Возврат с VPS"]);
+        assert_eq!(view(data, &alt, true), ["Другой сервер"]);
+        assert_eq!(view(data, &remote, true), all);
+        let returned = data.join(format!("vps-return-{attempt}"));
+        std::fs::create_dir(&returned).unwrap();
+        std::fs::write(returned.join("mywork.db"), []).unwrap();
+        assert!(view(&returned, &db, false).is_empty());
+        save("vps-local.json", &json!(attempt));
+        assert_eq!(view(&returned, &db, false), all);
+        assert!(view(&returned, "", false).is_empty());
+        assert!(view(&returned, &"07".repeat(16), false).is_empty());
+        assert!(view(&returned, &format!("lan-test-{db}"), false).is_empty());
+        save("vps-local.json", &json!("ab".repeat(16)));
+        assert!(view(&returned, &db, false).is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_stores_success_and_previous_attempt_as_data() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        log.set_profile("current");
+        let id = "aa".repeat(16);
+        let prior = "bb".repeat(16);
+        log.record_step(&id, "Строка", Some(prior.clone()), true);
+        let rows = Log::new(home.path()).load().unwrap();
+        let data = serde_json::to_value(select(&rows, "current", true, None)).unwrap();
+        assert_eq!(data[0]["previousOperation"], prior);
+        assert_eq!(data[0]["succeeded"], true);
+        let forged: Entry = serde_json::from_value(data[0].clone()).unwrap();
+        assert!(log.append(vec![forged], "current").is_err());
     }
 
     #[tokio::test]

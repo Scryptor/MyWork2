@@ -188,6 +188,13 @@ class Install(Fixture):
             vps.Operation.previous_result(self.op)
         self.assertFalse(any(c.args[:2] == ("docker", "logs") for c in self.run.call_args_list))
 
+    def test_resuming_a_failed_setup_reads_the_entire_job_log(self):
+        self.op.setup_id = Mock(return_value="known-container")
+        self.run.side_effect = [b'{"Status":"exited","ExitCode":1}', b'first line\n' * 80]
+        with self.assertRaisesRegex(vps.Failure, "uncertain"):
+            vps.Operation.previous_result(self.op)
+        self.run.assert_called_with("docker", "logs", "known-container", error="uncertain")
+
     def test_resume_keeps_selected_http_and_no_https_when_ports_free_up(self):
         self.shared_server()
         approval = dict(APPROVAL, http_port=18080, https_port=None)
@@ -3144,7 +3151,7 @@ class Proxy(Fixture):
         self.op.execute("scheduled")
         self.op.backup.assert_called_once()
 
-    def test_rollback_and_bound(self):
+    def test_rollback_keeps_earliest_and_last_results(self):
         self.host()
         self.action("diagnose")
         self.certificates()
@@ -3165,10 +3172,10 @@ class Proxy(Fixture):
         for _ in range(520):
             vps.record("я" * 3000)
         vps.record("Откат завершён")
-        steps = vps.report_steps()
-        self.assertLess(len(json.dumps(steps)), 1500000)
+        steps = vps.steps
+        self.assertEqual(len(steps), 522)
         text = "\n".join(s["message"] for s in steps)
-        for expected in ("Первая причина", "Пропущено", "Откат завершён"):
+        for expected in ("Первая причина", "Откат завершён"):
             self.assertIn(expected, text)
         vps.steps.clear()
 
@@ -3210,7 +3217,7 @@ class Proxy(Fixture):
         for detail in ("тайм-аут 5", "LISTEN 8443", "delayed"):
             self.assertIn(detail, vps.steps[-1]["message"])
 
-    def test_container_diagnostics_include_runtime_facts_only(self):
+    def test_container_diagnostics_preserve_the_original_response(self):
         info = {"Name": "/example-db", "Id": "ef"*32, "Config": {"Env": ["OTHER=sample-env"]},
                 "State": {"Status": "running", "Pid": 123, "Health": {"Status": "healthy", "Log": ["other-log"]}},
                 "NetworkSettings": {"Ports": {"8080/tcp": [{"HostPort": "18085"}]}}}
@@ -3221,8 +3228,24 @@ class Proxy(Fixture):
         event = vps.steps[-1]["message"]
         for part in ("/example-db", "ef"*32, "running", "123", "healthy", "18085"):
             self.assertIn(part, event)
-        self.assertNotIn("sample-env", event)
-        self.assertNotIn("other-log", event)
+        self.assertIn(raw.decode(), event)
+
+    def test_http_retry_confirms_success_only_after_identity_and_auth(self):
+        self.op.state.update(api_port=8080, install_id=REQUEST["install_id"], config=REQUEST)
+        info = dict(app="mw", version=REQUEST["version"], vps_id=REQUEST["install_id"],
+                    has_users=True, auth_required=True)
+        server = Mock(status=200)
+        server.read.return_value = json.dumps(info).encode()
+        start = len(vps.steps)
+        with patch.object(vps.http.client, "HTTPConnection") as connection, patch.object(vps.time, "sleep"):
+            connection.return_value.getresponse.side_effect = [
+                ConnectionResetError("Сброс при запуске"), server, Mock(status=401)]
+            vps.Operation.api(self.op)
+        rows = vps.steps[start:]
+        self.assertEqual([r.get("api_attempt") for r in rows], [1, 2, 2, 2])
+        self.assertTrue(rows[0]["failed"])
+        self.assertIn("Сброс при запуске", rows[0]["message"])
+        self.assertEqual([i for i, r in enumerate(rows) if r.get("success")], [3])
 
     def test_server_info_disagrees_after_successful_http(self):
         self.op.state.update(api_port=8080, install_id=REQUEST["install_id"], config=REQUEST)
@@ -3441,6 +3464,141 @@ class Backup(Fixture):
         with self.assertRaisesRegex(vps.Failure, "backup"):
             self.op.execute("backup")
         self.assertFalse(any("start" in c or "pg-backup" in c for c in self.calls()))
+
+
+class Journal(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name) / "logs"
+        self.trace = "ab" * 16
+        self.file = self.folder / (self.trace + ".jsonl")
+        self.install = "cd" * 16
+        patcher = patch.object(vps, "JOURNALS", self.folder, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        vps.steps.clear()
+
+    def rows(self):
+        self.assertTrue(self.file.is_file(), "журнал должен быть доступен до окончания работы")
+        return [json.loads(line) for line in self.file.read_bytes().splitlines()]
+
+    def test_worker_stores_the_actual_reply_before_ssh_can_lose_it(self):
+        import sys
+        result = io.StringIO()
+        problem = vps.issue("proxy", "start", "nginx", "ready", "code 23")
+
+        def fail(command):
+            real_run(sys.executable, "-c", "import sys;print('starting');print('not ready',file=sys.stderr)")
+            raise vps.Failure("publish_failed", problem)
+
+        with patch.object(vps.sys, "argv", ["vps.py", "_run", "diagnose", self.trace]), \
+                patch.object(vps.os, "umask"), patch.object(vps.sys, "stdout", result), \
+                patch.object(vps.os, "geteuid", side_effect=[0, self.folder.parent.stat().st_uid]), \
+                patch.object(vps, "Operation") as operation:
+            operation.return_value.execute.side_effect = fail
+            operation.return_value.status.return_value = dict(ok=False, state="active", step="proxy",
+                                                               error="publish_failed", issue=problem)
+            self.assertEqual(vps.main(), 0)
+        sent = json.loads(result.getvalue())
+        rows = self.rows()
+        self.assertTrue(rows[-1]["done"])
+        self.assertEqual([row["message"] for row in rows if row.get("stream") == "stderr"], ["not ready\n"])
+        self.assertTrue(any("Traceback" in row["message"] for row in rows))
+        self.assertEqual(sent.pop("steps"), [])
+        self.assertEqual(json.loads(rows[-2]["message"].removeprefix("Результат · ")), sent)
+        self.assertTrue(rows[-2]["failed"])
+
+    def test_running_command_already_wrote_both_streams_before_it_can_exit(self):
+        import sys
+        code = """import os,sys,time,pathlib
+os.write(1, bytes.fromhex('d18f')[:1])
+time.sleep(.04)
+os.write(1, bytes.fromhex('d18f')[1:] + b'123456')
+os.write(2, b'warning-' + b'one')
+for _ in range(100):
+    if b'warning-one' in pathlib.Path(sys.argv[1]).read_bytes():
+        break
+    time.sleep(.01)
+else:
+    sys.exit(3)
+"""
+        with vps.journal(self.trace, "diagnose", self.install):
+            self.assertEqual(real_run(sys.executable, "-c", code, self.file), "я123456".encode())
+            rows = self.rows()
+            self.assertIn("Начало", rows[0]["message"])
+            self.assertIn("код выхода 0", rows[-1]["message"])
+        self.assertEqual("".join(e["message"] for e in rows if e.get("stream") == "stdout"), "я123456")
+        self.assertEqual("".join(e["message"] for e in rows if e.get("stream") == "stderr"), "warning-one")
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+
+    def test_timeout_records_real_partial_output_and_error(self):
+        import sys
+        with vps.journal(self.trace, "diagnose", self.install):
+            with self.assertRaises(vps.Failure):
+                real_run(sys.executable, "-c", "import os,time;os.write(2,b'partial');time.sleep(5)", timeout=0.5)
+        rows = self.rows()
+        self.assertIn("partial", [e["message"] for e in rows])
+        self.assertTrue(any(e["failed"] and "тайм-аут" in e["message"] for e in rows))
+
+    def test_no_omission_for_long_messages_and_many_steps(self):
+        original = "начало\n" + "я" * 36000 + "\nконец"
+        with vps.journal(self.trace, "diagnose", self.install):
+            for _ in range(520):
+                vps.record(original)
+        self.assertEqual(sum(e["message"] == original for e in self.rows()), 520)
+        self.assertGreater(self.file.stat().st_size, 20 * 1024 * 1024)
+
+    def test_command_receives_its_input_and_keeps_all_output(self):
+        import sys
+        with vps.journal(self.trace, "prepare", self.install):
+            original = b"line-1\n" + b"abc" * 1000000 + b"line-2"
+            out = real_run(sys.executable, "-c", "import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())",
+                           stdin=original)
+        self.assertEqual(out, original)
+        output = "".join(r["message"] for r in self.rows() if r.get("stream") == "stdout").encode()
+        self.assertEqual(output, original)
+
+    def test_disk_failure_does_not_change_command_result_or_hide_failure(self):
+        self.folder.write_text("busy")
+        with vps.journal(self.trace, "diagnose", self.install):
+            self.assertEqual(real_run("/bin/echo", "output"), b"output\n")
+        self.assertTrue(any(e["failed"] and "журнал" in e["message"] for e in vps.steps))
+        self.assertTrue(any("output" in e["message"] for e in vps.steps))
+
+    def test_reader_reopens_from_exact_offset_and_lists_only_own_background_commands(self):
+        import runpy
+        helper = SCRIPT.with_name("read_journal.py")
+        self.assertTrue(helper.is_file(), "нужно чтение прерванного запуска")
+        reader = runpy.run_path(str(helper))
+        with vps.journal(self.trace, "scheduled", self.install):
+            vps.record("первая")
+            position = self.file.stat().st_size
+            vps.record("вторая")
+        self.assertIn(self.trace, reader["background"](self.folder, self.install))
+        self.assertFalse(reader["background"](self.folder, "ed" * 16))
+        out = io.BytesIO()
+        reader["copy"](self.folder, self.trace, position, out)
+        self.assertEqual(out.getvalue(), self.file.read_bytes()[position:])
+        link = self.folder / ("de" * 16 + ".jsonl")
+        link.symlink_to(self.file)
+        self.assertEqual(list(reader["background"](self.folder, self.install)), [self.trace])
+        for invalid in ("de" * 16, "../" + self.trace):
+            with self.assertRaises((ValueError, OSError)):
+                reader["copy"](self.folder, invalid, 0, io.BytesIO())
+
+    def test_expiration_keeps_foreign_files(self):
+        import os
+        self.folder.mkdir(mode=0o700)
+        old = self.folder / ("af" * 16 + ".jsonl")
+        other = self.folder / "other.txt"
+        for path in [old, other]:
+            path.write_text("old")
+            os.utime(path, (1, 1))
+        with vps.journal(self.trace, "prepare", self.install):
+            vps.record("new")
+        self.assertFalse(old.exists())
+        self.assertTrue(other.exists())
 
 
 if __name__ == "__main__":

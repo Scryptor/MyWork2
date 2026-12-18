@@ -113,9 +113,14 @@ class Publication:
 
     @contextlib.contextmanager
     def stage(self, stage, code, resource, error="proxy"):
+        started = time.monotonic()
+        name = f"Проверка · {stage}/{code} · {resource}"
+        record(f"{name} · начало")
         try:
             yield
+            record(f"{name} · выполнено", started=started, success=True)
         except (Failure, OSError) as exc:
+            record(f"{name} · {exc}\n" + traceback.format_exc(), True, started)
             detail = getattr(exc, "cause", None)
             if isinstance(exc, OSError):
                 record(str(exc), True)

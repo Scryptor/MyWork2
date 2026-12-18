@@ -5,6 +5,7 @@ import { clearToken, setToken } from '#lib/api/session.js';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import Server from './Server.svelte';
 import { trackQueue } from '#lib/app/session-reset.js';
+import { resetSupport, supportReport } from '#lib/support/journal.js';
 
 const operationId = 'synthetic-id';
 const review_id = 'b'.repeat(32);
@@ -94,6 +95,7 @@ const commands: [string, unknown][] = [];
 const respond = vi.fn();
 const oncancel = vi.fn();
 beforeEach(() => {
+	resetSupport();
 	vi.resetAllMocks();
 	commands.length = 0;
 	setToken(token, false, 1);
@@ -482,6 +484,22 @@ const pending = {
 };
 const actionArgs = { token, operationId, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) };
 const find = (name: string) => screen.queryByRole('button', { name });
+it('пишет причину блокировки и отмену HTTPS до отправки на VPS', async () => {
+	render(Server, { status, oncancel });
+	await click('Использовать 18452');
+	const network = screen.getByRole('textbox', { name: /Разрешённая сеть/ });
+	await fireEvent.input(network, { target: { value: '203.0.113.3/24' } });
+	expect(find('Настроить HTTPS')).toBeDisabled();
+	await fireEvent.input(network, { target: { value: endpoint.source } });
+	await click('Настроить HTTPS');
+	await click('Отмена');
+	const { text } = supportReport('vps');
+	expect(text).toContain('Открыта настройка HTTPS');
+	expect(text).toContain('Некорректная сеть · 203.0.113.3/24');
+	expect(text).toContain('Подтверждение отменено · publish');
+	expect(text).not.toContain('Отправлена команда HTTPS');
+	expect(commands).toEqual([]);
+});
 it('при занятом порте HTTPS отдельно подтверждает адрес и одно правило UFW после проверки TCP', async () => {
 	respond.mockResolvedValueOnce(pending).mockResolvedValueOnce(shared);
 	render(Server, { status, oncancel });
@@ -495,6 +513,15 @@ it('при занятом порте HTTPS отдельно подтвержда
 	expect(await screen.findByRole('alert')).toHaveTextContent(
 		/этого компьютера.*время.*сертификат/i
 	);
+	const sent = (commands[0]![1] as { supportId: string }).supportId;
+	const messages = supportReport('vps')
+		.selected.filter((e) => e.operation === sent)
+		.map((e) => e.message)
+		.join('\n');
+	expect(messages).toContain('Открыта настройка HTTPS');
+	expect(messages).toContain(endpoint.source);
+	expect(messages).toContain('Отправлена команда HTTPS · publish');
+	expect(messages).not.toContain('Подтверждение отменено');
 	expect(screen.getByText(/На сервере.*HTTPS.*18452/)).toBeVisible();
 	expect(find('Скопировать приглашение')).toBeNull();
 	await click('Разрешить в UFW');

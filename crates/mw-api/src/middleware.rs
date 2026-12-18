@@ -26,6 +26,19 @@ pub(crate) async fn request_log(
     req.headers_mut()
         .insert(crate::support::HEADER, header.clone());
     let mut response = next.run(req).await;
+    if let Some(Interrupted(reason)) = response.extensions_mut().remove::<Interrupted>()
+        && path.starts_with("/api/v1/")
+        && path != crate::support::PATH
+        && core.support_scope() == scope
+        && let Some(archive) = crate::support::archive(&core)
+    {
+        let message = format!(
+            "{method} {path} → HTTP {} за {} мс · {reason}",
+            response.status().as_u16(),
+            started.elapsed().as_millis()
+        );
+        crate::support::append(&core, archive, &id, &scope, message).await;
+    }
     // Отказ защитных слоёв или тайм-аут до получения ответа обработчика.
     if !response.headers().contains_key(crate::support::SCOPE) {
         crate::support::set_scope(&mut response, &scope);
@@ -43,6 +56,10 @@ pub(crate) async fn request_log(
     );
     response
 }
+
+// Только отказы, которые не вернулись из обычного слоя записи в архив.
+#[derive(Clone)]
+struct Interrupted(String);
 
 /// Не переносим полномочия, номер и версию заказа с одной базы на другую.
 /// Оба слушателя пользуются одним ядром. Сам импорт держит исключительную блокировку
@@ -69,7 +86,15 @@ pub(crate) async fn guard_database_access(
     let _guard = if path == "/api/v1/auth/login" {
         core.hold_api_access().await
     } else {
-        core.try_hold_api_access()?
+        match core.try_hold_api_access() {
+            Ok(guard) => guard,
+            Err(error) => {
+                let reason = format!("Доступ к базе · {error}");
+                let mut response = ApiError::from(error).into_response();
+                response.extensions_mut().insert(Interrupted(reason));
+                return Ok(response);
+            }
+        }
     };
     Ok(crate::support::record(&core, archive, req, next).await)
 }
@@ -133,7 +158,14 @@ pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
         let deadline = time_limit(req.method(), req.uri().path(), limit);
         match tokio::time::timeout(deadline, next.run(req)).await {
             Ok(response) => response,
-            Err(_) => ApiError::timed_out().into_response(),
+            Err(_) => {
+                let mut response = ApiError::timed_out().into_response();
+                response.extensions_mut().insert(Interrupted(format!(
+                    "Тайм-аут ожидания ответа · лимит {} мс",
+                    deadline.as_millis()
+                )));
+                response
+            }
         }
     }))
 }
@@ -275,6 +307,48 @@ mod tests {
     use axum::routing::get;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn journal_includes_handler_deadline_and_early_database_refusal() {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let dir = tempfile::tempdir().unwrap();
+            let core = mw_core::Core::open(db, std::sync::Arc::new(mw_core::SystemClock), "UTC")
+                .await
+                .unwrap()
+                .with_attachments_dir(dir.path().to_owned());
+            let archive = crate::support::archive(&core).unwrap();
+            let routes = Router::new()
+                .route(
+                    "/api/v1/slow",
+                    get(|| async { std::future::pending::<String>().await }),
+                )
+                .layer(axum::middleware::from_fn_with_state(
+                    (core.clone(), Some(archive.clone())),
+                    guard_database_access,
+                ));
+            let app = with_timeout(routes, Duration::from_millis(20)).layer(
+                axum::middleware::from_fn_with_state(core.clone(), request_log),
+            );
+            for (busy, detail) in [(false, "20 мс"), (true, "замена базы")] {
+                let _guard = busy.then(|| core.reserve_replacement().unwrap());
+                let response = app
+                    .clone()
+                    .oneshot(Request::get("/api/v1/slow").body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), 503);
+                let id = response.headers()[crate::support::HEADER].to_str().unwrap();
+                let rows = archive.read(core.now_utc().timestamp_millis()).unwrap();
+                let matched: Vec<_> = rows.iter().filter(|r| r["request_id"] == id).collect();
+                assert_eq!(matched.len(), 1, "{rows:?}");
+                let message = matched[0]["message"].as_str().unwrap();
+                for text in [detail, "GET /api/v1/slow", "503"] {
+                    assert!(message.contains(text), "{message}");
+                }
+                assert_eq!(matched[0]["scope"], core.support_scope());
+            }
+        }
+    }
 
     #[test]
     fn batch_deadline_covers_one_startup_and_two_whole_jobs() {

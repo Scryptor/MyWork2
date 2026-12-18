@@ -1,13 +1,25 @@
 import type { Attempt, Entry } from './journal.js';
 import { ru } from '#lib/i18n/ru.js';
 
+function recoveries(entries: Entry[]) {
+	const successes = new Map(entries.filter((e) => e.succeeded && !e.failed).map((e) => [e.id, e]));
+	const resolved = new Map<Entry, Entry>();
+	for (const e of entries) {
+		if (!e.failed || !e.recoveredBy) continue;
+		const next = successes.get(e.recoveredBy);
+		if (next && next.operation === e.operation && next.section === e.section) resolved.set(e, next);
+	}
+	return resolved;
+}
+
 // Для подтверждённого итога сверяем происхождение и этап. В той же попытке
 // бывают пробные отказы, а откат может закончиться своей ошибкой.
 export function problemFor(entries: Entry[], hint?: Attempt['cause']) {
 	const outcome = entries.findLast((e) => e.httpsResult);
 	const cause = outcome?.httpsContext?.cause ?? hint;
 	if (outcome && (!outcome.failed || !cause)) return;
-	const failed = entries.filter((e) => e.failed);
+	const resolved = recoveries(entries);
+	const failed = entries.filter((e) => e.failed && !resolved.has(e));
 	if (cause) {
 		const key = ' · ' + cause.source + ' · ' + cause.stage + '/' + cause.code + ' · ';
 		return failed.findLast((e) => {
@@ -42,6 +54,9 @@ function lastSuccess(entries: Entry[], failure: Entry, stamp: Stamp) {
 		const line = e.message.split('\n', 1)[0]!;
 		if (/(?:^| · )(?:systemd-run |Откат (?:публикации HTTPS|сертификата nginx))/.test(line))
 			return false;
+		if (e.succeeded !== undefined) return e.succeeded;
+		// Вывод программы может сам содержать, например, текст «HTTP 200».
+		if (/(?:^| · )(?:stdout|stderr) · | · VPS \d{4}-\d{2}-\d{2}T/.test(line)) return false;
 		// Начало запроса или снимок состояния сами по себе не доказывают успех.
 		if (e.section === 'vps')
 			return /код выхода 0\b|HTTP [23]\d\d|HTTP 401, ожидался 401|мастерская подтверждена|заверш[её]н|выполнено| · ok · /i.test(
@@ -62,6 +77,8 @@ function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
 	if (context) lines.push('Действие · ' + context.action);
 	if (!entries.length) lines.push(ru.support.historyLost);
 	const problem = problemFor(entries, cause);
+	for (const end of new Set(recoveries(entries).values()))
+		lines.push('Повторная проверка прошла · ' + end.message);
 	if (problem) {
 		lines.push('Первичная причина · ' + stamp(problem.at) + ' · ' + problem.message);
 		lines.push(...lastSuccess(entries, problem, stamp));
@@ -107,7 +124,13 @@ function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
 	if (outcome) lines.push('Итог проверки HTTPS · ' + outcome.message);
 	else if (end && end !== problem && (!cause || end.failed))
 		lines.push('Последняя запись попытки · ' + end.message);
-	return { lines, previous: context?.previous ?? hint.previous };
+	return {
+		lines,
+		previous:
+			context?.previous ??
+			entries.findLast((e) => e.previousOperation)?.previousOperation ??
+			hint.previous
+	};
 }
 
 // Фокус в карточке определяет начало отчёта. Границы выгрузки задают
@@ -121,18 +144,31 @@ export function summary(
 ) {
 	const grouped = new Map<string, Entry[]>();
 	const outcomes = new Map<string, Entry>();
+	const links = new Map<string, string>();
 	for (const entry of selected) {
 		const group = grouped.get(entry.operation);
 		if (group) group.push(entry);
 		else grouped.set(entry.operation, [entry]);
 		if (entry.httpsResult) outcomes.set(entry.operation, entry);
+		const previous = entry.httpsContext?.previous ?? entry.previousOperation;
+		if (previous) links.set(entry.operation, previous);
 	}
 	const lines: string[] = [];
+	// В общей истории новая проверка может быть успешной и не иметь
+	// отношения к последнему сбою. Не связываем независимые операции.
+	const lastHttps = !attempt && !single ? selected.findLast((e) => e.httpsResult) : undefined;
+	function separateResult() {
+		if (lastHttps)
+			lines.push('Последняя проверка HTTPS · ' + lastHttps.operation + ' · ' + lastHttps.message);
+	}
 	let focus = attempt;
 	if (!focus) {
+		const resolved = recoveries(selected);
 		const problem = single
 			? choice
-			: selected.findLast((e) => e.failed && outcomes.get(e.operation)?.failed !== false);
+			: selected.findLast(
+					(e) => e.failed && !resolved.has(e) && outcomes.get(e.operation)?.failed !== false
+				);
 		if (problem) {
 			lines.push(
 				'Последняя проблема · ' +
@@ -144,6 +180,7 @@ export function summary(
 			);
 			if (problem.section !== 'vps') {
 				lines.push(...lastSuccess(grouped.get(problem.operation) ?? [], problem, stamp));
+				separateResult();
 				return lines;
 			}
 			let operation = problem.operation;
@@ -151,17 +188,16 @@ export function summary(
 				// Последняя перепроверка может быть успешной. Следуем только по
 				// явным ссылкам на выбранную проблему, даже после перезапуска.
 				const related = new Set([operation]);
-				for (const event of outcomes.values()) {
-					const previous = event.httpsContext?.previous;
-					if (previous && related.has(previous)) {
-						operation = event.operation;
+				for (const [id, previous] of links) {
+					if (related.has(previous) && !related.has(id)) {
+						operation = id;
 						related.add(operation);
 					}
 				}
 			}
 			focus = { operation };
 		} else {
-			const last = selected.findLast((e) => e.httpsResult);
+			const last = selected.findLast((e) => e.httpsResult || resolved.has(e));
 			if (last) focus = { operation: last.operation };
 		}
 	}
@@ -177,5 +213,6 @@ export function summary(
 		}
 		focus = result.previous ? { operation: result.previous } : undefined;
 	}
+	if (lastHttps && !visited.has(lastHttps.operation)) separateResult();
 	return lines;
 }

@@ -1372,3 +1372,26 @@ async fn successful_diagnosis_reports_saved_publication_failure_as_history() {
         "{events:?}"
     );
 }
+
+#[tokio::test]
+async fn journal_does_not_reassign_a_saved_issue_to_a_new_change() {
+    let mut profile = active();
+    let old = "01".repeat(16);
+    let new = "02".repeat(16);
+    profile.link_attempt(&old);
+    let mut reply = examined();
+    reply["https"]["issue"] = json!({"stage":"port","code":"occupied","source":"server","resource":"https",
+        "checked_at":12,"expected":"free","actual":"nginx"});
+    crate::support::scope(&new, async {
+        profile.accept_preflight(serde_json::from_value(reply).unwrap())?;
+        profile.test_workstation().await;
+        // На этом этапе чтение ключа может вернуть store_locked. Старая
+        // причина не должна иметь номера текущего изменения.
+        assert_ne!(profile.support_id.as_deref(), Some(new.as_str()));
+        assert_eq!(profile.support_id.as_deref(), Some(old.as_str()));
+        Err::<(), String>("store_locked".into())
+    })
+    .await
+    .err()
+    .unwrap();
+}

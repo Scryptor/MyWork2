@@ -13,6 +13,7 @@ import {
 	withOperation,
 	currentSupport,
 	eventLabel,
+	operationOf,
 	supportId,
 	trace,
 	type SupportEvent
@@ -64,7 +65,9 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 	if (!isTauri()) throw new Error(ru.platform.onlyInProgram);
 	const current = currentSupport();
 	const start = performance.now();
-	const attempt = independentAttempts.has(command) ? supportId() : undefined;
+	const form =
+		command === 'vps_https' && args && 'action' in args ? operationOf(args.action) : undefined;
+	const attempt = independentAttempts.has(command) ? (form ?? supportId()) : undefined;
 	const token = getToken();
 	const event = networkFailures.get(command) ?? (command.startsWith('vps_') ? 'vpsFailed' : null);
 	const def = event && eventLabel(event);
@@ -145,6 +148,10 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 			(!current() || getToken() !== token)
 		)
 			throw new Error('denied');
+		if (command === 'vps_https' && args && 'action' in args) {
+			const action = args.action as { kind?: string };
+			trace('vps', 'Отправлена команда HTTPS · ' + action.kind, false, attempt);
+		}
 		const result = await invoke<T>(command, attempt ? { ...args, supportId: attempt } : args);
 		const operation = record(false, result);
 		if (

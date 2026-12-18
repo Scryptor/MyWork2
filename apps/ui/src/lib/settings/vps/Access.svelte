@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ru } from '#lib/i18n/ru.js';
 	import type { Selection, VpsStatus, Endpoint } from '#lib/platform/vps.js';
+	import { supportId, trace, withOperation } from '#lib/support/journal.js';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -30,12 +31,43 @@
 		return values.filter((kind) => mayChange(status, kind, now));
 	});
 	const buttons: ChangeKind[] = ['confirm', 'allow', 'cancel', 'renew', 'open_ssh'];
+	let operation = supportId();
+	let answered = false;
+	function note(message: string) {
+		trace('vps', message, false, operation);
+	}
+	function openChoice() {
+		if (!check) return;
+		operation = supportId();
+		choice = new AddressChoice(status.ip, check);
+		note('Открыта настройка HTTPS · ' + status.ip + ':' + choice.port);
+	}
+	function leaveChoice() {
+		note('Настройка HTTPS закрыта до отправки');
+		choice = undefined;
+	}
+	$effect(() => {
+		if (h?.status !== 'off' || can.includes('publish')) return;
+		const reason = uncertain
+			? 'результат предыдущей команды неизвестен'
+			: !check || !status.review_id
+				? 'нет актуальной проверки'
+				: !status.ssh_checked
+					? 'нет подтверждённого SSH'
+					: !check.https_port
+						? 'нет свободного порта'
+						: !check.addresses_known || !check.addresses.length
+							? 'нет адреса для подключения'
+							: 'доступные действия · ' + (status.actions?.join(', ') || 'нет');
+		trace('vps', 'Включение HTTPS недоступно · ' + reason, false, status.support_id ?? undefined);
+	});
 	$effect(() => {
 		const end = h?.deadline;
 		if (end == null) return;
 		const timer = setTimeout(
 			() => {
 				now = Date.now();
+				if (confirmation && !answered) note('Подтверждение просрочено · ' + confirmation.kind);
 				confirmation = undefined;
 			},
 			Math.max(0, end * 1000 - Date.now())
@@ -49,10 +81,21 @@
 		return t.actions[kind];
 	}
 	function ask(kind: ChangeKind, endpoint: Endpoint | null = savedEndpoint(status)) {
-		if (busy || !status.review_id || !mayChange(status, kind)) return;
+		if (!choice) operation = supportId();
+		if (busy || !status.review_id || !mayChange(status, kind)) {
+			note(
+				'Команда HTTPS не отправлена · ' +
+					kind +
+					(busy ? ' · выполняется другая операция' : ' · нужна новая проверка')
+			);
+			return;
+		}
+		answered = false;
 		const review_id = status.review_id;
 		if (kind === 'open_ssh') confirmation = { kind, review_id };
 		else if (endpoint) confirmation = { kind, review_id, endpoint };
+		if (confirmation) note('Запрошено подтверждение · ' + kind + ' · ' + description(confirmation));
+		else note('Команда HTTPS не отправлена · ' + kind + ' · нет адреса');
 	}
 	function description(value: Exclude<Selection, { kind: 'diagnose' }>) {
 		if (value.kind === 'open_ssh')
@@ -123,9 +166,18 @@
 	}
 	async function apply() {
 		const value = confirmation;
-		if (!value || value.review_id !== status.review_id || !mayChange(status, value.kind) || busy)
+		if (!value) return;
+		answered = true;
+		if (value.review_id !== status.review_id || !mayChange(status, value.kind) || busy) {
+			note(
+				'Команда HTTPS не отправлена · ' +
+					value.kind +
+					(busy ? ' · выполняется другая операция' : ' · подтверждение устарело')
+			);
 			return;
-		await submit(value);
+		}
+		note('Действие подтверждено · ' + value.kind);
+		await submit(withOperation(value, operation));
 	}
 </script>
 
@@ -170,9 +222,9 @@
 			Попросите администратора проверить сетевой экран. MyWork не будет менять правила.
 		</p>{/if}
 	{#if choice && check}
-		<Choices {choice} {busy} ufw={check.ufw} />
+		<Choices {choice} {busy} ufw={check.ufw} onnote={note} />
 		<div class="row">
-			<Button disabled={busy} onclick={() => (choice = undefined)}
+			<Button disabled={busy} onclick={leaveChoice}
 				>{can.includes('migrate') ? ru.common.cancel : t.leaveSsh}</Button
 			>
 			<Button
@@ -185,7 +237,7 @@
 	{:else}
 		<div class="row">
 			{#if check?.https_port && (can.includes('publish') || can.includes('migrate'))}
-				<Button disabled={busy} onclick={() => (choice = new AddressChoice(status.ip, check!))}
+				<Button disabled={busy} onclick={openChoice}
 					>{can.includes('migrate') ? t.actions.migrate : t.selectPort(check.https_port)}</Button
 				>
 			{/if}
@@ -211,6 +263,8 @@
 		bind:open={
 			() => !!confirmation,
 			(open) => {
+				if (!open && confirmation && !answered)
+					note('Подтверждение отменено · ' + confirmation.kind);
 				if (!open) confirmation = undefined;
 			}
 		}

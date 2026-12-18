@@ -42,13 +42,14 @@ pub(super) fn request_id<'a>(support: Option<&'a str>, profile: &'a str) -> &'a 
 
 pub(super) fn link(profile: &super::Profile) {
     if let Some(id) = crate::support::operation() {
-        record(
-            false,
+        step(
             format!(
                 "Установка {} · попытка {id} · предыдущая попытка {}",
                 profile.id,
                 profile.previous_support_id.as_deref().unwrap_or("—")
             ),
+            profile.previous_support_id.clone(),
+            false,
         );
     }
 }
@@ -236,6 +237,22 @@ fn emit(failed: bool, message: String, context: Option<HttpsContext>) {
             crate::support::vps(&id, failed, message);
         }
     }
+}
+
+pub(super) fn success(message: String) {
+    step(message, None, true);
+}
+
+fn step(message: String, previous: Option<String>, succeeded: bool) {
+    #[cfg(test)]
+    if CAPTURE.with_borrow(|slot| slot.is_some()) {
+        record(false, message);
+        return;
+    }
+    let message = ATTEMPT
+        .try_with(|tag| format!("{} · {message}", tag.label))
+        .unwrap_or(message);
+    crate::support::vps_step(&message, previous, succeeded);
 }
 
 pub(super) fn failure(stage: &str, error: &impl Display) {

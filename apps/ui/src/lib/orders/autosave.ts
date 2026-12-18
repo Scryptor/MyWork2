@@ -134,7 +134,7 @@ export function createAutosave<T extends object>(opts: {
 				sending = null;
 				// Everything it carried was dropped: nothing that is still wanted failed.
 				const failure = isEmpty(waiting) ? null : asApiError(e);
-				if (failure && !(e instanceof ApiError)) record(e);
+				record(e);
 				error = failure;
 				const failed = waiters;
 				waiters = [];

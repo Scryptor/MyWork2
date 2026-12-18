@@ -295,11 +295,14 @@
 							</div>{/if}
 					{/if}
 					{#if model.choice}
-						<AddressChoice choice={model.choice} ufw={report.inspection!.ufw} {busy} />
+						<AddressChoice
+							choice={model.choice}
+							ufw={report.inspection!.ufw}
+							{busy}
+							onnote={(message) => model.note(message)}
+						/>
 						<div>
-							<Button disabled={busy} onclick={() => (model.choice = undefined)}
-								>{t.leaveSsh}</Button
-							>
+							<Button disabled={busy} onclick={() => model.leaveHttps()}>{t.leaveSsh}</Button>
 						</div>
 					{:else}
 						<div class="row">

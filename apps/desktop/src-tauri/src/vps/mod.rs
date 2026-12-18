@@ -85,7 +85,7 @@ mod install;
 use crate::locked;
 use crate::network::{Network, VpsHold};
 pub(crate) use commands::*;
-use remote::Remote;
+pub(crate) use remote::Remote;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{
@@ -243,6 +243,41 @@ impl Controller {
         Ok((Arc::new(session), credential))
     }
 
+    pub(crate) async fn sync_journals(&self, net: &Network, profile: &str) -> Result<(), String> {
+        let Some(p) = Profile::read(net.vps_dir())? else {
+            return Ok(());
+        };
+        let active = locked(&self.active)
+            .as_ref()
+            .filter(|r| r.session.proof == p.proof && !r.session.closed())
+            .cloned();
+        if p.phase != Phase::Active {
+            // До переключения доступен только уже открытый в мастере канал.
+            // Никогда не перебираем чужие установки и сохранённые пароли.
+            return match active {
+                Some(remote) => crate::support::transcript::resume(&remote, "", &p.id, false).await,
+                None => Ok(()),
+            };
+        }
+        let Some(peer) = net.vps_peer().await else {
+            return Ok(());
+        };
+        if !owner(net.vps_dir(), &peer)
+            || !(profile.starts_with(&format!("vps-{}-", p.id))
+                || profile == format!("vps-legacy-{}", p.id))
+        {
+            return Ok(());
+        }
+        // Не заменяем и не сбрасываем активный сеанс при чтении журнала.
+        let remote = match active {
+            Some(remote) => remote,
+            None => Self::saved_remote(&p)
+                .await
+                .map_err(|code| format!("Для загрузки журналов VPS требуется SSH · {code}"))?,
+        };
+        crate::support::transcript::resume(&remote, profile, &p.id, true).await
+    }
+
     async fn remote(&self, p: &Profile) -> Result<Remote, String> {
         {
             let mut active = locked(&self.active);
@@ -254,14 +289,18 @@ impl Controller {
             }
             *active = None;
         }
+        let remote = Self::saved_remote(p).await?;
+        *locked(&self.active) = Some(remote.clone());
+        Ok(remote)
+    }
+
+    async fn saved_remote(p: &Profile) -> Result<Remote, String> {
         let (session, credential) = Self::saved_session(p).await?;
         let sudo = match &credential {
             keys::Credential::Password(password) => Some(password.clone()),
             _ => None,
         };
-        let remote = Remote::new(session, sudo).await?;
-        *locked(&self.active) = Some(remote.clone());
-        Ok(remote)
+        Remote::new(session, sudo).await
     }
 }
 

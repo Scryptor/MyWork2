@@ -31,7 +31,7 @@ pub(crate) fn set_scope(response: &mut Response, scope: &str) {
         response.headers_mut().insert(SCOPE, value);
     }
 }
-const PATH: &str = "/api/v1/support/diagnostics";
+pub(crate) const PATH: &str = "/api/v1/support/diagnostics";
 #[derive(Clone)]
 pub(crate) struct Detail(pub String);
 
@@ -136,16 +136,26 @@ pub(crate) async fn record(
         for reason in [detail.map(|d| d.0), render].into_iter().flatten() {
             message.push_str(&format!("\n{reason}"));
         }
-        let now = core.now_utc().timestamp_millis();
-        let entry = json!({"at":now,"request_id":id,"scope":scope,"message":message});
-        if !matches!(
-            tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!("Не удалось записать диагностику сервера");
-        }
+        append(core, archive, &id, &scope, message).await;
     }
     response
+}
+
+pub(crate) async fn append(
+    core: &Core,
+    archive: Arc<Archive>,
+    id: &str,
+    scope: &str,
+    message: String,
+) {
+    let now = core.now_utc().timestamp_millis();
+    let entry = json!({"at":now,"request_id":id,"scope":scope,"message":message});
+    if !matches!(
+        tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("Не удалось записать диагностику сервера");
+    }
 }
 
 /// Причины сбоев выбранных запросов. Нужны права управления настройками и пользователями.

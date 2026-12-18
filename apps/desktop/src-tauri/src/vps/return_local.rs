@@ -110,6 +110,31 @@ pub(crate) fn resolve(data: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Путь должен совпасть с подтверждённым указателем, а номер сервера берём
+/// только из активного профиля владельца прежней папки.
+pub(crate) fn journal_parent(data: &Path) -> Result<Option<(&Path, String, bool)>, String> {
+    let Some(attempt) = data
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("vps-return-"))
+        .filter(|s| valid_id(s))
+    else {
+        return Ok(None);
+    };
+    let Some(parent) = data.parent() else {
+        return Ok(None);
+    };
+    if read::<String>(&parent.join(LOCAL))?.as_deref() != Some(attempt)
+        || checked_folder(parent, attempt)? != data
+    {
+        return Ok(None);
+    }
+    let profile = Profile::read(parent)?
+        .filter(|p| p.phase == Phase::Active)
+        .ok_or(UNKNOWN)?;
+    Ok(Some((parent, profile.id, profile.transfer)))
+}
+
 impl Return {
     fn new(installation: String) -> Result<Self, String> {
         Ok(Self {

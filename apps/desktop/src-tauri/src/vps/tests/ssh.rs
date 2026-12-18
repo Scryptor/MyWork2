@@ -152,9 +152,70 @@ impl server::Handler for Server {
         let channel = self.channels.lock().await.remove(&id).unwrap();
         let handle = session.handle();
         tokio::spawn(async move {
+            if command.starts_with(b"sudo -k -S -p '' -- /usr/bin/python3 -I -B -c ")
+                && let Some((_, offset)) = std::str::from_utf8(&command)
+                    .unwrap()
+                    .rsplit_once(" copy 12121212121212121212121212121212 ")
+            {
+                // Учитываем окно SSH и держим читающую сторону до кода выхода.
+                let (mut input, writer) = channel.split();
+                let mut auth = vec![];
+                input.make_reader().read_to_end(&mut auth).await.unwrap();
+                assert_eq!(auth, b"example-sudo\n");
+                match offset {
+                    "0" => {
+                        writer.data_bytes(vec![b'x', 0xd1]).await.unwrap();
+                        writer.close().await.unwrap();
+                        return;
+                    }
+                    "2" => {
+                        writer.data_bytes(vec![0x8f]).await.unwrap();
+                        for _ in 0..65 {
+                            writer.data_bytes(vec![b'a'; 32768]).await.unwrap();
+                        }
+                        writer.data_bytes(b"final\n".to_vec()).await.unwrap();
+                        writer.exit_status(0).await.unwrap();
+                        writer.close().await.unwrap();
+                        return;
+                    }
+                    _ => panic!("Запрос с неверной позиции"),
+                }
+            }
             let mut input = vec![];
             channel.into_stream().read_to_end(&mut input).await.unwrap();
             let sudo = input == b"example-sudo\n" || input == b"valid-example\n";
+            if command == b"journal-interrupted" {
+                handle
+                    .data(id, "часть ответа".as_bytes().to_vec())
+                    .await
+                    .unwrap();
+                handle
+                    .extended_data(id, 1, "ошибка службы".as_bytes().to_vec())
+                    .await
+                    .unwrap();
+                handle.close(id).await.unwrap();
+                return;
+            }
+            if command == b"journal-inspect" {
+                handle
+                    .extended_data(id, 1, b"warning\n\x1eMW {\"message\":\"ufw".to_vec())
+                    .await
+                    .unwrap();
+                handle
+                    .extended_data(
+                        id,
+                        1,
+                        " status · код выхода 0\",\"failed\":false,\"success\":true}\n"
+                            .as_bytes()
+                            .to_vec(),
+                    )
+                    .await
+                    .unwrap();
+                handle.data(id, b"control".to_vec()).await.unwrap();
+                handle.exit_status_request(id, 0).await.unwrap();
+                handle.close(id).await.unwrap();
+                return;
+            }
             let (code, stdout, stderr) = match command.as_slice() {
                 b"test-sudo" => (1, input, "denied"),
                 b"id -u" if input.is_empty() => (0, b"1000\n".to_vec(), ""),
@@ -2870,4 +2931,63 @@ async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_
         assert!(net.vps_peer().await.is_none());
         assert_eq!(saved.issue.unwrap().stage, "port");
     }
+}
+
+#[tokio::test]
+async fn journal_read_resumes_the_same_ssh_stream_without_control_limit() {
+    use std::io::{Read, Seek};
+    let (_, remote, _) = active_server().await;
+    let id = "12".repeat(16);
+    let mut output = tempfile::tempfile().unwrap();
+    assert!(remote.read_journal(&id, 0, &mut output).await.is_err());
+    let received = output.stream_position().unwrap();
+    assert_eq!(received, 2);
+    remote
+        .read_journal(&id, received, &mut output)
+        .await
+        .unwrap();
+    output.rewind().unwrap();
+    let mut text = String::new();
+    output.read_to_string(&mut text).unwrap();
+    assert_eq!(text.len(), 3 + 65 * 32768 + 6);
+    assert!(text.starts_with("xяa") && text.ends_with("afinal\n"));
+}
+
+#[tokio::test]
+async fn journal_partial_ssh_output_survives_missing_exit_status() {
+    let (_, remote, _) = active_server().await;
+    let events = super::super::diagnostics::capture(async {
+        assert!(
+            remote
+                .session
+                .exec("journal-interrupted", &[])
+                .await
+                .is_err()
+        );
+    })
+    .await;
+    let text = events
+        .iter()
+        .map(|(_, s)| s.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for item in ["часть ответа", "ошибка службы", "код выхода"] {
+        assert!(text.contains(item), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn journal_inline_inspection_emits_step_before_ssh_exit() {
+    let (_, remote, _) = active_server().await;
+    let events = super::super::diagnostics::capture(async {
+        let response = remote.session.exec("journal-inspect", &[]).await.unwrap();
+        assert_eq!(response.stdout, b"control");
+        assert_eq!(response.stderr, b"warning\n");
+    })
+    .await;
+    assert!(
+        events
+            .iter()
+            .any(|(_, s)| s.contains("ufw status") && s.contains("код выхода 0"))
+    );
 }
