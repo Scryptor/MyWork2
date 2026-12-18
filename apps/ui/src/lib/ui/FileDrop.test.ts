@@ -30,7 +30,7 @@ describe('FileDrop', () => {
 		const { container } = render(FileDrop, { onfiles });
 		const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
 		expect(input).not.toBeVisible();
-		expect(input).toHaveAttribute('accept', 'image/*');
+		expect(input.accept.split(',')).toEqual(expect.arrayContaining(['image/*', '.heic', '.heif']));
 		expect(input.multiple).toBe(true);
 		const click = vi.spyOn(input, 'click').mockImplementation(() => {});
 
@@ -40,6 +40,15 @@ describe('FileDrop', () => {
 		Object.defineProperty(input, 'files', { value: [image, pdf, second], configurable: true });
 		input.dispatchEvent(new Event('change', { bubbles: true }));
 		expect(onfiles).toHaveBeenCalledWith([image, second]);
+	});
+
+	it('принимает HEIC и HEIF без известного браузеру типа, отбрасывает посторонние файлы', () => {
+		const onfiles = vi.fn();
+		const { container } = render(FileDrop, { onfiles });
+		const heic = new File(['image'], 'IMG_0003.HEIC');
+		const heif = new File(['image'], 'scan.heif', { type: 'application/octet-stream' });
+		fire(container.firstElementChild!, 'drop', { dataTransfer: transfer([heic, pdf, heif]) });
+		expect(onfiles).toHaveBeenCalledExactlyOnceWith([heic, heif]);
 	});
 
 	it('dragging files over lights the zone up; a drop reports the files that fit', () => {

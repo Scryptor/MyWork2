@@ -77,11 +77,74 @@ fn photo_processing_flattens_transparency_on_white() {
     assert!(px.iter().all(|c| *c >= 253), "{px:?}");
 }
 
+// Две полосы (слева красная, справа синяя), записанные Apple ImageIO с поворотом
+// на 90° по часовой стрелке и описанием MYWORK_SYNTHETIC в Exif и XMP.
+const HEIC: &[u8] = include_bytes!("fixtures/rotated.heic");
+
+#[test]
+fn heic_grid_is_rotated_once_and_stripped_of_metadata() {
+    let p = process_photo(HEIC).unwrap();
+    assert_eq!((p.width, p.height), (512, 1024));
+    for (bytes, expected) in [(&p.jpeg, (512, 1024)), (&p.thumb, (160, 320))] {
+        assert_eq!(
+            image::guess_format(bytes).unwrap(),
+            image::ImageFormat::Jpeg
+        );
+        let pixels = image::load_from_memory(bytes).unwrap().to_rgb8();
+        assert_eq!(pixels.dimensions(), expected);
+        let top = pixels.get_pixel(40, 40).0;
+        let bottom = pixels.get_pixel(40, expected.1 - 40).0;
+        assert!(top[0] > 220 && top[2] < 35, "{top:?}");
+        assert!(bottom[2] > 220 && bottom[0] < 35, "{bottom:?}");
+        assert!(!bytes.windows(16).any(|s| s == b"MYWORK_SYNTHETIC"));
+    }
+}
+
+#[test]
+fn heic_scales_a_48mp_grid_but_rejects_an_oversized_side() {
+    let p = process_photo(include_bytes!("fixtures/rotated-48mp.heic")).unwrap();
+    assert_eq!(dims(&p.jpeg), (1920, 2560));
+    assert_eq!(dims(&p.thumb), (240, 320));
+    assert_eq!(
+        process_photo(include_bytes!("fixtures/too-wide.heic")),
+        Err(PhotoError::TooLarge)
+    );
+}
+
+#[tokio::test]
+async fn heic_upload_uses_contents_and_stores_a_jpeg() -> Result<(), CoreError> {
+    let mut heif = HEIC.to_vec();
+    heif[8..12].copy_from_slice(b"mif1");
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = with_dir(&t, dir.path()).await;
+        let o = core.create_order(&admin(), sample_new_order()).await?;
+        for (name, bytes, saved) in [
+            ("IMG_1.HEIC", HEIC, "IMG_1.jpg"),
+            ("IMG_2.heif", &heif[..], "IMG_2.jpg"),
+            ("Снимок.jpg", HEIC, "Снимок.jpg"),
+        ] {
+            let a = core
+                .add_order_attachment(&creator(), o.id, name, bytes.to_vec())
+                .await?;
+            assert_eq!(a.kind, AttachmentKind::Photo);
+            assert_eq!(a.content_type, "image/jpeg");
+            assert_eq!(a.name, saved);
+            assert_eq!((a.width, a.height), (Some(512), Some(1024)));
+            let thumb = core
+                .attachment_file(&admin(), a.id, mw_core::AttachmentVariant::Thumb)
+                .await?;
+            assert_eq!(dims(&std::fs::read(thumb.path).unwrap()), (160, 320));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn photo_processing_refuses_non_images() {
     assert!(matches!(
         process_photo(b"\0\0\0\x18ftypheic\0\0\0\0"),
-        Err(PhotoError::Unsupported { .. })
+        Err(PhotoError::Broken)
     ));
     assert!(matches!(
         process_photo(b"just text"),
@@ -101,26 +164,23 @@ async fn with_dir(t: &TestCore, dir: &std::path::Path) -> Core {
 }
 
 #[tokio::test]
-async fn heic_and_broken_uploads_are_refused() -> Result<(), CoreError> {
+async fn broken_heic_uploads_are_refused_even_without_image_extensions() -> Result<(), CoreError> {
     for t in cores().await {
         let dir = tempfile::tempdir().unwrap();
         let core = with_dir(&t, dir.path()).await;
         let o = core.create_order(&admin(), sample_new_order()).await?;
-        assert_validation(
-            core.add_order_attachment(
-                &creator(),
-                o.id,
-                "a.heic",
-                b"\0\0\0\x18ftypheic\0\0".to_vec(),
-            )
-            .await,
-            &[("file", "unsupported")],
-        );
-        assert_validation(
-            core.add_order_attachment(&creator(), o.id, "x.jpg", b"garbage garbage".to_vec())
-                .await,
-            &[("file", "broken")],
-        );
+        for (name, bytes) in [
+            ("a.heic", &HEIC[..HEIC.len() / 2]),
+            ("bad.bin", &HEIC[..18]),
+            ("broken.HEIF", &b"garbage"[..]),
+            ("x.jpg", &b"garbage garbage"[..]),
+        ] {
+            assert_validation(
+                core.add_order_attachment(&creator(), o.id, name, bytes.to_vec())
+                    .await,
+                &[("file", "broken")],
+            );
+        }
         assert!(
             core.list_order_attachments(&admin(), o.id)
                 .await?
@@ -513,10 +573,9 @@ async fn draft_photos_are_edited_with_either_right_order_photos_with_orders_edit
     Ok(())
 }
 
-/// Узнанное по сигнатуре, но не из пяти форматов фото, и не картинки вовсе сохраняются файлом;
-/// отказ — только HEIC и нечитаемые байты под именем картинки.
+/// Неподдерживаемые картинки и другие файлы остаются файлами. Повреждённые фото отклоняются.
 #[tokio::test]
-async fn only_the_five_photo_formats_become_photos_the_rest_are_files() -> Result<(), CoreError> {
+async fn unsupported_image_formats_and_non_images_stay_files() -> Result<(), CoreError> {
     let mut tiff = b"II*\0\x08\0\0\0".to_vec();
     tiff.extend_from_slice(&[0; 32]);
     let avif = b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf".to_vec();
@@ -565,7 +624,7 @@ async fn only_the_five_photo_formats_become_photos_the_rest_are_files() -> Resul
                 b"\0\0\0\x18ftypheix\0\0\0\0".to_vec(),
             )
             .await,
-            &[("file", "unsupported")],
+            &[("file", "broken")],
         );
     }
     Ok(())
@@ -579,9 +638,7 @@ fn heic_is_told_apart_from_avif() {
         bytes.extend_from_slice(&[0; 8]);
         assert_eq!(
             process_photo(&bytes),
-            Err(PhotoError::Unsupported {
-                format: Some("heic".into())
-            }),
+            Err(PhotoError::Broken),
             "{}",
             String::from_utf8_lossy(brand)
         );
@@ -592,9 +649,7 @@ fn heic_is_told_apart_from_avif() {
         bytes.extend_from_slice(&[0; 8]);
         assert_ne!(
             process_photo(&bytes),
-            Err(PhotoError::Unsupported {
-                format: Some("heic".into())
-            }),
+            Err(PhotoError::Broken),
             "{}",
             String::from_utf8_lossy(brand)
         );
@@ -693,10 +748,10 @@ async fn draft_folder_goes_away_with_its_last_file() -> Result<(), CoreError> {
     Ok(())
 }
 
-/// HEIF с основным брендом `mif1` и совместимым `heic`/`heix` — тот же отказ, что у HEIC;
+/// Оборванный HEIF с совместимым брендом HEIC — повреждённое фото,
 /// без таких брендов (AVIF) — файл как есть.
 #[tokio::test]
-async fn heif_with_compatible_heic_brand_is_refused_like_heic() -> Result<(), CoreError> {
+async fn truncated_heif_with_compatible_heic_brand_is_broken() -> Result<(), CoreError> {
     fn ftyp(major: &[u8; 4], compat: &[&[u8; 4]]) -> Vec<u8> {
         let mut b = Vec::new();
         let size = u32::try_from(16 + 4 * compat.len()).unwrap();
@@ -717,16 +772,12 @@ async fn heif_with_compatible_heic_brand_is_refused_like_heic() -> Result<(), Co
     ] {
         assert_eq!(
             process_photo(&ftyp(b"mif1", &compat)),
-            Err(PhotoError::Unsupported {
-                format: Some("heic".into())
-            })
+            Err(PhotoError::Broken)
         );
     }
     assert_ne!(
         process_photo(&ftyp(b"mif1", &[b"mif1", b"avif", b"miaf"])),
-        Err(PhotoError::Unsupported {
-            format: Some("heic".into())
-        })
+        Err(PhotoError::Broken)
     );
     for t in cores().await {
         let dir = tempfile::tempdir().unwrap();
@@ -740,7 +791,7 @@ async fn heif_with_compatible_heic_brand_is_refused_like_heic() -> Result<(), Co
                 ftyp(b"mif1", &[b"mif1", b"heic"]),
             )
             .await,
-            &[("file", "unsupported")],
+            &[("file", "broken")],
         );
     }
     Ok(())

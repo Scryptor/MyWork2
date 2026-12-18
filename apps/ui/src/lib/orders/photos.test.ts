@@ -527,6 +527,20 @@ describe('«Повторить» of a failed upload to a draft', () => {
 		};
 	}
 
+	it('учитывает HEIC и HEIF без MIME в очереди и лимите фотографий', async () => {
+		const api = draftApi();
+		const m = createDraftMedia('k', api, guard({ max: 2 }));
+		await m.idle();
+		const files = [new File([], 'A.HEIC'), new File([], 'B.heif'), new File([], 'C.HEIC')];
+		const done = m.add(files);
+		expect(m.pending.map((p) => [p.name, p.photo])).toEqual([
+			['A.HEIC', true],
+			['B.heif', true]
+		]);
+		await done;
+		expect(m.photos.map((p) => p.name)).toEqual(['A.HEIC', 'B.heif']);
+	});
+
 	it('keeps the limit of ten: with the draft full again nothing is uploaded', async () => {
 		const upload = vi.fn().mockRejectedValueOnce(offline());
 		const ten = Array.from({ length: 10 }, (_, i) => attachment(i + 1, { order_id: null }));

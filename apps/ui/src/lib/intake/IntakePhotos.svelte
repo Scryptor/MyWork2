@@ -95,7 +95,6 @@
 			>{/snippet}
 		<FileDrop
 			bind:this={drop}
-			accept="image/*"
 			label={ru.media.photoZone}
 			frameless
 			showChoose={false}

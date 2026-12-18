@@ -125,7 +125,6 @@
 {:else}
 	<FileDrop
 		bind:this={drop}
-		accept="image/*"
 		label={ru.media.photoZone}
 		frameless={panel || card}
 		showChoose={false}

@@ -1,3 +1,6 @@
+/** Браузер может вернуть пустой тип или application/octet-stream для снимка с iPhone. */
+export const PHOTO_ACCEPT = 'image/*,.heic,.heif';
+
 /**
  * Whether a file fits an `accept` list as the file chooser reads it: `image/*`, `application/pdf`,
  * `.pdf`, comma-separated, without case. An empty list takes every file.

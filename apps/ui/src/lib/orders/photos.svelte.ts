@@ -17,11 +17,13 @@ import { sessionEpoch, trackQueue } from '#lib/app/session-reset.js';
 import { undo } from '#lib/app/undo.svelte.js';
 import { countLabel } from '#lib/format/plural.js';
 import { ru } from '#lib/i18n/ru.js';
+import { acceptsFile, PHOTO_ACCEPT } from '#lib/ui/accept.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { MAX_STOCK_PHOTOS } from '#lib/stock/fields.js';
 
 /** Pictures taken or chosen in one go. */
 export const MAX_PHOTOS_PER_ADD = 10;
+const isPhoto = (file: File) => acceptsFile(PHOTO_ACCEPT, file);
 
 /** The attachments of an owner: an order by its number, a draft by its key. */
 export interface MediaApi<K = number> {
@@ -221,7 +223,7 @@ function createMedia<K>(
 		if (guard) {
 			const here = attachments.filter((a) => a.kind === 'photo').length;
 			const coming = pending.filter((p) => p.photo).length;
-			if (file.type.startsWith('image/') && here + coming >= guard.max) {
+			if (isPhoto(file) && here + coming >= guard.max) {
 				toast.show({ message: guard.limitMessage });
 				return Promise.resolve();
 			}
@@ -283,7 +285,7 @@ function createMedia<K>(
 			guard.max -
 			attachments.filter((a) => a.kind === 'photo').length -
 			pending.filter((p) => p.photo).length;
-		const fit = list.filter((f) => !f.type.startsWith('image/') || room-- > 0);
+		const fit = list.filter((f) => !isPhoto(f) || room-- > 0);
 		if (fit.length < list.length) toast.show({ message: guard.limitMessage });
 		return fit;
 	}
@@ -297,7 +299,7 @@ function createMedia<K>(
 			tile: {
 				id: `up-${++seq}`,
 				name: file.name,
-				photo: file.type.startsWith('image/')
+				photo: isPhoto(file)
 			}
 		}));
 		pending = [...pending, ...batch.map((b) => b.tile)];

@@ -22,8 +22,10 @@ vi.mock('#lib/api/attachments.js', () => ({ uploadMobilePhoto: upload }));
 const code = 'a0'.repeat(32);
 const photo = new File(['image'], 'photo.jpg', { type: 'image/jpeg' });
 const cameraButton = () => screen.getByRole('button', { name: /Снять/ });
-const choose = () =>
-	fireEvent.change(screen.getByLabelText('Файл снимка'), { target: { files: [photo] } });
+const heic = new File(['heic'], 'IMG_0301.HEIC', { type: 'image/heic' });
+const last = new File(['last'], 'последнее.jpg', { type: 'image/jpeg' });
+const choose = (files = [photo]) =>
+	fireEvent.change(screen.getByLabelText('Файл снимка'), { target: { files } });
 
 beforeEach(() => {
 	vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile');
@@ -60,6 +62,89 @@ it('убирает фрагмент, оставляет сеанс сотруд�
 	expect(getToken()).toBe('employee');
 	expect(document.body.textContent).not.toContain(code);
 	expect(localStorage.getItem('mw.session')).not.toContain('camera');
+});
+
+it('отправляет выбранные фото по порядку и даёт выбрать ту же серию снова', async () => {
+	const first = Promise.withResolvers<void>();
+	upload.mockReturnValueOnce(first.promise);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	const gallery = await screen.findByRole('button', { name: 'Выбрать фото' });
+	const picker = screen.getByLabelText('Файл снимка') as HTMLInputElement;
+	await userEvent.upload(picker, [heic, photo]);
+	expect(picker.value).toBe('');
+	expect(upload).toHaveBeenCalledExactlyOnceWith('camera', heic);
+	expect(gallery).toBeDisabled();
+	expect(screen.getByText(/Отправляем фото 1 из 2/)).toBeVisible();
+	first.resolve();
+	await screen.findByText('Отправлено фото: 2 из 10');
+	expect(upload).toHaveBeenNthCalledWith(2, 'camera', photo);
+	await userEvent.upload(picker, [heic, photo]);
+	await screen.findByText('Отправлено фото: 4 из 10');
+});
+
+it('показывает имя повреждённого файла и продолжает со следующим фото', async () => {
+	upload
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new ApiError(422, 'validation', 'Не удалось прочитать картинку', null));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Выбрать фото' });
+	await choose([photo, heic, last]);
+	await screen.findByText('Отправлено фото: 2 из 10');
+	expect(screen.getByRole('alert')).toHaveTextContent(heic.name);
+	expect(screen.getByRole('alert')).toHaveTextContent('Не удалось прочитать картинку');
+	expect(upload).toHaveBeenNthCalledWith(3, 'camera', last);
+});
+
+it.each([true, false])('после разрыва сохраняет очередь, повтор снимка — %s', async (retry) => {
+	upload
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new ApiError(0, 'network', '', null));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Выбрать фото' });
+	await choose([photo, heic, last]);
+	const button = await screen.findByRole('button', {
+		name: retry ? 'Повторить отправку' : 'Пропустить фото'
+	});
+	expect(screen.getByRole('alert')).toHaveTextContent(heic.name);
+	expect(upload).toHaveBeenCalledTimes(2);
+	await fireEvent.click(button);
+	await screen.findByText(`Отправлено фото: ${retry ? 3 : 2} из 10`);
+	expect(upload.mock.calls.map(([, f]) => f.name)).toEqual(
+		[photo, heic, ...(retry ? [heic] : []), last].map((f) => f.name)
+	);
+});
+
+it('считает оставшиеся места и предупреждает о лишних фото в конце передачи', async () => {
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	await choose();
+	await screen.findByText('Отправлено фото: 1 из 10');
+	await choose([...Array<File>(9).fill(heic), last]);
+	await screen.findByText('Отправлено фото: 10 из 10');
+	expect(upload).toHaveBeenCalledTimes(10);
+	expect(upload).toHaveBeenLastCalledWith('camera', heic);
+	expect(screen.getByText(/Не отправлено из-за лимита: 1/)).toBeVisible();
+	expect(screen.queryByText(/Все снимки отправлены/)).toBeNull();
+});
+
+it('останавливает очередь при заполнении черновика на компьютере', async () => {
+	upload.mockRejectedValueOnce(
+		new ApiError(422, 'validation', 'Проверьте данные', {
+			code: 'validation',
+			message: 'Проверьте данные',
+			fields: [{ field: 'file', code: 'too_many', message: 'В черновике уже 10 фото' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		})
+	);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	await choose([photo, heic, last]);
+	expect(await screen.findByRole('alert')).toHaveTextContent('В черновике уже 10 фото');
+	expect(screen.getByRole('alert')).toHaveTextContent('Не отправлено из-за лимита: 3');
+	expect(upload).toHaveBeenCalledOnce();
 });
 
 it('без кода не запрашивает камеру и предлагает новый QR', async () => {
@@ -204,6 +289,25 @@ function scanNext() {
 	history.replaceState(null, '', '/capture#' + nextCode);
 	window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
+
+it('смена QR во время отправки прерывает очередь и не переносит её в новую форму', async () => {
+	const first = Promise.withResolvers<void>();
+	upload.mockReturnValueOnce(first.promise);
+	openCamera.mockResolvedValueOnce({ token: 'old', ttl_seconds: 600 });
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Выбрать фото' });
+	await choose([photo, heic, last]);
+	scanNext();
+	await waitFor(() => expect(openCamera).toHaveBeenLastCalledWith(nextCode));
+	first.resolve();
+	await screen.findByText('Отправлено фото: 0 из 10');
+	await choose([last]);
+	await screen.findByText('Отправлено фото: 1 из 10');
+	expect(upload.mock.calls).toEqual([
+		['old', photo],
+		['camera', last]
+	]);
+});
 
 it('при смене QR очищает фрагмент, счётчик и старую камеру до первого снимка в новой форме', async () => {
 	openCamera.mockResolvedValueOnce({ token: 'old', ttl_seconds: 600 });

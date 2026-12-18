@@ -25,7 +25,7 @@ pub struct ProcessedPhoto {
     pub thumb: Vec<u8>,
 }
 
-/// Форматы, которые читаются и становятся фото (собраны только их декодеры).
+/// Декодеры крейта image. HEIC читается отдельно.
 const PHOTO_FORMATS: [ImageFormat; 5] = [
     ImageFormat::Jpeg,
     ImageFormat::Png,
@@ -37,7 +37,7 @@ const PHOTO_FORMATS: [ImageFormat; 5] = [
 /// Почему фото не обработано.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhotoError {
-    /// Формат узнан, но фото из него не делается (`format` — его имя, `heic` для HEIC),
+    /// Формат узнан, но фото из него не делается (`format` — его имя),
     /// или это не картинка (`format` пуст).
     Unsupported { format: Option<String> },
     /// Картинка узнана, но не читается.
@@ -49,7 +49,7 @@ pub enum PhotoError {
 /// Сигнатуры HEIC: основной бренд `ftyp` (байты 8..12) из семейства HEIC. Общие бренды HEIF
 /// `mif1`/`msf1` не в счёт сами по себе — их ставит и AVIF; но с совместимым брендом
 /// `heic`/`heix` (так пишут некоторые камеры) это HEIC.
-pub(crate) fn is_heic(bytes: &[u8]) -> bool {
+fn is_heic(bytes: &[u8]) -> bool {
     const MAJOR: [&[u8]; 5] = [b"heic", b"heix", b"hevc", b"heim", b"heis"];
     const COMPATIBLE: [&[u8]; 2] = [b"heic", b"heix"];
     if bytes.get(4..8) != Some(b"ftyp") {
@@ -108,12 +108,32 @@ fn map_error(e: &ImageError) -> PhotoError {
     }
 }
 
+/// Декодируем основное фото, не встроенную миниатюру. Heifer применяет поворот
+/// и отражение контейнера, переводит цвета в sRGB. Повторный поворот по EXIF не нужен.
+fn decode_heic(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
+    let info = heifer::read_info(bytes).map_err(|_| PhotoError::Broken)?;
+    if info.width.max(info.height) > MAX_DECODE_SIDE {
+        return Err(PhotoError::TooLarge);
+    }
+    // Фото iPhone состоят из плиток. Уменьшаем их при чтении, чтобы даже для
+    // 48 Мп хранить только результат и буферы одной плитки.
+    let decode = heifer::Options::new()
+        .with_max_threads(1)
+        .with_max_memory_bytes(MAX_DECODE_ALLOC)
+        .with_fallback_to_coded_color(true);
+    let options = heifer::PreviewOptions::new(MAX_SIDE, MAX_SIDE)
+        .with_max_canvas_pixels(u64::from(MAX_DECODE_SIDE).pow(2))
+        .with_decode_options(decode);
+    let image = heifer::decode_preview_rgba8(bytes, &options).map_err(|_| PhotoError::Broken)?;
+    let pixels = image::RgbaImage::from_raw(image.width, image.height, image.data)
+        .ok_or(PhotoError::Broken)?;
+    Ok(flatten(DynamicImage::ImageRgba8(pixels)))
+}
+
 /// Формат по сигнатуре, поворот по EXIF, белый фон под прозрачностью.
 fn decode_photo(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
     if is_heic(bytes) {
-        return Err(PhotoError::Unsupported {
-            format: Some("heic".into()),
-        });
+        return decode_heic(bytes);
     }
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -165,7 +185,7 @@ pub fn process_photo(bytes: &[u8]) -> Result<ProcessedPhoto, PhotoError> {
 /// Размер вложения не больше, байт.
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 
-const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+const IMAGE_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif"];
 
 /// Вложение, готовое к записи на диск.
 pub(crate) struct Prepared {
@@ -246,8 +266,8 @@ fn check_size(bytes: &[u8]) -> Result<(), crate::CoreError> {
     Ok(())
 }
 
-/// Разбирает загруженные байты: картинка одного из пяти форматов становится фото, остальное —
-/// файлом как есть. Отказ — HEIC, а под именем картинки — нечитаемые или слишком большие байты.
+/// Поддерживаемые картинки становятся фото. Повреждённый HEIC отклоняем даже
+/// без расширения, как и нечитаемые байты под именем картинки.
 pub(crate) fn prepare_upload(name: &str, bytes: Vec<u8>) -> Result<Prepared, crate::CoreError> {
     check_size(&bytes)?;
     let name = clean_name(name);
@@ -263,11 +283,7 @@ pub(crate) fn prepare_upload(name: &str, bytes: Vec<u8>) -> Result<Prepared, cra
             main: p.jpeg,
             thumb: Some(p.thumb),
         }),
-        Err(PhotoError::Unsupported { format: Some(f) }) if f == "heic" => Err(upload_error(
-            "unsupported",
-            "Формат HEIC не поддерживается: сохраните фото как JPEG",
-        )),
-        Err(e) if IMAGE_EXTENSIONS.contains(&ext.as_str()) => Err(match e {
+        Err(e) if IMAGE_EXTENSIONS.contains(&ext.as_str()) || is_heic(&bytes) => Err(match e {
             PhotoError::TooLarge => upload_error("too_large", "Картинка слишком большая"),
             _ => upload_error("broken", "Не удалось прочитать картинку"),
         }),

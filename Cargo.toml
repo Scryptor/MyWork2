@@ -52,6 +52,7 @@ rpassword = "7"
 iana-time-zone = "0.1"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+heifer = { version = "1.7", default-features = false, features = ["heic"] }
 uuid = { version = "1", features = ["v4"] }
 mime_guess = "2"
 typst = "0.15.1"

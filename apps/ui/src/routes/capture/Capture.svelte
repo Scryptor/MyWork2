@@ -9,6 +9,7 @@
 	import { beginSupport } from '#lib/support/journal.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { plainNetwork } from '#lib/mobile/transport.js';
+	import { PHOTO_ACCEPT } from '#lib/ui/accept.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import CameraDialog from '#lib/ui/CameraDialog.svelte';
@@ -25,8 +26,11 @@
 	let cameraOpen = $state(false);
 	let connecting = $state(true);
 	let sending = $state(false);
-	let error = $state('');
-	let retry = $state.raw<Blob | null>(null);
+	let queue = $state.raw<File[]>([]);
+	let batchSize = $state(0);
+	let overLimit = $state(0);
+	let errors = $state<string[]>([]);
+	const paused = $derived(sending ? undefined : queue[0]);
 	let sent = $state(0);
 	let remaining = $state(0);
 	let ended = $state('');
@@ -36,7 +40,7 @@
 		ended = message;
 		cameraOpen = false;
 		connecting = false;
-		retry = null;
+		queue = [];
 		token = null;
 	}
 
@@ -75,29 +79,51 @@
 		return () => finish(t.closed);
 	});
 
-	async function send(photo: Blob) {
+	function send(files: File[]) {
 		checkTime();
-		if (!token || sending) return;
+		if (!token || sending || paused || !files.length) return;
 		cameraOpen = false;
+		errors = [];
+		queue = files.slice(0, limit - sent);
+		batchSize = queue.length;
+		overLimit = files.length - batchSize;
+		void sendQueue();
+	}
+
+	async function sendQueue(skip = false) {
+		if (sending || !token) return;
+		if (skip) queue = queue.slice(1);
 		sending = true;
-		error = '';
-		retry = null;
-		const complete = beginSupport();
 		try {
-			await uploadMobilePhoto(token, photo);
-			complete('photoSent');
-			sent += 1;
-			if (sent >= limit) finish(t.complete);
-		} catch (e) {
-			if (!token) return;
-			if (e instanceof ApiError && [401, 403, 404, 410].includes(e.status)) {
-				finish(t.closed);
-			} else if (e instanceof ApiError && (e.code === 'network' || e.status >= 500)) {
-				error = t.offline;
-				retry = photo;
-			} else {
-				error = errorReason(e);
+			while (queue[0]) {
+				checkTime();
+				if (!token) return;
+				const photo = queue[0];
+				const complete = beginSupport();
+				try {
+					await uploadMobilePhoto(token, photo);
+					if (!token) return;
+					complete('photoSent');
+					sent += 1;
+				} catch (e) {
+					if (!token) return;
+					if (e instanceof ApiError) {
+						if ([401, 403, 404, 410].includes(e.status)) return finish(t.closed);
+						// Ответ мог потеряться уже после записи. Оставляем снимок первым
+						// в очереди до явного выбора пользователя, чтобы не создать дубль.
+						if (e.code === 'network' || e.status >= 500) return;
+						if (e.body?.fields?.some((field) => field.code === 'too_many')) {
+							errors.push(errorReason(e));
+							overLimit += queue.length;
+							queue = [];
+							return;
+						}
+					}
+					errors.push(t.failed(photo.name, errorReason(e)));
+				}
+				queue = queue.slice(1);
 			}
+			if (sent >= limit) finish(overLimit ? t.limitReached : t.complete);
 		} finally {
 			sending = false;
 		}
@@ -122,55 +148,66 @@
 					<ProgressBar label={t.title} value={sent} max={limit} />
 				</div>
 			{/if}
+			{#if !sending && (errors.length || paused || overLimit)}
+				<Callout tone="danger">
+					{#each errors as reason, i (i)}
+						<div>{reason}</div>
+					{/each}
+					{#if paused}<div>{t.offline(paused.name)}</div>{/if}
+					{#if overLimit}<div>{t.omitted(overLimit)}</div>{/if}
+				</Callout>
+			{/if}
 			{#if ended}
 				<Callout tone={sent === limit ? 'success' : 'info'}>{ended}</Callout>
 				{#if sent !== limit}<SupportJournal section="phone" />{/if}
 			{:else}
 				{#if plainNetwork()}<Callout tone="warning">{t.plain}</Callout>{/if}
 				{#if sending}
-					<p role="status">{t.sending}</p>
-				{:else if error}
-					<Callout tone="danger">{error}</Callout>
+					<p role="status">{t.sending(batchSize - queue.length + 1, batchSize)}</p>
+				{:else if errors.length || paused}
 					<SupportJournal section="phone" />
 				{:else}
 					<p>{t.connected}</p>
 				{/if}
 				<div class="actions">
-					{#if retry}
-						<Button variant="primary" size="lg" onclick={() => retry && send(retry)}>
+					{#if paused}
+						<Button variant="primary" size="lg" onclick={() => sendQueue()}>
 							{t.retry}
 						</Button>
+						<Button size="lg" onclick={() => sendQueue(true)}>{t.skip}</Button>
+					{:else}
+						<Button
+							variant="primary"
+							size="lg"
+							icon={Camera}
+							disabled={sending}
+							onclick={() => camera?.show()}>{sent ? t.again : t.take}</Button
+						>
+						<Button size="lg" icon={Images} disabled={sending} onclick={() => input?.click()}>
+							{t.choose}
+						</Button>
+						<input
+							bind:this={input}
+							type="file"
+							hidden
+							aria-label={t.file}
+							accept={PHOTO_ACCEPT}
+							multiple
+							disabled={sending}
+							onchange={(e) => {
+								const files = Array.from(e.currentTarget.files ?? []);
+								e.currentTarget.value = '';
+								send(files);
+							}}
+						/>
 					{/if}
-					<Button
-						variant={retry ? 'secondary' : 'primary'}
-						size="lg"
-						icon={Camera}
-						disabled={sending}
-						onclick={() => camera?.show()}>{sent ? t.again : t.take}</Button
-					>
-					<Button size="lg" icon={Images} disabled={sending} onclick={() => input?.click()}>
-						{t.choose}
-					</Button>
-					<input
-						bind:this={input}
-						type="file"
-						hidden
-						aria-label={t.file}
-						accept="image/*"
-						disabled={sending}
-						onchange={(e) => {
-							const file = e.currentTarget.files?.[0];
-							e.currentTarget.value = '';
-							if (file) void send(file);
-						}}
-					/>
 				</div>
 				<p class="remaining num">{ru.mobile.left(remaining)}</p>
 				<CameraDialog
 					bind:this={camera}
 					bind:open={cameraOpen}
-					max={sending ? 0 : 1}
-					oncapture={send}
+					max={sending || paused ? 0 : 1}
+					oncapture={(file) => send([file])}
 				>
 					{#snippet errorAction()}
 						<SupportJournal section="phone" />
@@ -184,6 +221,7 @@
 <style>
 	.mw-page-card {
 		min-width: 0;
+		overflow-wrap: anywhere;
 		font-size: var(--text-lg);
 	}
 	.actions,

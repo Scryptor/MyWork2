@@ -32,6 +32,7 @@ percent-encoding = "2"
 tokio = { workspace = true, features = ["rt", "sync", "fs", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 image = { workspace = true }
+heifer = { workspace = true }
 uuid = { workspace = true }
 mime_guess = { workspace = true }
 rust_xlsxwriter = { workspace = true }

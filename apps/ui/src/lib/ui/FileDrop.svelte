@@ -5,12 +5,12 @@
 	import { isEditableTarget } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { acceptsFile } from './accept.js';
+	import { acceptsFile, PHOTO_ACCEPT } from './accept.js';
 	import Button from './Button.svelte';
 	import Kbd from './Kbd.svelte';
 
 	let {
-		accept = 'image/*',
+		accept = PHOTO_ACCEPT,
 		multiple = true,
 		paste = true,
 		label = ru.media.files,

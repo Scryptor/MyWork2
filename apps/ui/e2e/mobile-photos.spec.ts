@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
 import {
@@ -134,6 +135,42 @@ async function accept(pc: Page) {
 	await expect(intake(pc)).toBeHidden();
 	return order.id;
 }
+
+test('галерея по QR передаёт HEIC и PNG за один выбор, повреждённый файл не мешает', async ({
+	page,
+	phoneWindow
+}) => {
+	const phone = await pair(page, phoneWindow, 'draft');
+	const buffer = await readFile(
+		new URL('../../../crates/mw-core/tests/fixtures/rotated.heic', import.meta.url)
+	);
+	const picker = phone.waitForEvent('filechooser');
+	await phone.getByRole('button', { name: 'Выбрать фото' }).click();
+	const gallery = await picker;
+	expect(gallery.isMultiple()).toBe(true);
+	expect(await gallery.element().getAttribute('capture')).toBeNull();
+	const broken = uniq('broken') + '.heic';
+	await gallery.setFiles([
+		{ name: uniq('phone') + '.HEIC', mimeType: 'image/heic', buffer },
+		{ name: broken, mimeType: 'image/heic', buffer: buffer.subarray(0, 18) },
+		{ name: uniq('phone') + '.png', mimeType: 'image/png', buffer: tinyPng(7) }
+	]);
+	await expect(phone.getByText('Отправлено фото: 2 из 10')).toBeVisible();
+	await expect(phone.getByRole('alert')).toContainText(broken);
+	await expect(connection(page).getByText('Фото в форме: 2')).toBeVisible();
+	await expect(connection(page).getByRole('img')).toHaveCount(2);
+	await disconnect(page);
+	const id = await accept(page);
+	await page.goto('/orders/' + id);
+	await expect(tiles(page)).toHaveCount(2);
+	const heic = tiles(page).filter({ has: page.getByRole('img', { name: 'Снимок.jpg' }) });
+	await expect(heic.first().getByRole('img')).toHaveJSProperty('naturalHeight', 320);
+	await heic.first().click();
+	const viewer = page.getByRole('dialog', { name: 'Просмотр фото' });
+	const picture = viewer.getByRole('img', { name: 'Снимок.jpg' });
+	await expect(picture).toHaveJSProperty('naturalWidth', 512);
+	await expect(picture).toHaveJSProperty('naturalHeight', 1024);
+});
 
 test('фото с телефона сразу видны в приёме и в созданном заказе, закрытие QR отзывает доступ', async ({
 	page,
