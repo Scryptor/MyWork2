@@ -22,10 +22,28 @@ async fn revocation_requires_an_independent_login() {
 }
 
 #[tokio::test]
+async fn saved_login_uses_the_existing_password_unless_sudo_has_a_separate_one() {
+    let original = r#"{"Password":"demo-login"}"#;
+    let prior = secrets::decode(original, None).await.unwrap();
+    assert_eq!(prior.sudo_password().as_deref(), Some("demo-login"));
+    let value = secrets::encode(&prior.ssh, Some("demo-sudo"))
+        .await
+        .unwrap();
+    let paired = secrets::decode(&value, None).await.unwrap();
+    assert_eq!(paired.sudo_password().as_deref(), Some("demo-sudo"));
+    let replaced = secrets::encode(&paired.ssh, None).await.unwrap();
+    assert_eq!(replaced.as_str(), original);
+    let prior_key = secrets::decode(r#"{"Agent":{"fingerprint":"SHA256:example"}}"#, None)
+        .await
+        .unwrap();
+    assert!(prior_key.sudo_password().is_none());
+}
+
+#[tokio::test]
 async fn enrollment_is_opt_in() {
     let password = keys::Credential::Password("example".into());
-    let saved = secrets::encode(&password).await.unwrap();
-    let loaded = secrets::decode(&saved).await.unwrap();
+    let saved = secrets::encode(&password, None).await.unwrap();
+    let loaded = secrets::decode(&saved, None).await.unwrap().ssh;
     assert!(matches!(loaded, keys::Credential::Password(_)));
     assert!(!saved.contains("PRIVATE KEY"));
 }

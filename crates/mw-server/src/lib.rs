@@ -14,9 +14,7 @@ mod transfer;
 
 pub use admin::{create_admin, read_password};
 pub use cli::{Cli, Command, run};
-pub use config::{
-    Config, DATA_DIR_NAME, DB_FILE_NAME, DEFAULT_LISTEN, ServerError, redact_database_url,
-};
+pub use config::{Config, DATA_DIR_NAME, DB_FILE_NAME, DEFAULT_LISTEN, ServerError};
 pub use import::{ImportOutcome, run_import_with_db};
 pub use logging::{LogGuard, init_logging};
 /// Режим процесса-рендерера: `main` обеих программ проверяет этот первый аргумент до всего остального.

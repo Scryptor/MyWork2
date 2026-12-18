@@ -5,6 +5,7 @@ import { clearToken, setToken } from '#lib/api/session.js';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import Server from './Server.svelte';
 import { trackQueue } from '#lib/app/session-reset.js';
+import { resetSupport, supportReport } from '#lib/support/journal.js';
 
 const operationId = 'synthetic-id';
 const review_id = 'b'.repeat(32);
@@ -94,6 +95,7 @@ const commands: [string, unknown][] = [];
 const respond = vi.fn();
 const oncancel = vi.fn();
 beforeEach(() => {
+	resetSupport();
 	vi.resetAllMocks();
 	commands.length = 0;
 	setToken(token, false, 1);
@@ -341,9 +343,68 @@ it('для возврата с VPS объясняет остановку и пе
 	const dialog = await screen.findByRole('alertdialog');
 	expect(dialog).toHaveTextContent(/всех сотрудников/);
 	expect(dialog).toHaveTextContent(/новую папку/);
+	expect(dialog).toHaveTextContent(/До остановки.*SSH.*sudo.*SFTP/);
 	expect(commands).toEqual([]);
 	await click('Остановить и перенести');
-	await waitFor(() => expect(commands).toEqual([['vps_return_local', { token, operationId }]]));
+	await waitFor(() =>
+		expect(commands).toEqual([
+			[
+				'vps_return_local',
+				{ token, operationId, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) }
+			]
+		])
+	);
+});
+
+it('разделяет неудачные возвраты одной мастерской по номеру попытки', async () => {
+	respond
+		.mockRejectedValueOnce('return_access:sudo_required')
+		.mockRejectedValueOnce('return_access:sftp_unavailable');
+	render(Server, { status: shared, oncancel });
+	await click('Управление сервером');
+	for (let n = 1; n <= 2; n++) {
+		await click('Вернуться на этот компьютер');
+		await click('Остановить и перенести');
+		expect(await screen.findByRole('alert')).toHaveTextContent(/не останавливал сервер/);
+		expect(commands).toHaveLength(n);
+	}
+	const [first, second] = commands.map(([, args]) => (args as { supportId: string }).supportId);
+	expect(first).toMatch(/^[a-f0-9]{32}$/);
+	expect(second).toMatch(/^[a-f0-9]{32}$/);
+	expect(first).not.toBe(second);
+	const { text } = supportReport('vps', 'failure', undefined, undefined, undefined, undefined, {
+		operation: second!
+	});
+	expect(text).toContain('sftp_unavailable');
+	expect(text).not.toContain('sudo_required');
+});
+
+it.each(['sudo_required', 'key_locked', 'sftp_unavailable', 'store_locked'])(
+	'при отказе до остановки (%s) направляет к настройке SSH',
+	async (reason) => {
+		respond.mockRejectedValueOnce('return_access:' + reason);
+		const onreturn = vi.fn();
+		render(Server, { status: shared, oncancel, onreturn });
+		await click('Управление сервером');
+		await click('Вернуться на этот компьютер');
+		await click('Остановить и перенести');
+		const alert = await screen.findByRole('alert');
+		expect(alert).toHaveTextContent(/MyWork не останавливал сервер/);
+		expect(alert).toHaveTextContent(/Изменить подключение SSH/);
+		if (reason === 'sudo_required') expect(alert).toHaveTextContent(/Запомнить пароль sudo/);
+		expect(onreturn).not.toHaveBeenCalled();
+		expect(commands).toHaveLength(1);
+		expect(find('Изменить подключение SSH')).toBeEnabled();
+	}
+);
+
+it('после потери связи в процессе возврата не обещает, что сервер остался включён', async () => {
+	respond.mockRejectedValueOnce('retry');
+	render(Server, { status: shared, oncancel });
+	await click('Управление сервером');
+	await click('Вернуться на этот компьютер');
+	await click('Остановить и перенести');
+	expect(await screen.findByRole('alert')).not.toHaveTextContent(/не останавливал сервер/);
 });
 
 it('при подключении после переноса ещё не предлагает обратный перенос', () => {
@@ -482,6 +543,22 @@ const pending = {
 };
 const actionArgs = { token, operationId, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) };
 const find = (name: string) => screen.queryByRole('button', { name });
+it('пишет причину блокировки и отмену HTTPS до отправки на VPS', async () => {
+	render(Server, { status, oncancel });
+	await click('Использовать 18452');
+	const network = screen.getByRole('textbox', { name: /Разрешённая сеть/ });
+	await fireEvent.input(network, { target: { value: '203.0.113.3/24' } });
+	expect(find('Настроить HTTPS')).toBeDisabled();
+	await fireEvent.input(network, { target: { value: endpoint.source } });
+	await click('Настроить HTTPS');
+	await click('Отмена');
+	const { text } = supportReport('vps');
+	expect(text).toContain('Открыта настройка HTTPS');
+	expect(text).toContain('Некорректная сеть · 203.0.113.3/24');
+	expect(text).toContain('Подтверждение отменено · publish');
+	expect(text).not.toContain('Отправлена команда HTTPS');
+	expect(commands).toEqual([]);
+});
 it('при занятом порте HTTPS отдельно подтверждает адрес и одно правило UFW после проверки TCP', async () => {
 	respond.mockResolvedValueOnce(pending).mockResolvedValueOnce(shared);
 	render(Server, { status, oncancel });
@@ -495,6 +572,15 @@ it('при занятом порте HTTPS отдельно подтвержда
 	expect(await screen.findByRole('alert')).toHaveTextContent(
 		/этого компьютера.*время.*сертификат/i
 	);
+	const sent = (commands[0]![1] as { supportId: string }).supportId;
+	const messages = supportReport('vps')
+		.selected.filter((e) => e.operation === sent)
+		.map((e) => e.message)
+		.join('\n');
+	expect(messages).toContain('Открыта настройка HTTPS');
+	expect(messages).toContain(endpoint.source);
+	expect(messages).toContain('Отправлена команда HTTPS · publish');
+	expect(messages).not.toContain('Подтверждение отменено');
 	expect(screen.getByText(/На сервере.*HTTPS.*18452/)).toBeVisible();
 	expect(find('Скопировать приглашение')).toBeNull();
 	await click('Разрешить в UFW');

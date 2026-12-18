@@ -1253,3 +1253,145 @@ fn vps_reinspection_rejects_an_unrelated_cancelled_snapshot_and_preserves_a_know
     let empty = serde_json::from_value(value).unwrap();
     assert_eq!(restored.continuation(&empty, false), Continuation::Stop);
 }
+
+#[tokio::test]
+async fn diagnosis_includes_actual_services_times_outputs_and_skipped_check() {
+    let mut value = examined();
+    let mut steps = vec![json!({"message":"старый шаг","failed":false,"ms":12}); 103];
+    let message = format!(
+        "{}\nStatus: active · token=лексема · {}",
+        "x".repeat(1800),
+        "ab".repeat(32)
+    );
+    steps.push(json!({"message":message,"failed":false,"ms":107,"at_ms":1743000000123i64}));
+    value["steps"] = json!(steps);
+    let reply: Reply = serde_json::from_value(value).unwrap();
+    let mut p = active();
+    let events = diagnostics::capture(async {
+        reply.record("diagnose");
+        p.accept_diagnosis(reply).unwrap();
+        p.test_workstation().await;
+    })
+    .await;
+    let text = events
+        .into_iter()
+        .map(|e| e.1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for part in [
+        "старый шаг",
+        "2025-03-26T",
+        "107 мс",
+        &message,
+        "443",
+        "caddy",
+        "10.0.0.2",
+        "10.0.0.0/24",
+        "Docker",
+        "28.3.0",
+        "2.38",
+        "UFW",
+        "active",
+        "18443",
+        "публикация выключена",
+        "3000",
+    ] {
+        assert!(text.contains(part), "Пропуск: {part}");
+    }
+}
+
+#[tokio::test]
+async fn interrupted_first_publication_keeps_installation_link_and_actual_error() {
+    let installation = "77".repeat(16);
+    let publication = "88".repeat(16);
+    let events = diagnostics::capture(async {
+        diagnostics::attempt(&installation, "Установка", async {
+            diagnostics::activated(false);
+            let result = diagnostics::https_attempt(
+                &publication,
+                "Публикация HTTPS",
+                Action::Publish,
+                async { Err("ssh_forwarding".into()) },
+            )
+            .await;
+            assert_eq!(result.err().as_deref(), Some("ssh_forwarding"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+    let error = events
+        .iter()
+        .find(|(fail, text)| *fail && text.contains("ssh_forwarding"))
+        .unwrap();
+    assert!(
+        error.1.contains(&installation) && error.1.contains("прервано"),
+        "{}",
+        error.1
+    );
+    assert!(!events.last().unwrap().0);
+}
+
+#[tokio::test]
+async fn successful_diagnosis_reports_saved_publication_failure_as_history() {
+    let mut p = active();
+    let previous = "ae".repeat(16);
+    p.link_attempt(&previous);
+    let attempt = "bc".repeat(16);
+    let mut reply = examined();
+    reply["https"]["issue"] = json!({"stage":"port","code":"occupied","source":"server","resource":"8443",
+        "checked_at":12,"expected":"free","actual":"nginx"});
+    let events = diagnostics::capture(async {
+        let view =
+            diagnostics::https_attempt(&attempt, "Доступ коллег", Action::Diagnose, async {
+                let reply: Reply = serde_json::from_value(reply).unwrap();
+                reply.record("diagnose");
+                p.accept_diagnosis(reply)?;
+                p.test_workstation().await;
+                Ok(p.status("ready"))
+            })
+            .await
+            .unwrap();
+        assert_eq!(view.issue.as_ref().unwrap().code, "occupied");
+        assert_eq!(view.previous_support_id, Some(previous.clone()));
+    })
+    .await;
+    let (failed, last) = events.last().unwrap();
+    assert!(
+        !failed
+            && last.contains("публикация off")
+            && last.contains("Сохранённая причина")
+            && last.contains("port/occupied"),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(failed, line)| *failed && line.contains("port/occupied")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn journal_does_not_reassign_a_saved_issue_to_a_new_change() {
+    let mut profile = active();
+    let old = "01".repeat(16);
+    let new = "02".repeat(16);
+    profile.link_attempt(&old);
+    let mut reply = examined();
+    reply["https"]["issue"] = json!({"stage":"port","code":"occupied","source":"server","resource":"https",
+        "checked_at":12,"expected":"free","actual":"nginx"});
+    crate::support::scope(&new, async {
+        profile.accept_preflight(serde_json::from_value(reply).unwrap())?;
+        profile.test_workstation().await;
+        // На этом этапе чтение ключа может вернуть store_locked. Старая
+        // причина не должна иметь номера текущего изменения.
+        assert_ne!(profile.support_id.as_deref(), Some(new.as_str()));
+        assert_eq!(profile.support_id.as_deref(), Some(old.as_str()));
+        Err::<(), String>("store_locked".into())
+    })
+    .await
+    .err()
+    .unwrap();
+}

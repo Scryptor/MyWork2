@@ -85,7 +85,7 @@ mod install;
 use crate::locked;
 use crate::network::{Network, VpsHold};
 pub(crate) use commands::*;
-use remote::Remote;
+pub(crate) use remote::Remote;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{
@@ -102,6 +102,8 @@ fn session_key(token: Option<&str>) -> [u8; 32] {
 
 struct Draft {
     profile: Profile,
+    previous_login: Option<ssh::HostProof>,
+    pending_login: Option<secrets::Pending>,
     session: [u8; 32],
     key: Option<PathBuf>,
     connection: Option<Remote>,
@@ -228,19 +230,93 @@ impl Controller {
         Ok(p)
     }
 
-    async fn saved_session(
-        p: &Profile,
-    ) -> Result<(Arc<ssh::SshSession>, keys::Credential), String> {
+    async fn saved_session(p: &Profile) -> Result<(Arc<ssh::SshSession>, secrets::Access), String> {
         if !p.remembered {
             return Err("needs_connection".into());
         }
-        let credential = secrets::load(&p.id, &p.proof)
+        let access = secrets::load_access(&p.id, &p.proof)
             .await
-            .map_err(|_| "store_locked")?;
-        let session = ssh::connect(&p.proof, &credential)
+            .map_err(secrets::login_error)?;
+        let session = ssh::connect(&p.proof, &access.ssh)
             .await
             .map_err(|e| ssh::error_code(&e))?;
-        Ok((Arc::new(session), credential))
+        Ok((Arc::new(session), access))
+    }
+
+    // После успешного возврата читаем только недополученные команды
+    // подтверждённой установки. Архивированный сервер запускать не нужно.
+    async fn sync_returned(data: &std::path::Path, database: &str) -> Result<(), String> {
+        use crate::support::{during_return, transcript};
+        if !valid_id(database) {
+            return Ok(());
+        }
+        let mut current = data;
+        while let Some((previous, id, transfer)) = journal_parent(current)? {
+            let old = Profile::read(previous)?
+                .filter(|p| p.id == id && p.phase == Phase::Active)
+                .ok_or("Не удалось подтвердить прежнюю установку VPS")?;
+            let host = Remote::host_key(&old.proof);
+            let profile = format!("vps-{id}-{database}");
+            let legacy = format!("vps-legacy-{id}");
+            let own = transcript::needs_resume(previous, &host, &profile, &id)?;
+            let prior = transcript::needs_resume(previous, &host, &legacy, &id)?;
+            if own || prior {
+                let remote = Self::saved_remote(&old).await.map_err(|code| {
+                    format!("Для чтения недостающей части журнала прежнего VPS нужен SSH · {code}")
+                })?;
+                during_return(previous, &profile, async {
+                    if own {
+                        transcript::resume(&remote, &profile, &id, false).await?;
+                    }
+                    if prior {
+                        transcript::resume(&remote, &legacy, &id, false).await?;
+                    }
+                    Ok::<_, String>(())
+                })
+                .await?;
+            }
+            if !transfer {
+                break;
+            }
+            current = previous;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn sync_journals(&self, net: &Network, profile: &str) -> Result<(), String> {
+        Self::sync_returned(net.vps_dir(), profile).await?;
+        let Some(p) = Profile::read(net.vps_dir())? else {
+            return Ok(());
+        };
+        let active = locked(&self.active)
+            .as_ref()
+            .filter(|r| r.session.proof == p.proof && !r.session.closed())
+            .cloned();
+        if p.phase != Phase::Active {
+            // До переключения доступен только уже открытый в мастере канал.
+            // Никогда не перебираем чужие установки и сохранённые пароли.
+            return match active {
+                Some(remote) => crate::support::transcript::resume(&remote, "", &p.id, false).await,
+                None => Ok(()),
+            };
+        }
+        let Some(peer) = net.vps_peer().await else {
+            return Ok(());
+        };
+        if !owner(net.vps_dir(), &peer)
+            || !(profile.starts_with(&format!("vps-{}-", p.id))
+                || profile == format!("vps-legacy-{}", p.id))
+        {
+            return Ok(());
+        }
+        // Не заменяем и не сбрасываем активный сеанс при чтении журнала.
+        let remote = match active {
+            Some(remote) => remote,
+            None => Self::saved_remote(&p)
+                .await
+                .map_err(|code| format!("Для загрузки журналов VPS требуется SSH · {code}"))?,
+        };
+        crate::support::transcript::resume(&remote, profile, &p.id, true).await
     }
 
     async fn remote(&self, p: &Profile) -> Result<Remote, String> {
@@ -254,14 +330,14 @@ impl Controller {
             }
             *active = None;
         }
-        let (session, credential) = Self::saved_session(p).await?;
-        let sudo = match &credential {
-            keys::Credential::Password(password) => Some(password.clone()),
-            _ => None,
-        };
-        let remote = Remote::new(session, sudo).await?;
+        let remote = Self::saved_remote(p).await?;
         *locked(&self.active) = Some(remote.clone());
         Ok(remote)
+    }
+
+    async fn saved_remote(p: &Profile) -> Result<Remote, String> {
+        let (session, access) = Self::saved_session(p).await?;
+        Remote::new(session, access.sudo_password()).await
     }
 }
 

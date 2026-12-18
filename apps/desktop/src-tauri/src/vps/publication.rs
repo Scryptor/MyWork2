@@ -15,13 +15,26 @@ impl Profile {
     }
 
     pub(super) fn accept_diagnosis(&mut self, reply: remote::Reply) -> Result<(), String> {
-        self.accept_https_reply(reply, None)
+        self.accept_report(reply, None, true)
+    }
+
+    pub(super) fn accept_preflight(&mut self, reply: remote::Reply) -> Result<(), String> {
+        self.accept_report(reply, None, false)
     }
 
     pub(super) fn accept_https_reply(
         &mut self,
         reply: remote::Reply,
         direct_renewal: Option<&str>,
+    ) -> Result<(), String> {
+        self.accept_report(reply, direct_renewal, false)
+    }
+
+    fn accept_report(
+        &mut self,
+        reply: remote::Reply,
+        direct_renewal: Option<&str>,
+        show_history: bool,
     ) -> Result<(), String> {
         self.invalidate_review();
         if reply.busy {
@@ -84,7 +97,13 @@ impl Profile {
             self.expected_certificate = None;
         }
         if let Some(issue) = h.issue.clone().or_else(|| h.rollback_issue.clone()) {
-            self.failure("publish_failed", issue);
+            if !show_history && h.local != "failed" {
+                // Сохранённый отказ предыдущей публикации остаётся в h.issue.
+                // При изменении не назначаем ему номер текущего запроса.
+                issue.history("Проверка");
+            } else {
+                self.report_failure("publish_failed", issue, h.local != "failed");
+            }
         }
         Ok(())
     }
@@ -235,13 +254,17 @@ impl Publication<'_> {
         }
     }
 
-    async fn diagnose(&self, p: &mut Profile) -> Result<(), String> {
+    async fn diagnose(&self, p: &mut Profile, kind: Action) -> Result<(), String> {
         let id = new_id()?;
         self.remote
             .stage(&id, &json!({"install_id":p.id,"operation_id":id}))
             .await?;
         let reply = self.remote.call(&id, "diagnose").await?;
-        p.accept_diagnosis(reply)?;
+        if kind == Action::Diagnose {
+            p.accept_diagnosis(reply)?;
+        } else {
+            p.accept_preflight(reply)?;
+        }
         self.check_workstation(p).await;
         Ok(())
     }
@@ -264,7 +287,8 @@ impl Publication<'_> {
         {
             tunnel.attach(remote.session.clone()).await;
         }
-        fresh.diagnose(p).await
+        crate::support::transcript::reconnected(&remote, &p.id).await;
+        fresh.diagnose(p, kind).await
     }
 
     async fn apply(
@@ -375,11 +399,15 @@ impl Publication<'_> {
             p.ssh_restart_required = self.net.ssh_restart_required(&p.id).await;
             return Ok(());
         }
-        self.diagnose(p).await?;
+        self.diagnose(p, kind).await?;
         if let Some(id) = review_id {
             Review::consume(review, self.token, p, &id, kind.name())?;
         }
         if kind == Action::Diagnose {
+            diagnostics::record(
+                false,
+                "Выбрана проверка · изменение публикации и правил UFW не запрашивалось",
+            );
             return Ok(());
         }
         let endpoint = endpoint
@@ -513,7 +541,7 @@ impl Controller {
         if net.vps_core().is_ok() {
             work.await
         } else {
-            crate::support::maintenance(work).await
+            crate::support::maintenance_as(id, token, work).await
         }
     }
 
@@ -534,6 +562,7 @@ impl Controller {
         if p.phase != Phase::Active {
             return Err("busy".into());
         }
+        diagnostics::remember_profile(&p);
         let review = self.begin_check(token, &mut p, net, selection.kind)?;
         let remote = self.remote(&p).await?;
         let access = Publication {
@@ -579,5 +608,5 @@ pub(crate) async fn vps_https(
         action.kind,
         state.access_https(&net, token.as_deref(), &operation_id, action),
     );
-    crate::support::maintenance(work).await
+    crate::support::maintenance_as(&operation_id, token.as_deref(), work).await
 }

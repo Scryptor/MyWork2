@@ -100,6 +100,7 @@ export interface Assessment {
 	actions?: string[];
 }
 export interface Preflight extends Assessment {
+	return_issue?: 'sudo_required' | 'key_locked' | 'needs_connection' | null;
 	system: string;
 	free_bytes: number;
 	transfer_bytes?: number | null;
@@ -114,6 +115,7 @@ export interface Owner {
 }
 
 export interface VpsStatus extends Assessment {
+	return_issue?: Preflight['return_issue'];
 	can_cancel?: boolean;
 	can_reinspect?: boolean;
 	verify_staging?: boolean;
@@ -170,7 +172,8 @@ export function vps(firstRun = false) {
 			credential: Credential,
 			remember: boolean,
 			managedKey: boolean,
-			sudoPassword: string | null
+			sudoPassword: string | null,
+			rememberSudo = false
 		) =>
 			desktopCommand<Preflight>('vps_check', {
 				...session(),
@@ -178,6 +181,7 @@ export function vps(firstRun = false) {
 				credential,
 				remember,
 				managedKey,
+				...(remember && rememberSudo ? { rememberSudo: true } : {}),
 				sudoPassword
 			}),
 		install: (operationId: string, owner: Owner | null, approval: Approval) =>

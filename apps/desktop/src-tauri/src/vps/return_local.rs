@@ -20,6 +20,10 @@ struct Return {
     installation: String,
     attempt: String,
     confirming: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    support_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    support_profile: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -110,13 +114,56 @@ pub(crate) fn resolve(data: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Путь должен совпасть с подтверждённым указателем, а номер сервера берём
+/// только из активного профиля владельца прежней папки.
+pub(crate) fn journal_parent(data: &Path) -> Result<Option<(&Path, String, bool)>, String> {
+    let Some(attempt) = data
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("vps-return-"))
+        .filter(|s| valid_id(s))
+    else {
+        return Ok(None);
+    };
+    let Some(parent) = data.parent() else {
+        return Ok(None);
+    };
+    if read::<String>(&parent.join(LOCAL))?.as_deref() != Some(attempt)
+        || checked_folder(parent, attempt)? != data
+    {
+        return Ok(None);
+    }
+    let profile = Profile::read(parent)?
+        .filter(|p| p.phase == Phase::Active)
+        .ok_or(UNKNOWN)?;
+    Ok(Some((parent, profile.id, profile.transfer)))
+}
+
 impl Return {
     fn new(installation: String) -> Result<Self, String> {
         Ok(Self {
             installation,
             attempt: new_id()?,
             confirming: false,
+            support_id: crate::support::operation(),
+            support_profile: crate::support::maintenance_profile().filter(|s| !s.is_empty()),
         })
+    }
+
+    fn journal_id(&self) -> &str {
+        self.support_id
+            .as_deref()
+            .filter(|id| valid_id(id))
+            .unwrap_or(&self.attempt)
+    }
+
+    fn journal_profile(&self) -> String {
+        let prefix = format!("vps-{}-", self.installation);
+        self.support_profile
+            .as_ref()
+            .filter(|id| id.strip_prefix(&prefix).is_some_and(valid_id))
+            .cloned()
+            .unwrap_or_else(|| format!("vps-legacy-{}", self.installation))
     }
 
     fn destination(&self, data: &Path) -> PathBuf {
@@ -260,33 +307,70 @@ pub(crate) async fn recover(data: &Path) -> Result<(), String> {
             p.phase == Phase::Active && p.id == pending.installation && valid_id(&pending.attempt)
         })
         .ok_or(UNKNOWN)?;
-    super::diagnostics::attempt(
-        &profile.id.clone(),
-        "Продолжение возврата",
-        async {
-            let remote = Controller::default().remote(&profile).await?;
-            let reply = remote.inspect(true).await?;
-            match pending.recovery(&reply)? {
-                Recovery::Cancel => pending.cancel(data, &remote).await,
-                Recovery::Confirm => {
-                    if let Err(error) = pending.verify(data).await {
-                        if reply.step == "export_ready" {
-                            return pending.cancel(data, &remote).await;
+    let scope = pending.journal_profile();
+    crate::support::during_return(
+        data,
+        &scope,
+        super::diagnostics::attempt(
+            pending.journal_id(),
+            "Продолжение возврата",
+            async {
+                let remote = Controller::default().remote(&profile).await?;
+                let reply = remote.inspect(true).await?;
+                let recovery = pending.recovery(&reply)?;
+                crate::support::transcript::reconnected(&remote, &profile.id).await;
+                let result = match recovery {
+                    Recovery::Cancel => pending.cancel(data, &remote).await,
+                    Recovery::Confirm => {
+                        if let Err(error) = pending.verify(data).await {
+                            if reply.step == "export_ready" {
+                                return pending.cancel(data, &remote).await;
+                            }
+                            return Err(error);
                         }
-                        return Err(error);
+                        pending.finish(data, &remote).await
                     }
-                    pending.finish(data, &remote).await
-                }
-                Recovery::Commit => {
-                    pending.verify(data).await?;
-                    pending.accept_archive(data, &reply)?;
-                    let _ = remote.run(&pending.attempt, "cleanup").await;
-                    Ok(())
-                }
-            }
-        },
+                    Recovery::Commit => {
+                        pending.verify(data).await?;
+                        pending.accept_archive(data, &reply)?;
+                        let _ = remote.run(&pending.attempt, "cleanup").await;
+                        Ok(())
+                    }
+                };
+                crate::support::transcript::reconnected(&remote, &profile.id).await;
+                result
+            },
+        ),
     )
     .await
+}
+
+// При потере связи восстановление создаёт новый сеанс из хранилища.
+// Проверяем именно этот вход до записи намерения и остановки службы.
+pub(super) async fn check_access(profile: &Profile) -> Result<Remote, String> {
+    use super::diagnostics;
+    diagnostics::record(false, "До остановки сервера · проверяем сохранённый доступ");
+    let checked = async {
+        let remote = Controller::saved_remote(profile).await?;
+        remote
+            .session
+            .check_sftp()
+            .await
+            .inspect_err(|e| diagnostics::failure("SFTP перед возвратом", e))
+            .map_err(|_| "sftp_unavailable")?;
+        Ok::<_, String>(remote)
+    }
+    .await;
+    match checked {
+        Ok(remote) => {
+            diagnostics::record(false, "До остановки сервера · проверены SSH, sudo и SFTP");
+            Ok(remote)
+        }
+        Err(code) => {
+            diagnostics::failure("Возврат не начат · команда остановки не отправлена", &code);
+            Err(format!("return_access:{code}"))
+        }
+    }
 }
 
 #[tauri::command]
@@ -296,24 +380,26 @@ pub(crate) async fn vps_return_local(
     state: State<'_, Arc<Controller>>,
     token: Option<String>,
     operation_id: String,
+    support_id: Option<String>,
 ) -> Result<(), String> {
     let _task = state.task.try_lock().map_err(|_| "busy")?;
     let _mode = net.change_mode().map_err(|_| "busy")?;
     if !remote_session(net.vps_core().is_ok(), token.as_deref()) {
         return Err("denied".into());
     }
-    let data = net.vps_dir();
-    let profile = state.job(&net, token.as_deref(), &operation_id).await?;
-    if profile.phase != Phase::Active || net.vps_peer().await.is_none() {
-        return Err("denied".into());
-    }
-    if read::<Return>(&data.join(PENDING))?.is_some() || resolve(data)? != data {
-        return Err("busy".into());
-    }
-    // До остановки сервера убеждаемся, что и при аварии сможем завершить
-    // передачу через SSH с закреплённым ключом и прежними реквизитами.
-    super::diagnostics::attempt(&profile.id.clone(), "Возврат с VPS", async {
-        let remote = Controller::default().remote(&profile).await?;
+    let id = support_id.filter(|id| valid_id(id)).unwrap_or(new_id()?);
+    let work = super::diagnostics::attempt(&id, "Возврат с VPS", async {
+        let data = net.vps_dir();
+        let profile = state.job(&net, token.as_deref(), &operation_id).await?;
+        if profile.phase != Phase::Active || net.vps_peer().await.is_none() {
+            return Err("denied".into());
+        }
+        if read::<Return>(&data.join(PENDING))?.is_some() || resolve(data)? != data {
+            return Err("busy".into());
+        }
+        // До остановки сервера убеждаемся, что и при аварии сможем завершить
+        // передачу через SSH с закреплённым ключом и прежними реквизитами.
+        let remote = check_access(&profile).await?;
         let mut pending = Return::new(profile.id)?;
         remote
             .stage(
@@ -334,10 +420,12 @@ pub(crate) async fn vps_return_local(
             return Err(error);
         }
         pending.finish(data, &remote).await?;
-        crate::system::restart_app(app);
+        crate::support::transcript::reconnected(&remote, &operation_id).await;
         Ok(())
-    })
-    .await
+    });
+    crate::support::maintenance_as(&operation_id, token.as_deref(), work).await?;
+    crate::system::restart_app(app);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -345,6 +433,31 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::fs;
+
+    #[test]
+    fn return_journal_remembers_attempt_and_scope_across_restart() {
+        let install = "ab".repeat(16);
+        let op = "cd".repeat(16);
+        let profile = format!("vps-{install}-{}", "11".repeat(16));
+        let dir = tempfile::tempdir().unwrap();
+        let pending = Return::new(install.clone()).unwrap();
+        pending.save(dir.path()).unwrap();
+        let legacy = read::<Return>(&dir.path().join(PENDING)).unwrap().unwrap();
+        assert_eq!(legacy.journal_id(), legacy.attempt);
+        assert_eq!(legacy.journal_profile(), format!("vps-legacy-{install}"));
+        let mut json = serde_json::to_value(&pending).unwrap();
+        json["support_id"] = serde_json::json!(op);
+        json["support_profile"] = serde_json::json!(profile);
+        let restored: Return = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(restored.journal_id(), op);
+        assert_eq!(restored.journal_profile(), profile);
+        json["support_profile"] =
+            serde_json::json!(format!("vps-{}-{}", "90".repeat(16), "11".repeat(16)));
+        json["support_id"] = serde_json::json!("invalid");
+        let mixed: Return = serde_json::from_value(json).unwrap();
+        assert_eq!(mixed.journal_id(), pending.attempt);
+        assert_eq!(mixed.journal_profile(), format!("vps-legacy-{install}"));
+    }
 
     #[test]
     fn archive_warning_survives_restart_without_blocking_a_verified_return() {

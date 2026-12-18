@@ -1,6 +1,5 @@
 import type { VpsIssue, Assessment } from '#lib/platform/vps.js';
 import { formatBytes } from '#lib/format/bytes.js';
-import { clean } from '#lib/support/sanitize.js';
 import { ru } from '#lib/i18n/ru.js';
 
 // Текст исключения может содержать путь или сообщение из SSH. Показываем только известные коды.
@@ -90,18 +89,17 @@ function bytes(value: string | null) {
 
 export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress = false): string {
 	const { stage, code, resource, actual, expected } = issue;
-	const target = clean(resource);
-	const got = clean(actual ?? '—');
+	const got = actual ?? '—';
 	if (stage === 'ownership')
 		return (
 			'Не удалось подтвердить принадлежность ресурса MyWork — ' +
-			target +
+			resource +
 			'. Проверьте его с администратором.'
 		);
 	if (stage === 'disk')
 		return (
 			'Недостаточно места в ' +
-			target +
+			resource +
 			'. Свободно ' +
 			bytes(actual) +
 			', нужно ' +
@@ -119,20 +117,20 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 	if (stage === 'docker' && code === 'package_conflict')
 		return (
 			'Конфликт пакетов Docker — ' +
-			target +
+			resource +
 			'. Уточните у администратора, как установить Docker вручную.'
 		);
 	if (stage === 'port') {
 		if (resource === 'http')
 			return (
 				'Нет свободного порта для внутреннего HTTP MyWork' +
-				(expected ? ' (' + clean(expected) + ')' : '') +
+				(expected ? ' (' + expected + ')' : '') +
 				'. Освободите порт и повторите проверку.'
 			);
 		if (code === 'occupied')
 			return (
 				'Порт ' +
-				clean(expected ?? 'HTTPS') +
+				(expected ?? 'HTTPS') +
 				' уже занят. ' +
 				(actual
 					? 'Свободен ' +
@@ -151,7 +149,7 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 					: 'нет связи';
 		return (
 			'С этого компьютера не удалось подключиться к ' +
-			target +
+			resource +
 			' — ' +
 			message +
 			'. Проверка сертификата ещё не началась. Проверьте сеть и входящие подключения.'
@@ -160,7 +158,7 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 	if (stage === 'tls')
 		return (
 			'Соединение с ' +
-			target +
+			resource +
 			' установлено, но ' +
 			(code === 'timeout'
 				? 'истекло время проверки сертификата.'
@@ -170,7 +168,7 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 		return (
 			(stage === 'http' ? 'С этого компьютера' : 'На сервере') +
 			' HTTPS для ' +
-			target +
+			resource +
 			' не прошёл проверку. ' +
 			(code === 'timeout'
 				? 'Время ожидания HTTP истекло.'
@@ -181,7 +179,7 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 	if (stage === 'identity')
 		return (
 			'Адрес ' +
-			target +
+			resource +
 			' ответил, но данные мастерской не совпадают. Проверьте адрес с владельцем. Приглашение недоступно.'
 		);
 	if (stage === 'https_local')
@@ -209,7 +207,7 @@ export function problemText(result: Assessment, hadAddress = false, staging = fa
 	if (staging && issue?.stage === 'port' && issue.code === 'occupied' && issue.expected)
 		return (
 			'Для продолжения нужен прежний порт. Освободите порт ' +
-			clean(issue.expected) +
+			issue.expected +
 			' и повторите проверку.'
 		);
 	if (result.issue) return issueText(result.issue, result.problem, hadAddress);

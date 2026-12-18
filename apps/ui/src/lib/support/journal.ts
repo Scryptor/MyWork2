@@ -1,6 +1,7 @@
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
-import { clean, causeText } from './sanitize.js';
+import { causeText } from './cause.js';
+import { problemFor, summary } from './summary.js';
 
 const t = ru.support;
 type Events = typeof t.events;
@@ -17,7 +18,18 @@ export interface Entry {
 	operation: string;
 	requestId?: string;
 	run?: string;
+	previousOperation?: string;
+	recoveredBy?: string;
+	commandResult?: {
+		trace: string;
+		action: string;
+		ok: boolean;
+		error?: string | null;
+		issue?: Attempt['cause'];
+	};
+	succeeded?: boolean;
 	httpsResult?: boolean;
+	httpsContext?: Omit<Attempt, 'operation'> & { action: string };
 }
 export interface Snapshot {
 	nativeRun?: string;
@@ -148,7 +160,7 @@ export function trace(
 		run,
 		at,
 		section,
-		message: clean(message),
+		message,
 		failed,
 		operation,
 		requestId
@@ -188,7 +200,7 @@ export function beginFailure(action: string, section: Section = 'app') {
 			current() &&
 			!((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
 		)
-			trace(section, action + ' · ' + causeText(error), true);
+			trace(section, action + ' · ' + causeText(error), true, operationOf(error));
 	};
 }
 export function eventLabel(event: SupportEvent) {
@@ -263,39 +275,31 @@ export function problems(data: Snapshot, section: SupportSection) {
 export interface Attempt {
 	operation: string;
 	previous?: string | null;
-	cause?: { source: string; stage: string; code: string } | null;
+	cause?: {
+		source: string;
+		stage: string;
+		code: string;
+		resource?: string;
+		expected?: string | null;
+		actual?: string | null;
+	} | null;
 }
 
-// Структурированная причина выбирает точную проверку. Ранний отказ при
-// пробном запуске и поздний итог команды могут относиться к той же попытке.
 export function primaryProblem(data: Snapshot, attempt: Attempt) {
-	const selected = data.entries.filter((e) => e.operation === attempt.operation);
-	const cause = attempt.cause;
-	const outcome = selected.findLast((e) => e.httpsResult);
-	// У предыдущей попытки может остаться только итог и пробный отказ.
-	// По одному номеру нельзя установить, что именно привело к этому итогу.
-	if (outcome && (!outcome.failed || !cause)) return;
-	const entries = selected.filter((e) => e.failed);
-	if (cause) {
-		const key = ' · ' + cause.source + ' · ' + cause.stage + '/' + cause.code + ' · ';
-		return entries.findLast((e) => e.message.includes(key));
-	}
-	return (
-		entries.findLast((e) => /Проверка · (workstation|server) · /.test(e.message)) ??
-		entries.find((e) => !e.message.includes('Откат HTTPS · ')) ??
-		entries[0]
+	return problemFor(
+		data.entries.filter((e) => e.operation === attempt.operation),
+		attempt.cause
 	);
 }
-export function supportReport(
-	section: SupportSection = 'all',
-	period: SupportPeriod = 'recent',
-	version?: string,
-	data = snapshot(),
+
+export function reportEntries(
+	section: SupportSection,
+	period: SupportPeriod,
+	data: Snapshot,
 	issue?: string,
-	details?: Map<string, string[]>,
 	attempt?: Attempt
 ) {
-	const { at, notices } = data;
+	const { at } = data;
 	const pinned = period === 'failure' ? attempt : undefined;
 	const latest = pinned
 		? primaryProblem(data, pinned)
@@ -307,47 +311,27 @@ export function supportReport(
 			return e.run === run || (!!data.nativeRun && e.run === data.nativeRun);
 		return at - e.at <= (period === 'recent' ? 900000 : period === 'day' ? day : 7 * day);
 	});
-	const lines = [t.header, t.deviceTime + ' — ' + stamp(at)];
+	return { pinned, latest, selected };
+}
+export function supportReport(
+	section: SupportSection = 'all',
+	period: SupportPeriod = 'history',
+	version?: string,
+	data = snapshot(),
+	issue?: string,
+	details?: Map<string, string[]>,
+	attempt?: Attempt
+) {
+	const { at, notices } = data;
+	const { pinned, latest, selected } = reportEntries(section, period, data, issue, attempt);
+	const lines = [t.header, t.privacy, t.deviceTime + ' — ' + stamp(at)];
 	if (
 		typeof version === 'string' &&
 		/^\d{1,4}\.\d{1,4}\.\d{1,4}(-(alpha|beta|rc)\.\d{1,4})?$/.test(version)
 	)
 		lines.push(t.server + ' — ' + version);
-	const problem = period === 'failure' ? latest : selected.findLast((e) => e.failed);
-	if (pinned) {
-		lines.push('Попытка · ' + pinned.operation);
-		if (pinned.previous) lines.push('Предыдущая попытка · ' + pinned.previous);
-		if (!selected.length) lines.push(t.historyLost);
-		else {
-			const outcome = selected.findLast((e) => e.httpsResult);
-			if (problem) lines.push('Первичная причина · ' + stamp(problem.at) + ' · ' + problem.message);
-			else if (pinned.cause && outcome?.failed !== false)
-				lines.push(
-					'Первичная причина · ' +
-						clean(pinned.cause.source + ' · ' + pinned.cause.stage + '/' + pinned.cause.code) +
-						' · Подробная запись недоступна.'
-				);
-			const rollback = selected.findLast(
-				(e) =>
-					e.message.includes('Откат HTTPS · ') ||
-					e.message.includes('Откат публикации HTTPS завершён') ||
-					e.message.includes('Откат сертификата nginx завершён')
-			);
-			if (rollback && rollback !== problem) lines.push(rollback.message);
-			const end = selected.at(-1);
-			if (outcome && outcome !== problem) lines.push('Итог проверки HTTPS · ' + outcome.message);
-			else if (!outcome && end && end !== problem && (!pinned.cause || end.failed))
-				lines.push('Последняя запись попытки · ' + end.message);
-		}
-	} else if (problem)
-		lines.push(
-			'Последняя проблема · ' +
-				stamp(problem.at) +
-				' · операция ' +
-				problem.operation +
-				' · ' +
-				problem.message
-		);
+	for (const line of summary(selected, stamp, attempt, period === 'failure', latest))
+		lines.push(line);
 	lines.push(
 		...notices,
 		t.sections[section] + ' · ' + (pinned ? t.attempt : t.periods[period]),
@@ -371,7 +355,9 @@ export function supportReport(
 	}
 	return {
 		name: 'MyWork-' + stamp(at).slice(0, 16).replace(' ', '-').replace(':', '') + '.txt',
-		text: lines.join('\n'),
+		// Поле просмотра HTML использует LF. Копия и файл берут тот же
+		// снимок текста, исходные сообщения в архиве остаются без изменений.
+		text: lines.join('\n').replace(/\r\n?/g, '\n'),
 		selected
 	};
 }

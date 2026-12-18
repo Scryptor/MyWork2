@@ -1,8 +1,39 @@
 //! Операция сохраняется в профиле. У каждого запуска свои номер и длительность.
 use super::{Action, Route, Status, Workstation};
-use std::{fmt::Display, future::Future, time::Instant};
+use crate::support::HttpsContext;
+use std::{cell::RefCell, fmt::Display, future::Future, time::Instant};
 
-tokio::task_local! { static ATTEMPT: String; }
+struct Attempt {
+    label: String,
+    interrupted: RefCell<Option<HttpsContext>>,
+}
+
+tokio::task_local! { static ATTEMPT: Attempt; }
+
+// При обрыве SSH команда может вернуть только код ошибки, без Status.
+// Запоминаем подтверждённые факты в контексте текущей задачи.
+pub(super) fn remember_profile(profile: &super::Profile) {
+    let _ = ATTEMPT.try_with(|attempt| {
+        if let Some(context) = attempt.interrupted.borrow_mut().as_mut() {
+            let previous = if profile.support_id == crate::support::operation() {
+                &profile.previous_support_id
+            } else {
+                &profile.support_id
+            };
+            if previous.is_some() {
+                context.previous.clone_from(previous);
+            }
+        }
+    });
+}
+
+pub(super) fn remember_issue(issue: &super::Issue) {
+    let _ = ATTEMPT.try_with(|attempt| {
+        if let Some(context) = attempt.interrupted.borrow_mut().as_mut() {
+            context.cause = Some(Box::new(issue.clone()));
+        }
+    });
+}
 
 // Номер запроса интерфейса нужен только для журнала. По нему нельзя выбирать профиль.
 pub(super) fn request_id<'a>(support: Option<&'a str>, profile: &'a str) -> &'a str {
@@ -11,13 +42,14 @@ pub(super) fn request_id<'a>(support: Option<&'a str>, profile: &'a str) -> &'a 
 
 pub(super) fn link(profile: &super::Profile) {
     if let Some(id) = crate::support::operation() {
-        record(
-            false,
+        step(
             format!(
                 "Установка {} · попытка {id} · предыдущая попытка {}",
                 profile.id,
                 profile.previous_support_id.as_deref().unwrap_or("—")
             ),
+            profile.previous_support_id.clone(),
+            false,
         );
     }
 }
@@ -47,7 +79,7 @@ pub(super) fn attempt<'a, T: 'a>(
     name: &'a str,
     work: impl Future<Output = Result<T, String>> + 'a,
 ) -> impl Future<Output = Result<T, String>> + 'a {
-    attempt_with(id, name, work, |_| None)
+    attempt_with(id, name, None, work, |_| None)
 }
 
 // Команда может вернуть готовую мастерскую, хотя HTTPS не прошёл проверку.
@@ -58,7 +90,7 @@ pub(super) fn https_attempt<'a>(
     action: Action,
     work: impl Future<Output = Result<Status, String>> + 'a,
 ) -> impl Future<Output = Result<Status, String>> + 'a {
-    attempt_with(id, name, work, move |status| {
+    attempt_with(id, name, Some(action), work, move |status| {
         if action == Action::OpenSsh {
             return None;
         }
@@ -74,8 +106,16 @@ pub(super) fn https_attempt<'a>(
         };
         let mut summary = format!("Маршрут {route} · HTTPS с рабочего места {workstation}");
         let mut failed = status.workstation == Workstation::Failed;
+        let mut saved = false;
         if let Some(h) = status.https.as_ref().filter(|h| h.revision().is_some()) {
-            failed |= h.local == "failed" || h.rollback == "failed";
+            // При успешном осмотре VPS возвращает и причину прежнего отката.
+            saved = action == Action::Diagnose
+                && !failed
+                && h.local != "failed"
+                && status.issue.as_deref().is_some_and(|issue| {
+                    Some(issue) == h.issue.as_ref() || Some(issue) == h.rollback_issue.as_ref()
+                });
+            failed |= h.local == "failed" || (h.rollback == "failed" && !saved);
             summary.push_str(&format!(
                 " · публикация {} · HTTPS на сервере {} · откат {}",
                 h.status, h.local, h.rollback
@@ -84,21 +124,43 @@ pub(super) fn https_attempt<'a>(
         if status.support_id.as_deref() == Some(id)
             && let Some(issue) = &status.issue
         {
-            failed = true;
+            if saved {
+                summary.push_str(&format!(
+                    " · Сохранённая причина · {} (Unix)",
+                    issue.checked_at
+                ));
+            } else {
+                failed = true;
+            }
             summary.push_str(&format!(
                 " · {} {}/{}",
                 issue.source, issue.stage, issue.code
             ));
         }
-        Some((failed, summary))
+        let current = status.support_id.as_deref() == Some(id);
+        let context = HttpsContext {
+            action: action.name().to_owned(),
+            previous: if current {
+                status.previous_support_id.clone()
+            } else {
+                status.support_id.clone()
+            },
+            cause: if current && !saved {
+                status.issue.clone()
+            } else {
+                None
+            },
+        };
+        Some((failed, summary, context))
     })
 }
 
 fn attempt_with<'a, T: 'a>(
     id: &'a str,
     name: &'a str,
+    action: Option<Action>,
     work: impl Future<Output = Result<T, String>> + 'a,
-    outcome: impl FnOnce(&T) -> Option<(bool, String)> + 'a,
+    outcome: impl FnOnce(&T) -> Option<(bool, String, HttpsContext)> + 'a,
 ) -> impl Future<Output = Result<T, String>> + 'a {
     let work = Box::pin(work);
     async move {
@@ -106,21 +168,42 @@ fn attempt_with<'a, T: 'a>(
             return work.await;
         }
         let label = format!("{name} {}", &id[..8]);
+        // При первой публикации внешний контекст принадлежит установке.
+        let interrupted = action
+            .filter(|a| *a != Action::OpenSsh)
+            .map(|action| HttpsContext {
+                action: action.name().to_owned(),
+                previous: crate::support::operation().filter(|outer| outer != id),
+                cause: None,
+            });
+        let attempt = Attempt {
+            label,
+            interrupted: RefCell::new(interrupted),
+        };
         crate::support::scope(
             id,
-            ATTEMPT.scope(label, async {
+            ATTEMPT.scope(attempt, async {
                 let start = Instant::now();
                 record(false, "Начало");
                 let result = work.await;
                 let elapsed = start.elapsed().as_millis();
                 match &result {
                     Ok(value) => match outcome(value) {
-                        Some((failed, text)) => {
-                            emit(failed, format!("{text} · {elapsed} мс"), true)
+                        Some((failed, text, context)) => {
+                            emit(failed, format!("{text} · {elapsed} мс"), Some(context))
                         }
                         None => record(false, format!("выполнено · {elapsed} мс")),
                     },
-                    Err(error) => record(error != "cancelled", format!("{error} · {elapsed} мс")),
+                    Err(error) => {
+                        let context = ATTEMPT.with(|a| a.interrupted.take());
+                        if let Some(context) = context {
+                            let previous = context.previous.as_deref().unwrap_or("—");
+                            let message = format!("Действие HTTPS прервано · {error} · предыдущая попытка {previous} · {elapsed} мс");
+                            emit(error != "cancelled", message, Some(context));
+                        } else {
+                            record(error != "cancelled", format!("{error} · {elapsed} мс"));
+                        }
+                    }
                 }
                 result
             }),
@@ -130,11 +213,10 @@ fn attempt_with<'a, T: 'a>(
 }
 
 pub(super) fn record(failed: bool, message: impl Into<String>) {
-    emit(failed, message.into(), false);
+    emit(failed, message.into(), None);
 }
 
-fn emit(failed: bool, message: String, https_result: bool) {
-    let message = mw_api::support_store::scrub(&message);
+fn emit(failed: bool, message: String, context: Option<HttpsContext>) {
     #[cfg(test)]
     if CAPTURE.with_borrow_mut(|slot| {
         if let Some(events) = slot {
@@ -147,14 +229,30 @@ fn emit(failed: bool, message: String, https_result: bool) {
     }
     if let Some(id) = crate::support::operation() {
         let message = ATTEMPT
-            .try_with(|tag| format!("{tag} · {message}"))
+            .try_with(|tag| format!("{} · {message}", tag.label))
             .unwrap_or(message);
-        if https_result {
-            crate::support::https_result(&id, failed, &message);
+        if let Some(context) = context {
+            crate::support::https_result(&id, failed, &message, context);
         } else {
             crate::support::vps(&id, failed, message);
         }
     }
+}
+
+pub(super) fn success(message: String) {
+    step(message, None, true);
+}
+
+fn step(message: String, previous: Option<String>, succeeded: bool) {
+    #[cfg(test)]
+    if CAPTURE.with_borrow(|slot| slot.is_some()) {
+        record(false, message);
+        return;
+    }
+    let message = ATTEMPT
+        .try_with(|tag| format!("{} · {message}", tag.label))
+        .unwrap_or(message);
+    crate::support::vps_step(&message, previous, succeeded);
 }
 
 pub(super) fn failure(stage: &str, error: &impl Display) {

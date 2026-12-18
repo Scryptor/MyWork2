@@ -21,15 +21,11 @@ pub struct Config {
 }
 
 impl std::fmt::Debug for Config {
-    // Адрес базы может содержать пароль, поэтому в отладочный вывод он попадает только скрытым.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
             .field("listen", &self.listen)
             .field("data_dir", &self.data_dir)
-            .field(
-                "database_url",
-                &self.database_url.as_deref().map(redact_database_url),
-            )
+            .field("database_url_set", &self.database_url.is_some())
             .field("timezone", &self.timezone)
             .field("ui_dir", &self.ui_dir)
             .field("render_worker", &self.render_worker)
@@ -45,61 +41,6 @@ impl Config {
             None => mw_db::sqlite_url(&self.data_dir.join(DB_FILE_NAME)),
         }
     }
-}
-
-/// Скрывает секреты в адресе базы: пароль и параметры с `password` в имени заменяются на `***`;
-/// неразбираемый адрес сводится к `схема://***`. Адрес без секретов возвращается как есть.
-pub fn redact_database_url(url: &str) -> String {
-    let known = |parsed: &url::Url| {
-        matches!(parsed.scheme(), "postgres" | "postgresql" | "sqlite") && {
-            parsed.has_host() || parsed.scheme() == "sqlite"
-        }
-    };
-    let mut parsed = match url::Url::parse(url) {
-        Ok(parsed) if known(&parsed) => parsed,
-        _ => {
-            return match url.split_once("://") {
-                Some((scheme, _)) => format!("{scheme}://***"),
-                None => "***".to_string(),
-            };
-        }
-    };
-    let mut changed = false;
-    if parsed.password().is_some() && parsed.set_password(Some("***")).is_ok() {
-        changed = true;
-    }
-    let has_secret_param = parsed
-        .query_pairs()
-        .any(|(name, _)| name.to_lowercase().contains("password"));
-    if has_secret_param {
-        let pairs: Vec<(String, String)> = parsed
-            .query_pairs()
-            .map(|(name, value)| {
-                let value = if name.to_lowercase().contains("password") {
-                    "***".to_string()
-                } else {
-                    value.into_owned()
-                };
-                (name.into_owned(), value)
-            })
-            .collect();
-        parsed.query_pairs_mut().clear().extend_pairs(pairs);
-        changed = true;
-    }
-    if changed {
-        parsed.to_string()
-    } else {
-        url.to_string()
-    }
-}
-
-/// Заменяет адрес базы в тексте ошибки его скрытой формой.
-pub fn scrub_url(message: &str, url: &str) -> String {
-    let redacted = redact_database_url(url);
-    if url.is_empty() || redacted == url {
-        return message.to_string();
-    }
-    message.replace(url, &redacted)
 }
 
 /// Проверяет имя часового пояса (IANA); общая для командной строки и сервера.
@@ -168,7 +109,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn database_url_defaults_and_redaction() {
+    fn database_url_defaults_to_sqlite() {
         assert_eq!(
             Config {
                 listen: DEFAULT_LISTEN.parse().unwrap(),
@@ -181,51 +122,10 @@ mod tests {
             .database_url(),
             mw_db::sqlite_url(&Path::new("/d").join("mywork.db"))
         );
-        assert_eq!(
-            redact_database_url("postgres://mw:s3cr3t@db:5432/mw"),
-            "postgres://mw:***@db:5432/mw"
-        );
-        assert_eq!(redact_database_url("postgres://db/mw"), "postgres://db/mw");
-        assert_eq!(redact_database_url("not a url"), "***");
-        assert_eq!(
-            redact_database_url("sqlite:///data/mywork.db?mode=rwc"),
-            "sqlite:///data/mywork.db?mode=rwc"
-        );
     }
 
     #[test]
-    fn redaction_hides_secrets_in_odd_urls() {
-        let out = redact_database_url("postgres://mw:Pa55#word@db.invalid:5432/mw");
-        assert_eq!(out, "postgres://***");
-        let out = redact_database_url("postgres://mw:a/b?c@h/db");
-        assert!(
-            !out.contains("a/b") && out.starts_with("postgres://"),
-            "{out}"
-        );
-        let out = redact_database_url("postgres://db/mw?password=S3cr3t&user=mw");
-        assert!(!out.contains("S3cr3t"), "{out}");
-        assert!(
-            out.contains("user=mw") && out.contains("password=***"),
-            "{out}"
-        );
-        let out = redact_database_url("postgres://mw:pw@db/mw?sslPassword=zzz");
-        assert!(!out.contains("zzz") && !out.contains("pw@"), "{out}");
-    }
-
-    #[test]
-    fn redaction_hides_schemeless_credentials() {
-        let out = redact_database_url("mw:secret@localhost:5432/mw");
-        assert!(!out.contains("secret"), "{out}");
-        assert_eq!(redact_database_url("mw://u:secret@h/db"), "mw://***");
-    }
-
-    #[test]
-    fn scrub_of_empty_url_changes_nothing() {
-        assert_eq!(scrub_url("ошибка", ""), "ошибка");
-    }
-
-    #[test]
-    fn debug_output_hides_the_password() {
+    fn debug_reports_the_source_without_recording_connection_settings() {
         let config = Config {
             listen: DEFAULT_LISTEN.parse().unwrap(),
             data_dir: "/d".into(),
@@ -235,7 +135,11 @@ mod tests {
             render_worker: Some("/opt/mw/mw-server".into()),
         };
         let debug = format!("{config:?}");
-        assert!(!debug.contains("s3cr3t"), "{debug}");
+        assert!(debug.contains("database_url_set: true"), "{debug}");
+        assert!(
+            !debug.contains("s3cr3t") && !debug.contains("***"),
+            "{debug}"
+        );
         assert!(debug.contains("/opt/mw/mw-server"), "{debug}");
     }
 }

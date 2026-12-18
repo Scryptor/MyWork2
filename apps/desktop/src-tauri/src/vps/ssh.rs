@@ -273,9 +273,27 @@ impl SshSession {
         self.client.is_closed()
     }
 
-    /// Команду строит только код десктопа. Данные и секреты передаются через stdin.
+    /// Данные для входа передаём только в stdin. Для архива VPS stdout идёт
+    /// прямо в локальный файл и не зависит от размера управляющего пакета.
     pub async fn exec(&self, command: &str, stdin: &[u8]) -> Result<Output, String> {
-        timeout(Duration::from_secs(60 * 45), async {
+        self.exec_to(command, stdin, None).await
+    }
+
+    pub(super) async fn exec_to(
+        &self,
+        command: &str,
+        stdin: &[u8],
+        mut file: Option<&mut std::fs::File>,
+    ) -> Result<Output, String> {
+        use std::io::Write;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut tail = Vec::new();
+        let mut received = 0_u64;
+        let mut status = None;
+        let started = std::time::Instant::now();
+        let result = timeout(Duration::from_secs(60 * 45), async {
             let channel = self
                 .client
                 .channel_open_session()
@@ -301,42 +319,88 @@ impl SshSession {
                     .map_err(|_| DISCONNECTED)
             };
             let receive = async {
-                let mut status = None;
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
                 while let Some(message) = reader.wait().await {
                     match message {
-                        ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                        ChannelMsg::Data { data } => {
+                            received += data.len() as u64;
+                            if let Some(out) = file.as_mut() {
+                                out.write_all(&data)
+                                    .inspect_err(|e| diagnostics::failure("Файл журнала VPS", e))
+                                    .map_err(|_| "Не удалось сохранить журнал VPS")?;
+                            } else {
+                                stdout.extend_from_slice(&data);
+                            }
+                        }
                         ChannelMsg::ExtendedData { data, ext: 1 } => {
-                            stderr.extend_from_slice(&data)
+                            for piece in data.split_inclusive(|b| *b == b'\n') {
+                                tail.extend_from_slice(piece);
+                                if piece.ends_with(b"\n") {
+                                    if !super::remote::inline_step(&tail) {
+                                        stderr.extend_from_slice(&tail);
+                                    }
+                                    tail.clear();
+                                }
+                            }
                         }
                         ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
-                        ChannelMsg::ExitSignal { .. } | ChannelMsg::Failure => {
+                        ChannelMsg::ExitSignal {
+                            signal_name,
+                            error_message,
+                            ..
+                        } => {
+                            diagnostics::failure(
+                                "Сигнал SSH",
+                                &format!("{signal_name:?} · {error_message}"),
+                            );
                             return Err(COMMAND_FAILED);
                         }
+                        ChannelMsg::Failure => return Err(COMMAND_FAILED),
                         ChannelMsg::Close => break,
                         _ => {}
                     }
-                    if stdout.len() + stderr.len() > 2 * 1024 * 1024 {
-                        return Err(
-                            "VPS вернул слишком большой ответ. Проверьте состояние сервера.",
-                        );
+                    // Архив передаётся в файл, живые сообщения осмотра уже разобраны.
+                    // Эта граница защищает только память при нарушении протокола.
+                    if stdout.len() + stderr.len() + tail.len() > 2 * 1024 * 1024 {
+                        return Err("Слишком большой управляющий ответ SSH");
                     }
                 }
-                Ok(Output {
-                    status: status.ok_or(COMMAND_FAILED)?,
-                    stdout,
-                    stderr,
-                })
+                status.ok_or(COMMAND_FAILED)
             };
-            let (_, output) = tokio::try_join!(send, receive)?;
-            Ok(output)
+            let (_, code) = tokio::try_join!(send, receive)?;
+            Ok::<_, &'static str>(code)
         })
-        .await
-        .inspect_err(|e| diagnostics::failure("Команда SSH", e))
-        .map_err(|_| COMMAND_FAILED)?
+        .await;
+        stderr.extend_from_slice(&tail);
+        match result {
+            Ok(Ok(status)) => Ok(Output {
+                status,
+                stdout,
+                stderr,
+            }),
+            failed => {
+                let why = match failed {
+                    Ok(Err(error)) => error,
+                    _ => "Тайм-аут SSH · 45 минут",
+                };
+                let exit = status
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "не получен".into());
+                let mut details = format!(
+                    "Команда SSH · {why} · код выхода {exit} · получено {received} байт stdout и {} байт stderr · {} мс",
+                    stderr.len(),
+                    started.elapsed().as_millis()
+                );
+                if !stdout.is_empty() {
+                    details.push_str(&format!("\nstdout · {}", String::from_utf8_lossy(&stdout)));
+                }
+                if !stderr.is_empty() {
+                    details.push_str(&format!("\nstderr · {}", String::from_utf8_lossy(&stderr)));
+                }
+                diagnostics::record(true, details);
+                Err(why.into())
+            }
+        }
     }
-
     pub async fn direct_tcpip(
         &self,
         port: u16,

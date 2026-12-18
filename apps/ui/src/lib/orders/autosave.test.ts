@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { snapshot, withOperation } from '#lib/support/journal.js';
 import { createAutosave, type Autosave, type SaveState } from './autosave.js';
 
 interface Fields {
@@ -47,6 +48,23 @@ afterEach(() => {
 });
 
 describe('createAutosave', () => {
+	it('связывает имена несохранённых полей с исходным отказом API', async () => {
+		const operation = 'f'.repeat(32);
+		a.edit('malfunction', 'Не включается');
+		a.commit('need_call', true);
+		calls[0]!.reject(
+			withOperation(new ApiError(409, 'conflict', 'Версия изменилась', null), operation)
+		);
+		await settle();
+		expect(snapshot().entries).toContainEqual(
+			expect.objectContaining({
+				message: expect.stringContaining('Автосохранение · malfunction, need_call'),
+				failed: true,
+				operation
+			})
+		);
+	});
+
 	it('debounces text and sends two fields in one patch', async () => {
 		a.edit('malfunction', 'x');
 		vi.advanceTimersByTime(300);

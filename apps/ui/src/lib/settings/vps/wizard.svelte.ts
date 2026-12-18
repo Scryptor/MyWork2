@@ -1,4 +1,4 @@
-import { onSupportReset, operationOf } from '#lib/support/journal.js';
+import { onSupportReset, operationOf, trace } from '#lib/support/journal.js';
 import { AddressChoice, validIp, canPublish, installable } from './access.svelte.js';
 import { settleQueues } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -49,6 +49,7 @@ export class WizardState {
 	passphrase = $state('');
 	needSudo = $state(false);
 	sudoPassword = $state('');
+	rememberSudo = $state(false);
 	ownerLogin = $state('');
 	ownerPassword = $state('');
 	timezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -92,9 +93,18 @@ export class WizardState {
 			(!this.firstRun || this.validOwner)
 	);
 
+	note(message: string, failed = false) {
+		if (this.alive)
+			trace('vps', message, failed, this.report?.support_id ?? this.proof?.operation_id);
+	}
 	chooseHttps() {
-		if (this.offer && !this.busy)
-			this.choice = new AddressChoice(this.ip.trim(), this.report!.inspection!);
+		if (!this.offer || this.busy) return;
+		this.choice = new AddressChoice(this.ip.trim(), this.report!.inspection!);
+		this.note('Открыта настройка HTTPS · ' + this.choice.ip + ':' + this.choice.port);
+	}
+	leaveHttps() {
+		if (this.choice) this.note('Настройка HTTPS закрыта до отправки');
+		this.choice = undefined;
 	}
 	retryCheck() {
 		if (this.busy) return;
@@ -131,7 +141,18 @@ export class WizardState {
 		this.password = '';
 		this.passphrase = '';
 		this.sudoPassword = '';
+		this.rememberSudo = false;
 		this.ownerPassword = '';
+	}
+
+	chooseRemember(remember: boolean) {
+		this.remember = remember;
+		if (!remember) this.chooseManagedKey(false);
+	}
+
+	chooseManagedKey(managed: boolean) {
+		this.managedKey = managed;
+		this.rememberSudo = false;
 	}
 
 	private resetCredential() {
@@ -220,6 +241,8 @@ export class WizardState {
 		const proof = this.proof;
 		if (!proof) return;
 		return this.run(t.selectKey, async () => {
+			// При открытии окна выбора Tauri сразу забывает предыдущий файл.
+			if (this.keyFile) this.resetCredential();
 			const file = await this.bridge.chooseKey(proof.operation_id);
 			if (!file || !this.alive) return;
 			this.resetCredential();
@@ -266,7 +289,9 @@ export class WizardState {
 				credential,
 				this.remember,
 				credential.method === 'password' && this.remember && this.managedKey,
-				this.sudoPassword || null
+				this.sudoPassword || null,
+				this.rememberSudo &&
+					(this.needSudo || (credential.method === 'password' && this.managedKey))
 			);
 			if (!this.alive) return;
 			this.clearSecrets();
@@ -285,7 +310,11 @@ export class WizardState {
 					report.status.operation_id !== this.profile.operation_id
 				)
 					throw new Error('wrong_server');
-				this.onconfigured?.(report.status);
+				this.onconfigured?.(
+					report.return_issue
+						? { ...report.status, return_issue: report.return_issue }
+						: report.status
+				);
 			} else this.report = report;
 		} catch (error) {
 			switch (errorCode(error)) {
@@ -299,11 +328,22 @@ export class WizardState {
 					break;
 				case 'sudo_required':
 				case 'sudo_denied':
+					trace(
+						'vps',
+						'Вход по SSH подтверждён · ' +
+							credential.method +
+							' · требуется подтверждение прав sudo',
+						false,
+						operationOf(error)
+					);
 					this.sudoPassword = '';
 					this.needSudo = true;
 					break;
 				case 'password_rejected':
 					this.password = '';
+					this.sudoPassword = '';
+					this.rememberSudo = false;
+					this.needSudo = false;
 					this.askPassword = true;
 					this.useSaved = false;
 					break;
@@ -314,6 +354,10 @@ export class WizardState {
 
 	cancel(edit = false) {
 		return this.run(ru.common.cancel, async () => {
+			this.note(
+				edit ? 'Изменение параметров подключения SSH' : 'Мастер настройки VPS закрыт до установки'
+			);
+			if (this.choice) this.note('Настройка HTTPS закрыта до отправки');
 			this.resetCredential();
 			if (this.proof) await this.bridge.cancel(this.proof.operation_id);
 			this.report = undefined;
@@ -337,6 +381,7 @@ export class WizardState {
 		return this.run(t.installing, async () => {
 			if (!this.firstRun && !(await settleQueues())) {
 				this.error = ru.network.unsaved;
+				this.note('Перенос не начат · ' + this.error, true);
 				return;
 			}
 			if (!this.alive) return;
@@ -349,6 +394,13 @@ export class WizardState {
 				: null;
 			this.clearSecrets();
 			try {
+				this.note(
+					(this.firstRun ? 'Установка на VPS' : 'Перенос на VPS') +
+						' · ' +
+						(approval.https ? 'HTTPS · ' + JSON.stringify(approval.https) : 'только SSH') +
+						' · установить Docker=' +
+						this.docker
+				);
 				const result = await this.bridge.install(proof.operation_id, owner, approval);
 				if (!this.alive) return;
 				if (result?.operation_id !== proof.operation_id || result.ip !== this.ip.trim())

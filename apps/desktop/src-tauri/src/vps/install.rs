@@ -483,6 +483,7 @@ impl Installation<'_> {
                 diagnostics::attempt(&request, &format!("Установка №{}", index + 1), async {
                     diagnostics::link(p);
                     let remote = self.state.remote(p).await?;
+                    crate::support::transcript::reconnected(&remote, &p.id).await;
                     self.attempt(p, &remote).await
                 })
                 .await;

@@ -167,15 +167,25 @@ async fn create_admin_then_login_over_http() {
 }
 
 #[tokio::test]
-async fn connection_error_does_not_leak_the_password() {
-    let mut cfg = config(temp_dir("leak"));
-    cfg.database_url = Some("postgres://mw:Pa55#word@db.invalid:5432/mw".into());
-    let err = Server::start(&cfg)
-        .await
-        .err()
-        .expect("подключение должно не удаться");
-    assert!(!err.to_string().contains("Pa55#word"), "{err}");
-    assert!(!format!("{err:?}").contains("Pa55#word"), "{err:?}");
+async fn connection_error_preserves_the_driver_message() {
+    // Драйвер отвергает неизвестную схему до попытки открыть соединение.
+    // В тексте ошибки может быть и весь ошибочный адрес.
+    for address in [
+        "workshop:tokenizer@host.invalid:5432/orders-123-456",
+        "mw://user@host.invalid:5432/orders-123-456",
+    ] {
+        let mut cfg = config(temp_dir("driver-message"));
+        cfg.database_url = Some(address.to_owned());
+        let message = mw_db::connect(address).await.err().unwrap().to_string();
+        let err = Server::start(&cfg)
+            .await
+            .err()
+            .expect("недопустимая схема подключения");
+        assert!(
+            err.to_string().contains(&message),
+            "{err} · драйвер сообщил {message}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -190,17 +200,6 @@ async fn explicit_timezone_is_stored_on_first_start() {
             "{label}"
         );
     }
-}
-
-#[tokio::test]
-async fn schemeless_database_url_does_not_leak_the_password() {
-    let mut cfg = config(temp_dir("schemeless"));
-    cfg.database_url = Some("mw:secret@localhost:5432/mw".into());
-    let err = Server::start(&cfg)
-        .await
-        .err()
-        .expect("подключение должно не удаться");
-    assert!(!err.to_string().contains("secret"), "{err}");
 }
 
 #[tokio::test]

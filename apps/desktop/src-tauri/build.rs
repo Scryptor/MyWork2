@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "support_append",
     "support_read",
+    "support_save",
     "list_printers",
     "print_format",
     "printer_dpi",

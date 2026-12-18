@@ -21,7 +21,7 @@ use crate::{
     error::ApiError,
     extract::Json,
     state::AppState,
-    support_store::{Archive, scrub},
+    support_store::Archive,
 };
 
 pub(crate) const HEADER: &str = "x-mw-request-id";
@@ -31,7 +31,7 @@ pub(crate) fn set_scope(response: &mut Response, scope: &str) {
         response.headers_mut().insert(SCOPE, value);
     }
 }
-const PATH: &str = "/api/v1/support/diagnostics";
+pub(crate) const PATH: &str = "/api/v1/support/diagnostics";
 #[derive(Clone)]
 pub(crate) struct Detail(pub String);
 
@@ -88,6 +88,7 @@ pub(crate) async fn record(
 ) -> Response {
     let scope = core.support_scope();
     let route = req.extensions().get::<MatchedPath>().cloned();
+    let uri = req.uri().clone();
     let id = request_id(req.headers());
     let method = req.method().clone();
     let peer = req
@@ -115,7 +116,7 @@ pub(crate) async fn record(
     {
         let mut message = format!(
             "{method} {} → HTTP {} за {} мс · MyWork {} · {} {}",
-            route.as_str(),
+            uri.path(),
             status.as_u16(),
             started.elapsed().as_millis(),
             mw_domain::product_version(),
@@ -135,16 +136,26 @@ pub(crate) async fn record(
         for reason in [detail.map(|d| d.0), render].into_iter().flatten() {
             message.push_str(&format!("\n{reason}"));
         }
-        let now = core.now_utc().timestamp_millis();
-        let entry = json!({"at":now,"request_id":id,"scope":scope,"message":scrub(&message)});
-        if !matches!(
-            tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!("Не удалось записать диагностику сервера");
-        }
+        append(core, archive, &id, &scope, message).await;
     }
     response
+}
+
+pub(crate) async fn append(
+    core: &Core,
+    archive: Arc<Archive>,
+    id: &str,
+    scope: &str,
+    message: String,
+) {
+    let now = core.now_utc().timestamp_millis();
+    let entry = json!({"at":now,"request_id":id,"scope":scope,"message":message});
+    if !matches!(
+        tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("Не удалось записать диагностику сервера");
+    }
 }
 
 /// Причины сбоев выбранных запросов. Нужны права управления настройками и пользователями.

@@ -5,11 +5,31 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import type { AddressChoice } from './access.svelte.js';
-	let { choice, busy, ufw }: { choice: AddressChoice; busy: boolean; ufw: string } = $props();
+	import { untrack } from 'svelte';
+	let {
+		choice,
+		busy,
+		ufw,
+		onnote
+	}: { choice: AddressChoice; busy: boolean; ufw: string; onnote: (message: string) => void } =
+		$props();
 	const t = ru.vps;
 	const items = $derived(
 		[...new Set(choice.choices.map((a) => a.address))].map((value) => ({ value, label: value }))
 	);
+	// Пишем переходы формы. Пока один и тот же ввод остаётся ошибочным,
+	// повторного сообщения на каждое нажатие клавиши не требуется.
+	const readiness = $derived.by(() => {
+		if (!choice.bind) return 'Не выбран адрес сервера';
+		if (!choice.allowed) return choice.source ? 'Некорректная сеть' : 'Не выбрана разрешённая сеть';
+		return 'Выбран адрес HTTPS · ' + choice.bind + ':' + choice.port + ' · сеть ' + choice.allowed;
+	});
+	$effect(() => {
+		const state = readiness;
+		if (!state) return;
+		const source = untrack(() => choice.source);
+		onnote(state === 'Некорректная сеть' ? state + ' · ' + source : state);
+	});
 </script>
 
 <div class="address-choice">

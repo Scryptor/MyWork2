@@ -193,15 +193,23 @@
 						<Checkbox
 							label={t.managedKey}
 							hint={t.managedHint}
-							bind:checked={model.managedKey}
+							bind:checked={() => model.managedKey, (value) => model.chooseManagedKey(value)}
 							disabled={busy}
 						/>
+						{#if model.managedKey}
+							<Checkbox
+								label={t.rememberSudo}
+								hint={t.managedSudoHint}
+								bind:checked={model.rememberSudo}
+								disabled={busy}
+							/>
+						{/if}
 					{/if}
 				</Disclosure>
 				<Checkbox
 					label={t.remember}
 					hint={steps.remember}
-					bind:checked={model.remember}
+					bind:checked={() => model.remember, (value) => model.chooseRemember(value)}
 					disabled={busy}
 				/>
 			{:else}
@@ -266,6 +274,14 @@
 							revealable
 							bind:value={model.sudoPassword}
 						/>
+						{#if model.remember}
+							<Checkbox
+								label={t.rememberSudo}
+								hint={t.rememberSudoHint}
+								bind:checked={model.rememberSudo}
+								disabled={busy}
+							/>
+						{/if}
 					{/if}
 				{:else if !model.ready}
 					<Callout tone="danger"
@@ -285,8 +301,13 @@
 					/>
 					{#if model.remember && !report.remembered}
 						<Callout tone="warning">{t.errors.store_locked}</Callout>
+					{:else if !profile && model.remember && report.remembered}
+						<p>{t.rememberOnInstall}</p>
 					{/if}
 					{#if !report.remembered}<p>{t.nextSsh}</p>{/if}
+					{#if report.return_issue}<Callout tone="warning"
+							>{t.returnIssues[report.return_issue]}</Callout
+						>{/if}
 					{#if model.needsDocker}
 						{#if model.docker}<p>{t.dockerAccepted}</p>
 						{:else}<p>{t.dockerHint}</p>
@@ -295,11 +316,14 @@
 							</div>{/if}
 					{/if}
 					{#if model.choice}
-						<AddressChoice choice={model.choice} ufw={report.inspection!.ufw} {busy} />
+						<AddressChoice
+							choice={model.choice}
+							ufw={report.inspection!.ufw}
+							{busy}
+							onnote={(message) => model.note(message)}
+						/>
 						<div>
-							<Button disabled={busy} onclick={() => (model.choice = undefined)}
-								>{t.leaveSsh}</Button
-							>
+							<Button disabled={busy} onclick={() => model.leaveHttps()}>{t.leaveSsh}</Button>
 						</div>
 					{:else}
 						<div class="row">

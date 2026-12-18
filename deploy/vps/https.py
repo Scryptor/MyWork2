@@ -113,12 +113,17 @@ class Publication:
 
     @contextlib.contextmanager
     def stage(self, stage, code, resource, error="proxy"):
+        started = time.monotonic()
+        name = f"Проверка · {stage}/{code} · {resource}"
+        record(f"{name} · начало")
         try:
             yield
+            record(f"{name} · выполнено", started=started, success=True)
         except (Failure, OSError) as exc:
+            record(f"{name} · {exc}\n" + traceback.format_exc(), True, started)
             detail = getattr(exc, "cause", None)
             if isinstance(exc, OSError):
-                record(diagnostic(str(exc)), True)
+                record(str(exc), True)
             if str(exc) == "permission":
                 code = "denied"
             raise Failure(error, detail or issue(stage, code, resource)) from None
@@ -301,7 +306,7 @@ class Publication:
         if (not named or matches != [named["ID"]] or not re.fullmatch("[0-9a-f]{64}", matches[0])
                 or spec.get("id", matches[0]) != matches[0]):
             self.op.fail("ownership", "foreign", project)
-        info = parse(run("docker", "container", "inspect", "--format", "{{json .}}", matches[0],
+        info = parse(run("docker", "container", "inspect", "--format", CONTAINER_DETAILS, matches[0],
                          error="proxy"), "conflict")
         host, config = info["HostConfig"], info["Config"]
         labels = config["Labels"]

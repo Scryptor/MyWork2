@@ -273,10 +273,10 @@ async fn run_import(
         }
         Err(error) => {
             let message = mw_legacy::import_error_message(&error, StartedFrom::Interface);
-            let detail = crate::support_store::scrub(&match &error {
+            let detail = match &error {
                 LegacyError::Core(error) => mw_core::support::error_detail(error),
                 error => error.to_string(),
-            });
+            };
             tracing::warn!("импорт из интерфейса не удался: {detail}");
             // База уже записана, файлы остались в промежуточной папке: отчёт всё равно нужен.
             let import_id = match error {

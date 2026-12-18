@@ -2,7 +2,7 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import FileText from '@lucide/svelte/icons/file-text';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { publicPhonePage, desktopHistory } from './archive.js';
 	import { serverDetails } from './details.js';
 	import { onMount } from 'svelte';
@@ -13,12 +13,12 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import { creatorTelegram, creatorVk } from './contacts.js';
 	import {
 		onSupportReset,
 		primaryProblem,
 		type Attempt,
 		snapshot,
+		reportEntries,
 		problems,
 		type Snapshot,
 		supportReport,
@@ -27,8 +27,6 @@
 	} from './journal.js';
 
 	const t = ru.support;
-	// В программе обычный переход на внешний сайт открывает системный браузер.
-	const target = isTauri() ? undefined : '_blank';
 	let {
 		section = 'all',
 		version,
@@ -48,9 +46,13 @@
 	);
 
 	let selected = $state<SupportSection>('all');
-	let period = $state<SupportPeriod>('recent');
+	let period = $state<SupportPeriod>('history');
 	let report = $state.raw<ReturnType<typeof supportReport> | null>(null);
-	let result = $state<'download' | 'copied' | 'copyFailed' | 'saveFailed' | null>(null);
+	let result = $state<
+		'download' | 'copied' | 'copyFailed' | 'saveFailed' | 'saved' | 'writeFailed' | null
+	>(null);
+	let saveDetail = $state('');
+	let saving = $state(false);
 	let preview = $state<HTMLTextAreaElement>();
 	let feedback = $state<HTMLDivElement>();
 	let action = 0;
@@ -101,49 +103,69 @@
 		selected = next;
 		result = null;
 		busy = true;
-		let timer: ReturnType<typeof setTimeout>;
-		const deadline = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new Error()), 4500);
-		});
-		function render(source: Snapshot) {
-			data = { ...source };
+		pinned = !!selection;
+		period = range ?? 'history';
+		function issueFor(source: Snapshot) {
+			if (selection) return primaryProblem(source, selection)?.id;
 			const candidates = problems(source, next);
-			pinned = !!selection;
-			period = selection ? 'failure' : (range ?? (candidates.length ? 'failure' : 'recent'));
-			issue = selection
-				? primaryProblem(source, selection)?.id
-				: (candidates.find((e) => e.id === choice)?.id ?? candidates[0]?.id);
-			report = supportReport(next, period, version, source, issue, undefined, selection);
-			return report;
+			return (
+				candidates.find((e) => e.id === choice)?.id ??
+				candidates.find((e) => e.section === section)?.id ??
+				candidates[0]?.id
+			);
+		}
+		function render(source: Snapshot, details?: Map<string, string[]>) {
+			data = source;
+			issue = issueFor(source);
+			report = supportReport(next, period, version, source, issue, details, selection);
 		}
 		render(local);
+		let source = local;
+		let privileged = false;
 		try {
 			if (publicPhonePage()) return;
 			if (isTauri()) {
+				// Не меняем снимок сеанса и не показываем архив других сотрудников,
+				// пока сервер собирает подробности и повторно проверяет права.
+				source = { ...local, notices: [...local.notices] };
+				const read = new AbortController();
+				// Дозагрузка с VPS ограничена 20 секундами. Оставляем время на
+				// сверку прав, чтение местных файлов и передачу большого ответа.
+				const timer = setTimeout(() => read.abort(), 35000);
 				try {
-					await Promise.race([desktopHistory(local, signal), deadline]);
+					privileged =
+						(await Promise.race([
+							desktopHistory(source, AbortSignal.any([signal, read.signal])),
+							new Promise<never>((_, reject) =>
+								read.signal.addEventListener('abort', () => reject(new Error()))
+							)
+						])) ?? true;
 				} catch {
-					local.notices.push('Архив компьютера недоступен.');
+					source.notices.push('Архив компьютера недоступен.');
+				} finally {
+					clearTimeout(timer);
 				}
 			}
 			if (signal.aborted) return;
-			const shown = render(local);
-			if (shown.selected.some((e) => e.failed && e.requestId)) {
-				const { messages, notices } = await Promise.race([
-					serverDetails(shown.selected, signal),
-					deadline
-				]);
+			const { selected: events } = reportEntries(next, period, source, issueFor(source), selection);
+			if (events.some((e) => e.failed && e.requestId)) {
+				const { messages, notices, denied } = await serverDetails(events, signal);
 				if (signal.aborted) return;
-				local.notices.push(...notices);
-				report = supportReport(next, period, version, local, issue, messages, selection);
-			}
+				if (denied && privileged) {
+					source = local;
+					source.notices.push(
+						'Доступ к архиву других сеансов не подтверждён. Показаны события текущего сеанса.'
+					);
+				}
+				source.notices.push(...notices);
+				render(source, messages);
+			} else if (source !== local) render(source);
 		} catch {
 			if (!signal.aborted) {
-				local.notices.push('Время ожидания истекло. Подробности недоступны.');
+				local.notices.push('Не удалось собрать подробности. Показаны доступные записи.');
 				render(local);
 			}
 		} finally {
-			clearTimeout(timer!);
 			if (!signal.aborted) {
 				active.abort();
 				busy = false;
@@ -166,19 +188,39 @@
 		}
 	}
 
-	function save() {
-		if (!report) return;
-		action++;
+	async function save() {
+		const current = report;
+		if (!current || saving) return;
+		const attempt = ++action;
+		result = null;
+		const native = isTauri() && '__MW_SUPPORT_SAVE__' in window;
 		try {
-			downloadText(report.name, report.text);
-			result = 'download';
-		} catch {
-			result = 'saveFailed';
+			if (!native) {
+				downloadText(current.name, current.text);
+				result = 'download';
+				return;
+			}
+			saving = true;
+			const { invoke } = await import('@tauri-apps/api/core');
+			if (report !== current || attempt !== action) return;
+			const path = await invoke<string | null>('support_save', {
+				name: current.name,
+				text: current.text
+			});
+			if (report !== current || attempt !== action || !path) return;
+			saveDetail = path;
+			result = 'saved';
+		} catch (error) {
+			if (report !== current || attempt !== action) return;
+			saveDetail = native ? String(error) : '';
+			result = native ? 'writeFailed' : 'saveFailed';
+		} finally {
+			saving = false;
 		}
 	}
 </script>
 
-<Button icon={FileText} onclick={() => show(section, undefined, undefined, attempt)}
+<Button icon={FileText} onclick={() => show('all', 'history', undefined, attempt)}
 	>{label ?? (attempt ? t.attempt : t.title)}</Button
 >
 
@@ -203,7 +245,16 @@
 				<Select
 					label={t.period}
 					items={periods.filter((item) => item.value !== 'failure' || failures.length || pinned)}
-					bind:value={() => period, (value) => show(selected, value ?? period)}
+					bind:value={
+						() => period,
+						(value) =>
+							show(
+								selected,
+								value ?? period,
+								issue,
+								pinned && value === 'failure' ? attempt : undefined
+							)
+					}
 				/>
 			</div>
 			{#if period === 'failure' && (failures.length > 1 || (pinned && !issue && failures.length))}
@@ -213,35 +264,25 @@
 					bind:value={() => issue ?? null, (value) => show(selected, 'failure', value ?? undefined)}
 				/>
 			{/if}
+			<div class="privacy">
+				<TriangleAlert size={20} aria-hidden="true" />
+				<p>{t.privacy}</p>
+			</div>
 			{#if busy}<p role="status">Собираем подробности…</p>{/if}
 			<textarea bind:this={preview} aria-label={t.content} rows={9} readonly value={report.text}
 			></textarea>
 			<p class="limits">{t.limits}</p>
-			<div class="privacy">
-				<ShieldCheck size={20} aria-hidden="true" />
-				<p>{t.privacy}</p>
-			</div>
 			{#if result}
 				<div bind:this={feedback}>
-					{#if result === 'saveFailed' || result === 'copyFailed'}
+					{#if result === 'saved' || result === 'writeFailed'}
+						<Callout tone={result === 'saved' ? 'info' : 'warning'} title={t[result]}>
+							<p>{saveDetail}</p>
+						</Callout>
+					{:else if result === 'saveFailed' || result === 'copyFailed'}
 						<Callout tone="warning">{t[result]}</Callout>
 					{:else}
 						<Callout tone="info" title={result === 'copied' ? t.copied : report.name}>
 							{#if result === 'download'}<p>{t.download}</p>{/if}
-							<h3>{t.send}</h3>
-							<ol>
-								<li>
-									{t.chat} —
-									<a href={creatorTelegram} {target} rel="external noopener noreferrer"
-										>{ru.settings.creatorTelegram}</a
-									>
-									{t.or}
-									<a href={creatorVk} {target} rel="external noopener noreferrer"
-										>{ru.settings.creatorVk}</a
-									>.
-								</li>
-								<li>{result === 'download' ? t.attach : t.paste}</li>
-							</ol>
 						</Callout>
 					{/if}
 				</div>
@@ -251,7 +292,9 @@
 
 	{#snippet footer()}
 		<Button disabled={busy} icon={Copy} onclick={copy}>{t.copy}</Button>
-		<Button disabled={busy} icon={Download} variant="primary" onclick={save}>{t.save}</Button>
+		<Button disabled={busy || saving} icon={Download} variant="primary" onclick={save}
+			>{t.save}</Button
+		>
 	{/snippet}
 </Dialog>
 
@@ -295,18 +338,7 @@
 		flex: none;
 		color: var(--accent-text);
 	}
-	p,
-	ol {
+	p {
 		margin: 0;
-	}
-	h3 {
-		margin: var(--space-2) 0 var(--space-1);
-		font-size: var(--text-md);
-	}
-	ol {
-		padding-left: var(--space-4);
-	}
-	a {
-		color: inherit;
 	}
 </style>
