@@ -180,18 +180,43 @@ describe('tokens: sizes live only here', () => {
 			.map(([p]) => p);
 		expect(bad).toEqual([]);
 	});
-	it('limits direct touch sizes to status choices, bottom navigation and narrow issue controls', () => {
+	it('limits direct touch sizes to status choices, bottom navigation, issue and stock controls', () => {
 		const narrowIssueControls = {
 			IssueDialog: '.buttons :global(button)',
 			IssuePayment: '.methods :global(label)',
 			IssueWorkPicker: '.choices button'
 		};
+		const stockControls = {
+			'/src/lib/stock/StockAddDialog.svelte': ['.actions.phone'],
+			'/src/lib/stock/catalog/StockNameLookup.svelte': ['.mw-option'],
+			'/src/lib/stock/catalog/catalog.css': ['.stock-offer-pick.btn', '.stock-offer-actions .ib'],
+			'/src/lib/stock/load/LoadEdit.svelte': ['.buttons :global(.btn)'],
+			'/src/lib/stock/load/LoadLinkSearch.svelte': ['.search :global(:is(.btn, .mw-box))'],
+			'/src/lib/stock/load/LoadRow.svelte': ['.caption', '.mobile .open'],
+			'/src/lib/stock/load/LoadSource.svelte': ['.modes :global(.seg label)'],
+			'/src/lib/stock/load/StockLoadSheet.svelte': ['.mw-sheet:has(.stock-load)'],
+			'/src/routes/(app)/stock/+page.svelte': ['.phone-actions']
+		};
 		const users = outside.filter(([, src]) => /--touch-target/.test(strip(src))).map(([p]) => p);
-		expect(users.sort()).toEqual([
-			...Object.keys(narrowIssueControls).map((name) => `/src/lib/orders/${name}.svelte`),
-			'/src/lib/ui/StatusPicker.svelte',
-			'/src/lib/ui/shell/BottomNav.svelte'
-		]);
+		expect(users.sort()).toEqual(
+			[
+				...Object.keys(narrowIssueControls).map((name) => `/src/lib/orders/${name}.svelte`),
+				'/src/lib/ui/StatusPicker.svelte',
+				'/src/lib/ui/shell/BottomNav.svelte',
+				...Object.keys(stockControls)
+			].sort()
+		);
+		for (const [path, selectors] of Object.entries(stockControls)) {
+			const rules = strip(files[path]!)
+				.split('}')
+				.filter((rule) => rule.includes('--touch-target'));
+			expect(rules, path).toHaveLength(selectors.length);
+			for (const [i, rule] of rules.entries()) {
+				const [selector, body] = rule.split('{');
+				expect(selector, path).toContain(selectors[i]);
+				expect(body, path).toMatch(/min-(?:height|width): var\(--touch-target\)/);
+			}
+		}
 		for (const [name, selector] of Object.entries(narrowIssueControls)) {
 			const source = strip(files[`/src/lib/orders/${name}.svelte`]!);
 			expect(source.match(/--touch-target/g), name).toHaveLength(1);
