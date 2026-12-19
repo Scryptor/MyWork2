@@ -17,6 +17,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import type { NewStockItem } from '$api/NewStockItem';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockCategories } from '$api/StockCategories';
 	import { errorReason } from '#lib/api/client.js';
@@ -31,6 +32,7 @@
 	import { formatFull } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { stockColumns } from '#lib/stock/columns.js';
+	import { copyStockDraft } from '#lib/stock/entry.js';
 	import { createLegacyStock } from '#lib/stock/legacy.svelte.js';
 	import LegacyStockNotice from '#lib/stock/LegacyStockNotice.svelte';
 	import { watchListChanges } from '#lib/api/order-events.js';
@@ -276,7 +278,7 @@
 	// The stock of MyWork 2 that a past import kept as it was: asked once here and after a position is added.
 	const legacy = createLegacyStock();
 	$effect(() => {
-		if (canView) untrack(() => legacy.refresh());
+		if (canView) untrack(() => void legacy.refresh());
 	});
 
 	// The position open: the address says which; the cursor follows it.
@@ -312,10 +314,23 @@
 	}
 
 	let adding = $state(false);
-	function created(item: StockItem) {
-		legacy.refresh();
+	let sample = $state.raw<{ id: number; seed: NewStockItem } | null>(null);
+
+	function add(item?: StockItem) {
+		sample = item ? { id: item.id, seed: copyStockDraft(item) } : null;
+		adding = true;
+	}
+
+	function refreshStock() {
+		void legacy.refresh();
 		void loadTree();
-		list.load(query);
+		list.refresh();
+		stockCount.refresh();
+	}
+
+	function created(item: { id: number }, again: boolean) {
+		refreshStock();
+		if (again) return;
 		filter.cancel();
 		navigate({ ...view, query: filter.text, map: false }, item.id, false);
 	}
@@ -499,7 +514,7 @@
 
 {#snippet addButton()}
 	{#if canCreate && tab === 'list'}
-		<Button variant="primary" aria-label={t.add} icon={Plus} onclick={() => (adding = true)}
+		<Button variant="primary" aria-label={t.add} icon={Plus} onclick={() => add()}
 			>{display.phone ? t.addSubmit : t.add}</Button
 		>
 	{/if}
@@ -686,6 +701,7 @@
 
 	<StockPanel
 		{categories}
+		oncopy={add}
 		preferredPoint={view.point === NO_POINT ? null : (view.point ?? undefined)}
 		oncategorymap={(id) => {
 			filter.cancel();
@@ -751,8 +767,19 @@
 			{categories}
 			{preferredPoint}
 			categoryId={view.category || null}
-			bind:open={adding}
+			bind:open={
+				() => adding,
+				(value) => {
+					adding = value;
+					if (!value) sample = null;
+				}
+			}
+			seed={sample?.seed}
+			sourceId={sample?.id}
 			legacyPending={legacy.pending}
+			pendingImportId={legacy.pendingId}
+			onrefreshlegacy={legacy.refresh}
+			oncheck={refreshStock}
 			oncreated={created}
 		/>
 	{/if}

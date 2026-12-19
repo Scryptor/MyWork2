@@ -28,14 +28,17 @@ describe('createLegacyStock', () => {
 	it('is pending while the server offers the transfer, not once a position exists', async () => {
 		const legacy = createLegacyStock();
 		expect(legacy.pending).toBe(false);
+		expect(legacy.pendingId).toBeNull();
 		api.legacyStockState.mockResolvedValueOnce(state(true));
 		legacy.refresh();
 		await flush();
 		expect(legacy.pending).toBe(true);
+		expect(legacy.pendingId).toBe(3);
 		api.legacyStockState.mockResolvedValueOnce(state(false, true));
 		legacy.refresh();
 		await flush();
 		expect(legacy.pending).toBe(false);
+		expect(legacy.pendingId).toBeNull();
 	});
 
 	it('without an answer says nothing new', async () => {
@@ -44,6 +47,7 @@ describe('createLegacyStock', () => {
 		legacy.refresh();
 		await flush();
 		expect(legacy.pending).toBe(false);
+		expect(legacy.pendingId).toBeNull();
 		api.legacyStockState.mockResolvedValueOnce(state(true));
 		legacy.refresh();
 		await flush();
@@ -51,6 +55,7 @@ describe('createLegacyStock', () => {
 		legacy.refresh();
 		await flush();
 		expect(legacy.pending).toBe(true);
+		expect(legacy.pendingId).toBe(3);
 	});
 
 	it('the newest answer wins', async () => {
@@ -65,5 +70,6 @@ describe('createLegacyStock', () => {
 		first.answer(state(true));
 		await flush();
 		expect(legacy.pending).toBe(false);
+		expect(legacy.pendingId).toBeNull();
 	});
 });

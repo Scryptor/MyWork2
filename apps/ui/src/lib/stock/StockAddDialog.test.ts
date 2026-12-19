@@ -1,20 +1,24 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NewStockItem } from '$api/NewStockItem';
 import { ApiError } from '#lib/api/client.js';
 import { POINTS } from '#lib/app/fixtures.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	createStockItem: vi.fn(),
+	createStockEntry: vi.fn(),
 	stockDeviceValues: vi.fn().mockResolvedValue([]),
 	stockSummary: vi.fn(),
 	listStockRacks: vi.fn()
 }));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/api/stock-catalog.js', () => api);
 vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn().mockResolvedValue([]) }));
 const dict = vi.hoisted(() => ({ listDictionary: vi.fn() }));
 vi.mock('#lib/api/catalogs.js', () => dict);
 const context = vi.hoisted(() => ({
+	stockCatalogSupported: false,
 	can: () => true,
 	point: null as number | null,
 	points: [] as typeof POINTS
@@ -46,6 +50,7 @@ const option = () =>
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	context.stockCatalogSupported = false;
 	context.point = null;
 	context.points = [...POINTS, { ...POINTS[0]!, id: 3, name: 'Север' }];
 	dict.listDictionary.mockResolvedValue([]);
@@ -298,3 +303,353 @@ it('Enter после ввода нескольких моделей добавл
 	expect(screen.getByText('M4')).toBeVisible();
 	expect(api.createStockItem).not.toHaveBeenCalled();
 });
+
+const button = (name: string) => screen.getByRole('button', { name });
+const nameField = () => screen.getByRole('textbox', { name: 'Наименование' }) as HTMLInputElement;
+const quantity = () => screen.getByRole('textbox', { name: 'Количество' });
+const againLabel = 'Сохранить и создать ещё';
+function sample(over: Partial<NewStockItem> = {}): NewStockItem {
+	return {
+		name: '',
+		category_id: 8,
+		part_type: 'Дисплей',
+		device_type: '',
+		brand: 'Кит',
+		model: 'М1',
+		color: 'Чёрный',
+		note: 'С рамкой',
+		price: 220000,
+		quantity: 0,
+		restock_threshold: 2,
+		compatibility: [{ brand: 'Кит', model: 'М2' }],
+		place: null,
+		...over
+	};
+}
+
+describe('Копия и серия', () => {
+	beforeEach(() => {
+		context.stockCatalogSupported = true;
+		api.createStockEntry.mockResolvedValue({ id: 419 });
+	});
+
+	it('Составное имя меняется вместе с цветом', async () => {
+		const ui = userEvent.setup();
+		const seed = sample();
+		render(Harness, {
+			seed,
+			sourceId: 416,
+			categories: [category(8, null, 'Экраны')],
+			preferredPoint: 3
+		});
+		expect(screen.getByRole('dialog', { name: /Копия позиции/ })).toHaveTextContent(/арт\. 416/i);
+		expect(screen.getByText(/Количество сброшено до нуля/)).toBeVisible();
+		expect(nameField()).toHaveValue('');
+		expect(nameField()).toHaveAttribute('placeholder', 'Дисплей Кит М1 Чёрный');
+		expect(button('Категория')).toHaveTextContent('Экраны');
+		expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Север');
+		expect(quantity()).toHaveValue('0');
+		const color = screen.getByRole('combobox', { name: 'Цвет' });
+		await ui.clear(color);
+		await ui.type(color, 'Белый');
+		expect(nameField()).toHaveAttribute('placeholder', 'Дисплей Кит М1 Белый');
+		await ui.click(button('Добавить'));
+		expect(api.createStockEntry).toHaveBeenCalledWith({
+			item: sample({ color: 'Белый', service_point_id: 3 }),
+			request_key: expect.any(String)
+		});
+		expect(api.createStockItem).not.toHaveBeenCalled();
+		expect(seed.color).toBe('Чёрный');
+	});
+
+	it('предупреждает только ниже порога, позволяет обнулить и сохранить новый порог отдельно от образца', async () => {
+		const ui = userEvent.setup();
+		const seed = sample();
+		render(Harness, { seed, sourceId: 416 });
+		expect(screen.getByText(/попадёт в «Докупить» при остатке 0/i)).toBeVisible();
+		await ui.type(quantity(), '2');
+		expect(screen.queryByText('Обнулить порог')).toBeNull();
+		await ui.clear(quantity());
+		await ui.type(quantity(), '1');
+		await ui.click(button('Обнулить порог'));
+		expect(screen.queryByText('Обнулить порог')).toBeNull();
+		expect(screen.getByRole('textbox', { name: 'Докупить при' })).toHaveValue('0');
+		await ui.click(button('Добавить'));
+		expect(api.createStockEntry.mock.calls[0]![0].item).toMatchObject({
+			quantity: 1,
+			restock_threshold: 0
+		});
+		expect(seed.restock_threshold).toBe(2);
+	});
+
+	it('при полном совпадении даже с иным количеством ждёт отдельного подтверждения и допускает отмену', async () => {
+		const ui = userEvent.setup();
+		render(Harness, { seed: sample({ name: 'Мой модуль', restock_threshold: 0 }), sourceId: 416 });
+		expect(screen.queryByText('Обнулить порог')).toBeNull();
+		await ui.type(nameField(), ' ');
+		await ui.type(quantity(), '4');
+		await ui.click(button(againLabel));
+		const question = within(await screen.findByRole('alertdialog'));
+		expect(question.getByText(/описание.*совпадает/i)).toBeVisible();
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		await ui.click(question.getByRole('button', { name: 'Отмена' }));
+		expect(api.createStockEntry).not.toHaveBeenCalled();
+		expect(quantity()).toHaveValue('4');
+		await ui.click(button(againLabel));
+		await ui.click(
+			within(await screen.findByRole('alertdialog')).getByRole('button', {
+				name: 'Создать отдельно'
+			})
+		);
+		expect(api.createStockEntry).toHaveBeenCalledTimes(1);
+		expect(await screen.findByText('Добавлена позиция · арт. 419')).toBeVisible();
+		expect(quantity()).toHaveValue('0');
+		expect(nameField()).toHaveValue('Мой модуль');
+		expect(screen.getByTestId('created')).toHaveAttribute('data-series', 'true');
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await ui.click(button('Отмена'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.createStockEntry).toHaveBeenCalledTimes(1);
+	});
+
+	it('оставляет старый текст целиком, показывает оба ограничения и фокусирует первое неверное поле', async () => {
+		const ui = userEvent.setup();
+		const name = 'М'.repeat(201);
+		const note = 'Я'.repeat(2001);
+		render(Harness, { seed: sample({ name, note }), sourceId: 416 });
+		expect(nameField()).toHaveValue(name);
+		const remark = screen.getByRole('textbox', { name: 'Примечание' });
+		expect(remark).toHaveValue(note);
+		await ui.click(button('Добавить'));
+		expect(nameField()).toHaveFocus();
+		expect(screen.getByText('Наименование — не длиннее 200 знаков')).toBeVisible();
+		expect(screen.getByText('Примечание — не длиннее 2000 знаков')).toBeVisible();
+		expect(api.createStockEntry).not.toHaveBeenCalled();
+		await fireEvent.input(nameField(), { target: { value: 'М'.repeat(199) + '📱' } });
+		await fireEvent.input(remark, { target: { value: 'Исправлено' } });
+		await ui.click(button('Добавить'));
+		expect(api.createStockEntry).toHaveBeenCalledTimes(1);
+		expect(api.createStockEntry.mock.calls[0]![0].item.name).toBe('М'.repeat(199) + '📱');
+	});
+
+	it('серия из обычной формы берёт последнюю сохранённую, очищает количество, ячейку и ошибки, сохраняет точку', async () => {
+		const ui = userEvent.setup();
+		api.listStockRacks.mockResolvedValue([{ ...rack(1, 'A', 1, 2), service_point_id: 3 }]);
+		api.createStockEntry
+			.mockRejectedValueOnce(validation('price', 'out_of_range'))
+			.mockResolvedValueOnce({ id: 420 })
+			.mockResolvedValueOnce({ id: 421 });
+		render(Harness, { preferredPoint: 1 });
+		await ui.type(nameField(), ' Экран ');
+		await ui.type(quantity(), '5');
+		await ui.type(await screen.findByRole('combobox', { name: 'Ячейка' }), 'A-1');
+		await ui.click(await option());
+		await ui.click(button(againLabel));
+		expect(await screen.findByText(/Цена — от/)).toBeVisible();
+		expect(screen.getByRole('textbox', { name: 'Цена' })).toHaveFocus();
+		const body = screen.getByRole('dialog').querySelector<HTMLElement>('.mw-dialog-body')!;
+		body.scrollTop = 380;
+		await ui.click(button(againLabel));
+		expect(await screen.findByText('Добавлена позиция · арт. 420')).toBeVisible();
+		expect(body.scrollTop).toBe(0);
+		expect(screen.queryByText(/Цена — от/)).toBeNull();
+		expect(quantity()).toHaveValue('0');
+		expect(screen.getByRole('combobox', { name: 'Ячейка' })).toHaveValue('');
+		expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Север');
+		expect(nameField()).toHaveValue('Экран');
+		expect(nameField()).toHaveFocus();
+		expect(nameField().selectionStart).toBe(0);
+		expect(nameField().selectionEnd).toBe(5);
+		await ui.keyboard('Модуль{Control>}{Enter}{/Control}');
+		await waitFor(() => expect(screen.getByTestId('created')).toHaveTextContent('421'));
+		expect(screen.getByTestId('created')).toHaveAttribute('data-series', 'false');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		const first = api.createStockEntry.mock.calls[1]![0];
+		const second = api.createStockEntry.mock.calls[2]![0];
+		expect(first.item).toMatchObject({
+			name: 'Экран',
+			quantity: 5,
+			place: { rack_id: 1, shelf: 1, cell: 1 },
+			service_point_id: 3
+		});
+		expect(second.item).toMatchObject({
+			name: 'Модуль',
+			quantity: 0,
+			place: null,
+			service_point_id: 3
+		});
+		expect(second.request_key).not.toBe(first.request_key);
+	});
+
+	it('два быстрых нажатия и Ctrl+Enter не дублируют запись, после потери ответа доступен только явный повтор', async () => {
+		const ui = userEvent.setup();
+		let interrupt!: (error: Error) => void;
+		api.createStockEntry.mockReturnValueOnce(new Promise((_, reject) => (interrupt = reject)));
+		render(Harness);
+		await ui.type(nameField(), 'Шлейф');
+		const more = button(againLabel);
+		await ui.dblClick(more);
+		await ui.keyboard('{Control>}{Enter}{/Control}{Escape}');
+		expect(api.createStockEntry).toHaveBeenCalledTimes(1);
+		expect(nameField()).toBeDisabled();
+		interrupt(new Error('Связь прервалась'));
+		expect(await screen.findByText(/Ответ сервера не получен/)).toBeVisible();
+		expect(nameField()).toBeDisabled();
+		expect(screen.queryByRole('button', { name: againLabel })).toBeNull();
+		await ui.keyboard('{Control>}{Enter}{/Control}{Escape}');
+		expect(api.createStockEntry).toHaveBeenCalledTimes(1);
+		await ui.click(button('Повторить'));
+		expect(await screen.findByText('Добавлена позиция · арт. 419')).toBeVisible();
+		expect(nameField()).toBeEnabled();
+		expect(api.createStockEntry.mock.calls[1]![0]).toEqual(api.createStockEntry.mock.calls[0]![0]);
+	});
+
+	it('закрытие после обрыва оставляет сверку по журналу без повторного запроса', async () => {
+		const ui = userEvent.setup();
+		const oncheck = vi.fn();
+		api.createStockEntry.mockRejectedValueOnce(new Error('Связь прервалась'));
+		render(Harness, { oncheck });
+		await ui.type(nameField(), 'Крышка');
+		await ui.click(button('Добавить'));
+		expect(await screen.findByText(/сверьте.*журнал/i)).toBeVisible();
+		await ui.click(button('Закрыть форму'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(oncheck).toHaveBeenCalledOnce();
+		expect(api.createStockEntry).toHaveBeenCalledOnce();
+	});
+
+	it('при закрытии несохранённого варианта можно вернуться к вводу или отказаться от него', async () => {
+		const ui = userEvent.setup();
+		render(Harness, { seed: sample(), sourceId: 416 });
+		await ui.type(nameField(), 'Мой модуль');
+		await ui.keyboard('{Escape}');
+		const confirm = within(await screen.findByRole('alertdialog'));
+		await ui.click(confirm.getByRole('button', { name: 'Отмена' }));
+		expect(nameField()).toHaveValue('Мой модуль');
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await ui.click(button('Отмена'));
+		await ui.click(
+			within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Не сохранять' })
+		);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.createStockEntry).not.toHaveBeenCalled();
+	});
+});
+
+it('отложенный перенос требует согласия для конкретного импорта, новое предупреждение сбрасывает только его', async () => {
+	const ui = userEvent.setup();
+	context.stockCatalogSupported = true;
+	api.createStockEntry
+		.mockRejectedValueOnce(validation('price', 'out_of_range'))
+		.mockRejectedValueOnce(validation('acknowledged_import_id', 'required'))
+		.mockResolvedValueOnce({ id: 417 });
+	const onrefreshlegacy = vi.fn(async () => {
+		await rerender({ pendingImportId: 72 });
+	});
+	const { rerender } = render(Harness, {
+		legacyPending: true,
+		pendingImportId: 71,
+		onrefreshlegacy
+	});
+	await ui.type(nameField(), 'Фотоаппарат');
+	const agreement = () => screen.getByRole('checkbox', { name: /перенос/i });
+	expect(
+		screen.getByText(/После добавления позиций перенести старый склад отдельно уже нельзя/)
+	).toBeVisible();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(api.createStockEntry).not.toHaveBeenCalled();
+	await ui.click(agreement());
+	await ui.click(button('Добавить'));
+	expect(await screen.findByText(/Цена — от/)).toBeVisible();
+	expect(agreement()).toBeChecked();
+	expect(onrefreshlegacy).not.toHaveBeenCalled();
+	await ui.click(button('Добавить'));
+	await waitFor(() => expect(onrefreshlegacy).toHaveBeenCalledOnce());
+	expect(agreement()).not.toBeChecked();
+	expect(nameField()).toHaveValue('Фотоаппарат');
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(api.createStockEntry).toHaveBeenCalledTimes(2);
+	await ui.click(agreement());
+	await ui.click(button('Добавить'));
+	expect(api.createStockEntry.mock.calls.map(([cmd]) => cmd.acknowledged_import_id)).toEqual([
+		71, 71, 72
+	]);
+	expect(screen.getByTestId('created')).toHaveTextContent('417');
+});
+
+it('старый сервер оставляет ручное добавление, не получает новых полей или повтора после обрыва', async () => {
+	const ui = userEvent.setup();
+	api.createStockItem.mockRejectedValueOnce(new Error('Нет связи'));
+	render(Harness, { legacyPending: true, pendingImportId: 7 });
+	expect(screen.queryByRole('checkbox')).toBeNull();
+	expect(screen.queryByRole('button', { name: againLabel })).toBeNull();
+	await ui.type(nameField(), 'Рамка');
+	await ui.click(button('Добавить'));
+	expect(api.createStockItem).toHaveBeenCalledOnce();
+	expect(api.createStockItem.mock.calls[0]![0]).toEqual({
+		name: 'Рамка',
+		category_id: null,
+		part_type: '',
+		device_type: '',
+		brand: '',
+		model: '',
+		compatibility: [],
+		color: '',
+		note: '',
+		price: 0,
+		quantity: 0,
+		restock_threshold: 0,
+		place: null
+	});
+	expect(api.createStockEntry).not.toHaveBeenCalled();
+	expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+	expect(nameField()).toHaveValue('Рамка');
+});
+
+it('при неверном количестве сочетание не отправляет прежнее значение', async () => {
+	const ui = userEvent.setup();
+	context.stockCatalogSupported = true;
+	render(Harness);
+	await ui.type(nameField(), 'Экран');
+	await ui.type(quantity(), '4');
+	await ui.clear(quantity());
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(quantity()).toHaveAttribute('aria-invalid', 'true');
+	expect(api.createStockEntry).not.toHaveBeenCalled();
+});
+
+it('после записи следующая позиция использует новое имя и артикул образца, согласие на старый перенос больше не требуется', async () => {
+	const ui = userEvent.setup();
+	context.stockCatalogSupported = true;
+	api.createStockEntry.mockResolvedValueOnce({ id: 741 });
+	render(Harness, { legacyPending: true, pendingImportId: 47, preferredPoint: 3 });
+	await ui.type(nameField(), 'Сканер');
+	await ui.click(screen.getByRole('checkbox', { name: /перенос/i }));
+	await ui.click(button(againLabel));
+	expect(await screen.findByText('Добавлена позиция · арт. 741')).toBeVisible();
+	expect(screen.queryByRole('checkbox')).toBeNull();
+	await ui.click(button('Добавить'));
+	expect(await screen.findByRole('alertdialog')).toHaveTextContent(/описание.*арт\. 741/i);
+	expect(api.createStockEntry).toHaveBeenCalledOnce();
+});
+
+it.each(['Добавить', againLabel, 'Повторить'])(
+	'во время записи кнопка «%s» сохраняет доступное имя и блокирует повтор',
+	async (label) => {
+		const ui = userEvent.setup();
+		context.stockCatalogSupported = true;
+		let finish!: (v: { id: number }) => void;
+		if (label === 'Повторить') api.createStockEntry.mockRejectedValueOnce(new Error('Обрыв связи'));
+		api.createStockEntry.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		render(Harness);
+		await ui.type(nameField(), 'Наклейка');
+		if (label === 'Повторить') await ui.click(button('Добавить'));
+		const action = button(label);
+		await ui.click(action);
+		expect(action).toBeDisabled();
+		expect(action).toHaveAttribute('aria-busy', 'true');
+		expect(action).toHaveAccessibleName(label);
+		finish({ id: 18 });
+		await waitFor(() => expect(screen.getByTestId('created')).toHaveTextContent('18'));
+	}
+);

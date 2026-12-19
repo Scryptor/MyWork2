@@ -2,6 +2,7 @@
      history and «Удалить позицию». Without the right to edit it only reads. Which position is open lives
      in the address of «Склад». -->
 <script lang="ts">
+	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -53,6 +54,7 @@
 		preferredPoint,
 		categories = [],
 		oncategorymap,
+		oncopy,
 		onclose,
 		onchanged,
 		ondeleted
@@ -62,6 +64,7 @@
 		preferredPoint?: number | null;
 		categories?: StockCategory[];
 		oncategorymap?: (categoryId: number | null) => void;
+		oncopy?: (item: StockItem) => void;
 		/** The panel asks to be closed; its edits are saved by then. */
 		onclose: () => void;
 		/** Every answer of the server about the position: the list catches up. */
@@ -92,6 +95,9 @@
 	const item = $derived(editor?.item ?? null);
 	const canEdit = $derived(app.can('stock_edit'));
 	const canDelete = $derived(app.can('stock_delete'));
+	const canCopy = $derived(
+		oncopy && app.stockCatalogSupported && app.can('stock_view') && app.can('stock_create')
+	);
 	const errors = $derived(stockFieldErrors(editor?.autosave.error ?? null));
 	const title = $derived(item ? item.display_name : t.number(itemId ?? 0));
 
@@ -226,6 +232,11 @@
 			})
 	);
 
+	async function copy() {
+		const ed = editor;
+		if (ed && (await saved(ed)) && ed === editor && canCopy) oncopy?.(ed.item);
+	}
+
 	async function askDelete() {
 		const ed = editor;
 		if (!ed || !(await saved(ed)) || ed !== editor) return;
@@ -276,14 +287,23 @@
 		onclose();
 	}
 
-	const menu = $derived<MenuItem[]>([
-		{ label: t.deleteItem, icon: Trash2, danger: true, onselect: () => void askDelete() }
-	]);
+	const menu = $derived.by(() => {
+		const actions: MenuItem[] = [];
+		if (canCopy) actions.push({ label: t.entry.copy, icon: Copy, onselect: () => void copy() });
+		if (canDelete)
+			actions.push({
+				label: t.deleteItem,
+				icon: Trash2,
+				danger: true,
+				onselect: () => void askDelete()
+			});
+		return actions;
+	});
 </script>
 
 <SlideOver grouped bind:open={() => itemId !== null, (v) => !v && void close()} {title}>
 	{#snippet actions()}
-		{#if item && canDelete}
+		{#if item && menu.length}
 			<DropdownMenu items={menu} label={ru.order.moreActions}>
 				{#snippet trigger(props)}
 					<IconButton {...props} label={ru.order.moreActions} icon={Ellipsis} variant="ghost" />
