@@ -33,8 +33,21 @@ pub enum StockSourceDelimiter {
 }
 
 /// На входе достаточно формата. В ответе указаны применённые параметры.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    TS,
+    ToSchema,
+    utoipa::IntoParams,
+)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct StockSourceOptions {
     pub format: StockSourceFormat,
     /// Номер листа в книге с нуля.
@@ -46,6 +59,15 @@ pub struct StockSourceOptions {
     #[ts(optional)]
     #[schema(nullable = false)]
     pub sheet: Option<u32>,
+    /// Только названия листов XLSX, без чтения ячеек. Номер листа при этом не передают.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub sheets_only: Option<bool>,
     #[serde(
         default,
         deserialize_with = "crate::patch::present",
@@ -135,6 +157,14 @@ pub(super) fn too_many_columns() -> CoreError {
     )
 }
 
+pub(super) fn too_many_cells() -> CoreError {
+    invalid(
+        "source",
+        "too_many_cells",
+        "Оставьте не больше 300 000 заполненных ячеек или разделите файл",
+    )
+}
+
 pub(super) fn table_too_large() -> CoreError {
     invalid(
         "source",
@@ -190,11 +220,7 @@ impl Rows {
         }
         self.cells += 1;
         if self.cells > MAX_CELLS {
-            return Err(invalid(
-                "source",
-                "too_many_cells",
-                "Оставьте не больше 300 000 заполненных ячеек или разделите файл",
-            ));
+            return Err(too_many_cells());
         }
         self.bytes += text.len() + currency.map_or(0, str::len);
         if self.bytes > MAX_TABLE_BYTES {

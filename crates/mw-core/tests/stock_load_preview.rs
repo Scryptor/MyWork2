@@ -1080,3 +1080,17 @@ async fn changing_a_code_requires_comparison_in_both_directions() {
         assert_eq!(preview(c, &q).await.summary.insert_offers, 2);
     }
 }
+
+#[tokio::test]
+async fn editor_cannot_insert_a_similar_offer_with_a_different_sku() -> Result<(), CoreError> {
+    for t in cores().await {
+        saved(&t.core, "А", "Шлейф", None).await;
+        let editor = actor_with(&[StockView, StockEdit]);
+        let q = input(vec![row(1, "Б", "Шлейф", "")]);
+        let check = t.core.preview_stock_load(&editor, q).await?;
+        assert_eq!(check.rows[0].status, Status::NoAccess);
+        assert!(check.rows[0].allowed.is_none());
+        assert!(check.rows[0].token.is_none());
+    }
+    Ok(())
+}

@@ -25,6 +25,7 @@ pub(super) async fn server_info(
     Ok(Json(ServerInfo {
         cash_ledger: true,
         stock_operations: true,
+        stock_catalog: true,
         vps_id: state.config.vps_id.clone(),
         app: "mw".into(),
         version: mw_domain::product_version().into(),

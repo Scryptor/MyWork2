@@ -13,6 +13,10 @@ cash_ledger: boolean,
  */
 stock_operations: boolean, 
 /**
+ * Доступны справочник поставщиков, импорт, создание копий и серий позиций.
+ */
+stock_catalog: boolean, 
+/**
  * Постоянный идентификатор установки из мастера VPS.
  */
 vps_id: string | null, 

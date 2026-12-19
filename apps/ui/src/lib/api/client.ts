@@ -231,28 +231,38 @@ async function send(
 			const echoed = response?.headers?.get(header);
 			const requestId = echoed && /^[a-f0-9]{32}$/.test(echoed) ? echoed : id;
 			const address = new URL(url, location.href);
+			// Ошибка разбора JSON может цитировать ячейку или ключ повтора. Для новых
+			// команд склада в журнале оставляем только маршрут, статус и время.
+			const privateStock =
+				path.startsWith('/stock/catalog/') ||
+				path.startsWith('/stock/load/') ||
+				path === '/stock/entries';
 			const parts = [
 				def?.message,
 				response ? 'HTTP ' + response.status : ru.support.noResponse,
-				method + ' ' + address.origin + address.pathname + address.search
+				method + ' ' + address.origin + address.pathname + (privateStock ? '' : address.search)
 			];
-			if (init.body instanceof Blob)
-				parts.push(
-					[
-						init.body instanceof File ? init.body.name : '',
-						init.body.type,
-						init.body.size + ' байт'
-					]
-						.filter(Boolean)
-						.join(' · ')
-				);
-			if (typeof init.body === 'string') {
-				const version = /"version"\s*:\s*(\d+)/.exec(init.body)?.[1];
-				if (version) parts.push('Отправлена версия ' + version);
+			if (privateStock) {
+				if (reason) parts.push('Не удалось передать или прочитать данные склада');
+			} else {
+				if (init.body instanceof Blob)
+					parts.push(
+						[
+							init.body instanceof File ? init.body.name : '',
+							init.body.type,
+							init.body.size + ' байт'
+						]
+							.filter(Boolean)
+							.join(' · ')
+					);
+				if (typeof init.body === 'string') {
+					const version = /"version"\s*:\s*(\d+)/.exec(init.body)?.[1];
+					if (version) parts.push('Отправлена версия ' + version);
+				}
+				if (reason) parts.push(reason);
+				else if (!response?.ok) parts.push(describeFailure(data));
+				else parts.push(describeResult(data, response));
 			}
-			if (reason) parts.push(reason);
-			else if (!response?.ok) parts.push(describeFailure(data));
-			else parts.push(describeResult(data, response));
 			const fallback = response?.headers?.get('X-MW-Support-Error') === '1';
 			if (fallback)
 				parts.push(

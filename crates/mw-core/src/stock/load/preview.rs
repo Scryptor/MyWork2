@@ -526,11 +526,9 @@ impl Context<'_> {
         requested: &Offer,
     ) -> Offer {
         let new = self.options.catalog && review.offer.is_none();
-        if new {
+        if new && self.create {
             review.similar = self.data.similar.get(&normalize_search(&row.name)).cloned();
-            if self.create {
-                review.allow(Action::Insert);
-            }
+            review.allow(Action::Insert);
         } else if let Some(offer) = &review.offer {
             review.differences = differences(row, review.price, offer);
             if self.edit && review.differences.is_some() {

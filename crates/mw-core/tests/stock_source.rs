@@ -673,3 +673,122 @@ async fn counts_unpacked_bytes_and_expanded_shared_strings() -> Result<(), CoreE
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn xlsx_can_discover_sheets_before_reading_an_oversized_first_sheet() -> Result<(), CoreError>
+{
+    let mut workbook = Workbook::new();
+    workbook
+        .add_worksheet()
+        .set_name("Старая")
+        .unwrap()
+        .write_string(0, 64, "Лишняя")
+        .unwrap();
+    workbook
+        .add_worksheet()
+        .set_name("Прайс")
+        .unwrap()
+        .write_string(0, 0, "Плата")
+        .unwrap();
+    let bytes = workbook.save_to_buffer().unwrap();
+    for t in cores().await {
+        let discovery = json!({"format":"xlsx","sheets_only":true});
+        let opts: StockSourceOptions = serde_json::from_value(discovery.clone()).unwrap();
+        let table = t
+            .core
+            .read_stock_source(&admin(), opts, bytes.clone())
+            .await?;
+        assert_eq!(
+            serde_json::to_value(table).unwrap(),
+            json!({
+                "sheets":["Старая","Прайс"],"options":discovery,"empty_rows":0,"rows":[]
+            })
+        );
+        assert_validation(
+            read(&t.core, Format::Xlsx, bytes.clone()).await,
+            &[("source", "too_many_columns")],
+        );
+        let opts = StockSourceOptions {
+            sheet: Some(1),
+            ..options(Format::Xlsx)
+        };
+        let table = t
+            .core
+            .read_stock_source(&admin(), opts, bytes.clone())
+            .await?;
+        assert_eq!(table.rows[0].cells[0].text, "Плата");
+        let invalid = serde_json::from_value(json!({"format":"csv","sheets_only":true})).unwrap();
+        assert_validation(
+            t.core
+                .read_stock_source(&admin(), invalid, b"a".to_vec())
+                .await,
+            &[("sheets_only", "invalid")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn xlsx_addresses_sheets_by_index_even_with_similar_names() -> Result<(), CoreError> {
+    let mut workbook = Workbook::new();
+    for name in ["Ёлка", "Елка", "Два  слова", "Два слова"] {
+        workbook
+            .add_worksheet()
+            .set_name(name)
+            .unwrap()
+            .write_string(0, 0, name)
+            .unwrap();
+    }
+    let bytes = workbook.save_to_buffer().unwrap();
+    for t in cores().await {
+        for (sheet, name) in [(1, "Елка"), (2, "Два  слова")] {
+            let opts = StockSourceOptions {
+                sheet: Some(sheet),
+                ..options(Format::Xlsx)
+            };
+            let table = t
+                .core
+                .read_stock_source(&admin(), opts, bytes.clone())
+                .await?;
+            assert_eq!(table.rows[0].cells[0].text, name);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn xlsx_limits_shared_strings_to_the_selected_sheet() -> Result<(), CoreError> {
+    let sheet =
+        r#"<worksheet><sheetData><row><c t="s"><v>300001</v></c></row></sheetData></worksheet>"#;
+    let strings = format!(
+        "<sst><si><t>{}</t></si>{}<si><t>Выбрана</t></si></sst>",
+        "x".repeat(16 * MIB + 1),
+        "<si/>".repeat(300_000)
+    );
+    let bytes = archive(REL, sheet, &[("xl/sharedStrings.xml", &strings)]);
+    for t in cores().await {
+        let table = read(&t.core, Format::Xlsx, bytes.clone()).await?;
+        assert_eq!(table.rows[0].cells[0].text, "Выбрана");
+        let invalid = sheet.replace("300001", "300002");
+        assert_validation(
+            read(
+                &t.core,
+                Format::Xlsx,
+                archive(REL, &invalid, &[("xl/sharedStrings.xml", "<sst/>")]),
+            )
+            .await,
+            &[("source", "invalid")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn quoted_single_column_csv_reports_row_limit_before_delimiter() {
+    for t in cores().await {
+        assert_validation(
+            read(&t.core, Format::Csv, "\"Плата, синяя\"\n".repeat(50_002)).await,
+            &[("source", "too_many_rows")],
+        );
+    }
+}

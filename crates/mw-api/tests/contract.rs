@@ -275,8 +275,16 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 200, "{ops:#?}");
+    assert_eq!(ops.len(), 208, "{ops:#?}");
     for expected in [
+        "POST /api/v1/stock/catalog/search",
+        "GET /api/v1/stock/catalog/suppliers",
+        "PATCH /api/v1/stock/catalog/{id}",
+        "PUT /api/v1/stock/catalog/{id}/link",
+        "POST /api/v1/stock/entries",
+        "POST /api/v1/stock/load/read",
+        "POST /api/v1/stock/load/preview",
+        "POST /api/v1/stock/load/apply",
         "GET /api/v1/reports/stock",
         "GET /api/v1/stock/{id}/returns",
         "POST /api/v1/stock/{id}/operations",
@@ -445,8 +453,9 @@ fn documented_operations_match_the_api_map() {
 
 #[test]
 fn response_schemas_require_every_property() {
-    // Тела ответов всегда содержат все поля (пустое значение — `null`); у запросов
-    // (`additionalProperties: false`) обязательность задаётся по смыслу поля.
+    // В обычных ответах пустое значение — null. Списки пропусков в разреженном
+    // предпросмотре фиксируем отдельно, чтобы не увеличивать ответ на 50 000 строк.
+    // У запросов (additionalProperties: false) обязательность задаётся по смыслу поля.
     let text = mw_api::openapi().to_json().unwrap();
     let api: serde_json::Value = serde_json::from_str(&text).unwrap();
     let mut problems = Vec::new();
@@ -466,8 +475,37 @@ fn response_schemas_require_every_property() {
             .map(String::as_str)
             .filter(|k| !required.contains(k))
             .collect();
-        if !missing.is_empty() {
-            problems.push(format!("{name}: {missing:?}"));
+        let optional: &[&str] = match name.as_str() {
+            "StockLoadExisting" => &[
+                "brand",
+                "category_path",
+                "color",
+                "device_type",
+                "model",
+                "name",
+                "part_type",
+                "price",
+            ],
+            "StockLoadReview" => &[
+                "allowed",
+                "choice",
+                "conflict_with",
+                "differences",
+                "duplicate_of",
+                "errors",
+                "item_name",
+                "item_price",
+                "matches",
+                "offer",
+                "price",
+                "similar",
+                "target",
+                "token",
+            ],
+            _ => &[],
+        };
+        if missing != optional {
+            problems.push(format!("{name}: {missing:?}, ожидалось {optional:?}"));
         }
     }
     assert!(
@@ -503,4 +541,62 @@ fn files_are_bytes_and_local_dates_have_no_utc_offset() {
     assert_eq!(at["format"], "local-date-time");
     assert!(at["pattern"].as_str().unwrap().ends_with('$'));
     assert!(!api.to_string().contains(r#""format":"date-time""#));
+}
+
+#[test]
+fn stock_load_has_strict_inputs_and_only_binary_read() {
+    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
+    let read = &doc["paths"]["/api/v1/stock/load/read"]["post"];
+    assert_eq!(
+        read["requestBody"]["content"]["application/octet-stream"]["schema"]["format"],
+        "binary"
+    );
+    let names: Vec<_> = read["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["format", "sheet", "sheets_only", "encoding", "delimiter"]
+    );
+    let types = &doc["components"]["schemas"];
+    for name in [
+        "StockOfferQuery",
+        "StockOfferPatch",
+        "StockOfferLink",
+        "StockItemRef",
+        "StockOfferRef",
+        "StockEntryCommand",
+        "StockLoadInput",
+        "StockLoadCell",
+        "StockLoadOptions",
+        "StockLoadRow",
+        "StockLoadChoice",
+        "StockLoadBatch",
+        "StockLoadBatchRow",
+        "StockSourceOptions",
+    ] {
+        assert_eq!(types[name]["additionalProperties"], false, "{name}");
+    }
+    for name in [
+        "StockLoadOfferChoice",
+        "StockLoadItemChoice",
+        "StockLoadCategoryChoice",
+    ] {
+        for action in types[name]["oneOf"].as_array().unwrap() {
+            if action.get("properties").is_some() {
+                assert_eq!(action["additionalProperties"], false, "{name}");
+            }
+        }
+    }
+    assert_eq!(
+        types["StockLoadBatch"]["properties"]["rows"]["maxItems"],
+        500
+    );
+    assert_eq!(
+        types["StockLoadInput"]["properties"]["rows"]["maxItems"],
+        50_000
+    );
 }

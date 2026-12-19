@@ -31,7 +31,9 @@ mod reports;
 mod setup;
 mod stock;
 mod stock_balances;
+mod stock_catalog;
 mod stock_categories;
+mod stock_load;
 mod stock_map;
 mod stock_operations;
 mod users;
@@ -54,6 +56,8 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         assignment_routes,
         client_routes,
         stock_routes,
+        stock_catalog_routes,
+        stock_load_routes,
         stock_category_routes,
         stock_balance_routes,
         stock_operation_routes,
@@ -137,6 +141,32 @@ fn file_routes() -> OpenApiRouter<AppState> {
             attachments::update_attachment,
             attachments::delete_attachment
         ))
+}
+
+#[inline(never)]
+fn stock_catalog_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(stock_catalog::list_stock_offers))
+        .routes(routes!(stock_catalog::stock_suppliers))
+        .routes(routes!(stock_catalog::update_stock_offer))
+        .routes(routes!(stock_catalog::set_stock_offer_link))
+        .routes(routes!(stock_catalog::create_stock_entry))
+}
+
+#[inline(never)]
+fn stock_load_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(stock_load::read_stock_source))
+                .layer(DefaultBodyLimit::max(stock_load::SOURCE_LIMIT)),
+        )
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(stock_load::preview_stock_load))
+                .layer(DefaultBodyLimit::max(stock_load::PREVIEW_LIMIT)),
+        )
+        .routes(routes!(stock_load::apply_stock_load))
 }
 
 /// Сведения о сервере, документ API, первичная настройка и вход.

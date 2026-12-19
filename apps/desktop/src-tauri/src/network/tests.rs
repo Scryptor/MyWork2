@@ -1124,3 +1124,84 @@ async fn vps_rechecks_root_and_ip_for_every_new_tls_channel() {
         task.await.unwrap();
     }
 }
+
+/// Настоящий путь из установленного интерфейса через HTTP на loopback и TLS до хоста.
+/// Превышение обычного лимита 1 МиБ разрешено только у чтения и предпросмотра.
+#[tokio::test]
+async fn stock_load_through_tls_workstation_respects_permissions_and_body_limits() {
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    for (_, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(dir.path().into());
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let reader = login_for_update(&core, "reader", &[Permission::StockView]).await;
+        let writer = login_for_update(
+            &core,
+            "writer",
+            &[Permission::StockView, Permission::StockCreate],
+        )
+        .await;
+        let host = Host::start(&core, dir.path(), dir.path(), 0, true)
+            .await
+            .unwrap();
+        let peer = Peer {
+            vps: None,
+            address: format!("127.0.0.1:{}", host.port),
+            pin: host.pin.clone(),
+        };
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/v1/stock/load", local.local_addr().unwrap());
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let ui = dir.path().to_owned();
+        let server = tokio::spawn(async move { relay::serve(local, &ui, peer, done).await });
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let read = |token: &str| {
+            client
+                .post(format!("{base}/read?format=csv&delimiter=semicolon"))
+                .bearer_auth(token)
+                .header("content-type", "application/octet-stream")
+        };
+        let denied = read(&reader).body("Экран;12,50").send().await.unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let csv = format!("Экран;12,50;{}", "x".repeat(1 << 20));
+        let reply = read(&writer).body(csv).send().await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let table: Value = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+        let cells = &table["rows"][0]["cells"];
+        assert_eq!(cells[2]["text"].as_str().unwrap().len(), 1 << 20);
+        let input = json!({
+            "options":{"catalog":false,"stock":true,"supplier":"","use_price":true},
+            "rows":[{"source_row":1,"name":cells[0]["text"],"price":cells[1]["text"]}]
+        });
+        let send = |path: &str| {
+            client
+                .post(format!("{base}/{path}"))
+                .bearer_auth(&writer)
+                .header("content-type", "application/json")
+                .body(format!("{input}{}", " ".repeat(1 << 20)))
+                .send()
+        };
+        let reply = send("preview").await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let preview: Value = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+        assert_eq!(preview["rows"][0]["item_price"], 1250);
+        let reply = send("apply").await.unwrap();
+        assert_eq!(reply.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let error: Value = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+        assert_eq!(error["code"], "bad_request");
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        host.stop().await;
+    }
+}

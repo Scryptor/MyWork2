@@ -21,6 +21,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub stock_operations: bool,
+    /// Доступны справочник поставщиков, импорт, создание копий и серий позиций.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub stock_catalog: bool,
     /// Постоянный идентификатор установки из мастера VPS.
     #[serde(default)]
     #[schema(required = true)]

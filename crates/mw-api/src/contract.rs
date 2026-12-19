@@ -109,6 +109,17 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::StockOriginalText::export_all(&cfg)?;
     mw_core::NewStockItem::export_all(&cfg)?;
     mw_core::StockItemPatch::export_all(&cfg)?;
+    mw_core::StockOfferQuery::export_all(&cfg)?;
+    mw_core::StockOfferPage::export_all(&cfg)?;
+    mw_core::StockOfferPatch::export_all(&cfg)?;
+    mw_core::StockOfferLink::export_all(&cfg)?;
+    mw_core::StockEntryCommand::export_all(&cfg)?;
+    mw_core::StockEntryResult::export_all(&cfg)?;
+    mw_core::StockSourceTable::export_all(&cfg)?;
+    mw_core::StockLoadInput::export_all(&cfg)?;
+    mw_core::StockLoadPreview::export_all(&cfg)?;
+    mw_core::StockLoadBatch::export_all(&cfg)?;
+    mw_core::StockLoadResult::export_all(&cfg)?;
     mw_core::StockSortField::export_all(&cfg)?;
     mw_core::StockSummary::export_all(&cfg)?;
     mw_core::StockCategories::export_all(&cfg)?;

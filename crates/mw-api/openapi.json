@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -10142,6 +10142,217 @@
         ]
       }
     },
+    "/api/v1/stock/catalog/search": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Поиск предложений поставщиков и просмотр связей позиции. Требуется право `stock_view`.",
+        "operationId": "list_stock_offers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockOfferQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Страница справочника",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockOfferPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/catalog/suppliers": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Непустые названия известных поставщиков. Требуется право `stock_view`.",
+        "operationId": "stock_suppliers",
+        "responses": {
+          "200": {
+            "description": "Названия поставщиков",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/catalog/{id}": {
+      "patch": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Изменение, скрытие или возврат предложения. Требуются `stock_view` и `stock_edit`.",
+        "operationId": "update_stock_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер предложения",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockOfferPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Предложение после правки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockOffer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/catalog/{id}/link": {
+      "put": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Привязка к существующей позиции или явная отвязка. Требуются `stock_view` и `stock_edit`.",
+        "operationId": "set_stock_offer_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер предложения",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockOfferLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Предложение с текущей связью",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockOffer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/categories": {
       "get": {
         "tags": [
@@ -10452,6 +10663,237 @@
                   "items": {
                     "type": "string"
                   }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/entries": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Создание позиции с возможностью привязать предложение. Требуются `stock_view` и\n`stock_create`. Повтор с тем же ключом и телом возвращает прежний результат.",
+        "operationId": "create_stock_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockEntryCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Номер созданной позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockEntryResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/load/apply": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Запись до 500 подтверждённых строк одной транзакцией, до 1 МиБ JSON.\nНужны `stock_view` и права на каждое действие, в том числе при повторе.\nПовтор с тем же ключом и телом возвращает прежний результат.",
+        "operationId": "apply_stock_load",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockLoadBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Счётчики и номера записей части",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockLoadResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/load/preview": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Проверка всей загрузки без записи, до 16 МиБ JSON.\nНужны `stock_view` и право добавления или изменения.",
+        "operationId": "preview_stock_load",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockLoadInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Решения и контрольные значения строк",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockLoadPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/load/read": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Вставка, CSV или XLSX без имени файла, до 8 МиБ. Список листов доступен\nотдельно с `sheets_only=true`. Нужны `stock_view` и право добавления или изменения.",
+        "operationId": "read_stock_source",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StockSourceFormat"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "description": "Номер листа в книге с нуля.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "sheets_only",
+            "in": "query",
+            "description": "Только названия листов XLSX, без чтения ячеек. Номер листа при этом не передают.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "encoding",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StockSourceEncoding"
+            }
+          },
+          {
+            "name": "delimiter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StockSourceDelimiter"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Исходная таблица до 16 МиБ или список листов XLSX",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockSourceTable"
                 }
               }
             }
@@ -20662,6 +21104,7 @@
         "required": [
           "cash_ledger",
           "stock_operations",
+          "stock_catalog",
           "vps_id",
           "app",
           "version",
@@ -20701,6 +21144,10 @@
           "setup_required": {
             "type": "boolean",
             "description": "Нужна ли начальная настройка: нет отметки «настроено» и в базе нет заказов, клиентов и импортов."
+          },
+          "stock_catalog": {
+            "type": "boolean",
+            "description": "Доступны справочник поставщиков, импорт, создание копий и серий позиций."
           },
           "stock_operations": {
             "type": "boolean",
@@ -21510,6 +21957,46 @@
         },
         "additionalProperties": false
       },
+      "StockEntryCommand": {
+        "type": "object",
+        "required": [
+          "item",
+          "request_key"
+        ],
+        "properties": {
+          "acknowledged_import_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Подтверждение закрытия отложенного переноса конкретного старого склада."
+          },
+          "item": {
+            "$ref": "#/components/schemas/NewStockItem"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/StockOfferRef",
+            "description": "Пропуск — создать без связи с предложением."
+          },
+          "request_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9-]+$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockEntryResult": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "StockImportSummary": {
         "type": "object",
         "description": "Итог переноса склада из прошлого импорта.",
@@ -21744,6 +22231,776 @@
         },
         "additionalProperties": false
       },
+      "StockItemRef": {
+        "type": "object",
+        "description": "Подтверждённая сотрудником версия складской позиции.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadAction": {
+        "type": "string",
+        "description": "Доступные варианты без пропуска. Связь и отдельное создание всегда требуют подтверждения.",
+        "enum": [
+          "insert",
+          "update",
+          "use_saved",
+          "create",
+          "create_separate",
+          "link"
+        ]
+      },
+      "StockLoadBatch": {
+        "type": "object",
+        "description": "Одна атомарная часть загрузки. Передаются только строки с действиями.",
+        "required": [
+          "load_id",
+          "request_key",
+          "batch_no",
+          "batch_count",
+          "options",
+          "rows"
+        ],
+        "properties": {
+          "acknowledged_import_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Подтверждение закрытия отложенного переноса при первом создании позиций."
+          },
+          "batch_count": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 50000,
+            "minimum": 1
+          },
+          "batch_no": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Номер части с единицы.",
+            "maximum": 50000,
+            "minimum": 1
+          },
+          "load_id": {
+            "type": "string",
+            "description": "Общий номер для группировки частей в журнале. Отличается от ключа повтора.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9-]+$"
+          },
+          "options": {
+            "$ref": "#/components/schemas/StockLoadOptions"
+          },
+          "request_key": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9-]+$"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadBatchRow"
+            },
+            "maxItems": 500,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadBatchRow": {
+        "type": "object",
+        "description": "Строка с конкретным выбором из предпросмотра и его контрольным значением.",
+        "required": [
+          "row",
+          "token"
+        ],
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/StockLoadRow"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadCategoryChoice": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StockLoadCell": {
+        "type": "object",
+        "description": "Признак назначенной ячейки. Для обычного текста запись можно опустить.",
+        "required": [
+          "field",
+          "kind"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/StockLoadField"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StockSourceCellKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadChoice": {
+        "type": "object",
+        "required": [
+          "offer",
+          "stock",
+          "category"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/StockLoadCategoryChoice"
+          },
+          "confirm_numeric_sku": {
+            "type": "boolean"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/StockLoadOfferChoice"
+          },
+          "stock": {
+            "$ref": "#/components/schemas/StockLoadItemChoice"
+          },
+          "use_saved": {
+            "type": "boolean",
+            "description": "Создать по сохранённым полям без обновления предложения."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadExisting": {
+        "type": "object",
+        "description": "Состояние до обновления. Пропущенный текст совпадает с полем исходной\nстроки после удаления пробелов по краям. Пропущенная цена означает отсутствие цены.",
+        "required": [
+          "id",
+          "version",
+          "link"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "category_path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "link": {
+            "$ref": "#/components/schemas/StockOfferLinkState"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part_type": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StockLoadField": {
+        "type": "string",
+        "enum": [
+          "name",
+          "sku",
+          "category_path",
+          "part_type",
+          "device_type",
+          "brand",
+          "model",
+          "color",
+          "price"
+        ]
+      },
+      "StockLoadInput": {
+        "type": "object",
+        "required": [
+          "options",
+          "rows"
+        ],
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/StockLoadOptions"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadRow"
+            },
+            "maxItems": 50000,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadIssue": {
+        "type": "object",
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "StockLoadItemChoice": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "skip"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "create"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "create_separate"
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "link"
+            ],
+            "properties": {
+              "link": {
+                "$ref": "#/components/schemas/StockItemRef"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StockLoadItemMatch": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "display_name",
+          "model",
+          "color",
+          "deleted"
+        ],
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StockLoadItemMatches": {
+        "type": "object",
+        "required": [
+          "total",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadItemMatch"
+            },
+            "maxItems": 5
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StockLoadOfferChoice": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "skip"
+            ]
+          },
+          {
+            "type": "string",
+            "enum": [
+              "insert"
+            ]
+          },
+          {
+            "type": "object",
+            "description": "Только непустые изменившиеся поля. Артикул меняют в справочнике.",
+            "required": [
+              "update"
+            ],
+            "properties": {
+              "update": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StockLoadField"
+                },
+                "description": "Только непустые изменившиеся поля. Артикул меняют в справочнике."
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StockLoadOfferMatch": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "StockLoadOfferMatches": {
+        "type": "object",
+        "required": [
+          "total",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadOfferMatch"
+            },
+            "maxItems": 5
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StockLoadOptions": {
+        "type": "object",
+        "required": [
+          "catalog",
+          "stock",
+          "supplier",
+          "use_price"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "boolean"
+          },
+          "category_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Общая категория применяется только к пустому пути."
+          },
+          "service_point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Пропуск или ноль — без точки."
+          },
+          "stock": {
+            "type": "boolean"
+          },
+          "supplier": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "use_price": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadPreview": {
+        "type": "object",
+        "required": [
+          "rows",
+          "summary",
+          "currency",
+          "pending_import_id"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "pending_import_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadReview"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/StockLoadSummary"
+          }
+        }
+      },
+      "StockLoadResult": {
+        "type": "object",
+        "required": [
+          "summary",
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadResultRow"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/StockLoadSummary"
+          }
+        }
+      },
+      "StockLoadResultRow": {
+        "type": "object",
+        "required": [
+          "source_row",
+          "offer_id",
+          "item_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Только новая позиция или явно подтверждённая цель привязки."
+          },
+          "offer_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Созданное, изменённое или привязанное предложение."
+          },
+          "source_row": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "StockLoadReview": {
+        "type": "object",
+        "required": [
+          "source_row",
+          "status"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadAction"
+            }
+          },
+          "choice": {
+            "$ref": "#/components/schemas/StockLoadChoice",
+            "description": "Только для выбранной строки. Все три действия разрешены до конкретного значения."
+          },
+          "conflict_with": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadField"
+            },
+            "description": "Что изменится при выборе соответствующих полей из строки."
+          },
+          "duplicate_of": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadIssue"
+            }
+          },
+          "item_name": {
+            "type": "string",
+            "description": "Итоговое наименование новой позиции, если отличается от исходного после trim."
+          },
+          "item_price": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Итоговая цена только при создании позиции."
+          },
+          "matches": {
+            "$ref": "#/components/schemas/StockLoadItemMatches"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/StockLoadExisting",
+            "description": "Точное действующее предложение до правки, с доступными сведениями о связи."
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Цена исходной строки в копейках, включая явно указанный ноль."
+          },
+          "similar": {
+            "$ref": "#/components/schemas/StockLoadOfferMatches",
+            "description": "У того же поставщика совпало наименование при другом ключе."
+          },
+          "source_row": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/StockLoadStatus"
+          },
+          "target": {
+            "$ref": "#/components/schemas/StockLoadItemMatch",
+            "description": "Подтверждённая действующая позиция, даже если её нет среди первых пяти."
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "StockLoadRow": {
+        "type": "object",
+        "required": [
+          "source_row",
+          "name"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "category_path": {
+            "type": "string"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLoadCell"
+            },
+            "maxItems": 9
+          },
+          "choice": {
+            "$ref": "#/components/schemas/StockLoadChoice",
+            "description": "Пропуск при первой проверке означает автоматический выбор."
+          },
+          "color": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part_type": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "source_row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Не меняется после удаления заголовка, пропусков и разбивки на части.",
+            "maximum": 50001,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockLoadStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "skipped",
+          "empty",
+          "invalid",
+          "duplicate",
+          "conflict",
+          "compare",
+          "hidden",
+          "linked",
+          "unchanged",
+          "no_access"
+        ]
+      },
+      "StockLoadSummary": {
+        "type": "object",
+        "required": [
+          "selected",
+          "insert_offers",
+          "update_offers",
+          "create_items",
+          "link_existing",
+          "skipped",
+          "empty"
+        ],
+        "properties": {
+          "create_items": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "empty": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "insert_offers": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "link_existing": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "selected": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Все строки без записи, включая пустые.",
+            "minimum": 0
+          },
+          "update_offers": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "StockLot": {
         "type": "object",
         "description": "Стоимость единицы фиксируется для этой партии и не меняет цену карточки.",
@@ -21789,6 +23046,326 @@
           "to": {
             "$ref": "#/components/schemas/StockCellRef",
             "description": "Куда."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockOffer": {
+        "type": "object",
+        "description": "Цена поставщика независима от цены позиции. Нулевая цена отличается от отсутствующей.",
+        "required": [
+          "id",
+          "supplier",
+          "sku",
+          "name",
+          "category_path",
+          "part_type",
+          "device_type",
+          "brand",
+          "model",
+          "color",
+          "price",
+          "link",
+          "hidden",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "category_path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "link": {
+            "$ref": "#/components/schemas/StockOfferLinkState"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part_type": {
+            "type": "string"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sku": {
+            "type": "string"
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StockOfferLink": {
+        "type": "object",
+        "required": [
+          "version",
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StockItemRef",
+                "description": "Укажите позицию для связи или явно передайте null для отвязки."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Версия предложения."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockOfferLinkState": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "free"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "version",
+              "display_name",
+              "kind"
+            ],
+            "properties": {
+              "display_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unavailable"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Сведения о позиции выдаются только в доступном сотруднику варианте."
+      },
+      "StockOfferPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockOffer"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StockOfferPatch": {
+        "type": "object",
+        "description": "Частичная правка предложения. Для изменения связи есть отдельная команда.",
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "category_path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part_type": {
+            "type": "string"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "null снимает цену."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sku": {
+            "type": "string"
+          },
+          "supplier": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockOfferQuery": {
+        "type": "object",
+        "description": "Поиск в справочнике и раздел «Поставщики» одной позиции.",
+        "required": [
+          "query",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "По умолчанию в списке только действующие, в карточке — также скрытые."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "stock_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "supplier": {
+            "type": "string",
+            "description": "Пропуск — все поставщики, пустая строка — «Без поставщика».",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockOfferRef": {
+        "type": "object",
+        "description": "Версия предложения, выбранного при создании позиции.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -22522,6 +24099,151 @@
           "quantity",
           "price"
         ]
+      },
+      "StockSourceCell": {
+        "type": "object",
+        "required": [
+          "column",
+          "text",
+          "kind"
+        ],
+        "properties": {
+          "column": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Столбец с нуля, включая промежуточные пустые.",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "description": "Обозначение валюты из числового формата Excel для последующей проверки цены."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StockSourceCellKind"
+          },
+          "text": {
+            "type": "string",
+            "description": "Содержимое до сопоставления полей. Числа Excel сохраняют десятичную запись."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockSourceCellKind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "formula",
+          "error",
+          "unsupported"
+        ]
+      },
+      "StockSourceDelimiter": {
+        "type": "string",
+        "enum": [
+          "semicolon",
+          "comma",
+          "tab"
+        ]
+      },
+      "StockSourceEncoding": {
+        "type": "string",
+        "enum": [
+          "utf8",
+          "windows1251"
+        ]
+      },
+      "StockSourceFormat": {
+        "type": "string",
+        "enum": [
+          "paste",
+          "csv",
+          "xlsx"
+        ]
+      },
+      "StockSourceOptions": {
+        "type": "object",
+        "description": "На входе достаточно формата. В ответе указаны применённые параметры.",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "delimiter": {
+            "$ref": "#/components/schemas/StockSourceDelimiter"
+          },
+          "encoding": {
+            "$ref": "#/components/schemas/StockSourceEncoding"
+          },
+          "format": {
+            "$ref": "#/components/schemas/StockSourceFormat"
+          },
+          "sheet": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Номер листа в книге с нуля.",
+            "minimum": 0
+          },
+          "sheets_only": {
+            "type": "boolean",
+            "description": "Только названия листов XLSX, без чтения ячеек. Номер листа при этом не передают."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockSourceRow": {
+        "type": "object",
+        "required": [
+          "source_row",
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockSourceCell"
+            }
+          },
+          "source_row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Номер исходной строки с единицы, до удаления заголовка и пустых строк.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockSourceTable": {
+        "type": "object",
+        "required": [
+          "sheets",
+          "options",
+          "empty_rows",
+          "rows"
+        ],
+        "properties": {
+          "empty_rows": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Пропуски до последней исходной строки включительно. В rows их нет.",
+            "minimum": 0
+          },
+          "options": {
+            "$ref": "#/components/schemas/StockSourceOptions"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockSourceRow"
+            }
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "StockSummary": {
         "type": "object",

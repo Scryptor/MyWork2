@@ -37,9 +37,18 @@ impl Core {
                 "Вставьте список или выберите непустой файл",
             ));
         }
+        if options.sheets_only == Some(true)
+            && (options.format != Format::Xlsx || options.sheet.is_some())
+        {
+            return Err(invalid(
+                "sheets_only",
+                "invalid",
+                "Для списка листов укажите формат XLSX без номера листа",
+            ));
+        }
         self.stock_source_gate
             .run(move || match options.format {
-                Format::Xlsx => xlsx::read(options.sheet.unwrap_or(0), &bytes),
+                Format::Xlsx => xlsx::read(options, &bytes),
                 Format::Csv | Format::Paste => read_text(options, &bytes),
             })
             .await?
@@ -125,6 +134,7 @@ fn read_text(options: StockSourceOptions, bytes: &[u8]) -> Result<StockSourceTab
     }
     let selected = StockSourceOptions {
         format: options.format,
+        sheets_only: None,
         sheet: None,
         encoding: Some(encoding),
         delimiter: Some(delimiter),
@@ -165,20 +175,30 @@ fn detect(text: &str) -> Result<Delimiter, CoreError> {
         [] if !text.contains([';', ',', '\t']) => Ok(Delimiter::Semicolon),
         // Первая строка с кодом или ценой может следовать после 16 имён.
         // Отдельный выбор не нужен, только если во всём файле один столбец.
-        [] if single_column == choices.len()
-            && choices.into_iter().all(|delimiter| {
-                scan(text, delimiter, usize::MAX)
-                    .is_ok_and(|layout| layout.records.iter().all(|&(_, width)| width == 1))
-            }) =>
-        {
-            Ok(Delimiter::Semicolon)
+        [] if single_column == choices.len() => {
+            let mut failed = Vec::new();
+            for delimiter in choices {
+                match scan(text, delimiter, usize::MAX) {
+                    Ok(layout) if layout.records.iter().any(|&(_, width)| width != 1) => {
+                        return Err(choose_delimiter());
+                    }
+                    Ok(_) => {}
+                    Err(error) => failed.push(error),
+                }
+            }
+            // Например, 50 002 имени в кавычках превысят предел при любом разделителе.
+            match failed.len() {
+                0 => Ok(Delimiter::Semicolon),
+                n if n == choices.len() => Err(failed.remove(0)),
+                _ => Err(choose_delimiter()),
+            }
         }
-        _ => Err(invalid(
-            "delimiter",
-            "required",
-            "Выберите разделитель столбцов CSV",
-        )),
+        _ => Err(choose_delimiter()),
     }
+}
+
+fn choose_delimiter() -> CoreError {
+    invalid("delimiter", "required", "Выберите разделитель столбцов CSV")
 }
 
 #[derive(Default)]

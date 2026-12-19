@@ -10,7 +10,8 @@ use zip::ZipArchive;
 
 use super::table::{
     MAX_CELLS, MAX_COLUMNS, MAX_TABLE_BYTES, Rows, StockSourceCellKind as Kind, StockSourceFormat,
-    StockSourceOptions, StockSourceTable, check_row, invalid, table_too_large, too_many_columns,
+    StockSourceOptions, StockSourceTable, check_row, invalid, table_too_large, too_many_cells,
+    too_many_columns,
 };
 use crate::CoreError;
 
@@ -278,7 +279,8 @@ fn workbook(parts: &Parts) -> Result<Workbook> {
         |path, node| {
             if let ("/workbook/sheets/sheet", Node::Start(tag)) = (path, node) {
                 let name = required(tag, "name")?;
-                if name.len() > 1024 || !names.insert(normalize_search(&name)) {
+                // Выбор по номеру. «Ёлка» и «Елка» могут быть разными листами книги.
+                if name.len() > 1024 || !names.insert(name.clone()) {
                     return Err(broken());
                 }
                 // У листа диаграммы тоже есть имя и связь. В выбор источника
@@ -335,20 +337,51 @@ fn append(value: &mut String, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn shared_strings(xml: &str) -> Result<Vec<String>> {
-    let mut strings = Vec::new();
+/// Общий словарь содержит также значения с остальных листов. Не копируем
+/// и не включаем в размер выбранной таблицы неиспользуемые строки.
+fn shared_strings(xml: &str, sheet: &str) -> Result<HashMap<u32, String>> {
+    let mut used = HashSet::new();
+    let mut shared = false;
     let mut value = String::new();
+    walk(sheet, "worksheet", |path, node| {
+        match (path, node) {
+            ("/worksheet/sheetData/row/c", Node::Start(tag)) => {
+                shared = attr(tag, "t")?.as_deref() == Some("s");
+                value.clear();
+            }
+            ("/worksheet/sheetData/row/c/f", Node::Start(_)) => shared = false,
+            ("/worksheet/sheetData/row/c/v", Node::Text(text)) if shared => {
+                append(&mut value, text)?;
+            }
+            ("/worksheet/sheetData/row/c", Node::End) if shared && !value.is_empty() => {
+                used.insert(parse_index(value.trim())?);
+                if used.len() > MAX_CELLS {
+                    return Err(too_many_cells());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let mut strings = HashMap::new();
+    let mut index = 0;
     let mut bytes = 0;
+    value.clear();
     walk(xml, "sst", |path, node| {
         match (path, node) {
-            ("/sst/si/t" | "/sst/si/r/t", Node::Text(text)) => append(&mut value, text)?,
+            ("/sst/si/t" | "/sst/si/r/t", Node::Text(text)) if used.contains(&index) => {
+                append(&mut value, text)?;
+            }
             ("/sst/si", Node::End) => {
-                let text = excel_text(std::mem::take(&mut value))?;
-                bytes += text.len();
-                if bytes > MAX_TABLE_BYTES || strings.len() >= MAX_CELLS {
-                    return Err(table_too_large());
+                if used.contains(&index) {
+                    let text = excel_text(std::mem::take(&mut value))?;
+                    bytes += text.len();
+                    if bytes > MAX_TABLE_BYTES {
+                        return Err(table_too_large());
+                    }
+                    strings.insert(index, text);
                 }
-                strings.push(text);
+                index += 1;
             }
             _ => {}
         }
@@ -595,7 +628,7 @@ impl Cell {
         rows: &mut Rows,
         row: u32,
         column: u32,
-        strings: &[String],
+        strings: &HashMap<u32, String>,
         styles: &Styles,
     ) -> Result<()> {
         if let Some(formula) = self.formula {
@@ -611,8 +644,8 @@ impl Cell {
         }
         let (kind, currency) = match self.data_type.as_str() {
             "s" => {
-                let index = parse_index(value.trim())? as usize;
-                let text = strings.get(index).ok_or_else(broken)?;
+                let index = parse_index(value.trim())?;
+                let text = strings.get(&index).ok_or_else(broken)?;
                 return rows.push(row, column, Kind::Text, text, None);
             }
             "inlineStr" | "str" => {
@@ -632,7 +665,7 @@ impl Cell {
 
 fn worksheet(
     xml: &str,
-    strings: &[String],
+    strings: &HashMap<u32, String>,
     styles: &Styles,
     options: StockSourceOptions,
     sheets: Vec<String>,
@@ -751,9 +784,18 @@ fn worksheet(
     rows.finish(options, sheets, row)
 }
 
-pub(super) fn read(index: u32, bytes: &[u8]) -> Result<StockSourceTable> {
+pub(super) fn read(options: StockSourceOptions, bytes: &[u8]) -> Result<StockSourceTable> {
     let mut parts = unpack(bytes)?;
     let book = workbook(&parts)?;
+    if options.sheets_only == Some(true) {
+        let options = StockSourceOptions {
+            format: StockSourceFormat::Xlsx,
+            sheets_only: Some(true),
+            ..Default::default()
+        };
+        return Rows::default().finish(options, book.sheets, 0);
+    }
+    let index = options.sheet.unwrap_or(0);
     let path = book
         .paths
         .get(index as usize)
@@ -767,7 +809,7 @@ pub(super) fn read(index: u32, bytes: &[u8]) -> Result<StockSourceTable> {
         .transpose()?
         .unwrap_or_default();
     let strings = strings
-        .map(|s| shared_strings(&s))
+        .map(|s| shared_strings(&s, &sheet))
         .transpose()?
         .unwrap_or_default();
     let options = StockSourceOptions {

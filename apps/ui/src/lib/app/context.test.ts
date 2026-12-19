@@ -8,6 +8,7 @@ import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js'
 
 const SERVER: ServerInfo = {
 	stock_operations: true,
+	stock_catalog: true,
 	cash_ledger: true,
 	vps_id: null,
 	app: 'mw',
@@ -35,6 +36,20 @@ afterEach(() => {
 });
 
 describe('app context', () => {
+	it('справочник требует явной поддержки сервера и работает независимо от кассы', () => {
+		app.set(data({ server: { ...SERVER, cash_ledger: false, stock_operations: false } }));
+		expect(app.stockCatalogSupported).toBe(true);
+		const old = { ...SERVER };
+		Reflect.deleteProperty(old, 'stock_catalog');
+		app.set(data({ server: old }));
+		expect(app.stockCatalogSupported).toBe(false);
+		Reflect.set(old, 'stock_catalog', 'true');
+		app.set(data({ server: old }));
+		expect(app.stockCatalogSupported).toBe(false);
+		app.reset();
+		expect(app.stockCatalogSupported).toBe(false);
+	});
+
 	it('включает операции с деньгами только на сервере с поддержкой склада и кассы', () => {
 		app.set(data());
 		expect(app.stockOperationsSupported).toBe(true);

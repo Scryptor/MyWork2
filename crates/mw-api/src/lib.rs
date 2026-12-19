@@ -63,7 +63,7 @@ pub const API_VERSION: u32 = 1;
 pub const DEFAULT_PAGE_LIMIT: u64 = 50;
 /// Срок обычного запроса; столько же остановка сервера ждёт запросы, которые ещё идут.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Наибольший размер тела запроса.
+/// Размер тела обычного запроса. Чтение файлов и предпросмотр имеют свои пределы.
 const BODY_LIMIT: usize = 1 << 20;
 
 const API_DESCRIPTION: &str = "\
@@ -86,7 +86,7 @@ HTTP API учёта сервисного центра MyWork 3.
 **Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, \
 которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.
 
-**Версия записи.** Изменение заказов, клиентов, позиций склада, пользователей и ролей принимает параметр \
+**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр \
 `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. \
 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с \
 пользователями); причина — в `message`. Списание запчасти в заказ и её возврат \
@@ -98,10 +98,14 @@ HTTP API учёта сервисного центра MyWork 3.
 `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): \
 тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.
 В папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.
+Для чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, \
+`Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, \
+для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. \
+Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.
 
 **Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, \
 `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона \
-со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — тело больше 1 МиБ (файла — больше 25 МБ), 415), \
+со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), \
 `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), \
 `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), \
 `internal` (500).";
@@ -139,12 +143,20 @@ impl Modify for CommonDoc {
         }
 
         // utoipa не переносит deny_unknown_fields перечисления на объекты вариантов.
-        // В частности, пересылать payment с отложенным возвратом нельзя.
-        if let Some(RefOr::T(Schema::OneOf(operations))) =
-            components.schemas.get_mut("StockOperation")
-        {
+        // У вариантов с собственными полями разрешаем только эти поля.
+        for name in [
+            "StockOperation",
+            "StockLoadOfferChoice",
+            "StockLoadItemChoice",
+            "StockLoadCategoryChoice",
+        ] {
+            let Some(RefOr::T(Schema::OneOf(operations))) = components.schemas.get_mut(name) else {
+                continue;
+            };
             for variant in &mut operations.items {
-                if let RefOr::T(Schema::Object(object)) = variant {
+                if let RefOr::T(Schema::Object(object)) = variant
+                    && !object.properties.is_empty()
+                {
                     object.additional_properties =
                         Some(Box::new(AdditionalProperties::FreeForm(false)));
                 }

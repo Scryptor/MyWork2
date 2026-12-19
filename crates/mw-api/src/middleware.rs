@@ -215,7 +215,7 @@ pub(crate) async fn require_local_host(req: Request, next: Next) -> Response {
     }
 }
 
-/// Только маршруты загрузки вложений и логотипа принимают `application/octet-stream`.
+/// Только маршруты загрузки файлов принимают `application/octet-stream`.
 fn is_upload_route(req: &Request) -> bool {
     if req.method() == Method::PUT {
         return req.uri().path() == "/api/v1/settings/logo";
@@ -223,7 +223,10 @@ fn is_upload_route(req: &Request) -> bool {
     if req.method() != Method::POST {
         return false;
     }
-    if req.uri().path() == "/api/v1/mobile/photos" {
+    if matches!(
+        req.uri().path(),
+        "/api/v1/mobile/photos" | "/api/v1/stock/load/read"
+    ) {
         return true;
     }
     let path = req.uri().path();

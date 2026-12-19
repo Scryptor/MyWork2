@@ -100,6 +100,7 @@ describe('resetSession', () => {
 				api_version: 1,
 				cash_ledger: true,
 				stock_operations: true,
+				stock_catalog: true,
 				auth_required: true,
 				has_users: true,
 				setup_required: false,
@@ -124,6 +125,7 @@ describe('resetSession', () => {
 		expect(toast.items).toEqual([]);
 		expect(summary.current).toBeNull();
 		expect(() => app.me).toThrow();
+		expect(app.stockCatalogSupported).toBe(false);
 		expect(savedViews.list).toEqual([]);
 		expect(sent).toEqual(['x']);
 		stop();
