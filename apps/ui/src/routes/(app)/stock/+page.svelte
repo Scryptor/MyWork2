@@ -7,6 +7,7 @@
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { readStorage, writeStorage } from '#lib/design/storage.js';
+	import FileInput from '@lucide/svelte/icons/file-input';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import FolderTree from '@lucide/svelte/icons/folder-tree';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -46,6 +47,7 @@
 	import StockPointAssignmentDialog from '#lib/stock/StockPointAssignmentDialog.svelte';
 	import StockAddDialog from '#lib/stock/StockAddDialog.svelte';
 	import StockCatalogSheet from '#lib/stock/catalog/StockCatalogSheet.svelte';
+	import StockLoadSheet from '#lib/stock/load/StockLoadSheet.svelte';
 	import StockPanel from '#lib/stock/StockPanel.svelte';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import {
@@ -64,6 +66,7 @@
 	import { searchDevice } from '#lib/stock/compatibility.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -320,6 +323,7 @@
 	}
 
 	let adding = $state(false);
+	let importing = $state(false);
 	let selectedOffer = $state.raw<StockOffer | null>(null);
 	let catalogSheet = $state<StockCatalogSheet>();
 	let stockPanel = $state<StockPanel>();
@@ -330,6 +334,7 @@
 	$effect(() =>
 		onSessionReset(() => {
 			catalog = null;
+			importing = false;
 			selectedOffer = null;
 			sample = null;
 			adding = false;
@@ -372,6 +377,13 @@
 		void loadTree();
 		list.refresh();
 		stockCount.refresh();
+	}
+
+	function showAll() {
+		filter.cancel();
+		filter.text = '';
+		catalog = null;
+		navigate({ ...defaultStockView(), sort: view.sort }, null, false);
 	}
 
 	function created(item: { id: number }, again: boolean) {
@@ -561,9 +573,24 @@
 
 {#snippet addButton()}
 	{#if catalogSupported && tab === 'list'}
-		<Button class="catalog-entry" icon={BookOpen} onclick={() => (catalog = 'open')}
-			>{t.catalog.open}</Button
-		>
+		{#if display.phone && (canCreate || canEdit)}
+			<DropdownMenu
+				label="Ещё действия склада"
+				items={[
+					{ label: t.catalog.open, icon: BookOpen, onselect: () => (catalog = 'open') },
+					{ label: t.load.open, icon: FileInput, onselect: () => (importing = true) }
+				]}
+			>
+				{#snippet trigger(props)}
+					<Button {...props} aria-label="Ещё действия склада" iconEnd={ChevronDown}>Ещё</Button>
+				{/snippet}
+			</DropdownMenu>
+		{:else}
+			<Button icon={BookOpen} onclick={() => (catalog = 'open')}>{t.catalog.open}</Button>
+			{#if canCreate || canEdit}
+				<Button icon={FileInput} onclick={() => (importing = true)}>{t.load.open}</Button>
+			{/if}
+		{/if}
 	{/if}
 	{#if canCreate && tab === 'list'}
 		<Button variant="primary" aria-label={t.add} icon={Plus} onclick={() => add()}
@@ -650,7 +677,8 @@
 				{#if display.phone}
 					<div class="toolbar">{@render filterField()}</div>
 					{#if !view.deleted}<div class="toolbar mobile-actions">
-							{@render chips()}{@render addButton()}
+							{@render chips()}
+							<div class="phone-actions">{@render addButton()}</div>
 						</div>{/if}
 				{:else}
 					<div class="toolbar">
@@ -757,9 +785,35 @@
 			onchanged={() => stockPanel?.refreshOffers()}
 			visible={catalog === 'open'}
 			onclose={() => (catalog = null)}
+			onimport={() => (importing = true)}
 			onadd={addOffer}
 			onopenitem={openCatalogItem}
 			onshowdeleted={showDeleted}
+		/>
+	{/if}
+	{#if catalogSupported && importing}
+		<StockLoadSheet
+			{categories}
+			{preferredPoint}
+			categoryId={view.category || null}
+			onclose={() => (importing = false)}
+			onchanged={() => {
+				refreshStock();
+				stockPanel?.refreshOffers();
+			}}
+			onrefresh={async () => {
+				void loadTree();
+				void legacy.refresh();
+				try {
+					await app.refreshCatalogs();
+				} catch (e) {
+					toast.show({ message: errorReason(e), tone: 'danger' });
+				}
+			}}
+			onshowdeleted={showDeleted}
+			onopenitem={openCatalogItem}
+			oncatalog={() => (catalog = 'open')}
+			onallpoints={filtered ? showAll : undefined}
 		/>
 	{/if}
 	<StockPanel
@@ -970,7 +1024,13 @@
 		align-items: center;
 		gap: var(--space-3);
 	}
-	.phone .toolbar :global(.btn.catalog-entry) {
+	.phone-actions {
+		display: flex;
+		max-width: 100%;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.phone-actions :global(.btn) {
 		min-height: var(--touch-target);
 		max-width: 100%;
 		white-space: normal;

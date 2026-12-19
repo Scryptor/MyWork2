@@ -14,10 +14,12 @@ import { stockItem } from '../places.test-helper.js';
 import { create, free, insert, preview, ready, table } from './fixtures.test-helper.js';
 import StockLoadSheet from './StockLoadSheet.svelte';
 
-vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn() }));
+const beforeNavigate = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), beforeNavigate }));
 vi.mock('$app/state', () => ({ navigating: { to: null } }));
 const api = vi.hoisted(() => ({
 	readStockSource: vi.fn(),
+	applyStockLoad: vi.fn(),
 	previewStockLoad: vi.fn(),
 	stockSuppliers: vi.fn(),
 	watchListChanges: vi.fn(),
@@ -39,7 +41,13 @@ beforeEach(() => {
 });
 
 function show(preferredPoint?: number | null) {
-	const calls = { onclose: vi.fn(), onconfirm: vi.fn(), onshowdeleted: vi.fn() };
+	const calls = {
+		onclose: vi.fn(),
+		onchanged: vi.fn(),
+		onopenitem: vi.fn(),
+		oncatalog: vi.fn(),
+		onshowdeleted: vi.fn()
+	};
 	render(
 		StockLoadSheet,
 		{ ...calls, categories: data.categories, categoryId: 2, preferredPoint },
@@ -75,7 +83,7 @@ function book() {
 }
 
 it('Простая вставка одного столбца, Enter и возврат к настройкам без потери выбора', async () => {
-	const c = show();
+	show();
 	expect(check('В справочник')).toBeChecked();
 	expect(check('На склад')).not.toBeChecked();
 	api.readStockSource.mockResolvedValue(table([['Чёрный, OLED'], ['Белый']]));
@@ -108,9 +116,9 @@ it('Простая вставка одного столбца, Enter и возв
 	await press('Проверить строки');
 	await screen.findByRole('button', { name: 'Импортировать 1 строку' });
 	expect(api.previewStockLoad.mock.calls[1]![0].rows[1].choice.offer).toBe('skip');
-	expect(c.onconfirm).not.toHaveBeenCalled();
+	expect(api.applyStockLoad).not.toHaveBeenCalled();
 	await press('Импортировать 1 строку');
-	expect(c.onconfirm.mock.calls[0]![0].rows).toStrictEqual([
+	expect(api.applyStockLoad.mock.calls[0]![0].rows).toStrictEqual([
 		{ row: { source_row: 1, name: 'Чёрный, OLED', choice: insert }, token: 'проверено-1' }
 	]);
 });
@@ -412,7 +420,7 @@ it('Непустые отличия показывают старую и нул�
 });
 
 it('Из совпадений можно выбрать другую действующую позицию с версией через поиск', async () => {
-	const c = await reviewFile(
+	await reviewFile(
 		preview(
 			ready(2, {
 				allowed: ['insert', 'create_separate', 'link'],
@@ -445,7 +453,7 @@ it('Из совпадений можно выбрать другую дейст�
 	await press(/Связать с арт. 41/);
 	expect(api.listStock.mock.lastCall![0]).toMatchObject({ as_text: true, query: 'Другой' });
 	expect(api.previewStockLoad).toHaveBeenCalledTimes(1);
-	expect(c.onconfirm).not.toHaveBeenCalled();
+	expect(api.applyStockLoad).not.toHaveBeenCalled();
 	await press('Проверить снова');
 	expect(api.previewStockLoad.mock.calls[1]![0].rows[0].choice).toMatchObject({
 		offer: 'insert',
@@ -546,7 +554,7 @@ it('Отзыв права изменения прерывает проверку
 	pending.resolve(preview(ready(1)));
 	access();
 	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-	expect(c.onconfirm).not.toHaveBeenCalled();
+	expect(api.applyStockLoad).not.toHaveBeenCalled();
 });
 
 it('Архивирование выбранной точки закрывает подтверждение до явного выбора на первом шаге', async () => {
@@ -582,12 +590,17 @@ it('До ответа подтверждения двойной щелчок н�
 	api.previewStockLoad.mockResolvedValue(preview(ready(1)));
 	const pending = Promise.withResolvers<void>();
 	const c = show();
-	c.onconfirm.mockReturnValue(pending.promise);
+	api.applyStockLoad.mockReturnValue(pending.promise);
 	await paste('A');
 	await press('Проверить строки');
 	const confirm = await screen.findByRole('button', { name: 'Импортировать 1 строку' });
 	await userEvent.dblClick(confirm);
-	expect(c.onconfirm).toHaveBeenCalledTimes(1);
+	expect(api.applyStockLoad).toHaveBeenCalledTimes(1);
+	await press('Закрыть');
+	const cancel = vi.fn();
+	beforeNavigate.mock.calls[0]![0]({ cancel, to: null, willUnload: true });
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(c.onclose).not.toHaveBeenCalled();
 	pending.resolve();
 });
 
@@ -602,6 +615,8 @@ it('Точную связь с удалённой позицией видит т
 	);
 	await press(/^Строка 2,/);
 	await press(/Удалённые.*418/);
+	const alert = within(await screen.findByRole('alertdialog'));
+	await userEvent.click(alert.getByRole('button', { name: 'Закрыть форму' }));
 	expect(c.onshowdeleted).toHaveBeenCalledWith(418);
 	expect(screen.queryByRole('button', { name: 'Найти на складе' })).toBeNull();
 });
@@ -703,3 +718,153 @@ it('Смена точки, категории и переноса цены со�
 	]);
 	expect(api.readStockSource).toHaveBeenCalledTimes(1);
 });
+
+it('Явное подтверждение переноса, ответ потерян, закрытие с предупреждением, точный повтор и переход к позиции', async () => {
+	const checked = preview(ready(2, { choice: create, item_price: 0 }));
+	checked.pending_import_id = 33;
+	api.applyStockLoad.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({
+		summary: checked.summary,
+		rows: [{ source_row: 2, offer_id: 11, item_id: 42 }]
+	});
+	const c = await reviewFile(checked);
+	expect(screen.getByText(/После добавления позиций/)).toBeVisible();
+	expect(button('Только в справочник')).toBeVisible();
+	expect(button('Импортировать 1 строку')).toBeDisabled();
+	await userEvent.click(check(/без переноса старого склада/));
+	await press('Импортировать 1 строку');
+	expect(api.applyStockLoad.mock.calls[0]![0].acknowledged_import_id).toBe(33);
+	await screen.findByRole('button', { name: /Повторить/ });
+	expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
+	await press('Закрыть');
+	const warning = within(await screen.findByRole('alertdialog'));
+	expect(warning.getByText(/журнал/)).toBeVisible();
+	await userEvent.click(warning.getByRole('button', { name: 'Отмена' }));
+	await press(/Повторить/);
+	expect(api.applyStockLoad.mock.calls[1]![0]).toEqual(api.applyStockLoad.mock.calls[0]![0]);
+	await press(/Открыть позицию.*42/);
+	expect(c.onopenitem).toHaveBeenCalledWith(42);
+	expect(c.onchanged).toHaveBeenCalled();
+});
+it('Проверка остатка после конфликта не повторяет первую часть, смена точки и возврат не сбрасывают ограничение', async () => {
+	const lines = Array.from({ length: 501 }, (_, i) => ['Позиция ' + i]);
+	const parts = lines.map((_, i) => ready(i + 2, { choice: create, item_price: 0 }));
+	const c = show();
+	api.readStockSource.mockResolvedValue(table([['Товар'], ...lines], { format: 'xlsx', sheet: 0 }));
+	api.previewStockLoad
+		.mockResolvedValueOnce(preview(...parts))
+		.mockResolvedValue(preview(parts[500]!));
+	api.applyStockLoad
+		.mockResolvedValueOnce({
+			summary: preview(...parts.slice(0, 500)).summary,
+			rows: parts
+				.slice(0, 500)
+				.map((r) => ({ source_row: r.source_row, offer_id: r.source_row, item_id: r.source_row }))
+		})
+		.mockRejectedValueOnce(invalid('rows', 'stale', 'Данные изменились'))
+		.mockResolvedValueOnce({
+			summary: preview(parts[500]!).summary,
+			rows: [{ source_row: 502, offer_id: 801, item_id: 1024 }]
+		});
+	await userEvent.click(check('На склад'));
+	await file();
+	await screen.findByRole('combobox', { name: 'Лист' });
+	expect(check('Первая строка — заголовки')).toBeChecked();
+	await press('Проверить строки');
+	await screen.findByRole('button', { name: 'Импортировать 501 строку' });
+	expect(screen.getByText(/2 части/)).toBeVisible();
+	await press('Импортировать 501 строку');
+	await screen.findByText(/Подтверждено 500/);
+	expect(c.onchanged).toHaveBeenCalled();
+	await press(/Проверить оставшиеся/);
+	await screen.findByRole('button', { name: 'Импортировать 1 строку' });
+	expect(
+		api.previewStockLoad.mock.calls[1]![0].rows.map((r: { source_row: number }) => r.source_row)
+	).toEqual([502]);
+	await press('Назад');
+	expect(screen.queryByRole('radio', { name: 'Выбрать файл' })).toBeNull();
+	await choose('Точка', 'Без точки');
+	await press('Проверить строки');
+	expect(api.previewStockLoad.mock.calls[2]![0].rows).toHaveLength(1);
+	await press('Импортировать 1 строку');
+	await screen.findByText(/Подтверждено 501/);
+	expect(api.applyStockLoad.mock.calls[2]![0].rows).toHaveLength(1);
+	expect(button('Готово')).toBeVisible();
+}, 15000);
+
+it('Отложенный перенос в режиме только на склад переключает назначения, возвращает код и сохраняет исправления', async () => {
+	const checked = preview(ready(2, { choice: { ...create, offer: 'skip' }, item_price: 125050 }));
+	checked.pending_import_id = 9;
+	api.readStockSource.mockResolvedValue(book());
+	api.previewStockLoad
+		.mockResolvedValueOnce(checked)
+		.mockResolvedValueOnce(checked)
+		.mockResolvedValue(preview(ready(2)));
+	show();
+	await userEvent.click(check('На склад'));
+	await userEvent.click(check('В справочник'));
+	await file();
+	await screen.findByText('D-031');
+	await press('Проверить строки');
+	await press(/^Строка 2,/);
+	await press('Исправить строку');
+	const edit = within(await screen.findByRole('dialog', { name: 'Строка 2' }));
+	await userEvent.type(edit.getByRole('textbox', { name: 'Наименование' }), ' S2');
+	await userEvent.click(edit.getByRole('button', { name: 'Применить исправления' }));
+	await press('Проверить снова');
+	await press('Только в справочник');
+	await screen.findByRole('button', { name: 'Импортировать 1 строку' });
+	expect(api.previewStockLoad.mock.calls[2]![0]).toEqual({
+		options: { catalog: true, stock: false, supplier: '', use_price: false },
+		rows: [{ source_row: 2, name: 'Дисплей S2', price: '1250,50', sku: 'D-031' }]
+	});
+	expect(api.applyStockLoad).not.toHaveBeenCalled();
+	await press('Назад');
+	expect(check('На склад')).not.toBeChecked();
+	expect(check('В справочник')).toBeChecked();
+});
+
+it.each([8, 9])(
+	'Только в справочник сверяет отметку обновления цены с версией предложения %s',
+	async (version) => {
+		const old = { ...free, price: 45000 };
+		const compare = {
+			offer: old,
+			price: 125050,
+			differences: ['price'] as ['price'],
+			allowed: ['update', 'create', 'use_saved'] as ['update', 'create', 'use_saved']
+		};
+		await reviewFile(preview({ source_row: 2, status: 'compare', ...compare }));
+		await press(/^Строка 2,/);
+		await userEvent.click(check(/Цена.*450.*→/));
+		await press('Обновить выбранные поля и создать');
+		const withStock = preview(
+			ready(2, { ...compare, choice: { ...create, offer: { update: ['price'] } }, item_price: 0 })
+		);
+		withStock.pending_import_id = 91;
+		api.previewStockLoad.mockResolvedValueOnce(withStock).mockResolvedValueOnce(
+			preview(
+				ready(2, {
+					...compare,
+					offer: { ...old, version, price: version === 8 ? 45000 : 65000 },
+					choice: { ...insert, offer: { update: ['price'] } }
+				})
+			)
+		);
+		await press('Проверить снова');
+		await press('Только в справочник');
+		expect(api.previewStockLoad.mock.calls[2]![0]).toMatchObject({
+			options: { catalog: true, stock: false },
+			rows: [{ choice: { offer: { update: ['price'] }, stock: 'skip' } }]
+		});
+		expect(api.applyStockLoad).not.toHaveBeenCalled();
+		if (version === 8) {
+			expect(button('Импортировать 1 строку')).toBeEnabled();
+			expect(check(/Цена.*450.*→/)).toBeChecked();
+		} else {
+			expect(screen.queryByRole('button', { name: /Импортировать/ })).toBeNull();
+			expect(button('Проверить снова')).toBeEnabled();
+			expect(check(/Цена.*650.*→/)).not.toBeChecked();
+			expect(screen.getByText(/Предложение изменилось. Сверьте/)).toBeVisible();
+		}
+	}
+);

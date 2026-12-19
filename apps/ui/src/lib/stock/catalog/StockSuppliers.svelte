@@ -2,7 +2,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import Link2 from '@lucide/svelte/icons/link-2';
 	import Truck from '@lucide/svelte/icons/truck';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockOffer } from '$api/StockOffer';
 	import { app } from '#lib/app/context.svelte.js';
@@ -37,6 +37,26 @@
 	const canEdit = $derived(app.can('stock_edit'));
 	const results = catalogList(() => ({ query: '', stock_item_id: id }), offersPage);
 	const list = $derived(results.list);
+	// Смена связей отражается в журнале без обновления версии карточки.
+	// Новая страница и смена сортировки не означают появления связи.
+	let previous: { id: number; total: number; ids: number[] } | undefined;
+	$effect(() => {
+		if (list.loading || list.error) return;
+		const next = {
+			id,
+			total: list.total,
+			ids: list.rows.map((row) => row.id).sort((a, b) => a - b)
+		};
+		if (
+			previous?.id === id &&
+			(previous.total !== next.total ||
+				(previous.ids.length === next.ids.length &&
+					previous.ids.some((value, i) => value !== next.ids[i])))
+		) {
+			untrack(() => onchanged?.());
+		}
+		previous = next;
+	});
 	let expanded = $state(false);
 	let choosing = $state.raw<StockItem | null>(null);
 	let command = $state.raw<OfferAction | null>(null);
@@ -65,7 +85,6 @@
 		command = null;
 		choosing = null;
 		refresh();
-		onchanged?.();
 	}
 </script>
 

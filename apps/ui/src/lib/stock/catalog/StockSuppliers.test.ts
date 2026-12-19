@@ -161,3 +161,30 @@ it('после правки в справочнике без подписки о
 	expect(p.editor.current.note).toBe('Моя правка');
 	expect(button('Поставщики')).toHaveAttribute('aria-expanded', 'true');
 });
+
+it('событие соседнего рабочего места обновляет историю только при изменении состава связей, черновик остаётся', async () => {
+	const p = { ...props(), onchanged: vi.fn() };
+	render(StockSuppliers, p, { wrapper: Tooltip.Provider });
+	await userEvent.click(button('Поставщики'));
+	await screen.findByText('Модуль Galaxy A52 OLED');
+	p.editor.autosave.edit('note', 'Правка на первом компьютере');
+	const refresh = api.watchListChanges.mock.calls[0]![1];
+	api.listStockOffers.mockResolvedValue(
+		offers(offer({ link: live, version: 8, name: 'Изменённое имя' }))
+	);
+	refresh();
+	await screen.findByText('Изменённое имя');
+	expect(p.onchanged).not.toHaveBeenCalled();
+	api.listStockOffers.mockResolvedValue(
+		offers(offer({ id: 42, link: live, name: 'Другое предложение' }))
+	);
+	refresh();
+	await screen.findByText('Другое предложение');
+	expect(p.onchanged).toHaveBeenCalledTimes(1);
+	api.listStockOffers.mockResolvedValue(offers());
+	refresh();
+	await screen.findByText('Нет предложений');
+	expect(p.onchanged).toHaveBeenCalledTimes(2);
+	expect(p.editor.current.note).toBe('Правка на первом компьютере');
+	expect(api.watchListChanges).toHaveBeenCalledTimes(1);
+});

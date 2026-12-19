@@ -25,12 +25,14 @@
 
 	let {
 		source,
+		remaining = false,
 		categories,
 		suppliers,
 		supplierError,
 		retrySuppliers
 	}: {
 		source: LoadSource;
+		remaining?: boolean;
 		categories: StockCategory[];
 		suppliers: string[];
 		supplierError: boolean;
@@ -61,141 +63,152 @@
 	let drop = $state<FileDrop>();
 </script>
 
-<div class="stock-load-line modes">
-	<SegmentedControl label="Источник" options={modeChoices} bind:value={source.mode} />
-	<div class="targets">
-		<span class="stock-load-muted">Куда добавить</span>
-		<Checkbox
-			label={t.catalog}
-			bind:checked={source.catalog}
-			disabled={!source.stock || !canCreate}
-		/>
-		<Checkbox label={t.stock} bind:checked={source.stock} disabled={!source.catalog} />
-	</div>
-</div>
-{#if !canCreate}
-	<div class="stock-load-muted stock-load-note">
-		<Info size={16} aria-hidden="true" />Можно обновлять предложения и связывать их с существующими
-		позициями. Для добавления нужно право создания.
-	</div>
-{/if}
-<div class="settings" class:paste={source.mode === 'paste'}>
-	{#if source.mode === 'paste'}
-		<Textarea
-			label="Список наименований"
-			placeholder="Дисплей iPhone 13, чёрный&#10;Модуль Galaxy A52 OLED"
-			minRows={5}
-			maxRows={7}
-			bind:value={source.text}
-			hint="По одному наименованию на строку. Столбцы разделяйте табуляцией, запятые останутся в названии."
-		/>
-	{:else}
-		<div class="file">
-			<!-- FileDrop с фильтром молча пропускает иной формат. Здесь показываем причину отказа. -->
-			<FileDrop
-				label="Файл CSV или XLSX"
-				accept=""
-				multiple={false}
-				paste={false}
-				showChoose={false}
-				bind:this={drop}
-				onfiles={(files) => source.pick(files[0]!)}
-			>
-				<div class="file-row">
-					<FileSpreadsheet size={20} aria-hidden="true" />
-					<div>
-						{#if source.file}
-							<strong>{source.file.name}</strong>
-							<div class="stock-load-muted">
-								{formatBytes(source.file.size)}{#if source.sheets.length}
-									· {countLabel(source.sheets.length, ['лист', 'листа', 'листов'])}{/if}
-							</div>
-						{:else}
-							<strong>CSV или XLSX до 8 МиБ</strong>
-							<div class="stock-load-muted">Перетащите сюда один файл</div>
-						{/if}
-					</div>
-					<Button variant="ghost" size="sm" onclick={() => drop?.open()}
-						>{source.file ? 'Заменить' : 'Обзор'}</Button
-					>
-				</div>
-			</FileDrop>
+{#if !remaining}
+	<div class="stock-load-line modes">
+		<SegmentedControl label="Источник" options={modeChoices} bind:value={source.mode} />
+		<div class="targets">
+			<span class="stock-load-muted">Куда добавить</span>
+			<Checkbox
+				label={t.catalog}
+				bind:checked={source.catalog}
+				disabled={!source.stock || !canCreate}
+			/>
+			<Checkbox label={t.stock} bind:checked={source.stock} disabled={!source.catalog} />
 		</div>
-		{#if source.sheets.length}
-			<Select
-				label="Лист"
-				items={source.sheets.map((label, value) => ({ value, label }))}
-				bind:value={
-					() => source.options.sheet ?? 0,
-					(v) => {
-						if (v !== null && v !== source.options.sheet)
-							source.reread({ format: 'xlsx', sheet: v });
-					}
-				}
-			/>
-		{:else if source.file && source.options.format === 'csv'}
-			<Select
-				label="Кодировка"
-				items={encodings}
-				placeholder="Автоматически"
-				bind:value={
-					() => source.options.encoding ?? null,
-					(v) => {
-						if (v) source.reread({ ...source.options, encoding: v });
-					}
-				}
-			/>
-			<Select
-				label="Разделитель"
-				items={delimiters}
-				placeholder="Автоматически"
-				bind:value={
-					() => source.options.delimiter ?? null,
-					(v) => {
-						if (v) source.reread({ ...source.options, delimiter: v });
-					}
-				}
-			/>
-		{/if}
+	</div>
+	{#if !canCreate}
+		<div class="stock-load-muted stock-load-note">
+			<Info size={16} aria-hidden="true" />Можно обновлять предложения и связывать их с
+			существующими позициями. Для добавления нужно право создания.
+		</div>
 	{/if}
-	{#if source.catalog}
-		<div class="supplier">
-			<Combobox
-				label={ru.stock.catalog.supplier}
-				placeholder={ru.stock.catalog.noSupplier}
-				items={suppliers.map((value) => ({ value }))}
-				bind:value={source.supplier}
-				error={source.longSupplier ? 'Введите не больше 200 знаков' : undefined}
+	<div class="settings" class:paste={source.mode === 'paste'}>
+		{#if source.mode === 'paste'}
+			<Textarea
+				label="Список наименований"
+				placeholder="Дисплей iPhone 13, чёрный&#10;Модуль Galaxy A52 OLED"
+				minRows={5}
+				maxRows={7}
+				bind:value={source.text}
+				hint="По одному наименованию на строку. Столбцы разделяйте табуляцией, запятые останутся в названии."
 			/>
-			{#if supplierError}
-				<span class="stock-load-note"
-					><TriangleAlert size={16} aria-hidden="true" />Не удалось загрузить список. Введите
-					поставщика вручную.</span
+		{:else}
+			<div class="file">
+				<!-- FileDrop с фильтром молча пропускает иной формат. Здесь показываем причину отказа. -->
+				<FileDrop
+					label="Файл CSV или XLSX"
+					accept=""
+					multiple={false}
+					paste={false}
+					showChoose={false}
+					bind:this={drop}
+					onfiles={(files) => source.pick(files[0]!)}
 				>
-				<Button size="sm" onclick={retrySuppliers}>{ru.common.retry}</Button>
+					<div class="file-row">
+						<FileSpreadsheet size={20} aria-hidden="true" />
+						<div>
+							{#if source.file}
+								<strong>{source.file.name}</strong>
+								<div class="stock-load-muted">
+									{formatBytes(source.file.size)}{#if source.sheets.length}
+										· {countLabel(source.sheets.length, ['лист', 'листа', 'листов'])}{/if}
+								</div>
+							{:else}
+								<strong>CSV или XLSX до 8 МиБ</strong>
+								<div class="stock-load-muted">Перетащите сюда один файл</div>
+							{/if}
+						</div>
+						<Button variant="ghost" size="sm" onclick={() => drop?.open()}
+							>{source.file ? 'Заменить' : 'Обзор'}</Button
+						>
+					</div>
+				</FileDrop>
+			</div>
+			{#if source.sheets.length}
+				<Select
+					label="Лист"
+					items={source.sheets.map((label, value) => ({ value, label }))}
+					bind:value={
+						() => source.options.sheet ?? 0,
+						(v) => {
+							if (v !== null && v !== source.options.sheet)
+								source.reread({ format: 'xlsx', sheet: v });
+						}
+					}
+				/>
+			{:else if source.file && source.options.format === 'csv'}
+				<Select
+					label="Кодировка"
+					items={encodings}
+					placeholder="Автоматически"
+					bind:value={
+						() => source.options.encoding ?? null,
+						(v) => {
+							if (v) source.reread({ ...source.options, encoding: v });
+						}
+					}
+				/>
+				<Select
+					label="Разделитель"
+					items={delimiters}
+					placeholder="Автоматически"
+					bind:value={
+						() => source.options.delimiter ?? null,
+						(v) => {
+							if (v) source.reread({ ...source.options, delimiter: v });
+						}
+					}
+				/>
 			{/if}
+		{/if}
+		{#if source.catalog}
+			<div class="supplier">
+				<Combobox
+					label={ru.stock.catalog.supplier}
+					placeholder={ru.stock.catalog.noSupplier}
+					items={suppliers.map((value) => ({ value }))}
+					bind:value={source.supplier}
+					error={source.longSupplier ? 'Введите не больше 200 знаков' : undefined}
+				/>
+				{#if supplierError}
+					<span class="stock-load-note"
+						><TriangleAlert size={16} aria-hidden="true" />Не удалось загрузить список. Введите
+						поставщика вручную.</span
+					>
+					<Button size="sm" onclick={retrySuppliers}>{ru.common.retry}</Button>
+				{/if}
+			</div>
+		{/if}
+	</div>
+	{#if source.reading}<span role="status">Читаем данные…</span>{/if}
+	{#if source.error}
+		<Callout tone="danger">
+			<div class="stock-load-note">
+				<TriangleAlert size={16} aria-hidden="true" />{source.error}
+			</div>
+			{#if source.retryable}<Button onclick={source.retry}>{ru.common.retry}</Button>{/if}
+		</Callout>
+	{/if}
+	{#if source.table?.rows.length}
+		<LoadColumns {source} />
+	{/if}
+	{#if !source.catalog}
+		<div class="stock-load-line stock-load-muted">
+			<span class="stock-load-note"
+				><Info size={16} aria-hidden="true" />Только на склад. Поставщик и его артикул не
+				сохранятся.</span
+			>
+			<Button variant="ghost" size="sm" onclick={() => (source.catalog = true)}
+				>Включить справочник</Button
+			>
 		</div>
 	{/if}
-</div>
-{#if source.reading}<span role="status">Читаем данные…</span>{/if}
-{#if source.error}
-	<Callout tone="danger">
-		<div class="stock-load-note"><TriangleAlert size={16} aria-hidden="true" />{source.error}</div>
-		{#if source.retryable}<Button onclick={source.retry}>{ru.common.retry}</Button>{/if}
-	</Callout>
-{/if}
-{#if source.table?.rows.length}
-	<LoadColumns {source} />
-{/if}
-{#if !source.catalog}
-	<div class="stock-load-line stock-load-muted">
-		<span class="stock-load-note"
-			><Info size={16} aria-hidden="true" />Только на склад. Поставщик и его артикул не сохранятся.</span
-		>
-		<Button variant="ghost" size="sm" onclick={() => (source.catalog = true)}
-			>Включить справочник</Button
-		>
-	</div>
+{:else}
+	<span class="stock-load-note stock-load-muted"
+		><Info size={16} aria-hidden="true" />
+		Проверяем только оставшиеся строки. Чтобы заменить список или файл, закройте форму и начните новый
+		импорт.</span
+	>
 {/if}
 {#if source.stock && canCreate}
 	<section class="stock-load-section">

@@ -416,3 +416,48 @@ it('Впервые найденное предложение после подт
 	expect(r.visible[0]!.changed).toBe(false);
 	expect(r.confirmedRows()[0]?.row.choice).toEqual(choice);
 });
+
+it('после частичной записи остаток сохраняет ручной выбор и сверяет версию предложения', async () => {
+	const review = createLoadReview();
+	const link = { ...insert, offer: 'skip' as const, stock: { link: { id: 8, version: 2 } } };
+	const line = ready(3, { choice: link, offer: free });
+	send
+		.mockResolvedValueOnce(preview(two, line))
+		.mockResolvedValueOnce(preview(two, line))
+		.mockResolvedValueOnce(preview({ ...line, offer: { ...free, version: 9 } }));
+	await review.check({ ...input, rows: [...input.rows, { source_row: 3, name: 'Плата' }] });
+	review.choose(3, link);
+	await review.check();
+	review.keepRemaining(new Set([3]));
+	expect(review.selection()).toBeUndefined();
+	await review.check();
+	expect(send.mock.calls[2]![0].rows).toEqual([{ source_row: 3, name: 'Плата', choice: link }]);
+	expect(review.visible[0]?.changed).toBe(true);
+	expect(review.selection()).toBeUndefined();
+});
+
+it('выключение склада оставляет только решение по предложению и сохраняет исходную версию для сверки', async () => {
+	const r = createLoadReview();
+	const choice = { ...create, offer: { update: ['price' as const] }, category: { id: 5 } };
+	const line = ready(2, { offer: free, choice });
+	send
+		.mockResolvedValueOnce(preview(line))
+		.mockResolvedValueOnce(preview(line))
+		.mockResolvedValueOnce(
+			preview(
+				ready(2, { offer: { ...free, version: 9 }, choice: { ...insert, offer: choice.offer } })
+			)
+		);
+	await r.check(input);
+	r.choose(2, choice);
+	await r.check();
+	r.updateOptions({ ...both, stock: false });
+	await r.check();
+	expect(send.mock.calls[2]![0].rows[0]?.choice).toEqual({
+		offer: choice.offer,
+		stock: 'skip',
+		category: 'auto'
+	});
+	expect(r.visible[0]?.changed).toBe(true);
+	expect(r.selection()).toBeUndefined();
+});

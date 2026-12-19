@@ -27,6 +27,7 @@ function show(...items: StockOffer[]) {
 	if (items.length) api.listStockOffers.mockResolvedValue(offers(...items));
 	const callbacks = {
 		onadd: vi.fn(),
+		onimport: vi.fn(),
 		onopenitem: vi.fn(),
 		onclose: vi.fn(),
 		onshowdeleted: vi.fn(),
@@ -89,6 +90,12 @@ it.each([
 	await screen.findByText(row.name);
 	const add = screen.queryByRole('button', { name: 'Добавить позицию' });
 	expect(!!add).toBe(create);
+	const load = screen.queryByRole('button', { name: 'Импорт' });
+	expect(!!load).toBe(create || edit);
+	if (load) {
+		await userEvent.click(load);
+		expect(p.onimport).toHaveBeenCalledTimes(1);
+	}
 	expect(!!screen.queryByRole('button', { name: 'Связать с позицией' })).toBe(edit);
 	expect(!!screen.queryByRole('button', { name: /Действия/ })).toBe(edit);
 	if (add) {
@@ -289,6 +296,7 @@ it('при сохранении в карточке без подписки пе
 		StockCatalogSheet,
 		{
 			onadd: vi.fn(),
+			onimport: vi.fn(),
 			onopenitem: vi.fn(),
 			onclose: vi.fn(),
 			visible: true

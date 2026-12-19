@@ -241,8 +241,11 @@ export function createLoadSource(
 		set stock(value: boolean) {
 			if (!value && !catalog) return;
 			stock = value;
-			if (!stock) usePrice = false;
-			change();
+			if (!stock) {
+				usePrice = false;
+				// При отключении склада сохраняем проверенные предложения и их версии.
+				settingsChanged();
+			} else change();
 		},
 		get supplier() {
 			return supplier;

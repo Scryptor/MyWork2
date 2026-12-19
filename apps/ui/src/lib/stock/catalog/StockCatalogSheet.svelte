@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BookOpen from '@lucide/svelte/icons/book-open';
+	import FileInput from '@lucide/svelte/icons/file-input';
 	import Search from '@lucide/svelte/icons/search';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { onDestroy, onMount } from 'svelte';
@@ -23,12 +24,14 @@
 	let {
 		visible = true,
 		onadd,
+		onimport,
 		onopenitem,
 		onshowdeleted,
 		onchanged,
 		onclose
 	}: {
 		visible?: boolean;
+		onimport?: () => void;
 		onadd: (offer: StockOffer) => void;
 		onopenitem: (id: number) => void;
 		onshowdeleted?: (id: number) => void;
@@ -143,6 +146,9 @@
 						? ru.common.loading
 						: countLabel(list.total, t.forms)}</span
 				>
+				{#if onimport && app.stockCatalogSupported && app.can('stock_view') && (app.can('stock_create') || canEdit)}
+					<Button icon={FileInput} onclick={onimport}>{ru.stock.load.open}</Button>
+				{/if}
 			</div>
 			<div>
 				{#each list.rows as offer (offer.id)}

@@ -296,10 +296,39 @@ export function createLoadReview() {
 			filter = 'all';
 			page = Math.floor(index / pageSize);
 		},
+		/** После частичной записи сохраняем исправления и ручные решения только у остатка.
+		 * Сверка новой версии предложения по-прежнему идёт с предыдущей проверкой. */
+		keepRemaining(numbers: ReadonlySet<number>) {
+			if (!input) return;
+			changed(lines.filter(({ row }) => numbers.has(row.source_row)));
+			input = { ...input, rows: input.rows.filter((row) => numbers.has(row.source_row)) };
+			positions.clear();
+			lines.forEach((line, i) => positions.set(line.row.source_row, i));
+			if (checked) checked = { ...checked, rows: lines.map((l) => l.review) };
+			emptyRows = 0;
+			page = 0;
+			filter = 'all';
+			search = '';
+		},
 		updateOptions(options: StockLoadOptions) {
 			if (!input) return;
+			const dropStock = input.options.stock && !options.stock;
 			input = { ...input, options };
-			changed(lines);
+			if (!dropStock) return changed(lines);
+			// Исключаем складское действие, сохраняя сверку ручных обновлений
+			// с версией предложения, которую видел сотрудник.
+			changed(
+				lines.map((line) => {
+					const choice = line.requested;
+					if (!choice) return line;
+					return withChoice(line, {
+						offer: choice.offer,
+						stock: 'skip',
+						category: 'auto',
+						...(choice.confirm_numeric_sku ? { confirm_numeric_sku: true } : {})
+					});
+				})
+			);
 		},
 		check,
 		cancel,
