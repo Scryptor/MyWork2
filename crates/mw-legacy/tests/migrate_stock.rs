@@ -156,6 +156,60 @@ async fn part_count(core: &Core) -> u64 {
     order_part::Entity::find().count(core.db()).await.unwrap()
 }
 
+async fn catalog_only(core: &Core) -> Result<mw_db::entity::stock_offer::Model, sea_orm::DbErr> {
+    use mw_db::entity::stock_offer;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    stock_offer::ActiveModel {
+        identity_kind: Set("name".into()),
+        identity_key: Set("плата".into()),
+        name: Set("Плата".into()),
+        name_key: Set("плата".into()),
+        search_text: Set("плата".into()),
+        created_at: Set(core.now()),
+        updated_at: Set(core.now()),
+        ..Default::default()
+    }
+    .insert(core.db())
+    .await
+}
+
+#[tokio::test]
+async fn catalog_needs_replacement_for_full_import() -> Res {
+    for t in cores().await {
+        catalog_only(&t.core).await?;
+        let check = mw_legacy::check_target(&t.core, false).await?.unwrap();
+        assert!(!check.ok);
+        assert_eq!(check.replace_required, t.label == "sqlite");
+        let err = LegacyError::TargetNotEmpty(t.core.import_target_state().await?);
+        for message in [check.problem.unwrap(), err.to_string()] {
+            assert!(message.contains("предложения поставщиков: 1"), "{message}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_does_not_block_deferred_stock_migration() -> Res {
+    for t in cores().await {
+        let data = tempfile::tempdir()?;
+        let core = with_data(&t.core, &data);
+        import_like_before_stock(&core, data.path()).await?;
+        let offer = catalog_only(&core).await?;
+        let state = core.legacy_stock_state(&admin()).await?;
+        assert!(state.available && !state.blocked_by_stock, "{}", t.label);
+        let summary = migrate_stock(&core, &admin()).await?;
+        assert_eq!(summary.stock_items, 4, "{}", t.label);
+        assert_eq!(
+            mw_db::entity::stock_offer::Entity::find()
+                .all(core.db())
+                .await?,
+            [offer]
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn state_offers_migration_only_when_stock_is_empty() -> Res {
     for (t, other) in cores().await.into_iter().zip(cores().await) {

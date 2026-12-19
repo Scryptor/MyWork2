@@ -11,6 +11,57 @@ use sea_orm::{EntityTrait, PaginatorTrait};
 use std::fs;
 
 #[tokio::test]
+async fn catalog_roundtrip() -> Result<(), CoreError> {
+    use mw_db::entity::{stock_entry_request, stock_offer};
+    use sea_orm::QueryOrder;
+
+    for (t, (backend, target)) in cores()
+        .await
+        .into_iter()
+        .zip(mw_db::testing::all_backends_up_to(0).await)
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("мастерская");
+        let package = dir.path().join("копия");
+        let server = dir.path().join("сервер");
+        fs::create_dir(&data).unwrap();
+        fs::create_dir(&server).unwrap();
+        let source = t.core.with_attachments_dir(data);
+        let author = make_master(&source, "Мария").await;
+        let item = catalog::item(&source).await?;
+        let first = catalog::offer(&source, "Вега", Some(item), false).await?;
+        let second = catalog::offer(&source, "Маяк", Some(item), true).await?;
+        let removed = catalog::offer(&source, "", None, false).await?;
+        stock_offer::Entity::delete_by_id(removed.id)
+            .exec(source.db())
+            .await?;
+        let request = catalog::request(&source, Some(author), item).await?;
+
+        source.export_workshop(&admin(), &package).await?;
+        let verified = Core::verify_transfer_package(&package).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&package.join("mywork.db"))).await?;
+        let copy = Core::open(db.clone(), t.clock.clone(), "UTC")
+            .await?
+            .with_attachments_dir(package);
+        copy.transfer_verified_workshop(&admin(), &target, &server, verified)
+            .await?;
+        let restored = Core::open(target.clone(), t.clock, "UTC").await?;
+        let offers = stock_offer::Entity::find().order_by_asc(stock_offer::Column::Id);
+        assert_eq!(offers.all(&target).await?, [first, second], "{backend}");
+        assert_eq!(
+            stock_entry_request::Entity::find().all(&target).await?,
+            [request],
+            "{backend}"
+        );
+        let next = catalog::offer(&restored, "", None, false).await?;
+        assert_eq!(next.id, removed.id + 1, "{backend}");
+        db.close().await?;
+        target.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn handoffs_survive_transfer() -> Result<(), CoreError> {
     use mw_db::entity::{audit_log, order_event_time, order_handoff};
     use sea_orm::QueryOrder;

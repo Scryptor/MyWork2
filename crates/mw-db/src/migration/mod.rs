@@ -54,6 +54,7 @@ mod m20261216_000001_stock_compatibility;
 mod m20261216_000002_partner_order_number;
 mod m20261217_000001_cash_ledger;
 mod m20261219_000001_stock_operations;
+mod m20261219_000002_stock_catalog;
 
 pub struct Migrator;
 
@@ -111,6 +112,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261216_000001_stock_compatibility::Migration),
             Box::new(m20261217_000001_cash_ledger::Migration),
             Box::new(m20261219_000001_stock_operations::Migration),
+            Box::new(m20261219_000002_stock_catalog::Migration),
         ]
     }
 }

@@ -938,4 +938,5 @@ pub async fn insert_dictionary_row(
     .id
 }
 
+pub mod catalog;
 pub mod settlements;

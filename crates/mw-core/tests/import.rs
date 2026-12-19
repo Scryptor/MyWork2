@@ -17,6 +17,62 @@ use mw_domain::warranty::WarrantyTerm;
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
 
 #[tokio::test]
+async fn catalog_replace() -> Result<(), CoreError> {
+    use mw_db::entity::{stock_entry_request, stock_offer};
+
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&dir.path().join("mywork.db")).await
+        } else {
+            t.core
+        };
+        let hidden = catalog::offer(&core, "", None, true).await?;
+        let state = core.import_target_state().await?;
+        assert_eq!(
+            (state.stock_items, state.stock_offers),
+            (0, 1),
+            "{}",
+            t.label
+        );
+        assert_validation(
+            core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
+                .await,
+            &[("database", "not_empty")],
+        );
+        assert_eq!(stock_offer::Entity::find().all(core.db()).await?, [hidden]);
+
+        let item = catalog::item(&core).await?;
+        catalog::offer(&core, "Вега", Some(item), false).await?;
+        let request = catalog::request(&core, None, item).await?;
+        let backup = dir.path().join("backups/before");
+        core.import_bundle(
+            &admin(),
+            sample_bundle(),
+            ImportMode::Replace {
+                backup_dir: backup.clone(),
+                attachments_dir: dir.path().join("attachments"),
+            },
+        )
+        .await?;
+        assert_eq!(stock_offer::Entity::find().count(core.db()).await?, 0);
+        assert_eq!(
+            stock_entry_request::Entity::find().count(core.db()).await?,
+            0
+        );
+        let snapshot = file_sqlite_core(&backup.join("mywork.db")).await;
+        assert_eq!(snapshot.import_target_state().await?.stock_offers, 2);
+        assert_eq!(
+            stock_entry_request::Entity::find()
+                .all(snapshot.db())
+                .await?,
+            [request]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn stock_operations_survive_export_and_are_cleared_on_replace() -> Result<(), CoreError> {
     use mw_db::entity::stock_operation;
     for t in cores().await {

@@ -86,6 +86,7 @@ fn existing(target: &ImportTarget) -> String {
         ("записи журнала", target.audit_entries),
         ("операции кассы", target.cash_entries),
         ("позиции склада", target.stock_items),
+        ("предложения поставщиков", target.stock_offers),
         ("поручения", target.assignments),
         ("закреплённые объявления", target.assignment_notices),
     ]

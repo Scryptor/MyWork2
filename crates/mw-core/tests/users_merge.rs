@@ -56,6 +56,30 @@ fn merge(target: &User, sources: &[&User], password: Option<&str>) -> MergeUsers
 }
 
 #[tokio::test]
+async fn catalog_request_follows_merged_author() -> Result<(), CoreError> {
+    use mw_db::entity::stock_entry_request;
+    use sea_orm::EntityTrait;
+
+    for t in cores().await {
+        let c = &t.core;
+        let keep = employee(c, "Пётр", "Мастер", "").await;
+        let duplicate = employee(c, "Петя", "Мастер", "").await;
+        let item = catalog::item(c).await?;
+        let mut expected = catalog::request(c, Some(duplicate.id), item).await?;
+        c.merge_users(&admin(), merge(&keep, &[&duplicate], None))
+            .await?;
+        expected.user_id = Some(keep.id);
+        assert_eq!(
+            stock_entry_request::Entity::find().all(c.db()).await?,
+            [expected],
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn merge_without_password_keeps_open_mode_and_combines_assignments() -> Result<(), CoreError>
 {
     for t in cores().await {

@@ -32,7 +32,7 @@ pub enum DatabaseKind {
 /// Режим импорта.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportMode {
-    /// Только в пустую базу (без клиентов, заказов, пользователей и записей журнала).
+    /// Только в пустую базу по правилам `ImportTarget::is_empty`.
     IntoEmpty,
     /// Заменить всё. До записи сохраняем копию базы в формате SQLite и вложения.
     Replace {
@@ -52,14 +52,15 @@ pub struct ImportTarget {
     pub cash_entries: u64,
     /// Позиции склада, и удалённые тоже: их номера заняты.
     pub stock_items: u64,
+    /// Включая скрытые предложения и предложения без привязки к позиции.
+    pub stock_offers: u64,
     pub assignments: u64,
     /// Непустые закреплённые объявления.
     pub assignment_notices: u64,
 }
 
 impl ImportTarget {
-    /// База считается пустой, если в ней нет ни клиентов, ни заказов, ни пользователей, ни журнала,
-    /// ни операций кассы, позиций склада, поручений и закреплённого объявления.
+    /// Полный импорт заменит и справочник предложений, даже если сам склад ещё пуст.
     pub fn is_empty(&self) -> bool {
         self.clients == 0
             && self.orders == 0
@@ -67,6 +68,7 @@ impl ImportTarget {
             && self.audit_entries == 0
             && self.cash_entries == 0
             && self.stock_items == 0
+            && self.stock_offers == 0
             && self.assignments == 0
             && self.assignment_notices == 0
     }

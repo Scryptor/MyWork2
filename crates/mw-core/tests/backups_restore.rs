@@ -247,6 +247,36 @@ async fn refusal(env: &Env) {
 }
 
 #[tokio::test]
+async fn catalog_survives_restore() -> Result<(), CoreError> {
+    use mw_db::entity::{stock_entry_request, stock_offer};
+
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let item = catalog::item(&core).await?;
+        let offer = catalog::offer(&core, "Вега", Some(item), true).await?;
+        let request = catalog::request(&core, None, item).await?;
+        let backup = core.create_backup(&admin(), BackupKind::Manual).await?;
+        stock_offer::Entity::delete_many().exec(&db).await?;
+        stock_entry_request::Entity::delete_many().exec(&db).await?;
+        core.request_restore(&admin(), &backup.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        assert_eq!(stock_offer::Entity::find().all(&db).await?, [offer]);
+        assert_eq!(
+            stock_entry_request::Entity::find().all(&db).await?,
+            [request]
+        );
+        close(core, db).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn handoffs_survive_restore() -> Result<(), CoreError> {
     use mw_db::entity::{audit_log, order_handoff};
 

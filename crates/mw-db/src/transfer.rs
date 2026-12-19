@@ -45,6 +45,8 @@ fn tables() -> Vec<Table> {
         table(client_phone::Entity),
         table(stock_category::Entity),
         table(stock_item::Entity),
+        table(stock_offer::Entity),
+        table(stock_entry_request::Entity),
         table(stock_compatibility::Entity),
         table(stock_rack::Entity),
         table(stock_place::Entity),

@@ -5,7 +5,8 @@ use std::fmt;
 
 use mw_db::entity::{
     assignment, assignment_assignee, audit_log, legacy_row, order, order_comment, order_part,
-    order_payment, payment_request, returned_part_request, session, setting, user,
+    order_payment, payment_request, returned_part_request, session, setting, stock_entry_request,
+    user,
 };
 use mw_domain::{permission::Permission, search::normalize_search, validation::FieldError};
 use sea_orm::sea_query::{Expr, OnConflict, Query};
@@ -223,6 +224,7 @@ impl Core {
             target.id,
         )
         .await?;
+        move_links(&tx, stock_entry_request::Column::UserId, &ids, target.id).await?;
         move_links(&tx, payment_request::Column::AddedById, &ids, target.id).await?;
         move_links(&tx, order_part::Column::AddedById, &ids, target.id).await?;
         move_links(
