@@ -1,0 +1,418 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { StockLoadInput } from '$api/StockLoadInput';
+import type { StockLoadPreview } from '$api/StockLoadPreview';
+import { ApiError } from '#lib/api/client.js';
+import { both, create, free, insert, preview, ready } from './fixtures.test-helper.js';
+import { createLoadReview } from './review.svelte.js';
+
+const send = vi.hoisted(() =>
+	vi.fn<(input: StockLoadInput, signal: AbortSignal) => Promise<StockLoadPreview>>()
+);
+vi.mock('#lib/api/stock-catalog.js', () => ({ previewStockLoad: send }));
+beforeEach(() => {
+	send.mockReset();
+});
+const input: StockLoadInput = {
+	options: both,
+	rows: [{ source_row: 2, name: 'Модуль', sku: 'N-21' }]
+};
+const two = ready(2, { choice: create, allowed: ['insert', 'create', 'link'], item_price: 0 });
+
+it('Видимая часть и весь фильтр — 205 строк меняются вместе, соседняя сохраняет выбор', async () => {
+	const r = createLoadReview();
+	const rows = Array.from({ length: 206 }, (_, i) => ({
+		source_row: i + 2,
+		name: i === 100 ? 'Фонарь' : 'Модуль ' + i
+	}));
+	send.mockResolvedValue(preview(...rows.map((row) => ({ ...two, source_row: row.source_row }))));
+	await r.check({ options: both, rows });
+	r.search = 'МОДУЛЬ';
+	expect(r.visible).toHaveLength(100);
+	expect(r.filtered).toHaveLength(205);
+	r.page = 2;
+	expect(r.visible.map((row) => row.row.source_row)).toEqual([203, 204, 205, 206, 207]);
+	r.selectFiltered('stock', false);
+	expect(r.summary).toMatchObject({ selected: 206, insert_offers: 206, create_items: 1 });
+	expect(r.bulk('stock')).toEqual({ count: 205, checked: false, indeterminate: false });
+	r.choose(207, create);
+	expect(r.bulk('stock').indeterminate).toBe(true);
+	r.selectFiltered('stock', false);
+	r.selectFiltered('offer', false);
+	r.filter = 'selected';
+	expect(r.filtered).toHaveLength(0);
+	r.search = '';
+	expect(r.visible.map((l) => l.row.source_row)).toEqual([102]);
+	expect(r.summary.selected).toBe(1);
+	expect(r.confirmedRows()).toEqual([]);
+	expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('Проверить снова один раз, сохранить только команды с токенами и каноническим выбором', async () => {
+	const r = createLoadReview();
+	send
+		.mockResolvedValueOnce(preview(two))
+		.mockResolvedValueOnce(
+			preview(ready(2, { token: 'новый', allowed: ['insert', 'create', 'link'] }))
+		);
+	await r.check(input);
+	expect(r.confirmedRows()).toEqual([
+		{ row: { ...input.rows[0], choice: create }, token: 'проверено-2' }
+	]);
+	r.choose(2, { ...insert, category: 'auto' });
+	expect(r.needsCheck).toBe(true);
+	expect(r.confirmedRows()).toEqual([]);
+	await r.check();
+	expect(send.mock.calls[1]![0].rows).toStrictEqual([
+		{ source_row: 2, name: 'Модуль', sku: 'N-21', choice: { ...insert, category: 'auto' } }
+	]);
+	expect(r.confirmedRows()).toStrictEqual([
+		{ row: { source_row: 2, name: 'Модуль', sku: 'N-21', choice: insert }, token: 'новый' }
+	]);
+	expect(input.rows[0]).not.toHaveProperty('choice');
+});
+
+it('Общая отметка не разрешает спорные обновления, раздельное создание, скрытые и запрещённые строки', async () => {
+	const r = createLoadReview();
+	send.mockResolvedValue(
+		preview(
+			ready(1, {
+				choice: insert,
+				allowed: ['insert', 'create_separate', 'link'],
+				matches: { total: 1, examples: [] }
+			}),
+			{
+				source_row: 2,
+				status: 'compare',
+				offer: free,
+				differences: ['name'],
+				allowed: ['update', 'create', 'link', 'use_saved']
+			},
+			{ source_row: 3, status: 'hidden' },
+			{ source_row: 4, status: 'no_access' },
+			{
+				source_row: 5,
+				status: 'compare',
+				similar: { total: 1, examples: [{ id: 42, name: 'A', sku: '2' }] },
+				allowed: ['insert']
+			},
+			{
+				source_row: 6,
+				status: 'conflict',
+				conflict_with: 1,
+				errors: [{ field: 'stock', code: 'duplicate', message: 'Повтор' }],
+				allowed: ['create', 'insert']
+			},
+			ready(7, {
+				choice: { ...insert, stock: { link: { id: 11, version: 3 } } },
+				allowed: ['insert', 'link', 'create'],
+				target: { id: 11, version: 3, display_name: 'Экран', model: '', color: '', deleted: false }
+			})
+		)
+	);
+	await r.check({
+		options: both,
+		rows: Array.from({ length: 7 }, (_, i) => ({ source_row: i + 1, name: 'A' + i }))
+	});
+	r.selectFiltered('offer', true);
+	r.selectFiltered('stock', true);
+	expect(r.summary).toMatchObject({
+		selected: 2,
+		insert_offers: 2,
+		link_existing: 1,
+		create_items: 0
+	});
+	expect(r.needsCheck).toBe(false);
+	r.selectFiltered('stock', false);
+	r.selectFiltered('stock', true);
+	expect(r.summary.link_existing).toBe(0);
+	expect(r.visible[6]!.choice?.stock).toBe('skip');
+});
+
+it('Повторная проверка не применяет выбранные изменения к другой версии предложения', async () => {
+	const r = createLoadReview();
+	const diff = {
+		offer: { ...free, name: 'Плата' },
+		allowed: ['update'] as const,
+		differences: ['name'] as const
+	};
+	const first = ready(2, {
+		...diff,
+		allowed: [...diff.allowed],
+		differences: [...diff.differences],
+		status: 'compare'
+	});
+	delete first.choice;
+	delete first.token;
+	const update = { ...insert, offer: { update: ['name' as const] } };
+	send.mockResolvedValueOnce(preview(first)).mockResolvedValueOnce(
+		preview({
+			...first,
+			offer: { ...diff.offer, version: 9, name: 'Блок' },
+			status: 'ready',
+			choice: update,
+			token: 'замена'
+		})
+	);
+	await r.check(input);
+	r.choose(2, update);
+	await r.check();
+	expect(r.confirmedRows()).toEqual([]);
+	expect(r.visible[0]!.changed).toBe(true);
+	expect(r.summary.selected).toBe(0);
+});
+
+it('Смена источника и правка во время проверки отменяют старый ответ, даже если он пришёл', async () => {
+	const r = createLoadReview();
+	const old = Promise.withResolvers<StockLoadPreview>();
+	const pending = Promise.withResolvers<StockLoadPreview>();
+	send
+		.mockReturnValueOnce(old.promise)
+		.mockResolvedValueOnce(preview(two))
+		.mockReturnValueOnce(pending.promise);
+	const earlier = r.check(input);
+	const next = { options: both, rows: [{ source_row: 2, name: 'Другая' }] };
+	await r.check(next);
+	expect(send.mock.calls[0]![1].aborted).toBe(true);
+	old.resolve(preview(ready(2)));
+	await earlier;
+	expect(r.confirmedRows()[0]!.row.name).toBe('Другая');
+	expect(r.summary.create_items).toBe(1);
+	r.choose(2, insert);
+	const checking = r.check();
+	r.correct(2, { source_row: 2, name: 'Исправленная' });
+	expect(send.mock.calls[2]![1].aborted).toBe(true);
+	pending.resolve(preview(two));
+	await checking;
+	expect(r.confirmedRows()).toEqual([]);
+	expect(r.visible[0]!.row.name).toBe('Исправленная');
+	expect(r.visible[0]!.choice).toBeUndefined();
+});
+
+it('Код подтверждают отдельно, после правки не уходит признак или выбор прежней строки', async () => {
+	const r = createLoadReview();
+	send
+		.mockResolvedValueOnce(
+			preview({
+				source_row: 2,
+				status: 'invalid',
+				errors: [{ field: 'sku', code: 'confirm_number', message: 'Проверьте код' }]
+			})
+		)
+		.mockResolvedValueOnce(preview({ ...two, choice: { ...create, confirm_numeric_sku: true } }))
+		.mockResolvedValueOnce(preview(two));
+	await r.check({
+		options: both,
+		rows: [{ source_row: 2, name: 'Плата', sku: '12', cells: [{ field: 'sku', kind: 'number' }] }]
+	});
+	r.choose(2, { offer: 'auto', stock: 'auto', category: 'auto', confirm_numeric_sku: true });
+	await r.check();
+	expect(r.confirmedRows()[0]!.row.choice?.confirm_numeric_sku).toBe(true);
+	r.correct(2, { source_row: 2, name: 'Плата', sku: '0012' });
+	await r.check();
+	expect(send.mock.calls[2]![0].rows[0]).toStrictEqual({
+		source_row: 2,
+		name: 'Плата',
+		sku: '0012'
+	});
+	expect(r.visible[0]!.original.sku).toBe('12');
+});
+
+it('Пустые строки и пропуски учитываются отдельно, сохраняется исходный номер первой ошибки', async () => {
+	const r = createLoadReview();
+	send.mockResolvedValueOnce(
+		preview(
+			{ source_row: 3, status: 'empty' },
+			{
+				source_row: 17,
+				status: 'invalid',
+				errors: [{ field: 'price', code: 'invalid', message: 'Проверьте цену' }]
+			}
+		)
+	);
+	await r.check(
+		{
+			options: both,
+			rows: [
+				{ source_row: 3, name: '' },
+				{ source_row: 17, name: 'А', price: 'нет' }
+			]
+		},
+		14
+	);
+	expect(r.summary).toMatchObject({ empty: 15, skipped: 16, selected: 0 });
+	expect(r.firstError).toBe(17);
+	expect(r.confirmedRows()).toEqual([]);
+});
+
+it('Предел запроса 16 МиБ действует по байтам UTF-8 и при HTTP 413', async () => {
+	const r = createLoadReview();
+	await r.check({ options: both, rows: [{ name: 'я'.repeat(8 * 1024 * 1024), source_row: 1 }] });
+	expect(r.error).toMatch(/16 МиБ.*разделите/i);
+	expect(send).not.toHaveBeenCalled();
+	send.mockRejectedValueOnce(new ApiError(413, 'validation', 'Слишком много', null));
+	await r.check(input);
+	expect(r.error).toMatch(/16 МиБ.*разделите/i);
+	expect(r.confirmedRows()).toEqual([]);
+});
+
+it('Не подтверждает неполный ответ или другую строку', async () => {
+	const r = createLoadReview();
+	send
+		.mockResolvedValueOnce(preview(ready(3)))
+		.mockResolvedValueOnce(preview({ ...two, token: '' }));
+	await r.check(input);
+	expect(r.error).not.toBe('');
+	expect(r.confirmedRows()).toEqual([]);
+	await r.check(input);
+	expect(r.error).not.toBe('');
+	expect(r.confirmedRows()).toEqual([]);
+});
+
+it('После снятия спорного варианта повторная общая отметка не создаёт конфликт заново', async () => {
+	const r = createLoadReview();
+	const rows = [
+		{ name: 'Плата', source_row: 1, sku: '32' },
+		{ name: 'Модуль', source_row: 2, sku: '32' }
+	];
+	send
+		.mockResolvedValueOnce(
+			preview(
+				{ source_row: 1, status: 'conflict', conflict_with: 2 },
+				{ source_row: 2, status: 'conflict', conflict_with: 1 }
+			)
+		)
+		.mockResolvedValueOnce(
+			preview(ready(1), { source_row: 2, status: 'skipped', allowed: ['insert', 'create'] })
+		);
+	await r.check({ options: both, rows });
+	r.choose(2, { offer: 'skip', stock: 'skip', category: 'auto' });
+	await r.check();
+	r.selectFiltered('offer', true);
+	r.selectFiltered('stock', true);
+	expect(r.summary.selected).toBe(1);
+	expect(r.needsCheck).toBe(false);
+});
+
+it('После снятия справочника у новой строки создание остаётся самостоятельным, связь с существующей снимается', async () => {
+	const r = createLoadReview();
+	send.mockResolvedValueOnce(
+		preview(
+			two,
+			ready(3, {
+				choice: { ...insert, stock: { link: { id: 42, version: 3 } } },
+				allowed: ['insert', 'link', 'create'],
+				target: { id: 42, version: 3, display_name: 'Старый', model: '', color: '', deleted: false }
+			})
+		)
+	);
+	await r.check({ options: both, rows: [...input.rows, { source_row: 3, name: 'Вторая' }] });
+	r.selectFiltered('offer', false);
+	expect(r.visible[0]!.choice).toMatchObject({ offer: 'skip', stock: 'create' });
+	expect(r.visible[1]!.choice).toMatchObject({ offer: 'skip', stock: 'skip' });
+	expect(r.summary).toMatchObject({ selected: 1, link_existing: 0, create_items: 1 });
+});
+
+it('50 000 исходных строк остаются постраничными, пределы не заполняются полями автонастройки', async () => {
+	const r = createLoadReview();
+	const rows = Array.from({ length: 50000 }, (_, i) => ({ source_row: i + 2, name: 'Плата ' + i }));
+	send.mockResolvedValueOnce(preview(...rows.map((row) => ready(row.source_row))));
+	await r.check({ options: { ...both, stock: false }, rows });
+	expect(r.visible).toHaveLength(100);
+	expect(r.lastPage).toBe(499);
+	r.jumpTo(50001);
+	expect(r.visible.at(-1)?.row.source_row).toBe(50001);
+	r.selectFiltered('offer', false);
+	expect(r.summary.skipped).toBe(50000);
+	expect(send).toHaveBeenCalledTimes(1);
+	expect(send.mock.calls[0]![0].rows.at(-1)).toStrictEqual({
+		source_row: 50001,
+		name: 'Плата 49999'
+	});
+});
+
+it('Промежуточный конфликт без choice при смене версии не позволяет применить старое обновление цены', async () => {
+	const r = createLoadReview();
+	const options = { ...both, use_price: true };
+	const rows = [
+		{ source_row: 2, name: 'Модуль', sku: 'D-1', price: '100' },
+		{ source_row: 3, name: 'Модуль', sku: 'D-2' }
+	];
+	const update = { ...create, offer: { update: ['price' as const] } };
+	const offer = { ...free, price: 5000 };
+	const newer = { ...offer, price: 6000, version: 9 };
+	const issue = { field: 'stock', code: 'duplicate', message: 'Оставьте создание одной позиции' };
+	send
+		.mockResolvedValueOnce(
+			preview(
+				{
+					source_row: 2,
+					status: 'compare',
+					offer,
+					price: 10000,
+					differences: ['price'],
+					allowed: ['update', 'create', 'use_saved']
+				},
+				ready(3, { choice: create, item_price: 0 })
+			)
+		)
+		.mockResolvedValueOnce(
+			preview(
+				{
+					source_row: 2,
+					status: 'conflict',
+					offer: newer,
+					price: 10000,
+					differences: ['price'],
+					allowed: ['update', 'create'],
+					conflict_with: 3,
+					errors: [issue]
+				},
+				{ source_row: 3, status: 'conflict', conflict_with: 2, errors: [issue] }
+			)
+		)
+		.mockImplementationOnce(async (body) =>
+			preview(
+				body.rows[0]!.choice?.offer === 'skip'
+					? { source_row: 2, status: 'skipped', offer: newer }
+					: ready(2, { choice: update, offer: newer, item_price: 10000 }),
+				ready(3)
+			)
+		);
+	await r.check({ options, rows });
+	r.choose(2, update);
+	await r.check();
+	const conflict = r.visible[0]!;
+	r.choose(3, insert);
+	await r.check();
+	expect(r.confirmedRows().map((row) => row.row.source_row)).toEqual([3]);
+	expect(conflict.changed).toBe(true);
+	expect(send.mock.calls[2]![0].rows[0]?.choice).toEqual({
+		offer: 'skip',
+		stock: 'skip',
+		category: 'auto'
+	});
+});
+
+it('Впервые найденное предложение после подтверждения числового кода сохраняет подтверждение', async () => {
+	const r = createLoadReview();
+	const choice = { ...create, offer: 'skip' as const, confirm_numeric_sku: true };
+	send
+		.mockResolvedValueOnce(
+			preview({
+				source_row: 2,
+				status: 'invalid',
+				errors: [{ field: 'sku', code: 'confirm_number', message: 'Проверьте код' }]
+			})
+		)
+		.mockResolvedValueOnce(
+			preview(ready(2, { choice, offer: free, allowed: ['create', 'link'], item_price: 0 }))
+		);
+	await r.check({
+		options: both,
+		rows: [{ source_row: 2, name: 'Модуль', sku: '12', cells: [{ field: 'sku', kind: 'number' }] }]
+	});
+	r.choose(2, { offer: 'auto', stock: 'auto', category: 'auto', confirm_numeric_sku: true });
+	await r.check();
+	expect(r.visible[0]!.changed).toBe(false);
+	expect(r.confirmedRows()[0]?.row.choice).toEqual(choice);
+});
