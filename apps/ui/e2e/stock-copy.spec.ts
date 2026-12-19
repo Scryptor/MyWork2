@@ -85,7 +85,7 @@ test('Сотрудник без права удаления создаёт дв�
 			await expect(form.getByRole('combobox', { name: 'Цвет' })).toHaveValue(
 				saved.length ? 'Белый' : 'Чёрный'
 			);
-			const name = form.getByRole('textbox', { name: 'Наименование' });
+			const name = form.getByRole('combobox', { name: 'Наименование' });
 			await expect(name).toHaveValue('');
 			await form.getByRole('combobox', { name: 'Цвет' }).fill(color);
 			await expect(name).toHaveAttribute('placeholder', 'Дисплей Кит ' + model + ' ' + color);
@@ -104,7 +104,7 @@ test('Сотрудник без права удаления создаёт дв�
 			saved.push(created);
 			await expect(series.getByText('Добавлена позиция · арт. ' + created)).toBeVisible();
 			await expect(series.getByRole('textbox', { name: 'Количество' })).toHaveValue('0');
-			await expect(series.getByRole('textbox', { name: 'Наименование' })).toBeFocused();
+			await expect(series.getByRole('combobox', { name: 'Наименование' })).toBeFocused();
 			expect(new URL(employee.url()).searchParams.get('item')).toBe(String(item.id));
 		}
 		await series.getByRole('button', { name: 'Отмена' }).click();
@@ -192,7 +192,7 @@ test('Копия открывается только после разрешен
 	await note.fill('Итоговая правка');
 	await copy();
 	await expect(form.getByRole('textbox', { name: 'Примечание' })).toHaveValue('Итоговая правка');
-	await form.getByRole('textbox', { name: 'Наименование' }).fill(uniq('Новый экран'));
+	await form.getByRole('combobox', { name: 'Наименование' }).fill(uniq('Новый экран'));
 	await form.getByRole('button', { name: 'Добавить', exact: true }).click();
 	await expect(form).toBeHidden();
 	await expect(page.getByRole('dialog', { name: /Новый экран/ })).toBeVisible();

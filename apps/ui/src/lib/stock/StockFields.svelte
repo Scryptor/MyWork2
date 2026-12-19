@@ -36,6 +36,7 @@
 		dictionaries,
 		readonly = false,
 		categoryMap,
+		suppliers,
 		errors = {},
 		conflicts = new Map(),
 		flashed = new Set(),
@@ -51,6 +52,7 @@
 		/** No editing (no right to edit the stock). */
 		readonly?: boolean;
 		categoryMap?: Snippet;
+		suppliers?: Snippet;
 		/** What the server said is wrong with a field. */
 		errors?: Partial<Record<string, string>>;
 		conflicts?: ReadonlyMap<StockEditField, StockConflict>;
@@ -167,7 +169,9 @@
 			placeholder={f === 'name' ? generatedName : undefined}
 			autocomplete="off"
 			maxlength={f === 'name' && extended('name') ? undefined : MAX_TEXT_CHARS}
-			hint={f === 'name' ? hint('name') : undefined}
+			hint={f === 'name'
+				? (hint('name') ?? (!shown('name').trim() && generatedName ? generatedName : undefined))
+				: undefined}
 			disabled={readonly || conflicts.has(f)}
 			error={f === 'name' ? textError('name') : errors[f]}
 			bind:value={() => shown(f), (v) => autosave.edit(f, v)}
@@ -282,6 +286,7 @@
 			</div>
 		</Section>
 	</Card>
+	{@render suppliers?.()}
 	<Card padding="sm">
 		<Section title="Запчасть" icon={Package} region>
 			{@render text('name')}
@@ -344,6 +349,7 @@
 		gap: var(--space-2) var(--space-3);
 	}
 	.flashable {
+		overflow-wrap: anywhere;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);

@@ -42,7 +42,7 @@ test('Подкатегория сохраняется в карточке, ро�
 	await page.getByRole('button', { name: 'Добавить позицию' }).click();
 	const add = page.getByRole('dialog', { name: 'Новая позиция' });
 	await expect(add.getByRole('button', { name: 'Категория' })).toContainText(child);
-	await add.getByRole('textbox', { name: 'Наименование' }).fill(name);
+	await add.getByRole('combobox', { name: 'Наименование' }).fill(name);
 	await add.getByRole('textbox', { name: 'Количество' }).fill('3');
 	await add.getByRole('combobox', { name: 'Ячейка' }).fill(code + '-1');
 	await page.getByRole('option', { name: code + '-1' }).click();

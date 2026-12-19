@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { Tooltip } from 'bits-ui';
 	import type { NewStockItem } from '$api/NewStockItem';
+	import type { StockOffer } from '$api/StockOffer';
 	import type { StockCategory } from '$api/StockCategory';
 	import StockAddDialog from './StockAddDialog.svelte';
 
@@ -10,6 +11,8 @@
 		pendingImportId,
 		onrefreshlegacy,
 		oncheck,
+		offer,
+		onopenitem,
 		seed,
 		sourceId,
 		preferredPoint,
@@ -20,6 +23,8 @@
 		pendingImportId?: number | null;
 		onrefreshlegacy?: () => Promise<void>;
 		oncheck?: () => void;
+		offer?: StockOffer;
+		onopenitem?: (id: number) => void;
 		seed?: NewStockItem;
 		sourceId?: number;
 		preferredPoint?: number | null;
@@ -38,6 +43,8 @@
 		{pendingImportId}
 		{onrefreshlegacy}
 		{oncheck}
+		{offer}
+		{onopenitem}
 		{seed}
 		{sourceId}
 		{preferredPoint}

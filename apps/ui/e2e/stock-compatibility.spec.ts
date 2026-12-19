@@ -18,7 +18,7 @@ test('Один артикул по дополнительной модели н�
 	await page.goto('/stock');
 	await page.getByRole('button', { name: 'Добавить позицию' }).click();
 	const form = page.getByRole('dialog', { name: 'Новая позиция' });
-	await form.getByRole('textbox', { name: 'Наименование' }).fill(name);
+	await form.getByRole('combobox', { name: 'Наименование' }).fill(name);
 	await form.getByRole('combobox', { name: 'Бренд', exact: true }).fill('Кит');
 	await form.getByRole('textbox', { name: 'Модель' }).fill('M2');
 	await form.getByRole('textbox', { name: 'Количество' }).fill('1');

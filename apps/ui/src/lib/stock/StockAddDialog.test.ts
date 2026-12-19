@@ -8,6 +8,7 @@ import { POINTS } from '#lib/app/fixtures.test-helper.js';
 const api = vi.hoisted(() => ({
 	createStockItem: vi.fn(),
 	createStockEntry: vi.fn(),
+	listStockOffers: vi.fn().mockResolvedValue({ items: [], total: 0 }),
 	stockDeviceValues: vi.fn().mockResolvedValue([]),
 	stockSummary: vi.fn(),
 	listStockRacks: vi.fn()
@@ -305,7 +306,10 @@ it('Enter после ввода нескольких моделей добавл
 });
 
 const button = (name: string) => screen.getByRole('button', { name });
-const nameField = () => screen.getByRole('textbox', { name: 'Наименование' }) as HTMLInputElement;
+const nameField = () =>
+	screen.getByRole(context.stockCatalogSupported ? 'combobox' : 'textbox', {
+		name: 'Наименование'
+	}) as HTMLInputElement;
 const quantity = () => screen.getByRole('textbox', { name: 'Количество' });
 const againLabel = 'Сохранить и создать ещё';
 function sample(over: Partial<NewStockItem> = {}): NewStockItem {

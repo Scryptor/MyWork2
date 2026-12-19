@@ -43,6 +43,7 @@
 	import { categoryPath } from './categories.js';
 	import { categoryText } from './category-text.js';
 	import { deviceList } from './compatibility.js';
+	import StockSuppliers from './catalog/StockSuppliers.svelte';
 	import StockFields from './StockFields.svelte';
 	import StockPlaces from './StockPlaces.svelte';
 	import StockHistory from './StockHistory.svelte';
@@ -55,6 +56,7 @@
 		categories = [],
 		oncategorymap,
 		oncopy,
+		oncatalog,
 		onclose,
 		onchanged,
 		ondeleted
@@ -65,6 +67,7 @@
 		categories?: StockCategory[];
 		oncategorymap?: (categoryId: number | null) => void;
 		oncopy?: (item: StockItem) => void;
+		oncatalog?: () => void;
 		/** The panel asks to be closed; its edits are saved by then. */
 		onclose: () => void;
 		/** Every answer of the server about the position: the list catches up. */
@@ -136,6 +139,15 @@
 	});
 
 	let token = 0;
+	let historyRevision = $state(0);
+	let suppliersBlock = $state<StockSuppliers>();
+
+	export function refreshOffers() {
+		if (!suppliersBlock) return;
+		suppliersBlock.refresh();
+		historyRevision++;
+	}
+
 	$effect(() => {
 		const id = itemId;
 		untrack(() => void load(id));
@@ -231,6 +243,10 @@
 				media?.retire();
 			})
 	);
+
+	async function showCatalog(ed: StockEditor) {
+		if ((await saved(ed)) && ed === editor) oncatalog?.();
+	}
 
 	async function copy() {
 		const ed = editor;
@@ -340,9 +356,20 @@
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
 				>
+					{#snippet suppliers()}
+						{#if app.stockCatalogSupported && app.can('stock_view')}
+							<StockSuppliers
+								bind:this={suppliersBlock}
+								editor={ed}
+								{saved}
+								oncatalog={oncatalog ? () => showCatalog(ed) : undefined}
+								onchanged={() => historyRevision++}
+							/>
+						{/if}
+					{/snippet}
 					{#snippet categoryMap()}
 						{#if oncategorymap && (categories.length > 0 || item.category_id !== null)}
-							<div>
+							<div class="category-map">
 								<Button
 									variant="ghost"
 									size="sm"
@@ -361,7 +388,7 @@
 							<OrderPhotos panel {media} max={MAX_STOCK_PHOTOS} readonly={!canEdit} />
 						</div>
 					{/if}
-					<StockHistory itemId={item.id} version={item.version} />
+					<StockHistory itemId={item.id} version={item.version} revision={historyRevision} />
 				</Card>
 			{/key}
 		{:else if gone}
@@ -418,6 +445,14 @@
 </ConfirmDialog>
 
 <style>
+	.category-map :global(.btn) {
+		height: auto;
+		min-height: var(--control-sm);
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		padding-block: var(--space-1);
+	}
 	.review {
 		display: grid;
 		gap: var(--space-2);

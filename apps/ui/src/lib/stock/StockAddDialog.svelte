@@ -7,9 +7,10 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { tick, untrack } from 'svelte';
 	import type { NewStockItem } from '$api/NewStockItem';
+	import type { StockOffer } from '$api/StockOffer';
 	import type { StockCategory } from '$api/StockCategory';
 	import { listDictionary } from '#lib/api/catalogs.js';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { listStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { onSessionReset } from '#lib/app/session-reset.js';
@@ -39,6 +40,8 @@
 	import { createEntryWrite } from './entry-write.svelte.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, stockFieldErrors } from './fields.js';
 	import { cellOptions, pointName } from './places.js';
+	import { offerDraft } from './catalog/offer-draft.js';
+	import StockNameLookup from './catalog/StockNameLookup.svelte';
 	import StockCompatibility from './StockCompatibility.svelte';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
 
@@ -53,6 +56,9 @@
 		preferredPoint,
 		seed,
 		sourceId,
+		offer,
+		onopenitem,
+		onshowdeleted,
 		oncreated
 	}: {
 		open: boolean;
@@ -66,6 +72,9 @@
 		preferredPoint?: number | null;
 		seed?: NewStockItem;
 		sourceId?: number;
+		offer?: StockOffer;
+		onopenitem?: (id: number) => void;
+		onshowdeleted?: (id: number) => void;
 		oncreated: (result: { id: number }, again: boolean) => void;
 	} = $props();
 
@@ -86,6 +95,8 @@
 		restock_threshold: 0,
 		place: null
 	});
+	let selected = $state.raw<StockOffer | null>(null);
+	let priceRevision = $state(0);
 	let initial = empty();
 	let initialPoint = 0;
 	let form = $state(empty());
@@ -95,7 +106,6 @@
 	let editingCompatibility = false;
 	let serverErrors = $state<Record<string, string>>({});
 	const textErrors = $derived(stockEntryErrors(form));
-	const errors = $derived({ ...serverErrors, ...textErrors });
 	let problem = $state('');
 	let priceInvalid = $state(false);
 	let quantityInvalid = $state(false);
@@ -126,14 +136,24 @@
 	let cells = $state.raw<ReturnType<typeof cellOptions>>([]);
 	let cellText = $state('');
 	const points = $derived(app.points.filter((p) => !p.archived));
+	let point = $state(0);
+	const missingPoint = $derived(point !== 0 && !points.some((p) => p.id === point));
+	const errors: Record<string, string> = $derived({
+		...serverErrors,
+		...textErrors,
+		...(missingPoint ? { service_point_id: 'Выберите действующую точку' } : {})
+	});
 	const pointItems = $derived([
+		...(missingPoint
+			? [{ value: point, label: pointName(app.points, point), disabled: true }]
+			: []),
 		...points.map((p) => ({ value: p.id, label: p.name })),
 		{ value: 0, label: pointName(points, null) }
 	]);
-	let point = $state(0);
 	const items = (values: string[]) => values.map((value) => ({ value }));
 
 	function reset(sample: NewStockItem, selectedPoint: number) {
+		selected = null;
 		initial = copyStockDraft(sample);
 		form = copyStockDraft(initial);
 		initialPoint = selectedPoint;
@@ -161,6 +181,10 @@
 				points.find((p) => p.id === suggested)?.id ??
 				(preferredPoint === undefined && points.length === 1 ? points[0]!.id : 0);
 			reset(catalog && seed ? seed : empty(categoryId), selected);
+			if (catalog && offer?.link.kind === 'free' && !offer.hidden) {
+				form = offerDraft(form, offer).draft;
+				selectOffer(offer);
+			}
 			cells = [];
 			let current = true;
 			void Promise.all(KINDS.map((k) => listDictionary(k).catch(() => []))).then((lists) => {
@@ -207,6 +231,28 @@
 			.join(' ')
 	);
 
+	function selectOffer(row: StockOffer | null) {
+		selected = row;
+		delete serverErrors.offer;
+	}
+
+	function takePrice(price: number) {
+		form.price = price;
+		priceInvalid = false;
+		delete serverErrors.price;
+		// Снимаем также ошибочный ввод с прежней суммой, в том числе при одинаковой цене.
+		priceRevision++;
+	}
+
+	function leaveFor(action: ((id: number) => void) | undefined) {
+		if (!action) return undefined;
+		return (id: number) => {
+			if (locked || !open) return;
+			open = false;
+			action(id);
+		};
+	}
+
 	function close() {
 		if (busy || confirm) return;
 		if (uncertain) {
@@ -214,7 +260,8 @@
 			toast.show({ message: text.check });
 		} else if (
 			catalog &&
-			(cellText ||
+			(selected ||
+				cellText ||
 				point !== initialPoint ||
 				priceInvalid ||
 				quantityInvalid ||
@@ -253,6 +300,7 @@
 				return;
 			}
 			if (
+				missingPoint ||
 				compatibility?.commitPending() === false ||
 				priceInvalid ||
 				quantityInvalid ||
@@ -282,6 +330,7 @@
 									// Сервер сверит, что за время заполнения шкаф не перенесли на другую точку.
 									...(place || point ? { service_point_id: point } : {})
 								},
+								...(selected ? { offer: { id: selected.id, version: selected.version } } : {}),
 								...(pending !== null ? { acknowledged_import_id: pending } : {})
 							},
 							savingAgain
@@ -337,7 +386,22 @@
 					e.message.includes('unknown field `compatibility`')
 				)
 					serverErrors.compatibility = t.compatibility.updateServer;
-				if (Object.keys(serverErrors).length === 0) problem = t.addFailed(errorMessage(e));
+				if (selected && serverErrors.offer) serverErrors.offer = t.catalog.changed;
+				const unsupported =
+					e instanceof ApiError &&
+					e.body?.fields?.find(
+						({ field }) =>
+							!Object.hasOwn(STOCK_FIELDS, field) &&
+							!(field === 'offer' && selected) &&
+							!(field === 'place' && cells.length) &&
+							field !== 'service_point_id'
+					);
+				if (unsupported) {
+					problem =
+						unsupported.field === 'request_key' && unsupported.code === 'duplicate'
+							? t.catalog.unknownRequest
+							: t.addFailed(unsupported.message || errorReason(e));
+				} else if (Object.keys(serverErrors).length === 0) problem = t.addFailed(errorMessage(e));
 			}
 			await focusProblem();
 		}
@@ -418,16 +482,33 @@
 			</Callout>
 		{/if}
 		{#key addedId}
-			<TextInput
-				label={STOCK_FIELDS.name}
-				hint={t.nameHint}
-				placeholder={generatedName}
-				autocomplete="off"
-				error={errors.name}
-				disabled={locked}
-				bind:ref={nameField}
-				bind:value={form.name}
-			/>
+			{#if catalog}
+				<StockNameLookup
+					bind:form
+					bind:ref={nameField}
+					{locked}
+					{priceInvalid}
+					{selected}
+					placeholder={generatedName}
+					error={errors.name}
+					offerError={errors.offer}
+					onselect={selectOffer}
+					onprice={takePrice}
+					onopenitem={leaveFor(onopenitem)}
+					onshowdeleted={leaveFor(onshowdeleted)}
+				/>
+			{:else}
+				<TextInput
+					label={STOCK_FIELDS.name}
+					hint={t.nameHint}
+					placeholder={generatedName}
+					autocomplete="off"
+					error={errors.name}
+					disabled={locked}
+					bind:ref={nameField}
+					bind:value={form.name}
+				/>
+			{/if}
 			<StockCategoryPicker
 				{categories}
 				bind:value={form.category_id}
@@ -470,7 +551,7 @@
 					disabled={locked}
 					bind:value={form.color}
 				/>
-				{#if points.length > 0}
+				{#if points.length > 0 || missingPoint || errors.service_point_id}
 					<Select
 						label={t.map.rack.point}
 						items={pointItems}
@@ -481,6 +562,7 @@
 							(value) => {
 								if (value === null || value === point) return;
 								point = value;
+								delete serverErrors.service_point_id;
 								cellText = '';
 							}
 						}
@@ -509,14 +591,16 @@
 					bind:invalid={quantityInvalid}
 					bind:value={form.quantity}
 				/>
-				<MoneyInput
-					label={STOCK_FIELDS.price}
-					nullable={false}
-					error={errors.price}
-					disabled={locked}
-					bind:value={form.price as number | null}
-					bind:invalid={priceInvalid}
-				/>
+				{#key priceRevision}
+					<MoneyInput
+						label={STOCK_FIELDS.price}
+						nullable={false}
+						error={errors.price}
+						disabled={locked}
+						bind:value={form.price as number | null}
+						bind:invalid={priceInvalid}
+					/>
+				{/key}
 				<QuantityInput
 					label={STOCK_FIELDS.restock_threshold}
 					max={MAX_STOCK_QUANTITY}

@@ -7,6 +7,7 @@
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { readStorage, writeStorage } from '#lib/design/storage.js';
+	import BookOpen from '@lucide/svelte/icons/book-open';
 	import FolderTree from '@lucide/svelte/icons/folder-tree';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
@@ -18,6 +19,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { NewStockItem } from '$api/NewStockItem';
+	import type { StockOffer } from '$api/StockOffer';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockCategories } from '$api/StockCategories';
 	import { errorReason } from '#lib/api/client.js';
@@ -27,6 +29,7 @@
 	import StockCategoryTree from '#lib/stock/StockCategoryTree.svelte';
 	import StockDistributionDialog from '#lib/stock/StockDistributionDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
+	import { onSessionReset } from '#lib/app/session-reset.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, formatMoney } from '#lib/format/index.js';
 	import { formatFull } from '#lib/format/date.js';
@@ -42,6 +45,7 @@
 	import { pointFilterText, stockInView } from '#lib/stock/stock-points.js';
 	import StockPointAssignmentDialog from '#lib/stock/StockPointAssignmentDialog.svelte';
 	import StockAddDialog from '#lib/stock/StockAddDialog.svelte';
+	import StockCatalogSheet from '#lib/stock/catalog/StockCatalogSheet.svelte';
 	import StockPanel from '#lib/stock/StockPanel.svelte';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import {
@@ -190,6 +194,8 @@
 		else list.refresh();
 	}
 	function itemChanged(item: StockItem) {
+		// Очередь редактора также сообщает об изменении связи без смены версии позиции.
+		catalogSheet?.refresh();
 		const previous = list.rows.find((row) => row.id === item.id);
 		list.update(item.id, () => item);
 		if (previous?.category_id !== item.category_id) refreshCategories();
@@ -314,14 +320,54 @@
 	}
 
 	let adding = $state(false);
+	let selectedOffer = $state.raw<StockOffer | null>(null);
+	let catalogSheet = $state<StockCatalogSheet>();
+	let stockPanel = $state<StockPanel>();
+	// Справочник остаётся в памяти при переходе к карточке, включая его собственный
+	// поиск и фильтры. Поиск и точка склада по-прежнему живут в адресе.
+	let catalog = $state<'open' | 'item' | null>(null);
+	const catalogSupported = $derived(canView && app.stockCatalogSupported);
+	$effect(() =>
+		onSessionReset(() => {
+			catalog = null;
+			selectedOffer = null;
+			sample = null;
+			adding = false;
+		})
+	);
+
+	function addOffer(row: StockOffer) {
+		if (!canCreate || row.hidden || row.link.kind !== 'free') return;
+		add();
+		selectedOffer = row;
+	}
+
+	function openCatalogItem(id: number) {
+		if (catalog === 'open') catalog = 'item';
+		openItem(id);
+	}
+
+	function closeItem() {
+		if (catalog === 'item') catalog = 'open';
+		openItem(null);
+	}
+
+	function showDeleted(id: number) {
+		if (!canRestore) return;
+		catalog = null;
+		filter.cancel();
+		navigate({ ...defaultStockView(), deleted: true, query: String(id) }, null, false);
+	}
 	let sample = $state.raw<{ id: number; seed: NewStockItem } | null>(null);
 
 	function add(item?: StockItem) {
+		selectedOffer = null;
 		sample = item ? { id: item.id, seed: copyStockDraft(item) } : null;
 		adding = true;
 	}
 
 	function refreshStock() {
+		catalogSheet?.refresh();
 		void legacy.refresh();
 		void loadTree();
 		list.refresh();
@@ -331,6 +377,7 @@
 	function created(item: { id: number }, again: boolean) {
 		refreshStock();
 		if (again) return;
+		if (catalog === 'open') catalog = 'item';
 		filter.cancel();
 		navigate({ ...view, query: filter.text, map: false }, item.id, false);
 	}
@@ -513,6 +560,11 @@
 {/snippet}
 
 {#snippet addButton()}
+	{#if catalogSupported && tab === 'list'}
+		<Button class="catalog-entry" icon={BookOpen} onclick={() => (catalog = 'open')}
+			>{t.catalog.open}</Button
+		>
+	{/if}
 	{#if canCreate && tab === 'list'}
 		<Button variant="primary" aria-label={t.add} icon={Plus} onclick={() => add()}
 			>{display.phone ? t.addSubmit : t.add}</Button
@@ -699,8 +751,21 @@
 		</div>
 	</div>
 
+	{#if catalogSupported && catalog && tab === 'list'}
+		<StockCatalogSheet
+			bind:this={catalogSheet}
+			onchanged={() => stockPanel?.refreshOffers()}
+			visible={catalog === 'open'}
+			onclose={() => (catalog = null)}
+			onadd={addOffer}
+			onopenitem={openCatalogItem}
+			onshowdeleted={showDeleted}
+		/>
+	{/if}
 	<StockPanel
+		bind:this={stockPanel}
 		{categories}
+		oncatalog={() => (catalog = 'open')}
 		oncopy={add}
 		preferredPoint={view.point === NO_POINT ? null : (view.point ?? undefined)}
 		oncategorymap={(id) => {
@@ -713,7 +778,7 @@
 			);
 		}}
 		itemId={tab === 'list' ? openId : null}
-		onclose={() => openItem(null)}
+		onclose={closeItem}
 		onchanged={itemChanged}
 		ondeleted={() => {
 			list.load(query);
@@ -771,9 +836,15 @@
 				() => adding,
 				(value) => {
 					adding = value;
-					if (!value) sample = null;
+					if (!value) {
+						sample = null;
+						selectedOffer = null;
+					}
 				}
 			}
+			offer={selectedOffer ?? undefined}
+			onopenitem={openCatalogItem}
+			onshowdeleted={showDeleted}
 			seed={sample?.seed}
 			sourceId={sample?.id}
 			legacyPending={legacy.pending}
@@ -895,11 +966,18 @@
 	}
 	.toolbar {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-3);
 	}
+	.phone .toolbar :global(.btn.catalog-entry) {
+		min-height: var(--touch-target);
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
 	.filter {
-		flex: 1;
+		flex: 1 1 13rem;
 		min-width: 0;
 		max-width: 36rem;
 	}

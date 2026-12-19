@@ -21,6 +21,7 @@ test('В панели на телефоне назначают точку и м�
 	await expect(panel.getByRole('heading', { level: 3 })).toHaveText([
 		/Остатки и хранение/,
 		/Цена и закупка/,
+		/Поставщики/,
 		/Запчасть/,
 		/Совместимость/,
 		/Примечание/,
@@ -110,7 +111,7 @@ test('Одна карточка на двух точках без шкафов �
 	await page.goto('/stock');
 	await page.getByRole('button', { name: 'Добавить позицию' }).click();
 	const add = page.getByRole('dialog', { name: 'Новая позиция' });
-	await add.getByRole('textbox', { name: 'Наименование' }).fill(name);
+	await add.getByRole('combobox', { name: 'Наименование' }).fill(name);
 	await add.getByRole('textbox', { name: 'Количество' }).fill('7');
 	await add.getByRole('combobox', { name: 'Точка', exact: true }).click();
 	await page.getByRole('option', { name: a, exact: true }).click();

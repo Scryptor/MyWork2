@@ -11,6 +11,13 @@
 		id,
 		label,
 		labelAction,
+		hint,
+		placeholder,
+		ref = $bindable(null),
+		disabled = false,
+		searchOnFocus = true,
+		heading,
+		optionDisabled,
 		listLabel,
 		help,
 		error,
@@ -27,6 +34,14 @@
 		id?: string;
 		label: string;
 		labelAction?: Snippet;
+		hint?: string;
+		placeholder?: string;
+		ref?: HTMLInputElement | null;
+		disabled?: boolean;
+		/** При автоматической подстановке можно искать только после ввода или нажатия стрелки. */
+		searchOnFocus?: boolean;
+		heading?: Snippet;
+		optionDisabled?: (item: T) => boolean;
 		listLabel: string;
 		help?: string | readonly string[];
 		error?: string;
@@ -65,7 +80,7 @@
 		const q = query;
 		items = [];
 		open = false;
-		if (!searching || !q || (phone && /^(?:\+?7|8)$/.test(q))) return;
+		if (disabled || !searching || !q || (phone && /^(?:\+?7|8)$/.test(q))) return;
 		const controller = new AbortController();
 		const timer = setTimeout(async () => {
 			try {
@@ -91,7 +106,8 @@
 	function select(key: string) {
 		const item = items.find((row) => String(row.id) === key);
 		close();
-		if (item) onpick(item);
+		if (disabled) return;
+		if (item && !optionDisabled?.(item)) onpick(item);
 		else if (key === 'manual') {
 			manual = true;
 			onmanual?.();
@@ -120,11 +136,26 @@
 	}
 </script>
 
-<Field id={id ?? uid} {label} {labelAction} {help} {error}>
+{#snippet rows()}
+	{#each items as item (item.id)}
+		<Combobox.Item
+			class="mw-option"
+			value={String(item.id)}
+			disabled={optionDisabled?.(item) ?? false}
+		>
+			<span>{@render option(item, query)}</span>
+		</Combobox.Item>
+	{/each}
+	{#if items.length}<Combobox.Item class="mw-option" value="manual">{manualLabel}</Combobox.Item
+		>{/if}
+{/snippet}
+
+<Field id={id ?? uid} {label} {labelAction} {hint} {help} {error}>
 	{#snippet children(f)}
 		<Combobox.Root
 			type="single"
-			value=""
+			{disabled}
+			bind:value={() => '', select}
 			bind:open={
 				() => open,
 				(next) => {
@@ -133,19 +164,21 @@
 				}
 			}
 			inputValue={shown}
-			onValueChange={select}
 		>
-			<div class="mw-box" class:invalid={f.invalid}>
+			<div class="mw-box" class:disabled class:invalid={f.invalid}>
 				<Combobox.Input
 					id={f.id}
+					{placeholder}
 					class={phone ? 'mw-input num' : 'mw-input'}
 					type={phone ? 'tel' : 'text'}
 					inputmode={phone ? 'tel' : 'text'}
 					autocomplete="off"
 					aria-describedby={f.describedBy}
 					aria-invalid={f.invalid ? 'true' : undefined}
-					onfocus={() => (searching = !manual)}
-					onclick={() => (searching = !manual)}
+					onfocus={() => (searching = searchOnFocus && !manual)}
+					onclick={() => {
+						if (searchOnFocus) searching = !manual;
+					}}
 					oninput={onInput}
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.preventDefault();
@@ -157,21 +190,23 @@
 					}}
 				>
 					{#snippet child({ props })}
-						<input {...props} value={shown} />
+						<input {...props} bind:this={ref} value={shown} />
 					{/snippet}
 				</Combobox.Input>
 				{#if suffix}<span class="mw-affix">{@render suffix()}</span>{/if}
 			</div>
 			<Combobox.Portal>
 				<Combobox.Content class="mw-popup lookup-list" aria-label={listLabel} sideOffset={4}>
-					{#each items as item (item.id)}
-						<Combobox.Item class="mw-option" value={String(item.id)}>
-							<span>{@render option(item, query)}</span>
-						</Combobox.Item>
-					{/each}
-					{#if items.length}<Combobox.Item class="mw-option" value="manual"
-							>{manualLabel}</Combobox.Item
-						>{/if}
+					{#if heading}
+						<!-- В длинном списке bits-ui прокручивает к выбранной строке только Viewport.
+							Заголовок тоже уходит вверх при нехватке места. -->
+						<Combobox.Viewport>
+							{@render heading()}
+							{@render rows()}
+						</Combobox.Viewport>
+					{:else}
+						{@render rows()}
+					{/if}
 				</Combobox.Content>
 			</Combobox.Portal>
 		</Combobox.Root>

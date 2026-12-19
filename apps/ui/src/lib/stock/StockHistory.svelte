@@ -11,7 +11,11 @@
 	import Timeline from '#lib/ui/Timeline.svelte';
 	import { createStockHistory } from './history.svelte.js';
 
-	let { itemId, version }: { itemId: number; version: number } = $props();
+	let {
+		itemId,
+		version,
+		revision = 0
+	}: { itemId: number; version: number; revision?: number } = $props();
 
 	const t = ru.stock;
 	const history = createStockHistory();
@@ -19,6 +23,8 @@
 	$effect(() => {
 		const id = itemId;
 		void version;
+		// Связь с поставщиком меняет журнал, сохраняя версию позиции.
+		void revision;
 		void history.refresh(id);
 	});
 </script>

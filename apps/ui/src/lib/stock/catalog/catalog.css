@@ -1,0 +1,64 @@
+.stock-offer-line,
+.stock-offer-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-2);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.stock-offer-line {
+	align-items: baseline;
+}
+.stock-offer-line > :first-child {
+	flex: 1 1 10rem;
+	min-width: 0;
+}
+.stock-offer-line > :last-child:not(:first-child) {
+	margin-inline-start: auto;
+	text-align: right;
+}
+.stock-offer-actions {
+	justify-content: flex-start;
+}
+.stock-offer-actions .btn,
+.stock-offer-pick.btn {
+	height: auto;
+	min-height: var(--control-sm);
+	max-width: 100%;
+	padding-block: var(--space-1);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.stock-offer-actions .btn.ghost {
+	color: var(--accent-text);
+}
+[data-width='xs'] .stock-offer-actions :is(.btn, .ib),
+[data-width='xs'] .stock-offer-pick.btn {
+	min-height: var(--touch-target);
+}
+[data-width='xs'] .stock-offer-actions .ib {
+	min-width: var(--touch-target);
+}
+.stock-offer-muted {
+	color: var(--text-2);
+	font-size: var(--text-sm);
+}
+.stock-offer-row {
+	display: grid;
+	gap: var(--space-1);
+	padding-block: var(--space-3);
+	border-block-start: 1px solid var(--border);
+	overflow-wrap: anywhere;
+}
+.stock-offer-issue {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	overflow-wrap: anywhere;
+}
+.stock-offer-issue svg {
+	flex: none;
+	margin-top: var(--space-0-5);
+}
