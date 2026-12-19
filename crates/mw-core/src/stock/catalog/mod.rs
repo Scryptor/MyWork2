@@ -54,7 +54,7 @@ pub(super) fn set_offer_keys(row: &mut stock_offer::Model) {
     );
 }
 
-fn validate_text(errors: &mut Vec<FieldError>, field: &str, value: &str) {
+pub(super) fn validate_text(errors: &mut Vec<FieldError>, field: &str, value: &str) {
     let limit = if field == "category_path" {
         1000
     } else {

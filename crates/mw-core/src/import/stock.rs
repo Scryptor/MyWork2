@@ -117,6 +117,33 @@ pub struct StockImport {
     pub report: serde_json::Value,
 }
 
+/// Состояние в снимке предпросмотра или в уже открытой транзакции записи.
+pub(crate) async fn legacy_stock_state_in(
+    conn: &impl ConnectionTrait,
+) -> Result<LegacyStockState, CoreError> {
+    let Some(import_id) = latest_import(conn).await? else {
+        return Ok(LegacyStockState {
+            import_id: None,
+            stock_rows: 0,
+            stock_map_rows: 0,
+            available: false,
+            blocked_by_stock: false,
+        });
+    };
+    let stock_rows = trace_count(conn, import_id, STOCK).await?;
+    let stock_map_rows = trace_count(conn, import_id, STOCK_MAP).await?;
+    let preserved = stock_rows > 0 && stock_preserved(conn, import_id).await?;
+    // Склад не переносили, а позиции или запчасти уже заведены вручную.
+    let started = preserved && !stock_is_empty(conn).await?;
+    Ok(LegacyStockState {
+        import_id: Some(import_id),
+        stock_rows,
+        stock_map_rows,
+        available: preserved && !started,
+        blocked_by_stock: started,
+    })
+}
+
 impl Core {
     /// Можно ли перенести склад из прошлого импорта. Читают те, кто может перенести (права
     /// `settings_manage` и `users_manage`), и те, кто видит склад (`stock_view`): «Склад» до переноса
@@ -125,27 +152,7 @@ impl Core {
         if !actor.permissions().contains(Permission::StockView) {
             self.check_import_rights(actor)?;
         }
-        let Some(import_id) = latest_import(&self.db).await? else {
-            return Ok(LegacyStockState {
-                import_id: None,
-                stock_rows: 0,
-                stock_map_rows: 0,
-                available: false,
-                blocked_by_stock: false,
-            });
-        };
-        let stock_rows = trace_count(&self.db, import_id, STOCK).await?;
-        let stock_map_rows = trace_count(&self.db, import_id, STOCK_MAP).await?;
-        let preserved = stock_rows > 0 && stock_preserved(&self.db, import_id).await?;
-        // Склад не переносили, а позиции или запчасти уже заведены вручную.
-        let started = preserved && !stock_is_empty(&self.db).await?;
-        Ok(LegacyStockState {
-            import_id: Some(import_id),
-            stock_rows,
-            stock_map_rows,
-            available: preserved && !started,
-            blocked_by_stock: started,
-        })
+        legacy_stock_state_in(&self.db).await
     }
 
     /// Следы последнего импорта для переноса склада (права `settings_manage` и `users_manage`).

@@ -9,6 +9,7 @@ mod stock;
 mod write;
 
 pub use reports::{LegacyImportMode, LegacyImportRecord};
+pub(crate) use stock::legacy_stock_state_in;
 pub use stock::{
     LegacyOrderCosts, LegacySourceRow, LegacyStockSource, LegacyStockState, StockImport,
     StockImportSummary,

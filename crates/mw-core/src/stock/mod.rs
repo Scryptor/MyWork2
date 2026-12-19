@@ -27,8 +27,12 @@ pub use distribution::{
     StockDistributionTarget,
 };
 pub use load::{
-    StockSourceCell, StockSourceCellKind, StockSourceDelimiter, StockSourceEncoding,
-    StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
+    StockLoadAction, StockLoadCategoryChoice, StockLoadCell, StockLoadChoice, StockLoadExisting,
+    StockLoadField, StockLoadInput, StockLoadIssue, StockLoadItemChoice, StockLoadItemMatch,
+    StockLoadItemMatches, StockLoadOfferChoice, StockLoadOfferMatch, StockLoadOfferMatches,
+    StockLoadOptions, StockLoadPreview, StockLoadReview, StockLoadRow, StockLoadStatus,
+    StockLoadSummary, StockSourceCell, StockSourceCellKind, StockSourceDelimiter,
+    StockSourceEncoding, StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
 };
 pub use operations::{
     StockLot, StockOpenReturn, StockOperation, StockOperationCommand, StockPayment,
