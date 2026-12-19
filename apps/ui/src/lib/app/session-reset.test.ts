@@ -99,6 +99,7 @@ describe('resetSession', () => {
 				version: '0.1.0',
 				api_version: 1,
 				cash_ledger: true,
+				stock_operations: true,
 				auth_required: true,
 				has_users: true,
 				setup_required: false,

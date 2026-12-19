@@ -27,7 +27,7 @@ test('В панели на телефоне назначают точку и м�
 		/Фото/,
 		/История/
 	]);
-	await expect(stock.getByRole('button', { name: /Уменьшить на 1/ })).toBeInViewport();
+	await expect(stock.getByRole('button', { name: /Уменьшить остаток/ })).toBeInViewport();
 	await stock.getByRole('button', { name: 'Указать точку' }).click();
 	const assign = page.getByRole('dialog', { name: 'Указать точку хранения' });
 	await assign.getByRole('combobox', { name: 'Куда' }).click();
@@ -38,7 +38,12 @@ test('В панели на телефоне назначают точку и м�
 	const local = stock.getByRole('group', { name: pointName });
 	await expect(local.getByRole('button', { name: /Изменить остаток/ })).toHaveText('2');
 	await expect(stock).toContainText('Всего 3 шт.');
-	await local.getByRole('button', { name: /Уменьшить на 1/ }).click();
+	await local.getByRole('button', { name: /Уменьшить остаток/ }).click();
+	const form = page.getByRole('dialog', { name: 'Списание', exact: true });
+	await form.getByRole('combobox', { name: 'Причина' }).click();
+	await page.getByRole('option', { name: 'Пересчёт', exact: true }).click();
+	await form.getByRole('button', { name: 'Сохранить остаток' }).click();
+	await expect(form).toBeHidden();
 	await expect(stock).toContainText('Всего 2 шт.');
 	await expect(local.getByRole('button', { name: /Изменить остаток/ })).toHaveText('1');
 	await page.reload();
@@ -73,17 +78,22 @@ test('Снятие последней детали из ячейки можно 
 	const item: StockItem = await created.json();
 	await page.goto(`/stock?item=${item.id}`);
 	const stock = page.getByRole('region', { name: 'Остатки и хранение' });
-	const less = stock.getByRole('button', { name: /Уменьшить на 1/ });
+	const less = stock.getByRole('button', { name: /Уменьшить остаток/ });
 	await less.click();
-	const confirm = page.getByRole('alertdialog');
+	const confirm = page.getByRole('dialog', { name: 'Списание', exact: true });
 	await expect(confirm).toContainText(code + '-2');
 	await confirm.getByRole('button', { name: 'Отмена' }).click();
 	await expect(stock).toContainText('Всего 1 шт.');
 	await less.click();
-	await confirm.getByRole('button', { name: 'Уменьшить на 1' }).click();
+	await expect(confirm).toContainText('Стоимость не учтена');
+	await confirm.getByRole('button', { name: 'Списать', exact: true }).click();
 	await expect(less).toBeDisabled();
 	await expect(stock).toContainText('Всего 0 шт.');
-	await stock.getByRole('button', { name: /Увеличить на 1/ }).click();
+	await stock.getByRole('button', { name: /Увеличить остаток/ }).click();
+	await page
+		.getByRole('dialog', { name: 'Поступление', exact: true })
+		.getByRole('button', { name: 'Сохранить остаток' })
+		.click();
 	await expect(stock).toContainText('Всего 1 шт.');
 	const saved: StockItem = await (await request.get(`/api/v1/stock/${item.id}`)).json();
 	expect(saved).toMatchObject({ quantity: 1, unplaced: 1, places: [], version: item.version + 2 });

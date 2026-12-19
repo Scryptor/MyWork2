@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	handoffQuery,
+	stockQuery,
 	movesQuery,
 	pointQuery,
 	reportQuery,
@@ -197,5 +198,20 @@ describe('Приём и выдача', () => {
 			device_type: 'Часы'
 		});
 		expect(handoffQuery({ ...plain, tab: 'handoffs', period: 'all' }, '2026-01-02')).toEqual({});
+	});
+});
+
+it('склад различает все точки и остаток без точки, к заказам ноль не переходит', () => {
+	const v = fromSearch('tab=stock&p=0&period=custom&from=2026-12-17&m=3&b=Acme');
+	expect(v.tab).toBe('stock');
+	expect(stockQuery(v, '2026-12-19')).toEqual({ point_id: 0, from: '2026-12-17' });
+	expect(fromSearch(reportViewToSearch(v))).toEqual(v);
+	expect(reportViewToSearch({ ...v, tab: 'orders' })).not.toContain('p=0');
+	expect(fromSearch('tab=moves&p=0').servicePointId).toBeUndefined();
+	expect(stockQuery(fromSearch('tab=stock&period=all'), '2026-12-19')).toEqual({});
+	expect(stockQuery(fromSearch('tab=stock&p=3&period=today'), '2026-12-19')).toEqual({
+		point_id: 3,
+		from: '2026-12-19',
+		to: '2026-12-19'
 	});
 });

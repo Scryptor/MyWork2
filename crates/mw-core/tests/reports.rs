@@ -370,6 +370,19 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 },
             )
             .await?;
+        // Оплата поставщику в кассе не должна повторно увеличивать затраты ремонта.
+        let purchase = serde_json::from_value(serde_json::json!({
+            "version": item.version, "request_key": "buy-screens", "note": "",
+            "operation": {
+                "kind": "purchase",
+                "lot": {"point_id": 0, "quantity": 2, "unit_price": 5000},
+                "payment": {"method": "cash", "amount": 10000}
+            }
+        }))
+        .unwrap();
+        t.core
+            .post_stock_operation(&admin(), item.id, purchase)
+            .await?;
         // А: запчасти ставятся до выдачи.
         let a = t
             .core
@@ -435,6 +448,11 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
         .await;
 
         let report = t.core.order_report(&admin(), &brand_filter(brand)).await?;
+        let stock = t.core.stock_report(&admin(), &Default::default()).await?;
+        assert_eq!(
+            (stock.total, stock.totals.purchases, stock.totals.losses),
+            (1, rub(100), Money::ZERO)
+        );
         assert_eq!(
             report.totals,
             ReportTotals {

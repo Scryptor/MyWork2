@@ -372,6 +372,29 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
             .await?;
         c.add_order_part(&author, order.id, part.clone()).await?;
 
+        let other = c
+            .create_stock_item(
+                &author,
+                NewStockItem {
+                    name: "Кабель".into(),
+                    quantity: 2,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let writeoff: mw_core::StockOperationCommand = serde_json::from_value(serde_json::json!({
+            "version":other.version, "request_key":"damage", "note":"",
+            "operation":{"kind":"damage","lot":{"point_id":0,"quantity":1,"unit_price":1700}}
+        }))
+        .unwrap();
+        c.post_stock_operation(&author, other.id, writeoff.clone())
+            .await?;
+        assert!(
+            c.post_stock_operation(&admin(), other.id, writeoff.clone())
+                .await
+                .is_err()
+        );
+
         c.merge_users(&author, merge(&keep, &[&a], Some("обновлённый")))
             .await?;
         assert!(matches!(
@@ -385,6 +408,12 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
         let token = c.login(&keep.login, "обновлённый", "").await?.token;
         let actor = c.authenticate(&token).await?;
         assert_eq!(c.post_cash(&actor, expense).await?, expense_id);
+        assert_eq!(
+            c.post_stock_operation(&actor, other.id, writeoff)
+                .await?
+                .quantity,
+            1
+        );
         let cash = c.cash_book(&actor, &Default::default()).await?;
         assert_eq!(cash.total, 2);
         assert!(cash.items.iter().all(|l| l.employee == "Витя"));

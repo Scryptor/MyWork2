@@ -9,6 +9,10 @@ export type ServerInfo = {
  */
 cash_ledger: boolean, 
 /**
+ * Списание, возврат поставщику и закупка одной операцией вместе с кассой.
+ */
+stock_operations: boolean, 
+/**
  * Постоянный идентификатор установки из мастера VPS.
  */
 vps_id: string | null, 

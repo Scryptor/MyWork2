@@ -119,7 +119,7 @@ pub use reports::{
     HandoffSide, HandoffSummary, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
     OrderReportDetails, OrderReportGroup, ReceiptDay, ReceiptTotals, ReceiptsReport,
     ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
-    ReviewOrder,
+    ReviewOrder, StockReport, StockReportFilter, StockReportRow, StockReportTotals,
 };
 pub use search_index::{ReindexStats, SEARCH_INDEX_VERSION};
 pub use service_points::{ServicePoint, ServicePointPatch};
@@ -131,9 +131,9 @@ pub use stock::{
     StockBalance, StockBalanceUpdate, StockCategories, StockCategory, StockCategoryPatch,
     StockCell, StockCellRef, StockCompatibleDevice, StockDistribution, StockDistributionGroup,
     StockDistributionItem, StockDistributionRequest, StockDistributionTarget, StockFilter,
-    StockItem, StockItemPatch, StockListing, StockMove, StockOriginalText, StockPlace,
-    StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort, StockSortField,
-    StockSummary, StockTransfer,
+    StockItem, StockItemPatch, StockListing, StockLot, StockMove, StockOpenReturn, StockOperation,
+    StockOperationCommand, StockOriginalText, StockPayment, StockPlace, StockPointAssignment,
+    StockPut, StockRack, StockRackPatch, StockSort, StockSortField, StockSummary, StockTransfer,
 };
 pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
 pub use usage::CatalogUsage;

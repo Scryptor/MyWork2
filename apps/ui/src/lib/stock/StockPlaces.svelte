@@ -1,4 +1,4 @@
-<!-- Точная правка и быстрые шаги используют одну очередь изменений позиции. -->
+<!-- Точная правка и операции по точкам используют одну очередь изменений позиции. -->
 <script lang="ts">
 	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import MapPinPlus from '@lucide/svelte/icons/map-pin-plus';
@@ -6,23 +6,18 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
-	import type { StockBalance } from '$api/StockBalance';
+	import type { StockOpenReturn } from '$api/StockOpenReturn';
 	import type { StockPlace } from '$api/StockPlace';
 	import type { StockRack } from '$api/StockRack';
 	import { errorMessage, errorReason } from '#lib/api/client.js';
-	import {
-		getStockItem,
-		moveStock,
-		putStock,
-		saveStockBalance,
-		unplaceStock
-	} from '#lib/api/stock.js';
+	import { getStockItem, moveStock, putStock, stockReturns, unplaceStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { isConflict } from '#lib/app/entity-editor.svelte.js';
+	import { formatFull } from '#lib/format/date.js';
+	import { formatMoney } from '#lib/format/money.js';
 	import { groupDigits } from '#lib/format/digits.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
-	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { balanceText as b } from './balance-text.js';
@@ -31,6 +26,7 @@
 	import PlaceDialog from './PlaceDialog.svelte';
 	import { balanceRows, cellOf, pointName } from './places.js';
 	import StockBalanceDialog from './StockBalanceDialog.svelte';
+	import StockOperationDialog, { type StockAction } from './StockOperationDialog.svelte';
 
 	let {
 		editor,
@@ -58,21 +54,17 @@
 	const balances = $derived.by(() => {
 		const rows = [...balanceRows(item)];
 		const first = preferredPoint === undefined ? app.point : preferredPoint;
-		if (
-			canAdjust &&
-			!rows.some((r) => r.service_point_id === null) &&
-			(keepUnassigned || preferredPoint === null)
-		) {
-			rows.push({ service_point_id: null, quantity: 0, unplaced: 0, restock_threshold: null });
+		function includeEmpty(id: number | null) {
+			if (rows.some((r) => r.service_point_id === id)) return;
+			rows.push({ service_point_id: id, quantity: 0, unplaced: 0, restock_threshold: null });
 		}
-		if (!rows.length && canAdjust) {
-			const fallback = first ?? (points.length === 1 ? points[0]!.id : null);
-			rows.push({
-				service_point_id: active(fallback) ? fallback : null,
-				quantity: 0,
-				unplaced: 0,
-				restock_threshold: null
-			});
+		if (canAdjust) {
+			if (keepUnassigned) includeEmpty(null);
+			if (preferredPoint !== undefined && active(preferredPoint)) includeEmpty(preferredPoint);
+			if (!rows.some((row) => active(row.service_point_id))) {
+				const fallback = first ?? (points.length === 1 ? points[0]!.id : null);
+				includeEmpty(active(fallback) ? fallback : null);
+			}
 		}
 		const rank = (id: number | null) =>
 			id === first && (first !== null || preferredPoint === null) ? 0 : id === null ? 2 : 1;
@@ -84,11 +76,31 @@
 		null
 	);
 	let preparing = $state(false);
-	let problem = $state('');
-	let confirmation = $state.raw<{ row: StockBalance; cell: string; version: number } | null>(null);
+	let operation = $state.raw<StockAction | null>(null);
+	let pending = $state.raw<StockOpenReturn[]>([]);
+	let loadError = $state('');
+	let retry = $state(0);
+
+	$effect(() => {
+		void retry;
+		loadError = '';
+		pending = [];
+		if (!app.stockOperationsSupported) return;
+		const id = item.id;
+		void item.version;
+		const controller = new AbortController();
+		stockReturns(id, controller.signal).then(
+			(rows) => {
+				if (!controller.signal.aborted) pending = rows;
+			},
+			(e) => {
+				if (!controller.signal.aborted) loadError = errorReason(e);
+			}
+		);
+		return () => controller.abort();
+	});
 
 	async function ready() {
-		problem = '';
 		if (await editor.flush()) return true;
 		toast.show({ message: stockUnsavedText(editor), tone: 'danger' });
 		return false;
@@ -104,43 +116,11 @@
 		}
 	}
 
-	async function step(row: StockBalance, delta: -1 | 1, confirmed?: number) {
-		if (!canAdjust || preparing || !active(row.service_point_id)) return;
-		if (delta < 0 ? !row.quantity : item.quantity >= MAX_STOCK_QUANTITY) return;
+	async function start(action: StockAction) {
+		if (!canAdjust || preparing) return;
 		preparing = true;
 		try {
-			if (!(await ready())) return;
-			const current = balances.find((r) => r.service_point_id === row.service_point_id);
-			// Пока сохранялось примечание, коллега мог успеть переместить деталь.
-			if (
-				!current ||
-				current.quantity !== row.quantity ||
-				current.unplaced !== row.unplaced ||
-				(confirmed !== undefined && confirmed !== item.version)
-			) {
-				problem = b.changed;
-				return;
-			}
-			const { id, version } = item;
-			if (delta < 0 && !row.unplaced && confirmed === undefined) {
-				const cell = item.places.find((p) => (p.service_point_id ?? null) === row.service_point_id);
-				if (!cell) {
-					problem = b.changed;
-					return;
-				}
-				confirmation = { row, cell: cell.code, version };
-				return;
-			}
-			const body = {
-				version,
-				service_point_id: row.service_point_id ?? 0,
-				quantity: row.quantity + delta,
-				restock_threshold: current.restock_threshold
-			};
-			await editor.run(() => saveStockBalance(id, body), { expectedVersion: version });
-			keepUnassigned = row.service_point_id === null && !body.quantity;
-		} catch (e) {
-			problem = isConflict(e) ? b.changed : errorReason(e);
+			if (await ready()) operation = action;
 		} finally {
 			preparing = false;
 		}
@@ -172,7 +152,7 @@
 							class="step"
 							aria-label={b.less(name)}
 							disabled={preparing || !row.quantity}
-							onclick={() => void step(row, -1)}
+							onclick={() => void start({ point, step: -1 })}
 						>
 							<Minus size={16} aria-hidden="true" />
 						</button>
@@ -191,7 +171,7 @@
 							class="step"
 							aria-label={b.more(name)}
 							disabled={preparing || item.quantity >= MAX_STOCK_QUANTITY}
-							onclick={() => void step(row, 1)}
+							onclick={() => void start({ point, step: 1 })}
 						>
 							<Plus size={16} aria-hidden="true" />
 						</button>
@@ -256,7 +236,7 @@
 			{/if}
 		</div>
 	{/each}
-	{#if problem}<p class="error" role="alert">{problem}</p>{/if}
+
 	{#if canAdjust && (points.length || balances.some((row) => row.service_point_id))}
 		<div class="balance-actions">
 			<Button
@@ -282,17 +262,51 @@
 		</div>
 	{/if}
 	{#if racks !== null && !hasRacks}<p class="hint">{t.noRacks}</p>{/if}
+	{#if loadError}
+		<Callout tone="danger"
+			>Не удалось загрузить возвраты. {loadError}
+			{#snippet actions()}<Button size="sm" onclick={() => retry++}>{ru.common.retry}</Button
+				>{/snippet}
+		</Callout>
+	{/if}
+	{#if pending.length}
+		<div class="pending">
+			<strong>Ждём решения поставщика</strong>
+			{#each pending as entry (entry.id)}
+				<div class="return">
+					<span
+						>{entry.point} · {ru.stock.pieces(entry.quantity)} · {formatMoney(
+							entry.quantity * entry.unit_price
+						)}</span
+					>
+					<span class="hint"
+						>№{entry.id} · {formatFull(entry.created_at)}{entry.note
+							? ' · ' + entry.note
+							: ''}</span
+					>
+					{#if canAdjust && active(entry.point_id || null)}
+						<Button
+							size="sm"
+							disabled={preparing}
+							aria-label={'Закрыть возврат №' + entry.id}
+							onclick={() => void start({ pending: entry })}>Закрыть возврат</Button
+						>
+					{:else if canAdjust}<span class="hint">Для решения восстановите точку из архива.</span
+						>{/if}
+				</div>
+			{/each}
+		</div>
+	{/if}
 </Section>
 
-{#if canAdjust && confirmation}
-	{@const ask = confirmation}
-	<ConfirmDialog
-		bind:open={() => confirmation !== null, (v) => !v && (confirmation = null)}
-		title={b.confirmTitle}
-		description={b.confirmCell(label(ask.row.service_point_id), ask.cell, ask.row.quantity - 1)}
-		confirmLabel={b.confirmLess}
-		tone="primary"
-		onconfirm={() => step(ask.row, -1, ask.version)}
+{#if canAdjust && operation}
+	<StockOperationDialog
+		bind:open={() => operation !== null, (v) => !v && (operation = null)}
+		{editor}
+		action={operation}
+		ondone={(id) => {
+			if (!id) keepUnassigned = true;
+		}}
 	/>
 {/if}
 
@@ -364,7 +378,7 @@
 		cursor: pointer;
 	}
 	.counter .step {
-		width: var(--row-height);
+		width: max(var(--row-height), var(--control-md));
 		background: var(--accent-soft);
 		color: var(--accent-text);
 	}
@@ -387,14 +401,28 @@
 	.count:hover:enabled {
 		background: var(--surface-3);
 	}
-	:global([data-width='xs']) .counter button {
-		min-width: var(--touch-target);
-		min-height: var(--touch-target);
+	:global([data-width='xs']) .counter .step {
+		width: var(--control-lg);
 	}
-	.error {
-		margin: 0;
-		color: var(--danger-text);
+	:global([data-width='xs']) .counter button {
+		min-height: var(--control-lg);
+	}
+	.pending,
+	.return {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
 		overflow-wrap: anywhere;
+	}
+	.pending {
+		border-radius: var(--radius-md);
+		padding: var(--space-3);
+		background: var(--surface-2);
+	}
+	.return + .return {
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--border);
 	}
 	.balance :global(.btn.ghost) {
 		color: var(--accent-text);

@@ -20,6 +20,8 @@ import type { StockItem } from '$api/StockItem';
 import type { StockItemPatch } from '$api/StockItemPatch';
 import type { StockListQuery } from '$api/StockListQuery';
 import type { StockMove } from '$api/StockMove';
+import type { StockOpenReturn } from '$api/StockOpenReturn';
+import type { StockOperationCommand } from '$api/StockOperationCommand';
 import type { StockOriginalText } from '$api/StockOriginalText';
 import type { StockPage } from '$api/StockPage';
 import type { StockPut } from '$api/StockPut';
@@ -27,6 +29,7 @@ import type { StockRack } from '$api/StockRack';
 import type { StockRackPatch } from '$api/StockRackPatch';
 import type { StockRackQuery } from '$api/StockRackQuery';
 import type { StockSummary } from '$api/StockSummary';
+import { ru } from '#lib/i18n/ru.js';
 import { request, upload } from './client.js';
 
 const categories = '/stock/categories';
@@ -75,6 +78,17 @@ export const unplaceStock = (id: number, at: StockCellRef) =>
 export const stockSummary = () => request<StockSummary>('GET', '/stock/summary');
 
 export const getStockItem = (id: number) => request<StockItem>('GET', `/stock/${id}`);
+
+export async function postStockOperation(id: number, body: StockOperationCommand) {
+	const item = await request<StockItem>('POST', `/stock/${id}/operations`, { body });
+	// Даже при HTTP 200 обрыв до получения позиции оставляет результат оплаты под вопросом.
+	if (item?.id !== id || !Number.isSafeInteger(item.version) || item.version <= body.version)
+		throw new Error(ru.api.failed);
+	return item;
+}
+
+export const stockReturns = (id: number, signal?: AbortSignal) =>
+	request<StockOpenReturn[]>('GET', `/stock/${id}/returns`, { signal });
 
 export const stockOriginalText = (id: number) =>
 	request<StockOriginalText>('GET', `/stock/${id}/original`);

@@ -8820,6 +8820,92 @@
         ]
       }
     },
+    "/api/v1/reports/stock": {
+      "get": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Движение запаса вне заказов за период и все открытые возвраты выбранной точки.",
+        "operationId": "stock_report",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "Отсутствие — все точки, ноль — без точки.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Складские операции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/roles": {
       "get": {
         "tags": [
@@ -11324,6 +11410,64 @@
         ]
       }
     },
+    "/api/v1/stock/{id}/operations": {
+      "post": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Одна операция на точке. Повтор с тем же ключом и телом возвращает текущую позицию.",
+        "operationId": "post_stock_operation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockOperationCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Позиция после операции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock/{id}/original": {
       "get": {
         "tags": [
@@ -11719,6 +11863,57 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StockItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/{id}/returns": {
+      "get": {
+        "tags": [
+          "Склад"
+        ],
+        "summary": "Возвраты этой запчасти поставщику в ожидании решения.",
+        "operationId": "stock_returns",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер позиции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Открытые возвраты",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StockOpenReturn"
+                  }
                 }
               }
             }
@@ -20466,6 +20661,7 @@
         "description": "Сведения о сервере; доступны без входа.",
         "required": [
           "cash_ledger",
+          "stock_operations",
           "vps_id",
           "app",
           "version",
@@ -20505,6 +20701,10 @@
           "setup_required": {
             "type": "boolean",
             "description": "Нужна ли начальная настройка: нет отметки «настроено» и в базе нет заказов, клиентов и импортов."
+          },
+          "stock_operations": {
+            "type": "boolean",
+            "description": "Списание, возврат поставщику и закупка одной операцией вместе с кассой."
           },
           "version": {
             "type": "string",
@@ -21544,6 +21744,30 @@
         },
         "additionalProperties": false
       },
+      "StockLot": {
+        "type": "object",
+        "description": "Стоимость единицы фиксируется для этой партии и не меняет цену карточки.",
+        "required": [
+          "point_id",
+          "quantity",
+          "unit_price"
+        ],
+        "properties": {
+          "point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 соответствует строке «Без точки» и её кассе."
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/Money"
+          }
+        },
+        "additionalProperties": false
+      },
       "StockMove": {
         "type": "object",
         "description": "Переложить штуки из одной ячейки в другую.",
@@ -21568,6 +21792,285 @@
           }
         },
         "additionalProperties": false
+      },
+      "StockOpenReturn": {
+        "type": "object",
+        "description": "Переданная поставщику партия до решения. Цена и точка известны на день передачи.",
+        "required": [
+          "id",
+          "stock_item_id",
+          "item_name",
+          "created_at",
+          "point_id",
+          "point",
+          "quantity",
+          "unit_price",
+          "note"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "point": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stock_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "StockOperation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "lot",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "damage"
+                ]
+              },
+              "lot": {
+                "$ref": "#/components/schemas/StockLot"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "lot",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "loss"
+                ]
+              },
+              "lot": {
+                "$ref": "#/components/schemas/StockLot"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "lot",
+              "payment",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "purchase"
+                ]
+              },
+              "lot": {
+                "$ref": "#/components/schemas/StockLot"
+              },
+              "payment": {
+                "$ref": "#/components/schemas/StockPayment"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "lot",
+              "payment",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "supplier_refund"
+                ]
+              },
+              "lot": {
+                "$ref": "#/components/schemas/StockLot"
+              },
+              "payment": {
+                "$ref": "#/components/schemas/StockPayment"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "lot",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "supplier_return"
+                ]
+              },
+              "lot": {
+                "$ref": "#/components/schemas/StockLot"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "return_id",
+              "payment",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "refund"
+                ]
+              },
+              "payment": {
+                "$ref": "#/components/schemas/StockPayment"
+              },
+              "return_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "return_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "replacement"
+                ]
+              },
+              "return_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "return_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "refusal"
+                ]
+              },
+              "return_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "operation_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reverse"
+                ]
+              },
+              "operation_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StockOperationCommand": {
+        "type": "object",
+        "required": [
+          "request_key",
+          "version",
+          "note",
+          "operation"
+        ],
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/StockOperation"
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockOperationKind": {
+        "type": "string",
+        "enum": [
+          "damage",
+          "loss",
+          "purchase",
+          "supplier_refund",
+          "supplier_return",
+          "refund",
+          "replacement",
+          "refusal"
+        ]
       },
       "StockOriginalText": {
         "type": "object",
@@ -21621,6 +22124,23 @@
             "minimum": 0
           }
         }
+      },
+      "StockPayment": {
+        "type": "object",
+        "required": [
+          "amount",
+          "method"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Фактическая сумма за всю партию, положительная в обоих направлениях."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          }
+        },
+        "additionalProperties": false
       },
       "StockPlace": {
         "type": "object",
@@ -21809,6 +22329,167 @@
           }
         },
         "additionalProperties": false
+      },
+      "StockReport": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "totals",
+          "open_returns"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockReportRow"
+            }
+          },
+          "open_returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockOpenReturn"
+            },
+            "description": "Все открытые возвраты в выбранной точке независимо от периода."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "totals": {
+            "$ref": "#/components/schemas/StockReportTotals"
+          }
+        }
+      },
+      "StockReportRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "stock_item_id",
+          "item_name",
+          "point_id",
+          "point",
+          "kind",
+          "quantity",
+          "unit_price",
+          "delta",
+          "cash",
+          "loss",
+          "employee",
+          "note",
+          "settles_id",
+          "reverses_id",
+          "version",
+          "deleted",
+          "can_reverse"
+        ],
+        "properties": {
+          "can_reverse": {
+            "type": "boolean"
+          },
+          "cash": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "delta": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "employee": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StockOperationKind"
+          },
+          "loss": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "note": {
+            "type": "string"
+          },
+          "point": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reverses_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "settles_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stock_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Версия позиции на момент чтения для подтверждения отмены."
+          }
+        }
+      },
+      "StockReportTotals": {
+        "type": "object",
+        "required": [
+          "received",
+          "removed",
+          "purchases",
+          "refunds",
+          "losses"
+        ],
+        "properties": {
+          "losses": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "purchases": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refunds": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "StockSortField": {
         "type": "string",

@@ -10,6 +10,8 @@ import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportDetails } from '$api/OrderReportDetails';
 import type { OrderReport } from '$api/OrderReport';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
+import type { StockReport } from '$api/StockReport';
+import type { StockReportFilter } from '$api/StockReportFilter';
 import { downloadBlob } from '#lib/platform/download.js';
 import { request, requestFile } from './client.js';
 
@@ -47,3 +49,6 @@ export const debtReport = (signal?: AbortSignal) =>
 /** Поступления за период группируются по фактическому дню оплаты. */
 export const receiptsReport = (query: ReceiptsReportQuery, signal?: AbortSignal) =>
 	request<ReceiptsReport>('GET', '/reports/receipts', { query, signal });
+
+export const stockReport = (query: StockReportFilter, signal?: AbortSignal) =>
+	request<StockReport>('GET', '/reports/stock', { query, signal });

@@ -6,13 +6,14 @@ import type { MovesReportQuery } from '$api/MovesReportQuery';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
 import type { ReportGroupBy } from '$api/ReportGroupBy';
 import type { ReportStep } from '$api/ReportStep';
+import type { StockReportFilter } from '$api/StockReportFilter';
 import { daysInMonth, isoDay, parseLocalDateTime } from '#lib/format/date.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export type HandoffColumn = 'name' | 'received' | 'issued';
 
 export interface ReportView {
-	tab: 'orders' | 'handoffs' | 'moves' | 'debts' | 'receipts';
+	tab: 'orders' | 'handoffs' | 'moves' | 'debts' | 'receipts' | 'stock';
 	person?: string;
 	side?: HandoffSide;
 	handoffSort?: { columnId: HandoffColumn; descending: boolean };
@@ -50,18 +51,24 @@ const text = (s: string | null): string | undefined =>
 const day = (s: string | null): string | null =>
 	s !== null && /^\d{4}-\d{2}-\d{2}$/.test(s) && parseLocalDateTime(s) !== null ? s : null;
 
+export function reportTab(tab: string | null): ReportView['tab'] {
+	return tab === 'moves' ||
+		tab === 'debts' ||
+		tab === 'receipts' ||
+		tab === 'handoffs' ||
+		tab === 'stock'
+		? tab
+		: 'orders';
+}
+
 export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportView {
 	const period = REPORT_PERIODS.find((k) => k === p.get('period')) ?? DEFAULT_PERIOD;
 	const by = p.get('by');
 	const groupBy =
 		(Object.keys(GROUP_PARAM) as (keyof typeof GROUP_PARAM)[]).find((k) => GROUP_PARAM[k] === by) ??
 		'master';
-	const tab = p.get('tab');
 	const view: ReportView = {
-		tab:
-			tab === 'moves' || tab === 'debts' || tab === 'receipts' || tab === 'handoffs'
-				? tab
-				: 'orders',
+		tab: reportTab(p.get('tab')),
 		period,
 		from: period === 'custom' ? day(p.get('from')) : null,
 		to: period === 'custom' ? day(p.get('to')) : null,
@@ -74,7 +81,7 @@ export function reportViewFromSearch(p: Pick<URLSearchParams, 'get'>): ReportVie
 		if (value !== undefined) view[key] = value;
 	};
 	set('masterUserId', positive(p.get('m')));
-	set('servicePointId', positive(p.get('p')));
+	set('servicePointId', view.tab === 'stock' && p.get('p') === '0' ? 0 : positive(p.get('p')));
 	set('deviceType', text(p.get('t')));
 	set('brand', text(p.get('b')));
 	set('source', text(p.get('s')));
@@ -111,7 +118,8 @@ export function reportViewToSearch(v: ReportView): string {
 	}
 	if (v.groupBy !== 'master') out.push(['by', GROUP_PARAM[v.groupBy]]);
 	if (v.masterUserId !== undefined) out.push(['m', String(v.masterUserId)]);
-	if (v.servicePointId !== undefined) out.push(['p', String(v.servicePointId)]);
+	if (v.servicePointId !== undefined && (v.servicePointId !== 0 || v.tab === 'stock'))
+		out.push(['p', String(v.servicePointId)]);
 	if (v.deviceType) out.push(['t', v.deviceType]);
 	if (v.brand) out.push(['b', v.brand]);
 	if (v.source) out.push(['s', v.source]);
@@ -150,6 +158,12 @@ export function movesQuery(v: ReportView, today: string): MovesReportQuery {
 	if (to !== null) q.to = to;
 	if (v.servicePointId !== undefined) q.service_point_id = v.servicePointId;
 	return q;
+}
+
+/** Ноль — «Без точки», отсутствие фильтра — все точки. */
+export function stockQuery(v: ReportView, today: string): StockReportFilter {
+	const { service_point_id, ...period } = movesQuery(v, today);
+	return service_point_id === undefined ? period : { ...period, point_id: service_point_id };
 }
 
 /** Учитывается точка операции, фильтры по мастеру, бренду и источнику здесь не действуют. */

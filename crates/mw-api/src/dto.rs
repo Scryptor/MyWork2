@@ -17,6 +17,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub cash_ledger: bool,
+    /// Списание, возврат поставщику и закупка одной операцией вместе с кассой.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub stock_operations: bool,
     /// Постоянный идентификатор установки из мастера VPS.
     #[serde(default)]
     #[schema(required = true)]

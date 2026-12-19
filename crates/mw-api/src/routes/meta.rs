@@ -24,6 +24,7 @@ pub(super) async fn server_info(
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
         cash_ledger: true,
+        stock_operations: true,
         vps_id: state.config.vps_id.clone(),
         app: "mw".into(),
         version: mw_domain::product_version().into(),

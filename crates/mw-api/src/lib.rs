@@ -22,6 +22,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn;
+use utoipa::openapi::schema::AdditionalProperties;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{
     ContentBuilder, InfoBuilder, LicenseBuilder, OpenApi, RefOr, ResponseBuilder, Schema,
@@ -135,6 +136,19 @@ impl Modify for CommonDoc {
         ));
         for (name, schema) in schemas {
             components.schemas.entry(name).or_insert(schema);
+        }
+
+        // utoipa не переносит deny_unknown_fields перечисления на объекты вариантов.
+        // В частности, пересылать payment с отложенным возвратом нельзя.
+        if let Some(RefOr::T(Schema::OneOf(operations))) =
+            components.schemas.get_mut("StockOperation")
+        {
+            for variant in &mut operations.items {
+                if let RefOr::T(Schema::Object(object)) = variant {
+                    object.additional_properties =
+                        Some(Box::new(AdditionalProperties::FreeForm(false)));
+                }
+            }
         }
 
         components

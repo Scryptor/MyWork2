@@ -736,6 +736,7 @@ impl Core {
                 current_version: current.version,
             });
         }
+        super::operations::check_no_open_returns(&tx, id).await?;
         let now = self.now();
         let res = stock_item::Entity::update_many()
             .col_expr(stock_item::Column::DeletedAt, Expr::value(Some(now)))

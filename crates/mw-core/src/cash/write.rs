@@ -2,7 +2,7 @@ use super::{CashCommand, CashOperation, add, invalid, neg, read};
 use crate::money_text::MoneyText;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 use chrono::{NaiveDate, NaiveDateTime};
-use mw_db::entity::{cash_entry as entry, dictionary_item, service_point};
+use mw_db::entity::{cash_entry as entry, dictionary_item, service_point, stock_operation};
 use mw_domain::{
     cash::CashKind,
     dictionary::DictionaryKind,
@@ -78,7 +78,7 @@ pub(crate) fn text(value: &str, field: &'static str, required: bool) -> Result<S
     Ok(value.into())
 }
 
-pub(super) fn check_amount(amount: Money) -> Result<(), CoreError> {
+pub(crate) fn check_amount(amount: Money) -> Result<(), CoreError> {
     if !amount_in_range(amount) {
         return Err(invalid(
             "amount",
@@ -303,6 +303,17 @@ impl CashOperation {
             }
             Self::Reverse { entry_id, note } => {
                 let source = original(tx, entry_id).await?;
+                if stock_operation::Entity::find()
+                    .filter(stock_operation::Column::CashEntryId.eq(entry_id))
+                    .one(tx)
+                    .await?
+                    .is_some()
+                {
+                    return Err(invalid(
+                        "entry_id",
+                        "Связанную операцию отменяют в разделе «Отчёты → Склад»",
+                    ));
+                }
                 if !read::kind(&source)?.reversible() || reversed(tx, entry_id).await? {
                     return Err(invalid("entry_id", "Эту операцию нельзя отменить повторно"));
                 }
@@ -350,16 +361,30 @@ impl Core {
         let mut row = command.operation.prepare(&tx, actor, now).await?;
         row.request_key = Some(command.request_key);
         row.request_data = Some(fingerprint);
+        let id = self.record_cash(&tx, actor, row).await?;
+        tx.commit().await?;
+        self.order_updates.send_replace(());
+        Ok(id)
+    }
+
+    /// Запись и аудит в транзакции вызывающего кода. У склада свой ключ на всю операцию.
+    pub(super) async fn record_cash(
+        &self,
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        row: entry::Model,
+    ) -> Result<i64, CoreError> {
+        let now = row.created_at;
         let kind = read::kind(&row)?;
         let order_id = row.order_id;
         let amount = Money::from_kopecks(row.amount);
         let mut details = json!({"kind":row.kind,"point_id":row.point_id,"target_point_id":row.target_point_id,
             "related_id":row.related_id,"day":row.day,"amount":amount,"method":row.method,"category":row.category,
             "note":row.note,"expected":row.expected,"counted":row.counted});
-        let id = insert(&tx, row).await?;
+        let id = insert(tx, row).await?;
         details["cash_id"] = json!(id);
         write_audit(
-            &tx,
+            tx,
             now,
             actor,
             NewAuditEntry {
@@ -376,8 +401,6 @@ impl Core {
             },
         )
         .await?;
-        tx.commit().await?;
-        self.order_updates.send_replace(());
         Ok(id)
     }
 }

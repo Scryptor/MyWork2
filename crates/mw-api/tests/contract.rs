@@ -124,6 +124,28 @@ fn cash_operation_tag_is_allowed_with_its_fields() {
 }
 
 #[test]
+fn stock_operations_expose_only_inputs_for_the_chosen_action() {
+    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
+    let variants = doc["components"]["schemas"]["StockOperation"]["oneOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(variants.len(), 9);
+    for (kind, field) in [
+        ("purchase", "payment"),
+        ("supplier_return", "lot"),
+        ("refund", "return_id"),
+        ("reverse", "operation_id"),
+    ] {
+        let schema = variants
+            .iter()
+            .find(|v| v["properties"]["kind"]["enum"][0] == kind)
+            .unwrap();
+        assert!(schema["properties"].get(field).is_some(), "{kind}");
+        assert_eq!(schema["additionalProperties"], false);
+    }
+}
+
+#[test]
 fn operation_ids_are_unique() {
     let api: serde_json::Value =
         serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
@@ -253,8 +275,11 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 197, "{ops:#?}");
+    assert_eq!(ops.len(), 200, "{ops:#?}");
     for expected in [
+        "GET /api/v1/reports/stock",
+        "GET /api/v1/stock/{id}/returns",
+        "POST /api/v1/stock/{id}/operations",
         "GET /api/v1/cash",
         "POST /api/v1/cash",
         "GET /api/v1/cash/xlsx",

@@ -8,7 +8,12 @@ import {
 	orderValues,
 	listOrders
 } from './orders.js';
-import { createStockItem, stockDeviceValues, updateStockItem } from './stock.js';
+import {
+	createStockItem,
+	postStockOperation,
+	stockDeviceValues,
+	updateStockItem
+} from './stock.js';
 
 function stubFetch() {
 	const fn = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -146,5 +151,22 @@ it.each([false, true])(
 		expect(url).toBe('/api/v1/orders/5/issue?version=3');
 		expect(init.method).toBe('POST');
 		expect(init.body).toBe('{"payment":10000}');
+	}
+);
+
+it.each([{}, { id: 6, version: 3 }, { id: 7, version: 1 }, { id: 7 }])(
+	'не принимает неподтверждённую складскую операцию при HTTP 200 с %j',
+	async (answer) => {
+		const fn = stubFetch();
+		fn.mockResolvedValueOnce(new Response(JSON.stringify(answer), { status: 200 }));
+		await expect(
+			postStockOperation(7, {
+				request_key: 'one-request',
+				version: 1,
+				note: 'Выбрана не та точка',
+				operation: { kind: 'reverse', operation_id: 10 }
+			})
+		).rejects.toThrow();
+		expect(call(fn)[0]).toBe('/api/v1/stock/7/operations');
 	}
 );

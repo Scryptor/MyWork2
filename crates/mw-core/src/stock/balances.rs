@@ -349,7 +349,7 @@ pub(super) async fn change_total(
     }
 }
 
-fn check_version(item: &stock_item::Model, version: i64) -> Result<(), CoreError> {
+pub(super) fn check_version(item: &stock_item::Model, version: i64) -> Result<(), CoreError> {
     if item.version != version {
         return Err(CoreError::Conflict {
             entity: ENTITY,

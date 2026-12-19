@@ -73,6 +73,9 @@ class AppContext {
 	get cashSupported(): boolean {
 		return this.#data?.server?.cash_ledger === true;
 	}
+	get stockOperationsSupported(): boolean {
+		return this.cashSupported && this.#data?.server?.stock_operations === true;
+	}
 	get me(): CurrentUser {
 		return this.#get().me;
 	}

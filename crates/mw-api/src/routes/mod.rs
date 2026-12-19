@@ -33,6 +33,7 @@ mod stock;
 mod stock_balances;
 mod stock_categories;
 mod stock_map;
+mod stock_operations;
 mod users;
 
 /// Все маршруты API.
@@ -55,6 +56,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         stock_routes,
         stock_category_routes,
         stock_balance_routes,
+        stock_operation_routes,
         stock_map_routes,
         order_list_routes,
         order_routes,
@@ -260,7 +262,15 @@ fn stock_category_routes() -> OpenApiRouter<AppState> {
         ))
 }
 
-/// Карта склада: шкафы и места позиций.
+#[inline(never)]
+fn stock_operation_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(stock_operations::post_stock_operation))
+        .routes(routes!(stock_operations::stock_returns))
+        .routes(routes!(stock_operations::stock_report))
+}
+
+/// Остатки по точкам без кассовых проводок.
 #[inline(never)]
 fn stock_balance_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()

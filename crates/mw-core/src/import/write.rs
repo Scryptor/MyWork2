@@ -323,6 +323,9 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     returned_part_request::Entity::delete_many()
         .exec(conn)
         .await?;
+    mw_db::entity::stock_operation::Entity::delete_many()
+        .exec(conn)
+        .await?;
     mw_db::entity::cash_entry::Entity::delete_many()
         .exec(conn)
         .await?;

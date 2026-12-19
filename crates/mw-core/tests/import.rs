@@ -17,6 +17,59 @@ use mw_domain::warranty::WarrantyTerm;
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
 
 #[tokio::test]
+async fn stock_operations_survive_export_and_are_cleared_on_replace() -> Result<(), CoreError> {
+    use mw_db::entity::stock_operation;
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("мастерская");
+        std::fs::create_dir(&data).unwrap();
+        let c = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&data.join("mywork.db")).await
+        } else {
+            t.core
+        }
+        .with_attachments_dir(data.clone());
+        let who = &admin();
+        let item = c
+            .create_stock_item(
+                who,
+                mw_core::NewStockItem {
+                    name: "Плата".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let command = serde_json::from_value(serde_json::json!({
+            "version":item.version,"request_key":"buy-one","note":"",
+            "operation":{"kind":"purchase","lot":{"point_id":0,"quantity":1,"unit_price":45000},
+            "payment":{"amount":45000,"method":"cash"}}
+        }))
+        .unwrap();
+        c.post_stock_operation(who, item.id, command).await?;
+        let copy = root.path().join("копия");
+        c.export_workshop(who, &copy).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let saved = stock_operation::Entity::find().one(&db).await?.unwrap();
+        let payment = mw_db::entity::cash_entry::Entity::find_by_id(saved.cash_entry_id.unwrap())
+            .one(&db)
+            .await?
+            .unwrap();
+        assert_eq!((saved.stock_item_id, payment.amount), (item.id, -45000));
+        c.import_bundle(
+            who,
+            sample_bundle(),
+            ImportMode::Replace {
+                backup_dir: root.path().join("backup").join("before"),
+                attachments_dir: data.join("attachments"),
+            },
+        )
+        .await?;
+        assert_eq!(stock_operation::Entity::find().count(c.db()).await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn handoffs_are_cleared_on_replace() -> Result<(), CoreError> {
     use mw_db::entity::order_handoff;
 

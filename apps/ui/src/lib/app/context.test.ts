@@ -7,6 +7,7 @@ import { POINTS, STATUSES, user } from './fixtures.test-helper.js';
 import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js';
 
 const SERVER: ServerInfo = {
+	stock_operations: true,
 	cash_ledger: true,
 	vps_id: null,
 	app: 'mw',
@@ -34,6 +35,19 @@ afterEach(() => {
 });
 
 describe('app context', () => {
+	it('включает операции с деньгами только на сервере с поддержкой склада и кассы', () => {
+		app.set(data());
+		expect(app.stockOperationsSupported).toBe(true);
+		const old = { ...SERVER };
+		Reflect.deleteProperty(old, 'stock_operations');
+		app.set(data({ server: old }));
+		expect(app.stockOperationsSupported).toBe(false);
+		app.set(data({ server: { ...SERVER, cash_ledger: false } }));
+		expect(app.stockOperationsSupported).toBe(false);
+		app.reset();
+		expect(app.stockOperationsSupported).toBe(false);
+	});
+
 	it('answers what the user may do and finds statuses', () => {
 		app.set(data());
 		expect(app.can('orders_create')).toBe(true);

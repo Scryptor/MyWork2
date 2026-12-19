@@ -5,6 +5,7 @@ mod handoffs;
 pub(crate) mod moves;
 pub(crate) mod orders;
 mod receipts;
+mod stock;
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use mw_domain::validation::FieldError;
@@ -21,6 +22,7 @@ pub use orders::{
     ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
 };
 pub use receipts::{ReceiptDay, ReceiptTotals, ReceiptsReport};
+pub use stock::{StockReport, StockReportFilter, StockReportRow, StockReportTotals};
 
 /// Период в одном отчёте не может кончаться раньше начала: `period_reversed` у поля `to`.
 pub(crate) fn check_period(

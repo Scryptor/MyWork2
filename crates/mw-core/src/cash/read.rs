@@ -2,7 +2,7 @@
 use super::{CashBook, CashFilter, CashGroup, CashLine, CashTotals, add, invalid, neg};
 use crate::{Actor, Core, CoreError};
 use chrono::NaiveDate;
-use mw_db::entity::{cash_entry as entry, service_point};
+use mw_db::entity::{cash_entry as entry, service_point, stock_operation};
 use mw_domain::{
     cash::CashKind, money::Money, payment::PaymentMethod, permission::Permission,
     search::normalize_search,
@@ -317,16 +317,26 @@ async fn mark_reversed(tx: &DatabaseTransaction, lines: &mut [CashLine]) -> Resu
     if ids.is_empty() {
         return Ok(());
     }
-    let reversed: HashSet<i64> = entry::Entity::find()
+    let mut reversed: HashSet<i64> = entry::Entity::find()
         .select_only()
         .column(entry::Column::RelatedId)
         .filter(entry::Column::Kind.eq(CashKind::Reverse.as_str()))
-        .filter(entry::Column::RelatedId.is_in(ids))
+        .filter(entry::Column::RelatedId.is_in(ids.iter().copied()))
         .into_tuple::<i64>()
         .all(tx)
         .await?
         .into_iter()
         .collect();
+    // Отдельная отмена денежной части оставила бы склад и отчёт без исправления.
+    reversed.extend(
+        stock_operation::Entity::find()
+            .select_only()
+            .column(stock_operation::Column::CashEntryId)
+            .filter(stock_operation::Column::CashEntryId.is_in(ids))
+            .into_tuple::<i64>()
+            .all(tx)
+            .await?,
+    );
     for row in lines {
         row.can_reverse &= !reversed.contains(&row.id);
     }

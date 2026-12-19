@@ -33,12 +33,15 @@
 	import ReportOrdersPanel from '#lib/reports/ReportOrdersPanel.svelte';
 	import ReportFilters from '#lib/reports/ReportFilters.svelte';
 	import ReportHeader from '#lib/reports/ReportHeader.svelte';
+	import StockReport from '#lib/reports/StockReport.svelte';
 	import {
 		movesQuery,
 		pointQuery,
 		reportQuery,
+		reportTab,
 		reportViewFromSearch,
 		reportViewToSearch,
+		stockQuery,
 		type ReportView
 	} from '#lib/reports/view.js';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -60,19 +63,22 @@
 	const moves = $derived(view.tab === 'moves');
 	const debts = $derived(view.tab === 'debts');
 	const receipts = $derived(view.tab === 'receipts');
+	const stock = $derived(view.tab === 'stock');
+	const canStock = $derived(app.stockOperationsSupported && app.can('stock_view'));
 	/** What is asked for the tab shown: the tabs never ask for each other's report. */
 	const queryKey = $derived(
 		debts
 			? 'debts'
 			: JSON.stringify(moves || receipts ? [view.tab, movesQuery(view, today)] : query)
 	);
-	const tabItems = [
+	const tabItems = $derived([
 		{ value: 'orders', label: t.orders },
 		{ value: 'handoffs', label: t.handoffs },
 		{ value: 'receipts', label: t.receipts },
+		...(canStock ? [{ value: 'stock', label: ru.stock.title }] : []),
 		{ value: 'moves', label: t.moves },
 		{ value: 'debts', label: t.debts }
-	];
+	]);
 	/** An end earlier than the start is shown at the field «По»; there is nothing to ask. */
 	const reversed = $derived(
 		!debts &&
@@ -216,8 +222,7 @@
 	$effect(() => {
 		void queryKey;
 		void revision;
-		if (!canView) return;
-		if (reversed || handoffs) {
+		if (!canView || reversed || handoffs || stock) {
 			untrack(() => {
 				controller?.abort();
 				controller = null;
@@ -271,14 +276,12 @@
 				(tab) =>
 					navigate((v) => ({
 						...v,
-						tab:
-							tab === 'moves' || tab === 'debts' || tab === 'receipts' || tab === 'handoffs'
-								? tab
-								: 'orders'
+						tab: reportTab(tab),
+						servicePointId: tab !== 'stock' && v.servicePointId === 0 ? undefined : v.servicePointId
 					}))
 			}
 		/>
-		{#if !debts}
+		{#if !debts && (!stock || canStock)}
 			<ReportFilters
 				{view}
 				{today}
@@ -289,7 +292,17 @@
 		{#if error}
 			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
 		{/if}
-		{#if handoffs && !reversed}
+		{#if stock}
+			{#if !canStock}
+				<EmptyState
+					title={app.stockOperationsSupported
+						? 'Нет доступа к складу'
+						: 'Для складского отчёта обновите сервер'}
+				/>
+			{:else if !reversed}
+				<StockReport query={stockQuery(view, today)} />
+			{/if}
+		{:else if handoffs && !reversed}
 			<HandoffsReport
 				{view}
 				{today}
@@ -371,6 +384,13 @@
 	}
 	.reports.phone {
 		padding: var(--space-3);
+	}
+	.reports.phone :global(.mw-tabs-list) {
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	.reports.phone :global(.mw-tab) {
+		padding-inline: var(--space-2);
 	}
 	.body {
 		min-width: 0;

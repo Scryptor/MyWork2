@@ -8,6 +8,7 @@ mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
 mod items;
+pub(crate) mod operations;
 mod parts;
 mod photos;
 mod places;
@@ -18,6 +19,9 @@ pub use categories::{NewStockCategory, StockCategories, StockCategory, StockCate
 pub use distribution::{
     StockDistribution, StockDistributionGroup, StockDistributionItem, StockDistributionRequest,
     StockDistributionTarget,
+};
+pub use operations::{
+    StockLot, StockOpenReturn, StockOperation, StockOperationCommand, StockPayment,
 };
 pub use parts::{NewOrderPart, OrderPart, OrderParts};
 pub use racks::{NewStockRack, StockCell, StockRack, StockRackPatch};

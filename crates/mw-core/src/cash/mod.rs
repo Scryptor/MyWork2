@@ -3,12 +3,13 @@ mod payments;
 mod read;
 mod refunds;
 mod shifts;
+mod stock;
 mod types;
 mod write;
 
 pub(crate) use payments::{cancel_payment, check_replayed_point, record_payment};
 pub use types::*;
-pub(crate) use write::text as checked_text;
+pub(crate) use write::{check_amount, text as checked_text};
 
 use crate::CoreError;
 use mw_domain::money::Money;
@@ -18,7 +19,7 @@ fn invalid(field: &'static str, message: &'static str) -> CoreError {
     CoreError::Validation(vec![FieldError::with_message(field, "invalid", message)])
 }
 
-fn add(a: Money, b: Money) -> Result<Money, CoreError> {
+pub(crate) fn add(a: Money, b: Money) -> Result<Money, CoreError> {
     // Целое должно дойти до интерфейса без потери копеек.
     a.kopecks()
         .checked_add(b.kopecks())

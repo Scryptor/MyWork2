@@ -145,3 +145,24 @@ it('приём и выдача сразу показывает период, т�
 	await waitFor(() => expect(orderValues).toHaveBeenCalledWith('device_type', 'Часы'));
 	expect(listMasters).not.toHaveBeenCalled();
 });
+
+it('на складе можно выбрать «Без точки» и вернуться ко всем точкам', async () => {
+	const ui = userEvent.setup();
+	const onchange = vi.fn();
+	const current: ReportView = { ...view, tab: 'stock' };
+	const { rerender } = render(ReportFilters, { view: current, today, onchange });
+	const combo = screen.getByRole('combobox', { name: 'Точка' });
+	expect(combo).toHaveTextContent('Все точки');
+	combo.focus();
+	await ui.keyboard('{Enter}');
+	await ui.click(await screen.findByText('Без точки', { selector: '[role="option"]' }));
+	const unassigned = onchange.mock.calls[0]?.[0](current);
+	expect(unassigned.servicePointId).toBe(0);
+	await rerender({ view: unassigned, today, onchange });
+	expect(combo).toHaveTextContent('Без точки');
+	combo.focus();
+	await ui.keyboard('{Enter}');
+	await ui.click(await screen.findByText('Все точки', { selector: '[role="option"]' }));
+	expect(onchange.mock.calls[1]?.[0](unassigned).servicePointId).toBeUndefined();
+	expect(screen.queryByRole('combobox', { name: 'Мастер' })).toBeNull();
+});

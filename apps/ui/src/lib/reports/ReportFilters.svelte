@@ -42,8 +42,8 @@
 	);
 	/** A pause after the last key before the typed text becomes a filter. */
 	const TYPING_MS = 500;
-	/** «Любой» of the selects: masters and points count from 1, the sources are text. */
-	const ANY = 0;
+	/** На складе ноль означает «Без точки». */
+	const ANY = -1;
 	const ANY_SOURCE = '';
 	const SUGGEST_MS = 150;
 
@@ -104,9 +104,15 @@
 	);
 	const pointItems = $derived(
 		choices(
-			app.points
-				.filter((p) => !p.archived || p.id === view.servicePointId)
-				.map((p) => ({ value: p.id, label: p.archived ? ru.order.pointArchived(p.name) : p.name })),
+			[
+				...app.points
+					.filter((p) => !p.archived || p.id === view.servicePointId || view.tab === 'stock')
+					.map((p) => ({
+						value: p.id,
+						label: p.archived ? ru.order.pointArchived(p.name) : p.name
+					})),
+				...(view.tab === 'stock' ? [{ value: 0, label: ru.stock.map.noPoint }] : [])
+			],
 			view.servicePointId,
 			t.anyPoint,
 			ru.order.pointNumber
@@ -200,7 +206,11 @@
 					disabled={pointItems.length === 1}
 					bind:value={
 						() => view.servicePointId ?? ANY,
-						(id) => onchange((v) => ({ ...v, servicePointId: id || undefined }))
+						(id) =>
+							onchange((v) => ({
+								...v,
+								servicePointId: id === ANY ? undefined : (id ?? undefined)
+							}))
 					}
 				/>
 			</div>
@@ -225,7 +235,8 @@
 					items={masterItems}
 					bind:value={
 						() => view.masterUserId ?? ANY,
-						(id) => onchange((v) => ({ ...v, masterUserId: id || undefined }))
+						(id) =>
+							onchange((v) => ({ ...v, masterUserId: id === ANY ? undefined : (id ?? undefined) }))
 					}
 				/>
 			</div>

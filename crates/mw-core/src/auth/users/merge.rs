@@ -216,6 +216,13 @@ impl Core {
             target.id,
         )
         .await?;
+        move_links(
+            &tx,
+            mw_db::entity::stock_operation::Column::UserId,
+            &ids,
+            target.id,
+        )
+        .await?;
         move_links(&tx, payment_request::Column::AddedById, &ids, target.id).await?;
         move_links(&tx, order_part::Column::AddedById, &ids, target.id).await?;
         move_links(

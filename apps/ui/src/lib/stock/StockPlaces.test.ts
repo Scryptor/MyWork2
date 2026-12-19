@@ -8,6 +8,8 @@ import { createStockEditor } from './editor.svelte.js';
 import { place, rack, stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({
+	stockReturns: vi.fn(),
+	postStockOperation: vi.fn(),
 	putStock: vi.fn(),
 	saveStockBalance: vi.fn(),
 	transferStock: vi.fn(),
@@ -17,10 +19,20 @@ const api = vi.hoisted(() => ({
 	updateStockItem: vi.fn(),
 	listStock: vi.fn()
 }));
+const access = vi.hoisted(() => ({ supported: true, cash: true }));
 vi.mock('#lib/api/stock.js', () => api);
 vi.mock('#lib/app/context.svelte.js', async () => {
 	const { POINTS } = await import('#lib/app/fixtures.test-helper.js');
-	return { app: { points: [...POINTS, { ...POINTS[0], id: 3, name: 'Север' }], point: 1 } };
+	return {
+		app: {
+			points: [...POINTS, { ...POINTS[0], id: 3, name: 'Север' }],
+			point: 1,
+			get stockOperationsSupported() {
+				return access.supported;
+			},
+			can: (p: string) => !p.startsWith('cash') || access.cash
+		}
+	};
 });
 
 import Harness from './StockPlacesHarness.test-helper.svelte';
@@ -59,10 +71,24 @@ const option = () =>
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	api.stockReturns.mockResolvedValue([]);
+	access.cash = true;
+	access.supported = true;
 });
 afterEach(() => {
 	for (const t of toast.items) toast.dismiss(t.id);
 });
+
+async function choose(ui: ReturnType<typeof userEvent.setup>, field: string, name: string) {
+	const dialog = within(await screen.findByRole('dialog'));
+	dialog.getByRole('combobox', { name: field }).focus();
+	await ui.keyboard('{Enter}');
+	await ui.click(await screen.findByText(name, { selector: '[role="option"]' }));
+}
+
+async function confirm(ui: ReturnType<typeof userEvent.setup>, name = 'Списать') {
+	await ui.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+}
 
 describe('StockPlaces', () => {
 	const splitItem = () =>
@@ -104,6 +130,17 @@ describe('StockPlaces', () => {
 		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('2');
 	});
 
+	it('оставляет выбранную в списке точку первой даже при отсутствии её строки на сервере', () => {
+		const ed = editorOf(stockItem({ quantity: 2, unplaced: 2 }));
+		render(Harness, { editor: ed, racks, preferredPoint: 3 });
+		const rows = screen.getAllByRole('group');
+		expect(rows[0]).toHaveAccessibleName('Север');
+		expect(rows[1]).toHaveAccessibleName('Без точки');
+		expect(screen.getByRole('button', { name: /Изменить остаток.*Север/ })).toHaveTextContent('0');
+		expect(screen.getByText('Всего 2 шт.')).toBeVisible();
+		expect(ed.item.balances).toEqual([]);
+	});
+
 	it('после последней штуки без точки оставляет плюс на том же месте', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem({ quantity: 1, unplaced: 1 });
@@ -112,11 +149,14 @@ describe('StockPlaces', () => {
 			.mockResolvedValueOnce(empty)
 			.mockResolvedValueOnce({ ...item, version: 3 });
 		render(Harness, { editor: editorOf(item), racks });
-		const less = () => screen.getByRole('button', { name: /Уменьшить на 1.*Без точки/ });
+		const less = () => screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ });
 		await ui.click(less());
+		await choose(ui, 'Причина', 'Пересчёт');
+		await confirm(ui, 'Сохранить остаток');
 		expect(await screen.findByText('Всего 0 шт.')).toBeVisible();
 		expect(less()).toBeDisabled();
-		await ui.click(screen.getByRole('button', { name: /Увеличить на 1.*Без точки/ }));
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Без точки/ }));
+		await confirm(ui, 'Сохранить остаток');
 		expect(await screen.findByText('Всего 1 шт.')).toBeVisible();
 		expect(api.saveStockBalance.mock.calls).toEqual([
 			[7, { version: 1, service_point_id: 0, quantity: 0, restock_threshold: null }],
@@ -139,7 +179,9 @@ describe('StockPlaces', () => {
 		});
 		render(Harness, { editor: ed, racks });
 		ed.autosave.edit('note', 'Проверено');
-		await ui.click(screen.getByRole('button', { name: /Уменьшить на 1.*Центр/ }));
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Центр/ }));
+		await choose(ui, 'Причина', 'Пересчёт');
+		await confirm(ui, 'Сохранить остаток');
 		expect(await screen.findByText('Всего 7 шт.')).toBeVisible();
 		expect(api.saveStockBalance).toHaveBeenCalledWith(7, {
 			version: 2,
@@ -156,40 +198,40 @@ describe('StockPlaces', () => {
 		item.places.push({ ...place('C-1', 2), service_point_id: 3 });
 		item.balances[1]!.unplaced = 0;
 		item.unplaced = 3;
-		api.saveStockBalance.mockResolvedValueOnce(next(item, { quantity: 7 }));
+		api.postStockOperation.mockResolvedValueOnce(next(item, { quantity: 7 }));
 		render(Harness, { editor: editorOf(item), racks });
-		const less = () => screen.getByRole('button', { name: /Уменьшить на 1.*Север/ });
+		const less = () => screen.getByRole('button', { name: /Уменьшить остаток.*Север/ });
 		await ui.click(less());
-		const confirmation = await screen.findByRole('alertdialog');
+		const confirmation = await screen.findByRole('dialog', { name: 'Списание' });
 		expect(confirmation).toHaveTextContent('C-1');
 		expect(confirmation).not.toHaveTextContent('B-2-4');
 		await ui.click(within(confirmation).getByRole('button', { name: 'Отмена' }));
 		expect(api.saveStockBalance).not.toHaveBeenCalled();
+		expect(api.postStockOperation).not.toHaveBeenCalled();
 		await ui.click(less());
-		await ui.click(
-			within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уменьшить на 1' })
-		);
+		await confirm(ui);
 		expect(await screen.findByText('Всего 7 шт.')).toBeVisible();
-		expect(api.saveStockBalance).toHaveBeenCalledWith(7, {
+		expect(api.postStockOperation).toHaveBeenCalledWith(7, {
 			version: 1,
-			service_point_id: 3,
-			quantity: 1,
-			restock_threshold: null
+			request_key: expect.any(String),
+			note: '',
+			operation: { kind: 'damage', lot: { point_id: 3, quantity: 1, unit_price: item.price } }
 		});
 	});
 
-	it('не повторяет быстрый минус после изменения другим сотрудником', async () => {
+	it('не повторяет списание после изменения другим сотрудником', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem();
-		api.saveStockBalance.mockRejectedValueOnce(
+		api.postStockOperation.mockRejectedValueOnce(
 			new ApiError(409, 'conflict', 'Запись изменена', null)
 		);
 		api.getStockItem.mockResolvedValueOnce(next(item, { quantity: 2, unplaced: 2 }));
 		render(Harness, { editor: editorOf(item), racks });
-		await ui.click(screen.getByRole('button', { name: /Уменьшить на 1.*Без точки/ }));
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		await confirm(ui);
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Позиция изменилась/);
-		expect(screen.getByText('Всего 2 шт.')).toBeVisible();
-		expect(api.saveStockBalance).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('dialog')).toHaveTextContent('2 → 1 шт.');
+		expect(api.postStockOperation).toHaveBeenCalledTimes(1);
 	});
 
 	it('до подтверждения ячейки сохраняет собственную правку и отправляет свежую версию', async () => {
@@ -198,18 +240,176 @@ describe('StockPlaces', () => {
 		const ed = editorOf(item);
 		render(Harness, { editor: ed, racks });
 		api.updateStockItem.mockResolvedValueOnce(next(item, { note: 'Разъём' }));
-		api.saveStockBalance.mockResolvedValueOnce({ ...item, quantity: 0, places: [], version: 3 });
+		api.postStockOperation.mockResolvedValueOnce({ ...item, quantity: 0, places: [], version: 3 });
 		ed.autosave.edit('note', 'Разъём');
-		await ui.click(screen.getByRole('button', { name: /Уменьшить на 1.*Без точки/ }));
-		const dialog = within(await screen.findByRole('alertdialog'));
-		await ui.click(dialog.getByRole('button', { name: 'Уменьшить на 1' }));
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		await confirm(ui);
 		await waitFor(() => expect(ed.item.quantity).toBe(0));
-		expect(api.saveStockBalance).toHaveBeenCalledWith(7, {
+		expect(api.postStockOperation).toHaveBeenCalledWith(7, {
 			version: 2,
-			service_point_id: 0,
-			quantity: 0,
-			restock_threshold: null
+			request_key: expect.any(String),
+			note: '',
+			operation: { kind: 'damage', lot: { point_id: 0, quantity: 1, unit_price: item.price } }
 		});
+	});
+
+	it('считает партию и разницу при частичном возмещении, цену карточки не меняет', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		item.price = 0;
+		api.postStockOperation.mockResolvedValueOnce(next(item, { quantity: 5 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Центр/ }));
+		const modal = await screen.findByRole('dialog', { name: 'Списание' });
+		const dialog = within(modal);
+		expect(modal).toHaveTextContent(/Стоимость не учтена/);
+		expect(api.postStockOperation).not.toHaveBeenCalled();
+		await choose(ui, 'Причина', 'Возврат поставщику');
+		expect(dialog.queryByRole('textbox', { name: /^Получено/ })).toBeNull();
+		await choose(ui, 'Результат', 'Деньги получены');
+		const qty = dialog.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(qty);
+		await ui.type(qty, '3');
+		const price = dialog.getByRole('textbox', { name: 'Цена за штуку' });
+		await ui.clear(price);
+		await ui.type(price, '500');
+		await ui.tab();
+		expect(modal).toHaveTextContent('B-2-4 · 1 шт.');
+		expect(modal).toHaveTextContent('5 → 2 шт.');
+		const paid = dialog.getByRole('textbox', { name: /^Получено/ });
+		expect((paid as HTMLInputElement).value.replace(/\s/g, '')).toBe('1500');
+		await ui.clear(paid);
+		await ui.type(paid, '1200');
+		await ui.click(dialog.getByRole('radio', { name: 'Перевод' }));
+		await ui.type(dialog.getByRole('textbox', { name: 'Примечание' }), 'Сервис');
+		expect(modal).toHaveTextContent(/Потери\s*300 ₽/);
+		expect(modal).toHaveTextContent(/Касса\s*\+1 200 ₽/);
+		await confirm(ui, 'Вернуть поставщику');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.updateStockItem).not.toHaveBeenCalled();
+		expect(api.postStockOperation).toHaveBeenCalledWith(7, {
+			version: 1,
+			request_key: expect.any(String),
+			note: 'Сервис',
+			operation: {
+				kind: 'supplier_refund',
+				lot: { point_id: 1, quantity: 3, unit_price: 50000 },
+				payment: { amount: 120000, method: 'transfer' }
+			}
+		});
+	});
+
+	it('находит открытый возврат, решает его по исходной цене и обновляет список', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({ price: 900000 });
+		api.stockReturns.mockResolvedValueOnce([
+			{
+				id: 12,
+				stock_item_id: 7,
+				item_name: item.display_name,
+				point_id: 1,
+				point: 'Центр',
+				quantity: 1,
+				created_at: item.created_at,
+				unit_price: 150000,
+				note: 'Плата А'
+			}
+		]);
+		api.postStockOperation.mockResolvedValueOnce(next(item, {}));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(await screen.findByRole('button', { name: /Закрыть возврат/ }));
+		const modal = await screen.findByRole('dialog');
+		expect(modal).toHaveTextContent('Плата А');
+		expect(within(modal).queryByRole('textbox', { name: 'Количество' })).toBeNull();
+		await choose(ui, 'Результат', 'Без возмещения');
+		expect(modal).toHaveTextContent(/Потери\s*1 500 ₽/);
+		await confirm(ui, 'Закрыть возврат');
+		await waitFor(() => expect(screen.queryByText('Плата А')).toBeNull());
+		expect(api.postStockOperation).toHaveBeenCalledWith(7, {
+			version: 1,
+			request_key: expect.any(String),
+			note: '',
+			operation: { kind: 'refusal', return_id: 12 }
+		});
+		expect(api.stockReturns).toHaveBeenCalledTimes(2);
+	});
+
+	it('повтор после потери ответа проводит одну и ту же закупку', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		api.postStockOperation
+			.mockRejectedValueOnce(new Error('обрыв'))
+			.mockResolvedValueOnce(next(item, { quantity: 6, unplaced: 6 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Без точки/ }));
+		await choose(ui, 'Точка', 'Центр');
+		await choose(ui, 'Причина', 'Оплаченная закупка');
+		const modal = await screen.findByRole('dialog');
+		expect(modal).toHaveTextContent(/Касса\s*−2 500 ₽/);
+		const pay = within(modal).getByRole('textbox', { name: /^Оплачено/ });
+		await ui.clear(pay);
+		await ui.type(pay, '3,456');
+		expect(within(modal).getByRole('button', { name: 'Записать закупку' })).toBeDisabled();
+		await ui.clear(pay);
+		await ui.type(pay, '2500,15');
+		await confirm(ui, 'Записать закупку');
+		await waitFor(() => expect(pay).toBeDisabled());
+		await confirm(ui, 'Повторить');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		const calls = api.postStockOperation.mock.calls;
+		expect(calls).toHaveLength(2);
+		expect(calls[0]).toEqual([
+			7,
+			{
+				version: 1,
+				request_key: expect.any(String),
+				note: '',
+				operation: {
+					kind: 'purchase',
+					lot: { point_id: 1, quantity: 1, unit_price: 250000 },
+					payment: { amount: 250015, method: 'cash' }
+				}
+			}
+		]);
+		expect(calls[1]).toEqual(calls[0]);
+	});
+
+	it('без кассовых прав разрешает передать брак, но не принять деньги', async () => {
+		const ui = userEvent.setup();
+		access.cash = false;
+		const item = stockItem();
+		api.postStockOperation.mockResolvedValueOnce(next(item, { quantity: 4, unplaced: 4 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		await choose(ui, 'Причина', 'Возврат поставщику');
+		const modal = await screen.findByRole('dialog');
+		expect(within(modal).queryByRole('combobox', { name: 'Результат' })).toBeNull();
+		expect(modal).toHaveTextContent(/Ждём деньги или замену/);
+		expect(within(modal).queryByRole('textbox', { name: /^Получено/ })).toBeNull();
+		await confirm(ui, 'Вернуть поставщику');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.postStockOperation).toHaveBeenCalledWith(7, {
+			version: 1,
+			request_key: expect.any(String),
+			note: '',
+			operation: { kind: 'supplier_return', lot: { point_id: 0, quantity: 1, unit_price: 250000 } }
+		});
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Без точки/ }));
+		const plus = within(await screen.findByRole('dialog'));
+		expect(plus.queryByRole('combobox', { name: 'Причина' })).toBeNull();
+		expect(plus.queryByRole('textbox', { name: /^Оплачено/ })).toBeNull();
+	});
+
+	it('на старом сервере предлагает только пересчёт и объясняет, как подключить операции', async () => {
+		const ui = userEvent.setup();
+		access.supported = false;
+		render(Harness, { editor: editorOf(stockItem()), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		const modal = await screen.findByRole('dialog');
+		expect(modal).toHaveTextContent('Обновите сервер');
+		expect(within(modal).queryByRole('combobox', { name: 'Причина' })).toBeNull();
+		expect(api.stockReturns).not.toHaveBeenCalled();
+		expect(within(modal).getByRole('button', { name: 'Сохранить остаток' })).toBeEnabled();
 	});
 
 	it('не подменяет назначение свободных деталей переносом из ячейки после конфликта', async () => {
@@ -275,6 +475,51 @@ describe('StockPlaces', () => {
 		expect(screen.getByRole('group', { name: 'Без точки' })).toHaveTextContent('A-1 · 3 шт.');
 	});
 
+	it('при запасе только в архиве оставляет действующую точку для закупки', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({
+			quantity: 2,
+			unplaced: 2,
+			balances: [{ service_point_id: 2, quantity: 2, unplaced: 2, restock_threshold: null }]
+		});
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Центр/ }));
+		const form = within(await screen.findByRole('dialog', { name: 'Поступление' }));
+		expect(form.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
+	});
+
+	it('при правке количества сохраняет фактическую сумму всей партии, а ноль поясняет', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({ price: 0 });
+		api.postStockOperation.mockResolvedValue(next(item, { quantity: 3, unplaced: 3 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		await choose(ui, 'Причина', 'Возврат поставщику');
+		await choose(ui, 'Результат', 'Деньги получены');
+		const modal = await screen.findByRole('dialog');
+		const form = within(modal);
+		expect(form.getByRole('button', { name: 'Вернуть поставщику' })).toBeDisabled();
+		expect(modal).toHaveTextContent('Укажите сумму больше нуля');
+		const paid = form.getByRole('textbox', { name: /Получено/ });
+		await ui.clear(paid);
+		await ui.type(paid, '1200');
+		const price = form.getByRole('textbox', { name: 'Цена за штуку' });
+		await ui.clear(price);
+		await ui.type(price, '750');
+		const qty = form.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(qty);
+		await ui.type(qty, '2');
+		await ui.tab();
+		expect(modal).toHaveTextContent(/Потери\s*300 ₽/);
+		await confirm(ui, 'Вернуть поставщику');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.postStockOperation.mock.calls[0]![1].operation).toEqual({
+			kind: 'supplier_refund',
+			lot: { point_id: 0, quantity: 2, unit_price: 75000 },
+			payment: { amount: 120000, method: 'cash' }
+		});
+	});
+
 	it('не предлагает пополнить архив и ограничивает плюс общим максимумом', () => {
 		const item = stockItem({
 			quantity: 1_000_000,
@@ -285,8 +530,8 @@ describe('StockPlaces', () => {
 			]
 		});
 		render(Harness, { editor: editorOf(item), racks });
-		expect(screen.getByRole('button', { name: /Увеличить на 1.*Центр/ })).toBeDisabled();
-		expect(screen.queryByRole('button', { name: /Увеличить на 1.*Склад/ })).toBeNull();
+		expect(screen.getByRole('button', { name: /Увеличить остаток.*Центр/ })).toBeDisabled();
+		expect(screen.queryByRole('button', { name: /Увеличить остаток.*Склад/ })).toBeNull();
 	});
 
 	it('в ячейку кладёт только неразложенное из выбранной точки', async () => {
@@ -321,7 +566,7 @@ describe('StockPlaces', () => {
 		const ed = editorOf(item);
 		api.saveStockBalance.mockResolvedValue(next(item, { quantity: 8, unplaced: 8 }));
 		render(Harness, { editor: ed, racks: [] });
-		expect(screen.getByRole('button', { name: /Увеличить на 1.*Центр/ })).toBeEnabled();
+		expect(screen.getByRole('button', { name: /Увеличить остаток.*Центр/ })).toBeEnabled();
 		await ui.click(screen.getByRole('button', { name: 'Остаток по точке' }));
 		const dialog = within(await screen.findByRole('dialog', { name: 'Остаток по точке' }));
 		expect(dialog.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
@@ -353,7 +598,7 @@ describe('StockPlaces', () => {
 		item.balances[1] = { service_point_id: 3, quantity: 0, unplaced: 0, restock_threshold: null };
 		render(Harness, { editor: editorOf(item), racks });
 		const group = within(screen.getByRole('group', { name: 'Север' }));
-		expect(group.getByRole('button', { name: /Уменьшить на 1/ })).toBeDisabled();
+		expect(group.getByRole('button', { name: /Уменьшить остаток/ })).toBeDisabled();
 		await ui.click(group.getByRole('button', { name: /Изменить остаток/ }));
 		const dialog = within(await screen.findByRole('dialog', { name: 'Остаток по точке' }));
 		expect(dialog.getByRole('combobox', { name: 'Точка' })).toHaveTextContent('Север');

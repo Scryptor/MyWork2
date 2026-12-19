@@ -9,6 +9,35 @@ pub const MAX_STOCK_QUANTITY: i64 = 1_000_000;
 /// Наибольшая цена позиции за штуку. С `MAX_STOCK_QUANTITY` сумма запчасти не переполняется.
 pub const MAX_STOCK_PRICE: Money = Money::from_rubles(10_000_000);
 
+code_enum! {
+    /// Причина изменения запаса вне заказа. Пересчёт и перемещение в этот журнал не входят.
+    StockOperationKind {
+        Damage => "damage",
+        Loss => "loss",
+        Purchase => "purchase",
+        SupplierRefund => "supplier_refund",
+        SupplierReturn => "supplier_return",
+        Refund => "refund",
+        Replacement => "replacement",
+        Refusal => "refusal",
+    }
+}
+
+impl StockOperationKind {
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            Self::Damage => "Брак",
+            Self::Loss => "Утеря",
+            Self::Purchase => "Закупка запчастей",
+            Self::SupplierRefund => "Возврат поставщику с возмещением",
+            Self::SupplierReturn => "Возврат поставщику, ожидается решение",
+            Self::Refund => "Получено возмещение от поставщика",
+            Self::Replacement => "Получена замена от поставщика",
+            Self::Refusal => "Возврат без возмещения",
+        }
+    }
+}
+
 /// Поля позиции, из которых выводится наименование, — в порядке вывода.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StockNameParts<'a> {
