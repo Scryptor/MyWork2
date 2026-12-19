@@ -10,6 +10,8 @@
 
 	let {
 		value = $bindable(0),
+		strict = false,
+		invalid = $bindable(false),
 		min = 0,
 		max = 1_000_000,
 		label,
@@ -22,6 +24,9 @@
 		onchange
 	}: {
 		value: number;
+		/** При подтверждении операции сохраняем ошибочный текст и запрещаем отправку через bind:invalid. */
+		strict?: boolean;
+		invalid?: boolean;
 		min?: number;
 		max?: number;
 		label?: string;
@@ -51,7 +56,10 @@
 		untrack(() => {
 			if (v === synced) return;
 			synced = v;
-			if (!focused) text = String(v);
+			if (!focused) {
+				text = String(v);
+				if (invalid) invalid = false;
+			}
 		});
 	});
 
@@ -63,6 +71,15 @@
 	}
 
 	function input(el: HTMLInputElement) {
+		if (strict) {
+			text = el.value;
+			// Разрешаем вставить отображаемое число с пробелами между группами по три цифры.
+			const valid = /^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)$/.test(text);
+			const next = Number(text.replace(/\s/g, ''));
+			invalid = !valid || next < min || next > max;
+			if (!invalid) set(next);
+			return;
+		}
 		const digits = el.value.replace(/\D/g, '');
 		// A letter typed leaves the text as it was: the field itself has to be told.
 		el.value = digits;
@@ -73,20 +90,31 @@
 
 	function leave() {
 		focused = false;
+		if (invalid) return;
 		// Empty goes back to the minimum; a number out of range was already brought in by `input`.
 		if (text === '') set(min);
 		text = String(value);
 	}
 </script>
 
-<Field {label} {hint} {help} {error} {required} id={fid}>
+<Field
+	{label}
+	{hint}
+	{help}
+	error={error ??
+		(invalid
+			? ru.fields.quantityInvalid(groupDigits(String(min)), groupDigits(String(max)))
+			: undefined)}
+	{required}
+	id={fid}
+>
 	{#snippet children(f)}
 		<div class="mw-box qty" class:invalid={f.invalid} class:disabled>
 			<button
 				type="button"
 				class="step"
 				aria-label={ru.fields.quantityLess}
-				disabled={disabled || value <= min}
+				disabled={disabled || invalid || value <= min}
 				onclick={() => set(clamp(value - 1))}
 			>
 				<Minus size={14} aria-hidden="true" />
@@ -97,12 +125,12 @@
 				inputmode="numeric"
 				autocomplete="off"
 				{disabled}
-				value={focused ? text : groupDigits(String(value))}
+				value={focused || invalid ? text : groupDigits(String(value))}
 				aria-describedby={f.describedBy}
 				aria-invalid={f.invalid ? 'true' : undefined}
 				aria-required={required ? 'true' : undefined}
 				onfocus={() => {
-					text = String(value);
+					if (!invalid) text = String(value);
 					focused = true;
 				}}
 				oninput={(e) => input(e.currentTarget)}
@@ -112,7 +140,7 @@
 				type="button"
 				class="step"
 				aria-label={ru.fields.quantityMore}
-				disabled={disabled || value >= max}
+				disabled={disabled || invalid || value >= max}
 				onclick={() => set(clamp(value + 1))}
 			>
 				<Plus size={14} aria-hidden="true" />

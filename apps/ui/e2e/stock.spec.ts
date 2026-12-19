@@ -33,6 +33,47 @@ async function headers(page: Page) {
 	return { Authorization: `Bearer ${(await sessionToken(page)) ?? ''}` };
 }
 
+test('После повторного входа сотрудника возврат проводится один раз и обновляет обе вкладки', async ({
+	page,
+	context
+}) => {
+	await signInAdmin(page);
+	const original = await sessionToken(page);
+	const created = await page.request.post('/api/v1/stock', {
+		headers: await headers(page),
+		data: { name: uniq('Модуль'), price: 150000, quantity: 3 }
+	});
+	await expect(created).toBeOK();
+	const url = '/stock?item=' + (await created.json()).id;
+	await page.goto(url);
+	await page.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }).click();
+	const form = page.getByRole('dialog', { name: 'Списание', exact: true });
+	await form.getByRole('combobox', { name: 'Причина' }).click();
+	await page.getByRole('option', { name: 'Возврат поставщику' }).click();
+	const other = await context.newPage();
+	await signInAdmin(other);
+	expect(await sessionToken(other)).not.toBe(original);
+	await other.goto(url);
+	const stock = other.getByRole('region', { name: 'Остатки и хранение' });
+	await expect(stock).toContainText('Всего 3 шт.');
+	await form.getByRole('button', { name: 'Вернуть поставщику' }).click();
+	await expect(form).toBeHidden();
+	await expect(stock).toContainText('Всего 2 шт.');
+	const close = page.getByRole('button', { name: /Закрыть возврат №/ });
+	await expect(close).toBeVisible();
+	await other.getByRole('button', { name: /Закрыть возврат №/ }).click();
+	const result = other.getByRole('dialog', { name: 'Закрыть возврат', exact: true });
+	await result.getByRole('combobox', { name: 'Результат' }).click();
+	await other.getByRole('option', { name: 'Без возмещения' }).click();
+	await result.getByRole('button', { name: 'Закрыть возврат' }).click();
+	await expect(result).toBeHidden();
+	await expect(close).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Остатки и хранение' })).toContainText(
+		'Всего 2 шт.'
+	);
+	await other.close();
+});
+
 for (const how of ['the button', 'Mod+Enter'] as const) {
 	test(`a stock item is added with ${how}, found and filtered`, async ({ page }) => {
 		const id = uniq('s');

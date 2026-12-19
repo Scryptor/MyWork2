@@ -52,8 +52,10 @@
 	let point = $state(0);
 	let to = $state<number | null>(null);
 	let quantity = $state(0);
+	let invalidQuantity = $state(false);
 	let override = $state(false);
 	let threshold = $state(0);
+	let invalidThreshold = $state(false);
 	let busy = $state(false);
 	let problem = $state('');
 	const destinations = $derived(choices.filter((c) => c.value !== point));
@@ -63,18 +65,22 @@
 	const available = $derived(assign ? free : current);
 	const removed = $derived((transfer ? quantity : current - quantity) - free);
 	const allowed = $derived(
-		transfer
-			? sources.some((s) => s.value === point) &&
+		!invalidQuantity &&
+			!invalidThreshold &&
+			(transfer
+				? sources.some((s) => s.value === point) &&
 					destinations.some((d) => d.value === to) &&
 					quantity > 0 &&
 					quantity <= available
-			: choices.some((c) => c.value === point) &&
-					snapshot.quantity - current + quantity <= MAX_STOCK_QUANTITY
+				: choices.some((c) => c.value === point) &&
+					snapshot.quantity - current + quantity <= MAX_STOCK_QUANTITY)
 	);
 
 	function selectPoint(id: number | null) {
 		if (id === null) return;
 		point = id;
+		invalidQuantity = false;
+		invalidThreshold = false;
 		quantity = assign ? free : transfer ? 1 : current;
 		override = balance?.restock_threshold != null;
 		threshold = balance?.restock_threshold ?? snapshot.restock_threshold;
@@ -161,6 +167,8 @@
 		{/if}
 		<QuantityInput
 			label={STOCK_FIELDS.quantity}
+			strict
+			bind:invalid={invalidQuantity}
 			min={transfer ? 1 : 0}
 			max={transfer ? Math.max(1, available) : MAX_STOCK_QUANTITY - snapshot.quantity + current}
 			hint={assign ? t.assignHint(free) : t.available(current, free)}
@@ -170,10 +178,22 @@
 		{#if transfer}
 			<p>{t.transferHint}</p>
 		{:else if point}
-			<Checkbox label={t.ownThreshold} disabled={busy} bind:checked={override} />
+			<Checkbox
+				label={t.ownThreshold}
+				disabled={busy}
+				bind:checked={
+					() => override,
+					(v) => {
+						override = v;
+						invalidThreshold = false;
+					}
+				}
+			/>
 			{#if override}
 				<QuantityInput
 					label={STOCK_FIELDS.restock_threshold}
+					strict
+					bind:invalid={invalidThreshold}
 					max={MAX_STOCK_QUANTITY}
 					help={ru.help.stock.threshold}
 					disabled={busy}
@@ -183,7 +203,7 @@
 				<p>{t.inherited(snapshot.restock_threshold)}</p>
 			{/if}
 		{/if}
-		{#if removed > 0}
+		{#if !invalidQuantity && removed > 0}
 			<Callout tone="warning">{t.reduce(reducedCells(snapshot, point, removed))}</Callout>
 		{/if}
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}

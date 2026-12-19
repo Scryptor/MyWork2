@@ -221,6 +221,36 @@ test('Повтор закупки после потери тела успешн�
 	});
 });
 
+test('При пустом количестве и превышении остатка клавиши не проводят возврат', async ({
+	page,
+	request
+}) => {
+	const f = await fixture(request);
+	await page.goto('/stock?item=' + f.id);
+	const form = await startReturn(page);
+	await choose(page, 'Результат', 'Деньги получены');
+	const qty = form.getByRole('textbox', { name: 'Количество' });
+	const submit = form.getByRole('button', { name: 'Вернуть поставщику' });
+	const mod = await page.evaluate(() =>
+		/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'
+	);
+	await qty.fill('2');
+	for (const text of ['', '0', '8']) {
+		await qty.fill(text);
+		await qty.press(mod + '+Enter');
+		await expect(submit).toBeDisabled();
+		await qty.blur();
+		await expect(qty).toHaveValue(text);
+	}
+	expect((await f.stock()).quantity).toBe(3);
+	expect((await f.cash()).total).toBe(0);
+	await qty.fill('2');
+	await qty.press(mod + '+Enter');
+	await expect(form).toBeHidden();
+	expect((await f.stock()).quantity).toBe(1);
+	expect((await f.cash()).totals.closing).toBe(300000);
+});
+
 test('У старого сервера работает пересчёт без новых запросов', async ({ page, request }) => {
 	const f = await fixture(request);
 	await page.route('**/api/v1/server-info', async (route) => {

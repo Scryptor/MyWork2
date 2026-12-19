@@ -349,6 +349,73 @@ async fn refusal_names_at_most_ten_cells() {
 }
 
 #[tokio::test]
+async fn only_a_new_cell_code_or_point_changes_the_stock_version_once() -> Result<(), CoreError> {
+    for t in cores().await {
+        let a = &admin();
+        let c = &t.core;
+        let id = item(&t, "Плата", 2, 0).await;
+        let rack = make(&t, new_rack("A", "", 1, 2)).await;
+        for cell in 1..=2 {
+            c.put_stock(
+                a,
+                id,
+                mw_core::StockPut {
+                    place: mw_core::StockCellRef {
+                        rack_id: rack.id,
+                        shelf: 1,
+                        cell,
+                    },
+                    service_point_id: Some(0),
+                    quantity: 1,
+                },
+            )
+            .await?;
+        }
+        let v = c.get_stock_item(a, id).await?.version;
+        c.update_stock_rack(
+            a,
+            rack.id,
+            StockRackPatch {
+                label: Some("Новая подпись".into()),
+                cells_per_shelf: Some(3),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(c.get_stock_item(a, id).await?.version, v);
+        c.update_stock_rack(
+            a,
+            rack.id,
+            StockRackPatch {
+                shelves: Some(2),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let updated = c.get_stock_item(a, id).await?;
+        assert_eq!(updated.version, v + 1);
+        assert_eq!(updated.places[0].code, "A-1-1");
+        let target = c.create_service_point(a, "Центр").await?;
+        c.update_stock_rack(
+            a,
+            rack.id,
+            StockRackPatch {
+                code: Some("B".into()),
+                service_point_id: Some(Some(target.id)),
+                move_contents: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let moved = c.get_stock_item(a, id).await?;
+        assert_eq!(moved.version, v + 2);
+        assert_eq!(moved.places[1].code, "B-1-2");
+        assert_eq!(moved.places[1].service_point_id, Some(target.id));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn codes_change_is_written_to_the_journal() {
     for t in cores().await {
         let b = make(&t, new_rack("B", "", 1, 4)).await;

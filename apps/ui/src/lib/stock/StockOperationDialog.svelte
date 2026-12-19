@@ -88,6 +88,7 @@
 	let reason = $state<(typeof reasons)[number]['value']>(untrack(() => reasons[0]!.value));
 	let result = $state<(typeof outcomes)[number]['value'] | null>(pending ? null : 'pending');
 	let quantity = $state(pending?.quantity ?? 1);
+	let invalidQuantity = $state(false);
 	let price = $state<number | null>(pending?.unit_price ?? untrack(() => snapshot.price));
 	let invalidPrice = $state(false);
 	let invalidAmount = $state(false);
@@ -105,7 +106,11 @@
 	// Введённый платёж не меняем при уточнении количества или цены.
 	let enteredAmount = $state<number | null>();
 	const amount = $derived(
-		enteredAmount !== undefined ? enteredAmount : cost <= MAX_MONEY_KOPECKS ? cost : null
+		enteredAmount !== undefined
+			? enteredAmount
+			: !invalidQuantity && cost <= MAX_MONEY_KOPECKS
+				? cost
+				: null
 	);
 	const row = $derived(balanceRows(snapshot).find((r) => (r.service_point_id ?? 0) === point));
 	const before = $derived(row?.quantity ?? 0);
@@ -122,6 +127,7 @@
 	const overflow = $derived(snapshot.quantity + delta > MAX_STOCK_QUANTITY);
 	const allowed = $derived(
 		!staleReturn &&
+			!invalidQuantity &&
 			choices.some((c) => c.value === point) &&
 			quantity > 0 &&
 			after >= 0 &&
@@ -265,6 +271,8 @@
 			<div class:pair={!counting}>
 				<QuantityInput
 					label={STOCK_FIELDS.quantity}
+					strict
+					bind:invalid={invalidQuantity}
 					min={1}
 					max={Math.max(1, adding ? MAX_STOCK_QUANTITY - snapshot.quantity : before)}
 					bind:value={quantity}
@@ -336,7 +344,7 @@
 					? 'На точке недостаточно деталей.'
 					: 'Превышен предел количества на складе.'}</Callout
 			>
-		{:else}
+		{:else if !invalidQuantity}
 			<div class="preview" aria-live="polite">
 				<div>
 					<span>Остаток</span><strong class="num">{before} → {ru.stock.pieces(after)}</strong>

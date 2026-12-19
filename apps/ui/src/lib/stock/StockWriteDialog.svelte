@@ -3,13 +3,15 @@
 	import { type Component, type Snippet } from 'svelte';
 	import type { StockBalanceUpdate } from '$api/StockBalanceUpdate';
 	import type { StockOperationCommand } from '$api/StockOperationCommand';
-	import { errorReason } from '#lib/api/client.js';
+	import { currentSessionToken, errorReason } from '#lib/api/client.js';
+	import { getToken, sessionUserId } from '#lib/api/session.js';
 	import { postStockOperation, saveStockBalance } from '#lib/api/stock.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
+	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
-	import { uncertainWrite, writeContext } from '#lib/orders/write-context.js';
+	import { uncertainWrite } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -49,25 +51,47 @@
 	let problem = $state('');
 	let uncertain = $state.raw<StockOperationCommand | null>(null);
 	const locked = $derived(busy || !!uncertain);
-	const context = writeContext(() => open);
+	const epoch = sessionEpoch();
+	const token = getToken();
+	const author = sessionUserId();
+
+	// Повторный вход того же сотрудника в соседней вкладке меняет токен.
+	// Другая учётная запись и новый сеанс после выхода не наследуют эту команду.
+	function active() {
+		if (!open) return false;
+		if (sessionEpoch() === epoch) {
+			try {
+				const current = currentSessionToken();
+				if (current === token || (author !== null && sessionUserId() === author)) return true;
+			} catch {
+				// При смене пользователя клиент уже завершает старый сеанс.
+			}
+		}
+		open = false;
+		return false;
+	}
 	$effect(() => {
 		if (open) return submitShortcut(() => void submit());
 	});
 
 	async function submit() {
-		if (busy || (!allowed && !uncertain) || !context.active()) return;
+		if (busy || (!allowed && !uncertain) || !active()) return;
 		const draft = command();
 		const body =
 			uncertain ?? ('operation' in draft ? { ...draft, request_key: newDraftKey() } : draft);
-		const write = () =>
-			'operation' in body ? postStockOperation(itemId, body) : saveStockBalance(itemId, body);
+		const write = () => {
+			if (!active()) throw new Error(ru.auth.sessionChanged);
+			return 'operation' in body
+				? postStockOperation(itemId, body)
+				: saveStockBalance(itemId, body);
+		};
 		problem = '';
 		busy = true;
 		try {
 			if (editor) await editor.run(write, { expectedVersion: body.version });
 			else await write();
 		} catch (e) {
-			if (!context.active()) return;
+			if (!active()) return;
 			if ('operation' in body && (uncertain || uncertainWrite(e))) {
 				if (uncertain) problem = errorReason(e);
 				uncertain = body;
@@ -78,14 +102,14 @@
 		} finally {
 			busy = false;
 		}
-		if (context.active()) {
+		if (active()) {
 			ondone();
 			open = false;
 		}
 	}
 
 	function close() {
-		if (busy) return;
+		if (busy || !active()) return;
 		if (uncertain) oncheck();
 		open = false;
 	}

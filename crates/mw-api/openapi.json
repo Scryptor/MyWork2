@@ -22464,6 +22464,7 @@
       },
       "StockReportTotals": {
         "type": "object",
+        "description": "null только у суммы, которую интерфейс не может показать точно до копейки.",
         "required": [
           "received",
           "removed",
@@ -22473,17 +22474,38 @@
         ],
         "properties": {
           "losses": {
-            "$ref": "#/components/schemas/Money"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "purchases": {
-            "$ref": "#/components/schemas/Money"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "received": {
             "type": "integer",
             "format": "int64"
           },
           "refunds": {
-            "$ref": "#/components/schemas/Money"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "removed": {
             "type": "integer",

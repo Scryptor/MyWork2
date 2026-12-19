@@ -5,7 +5,7 @@ mod common;
 use common::{actor_with, admin, cores, count_audit};
 use mw_core::{
     CashCommand, CashFilter, Core, CoreError, NewStockItem, NewStockRack, StockCellRef, StockItem,
-    StockOperationCommand, StockPut, StockTransfer,
+    StockOperationCommand, StockPut, StockRackPatch, StockTransfer,
 };
 use mw_domain::money::Money;
 use mw_domain::permission::Permission::{Cash, CashManage, CashView, StockEdit, StockView};
@@ -96,6 +96,77 @@ async fn simultaneous_supplier_refunds_are_one_income_not_an_order_payment() -> 
             c.cash_book(a, &CashFilter::default()).await?.totals.closing,
             rub(1200)
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn renamed_rack_cannot_change_the_confirmed_writeoff_cell() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let mut i = part(c, 2).await?;
+        let other = part(c, 1).await?;
+        for code in ["A", "B"] {
+            let rack = c
+                .create_stock_rack(
+                    a,
+                    NewStockRack {
+                        code: code.into(),
+                        shelves: 1,
+                        cells_per_shelf: 1,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            i = c
+                .put_stock(
+                    a,
+                    i.id,
+                    StockPut {
+                        place: StockCellRef {
+                            rack_id: rack.id,
+                            shelf: 1,
+                            cell: 1,
+                        },
+                        service_point_id: Some(0),
+                        quantity: 1,
+                    },
+                )
+                .await?;
+        }
+        assert_eq!(i.places[0].code, "A");
+        let rack_id = i.places[0].rack_id;
+        let confirmed = cmd("return-before-rename", i.version, refund(0));
+        c.update_stock_rack(
+            a,
+            rack_id,
+            StockRackPatch {
+                code: Some("C".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(
+            matches!(
+                c.post_stock_operation(a, i.id, confirmed).await,
+                Err(CoreError::Conflict { .. })
+            ),
+            "После смены порядка нельзя снять деталь из B вместо A"
+        );
+        let fresh = c.get_stock_item(a, i.id).await?;
+        assert_eq!((fresh.version, fresh.quantity), (i.version + 1, 2));
+        assert_eq!(fresh.places[0].code, "B");
+        assert_eq!(fresh.places[1].code, "C");
+        assert_eq!(c.get_stock_item(a, other.id).await?.version, other.version);
+        assert_eq!(c.cash_book(a, &CashFilter::default()).await?.total, 0);
+        assert_eq!(c.stock_report(a, &Default::default()).await?.total, 0);
+        let after = c
+            .post_stock_operation(a, i.id, cmd("new-preview", fresh.version, refund(0)))
+            .await?;
+        assert_eq!(after.places.len(), 1);
+        assert_eq!(after.places[0].code, "C");
+        assert_eq!(c.cash_book(a, &CashFilter::default()).await?.total, 1);
     }
     Ok(())
 }
@@ -348,7 +419,7 @@ async fn settlement_uses_original_cost_on_the_day_money_arrived() -> Result<(), 
         let report = c.stock_report(a, &today).await?;
         assert_eq!(report.total, 0);
         assert_eq!(report.open_returns, vec![r.clone()]);
-        assert_eq!(report.totals.losses, Money::ZERO);
+        assert_eq!(report.totals.losses, Some(Money::ZERO));
         assert!(c.cash_book(a, &Default::default()).await?.items.is_empty());
         let i = c
             .update_stock_item(
@@ -403,7 +474,7 @@ async fn settlement_uses_original_cost_on_the_day_money_arrived() -> Result<(), 
             .await?;
         assert_eq!(old.items[0].item_name, "Плата М7");
         assert_eq!(old.totals.removed, 1);
-        assert_eq!(old.totals.losses, Money::ZERO);
+        assert_eq!(old.totals.losses, Some(Money::ZERO));
         assert!(!old.items[0].can_reverse);
         let report = c.stock_report(a, &today).await?;
         assert!(report.open_returns.is_empty());
@@ -413,7 +484,7 @@ async fn settlement_uses_original_cost_on_the_day_money_arrived() -> Result<(), 
                 report.totals.losses,
                 report.totals.refunds
             ),
-            (0, rub(300), rub(1200))
+            (0, Some(rub(300)), Some(rub(1200)))
         );
         let resolution = &report.items[0];
         assert_eq!(resolution.settles_id, Some(r.id));
@@ -443,7 +514,7 @@ async fn settlement_uses_original_cost_on_the_day_money_arrived() -> Result<(), 
         let report = c.stock_report(a, &today).await?;
         assert_eq!(
             (report.totals.losses, report.totals.refunds),
-            (Money::ZERO, Money::ZERO)
+            (Some(Money::ZERO), Some(Money::ZERO))
         );
         assert!(report.items.iter().all(|line| !line.can_reverse));
         let cash = c.cash_book(a, &Default::default()).await?;
@@ -554,13 +625,13 @@ async fn rejected_claims_and_writeoffs_are_distinct_from_purchases_and_recounts(
         assert_eq!((branch.totals.received, branch.totals.removed), (1, 1));
         assert_eq!(
             (branch.totals.purchases, branch.totals.losses),
-            (rub(1600), rub(1500))
+            (Some(rub(1600)), Some(rub(1500)))
         );
         assert!(branch.open_returns.is_empty());
         let no_point = c.stock_report(restricted, &by_point(0)).await?;
         assert_eq!(no_point.total, 3);
-        assert_eq!(no_point.totals.losses, Money::from_kopecks(165789));
-        assert_eq!(no_point.totals.refunds, rub(1700));
+        assert_eq!(no_point.totals.losses, Some(Money::from_kopecks(165789)));
+        assert_eq!(no_point.totals.refunds, Some(rub(1700)));
         let page = c
             .stock_report(
                 a,
@@ -573,7 +644,7 @@ async fn rejected_claims_and_writeoffs_are_distinct_from_purchases_and_recounts(
             .await?;
         assert_eq!(
             (page.total, page.items.len(), page.totals.losses),
-            (6, 1, Money::from_kopecks(315789))
+            (6, 1, Some(Money::from_kopecks(315789)))
         );
         assert_eq!(page.items[0].id, no_point.items[1].id);
         for p in [StockView, ReportsView] {
@@ -589,6 +660,43 @@ async fn rejected_claims_and_writeoffs_are_distinct_from_purchases_and_recounts(
                 .is_err()
         );
         assert_eq!(c.cash_book(a, &Default::default()).await?.total, 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn large_losses_keep_the_ledger_and_reversal_accessible() -> Result<(), CoreError> {
+    use mw_domain::stock::{MAX_STOCK_PRICE, MAX_STOCK_QUANTITY};
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        for n in 0..10 {
+            let item = part(c, MAX_STOCK_QUANTITY).await?;
+            let op = json!({"kind":"loss","lot":{
+                "point_id":0, "quantity":MAX_STOCK_QUANTITY, "unit_price":MAX_STOCK_PRICE
+            }});
+            c.post_stock_operation(a, item.id, cmd(&format!("large-{n}"), item.version, op))
+                .await?;
+        }
+        let report = c.stock_report(a, &Default::default()).await?;
+        assert_eq!((report.total, report.totals.removed), (10, 10_000_000));
+        let totals = serde_json::to_value(&report.totals).unwrap();
+        assert_eq!(totals.get("losses"), Some(&Value::Null));
+        assert_eq!(totals["purchases"], 0);
+        let bad = &report.items[0];
+        assert!(bad.can_reverse);
+        c.post_stock_operation(
+            a,
+            bad.stock_item_id,
+            cmd("undo-large", bad.version, reverse(bad.id)),
+        )
+        .await?;
+        let corrected = c.stock_report(a, &Default::default()).await?;
+        assert_eq!(corrected.total, 11);
+        assert_eq!(
+            serde_json::to_value(&corrected.totals).unwrap()["losses"],
+            9_000_000_000_000_000i64
+        );
     }
     Ok(())
 }
@@ -698,7 +806,7 @@ async fn undo_requires_an_active_item_point_and_enough_loose_stock() -> Result<(
                 report.totals.removed,
                 report.totals.purchases
             ),
-            (0, 0, Money::ZERO)
+            (0, 0, Some(Money::ZERO))
         );
         for row in report.items {
             assert!(!row.can_reverse);

@@ -541,6 +541,10 @@ export const ru = {
 	fields: {
 		quantityLess: 'Меньше',
 		quantityMore: 'Больше',
+		quantityInvalid: (min: string, max: string) =>
+			min === max
+				? 'Допустимое количество — ' + min
+				: 'Введите целое число от ' + min + ' до ' + max,
 		moneyError: 'Введите сумму, например 6 500',
 		custom: '+ своё',
 		select: 'Выберите',

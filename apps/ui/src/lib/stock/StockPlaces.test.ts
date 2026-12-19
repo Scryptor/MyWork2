@@ -3,11 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
 import { ApiError } from '#lib/api/client.js';
+import { clearToken, followStorage, setToken } from '#lib/api/session.js';
+import { resetSession } from '#lib/app/session-reset.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createStockEditor } from './editor.svelte.js';
 import { place, rack, stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({
+	watchListChanges: vi.fn(),
 	stockReturns: vi.fn(),
 	postStockOperation: vi.fn(),
 	putStock: vi.fn(),
@@ -21,6 +24,7 @@ const api = vi.hoisted(() => ({
 }));
 const access = vi.hoisted(() => ({ supported: true, cash: true }));
 vi.mock('#lib/api/stock.js', () => api);
+vi.mock('#lib/api/order-events.js', () => api);
 vi.mock('#lib/app/context.svelte.js', async () => {
 	const { POINTS } = await import('#lib/app/fixtures.test-helper.js');
 	return {
@@ -72,10 +76,12 @@ const option = () =>
 beforeEach(() => {
 	vi.resetAllMocks();
 	api.stockReturns.mockResolvedValue([]);
+	api.watchListChanges.mockReturnValue(() => {});
 	access.cash = true;
 	access.supported = true;
 });
 afterEach(() => {
+	clearToken();
 	for (const t of toast.items) toast.dismiss(t.id);
 });
 
@@ -299,6 +305,70 @@ describe('StockPlaces', () => {
 		});
 	});
 
+	it('обновляет открытый возврат и количество у наблюдателя при правке на другом рабочем месте', async () => {
+		const item = stockItem();
+		const ed = editorOf(item);
+		const stop = vi.fn();
+		api.watchListChanges.mockReturnValueOnce(stop);
+		api.stockReturns
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([
+				{
+					id: 33,
+					stock_item_id: item.id,
+					item_name: item.display_name,
+					point_id: 0,
+					point: 'Без точки',
+					quantity: 1,
+					unit_price: item.price,
+					created_at: item.created_at,
+					note: 'Проверка платы'
+				}
+			])
+			.mockResolvedValueOnce([]);
+		const { unmount } = render(Harness, { editor: ed, racks, canEdit: false });
+		expect(api.watchListChanges).toHaveBeenCalledWith('stock', expect.any(Function));
+		const refresh = api.watchListChanges.mock.calls[0]![1];
+		const returned = next(item, { quantity: 4, unplaced: 4 });
+		api.getStockItem.mockResolvedValueOnce(returned).mockResolvedValueOnce(next(returned, {}));
+		refresh();
+		expect(await screen.findByText(/Проверка платы/)).toBeVisible();
+		expect(screen.getByText('Всего 4 шт.')).toBeVisible();
+		expect(screen.queryByRole('button', { name: /Закрыть возврат/ })).toBeNull();
+		refresh();
+		await waitFor(() => expect(screen.queryByText(/Проверка платы/)).toBeNull());
+		expect(ed.item.version).toBe(3);
+		unmount();
+		expect(stop).toHaveBeenCalled();
+	});
+
+	it('уведомление не меняет подтверждаемую версию и не стирает черновик', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		const ed = editorOf(item);
+		render(Harness, { editor: ed, racks });
+		const refresh = api.watchListChanges.mock.calls[0]![1];
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		const revised = next(item, { quantity: 3, unplaced: 3 });
+		api.getStockItem.mockResolvedValue(revised);
+		refresh();
+		await waitFor(() => expect(ed.item.version).toBe(2));
+		expect(screen.getByRole('dialog')).toHaveTextContent('5 → 4 шт.');
+		api.postStockOperation.mockRejectedValueOnce(
+			new ApiError(409, 'conflict', 'Запись изменена', null)
+		);
+		await confirm(ui);
+		await screen.findByRole('alert');
+		expect(api.postStockOperation.mock.calls[0]![1].version).toBe(1);
+		expect(screen.getByRole('dialog')).toHaveTextContent('3 → 2 шт.');
+		ed.autosave.edit('note', 'Своя правка');
+		api.getStockItem.mockResolvedValue(next(revised, { note: 'Чужая правка' }));
+		await refresh();
+		expect(ed.item.version).toBe(2);
+		expect(ed.unsaved).toBe(true);
+		ed.dispose();
+	});
+
 	it('находит открытый возврат, решает его по исходной цене и обновляет список', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem({ price: 900000 });
@@ -332,6 +402,162 @@ describe('StockPlaces', () => {
 			operation: { kind: 'refusal', return_id: 12 }
 		});
 		expect(api.stockReturns).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(['', '0', '8', '1,5', '-2'])(
+		'не списывает другое количество вместо «%s» по Ctrl+Enter или после выхода из поля',
+		async (raw) => {
+			const ui = userEvent.setup();
+			const item = stockItem();
+			api.postStockOperation.mockResolvedValue(next(item, { quantity: 3, unplaced: 3 }));
+			render(Harness, { editor: editorOf(item), racks });
+			await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+			await choose(ui, 'Причина', 'Возврат поставщику');
+			await choose(ui, 'Результат', 'Деньги получены');
+			const form = within(await screen.findByRole('dialog'));
+			const qty = form.getByRole('textbox', { name: 'Количество' });
+			await ui.clear(qty);
+			await ui.type(qty, '4');
+			await ui.clear(qty);
+			if (raw) await ui.type(qty, raw);
+			await ui.keyboard('{Control>}{Enter}{/Control}');
+			expect(api.postStockOperation).not.toHaveBeenCalled();
+			await ui.tab();
+			expect(qty).toHaveValue(raw);
+			expect(qty).toHaveAttribute('aria-invalid', 'true');
+			expect(form.getByRole('button', { name: 'Вернуть поставщику' })).toBeDisabled();
+			await ui.clear(qty);
+			await ui.type(qty, '2');
+			await ui.keyboard('{Control>}{Enter}{/Control}');
+			await waitFor(() => expect(api.postStockOperation).toHaveBeenCalledTimes(1));
+			expect(api.postStockOperation.mock.calls[0]![1].operation).toMatchObject({
+				lot: { quantity: 2 },
+				payment: { amount: 500000 }
+			});
+		}
+	);
+
+	it('не проводит оплаченную закупку с пустым количеством по горячей клавише', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		api.postStockOperation.mockResolvedValue(next(item, {}));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Без точки/ }));
+		await choose(ui, 'Причина', 'Оплаченная закупка');
+		const form = within(await screen.findByRole('dialog'));
+		await ui.clear(form.getByRole('textbox', { name: 'Количество' }));
+		await ui.keyboard('{Meta>}{Enter}{/Meta}');
+		expect(api.postStockOperation).not.toHaveBeenCalled();
+		expect(form.getByRole('button', { name: 'Записать закупку' })).toBeDisabled();
+	});
+
+	it('в точной правке пустое поле не обнуляет остаток, явный ноль можно сохранить', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		api.saveStockBalance.mockResolvedValue(next(item, { quantity: 0, unplaced: 0 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Изменить остаток.*Без точки/ }));
+		const form = within(await screen.findByRole('dialog'));
+		const qty = form.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(qty);
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.saveStockBalance).not.toHaveBeenCalled();
+		await ui.tab();
+		expect(qty).toHaveValue('');
+		await ui.type(qty, '0');
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		await waitFor(() => expect(api.saveStockBalance).toHaveBeenCalledTimes(1));
+		expect(api.saveStockBalance.mock.calls[0]![1].quantity).toBe(0);
+	});
+
+	it('проверяет собственный порог точки и принимает число с разрядами из буфера', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		api.saveStockBalance.mockResolvedValue(next(item, {}));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Изменить остаток.*Центр/ }));
+		const form = within(await screen.findByRole('dialog'));
+		const threshold = form.getByRole('textbox', { name: 'Докупить при' });
+		await ui.clear(threshold);
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.saveStockBalance).not.toHaveBeenCalled();
+		await ui.paste('1 234');
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		await waitFor(() => expect(api.saveStockBalance).toHaveBeenCalledTimes(1));
+		expect(api.saveStockBalance.mock.calls[0]![1].restock_threshold).toBe(1234);
+	});
+
+	it('не перемещает больше доступного и сбрасывает ошибку при смене точки', async () => {
+		const ui = userEvent.setup();
+		const item = splitItem();
+		api.transferStock.mockResolvedValue(next(item, {}));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: 'Переместить' }));
+		const form = within(await screen.findByRole('dialog'));
+		await choose(ui, 'Куда', 'Точка не указана');
+		const qty = form.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(qty);
+		await ui.type(qty, '12');
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.transferStock).not.toHaveBeenCalled();
+		await choose(ui, 'Откуда', 'Север · 2 шт.');
+		expect(qty).toHaveValue('1');
+		expect(form.getByRole('button', { name: 'Переместить' })).toBeEnabled();
+	});
+
+	it('после повторного входа того же сотрудника не теряет ответ или ключ повтора', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		setToken('first-tab', true, 42);
+		const rotate = (token: string) => {
+			localStorage.setItem('mw.session', JSON.stringify({ token, user_id: 42 }));
+			expect(followStorage()).toBe(false);
+		};
+		const first = Promise.withResolvers<StockItem>();
+		api.postStockOperation
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(next(item, { quantity: 6 }));
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Увеличить остаток.*Без точки/ }));
+		await choose(ui, 'Причина', 'Оплаченная закупка');
+		rotate('second-tab');
+		await confirm(ui, 'Записать закупку');
+		expect(api.postStockOperation).toHaveBeenCalledTimes(1);
+		rotate('third-tab');
+		first.reject(new Error('Нет ответа'));
+		await screen.findByRole('button', { name: 'Повторить' });
+		rotate('fourth-tab');
+		await confirm(ui, 'Повторить');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(api.postStockOperation).toHaveBeenCalledTimes(2);
+		expect(api.postStockOperation.mock.calls[1]).toEqual(api.postStockOperation.mock.calls[0]);
+	});
+
+	it('показывает успешный результат, если сеанс того же сотрудника обновился во время запроса', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		setToken('first-tab', true, 42);
+		const first = Promise.withResolvers<StockItem>();
+		api.postStockOperation.mockReturnValueOnce(first.promise);
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		await confirm(ui);
+		expect(api.postStockOperation).toHaveBeenCalledTimes(1);
+		setToken('second-tab', true, 42);
+		first.resolve(next(item, { quantity: 4 }));
+		await screen.findByText('Всего 4 шт.');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it.each(['changed', 'reset'])('не передаёт операцию в другой сеанс (%s)', async (mode) => {
+		const ui = userEvent.setup();
+		setToken('first-tab', true, 42);
+		render(Harness, { editor: editorOf(stockItem()), racks });
+		await ui.click(screen.getByRole('button', { name: /Уменьшить остаток.*Без точки/ }));
+		if (mode === 'reset') resetSession();
+		setToken('second-tab', true, mode === 'reset' ? 42 : 43);
+		await confirm(ui);
+		expect(api.postStockOperation).not.toHaveBeenCalled();
 	});
 
 	it('повтор после потери ответа проводит одну и ту же закупку', async () => {
@@ -462,7 +688,13 @@ describe('StockPlaces', () => {
 		dialog.getByRole('combobox', { name: 'Куда' }).focus();
 		await ui.keyboard('{Enter}');
 		await ui.click(await screen.findByText('Центр', { selector: '[role="option"]' }));
-		await ui.click(dialog.getByRole('button', { name: 'Указать точку' }));
+		const assign = dialog.getByRole('button', { name: 'Указать точку' });
+		expect(n).toHaveValue('5');
+		expect(n).toHaveAttribute('aria-invalid', 'true');
+		expect(assign).toBeDisabled();
+		await ui.clear(n);
+		await ui.type(n, '2');
+		await ui.click(assign);
 		await waitFor(() =>
 			expect(api.transferStock).toHaveBeenCalledWith(7, {
 				version: 1,

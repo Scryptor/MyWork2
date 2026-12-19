@@ -590,9 +590,27 @@ impl Core {
         .update(&tx)
         .await?;
         let changed = codes_change(&current.code, grid(&current), &m.code, grid(&m));
+        let now = self.now();
+        if changed && current.service_point_id == m.service_point_id {
+            // Подтверждение списания относится к показанным кодам и порядку ячеек.
+            // При переносе шкафа версии позиций уже подняты в relocate_rack.
+            use sea_orm::sea_query::{Expr, ExprTrait};
+            use stock_item::Column as C;
+            let contents = stock_place::Entity::find()
+                .select_only()
+                .column(stock_place::Column::StockItemId)
+                .filter(stock_place::Column::RackId.eq(id))
+                .into_query();
+            stock_item::Entity::update_many()
+                .col_expr(C::Version, Expr::col(C::Version).add(1))
+                .col_expr(C::UpdatedAt, Expr::value(now))
+                .filter(C::Id.in_subquery(contents))
+                .exec(&tx)
+                .await?;
+        }
         write_audit(
             &tx,
-            self.now(),
+            now,
             actor,
             NewAuditEntry {
                 action: "stock_rack.updated",

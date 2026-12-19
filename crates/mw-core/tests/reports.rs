@@ -451,7 +451,7 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
         let stock = t.core.stock_report(&admin(), &Default::default()).await?;
         assert_eq!(
             (stock.total, stock.totals.purchases, stock.totals.losses),
-            (1, rub(100), Money::ZERO)
+            (1, Some(rub(100)), Some(Money::ZERO))
         );
         assert_eq!(
             report.totals,

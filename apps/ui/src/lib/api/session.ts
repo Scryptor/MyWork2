@@ -100,6 +100,11 @@ export function getToken(): string | null {
 	return held?.token ?? null;
 }
 
+/** Автор текущего сеанса, когда он известен. Само отсутствие номера не подтверждает совпадение. */
+export function sessionUserId(): number | null {
+	return held?.userId ?? null;
+}
+
 /**
  * `remember` keeps the session between browser sessions, otherwise it lives until the tab closes. The
  * new value is written in one step: other tabs of the same user see a new token, not a sign-out.

@@ -89,6 +89,16 @@ it('видны итоги периода, предыдущий открытый 
 	);
 });
 
+it('при слишком большой сумме не подменяет потери нулём и сохраняет отмену', async () => {
+	api.stockReport.mockResolvedValueOnce({ ...data, totals: { ...data.totals, losses: null } });
+	render(StockReportView, { query });
+	const summary = await screen.findByRole('region', { name: 'Итоги склада' });
+	expect(summary).toHaveTextContent(/Потери\s*—/);
+	expect(summary).toHaveTextContent(/Возмещения\s*1 200 ₽/);
+	expect(summary).toHaveTextContent(/слишком велик/);
+	expect(screen.getByRole('button', { name: 'Отменить операцию №21' })).toBeEnabled();
+});
+
 it('отмена требует причину и одновременно исправляет запасы и кассу', async () => {
 	const ui = userEvent.setup();
 	api.stockReport.mockResolvedValueOnce(data).mockResolvedValueOnce(blank);

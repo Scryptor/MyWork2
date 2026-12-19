@@ -10,6 +10,7 @@
 	import type { StockPlace } from '$api/StockPlace';
 	import type { StockRack } from '$api/StockRack';
 	import { errorMessage, errorReason } from '#lib/api/client.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
 	import { getStockItem, moveStock, putStock, stockReturns, unplaceStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatFull } from '#lib/format/date.js';
@@ -80,6 +81,29 @@
 	let pending = $state.raw<StockOpenReturn[]>([]);
 	let loadError = $state('');
 	let retry = $state(0);
+
+	// Уведомления приходят и при закрытии возврата без изменения количества.
+	// Редактор пропустит устаревшую версию и не затрёт несохранённую правку.
+	$effect(() => {
+		if (!app.stockOperationsSupported) return;
+		const ed = editor;
+		let request: AbortController | undefined;
+		const stop = watchListChanges('stock', async () => {
+			request?.abort();
+			const controller = new AbortController();
+			request = controller;
+			try {
+				const fresh = await getStockItem(ed.item.id, controller.signal);
+				if (!controller.signal.aborted) ed.receive(fresh);
+			} catch (error) {
+				if (!controller.signal.aborted) toast.show({ message: errorReason(error), tone: 'danger' });
+			}
+		});
+		return () => {
+			stop();
+			request?.abort();
+		};
+	});
 
 	$effect(() => {
 		void retry;

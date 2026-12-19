@@ -114,17 +114,25 @@
 							<dt>{name}</dt>
 							<dd
 								class="num"
-								class:loss={key === 'losses' && value > 0}
-								class:positive={key === 'refunds' && value > 0}
+								class:loss={key === 'losses' && value !== null && value > 0}
+								class:positive={key === 'refunds' && value !== null && value > 0}
 							>
-								{key === 'received' || key === 'removed'
-									? ru.stock.pieces(value)
-									: formatMoney(value)}
+								{value === null
+									? '—'
+									: key === 'received' || key === 'removed'
+										? ru.stock.pieces(value)
+										: formatMoney(value)}
 							</dd>
 						</div>
 					{/each}
 				</dl>
 			</Card>
+			{#if Object.values(summary.totals).includes(null)}
+				<Callout tone="warning"
+					>Итог с прочерком слишком велик для показа с точностью до копейки. Сузьте период или
+					выберите точку. Все операции доступны ниже.</Callout
+				>
+			{/if}
 			<p class="scope">
 				Операции вне заказов с учётом отмен. Пересчёты и перемещения видны в истории запчасти.
 			</p>

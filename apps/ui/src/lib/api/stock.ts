@@ -77,7 +77,8 @@ export const unplaceStock = (id: number, at: StockCellRef) =>
 /** How many positions are to be bought («Докупить»): the counter of the sidebar. */
 export const stockSummary = () => request<StockSummary>('GET', '/stock/summary');
 
-export const getStockItem = (id: number) => request<StockItem>('GET', `/stock/${id}`);
+export const getStockItem = (id: number, signal?: AbortSignal) =>
+	request<StockItem>('GET', `/stock/${id}`, { signal });
 
 export async function postStockOperation(id: number, body: StockOperationCommand) {
 	const item = await request<StockItem>('POST', `/stock/${id}/operations`, { body });

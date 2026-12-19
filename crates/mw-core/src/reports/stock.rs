@@ -1,6 +1,6 @@
 //! Операции вне заказов. Деньги и потери учитываются в день события, включая позднюю отмену.
 use super::{check_period, period_bounds};
-use crate::{Actor, Core, CoreError, StockOpenReturn, cash::add, stock::operations};
+use crate::{Actor, Core, CoreError, StockOpenReturn, stock::operations};
 use chrono::{NaiveDate, NaiveDateTime};
 use mw_db::entity::{
     service_point, stock_item,
@@ -30,13 +30,17 @@ pub struct StockReportFilter {
     pub offset: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+/// null только у суммы, которую интерфейс не может показать точно до копейки.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
 pub struct StockReportTotals {
     pub received: i64,
     pub removed: i64,
-    pub purchases: Money,
-    pub refunds: Money,
-    pub losses: Money,
+    #[schema(required = true)]
+    pub purchases: Option<Money>,
+    #[schema(required = true)]
+    pub refunds: Option<Money>,
+    #[schema(required = true)]
+    pub losses: Option<Money>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
@@ -79,12 +83,25 @@ fn kind(code: &str) -> Result<Kind, CoreError> {
         .map_err(|_| CoreError::Internal("Неизвестный вид операции склада".into()))
 }
 
+// Переполнение одного итога не должно скрыть операции и заблокировать отмену ошибки.
+fn accumulate(total: &mut Option<Money>, amount: Money) {
+    *total = total
+        .and_then(|sum| sum.kopecks().checked_add(amount.kopecks()))
+        .map(Money::from_kopecks);
+}
+
 /// Читаем суммы порциями в целых копейках. Отмена вычитает из той же статьи и количества.
 async fn totals(
     tx: &DatabaseTransaction,
     query: Select<op::Entity>,
 ) -> Result<(StockReportTotals, u64), CoreError> {
-    let mut out = StockReportTotals::default();
+    let mut out = StockReportTotals {
+        received: 0,
+        removed: 0,
+        purchases: Some(Money::ZERO),
+        refunds: Some(Money::ZERO),
+        losses: Some(Money::ZERO),
+    };
     let mut count = 0;
     let mut cursor = None;
     let query = query
@@ -106,13 +123,13 @@ async fn totals(
             cursor = Some(id);
             count += 1;
             match kind(&code)? {
-                Kind::Purchase => out.purchases = add(out.purchases, Money::from_kopecks(-cash))?,
+                Kind::Purchase => accumulate(&mut out.purchases, Money::from_kopecks(-cash)),
                 Kind::SupplierRefund | Kind::Refund => {
-                    out.refunds = add(out.refunds, Money::from_kopecks(cash))?
+                    accumulate(&mut out.refunds, Money::from_kopecks(cash))
                 }
                 _ => {}
             }
-            out.losses = add(out.losses, Money::from_kopecks(loss))?;
+            accumulate(&mut out.losses, Money::from_kopecks(loss));
             if (delta > 0) != reversed.is_some() {
                 out.received += delta;
             } else {
@@ -122,6 +139,10 @@ async fn totals(
         if done {
             break;
         }
+    }
+    // Отмена в конце периода может вернуть сумму в точный диапазон JavaScript.
+    for amount in [&mut out.purchases, &mut out.refunds, &mut out.losses] {
+        *amount = amount.filter(|m| m.kopecks().unsigned_abs() <= 9_007_199_254_740_991);
     }
     Ok((out, count))
 }
