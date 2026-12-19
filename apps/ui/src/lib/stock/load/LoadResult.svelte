@@ -65,7 +65,7 @@
 <div class="stock-load-line num" aria-live="polite">
 	<strong class="stock-load-note">
 		{#if completed}<CircleCheck size={16} aria-hidden="true" />{/if}
-		Подтверждено {writer.done} из {countLabel(writer.total, t.rows)}
+		Подтверждено {writer.done} из {writer.total}
 	</strong>
 	{#if current}<span>Часть {current.batch_no} из {current.batch_count}</span>{/if}
 </div>
@@ -124,7 +124,7 @@
 {/if}
 {#if !writer.pending && (skipped.length || emptyRows)}
 	<section class="stock-load-section">
-		<h4>Пропущено {countLabel(skipped.length + emptyRows, t.rows)}</h4>
+		<h4>Пропущено строк · {skipped.length + emptyRows}</h4>
 		{#if emptyRows}<span>Пустых строк в источнике · {emptyRows}</span>{/if}
 		{#each skipped.slice(reasonsPage * pageSize, (reasonsPage + 1) * pageSize) as line (line.source_row)}
 			<span>Строка {line.source_row} · {reason(line)}</span>

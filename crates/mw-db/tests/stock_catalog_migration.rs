@@ -1,6 +1,6 @@
 //! Обновление склада и ограничения справочника поставщиков.
 #![allow(clippy::unwrap_used)]
-use mw_db::entity::stock_item;
+use mw_db::entity::{stock_item, stock_offer};
 use mw_db::ids::{IdTable, next_id, set_next_id};
 use mw_db::testing::{all_backends, all_backends_up_to};
 use sea_orm::{ConnectionTrait, DbErr, EntityTrait, Statement};
@@ -74,7 +74,13 @@ async fn offer_price_is_optional_and_bounded() -> Result<(), DbErr> {
             "INSERT INTO stock_offers (identity_kind, identity_key, name, name_key, created_at, updated_at)
              VALUES ('name', 'шлейф', 'Шлейф', 'шлейф', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
         ).await?;
-        for price in [0, 1_000_000_000, -1, 1_000_000_001] {
+        let offer = stock_offer::Entity::find().one(&db).await?.unwrap();
+        assert_eq!(offer.price, None, "{backend}: цена не задана");
+        db.execute_unprepared("UPDATE stock_offers SET price = 0")
+            .await?;
+        let offer = stock_offer::Entity::find().one(&db).await?.unwrap();
+        assert_eq!(offer.price, Some(0), "{backend}: указана нулевая цена");
+        for price in [1_000_000_000, -1, 1_000_000_001] {
             let sql = format!("UPDATE stock_offers SET price = {price}");
             assert_eq!(
                 db.execute_unprepared(&sql).await.is_ok(),

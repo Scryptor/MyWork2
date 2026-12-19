@@ -341,7 +341,7 @@
 				/>
 			{:else}
 				{#if remaining}<div class="stock-load-note">
-						Уже подтверждено {countLabel(writer.done, t.rows)}. Проверяем оставшиеся строки.
+						Уже подтверждено {writer.done} из {writer.total}.
 					</div>{/if}
 				{#if error}
 					<Callout tone="danger"
@@ -451,6 +451,8 @@
 									>
 								</div>
 							{/if}
+						{:else if remaining}
+							<span class="stock-load-note">К проверке · {countLabel(review.total, t.rows)}</span>
 						{:else if source.table?.rows.length}
 							<span class="stock-load-note">
 								{#if !source.missingName}<CircleCheck size={16} aria-hidden="true" />{/if}

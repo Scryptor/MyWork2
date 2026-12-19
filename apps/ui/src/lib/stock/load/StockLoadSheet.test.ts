@@ -745,6 +745,29 @@ it('Явное подтверждение переноса, ответ поте�
 	expect(c.onopenitem).toHaveBeenCalledWith(42);
 	expect(c.onchanged).toHaveBeenCalled();
 });
+
+it('Итоги отдельно показывают одну подтверждённую и одну пропущенную строку', async () => {
+	const first = ready(1);
+	api.readStockSource.mockResolvedValue(table([['Дисплей'], ['Дисплей']]));
+	api.previewStockLoad.mockResolvedValue(
+		preview(first, { source_row: 2, status: 'duplicate', duplicate_of: 1 })
+	);
+	api.applyStockLoad.mockResolvedValue({
+		summary: preview(first).summary,
+		rows: [{ source_row: 1, offer_id: 11, item_id: null }]
+	});
+	show();
+	await paste('Дисплей\nДисплей');
+	await press('Проверить строки');
+	await press('Импортировать 1 строку');
+	await screen.findByRole('button', { name: 'Готово' });
+	expect.soft(screen.getByText(/^Подтверждено/)).toHaveTextContent(/^Подтверждено 1 из 1$/);
+	expect(screen.getByRole('heading', { name: /^Пропущено/ })).toHaveTextContent(
+		'Пропущено строк · 1'
+	);
+	expect(screen.getByText('Строка 2 · Повтор строки 1')).toBeVisible();
+});
+
 it('Проверка остатка после конфликта не повторяет первую часть, смена точки и возврат не сбрасывают ограничение', async () => {
 	const lines = Array.from({ length: 501 }, (_, i) => ['Позиция ' + i]);
 	const parts = lines.map((_, i) => ready(i + 2, { choice: create, item_price: 0 }));
@@ -782,7 +805,13 @@ it('Проверка остатка после конфликта не повт�
 	).toEqual([502]);
 	await press('Назад');
 	expect(screen.queryByRole('radio', { name: 'Выбрать файл' })).toBeNull();
+	expect
+		.soft(screen.getByText(/^Уже подтверждено/))
+		.toHaveTextContent('Уже подтверждено 500 из 501.');
+	expect.soft(screen.queryByText(/Выбрано наименование/)).toBeNull();
+	expect(screen.getByText('К проверке · 1 строка')).toBeVisible();
 	await choose('Точка', 'Без точки');
+	expect(screen.getByText('К проверке · 1 строка')).toBeVisible();
 	await press('Проверить строки');
 	expect(api.previewStockLoad.mock.calls[2]![0].rows).toHaveLength(1);
 	await press('Импортировать 1 строку');
