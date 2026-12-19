@@ -36,6 +36,10 @@ heifer = { workspace = true }
 uuid = { workspace = true }
 mime_guess = { workspace = true }
 rust_xlsxwriter = { workspace = true }
+csv = { workspace = true }
+encoding_rs = { workspace = true }
+zip = { workspace = true }
+quick-xml = { workspace = true }
 
 [features]
 # Помощники для тестов (`Actor::for_tests`, `Core::db`); включается dev-зависимостью ниже.

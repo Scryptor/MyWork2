@@ -135,7 +135,9 @@ pub use stock::{
     StockOfferLink, StockOfferLinkState, StockOfferPage, StockOfferPatch, StockOfferQuery,
     StockOpenReturn, StockOperation, StockOperationCommand, StockOriginalText, StockPayment,
     StockPlace, StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort,
-    StockSortField, StockSummary, StockTransfer,
+    StockSortField, StockSourceCell, StockSourceCellKind, StockSourceDelimiter,
+    StockSourceEncoding, StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
+    StockSummary, StockTransfer,
 };
 pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
 pub use usage::CatalogUsage;

@@ -47,6 +47,8 @@ pub struct Core {
     pub(crate) render_gate: BlockingGate,
     /// Построение файлов выгрузки (Excel): каждое держит в памяти всю книгу.
     pub(crate) export_gate: BlockingGate,
+    /// Чтение прайса: одна распакованная книга на все клоны ядра.
+    pub(crate) stock_source_gate: BlockingGate,
     /// Где строятся шаблоны со своим Typst-кодом.
     pub(crate) code_renderer: CodeRenderer,
     /// Последние отказы шаблонов этой базы за время работы сервера.
@@ -100,6 +102,7 @@ impl Core {
             ),
             render_gate: BlockingGate::new(MAX_CONCURRENT_RENDERS, "сбой построения документа"),
             export_gate: BlockingGate::new(MAX_CONCURRENT_EXPORTS, "сбой построения файла"),
+            stock_source_gate: BlockingGate::new(1, "сбой чтения прайса"),
             code_renderer: CodeRenderer::Missing,
             print_warnings: Arc::default(),
             data_dir: None,

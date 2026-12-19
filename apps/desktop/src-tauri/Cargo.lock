@@ -4701,6 +4701,8 @@ dependencies = [
  "argon2",
  "chrono",
  "chrono-tz",
+ "csv",
+ "encoding_rs",
  "getrandom 0.4.3",
  "heifer",
  "hex",
@@ -4710,6 +4712,7 @@ dependencies = [
  "mw-docs",
  "mw-domain",
  "percent-encoding",
+ "quick-xml 0.42.0",
  "rust_xlsxwriter",
  "sea-orm",
  "serde",
@@ -4725,6 +4728,7 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+ "zip",
 ]
 
 [[package]]

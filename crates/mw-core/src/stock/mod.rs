@@ -9,6 +9,7 @@ mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
 mod items;
+mod load;
 pub(crate) mod operations;
 mod parts;
 mod photos;
@@ -24,6 +25,10 @@ pub use categories::{NewStockCategory, StockCategories, StockCategory, StockCate
 pub use distribution::{
     StockDistribution, StockDistributionGroup, StockDistributionItem, StockDistributionRequest,
     StockDistributionTarget,
+};
+pub use load::{
+    StockSourceCell, StockSourceCellKind, StockSourceDelimiter, StockSourceEncoding,
+    StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
 };
 pub use operations::{
     StockLot, StockOpenReturn, StockOperation, StockOperationCommand, StockPayment,
