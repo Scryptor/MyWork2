@@ -16,17 +16,19 @@
 	import { balanceText as t } from './balance-text.js';
 	import type { StockEditor } from './editor.svelte.js';
 	import { MAX_STOCK_QUANTITY, STOCK_FIELDS } from './fields.js';
-	import { balanceRows, pointName } from './places.js';
+	import { balanceRows, pointName, reducedCells } from './places.js';
 
 	let {
 		open = $bindable(true),
 		editor,
 		transfer,
+		assign = false,
 		initialPoint
 	}: {
 		open: boolean;
 		editor: StockEditor;
 		transfer: boolean;
+		assign?: boolean;
 		initialPoint?: number;
 	} = $props();
 
@@ -58,13 +60,14 @@
 	const balance = $derived(rows.find((b) => (b.service_point_id ?? 0) === point));
 	const current = $derived(balance?.quantity ?? 0);
 	const free = $derived(balance?.unplaced ?? 0);
+	const available = $derived(assign ? free : current);
 	const removed = $derived((transfer ? quantity : current - quantity) - free);
 	const allowed = $derived(
 		transfer
 			? sources.some((s) => s.value === point) &&
 					destinations.some((d) => d.value === to) &&
 					quantity > 0 &&
-					quantity <= current
+					quantity <= available
 			: choices.some((c) => c.value === point) &&
 					snapshot.quantity - current + quantity <= MAX_STOCK_QUANTITY
 	);
@@ -72,7 +75,7 @@
 	function selectPoint(id: number | null) {
 		if (id === null) return;
 		point = id;
-		quantity = transfer ? 1 : current;
+		quantity = assign ? free : transfer ? 1 : current;
 		override = balance?.restock_threshold != null;
 		threshold = balance?.restock_threshold ?? snapshot.restock_threshold;
 		if (to === point) to = null;
@@ -80,6 +83,8 @@
 	}
 
 	function reset(preferred?: number) {
+		// При конфликте назначение никогда не переключается на чужую точку.
+		if (assign) return selectPoint(0);
 		const ids = transfer ? sources.map((s) => s.value) : active;
 		const candidate = [preferred, app.point, ...rows.map((b) => b.service_point_id), ids[0]];
 		selectPoint(
@@ -125,7 +130,11 @@
 	}
 </script>
 
-<Dialog bind:open title={transfer ? t.transfer : t.edit} dismissible={!busy}>
+<Dialog
+	bind:open
+	title={assign ? t.assignTitle : transfer ? t.transfer : t.edit}
+	dismissible={!busy}
+>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -133,12 +142,14 @@
 		}}
 	>
 		<strong>{snapshot.display_name}</strong>
-		<Select
-			label={transfer ? t.from : ru.stock.map.rack.point}
-			items={transfer ? sources : choices}
-			disabled={busy}
-			bind:value={() => point, selectPoint}
-		/>
+		{#if !assign}
+			<Select
+				label={transfer ? t.from : ru.stock.map.rack.point}
+				items={transfer ? sources : choices}
+				disabled={busy}
+				bind:value={() => point, selectPoint}
+			/>
+		{/if}
 		{#if transfer}
 			<Select
 				label={t.to}
@@ -151,9 +162,9 @@
 		<QuantityInput
 			label={STOCK_FIELDS.quantity}
 			min={transfer ? 1 : 0}
-			max={transfer ? Math.max(1, current) : MAX_STOCK_QUANTITY - snapshot.quantity + current}
-			hint={t.available(current, free)}
-			disabled={busy || (transfer && !current)}
+			max={transfer ? Math.max(1, available) : MAX_STOCK_QUANTITY - snapshot.quantity + current}
+			hint={assign ? t.assignHint(free) : t.available(current, free)}
+			disabled={busy || (transfer && !available)}
 			bind:value={quantity}
 		/>
 		{#if transfer}
@@ -173,13 +184,13 @@
 			{/if}
 		{/if}
 		{#if removed > 0}
-			<Callout tone="warning">{t.reduce(removed)}</Callout>
+			<Callout tone="warning">{t.reduce(reducedCells(snapshot, point, removed))}</Callout>
 		{/if}
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 		<div class="actions">
 			<Button onclick={() => (open = false)} disabled={busy}>{ru.common.cancel}</Button>
 			<Button type="submit" variant="primary" {busy} disabled={!allowed}
-				>{transfer ? t.move : ru.stock.map.rack.save}</Button
+				>{assign ? t.assign : transfer ? t.move : ru.stock.map.rack.save}</Button
 			>
 		</div>
 	</form>

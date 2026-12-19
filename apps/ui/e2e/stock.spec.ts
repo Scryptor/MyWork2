@@ -272,6 +272,9 @@ test('photos: three are kept, the fourth is refused', async ({ page }) => {
 	await page.goto(`/stock?item=${item.id}`);
 	const panel = panelOf(page, `Дисплей-${id} M-${id}`);
 	await expect(panel).toBeVisible();
+	const photoHeader = panel.getByRole('heading', { name: 'Фото', exact: true });
+	await expect(photoHeader).toHaveCount(1);
+	await photoHeader.getByRole('button').click();
 	const photos = panel.getByRole('group', { name: 'Фото', exact: true });
 	await panel
 		.getByRole('group', { name: 'Область для фото' })
@@ -318,7 +321,7 @@ test('global search opens a stock item for an employee with only stock_view', as
 }) => {
 	const id = uniq('r');
 	await signInAdmin(page);
-	const item = await makeItem(page, id, { name: `Чтение ${id}` });
+	const item = await makeItem(page, id, { name: `Чтение ${id}`, quantity: 5 });
 	const login = await makeUser(page, ['stock_view']);
 	const user = await signInAs(browser, login);
 	try {
@@ -333,7 +336,10 @@ test('global search opens a stock item for an employee with only stock_view', as
 		await expect(panel).toBeVisible();
 		await expect(panel.getByRole('textbox', { name: 'Цена' })).toBeDisabled();
 		await expect(panel.getByRole('textbox', { name: 'Наименование' })).toBeDisabled();
-		await expect(panel.getByRole('textbox', { name: 'Количество' })).toBeDisabled();
+		const balances = panel.getByRole('region', { name: 'Остатки и хранение' });
+		await expect(balances).toContainText('Всего 5 шт.');
+		await expect(balances.getByRole('button')).toHaveCount(0);
+		await expect(panel.getByRole('textbox', { name: 'Количество' })).toHaveCount(0);
 		await expect(panel.getByRole('button', { name: 'Добавить фото' })).toHaveCount(0);
 		await expect(panel.getByRole('button', { name: 'Ещё действия' })).toHaveCount(0);
 		await expect(user.page.getByRole('button', { name: 'Удалить позицию' })).toHaveCount(0);
@@ -357,6 +363,7 @@ test('stock_edit without stock_delete: fields are editable, there is no «Уда
 		await expect(panel).toBeVisible();
 		await panel.getByRole('textbox', { name: 'Примечание' }).fill('на полке');
 		await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+		await panel.getByRole('button', { name: 'Фото', exact: true }).click();
 		await expect(panel.getByRole('button', { name: 'Добавить фото' })).toBeVisible();
 		await expect(panel.getByRole('button', { name: 'Ещё действия' })).toHaveCount(0);
 		await expect(user.page.getByRole('button', { name: 'Удалить позицию' })).toHaveCount(0);
@@ -392,7 +399,9 @@ test('после изменения остатка на другом компь�
 	await expect(confirm).toContainText('4 шт.');
 	await confirm.getByRole('button', { name: 'Отмена' }).click();
 	await expect(confirm).toBeHidden();
-	await expect(panel.getByRole('textbox', { name: 'Количество' })).toHaveValue('4');
+	await expect(panel.getByRole('region', { name: 'Остатки и хранение' })).toContainText(
+		'Всего 4 шт.'
+	);
 	const saved = await page.request.get(path, { headers: auth });
 	expect(saved.status()).toBe(200);
 	expect(await saved.json()).toMatchObject({ quantity: 4, version: fresh.version + 1 });

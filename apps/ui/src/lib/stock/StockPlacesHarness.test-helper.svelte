@@ -8,11 +8,17 @@
 	let {
 		editor,
 		racks,
-		canEdit = true
-	}: { editor: StockEditor; racks: StockRack[] | null; canEdit?: boolean } = $props();
+		canEdit = true,
+		preferredPoint
+	}: {
+		editor: StockEditor;
+		racks: StockRack[] | null;
+		canEdit?: boolean;
+		preferredPoint?: number | null;
+	} = $props();
 </script>
 
 <Tooltip.Provider>
-	<StockPlaces {editor} {racks} {canEdit} />
+	<StockPlaces {editor} {racks} {canEdit} {preferredPoint} />
 	<output data-testid="unplaced">{editor.item.unplaced}</output>
 </Tooltip.Provider>

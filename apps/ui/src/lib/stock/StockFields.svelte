@@ -1,6 +1,10 @@
 <!-- The fields of a position (decision 18): text is saved a moment after the last key or on leaving the
      field, choices at once. A conflict marks the disputed fields with «Оставить моё» / «Взять новое». -->
 <script lang="ts">
+	import Link2 from '@lucide/svelte/icons/link-2';
+	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+	import Package from '@lucide/svelte/icons/package';
+	import Tags from '@lucide/svelte/icons/tags';
 	import type { Snippet } from 'svelte';
 	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
@@ -10,6 +14,8 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import type { Autosave } from '#lib/orders/autosave.js';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import Section from '#lib/ui/Section.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
 	import FieldDispute from '#lib/ui/FieldDispute.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
@@ -22,7 +28,6 @@
 	import StockCompatibility from './StockCompatibility.svelte';
 	import { deviceList } from './compatibility.js';
 	import StockCategoryPicker from './StockCategoryPicker.svelte';
-	import { balanceText } from './balance-text.js';
 
 	let {
 		item,
@@ -30,7 +35,7 @@
 		categories = [],
 		dictionaries,
 		readonly = false,
-		hasPoints = false,
+		categoryMap,
 		errors = {},
 		conflicts = new Map(),
 		flashed = new Set(),
@@ -45,7 +50,7 @@
 		dictionaries: Record<'part_type' | 'device_type' | 'brand' | 'color', string[]>;
 		/** No editing (no right to edit the stock). */
 		readonly?: boolean;
-		hasPoints?: boolean;
+		categoryMap?: Snippet;
 		/** What the server said is wrong with a field. */
 		errors?: Partial<Record<string, string>>;
 		conflicts?: ReadonlyMap<StockEditField, StockConflict>;
@@ -57,12 +62,6 @@
 
 	const t = ru.stock;
 	const o = ru.order;
-	// После перемещения всего остатка итог не меняется. Автосохранение могло бы
-	// повторить старую правку уже на другой точке, поэтому количество меняем по версии точки.
-	const localQuantity = $derived(
-		hasPoints || item.balances?.some((balance) => balance.service_point_id !== null)
-	);
-
 	/** What the field shows: own unsaved value, or the position's. */
 	const shown = <K extends StockEditField>(f: K): StockValues[K] => autosave.value(f, item[f]);
 	const choices = (f: keyof typeof dictionaries) => dictionaries[f].map((value) => ({ value }));
@@ -200,14 +199,70 @@
 			max={MAX_STOCK_QUANTITY}
 			label={STOCK_FIELDS[f]}
 			help={f === 'restock_threshold' ? ru.help.stock.threshold : undefined}
-			hint={!readonly && f === 'quantity' && localQuantity ? balanceText.totalHint : undefined}
-			disabled={readonly || conflicts.has(f) || (f === 'quantity' && localQuantity)}
+			disabled={readonly || conflicts.has(f)}
 			error={errors[f]}
 			value={shown(f)}
 			onchange={(v) => autosave.edit(f, v)}
 		/>
 	{/snippet}
 	{@render flashable(f, body)}
+{/snippet}
+
+{#snippet price()}
+	<MoneyInput
+		id="stock-price"
+		label={STOCK_FIELDS.price}
+		help={ru.help.stock.price}
+		nullable={false}
+		disabled={readonly || conflicts.has('price')}
+		error={errors.price}
+		bind:invalid={priceInvalid}
+		bind:value={
+			() => shown('price') as number | null,
+			(v) => {
+				if (!priceInvalid && v !== null) autosave.edit('price', v);
+			}
+		}
+	/>
+{/snippet}
+
+{#snippet category()}
+	<StockCategoryPicker
+		id="stock-category_id"
+		{categories}
+		readonly={readonly || conflicts.has('category_id')}
+		error={errors.category_id}
+		bind:value={() => shown('category_id'), (v) => autosave.commit('category_id', v)}
+	/>
+{/snippet}
+
+{#snippet compatibility()}
+	<StockCompatibility
+		panel
+		brand={shown('brand')}
+		model={shown('model')}
+		brands={dictionaries.brand}
+		value={shown('compatibility') ?? []}
+		readonly={readonly || !item.compatibility || conflicts.has('compatibility')}
+		error={errors.compatibility}
+		onchange={(v) => autosave.commit('compatibility', v)}
+	/>
+	{#if !item.compatibility && !readonly}
+		<small>{t.compatibility.updateServer}</small>
+	{/if}
+{/snippet}
+
+{#snippet note()}
+	<Textarea
+		id="stock-note"
+		minRows={2}
+		maxlength={extended('note') ? undefined : MAX_NOTE_CHARS}
+		hint={hint('note')}
+		disabled={readonly || conflicts.has('note')}
+		error={textError('note')}
+		bind:value={() => shown('note'), (v) => autosave.edit('note', v)}
+	/>
+	{@render source('note')}
 {/snippet}
 
 <div class="fields" onfocusout={leave}>
@@ -218,75 +273,40 @@
 	{#if originalFailed && (extended('name') || extended('note'))}
 		<Callout tone="warning">{t.originalFailed}</Callout>
 	{/if}
-	{@render text('name')}
-	{#snippet category()}
-		<StockCategoryPicker
-			id="stock-category_id"
-			{categories}
-			readonly={readonly || conflicts.has('category_id')}
-			error={errors.category_id}
-			bind:value={() => shown('category_id'), (v) => autosave.commit('category_id', v)}
-		/>
-	{/snippet}
-	{@render flashable('category_id', category)}
-	<div class="grid">
-		{@render choice('part_type')}
-		{@render choice('device_type')}
-		{@render choice('brand')}
-		{@render text('model')}
-		{@render choice('color')}
-	</div>
-	{#snippet compatibility()}
-		<StockCompatibility
-			brand={shown('brand')}
-			model={shown('model')}
-			brands={dictionaries.brand}
-			value={shown('compatibility') ?? []}
-			readonly={readonly || !item.compatibility || conflicts.has('compatibility')}
-			error={errors.compatibility}
-			onchange={(v) => autosave.commit('compatibility', v)}
-		/>
-		{#if !item.compatibility && !readonly}
-			<small>{t.compatibility.updateServer}</small>
-		{/if}
-	{/snippet}
-	{@render flashable('compatibility', compatibility)}
-	<div class="grid">
-		{@render count('quantity')}
-		{#snippet price()}
-			<MoneyInput
-				id="stock-price"
-				label={STOCK_FIELDS.price}
-				help={ru.help.stock.price}
-				nullable={false}
-				disabled={readonly || conflicts.has('price')}
-				error={errors.price}
-				bind:invalid={priceInvalid}
-				bind:value={
-					() => shown('price') as number | null,
-					(v) => {
-						if (!priceInvalid && v !== null) autosave.edit('price', v);
-					}
-				}
-			/>
-		{/snippet}
-		{@render flashable('price', price)}
-		{@render count('restock_threshold')}
-	</div>
-	{#snippet note()}
-		<Textarea
-			id="stock-note"
-			label={STOCK_FIELDS.note}
-			minRows={2}
-			maxlength={extended('note') ? undefined : MAX_NOTE_CHARS}
-			hint={hint('note')}
-			disabled={readonly || conflicts.has('note')}
-			error={textError('note')}
-			bind:value={() => shown('note'), (v) => autosave.edit('note', v)}
-		/>
-		{@render source('note')}
-	{/snippet}
-	{@render flashable('note', note)}
+	<Card padding="sm">
+		<Section title="Цена и закупка" icon={Tags} region>
+			<div class="grid">
+				{#if !item.balances}{@render count('quantity')}{/if}
+				{@render flashable('price', price)}
+				{@render count('restock_threshold')}
+			</div>
+		</Section>
+	</Card>
+	<Card padding="sm">
+		<Section title="Запчасть" icon={Package} region>
+			{@render text('name')}
+			{@render flashable('category_id', category)}
+			{@render categoryMap?.()}
+			<div class="grid">
+				{@render choice('part_type')}
+				{@render choice('device_type')}
+				{@render choice('brand')}
+				{@render text('model')}
+				{@render choice('color')}
+			</div>
+		</Section>
+	</Card>
+	<Card padding="sm">
+		<Section title={STOCK_FIELDS.compatibility} icon={Link2} region>
+			{@render flashable('compatibility', compatibility)}
+		</Section>
+	</Card>
+	<Card padding="sm">
+		<Section title={STOCK_FIELDS.note} icon={NotebookPen} region>
+			<label class="visually-hidden" for="stock-note">{STOCK_FIELDS.note}</label>
+			{@render flashable('note', note)}
+		</Section>
+	</Card>
 </div>
 
 <style>
@@ -308,16 +328,20 @@
 		border-radius: var(--radius-md);
 	}
 
+	.visually-hidden {
+		position: absolute;
+		clip-path: inset(50%);
+	}
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
 	}
 	/* Fields side by side as far as the panel is wide: no width queries, the grid decides. */
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-		gap: var(--space-3);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+		gap: var(--space-2) var(--space-3);
 	}
 	.flashable {
 		display: flex;

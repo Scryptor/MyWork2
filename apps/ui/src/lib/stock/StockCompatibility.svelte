@@ -18,6 +18,7 @@
 		model,
 		brands,
 		value,
+		panel = false,
 		readonly = false,
 		error,
 		onchange
@@ -26,6 +27,7 @@
 		model: string;
 		brands: string[];
 		value: Device[];
+		panel?: boolean;
 		readonly?: boolean;
 		error?: string;
 		onchange: (next: Device[]) => void;
@@ -120,8 +122,7 @@
 	}
 </script>
 
-<section aria-label={t.title}>
-	<strong>{t.title}</strong>
+{#snippet devices()}
 	{#each groups as group (group.brand)}
 		<div class="line">
 			{#if group.brand}<span class="brand">{group.brand}</span>{/if}
@@ -189,7 +190,16 @@
 		{/if}
 	{/if}
 	{#if problem || error}<span class="error" role="alert">{problem || error}</span>{/if}
-</section>
+{/snippet}
+
+{#if panel}
+	{@render devices()}
+{:else}
+	<section aria-label={t.title}>
+		<strong>{t.title}</strong>
+		{@render devices()}
+	</section>
+{/if}
 
 <style>
 	section {
@@ -211,6 +221,7 @@
 		color: var(--text-2);
 	}
 	.line {
+		overflow-wrap: anywhere;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

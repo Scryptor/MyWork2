@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
 import { createAutosave } from '#lib/orders/autosave.js';
@@ -18,7 +18,7 @@ vi.mock('#lib/api/orders.js', () => ({
 	orderValues: vi.fn().mockResolvedValue(['Z5 Ultra', 'Z5,2'])
 }));
 
-it('при двух источниках только показывает общий остаток и разрешает править общий порог', () => {
+it('отделяет цену и порог от характеристик, общий остаток не дублирует в полях', () => {
 	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
 	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
 	render(StockFields, {
@@ -31,10 +31,15 @@ it('при двух источниках только показывает об�
 		autosave,
 		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
 	});
-	const count = screen.getByRole('textbox', { name: 'Количество' });
-	expect(count).toBeDisabled();
-	expect(count).toHaveValue('5');
-	expect(screen.getByRole('textbox', { name: 'Докупить при' })).toBeEnabled();
+	expect(screen.queryByRole('textbox', { name: 'Количество' })).toBeNull();
+	const price = within(screen.getByRole('region', { name: 'Цена и закупка' }));
+	expect(price.getByRole('textbox', { name: 'Цена' })).toBeEnabled();
+	expect(price.getByRole('textbox', { name: 'Докупить при' })).toBeEnabled();
+	const part = within(screen.getByRole('region', { name: 'Запчасть' }));
+	expect(part.getByRole('textbox', { name: 'Наименование' })).toBeEnabled();
+	expect(part.getByRole('textbox', { name: 'Модель' })).toBeEnabled();
+	expect(screen.getByRole('heading', { name: 'Совместимость' })).toBeVisible();
+	expect(screen.getByRole('textbox', { name: 'Примечание' })).toBeEnabled();
 	autosave.dispose();
 });
 
@@ -108,7 +113,7 @@ it('lets the operator shorten a long name in several saves and read the original
 	autosave.dispose();
 });
 
-it('у привязанного остатка правка количества всегда требует подтверждения точки и версии', () => {
+it('при единственной точке тоже нет автосохранения общего количества', () => {
 	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
 	const autosave = createAutosave<StockValues>({ save: vi.fn(), delayMs: 600 });
 	render(StockFields, {
@@ -118,7 +123,25 @@ it('у привязанного остатка правка количества
 		autosave,
 		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
 	});
-	expect(screen.getByRole('textbox', { name: 'Количество' })).toBeDisabled();
+	expect(screen.queryByRole('textbox', { name: 'Количество' })).toBeNull();
+	autosave.dispose();
+});
+
+it('на сервере без остатков по точкам по-прежнему можно изменить количество', async () => {
+	api.stockOriginalText.mockResolvedValue({ name: null, note: null });
+	const save = vi.fn(async () => {});
+	const autosave = createAutosave<StockValues>({ save, delayMs: 600 });
+	const item = stockItem();
+	Reflect.deleteProperty(item, 'balances');
+	render(StockFields, {
+		item,
+		autosave,
+		dictionaries: { part_type: [], device_type: [], brand: [], color: [] }
+	});
+	const count = screen.getByRole('textbox', { name: 'Количество' });
+	await fireEvent.input(count, { target: { value: '4' } });
+	await autosave.flush();
+	expect(save).toHaveBeenCalledWith({ quantity: 4 });
 	autosave.dispose();
 });
 

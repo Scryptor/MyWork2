@@ -30,6 +30,19 @@ export function balanceRows(item: StockItem): StockBalance[] {
 	];
 }
 
+/** Сервер отдаёт ячейки в порядке снятия. Свободный остаток вычитается до обращения к ним. */
+export function reducedCells(item: StockItem, point: number, removed: number): string {
+	const lines: string[] = [];
+	for (const place of item.places) {
+		if (removed <= 0) break;
+		if ((place.service_point_id ?? 0) !== point) continue;
+		const take = Math.min(removed, place.quantity);
+		lines.push(ru.stock.places.line(place.code, take));
+		removed -= take;
+	}
+	return lines.join(', ');
+}
+
 export function unplacedSources(item: StockItem) {
 	const rows = balanceRows(item);
 	return rows

@@ -6,7 +6,8 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { historyItems } from '#lib/orders/history.js';
 	import Button from '#lib/ui/Button.svelte';
-	import Section from '#lib/ui/Section.svelte';
+	import History from '@lucide/svelte/icons/history';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Timeline from '#lib/ui/Timeline.svelte';
 	import { createStockHistory } from './history.svelte.js';
 
@@ -22,7 +23,7 @@
 	});
 </script>
 
-<Section title={t.history}>
+<Disclosure title={t.history} icon={History} expanded>
 	{#if history.failed}
 		<p class="muted">{t.historyFailed}</p>
 	{:else}
@@ -42,7 +43,7 @@
 			</div>
 		{/if}
 	{/if}
-</Section>
+</Disclosure>
 
 <style>
 	.muted {

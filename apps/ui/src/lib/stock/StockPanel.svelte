@@ -26,7 +26,7 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
-	import Section from '#lib/ui/Section.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -50,6 +50,7 @@
 
 	let {
 		itemId,
+		preferredPoint,
 		categories = [],
 		oncategorymap,
 		onclose,
@@ -58,6 +59,7 @@
 	}: {
 		/** The position open (from the address); null: the panel is closed. */
 		itemId: number | null;
+		preferredPoint?: number | null;
 		categories?: StockCategory[];
 		oncategorymap?: (categoryId: number | null) => void;
 		/** The panel asks to be closed; its edits are saved by then. */
@@ -279,7 +281,7 @@
 	]);
 </script>
 
-<SlideOver bind:open={() => itemId !== null, (v) => !v && void close()} {title}>
+<SlideOver grouped bind:open={() => itemId !== null, (v) => !v && void close()} {title}>
 	{#snippet actions()}
 		{#if item && canDelete}
 			<DropdownMenu items={menu} label={ru.order.moreActions}>
@@ -302,39 +304,45 @@
 		{#if editor && item}
 			{@const ed = editor}
 			{#key ed}
+				<Card padding="sm">
+					<StockPlaces editor={ed} {racks} {canEdit} {preferredPoint} />
+				</Card>
 				<StockFields
 					{item}
 					{categories}
 					autosave={ed.autosave}
 					{dictionaries}
 					readonly={!canEdit}
-					hasPoints={app.activePoints.length > 0}
 					{errors}
 					conflicts={ed.conflicts}
 					flashed={ed.flashed}
 					onkeep={(f) => ed.keep(f)}
 					ontake={(f) => ed.take(f)}
 					onflashend={(f) => ed.endFlash(f)}
-				/>
-				<StockPlaces editor={ed} {racks} {canEdit} />
-				{#if oncategorymap && (categories.length > 0 || item.category_id !== null)}
-					<div>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={MapPin}
-							onclick={() => void showCategoryMap(ed)}
-						>
-							{categoryText.showOnMap}
-						</Button>
-					</div>
-				{/if}
-				{#if media}
-					<Section title={ru.media.photoSection}>
-						<OrderPhotos {media} max={MAX_STOCK_PHOTOS} readonly={!canEdit} />
-					</Section>
-				{/if}
-				<StockHistory itemId={item.id} version={item.version} />
+				>
+					{#snippet categoryMap()}
+						{#if oncategorymap && (categories.length > 0 || item.category_id !== null)}
+							<div>
+								<Button
+									variant="ghost"
+									size="sm"
+									icon={MapPin}
+									onclick={() => void showCategoryMap(ed)}
+								>
+									{categoryText.showOnMap}
+								</Button>
+							</div>
+						{/if}
+					{/snippet}
+				</StockFields>
+				<Card padding="none">
+					{#if media}
+						<div class="photos">
+							<OrderPhotos panel {media} max={MAX_STOCK_PHOTOS} readonly={!canEdit} />
+						</div>
+					{/if}
+					<StockHistory itemId={item.id} version={item.version} />
+				</Card>
 			{/key}
 		{:else if gone}
 			<Callout tone="info" title={t.gone}>{t.goneHint}</Callout>
@@ -408,7 +416,10 @@
 	.content {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
+	}
+	.photos {
+		border-bottom: 1px solid var(--border);
 	}
 	.loading {
 		display: flex;

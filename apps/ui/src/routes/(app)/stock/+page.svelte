@@ -686,6 +686,7 @@
 
 	<StockPanel
 		{categories}
+		preferredPoint={view.point === NO_POINT ? null : (view.point ?? undefined)}
 		oncategorymap={(id) => {
 			filter.cancel();
 			navigate(
