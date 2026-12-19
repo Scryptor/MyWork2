@@ -165,20 +165,14 @@ export function createLoadSource(
 			...(create && category ? { category_id: category } : {})
 		};
 	}
-	// Точка, общая категория и перенос цены не меняют сами строки и ключи поставщика.
+	// Сохраняем исправления, пока источник и назначение столбцов прежние.
 	function settingsChanged() {
 		updateOptions(previewOptions());
 		dirty = true;
 		attempted = false;
 	}
 	function input(): StockLoadInput {
-		const columns = catalog
-			? mapping.columns
-			: mapping.columns.map((f) => (f === 'sku' ? null : f));
-		return {
-			options: previewOptions(),
-			rows: mapSource(table!, { ...mapping, columns })
-		};
+		return { options: previewOptions(), rows: mapSource(table!, mapping) };
 	}
 
 	return {
@@ -230,22 +224,19 @@ export function createLoadSource(
 			return catalog;
 		},
 		set catalog(value: boolean) {
-			if (!value && (!stock || !canCreate)) return;
+			if (value === catalog || (!value && (!stock || !canCreate))) return;
 			catalog = value;
 			usePrice = !value && stock && hasPrice;
-			change();
+			settingsChanged();
 		},
 		get stock() {
 			return stock;
 		},
 		set stock(value: boolean) {
-			if (!value && !catalog) return;
+			if (value === stock || (!value && !catalog)) return;
 			stock = value;
-			if (!stock) {
-				usePrice = false;
-				// При отключении склада сохраняем проверенные предложения и их версии.
-				settingsChanged();
-			} else change();
+			if (!stock) usePrice = false;
+			settingsChanged();
 		},
 		get supplier() {
 			return supplier;
@@ -253,7 +244,7 @@ export function createLoadSource(
 		set supplier(value: string) {
 			if (value !== supplier) {
 				supplier = value;
-				change();
+				settingsChanged();
 			}
 		},
 		get category() {

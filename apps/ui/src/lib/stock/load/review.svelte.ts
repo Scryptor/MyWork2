@@ -8,6 +8,7 @@ import { ApiError, errorReason } from '#lib/api/client.js';
 import { previewStockLoad } from '#lib/api/stock-catalog.js';
 import { normalizeSearch } from '#lib/format/search.js';
 import { ru } from '#lib/i18n/ru.js';
+import { replaceCell } from './mapping.js';
 import {
 	canSelectTogether,
 	included,
@@ -51,7 +52,42 @@ function validPreview(input: StockLoadInput, result: StockLoadPreview) {
 	);
 }
 
-const searchText = (row: StockLoadRow) => normalizeSearch(row.name + ' ' + (row.sku ?? ''));
+const searchText = (row: StockLoadRow, catalog: boolean) =>
+	normalizeSearch(catalog ? row.name + ' ' + (row.sku ?? '') : row.name);
+
+function withoutSku(row: StockLoadRow) {
+	if (!row.sku && !row.cells?.some((c) => c.field === 'sku')) return row;
+	const next = replaceCell(row, 'sku', '');
+	if (row.choice) next.choice = row.choice;
+	return next;
+}
+
+function choiceForTargets(
+	choice: StockLoadChoice | undefined,
+	before: StockLoadOptions,
+	after: StockLoadOptions,
+	newIdentity: boolean
+): StockLoadChoice | undefined {
+	if (!choice) return;
+	if (!newIdentity && before.stock === after.stock) return choice;
+	const skipped =
+		(!before.catalog || choice.offer === 'skip') && (!before.stock || choice.stock === 'skip');
+	if (newIdentity) {
+		// Связь, замена полей и создание по сохранённым данным относятся к прежнему предложению.
+		if (skipped) return skip;
+		const offer = before.catalog && after.catalog && choice.offer === 'skip' ? 'skip' : 'auto';
+		const stock = before.stock && after.stock && choice.stock === 'skip' ? 'skip' : 'auto';
+		const category = before.stock && after.stock && stock !== 'skip' ? choice.category : 'auto';
+		if (offer === 'auto' && stock === 'auto' && category === 'auto') return;
+		return { offer, stock, category };
+	}
+	return {
+		offer: choice.offer,
+		stock: after.stock && !skipped ? 'auto' : 'skip',
+		category: 'auto',
+		...(choice.confirm_numeric_sku ? { confirm_numeric_sku: true } : {})
+	};
+}
 
 /** Вне видимой страницы остаются обычные объекты. Меняем только затронутые строки,
  * при общем выборе один раз проходим по всему набору. */
@@ -59,6 +95,7 @@ export function createLoadReview() {
 	let lines = $state.raw<ReviewLine[]>([]);
 	let checked = $state.raw<StockLoadPreview>();
 	let input = $state.raw<StockLoadInput>();
+	let pendingOptions: StockLoadOptions | undefined;
 	let emptyRows = $state(0);
 	let pending = $state(false);
 	let needsCheck = $state(false);
@@ -98,6 +135,7 @@ export function createLoadReview() {
 		lines = [];
 		checked = undefined;
 		input = undefined;
+		pendingOptions = undefined;
 		positions.clear();
 		needsCheck = false;
 		emptyRows = 0;
@@ -158,12 +196,20 @@ export function createLoadReview() {
 		const signal = (request = new AbortController()).signal;
 		pending = needsCheck = true;
 		error = '';
-		const body = lines.length
-			? {
-					options: input.options,
-					rows: lines.map(({ row, requested }) => (requested ? { ...row, choice: requested } : row))
-				}
-			: input;
+		const before = input.options;
+		const options = pendingOptions ?? before;
+		const newIdentity =
+			before.catalog !== options.catalog ||
+			normalizeSearch(before.supplier) !== normalizeSearch(options.supplier);
+		// До запроса храним код в исходной строке, включая исправления и вид ячейки Excel.
+		// На склад без справочника отправляем только применимые поля.
+		const rows = lines.length
+			? lines.map(({ row, requested }) => {
+					const choice = choiceForTargets(requested, before, options, newIdentity);
+					return choice ? { ...row, choice } : row;
+				})
+			: input.rows;
+		const body = { options, rows: options.catalog ? rows : rows.map(withoutSku) };
 		try {
 			if (new TextEncoder().encode(JSON.stringify(body)).byteLength > maxBytes) {
 				error = ru.stock.load.previewLimit;
@@ -180,13 +226,15 @@ export function createLoadReview() {
 			lines = reply.rows.map((review, i): ReviewLine => {
 				const old = lines[i];
 				const source = body.rows[i]!;
-				const row = old?.row ?? source;
+				const row = old?.row ?? rows[i]!;
 				positions.set(row.source_row, i);
 				// Ручную привязку или замену полей нельзя подтвердить за другую версию предложения.
 				// Ответ с конфликтом может сохранить offer, уже не выдавая choice.
 				// Подтверждение числового кода ещё не привязано к версии предложения.
-				const decision = old?.requested;
+				const decision = source.choice;
 				const changed = !!(
+					old &&
+					!newIdentity &&
 					decision &&
 					((decision.offer !== 'auto' && decision.offer !== 'skip') ||
 						(decision.stock !== 'auto' && decision.stock !== 'skip')) &&
@@ -206,13 +254,17 @@ export function createLoadReview() {
 							: skip
 						: source.choice,
 					changed,
-					manualOffer: old?.manualOffer,
-					manualStock: old?.manualStock,
-					searchText: old?.searchText ?? searchText(row)
+					manualOffer: !newIdentity && old?.manualOffer,
+					manualStock: !newIdentity && old?.manualStock,
+					searchText:
+						old && before.catalog === options.catalog
+							? old.searchText
+							: searchText(row, options.catalog)
 				};
 			});
 			checked = reply;
 			input = body;
+			pendingOptions = undefined;
 			needsCheck = stale;
 			return true;
 		} catch (e) {
@@ -226,11 +278,11 @@ export function createLoadReview() {
 	}
 
 	function confirmedRows(): StockLoadBatchRow[] {
-		if (!checked || needsCheck || pending || error) return [];
+		if (!input || !checked || needsCheck || pending || error) return [];
 		const result: StockLoadBatchRow[] = [];
-		for (const { row, review } of lines) {
+		for (const [i, { review }] of lines.entries()) {
 			if (review.choice && review.token)
-				result.push({ row: { ...row, choice: review.choice }, token: review.token });
+				result.push({ row: { ...input.rows[i]!, choice: review.choice }, token: review.token });
 		}
 		return result;
 	}
@@ -312,23 +364,9 @@ export function createLoadReview() {
 		},
 		updateOptions(options: StockLoadOptions) {
 			if (!input) return;
-			const dropStock = input.options.stock && !options.stock;
-			input = { ...input, options };
-			if (!dropStock) return changed(lines);
-			// Исключаем складское действие, сохраняя сверку ручных обновлений
-			// с версией предложения, которую видел сотрудник.
-			changed(
-				lines.map((line) => {
-					const choice = line.requested;
-					if (!choice) return line;
-					return withChoice(line, {
-						offer: choice.offer,
-						stock: 'skip',
-						category: 'auto',
-						...(choice.confirm_numeric_sku ? { confirm_numeric_sku: true } : {})
-					});
-				})
-			);
+			// Применяем настройки один раз при проверке, даже если поставщика набирают вручную.
+			pendingOptions = options;
+			changed(lines);
 		},
 		check,
 		cancel,
@@ -349,7 +387,7 @@ export function createLoadReview() {
 				original: line.original,
 				review: line.review,
 				corrected: true,
-				searchText: searchText(row)
+				searchText: searchText(row, !!input?.options.catalog)
 			}));
 		},
 		selection(): CheckedLoad | undefined {

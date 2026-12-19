@@ -2,15 +2,17 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{actor_with, admin, assert_validation, catalog, cores, count_audit};
+use common::{actor_with, admin, assert_validation, catalog, cores, count_audit, insert_user_row};
 use mw_core::{
-    AuditFilter, Core, CoreError, NewStockItem, PageRequest, StockItemRef, StockOffer,
-    StockOfferLink, StockOfferLinkState, StockOfferPatch, StockOfferQuery,
+    Actor, AuditFilter, Core, CoreError, NewRole, NewStockItem, PageRequest, RolePatch,
+    StockItemRef, StockOffer, StockOfferLink, StockOfferLinkState, StockOfferPatch,
+    StockOfferQuery,
 };
 use mw_domain::money::Money;
 use mw_domain::permission::Permission::{
     AuditView, StockCreate, StockDelete, StockEdit, StockView,
 };
+use mw_domain::permission::PermissionSet;
 use serde_json::{Value, json};
 
 fn query(text: &str) -> StockOfferQuery {
@@ -347,6 +349,104 @@ async fn offer_permissions() -> Result<(), CoreError> {
         assert_eq!(
             c.stock_offers(&viewer, query("")).await?.items[0].link,
             StockOfferLinkState::Free
+        );
+    }
+    Ok(())
+}
+
+async fn stale_editor(c: &Core, retained: &[&str]) -> Result<Actor, CoreError> {
+    let role = c
+        .create_role(
+            &admin(),
+            NewRole {
+                name: "Кладовщик".into(),
+                permissions: PermissionSet::from_codes([
+                    "stock_view",
+                    "stock_edit",
+                    "stock_delete",
+                ]),
+            },
+        )
+        .await?;
+    let id = insert_user_row(c, "store", role.id, true).await;
+    let actor = Actor::for_tests(Some(id), "Автор", role.permissions);
+    c.update_role(
+        &admin(),
+        role.id,
+        role.version,
+        RolePatch {
+            permissions: Some(PermissionSet::from_codes(retained.iter().copied())),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(actor)
+}
+
+#[tokio::test]
+async fn offer_update_rechecks_edit_permission() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let row = catalog::offer(c, "Вектор", None, false).await?;
+        let actor = stale_editor(c, &["stock_view"]).await?;
+        let patch = StockOfferPatch {
+            hidden: Some(true),
+            ..Default::default()
+        };
+        assert!(matches!(
+            c.update_stock_offer(&actor, row.id, row.version, patch)
+                .await,
+            Err(CoreError::Forbidden(StockEdit))
+        ));
+        assert_eq!(
+            c.stock_offers(&admin(), query("")).await?.items[0].version,
+            row.version
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_link_rechecks_view_permission() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let item = catalog::item(c).await?;
+        let row = catalog::offer(c, "Вектор", None, false).await?;
+        let actor = stale_editor(c, &["stock_edit"]).await?;
+        assert!(matches!(
+            c.set_stock_offer_link(&actor, row.id, link(row.version, item, 1))
+                .await,
+            Err(CoreError::Forbidden(StockView))
+        ));
+        assert_eq!(c.stock_offers(&admin(), for_item(item)).await?.total, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_writes_respect_revoked_access_to_deleted_item() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let item = catalog::item(c).await?;
+        let row = catalog::offer(c, "Вектор", Some(item), false).await?;
+        c.delete_stock_item(&admin(), item, 1).await?;
+        let actor = stale_editor(c, &["stock_view", "stock_edit"]).await?;
+        let patch = StockOfferPatch {
+            price: Some(None),
+            ..Default::default()
+        };
+        let saved = c
+            .update_stock_offer(&actor, row.id, row.version, patch)
+            .await?;
+        assert_validation(
+            c.set_stock_offer_link(&actor, row.id, unlink(saved.version))
+                .await,
+            &[("target", "unavailable")],
+        );
+        assert_eq!(saved.link, StockOfferLinkState::Unavailable);
+        assert_eq!(
+            c.stock_offers(&admin(), for_item(item)).await?.items[0].version,
+            saved.version
         );
     }
     Ok(())

@@ -221,34 +221,9 @@
 	async function onlyCatalog() {
 		if (!checked?.parts || sending) return;
 		acknowledged = false;
-		if (source.catalog) {
-			source.stock = false;
-			if (!(await review.check())) await focusProblem();
-			return;
-		}
-		const { input, emptyRows } = review.selection()!;
 		source.catalog = true;
 		source.stock = false;
-		const mapped = source.input();
-		// В режиме «Только на склад» внешний код не участвовал в проверке.
-		// Возвращаем его и признак числовой ячейки без потери исправлений в других полях.
-		const originals = new Map(mapped.rows.map((row) => [row.source_row, row]));
-		const rows = input.rows.map((row) => {
-			const next = { ...row };
-			const original = originals.get(row.source_row);
-			if (original?.sku) next.sku = original.sku;
-			const sku = original?.cells?.find((c) => c.field === 'sku');
-			if (sku) next.cells = [...(next.cells ?? []), sku];
-			if (row.choice)
-				next.choice = {
-					offer: row.choice.stock !== 'skip' ? 'auto' : row.choice.offer,
-					stock: 'skip',
-					category: 'auto',
-					...(row.choice.confirm_numeric_sku ? { confirm_numeric_sku: true } : {})
-				};
-			return next;
-		});
-		if (!(await review.check({ options: mapped.options, rows }, emptyRows))) await focusProblem();
+		if (!(await review.check())) await focusProblem();
 	}
 	async function write(retry = false) {
 		if (!allowed || sending || dismiss || !writer.active()) return;

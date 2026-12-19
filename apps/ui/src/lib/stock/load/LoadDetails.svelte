@@ -169,7 +169,7 @@
 <div class="values">
 	<strong>Исходные данные · строка {number}</strong>
 	{#each fields as field (field)}
-		{#if line.original[field] || line.row[field] || line.original.cells?.some((c) => c.field === field)}
+		{#if (field !== 'sku' || options.catalog) && (line.original[field] || line.row[field] || line.original.cells?.some((c) => c.field === field))}
 			<div>
 				<span class="stock-load-muted">{labels[field]}</span>
 				<span

@@ -897,3 +897,96 @@ it.each([8, 9])(
 		}
 	}
 );
+
+it('Добавление склада после повторной проверки сохраняет исправления и пропуск всей строки', async () => {
+	show();
+	api.readStockSource.mockResolvedValue(
+		table([
+			['Товар', 'Код', 'Цена'],
+			['Плата', 'A-1', '350'],
+			['Рамка', 'B-2', '500'],
+			['Экран', 'C-3', '200']
+		])
+	);
+	const skipped = { source_row: 3, status: 'skipped' as const, allowed: ['insert' as const] };
+	api.previewStockLoad
+		.mockResolvedValueOnce(preview(ready(2, { price: 35000 }), ready(3), ready(4)))
+		.mockResolvedValueOnce(preview(ready(2, { price: 36500 }), skipped, ready(4)))
+		.mockResolvedValueOnce(
+			preview(
+				ready(2, { price: 36500, choice: create, item_price: 0 }),
+				skipped,
+				ready(4, { choice: create, item_price: 0 })
+			)
+		);
+	await paste('Товар\tКод\tЦена\nПлата\tA-1\t350\nРамка\tB-2\t500\nЭкран\tC-3\t200');
+	await press('Проверить строки');
+	await userEvent.click(check('В справочник, строка 3'));
+	await press(/^Строка 2,/);
+	await press('Исправить строку');
+	const edit = within(await screen.findByRole('dialog', { name: 'Строка 2' }));
+	await userEvent.type(edit.getByRole('textbox', { name: 'Наименование' }), ' S2');
+	await userEvent.click(edit.getByRole('checkbox', { name: 'Заменить цену' }));
+	const price = edit.getByRole('textbox', { name: 'Цена' });
+	await userEvent.clear(price);
+	await userEvent.type(price, '365');
+	await userEvent.click(edit.getByRole('button', { name: 'Применить исправления' }));
+	await press('Проверить снова');
+	await press('Назад');
+	await userEvent.click(check('На склад'));
+	await press('Проверить строки');
+	expect(api.previewStockLoad.mock.calls[2]![0]).toMatchObject({
+		options: { catalog: true, stock: true },
+		rows: [
+			{ source_row: 2, name: 'Плата S2', sku: 'A-1', price: '365' },
+			{ source_row: 3, name: 'Рамка', choice: { offer: 'skip', stock: 'skip' } },
+			{ source_row: 4, name: 'Экран' }
+		]
+	});
+	expect(api.readStockSource).toHaveBeenCalledTimes(1);
+	expect(check('В справочник, строка 3')).not.toBeChecked();
+	await press('Импортировать 2 строки');
+	expect(api.applyStockLoad.mock.calls[0]![0].rows).toMatchObject([
+		{ row: { source_row: 2, name: 'Плата S2', price: '365', choice: create } },
+		{ row: { source_row: 4, choice: create } }
+	]);
+});
+
+it('Смена назначения сохраняет правки, скрывает код без справочника и возвращает признак числовой ячейки', async () => {
+	const source = book();
+	source.rows[1]!.cells[1] = { column: 1, text: '31', kind: 'number' };
+	const invalidRow = {
+		source_row: 2,
+		status: 'invalid' as const,
+		errors: [{ field: 'sku', code: 'confirm_number', message: 'Проверьте код' }]
+	};
+	await reviewFile(preview(invalidRow), source);
+	await press(/^Строка 2,/);
+	await press('Исправить строку');
+	const edit = within(await screen.findByRole('dialog', { name: 'Строка 2' }));
+	await userEvent.type(edit.getByRole('textbox', { name: 'Наименование' }), ' S2');
+	await userEvent.click(edit.getByRole('button', { name: 'Применить исправления' }));
+	await press('Назад');
+	await userEvent.click(check('В справочник'));
+	const stock = preview(ready(2, { choice: { ...create, offer: 'skip' }, item_price: 125050 }));
+	stock.pending_import_id = 98;
+	api.previewStockLoad.mockResolvedValueOnce(stock).mockResolvedValueOnce(preview(invalidRow));
+	await press('Проверить строки');
+	expect(api.previewStockLoad.mock.calls[1]![0].rows).toStrictEqual([
+		{ source_row: 2, name: 'Дисплей S2', price: '1250,50' }
+	]);
+	expect(screen.queryByText('31')).toBeNull();
+	await press('Только в справочник');
+	expect(api.previewStockLoad.mock.calls[2]![0].rows).toStrictEqual([
+		{
+			source_row: 2,
+			name: 'Дисплей S2',
+			price: '1250,50',
+			sku: '31',
+			cells: [{ field: 'sku', kind: 'number' }]
+		}
+	]);
+	await press('К первой ошибке');
+	expect(check('Подтверждаю числовой артикул 31')).not.toBeChecked();
+	expect(api.applyStockLoad).not.toHaveBeenCalled();
+});

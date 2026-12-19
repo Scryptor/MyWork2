@@ -461,3 +461,57 @@ it('выключение склада оставляет только решен
 	expect(r.visible[0]?.changed).toBe(true);
 	expect(r.selection()).toBeUndefined();
 });
+
+it('Добавление склада запрашивает автоматическое создание для выбранного предложения и сверяет его версию', async () => {
+	const review = createLoadReview();
+	const update = { update: ['price' as const] };
+	const line = ready(2, { choice: { ...insert, offer: update }, offer: free });
+	send
+		.mockResolvedValueOnce(preview(line))
+		.mockResolvedValueOnce(
+			preview(ready(2, { choice: { ...create, offer: update }, offer: { ...free, version: 9 } }))
+		);
+	await review.check({ ...input, options: { ...both, stock: false } });
+	review.choose(2, { ...insert, category: 'auto', offer: update, confirm_numeric_sku: true });
+	review.updateOptions(both);
+	expect(review.selection()).toBeUndefined();
+	await review.check();
+	expect(send.mock.calls[1]![0].rows[0]?.choice).toEqual({
+		offer: update,
+		stock: 'auto',
+		category: 'auto',
+		confirm_numeric_sku: true
+	});
+	expect(review.visible[0]?.changed).toBe(true);
+	expect(review.selection()).toBeUndefined();
+});
+
+it('Смена поставщика сохраняет правки и пропуски, исключает ручную замену полей и связь старого предложения', async () => {
+	const review = createLoadReview();
+	const rows = [
+		{ source_row: 2, name: 'Плата', sku: 'D-1' },
+		{ source_row: 3, name: 'Рамка', sku: 'D-2' },
+		{ source_row: 4, name: 'Шлейф', sku: 'D-3' }
+	];
+	const first = ready(2, { offer: free });
+	const skipped = { source_row: 3, status: 'skipped' as const };
+	send
+		.mockResolvedValueOnce(preview(first, ready(3), ready(4)))
+		.mockResolvedValueOnce(preview(ready(2), skipped, ready(4)));
+	await review.check({ options: both, rows });
+	review.choose(2, {
+		offer: { update: ['name'] },
+		stock: { link: { id: 22, version: 1 } },
+		category: 'auto'
+	});
+	review.toggle(3, 'offer', false);
+	review.correct(4, { source_row: 4, name: 'Шлейф S2', sku: 'D-3' });
+	review.updateOptions({ ...both, supplier: 'Спектр' });
+	await review.check();
+	expect(send.mock.calls[1]![0].rows).toEqual([
+		rows[0],
+		{ ...rows[1], choice: { offer: 'skip', stock: 'skip', category: 'auto' } },
+		{ source_row: 4, name: 'Шлейф S2', sku: 'D-3' }
+	]);
+	expect(review.visible[0]?.changed).toBe(false);
+});

@@ -38,6 +38,7 @@
 	const uid = $props.id();
 	const number = $derived(line.row.source_row);
 	const r = $derived(line.review);
+	const sku = $derived(targets.includes('offer') ? line.row.sku : undefined);
 	const bad = $derived(
 		!line.corrected && (line.changed || r.status === 'invalid' || r.status === 'conflict')
 	);
@@ -166,9 +167,7 @@
 	{#if display.narrow}
 		<div class="mobile">
 			<div class="stock-load-line num">
-				<span class="stock-load-muted"
-					>Строка {number}{line.row.sku ? ' · ' + line.row.sku : ''}</span
-				>
+				<span class="stock-load-muted">Строка {number}{sku ? ' · ' + sku : ''}</span>
 				<strong class="price">{price}</strong>
 			</div>
 			<strong>{line.row.name || 'Без наименования'}</strong>
@@ -182,7 +181,7 @@
 			<span class="num stock-load-muted">{number}</span>
 			<div>
 				<strong>{line.row.name || 'Без наименования'}</strong>
-				{#if line.row.sku}<div class="stock-load-muted">{line.row.sku}</div>{/if}
+				{#if sku}<div class="stock-load-muted">{sku}</div>{/if}
 			</div>
 			<span class="price num">{price}</span>
 			{#each targets as target (target)}{@render mark(target)}{/each}

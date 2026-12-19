@@ -9,6 +9,7 @@ use super::{
     ENTITY, StockOffer, StockOfferLink, StockOfferPatch, read, set_offer_keys, validate_offer,
 };
 use crate::audit::{STOCK_OFFER_LINKED, STOCK_OFFER_UNLINKED};
+use crate::stock::entry::current_actor;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 async fn load(tx: &DatabaseTransaction, id: i64) -> Result<stock_offer::Model, CoreError> {
@@ -115,7 +116,23 @@ fn target_error(code: &'static str, message: &'static str) -> CoreError {
     CoreError::Validation(vec![FieldError::with_message("target", code, message)])
 }
 
+fn require_edit(actor: &Actor) -> Result<(), CoreError> {
+    actor.require(Permission::StockView)?;
+    actor.require(Permission::StockEdit)
+}
+
 impl Core {
+    async fn begin_offer_edit(
+        &self,
+        actor: &Actor,
+    ) -> Result<(DatabaseTransaction, Actor), CoreError> {
+        require_edit(actor)?;
+        let tx = self.begin_write().await?;
+        let actor = current_actor(&tx, actor).await?;
+        require_edit(&actor)?;
+        Ok((tx, actor))
+    }
+
     pub async fn update_stock_offer(
         &self,
         actor: &Actor,
@@ -123,11 +140,9 @@ impl Core {
         version: i64,
         patch: StockOfferPatch,
     ) -> Result<StockOffer, CoreError> {
-        actor.require(Permission::StockView)?;
-        actor.require(Permission::StockEdit)?;
-        let tx = self.begin_write().await?;
+        let (tx, actor) = self.begin_offer_edit(actor).await?;
         let (offer, changed) = self
-            .update_stock_offer_in(&tx, actor, id, version, patch)
+            .update_stock_offer_in(&tx, &actor, id, version, patch)
             .await?;
         tx.commit().await?;
         if changed {
@@ -185,10 +200,8 @@ impl Core {
         id: i64,
         cmd: StockOfferLink,
     ) -> Result<StockOffer, CoreError> {
-        actor.require(Permission::StockView)?;
-        actor.require(Permission::StockEdit)?;
-        let tx = self.begin_write().await?;
-        let (offer, changed) = self.set_stock_offer_link_in(&tx, actor, id, cmd).await?;
+        let (tx, actor) = self.begin_offer_edit(actor).await?;
+        let (offer, changed) = self.set_stock_offer_link_in(&tx, &actor, id, cmd).await?;
         tx.commit().await?;
         if changed {
             self.stock_changes.send_replace(());

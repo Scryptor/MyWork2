@@ -48,6 +48,7 @@
 
 	function problem(field: StockLoadField) {
 		const value = draft[field] ?? '';
+		if (field === 'sku' && !catalog) return;
 		if (field === 'name' && !value.trim()) return 'Введите наименование';
 		const limit = field === 'category_path' ? 1000 : MAX_TEXT_CHARS;
 		if (Array.from(value.trim()).length > limit) return 'Введите не больше ' + limit + ' знаков';
