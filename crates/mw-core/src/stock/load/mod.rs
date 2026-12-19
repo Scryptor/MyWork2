@@ -1,4 +1,5 @@
 //! Импорт прайса. Исходная таблица не зависит от сопоставления полей.
+mod apply;
 mod match_rows;
 mod preview;
 mod source;

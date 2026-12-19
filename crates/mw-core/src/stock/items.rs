@@ -1,5 +1,6 @@
 //! Позиции склада: список, сводка, позиция, добавление, правка, удаление, история.
 
+use chrono::NaiveDateTime;
 use mw_db::entity::{legacy_row, stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
@@ -250,6 +251,122 @@ fn trimmed(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_owned())
 }
 
+/// Единая проверка, очистка полей и поисковые ключи при любом создании.
+/// Для новой позиции выводимое имя уже известно до выдачи артикула.
+pub(super) fn prepare_item(
+    now: NaiveDateTime,
+    new: &NewStockItem,
+) -> Result<(stock_item::Model, Vec<StockCompatibleDevice>), CoreError> {
+    let mut m = stock_item::Model {
+        id: 0,
+        category_id: new.category_id,
+        name: new.name.trim().to_owned(),
+        device_type: new.device_type.trim().to_owned(),
+        part_type: new.part_type.trim().to_owned(),
+        brand: new.brand.trim().to_owned(),
+        model: new.model.trim().to_owned(),
+        brand_key: String::new(),
+        model_key: String::new(),
+        color: new.color.trim().to_owned(),
+        note: new.note.trim().to_owned(),
+        quantity: new.quantity,
+        price: new.price.kopecks(),
+        restock_threshold: new.restock_threshold,
+        search_text: String::new(),
+        name_key: String::new(),
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+        version: 1,
+    };
+    validate(&m, None, |_| true)?;
+    let devices = compatibility::clean(&m, &new.compatibility)?;
+    set_stock_keys(&mut m, &devices);
+    Ok((m, devices))
+}
+
+pub(super) fn new_item_row(model: stock_item::Model) -> stock_item::ActiveModel {
+    let mut row = stock_item::ActiveModel::from(model).reset_all();
+    row.id = NotSet;
+    row
+}
+
+/// Вызвавшая команда проверяет права, фиксирует транзакцию и оповещает читателей.
+pub(super) async fn insert_item(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    now: NaiveDateTime,
+    new: NewStockItem,
+) -> Result<StockItem, CoreError> {
+    let (m, devices) = prepare_item(now, &new)?;
+    let place = new.place.filter(|_| m.quantity > 0);
+    check_category(tx, m.category_id).await?;
+    let placed = match place {
+        Some(at) => {
+            let code = resolve_cell(tx, at).await?.ok_or_else(|| {
+                CoreError::Validation(vec![FieldError::new("place", "no_such_place")])
+            })?;
+            Some((at, code))
+        }
+        None => None,
+    };
+    let point = match place {
+        Some(at) => {
+            let rack = balances::rack_point(tx, at.rack_id).await?;
+            if let Some(id) = new.service_point_id
+                && balances::point(id)? != rack
+            {
+                return Err(super::places::invalid("service_point_id", "invalid"));
+            }
+            rack
+        }
+        None => balances::point(new.service_point_id.unwrap_or(0))?,
+    };
+    balances::check_target(tx, point).await?;
+    let model = new_item_row(m).insert(tx).await?;
+    let item_id = model.id;
+    let mut details = match &placed {
+        Some((at, code)) => {
+            add_to_cell(tx, item_id, *at, model.quantity).await?;
+            json!({ "id": item_id, "placed": { "code": code, "quantity": model.quantity } })
+        }
+        None => json!({ "id": item_id }),
+    };
+    if let Some(id) = point {
+        balances::credit(
+            tx,
+            item_id,
+            point,
+            if placed.is_some() { 0 } else { model.quantity },
+        )
+        .await?;
+        details["service_point_id"] = json!(id);
+    }
+    if let Some(category_id) = model.category_id {
+        details["category_id"] = json!(category_id);
+    }
+    if !devices.is_empty() {
+        compatibility::insert(tx, item_id, &devices).await?;
+        details["compatibility"] = json!(devices);
+    }
+    let item = item_with_places(tx, item_id).await?;
+    write_audit(
+        tx,
+        now,
+        actor,
+        NewAuditEntry {
+            action: "stock.created",
+            order_id: None,
+            client_id: None,
+            stock_item_id: Some(item.id),
+            summary: format!("Добавлена позиция склада «{}»", item.display_name),
+            details: Some(details),
+        },
+    )
+    .await?;
+    Ok(item)
+}
+
 impl Core {
     /// Сигналы об изменениях остатков и мест хранения доступны только читателям склада.
     pub fn subscribe_stock_changes(
@@ -407,122 +524,8 @@ impl Core {
         new: NewStockItem,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockCreate)?;
-        let now = self.now();
-        let mut m = stock_item::Model {
-            id: 0,
-            category_id: new.category_id,
-            name: new.name.trim().to_owned(),
-            device_type: new.device_type.trim().to_owned(),
-            part_type: new.part_type.trim().to_owned(),
-            brand: new.brand.trim().to_owned(),
-            model: new.model.trim().to_owned(),
-            brand_key: String::new(),
-            model_key: String::new(),
-            color: new.color.trim().to_owned(),
-            note: new.note.trim().to_owned(),
-            quantity: new.quantity,
-            price: new.price.kopecks(),
-            restock_threshold: new.restock_threshold,
-            search_text: String::new(),
-            name_key: String::new(),
-            created_at: now,
-            updated_at: now,
-            deleted_at: None,
-            version: 1,
-        };
-        validate(&m, None, |_| true)?;
-        let place = new.place.filter(|_| m.quantity > 0);
-        // Наименование проверено непустым: выводимое не зависит от номера, которого ещё нет.
-        let devices = compatibility::clean(&m, &new.compatibility)?;
-        set_stock_keys(&mut m, &devices);
         let tx = self.begin_write().await?;
-        check_category(&tx, m.category_id).await?;
-        let placed = match place {
-            Some(at) => {
-                let code = resolve_cell(&tx, at).await?.ok_or_else(|| {
-                    CoreError::Validation(vec![FieldError::new("place", "no_such_place")])
-                })?;
-                Some((at, code))
-            }
-            None => None,
-        };
-        let point = match place {
-            Some(at) => {
-                let rack = balances::rack_point(&tx, at.rack_id).await?;
-                if let Some(id) = new.service_point_id
-                    && balances::point(id)? != rack
-                {
-                    return Err(super::places::invalid("service_point_id", "invalid"));
-                }
-                rack
-            }
-            None => balances::point(new.service_point_id.unwrap_or(0))?,
-        };
-        balances::check_target(&tx, point).await?;
-        let model = stock_item::ActiveModel {
-            id: NotSet,
-            category_id: Set(m.category_id),
-            name: Set(m.name),
-            device_type: Set(m.device_type),
-            part_type: Set(m.part_type),
-            brand: Set(m.brand),
-            model: Set(m.model),
-            brand_key: Set(m.brand_key),
-            model_key: Set(m.model_key),
-            color: Set(m.color),
-            note: Set(m.note),
-            quantity: Set(m.quantity),
-            price: Set(m.price),
-            restock_threshold: Set(m.restock_threshold),
-            search_text: Set(m.search_text),
-            name_key: Set(m.name_key),
-            created_at: Set(now),
-            updated_at: Set(now),
-            deleted_at: Set(None),
-            version: Set(1),
-        }
-        .insert(&tx)
-        .await?;
-        let item_id = model.id;
-        let mut details = match &placed {
-            Some((at, code)) => {
-                add_to_cell(&tx, item_id, *at, model.quantity).await?;
-                json!({ "id": item_id, "placed": { "code": code, "quantity": model.quantity } })
-            }
-            None => json!({ "id": item_id }),
-        };
-        if let Some(id) = point {
-            balances::credit(
-                &tx,
-                item_id,
-                point,
-                if placed.is_some() { 0 } else { model.quantity },
-            )
-            .await?;
-            details["service_point_id"] = json!(id);
-        }
-        if let Some(category_id) = model.category_id {
-            details["category_id"] = json!(category_id);
-        }
-        if !devices.is_empty() {
-            compatibility::insert(&tx, item_id, &devices).await?;
-            details["compatibility"] = json!(devices);
-        }
-        let item = item_with_places(&tx, item_id).await?;
-        write_audit(
-            &tx,
-            now,
-            actor,
-            NewAuditEntry {
-                action: "stock.created",
-                order_id: None,
-                client_id: None,
-                stock_item_id: Some(item.id),
-                summary: format!("Добавлена позиция склада «{}»", item.display_name),
-                details: Some(details),
-            },
-        )
-        .await?;
+        let item = insert_item(&tx, actor, self.now(), new).await?;
         tx.commit().await?;
         self.stock_changes.send_replace(());
         Ok(item)

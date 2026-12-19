@@ -8,6 +8,8 @@ mod categories;
 mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
+mod entry;
+pub use entry::{StockEntryCommand, StockEntryResult, StockOfferRef};
 mod items;
 mod load;
 pub(crate) mod operations;
@@ -27,10 +29,11 @@ pub use distribution::{
     StockDistributionTarget,
 };
 pub use load::{
-    StockLoadAction, StockLoadCategoryChoice, StockLoadCell, StockLoadChoice, StockLoadExisting,
-    StockLoadField, StockLoadInput, StockLoadIssue, StockLoadItemChoice, StockLoadItemMatch,
-    StockLoadItemMatches, StockLoadOfferChoice, StockLoadOfferMatch, StockLoadOfferMatches,
-    StockLoadOptions, StockLoadPreview, StockLoadReview, StockLoadRow, StockLoadStatus,
+    StockLoadAction, StockLoadBatch, StockLoadBatchRow, StockLoadCategoryChoice, StockLoadCell,
+    StockLoadChoice, StockLoadExisting, StockLoadField, StockLoadInput, StockLoadIssue,
+    StockLoadItemChoice, StockLoadItemMatch, StockLoadItemMatches, StockLoadOfferChoice,
+    StockLoadOfferMatch, StockLoadOfferMatches, StockLoadOptions, StockLoadPreview,
+    StockLoadResult, StockLoadResultRow, StockLoadReview, StockLoadRow, StockLoadStatus,
     StockLoadSummary, StockSourceCell, StockSourceCellKind, StockSourceDelimiter,
     StockSourceEncoding, StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
 };

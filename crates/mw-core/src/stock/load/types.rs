@@ -389,3 +389,56 @@ pub struct StockLoadPreview {
     #[schema(required = true)]
     pub pending_import_id: Option<i64>,
 }
+
+/// Строка с конкретным выбором из предпросмотра и его контрольным значением.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StockLoadBatchRow {
+    pub row: StockLoadRow,
+    pub token: String,
+}
+
+/// Одна атомарная часть загрузки. Передаются только строки с действиями.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StockLoadBatch {
+    /// Общий номер для группировки частей в журнале. Отличается от ключа повтора.
+    #[schema(min_length = 1, max_length = 64, pattern = "^[A-Za-z0-9-]+$")]
+    pub load_id: String,
+    #[schema(min_length = 1, max_length = 64, pattern = "^[A-Za-z0-9-]+$")]
+    pub request_key: String,
+    /// Номер части с единицы.
+    #[schema(minimum = 1, maximum = 50000)]
+    pub batch_no: u32,
+    #[schema(minimum = 1, maximum = 50000)]
+    pub batch_count: u32,
+    pub options: StockLoadOptions,
+    /// Подтверждение закрытия отложенного переноса при первом создании позиций.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub acknowledged_import_id: Option<i64>,
+    #[schema(min_items = 1, max_items = 500)]
+    pub rows: Vec<StockLoadBatchRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct StockLoadResultRow {
+    pub source_row: u32,
+    /// Созданное, изменённое или привязанное предложение.
+    #[schema(required = true)]
+    pub offer_id: Option<i64>,
+    /// Только новая позиция или явно подтверждённая цель привязки.
+    #[schema(required = true)]
+    pub item_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct StockLoadResult {
+    pub summary: StockLoadSummary,
+    pub rows: Vec<StockLoadResultRow>,
+}

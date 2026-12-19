@@ -64,6 +64,24 @@ fn apply(row: &mut stock_offer::Model, patch: StockOfferPatch) -> Map<String, Va
     changes
 }
 
+impl StockOfferPatch {
+    /// Общая проверка версии, значений и ключей. При обычной правке ключ
+    /// можно поменять, при импорте вызывающий код проверяет его неизменность.
+    pub(in crate::stock) fn prepare(
+        self,
+        row: &mut stock_offer::Model,
+        version: i64,
+    ) -> Result<Map<String, Value>, CoreError> {
+        let changes = apply(row, self);
+        if !changes.is_empty() {
+            check_version(row, version)?;
+            validate_offer(row)?;
+            set_offer_keys(row);
+        }
+        Ok(changes)
+    }
+}
+
 async fn check_identity(
     tx: &DatabaseTransaction,
     row: &stock_offer::Model,
@@ -129,12 +147,9 @@ impl Core {
         patch: StockOfferPatch,
     ) -> Result<(StockOffer, bool), CoreError> {
         let mut row = load(tx, id).await?;
-        let changes = apply(&mut row, patch);
+        let changes = patch.prepare(&mut row, version)?;
         let changed = !changes.is_empty();
         if changed {
-            check_version(&row, version)?;
-            validate_offer(&row)?;
-            set_offer_keys(&mut row);
             check_identity(tx, &row).await?;
             let now = self.now();
             row.updated_at = now;
