@@ -131,9 +131,11 @@ pub use stock::{
     StockBalance, StockBalanceUpdate, StockCategories, StockCategory, StockCategoryPatch,
     StockCell, StockCellRef, StockCompatibleDevice, StockDistribution, StockDistributionGroup,
     StockDistributionItem, StockDistributionRequest, StockDistributionTarget, StockFilter,
-    StockItem, StockItemPatch, StockListing, StockLot, StockMove, StockOpenReturn, StockOperation,
-    StockOperationCommand, StockOriginalText, StockPayment, StockPlace, StockPointAssignment,
-    StockPut, StockRack, StockRackPatch, StockSort, StockSortField, StockSummary, StockTransfer,
+    StockItem, StockItemPatch, StockItemRef, StockListing, StockLot, StockMove, StockOffer,
+    StockOfferLink, StockOfferLinkState, StockOfferPage, StockOfferPatch, StockOfferQuery,
+    StockOpenReturn, StockOperation, StockOperationCommand, StockOriginalText, StockPayment,
+    StockPlace, StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort,
+    StockSortField, StockSummary, StockTransfer,
 };
 pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
 pub use usage::CatalogUsage;

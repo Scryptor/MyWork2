@@ -1,8 +1,8 @@
 use chrono::{NaiveDateTime, SubsecRound};
-use mw_db::entity::audit_log;
+use mw_db::entity::{audit_log, stock_item};
 use mw_domain::permission::Permission;
 use sea_orm::ExprTrait;
-use sea_orm::sea_query::{Expr, LikeExpr};
+use sea_orm::sea_query::{Condition, Expr, LikeExpr, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, NotSet, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::page::validate_page;
 use crate::{Actor, Core, CoreError, Page};
+
+pub(crate) const STOCK_OFFER_LINKED: &str = "stock.offer_linked";
+pub(crate) const STOCK_OFFER_UNLINKED: &str = "stock.offer_unlinked";
 
 /// Запись журнала для чтения. `details` — разобранный JSON; `null`, если его нет или он повреждён.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -155,6 +158,26 @@ impl Core {
         }
         if let Some(id) = filter.stock_item_id {
             select = select.filter(audit_log::Column::StockItemId.eq(id));
+        }
+        if !actor.permissions().contains(Permission::StockDelete) {
+            // История удаления остаётся доступной. По событиям связи нельзя
+            // сопоставить предложение с удалённой позицией даже через счётчик.
+            let mut live = Query::select();
+            live.expr(Expr::val(1))
+                .from(stock_item::Entity)
+                .and_where(
+                    Expr::col(stock_item::Column::Id)
+                        .equals((audit_log::Entity, audit_log::Column::StockItemId)),
+                )
+                .and_where(stock_item::Column::DeletedAt.is_null());
+            select = select.filter(
+                Condition::any()
+                    .add(
+                        audit_log::Column::Action
+                            .is_not_in([STOCK_OFFER_LINKED, STOCK_OFFER_UNLINKED]),
+                    )
+                    .add(Expr::exists(live)),
+            );
         }
         if let Some(id) = filter.user_id {
             select = select.filter(audit_log::Column::UserId.eq(id));

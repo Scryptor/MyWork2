@@ -3,6 +3,7 @@
 
 mod balance_filter;
 mod balances;
+mod catalog;
 mod categories;
 mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
@@ -15,6 +16,10 @@ mod places;
 pub(crate) use places::resolve_cell;
 pub(crate) mod racks;
 
+pub use catalog::{
+    StockItemRef, StockOffer, StockOfferLink, StockOfferLinkState, StockOfferPage, StockOfferPatch,
+    StockOfferQuery,
+};
 pub use categories::{NewStockCategory, StockCategories, StockCategory, StockCategoryPatch};
 pub use distribution::{
     StockDistribution, StockDistributionGroup, StockDistributionItem, StockDistributionRequest,
