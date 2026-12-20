@@ -95,6 +95,16 @@ pub(super) fn response_headers(headers: &HeaderMap, ws: bool) -> HeaderMap {
     if let Ok(value) = HeaderValue::from_str(mime) {
         safe.insert(header::CONTENT_TYPE, value);
     }
+    // У каждой мастерской своё хранилище окна. Срок кэша принимаем только
+    // для разрешённых типов фото и при единственном ожидаемом заголовке.
+    if mime.starts_with("image/")
+        && headers.get_all(header::CONTENT_TYPE).iter().count() == 1
+        && headers.get_all(header::CACHE_CONTROL).iter().count() == 1
+        && let Some(cache) = headers.get(header::CACHE_CONTROL)
+        && cache == mw_api::IMMUTABLE_ATTACHMENT_CACHE
+    {
+        safe.insert(header::CACHE_CONTROL, cache.clone());
+    }
     safe.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox"),

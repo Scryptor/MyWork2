@@ -295,7 +295,7 @@ async fn serve(
     headers.insert(
         header::CACHE_CONTROL,
         if file.cacheable {
-            HeaderValue::from_static("private, max-age=31536000, immutable")
+            HeaderValue::from_static(crate::IMMUTABLE_ATTACHMENT_CACHE)
         } else {
             HeaderValue::from_static("private, no-store")
         },

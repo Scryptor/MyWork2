@@ -461,6 +461,31 @@ fn discovery_uses_the_datagram_source_and_only_private_lan_addresses() {
 }
 
 #[test]
+fn relay_keeps_only_the_immutable_image_cache_header() {
+    use axum::http::header;
+    let immutable = "private, max-age=31536000, immutable";
+    for (mime, cache, expected) in [
+        ("image/jpeg", immutable, true),
+        ("image/webp", immutable, true),
+        ("application/json", immutable, false),
+        ("image/svg+xml", immutable, false),
+        ("image/jpeg", "public, max-age=31536000", false),
+        ("image/jpeg", "private, no-store", false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
+        headers.insert(header::CACHE_CONTROL, cache.parse().unwrap());
+        let safe = relay::response_headers(&headers, false);
+        assert_eq!(
+            safe.get(header::CACHE_CONTROL).map(|v| v.to_str().unwrap()),
+            expected.then_some(immutable)
+        );
+        headers.append(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        assert!(!relay::response_headers(&headers, false).contains_key(header::CACHE_CONTROL));
+    }
+}
+
+#[test]
 fn the_relay_does_not_serve_remote_pages_or_cookies_as_local_content() {
     let mut headers = HeaderMap::new();
     headers.insert("content-type", "text/html".parse().unwrap());

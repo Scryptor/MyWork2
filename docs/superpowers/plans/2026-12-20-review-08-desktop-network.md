@@ -176,11 +176,11 @@
 - `deploy/vps/proxy.conf` не менять.
 
 - [x] Тест: `network/tests.rs`, `relay_reuses_the_connection_for_sequential_requests` — три GET через `serve` с полным чтением тела: хост принял одно соединение TCP (сейчас три). Хост закрыл свободное соединение: следующий GET проходит, POST приходит на хост ровно один раз.
-- [ ] Тест там же: `relay_keeps_only_the_immutable_image_cache_header` — `image/jpeg` с точной строкой сохраняет заголовок; `application/json` с ней же и `image/jpeg` с `public, max-age=…` — нет.
+- [x] Тест там же: `relay_keeps_only_the_immutable_image_cache_header` — `image/jpeg` с точной строкой сохраняет заголовок; `application/json` с ней же и `image/jpeg` с `public, max-age=…` — нет.
 - [ ] Тест там же: `relay_passes_only_gzip` — `content-encoding: gzip` сохраняется, `br` отбрасывается; запрос `/server-info` уходит без `Accept-Encoding`.
 - [ ] Тест: `crates/mw-api/tests/orders.rs`, `json_lists_are_gzipped_on_request`, через `all_backends()` — сетевой адрес, список больше 1 КиБ, `Accept-Encoding: gzip`: ответ сжат, после распаковки (`flate2` в `dev-dependencies`) JSON тот же. Без заголовка, на loopback, у JPEG и у ответа на вход `Content-Encoding` нет.
 - [x] Исправление соединений. Коммит: `Повторно использовать соединения рабочего места с мастерской`
-- [ ] Исправление кэша. Коммит: `Хранить неизменяемые фото в кэше рабочего места`
+- [x] Исправление кэша. Коммит: `Хранить неизменяемые фото в кэше рабочего места`
 - [ ] Исправление сжатия, `Cargo.lock` в корне и в `apps/desktop/src-tauri` с одинаковыми версиями новых крейтов. Коммит: `Сжимать списки и страницы при работе по сети`
 - [ ] Проверки: из корня — `cargo test -p mw-api --test orders`, `--test attachments`, `--test static_ui`, `--test order_events`, `cargo deny check licenses`; из `apps/desktop/src-tauri` — `cargo test network::`; из `apps/desktop` — `npm run licenses`.
 

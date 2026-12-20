@@ -65,6 +65,8 @@ pub const API_VERSION: u32 = 1;
 pub const DEFAULT_PAGE_LIMIT: u64 = 50;
 /// Срок обычного запроса; столько же остановка сервера ждёт запросы, которые ещё идут.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Только для неизменяемых оригиналов и миниатюр с проверенным типом изображения.
+pub const IMMUTABLE_ATTACHMENT_CACHE: &str = "private, max-age=31536000, immutable";
 /// Размер тела обычного запроса. Чтение файлов и предпросмотр имеют свои пределы.
 const BODY_LIMIT: usize = 1 << 20;
 
