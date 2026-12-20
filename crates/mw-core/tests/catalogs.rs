@@ -742,3 +742,31 @@ async fn reorder_refuses_an_order_changed_since_it_was_seen() -> Result<(), Core
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn changing_status_kind_notifies_order_lists() -> Result<(), CoreError> {
+    for t in cores().await {
+        let id = common::status_id_by_kind(&t.core, StatusKind::Ready).await;
+        let mut changes = t.core.subscribe_order_updates(&admin());
+        let patch = || StatusPatch {
+            kind: Some(StatusKind::Issued),
+            ..Default::default()
+        };
+        t.core.update_status(&admin(), id, patch()).await?;
+        assert!(changes.has_changed().unwrap(), "{}", t.label);
+        changes.borrow_and_update();
+        t.core.update_status(&admin(), id, patch()).await?;
+        t.core
+            .update_status(
+                &admin(),
+                id,
+                StatusPatch {
+                    name: Some("Выдан после ремонта".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(!changes.has_changed().unwrap(), "{}", t.label);
+    }
+    Ok(())
+}

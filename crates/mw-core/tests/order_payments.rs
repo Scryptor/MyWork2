@@ -844,6 +844,27 @@ async fn changing_an_issued_status_kind_restages_its_orders_including_deleted()
         };
         let live = issue(Some(status_id)).await?;
         let deleted = issue(Some(status_id)).await?;
+        for o in [&live, &deleted] {
+            let paid = t
+                .core
+                .add_order_payment(
+                    &admin(),
+                    o.id,
+                    pay(o.received_at.date(), 50, "", "after-issue"),
+                )
+                .await?;
+            assert_eq!(paid.payments[2].stage, PaymentStage::AfterIssue);
+        }
+        let before = priced(&t).await;
+        let issued =
+            common::settlements::issue_on_credit(&t.core, &admin(), before.id, before.version)
+                .await?;
+        let unchanged = t
+            .core
+            .change_status(&admin(), before.id, issued.version, status_id)
+            .await?;
+        let before_payments = t.core.list_order_payments(&admin(), before.id).await?;
+        assert_eq!(before_payments.payments.len(), 1);
         t.core
             .delete_order(&admin(), deleted.id, deleted.version)
             .await?;
@@ -860,9 +881,23 @@ async fn changing_an_issued_status_kind_restages_its_orders_including_deleted()
             )
             .await?;
 
+        assert_eq!(
+            t.core
+                .list_order_payments(&admin(), before.id)
+                .await?
+                .payments,
+            before_payments.payments
+        );
+        let still = t.core.get_order(&admin(), before.id).await?;
+        assert_eq!(still.version, unchanged.version);
+        assert_eq!(still.prepayment, Money::from_rubles(500));
+        assert_eq!(
+            t.core.get_order(&admin(), live.id).await?.version,
+            live.version
+        );
         for id in [live.id, deleted.id] {
             let payments = t.core.list_order_payments(&admin(), id).await?;
-            assert_eq!(payments.prepayment, Money::from_rubles(3500), "{}", t.label);
+            assert_eq!(payments.prepayment, Money::from_rubles(3550), "{}", t.label);
             assert!(
                 payments
                     .payments
@@ -1354,5 +1389,70 @@ async fn removed_payment_request_never_creates_a_second_payment() -> Result<(), 
             Money::ZERO
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_kind_change_restages_payments_in_bounded_queries() -> Result<(), CoreError> {
+    use sea_orm::{IntoActiveModel, NotSet, Set};
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        issuable(&t).await;
+        let status_id = bought(&t).await;
+        let o = priced(&t).await;
+        t.core
+            .issue_order_with(
+                &admin(),
+                o.id,
+                o.version,
+                IssueRequest {
+                    status_id: Some(status_id),
+                    ..with_payment(3000)
+                },
+            )
+            .await?;
+        let ids = common::copy_orders(&t, o.id, 99).await;
+        let payments = order_payment::Entity::find().all(t.core.db()).await?;
+        assert_eq!(payments.len(), 2);
+        order_payment::Entity::insert_many(ids.iter().flat_map(|&id| {
+            payments
+                .iter()
+                .cloned()
+                .map(move |row| order_payment::ActiveModel {
+                    id: NotSet,
+                    order_id: Set(id),
+                    request_key: Set(None),
+                    ..row.into_active_model()
+                })
+        }))
+        .exec(t.core.db())
+        .await?;
+
+        let (core, log) = common::logged_core(&t).await;
+        log.take();
+        core.update_status(
+            &admin(),
+            status_id,
+            mw_core::StatusPatch {
+                kind: Some(StatusKind::Ready),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let count = log.take().len();
+        measurements.push((t.label, count));
+        eprintln!(
+            "{}: {count} запросов на смену вида статуса 100 заказов",
+            t.label
+        );
+        assert_eq!(
+            t.core.get_order(&admin(), ids[98]).await?.prepayment,
+            Money::from_rubles(3500)
+        );
+    }
+    assert!(
+        measurements.iter().all(|(_, count)| *count <= 50),
+        "{measurements:?}"
+    );
     Ok(())
 }

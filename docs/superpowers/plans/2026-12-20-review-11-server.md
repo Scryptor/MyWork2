@@ -346,12 +346,12 @@
 
 **Не менять:** `restage_payments` для одного заказа.
 
-- [ ] Тест `changing_status_kind_notifies_order_lists` в `crates/mw-core/tests/catalogs.rs`: после смены вида `ready` → `issued` подписка `subscribe_order_updates` видит изменение, после повтора той же правки — нет.
-- [ ] Замер в `crates/mw-core/tests/order_payments.rs`: 100 выданных заказов с платежом `at_issue`, смена вида. Записать число запросов (ожидается больше 300). Порог: больше 50. Тест `status_kind_change_restages_payments_in_bounded_queries` — не больше 50.
-- [ ] Расширить `changing_an_issued_status_kind_restages_its_orders_including_deleted`: несколько заказов с платежами `at_issue` и `after_issue`; все платежи на `before_issue`, `prepayment` равен их сумме; заказ без таких платежей не изменился.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --test catalogs --test order_payments --test order_settlements`.
-- [ ] Коммит: `Сообщать о смене вида статуса и переводить платежи одним запросом`
+- [x] Тест `changing_status_kind_notifies_order_lists` в `crates/mw-core/tests/catalogs.rs`: после смены вида `ready` → `issued` подписка `subscribe_order_updates` видит изменение, после повтора той же правки — нет.
+- [x] Замер в `crates/mw-core/tests/order_payments.rs`: 100 выданных заказов с платежом `at_issue`, смена вида. Записать число запросов (ожидается больше 300). Порог: больше 50. Тест `status_kind_change_restages_payments_in_bounded_queries` — не больше 50.
+- [x] Расширить `changing_an_issued_status_kind_restages_its_orders_including_deleted`: несколько заказов с платежами `at_issue` и `after_issue`; все платежи на `before_issue`, `prepayment` равен их сумме; заказ без таких платежей не изменился.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --test catalogs --test order_payments --test order_settlements`.
+- [x] Коммит: `Сообщать о смене вида статуса и переводить платежи одним запросом`
 
 **Готово, когда** другие рабочие места обновляются сразу, а число запросов не зависит от числа заказов статуса.
 

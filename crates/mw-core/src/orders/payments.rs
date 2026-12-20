@@ -342,22 +342,44 @@ pub(crate) async fn restage_payments_for_status(
     tx: &DatabaseTransaction,
     status_id: i64,
 ) -> Result<(), CoreError> {
-    let payments_to_restage = order_payment::Entity::find()
+    use order::Column as O;
+    use order_payment::Column as P;
+    use sea_orm::sea_query::{ExprTrait, Func, Query};
+
+    let before = PaymentStage::BeforeIssue.as_str();
+    let changed = order_payment::Entity::find()
         .select_only()
-        .column(order_payment::Column::OrderId)
-        .filter(order_payment::Column::Stage.ne(PaymentStage::BeforeIssue.as_str()))
+        .column(P::OrderId)
+        .filter(P::Stage.ne(before))
         .into_query();
-    let ids = order::Entity::find()
-        .select_only()
-        .column(order::Column::Id)
-        .filter(order::Column::StatusId.eq(status_id))
-        .filter(order::Column::Id.in_subquery(payments_to_restage))
-        .into_tuple::<i64>()
-        .all(tx)
+    // После перевода в предоплату войдут все платежи. Сумму обновляем первой,
+    // пока ещё можно отличить заказы, у которых сменится этап платежа.
+    let amount = Query::select()
+        .expr(Func::cast_as(
+            Func::coalesce([Expr::col(P::Amount).sum(), Expr::val(0_i64)]),
+            "BIGINT",
+        ))
+        .from(order_payment::Entity)
+        .and_where(Expr::col(P::OrderId).equals((order::Entity, O::Id)))
+        .take();
+    order::Entity::update_many()
+        .col_expr(O::Prepayment, amount.into())
+        .filter(O::StatusId.eq(status_id))
+        .filter(O::Id.in_subquery(changed))
+        .exec(tx)
         .await?;
-    for id in ids {
-        restage_payments(tx, id).await?;
-    }
+
+    let orders = order::Entity::find()
+        .select_only()
+        .column(O::Id)
+        .filter(O::StatusId.eq(status_id))
+        .into_query();
+    order_payment::Entity::update_many()
+        .col_expr(P::Stage, Expr::value(before))
+        .filter(P::OrderId.in_subquery(orders))
+        .filter(P::Stage.ne(before))
+        .exec(tx)
+        .await?;
     Ok(())
 }
 

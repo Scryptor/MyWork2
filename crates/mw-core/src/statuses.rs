@@ -221,7 +221,8 @@ impl Core {
         {
             changed.insert("name".into(), json!(n));
         }
-        if kind != current.kind {
+        let kind_changed = kind != current.kind;
+        if kind_changed {
             changed.insert("kind".into(), json!(kind));
         }
         if color != current.color {
@@ -287,6 +288,9 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        if kind_changed {
+            self.order_updates.send_replace(());
+        }
         to_status(model)
     }
 
