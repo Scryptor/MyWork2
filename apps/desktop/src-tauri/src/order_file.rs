@@ -51,21 +51,23 @@ pub(super) fn clear_previews(data: &Path) {
 
 fn preview_root(data: &Path) -> io::Result<PathBuf> {
     let root = data.join(PREVIEWS);
-    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    let created = {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&root)
+    };
+    #[cfg(not(unix))]
+    let created = std::fs::create_dir(&root);
+    let Err(e) = created else {
+        return Ok(root);
+    };
+    if e.kind() != io::ErrorKind::AlreadyExists || !root.symlink_metadata()?.is_dir() {
+        return Err(e);
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    if let Err(e) = builder.create(&root) {
-        if e.kind() != io::ErrorKind::AlreadyExists || !root.symlink_metadata()?.is_dir() {
-            return Err(e);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(root)
 }
@@ -290,6 +292,28 @@ mod tests {
         clear_previews(data);
         assert!(folder.is_dir() && !preview.exists());
         assert_eq!(std::fs::read(db).unwrap(), b"data");
+    }
+
+    #[test]
+    fn preview_root_reuses_a_directory_but_never_overwrites_a_file() {
+        let home = tempfile::tempdir().unwrap();
+        let root = preview_root(home.path()).unwrap();
+        assert!(root.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(preview_root(home.path()).unwrap(), root);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::write(&root, b"keep").unwrap();
+        assert!(preview_root(home.path()).is_err());
+        assert_eq!(std::fs::read(root).unwrap(), b"keep");
     }
 
     #[cfg(unix)]
