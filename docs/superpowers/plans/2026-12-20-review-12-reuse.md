@@ -259,10 +259,10 @@ createOpenOrder(opts: {
 
 **Не менять:** `settlementLabel`, `isDebt`, правила возврата в `crates/mw-core/src/cash/refunds.rs`.
 
-- [ ] Тест: одна и та же таблица в `apps/ui/src/lib/orders/view.test.ts` и в тестах `settlement.rs`, в каждой комментарий со ссылкой на вторую. До исправления в интерфейсе падают строки `collectible`, `previous` и `buyout` без цены.
-- [ ] Исправление. В `settlement_cases` вместо `extra.refund` проверить `extra.balance == Some(rub(-200))`, из теста задачи 2.1 проверку `refund` убрать.
-- [ ] Проверки: `cargo test -p mw-domain settlement`, `cargo check --workspace`, `npx vitest run src/lib/orders/view.test.ts src/lib/orders/OrderPayments.test.ts`.
-- [ ] Коммит: `Сверить расчёт остатка в интерфейсе с правилами сервера`
+- [x] Тест: одна и та же таблица в `apps/ui/src/lib/orders/view.test.ts` и в тестах `settlement.rs`, в каждой комментарий со ссылкой на вторую. До исправления в интерфейсе падают строки `collectible`, `previous` и `buyout` без цены.
+- [x] Исправление. В `settlement_cases` вместо `extra.refund` проверить `extra.balance == Some(rub(-200))`, из теста задачи 2.1 проверку `refund` убрать.
+- [x] Проверки: `cargo test -p mw-domain settlement`, `cargo check --workspace`, `npx vitest run src/lib/orders/view.test.ts src/lib/orders/OrderPayments.test.ts`.
+- [x] Коммит: `Сверить расчёт остатка в интерфейсе с правилами сервера`
 
 **Готово, когда** одна таблица примеров проходит в Rust и TypeScript, а поля `refund` нет.
 

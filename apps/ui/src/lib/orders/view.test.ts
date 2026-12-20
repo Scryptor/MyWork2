@@ -25,6 +25,8 @@ import {
 	quickFilterItems,
 	resetFilters,
 	remaining,
+	needsReview,
+	settlementBalance,
 	viewFromSearch,
 	viewToQuery,
 	viewToSearch,
@@ -854,6 +856,34 @@ it('считает итог по текущим правилам, округля
 	expect(remaining(draft, 50_000)).toBe(57_504);
 	expect(orderTotal({ ...draft, final_price: null })).toBeNull();
 	expect(orderTotal({ ...draft, final_price: 0 })).toBe(0);
+});
+
+// Те же примеры в crates/mw-domain/src/settlement.rs. Суммы в рублях.
+it.each([
+	['open', null, 0, null, false],
+	['historical', 5000, 0, null, false],
+	['settled', 3500, 1000, 2500, true],
+	['settled', 3500, 3500, 0, false],
+	['collectible', 3500, 1000, 2500, false],
+	['collectible', null, 0, null, true],
+	['previous', null, 0, null, true],
+	['waived', null, 0, null, true],
+	['buyout', null, 0, null, true],
+	['review', 3500, 3500, 0, true],
+	['open', 1000, 1500, -500, false]
+] as const)(
+	'остаток и сверка для %s при цене %s и оплате %i',
+	(kind, price, paid, expected, review) => {
+		const decision = settlement(kind);
+		const balance = settlementBalance(price === null ? null : price * 100, paid * 100, decision);
+		expect(balance).toBe(expected === null ? null : expected * 100);
+		expect(needsReview(decision, balance)).toBe(review);
+	}
+);
+
+it('заказ без решения и цены не требует сверки', () => {
+	expect(needsReview(null, null)).toBe(false);
+	expect(needsReview(undefined, null)).toBe(false);
 });
 
 it('remaining uses all payments and the discount and keeps an overpayment', () => {

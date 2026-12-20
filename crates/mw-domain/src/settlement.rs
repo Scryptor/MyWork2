@@ -38,7 +38,6 @@ pub struct SettlementTotals {
     pub service_revenue: Option<Money>,
     pub balance: Option<Money>,
     pub debt: Money,
-    pub refund: Money,
     pub needs_review: bool,
 }
 
@@ -92,9 +91,6 @@ pub fn calculate_settlement(input: SettlementInput) -> Result<SettlementTotals, 
     if matches!(input.kind, Collectible | VerifiedHistory | Previous) {
         totals.debt = balance.max(Money::ZERO);
     }
-    if balance < Money::ZERO && !totals.needs_review {
-        totals.refund = sub(Money::ZERO, balance)?;
-    }
     Ok(totals)
 }
 
@@ -122,7 +118,6 @@ mod tests {
             })?;
             assert_eq!(totals.service_revenue, Some(M::ZERO));
             assert_eq!(totals.balance, Some(M::ZERO));
-            assert_eq!(totals.refund, M::ZERO);
         }
         let paid = calculate_settlement(SettlementInput {
             kind: Settled,
@@ -158,6 +153,38 @@ mod tests {
             .due(rub(1))
             .is_err()
         );
+        Ok(())
+    }
+
+    // Те же примеры в apps/ui/src/lib/orders/view.test.ts. Суммы в рублях.
+    #[test]
+    fn settlement_balance_and_review_match_the_order_card() -> Result<(), SettlementError> {
+        for (kind, price, paid, balance, review) in [
+            (Open, None, 0, None, false),
+            (Historical, Some(5000), 0, None, false),
+            (Settled, Some(3500), 1000, Some(2500), true),
+            (Settled, Some(3500), 3500, Some(0), false),
+            (Collectible, Some(3500), 1000, Some(2500), false),
+            (Collectible, None, 0, None, true),
+            (Previous, None, 0, None, true),
+            (Waived, None, 0, None, true),
+            (Buyout, None, 0, None, true),
+            (Review, Some(3500), 3500, Some(0), true),
+            (Open, Some(1000), 1500, Some(-500), false),
+        ] {
+            let totals = calculate_settlement(SettlementInput {
+                kind,
+                price: price.map(rub),
+                paid: rub(paid),
+                ..Default::default()
+            })?;
+            assert_eq!(
+                totals.balance,
+                balance.map(rub),
+                "{kind:?}, {price:?}, {paid}"
+            );
+            assert_eq!(totals.needs_review, review, "{kind:?}, {price:?}, {paid}");
+        }
         Ok(())
     }
 
@@ -205,7 +232,7 @@ mod tests {
             paid: rub(1100),
             ..history
         })?;
-        assert_eq!((extra.refund, extra.debt), (rub(200), M::ZERO));
+        assert_eq!((extra.balance, extra.debt), (Some(rub(-200)), M::ZERO));
         assert_eq!(
             calculate_settlement(SettlementInput {
                 kind: Historical,

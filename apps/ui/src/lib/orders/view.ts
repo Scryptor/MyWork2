@@ -753,10 +753,9 @@ export function settlementBalance(
 }
 
 export function needsReview(s: OrderSettlement | null | undefined, balance: number | null) {
-	return (
-		s?.kind === 'review' ||
-		((s?.kind === 'settled' || s?.kind === 'waived') && (balance === null || balance > 0))
-	);
+	if (!s) return false;
+	if (balance === null) return s.kind !== 'open' && s.kind !== 'historical';
+	return s.kind === 'review' || ((s.kind === 'settled' || s.kind === 'waived') && balance > 0);
 }
 
 export function isDebt(s: OrderSettlement | undefined | null, balance: number | null) {
