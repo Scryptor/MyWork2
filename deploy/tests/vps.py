@@ -1879,6 +1879,16 @@ class Proxy(Fixture):
         self.certificates()
         return self.action("publish")
 
+    def test_https_now_is_measured_after_diagnosis_without_changing_revision(self):
+        self.publish()
+        revision = self.action("diagnose")["revision"]
+        for now in (1700000100, 1700000200):
+            with patch.object(vps.time, "time", return_value=now):
+                result = self.op.status()["https"]
+            self.assertEqual(result["now"], now)
+            self.assertEqual(result["revision"], revision)
+        self.assertNotIn("now", self.op.reply["https"])
+
     def test_proxy_queries_only_the_settings_used_for_ownership(self):
         self.publish()
         formats = [c.args[4] for c in self.run.call_args_list

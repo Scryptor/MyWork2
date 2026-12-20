@@ -1009,6 +1009,51 @@ async fn vps_background_renewal_without_ssh_keeps_the_confirmed_invitation() {
 }
 
 #[tokio::test]
+async fn vps_cancel_drops_the_draft_without_a_connection() {
+    use super::super::{Draft, session_key, vps_cancel};
+    use tauri::Manager;
+    let (p, r, server) = active_server().await;
+    let data = tempfile::tempdir().unwrap();
+    let net = Network::start(
+        data.path(),
+        data.path(),
+        None,
+        crate::network::Settings::default(),
+    )
+    .await;
+    net.route_vps(p.private_peer(&r), false).await.unwrap();
+    let state = Arc::new(Controller::default());
+    *state.draft.lock().await = Some(Draft {
+        profile: p.clone(),
+        replaced: None,
+        pending_login: None,
+        session: session_key(Some("sample")),
+        key: None,
+        connection: None,
+        review_id: None,
+        existing: true,
+    });
+    let app = tauri::test::mock_app();
+    app.manage(net);
+    app.manage(state.clone());
+    server.refuse_channel.store(true, Ordering::SeqCst);
+    assert_eq!(
+        vps_cancel(app.state(), app.state(), Some("other".into()), p.id.clone())
+            .await
+            .err()
+            .as_deref(),
+        Some("denied")
+    );
+    assert!(state.draft.lock().await.is_some());
+    assert!(matches!(
+        vps_cancel(app.state(), app.state(), Some("sample".into()), p.id).await,
+        Ok(None)
+    ));
+    assert!(state.draft.lock().await.is_none());
+    assert!(server.refuse_channel.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 async fn vps_background_install_retry_has_its_own_durable_attempt() {
     let (mut p, remote, server) = active_server().await;
     p.phase = Phase::Pending;

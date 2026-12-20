@@ -734,7 +734,9 @@ pub(crate) async fn vps_cancel(
     if let Some(d) = guard.as_ref()
         && d.profile.id == operation_id
     {
-        d.check(&net, token.as_deref(), &operation_id).await?;
+        if d.session != session_key(token.as_deref()) {
+            return Err("denied".into());
+        }
         *guard = None;
         return Ok(None);
     }

@@ -1,4 +1,4 @@
-"""Мастер MyWork для Ubuntu 24.04. Вход — проверенный каталог SFTP, выход — один JSON."""
+# Мастер MyWork для Ubuntu 24.04. Вход — проверенный каталог SFTP, выход — один JSON.
 import codecs
 import selectors
 import shlex
@@ -63,7 +63,7 @@ CONTAINER_DETAILS = "{" + ",".join((
 
 
 class Failure(Exception):
-    """Фиксированный код для интерфейса. Технические сведения идут отдельно."""
+    # Фиксированный код для интерфейса. Технические сведения идут отдельно.
 
     def __init__(self, code, cause=None):
         super().__init__(code)
@@ -182,7 +182,7 @@ def journal(trace, action, install):
 
 
 def stream_command(args, stdin, cwd, env, timeout):
-    """Читаем оба потока одновременно. Двоичные результаты команды нужны и вызывающему коду."""
+    # Читаем оба потока одновременно. Двоичные результаты команды нужны и вызывающему коду.
     output = bytearray()
     # stdin не попадает в журнал. Пишем его параллельно с чтением обоих
     # каналов, чтобы заполнение одного из них не остановило команду.
@@ -304,7 +304,7 @@ def run(*args, error="internal", stdin=None, timeout=300, env=None, cwd="/"):
 
 
 def write(path, data, mode=0o600):
-    """Сначала содержимое и права, затем атомарная замена и фиксация каталога."""
+    # Сначала содержимое и права, затем атомарная замена и фиксация каталога.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
         try:
@@ -426,7 +426,7 @@ def transfer_report(output):
 
 
 def copy_transfer(source, dest, owner=10001):
-    """Копируем только снимок и вложения. Не следуем ссылкам даже при смене файла."""
+    # Копируем только снимок и вложения. Не следуем ссылкам даже при смене файла.
     require(not source.is_symlink() and source.is_dir(), "transfer")
     names = {path.name for path in source.iterdir()}
     required = {"mywork.db", "mywork-transfer.json"}
@@ -601,6 +601,7 @@ class Operation:
             result["issue"] = issue(result["step"], error, result["state"])
         result.update(ok=not error, error=error, busy=busy, free_bytes=space(self.root.parent),
                       port_free=result["tls_port"] not in self.listeners and port_free(result["tls_port"]), version=self.state.get("config", {}).get("version"))
+        result["https"] = dict(result["https"], now=int(time.time()))
         return result
 
     @property

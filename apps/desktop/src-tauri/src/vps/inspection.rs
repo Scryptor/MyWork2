@@ -85,6 +85,8 @@ pub(super) struct Https {
     pub https_port: Option<u16>,
     pub ca_sha256: Option<String>,
     pub deadline: Option<i64>,
+    #[serde(default, skip_serializing)]
+    pub now: Option<i64>,
     pub rollback: String,
     pub rollback_issue: Option<Issue>,
     pub issue: Option<Issue>,

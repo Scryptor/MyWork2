@@ -294,6 +294,28 @@ it('после ошибки отмены не даёт изменить адре
 	expect(probe).toHaveBeenCalledOnce();
 });
 
+it('закрывает вход в действующую мастерскую без связи', async () => {
+	const profile = {
+		operation_id: operationId,
+		ip: target.ip,
+		stage: 'ready' as const,
+		remembered: false,
+		published: false
+	};
+	cancel.mockRejectedValueOnce('needs_connection');
+	render(Wizard, { oncancel, profile });
+	await fill('Логин SSH', target.login);
+	await fill('Пароль SSH', 'test-ssh');
+	await click('Проверить подключение SSH');
+	await screen.findByText('Шаг 2 из 2');
+	await click('Отмена');
+	await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(snapshot().entries.some((e) => e.failed && e.message.includes('закрыть черновик'))).toBe(
+		true
+	);
+});
+
 it('для сохранённого сервера показывает только вход и проверку доступа', async () => {
 	const profile = {
 		operation_id: operationId,
@@ -687,7 +709,10 @@ it('Caddy и занятый 8443 оставляют SSH по умолчанию,
 	expect(screen.getByText(/Только для меня по SSH/)).toBeVisible();
 	expect(screen.getByRole('button', { name: 'Использовать 18443' })).toBeEnabled();
 	await click('Использовать 18443');
-	expect(screen.getByLabelText('Разрешённая сеть или IPv4')).toHaveValue('203.0.113.0/24');
+	expect(screen.getByLabelText('Разрешённая сеть или IPv4')).toHaveValue('');
+	expect(button(move)).toBeDisabled();
+	await fill('Разрешённая сеть или IPv4', '203.0.113.9');
+	expect(button(move)).toBeEnabled();
 	expect(screen.getByText(/Сетевой экран Ubuntu выключен/)).toBeVisible();
 	expect(commands.map(([name]) => name)).toEqual(['vps_probe', 'vps_check']);
 	await click(move);
@@ -701,7 +726,7 @@ it('Caddy и занятый 8443 оставляют SSH по умолчанию,
 				approval: {
 					review_id,
 					install_docker: false,
-					https: { ip: target.ip, bind: target.ip, source: '203.0.113.0/24', https_port: 18443 }
+					https: { ip: target.ip, bind: target.ip, source: '203.0.113.9/32', https_port: 18443 }
 				}
 			}
 		])

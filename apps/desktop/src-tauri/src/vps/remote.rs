@@ -523,7 +523,7 @@ impl Remote {
     }
 
     fn result(step: &str, output: Output) -> Result<Reply, String> {
-        let reply: Reply = serde_json::from_slice(&output.stdout).map_err(|e| {
+        let mut reply: Reply = serde_json::from_slice(&output.stdout).map_err(|e| {
             let mut message = format!(
                 "Ответ vps.py {step} · получено {} байт, этапы команды на VPS недоступны · {e}",
                 output.stdout.len()
@@ -542,6 +542,17 @@ impl Remote {
             }
         })?;
         reply.record(step);
+        if let Some(https) = reply.https.as_mut()
+            && let Some(server) = https.now.take()
+            && let Some(deadline) = https.deadline.as_mut()
+        {
+            use mw_core::Clock;
+            let remaining = deadline.saturating_sub(server);
+            *deadline = mw_core::SystemClock
+                .now_utc()
+                .timestamp()
+                .saturating_add(remaining);
+        }
         if output.status != 0 && reply.ok {
             return Err("check_failed".into());
         }
@@ -885,6 +896,33 @@ async fn successful_inspection_with_stored_error_does_not_report_a_new_failure()
                 .iter()
                 .any(|(_, message)| message.contains("ready/backup"))
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn server_deadline_is_converted_to_the_local_clock() {
+    use mw_core::Clock;
+    use serde_json::json;
+    let local = mw_core::SystemClock.now_utc().timestamp();
+    for now in [None, Some(local - 360), Some(local + 360)] {
+        let deadline = now.unwrap_or(local - 360) + 300;
+        let mut reply = json!({"ok":true,"install_id":"example","busy":false,"state":"active","public":true,"free_bytes":3000,
+            "https":{"proxy":"container","status":"pending","local":"ok","rule":"available","deadline":deadline,
+            "rollback":"none","backup_ready":false}});
+        if let Some(now) = now {
+            reply["https"]["now"] = json!(now);
+        }
+        let output = Output {
+            status: 0,
+            stderr: vec![],
+            stdout: serde_json::to_vec(&reply).unwrap(),
+        };
+        let https = Remote::result("diagnose", output).unwrap().https.unwrap();
+        let expected = if now.is_some() { local + 300 } else { deadline };
+        assert!(https.deadline.unwrap().abs_diff(expected) <= 2);
+        assert!(serde_json::to_value(&https).unwrap().get("now").is_none());
     }
 }
 

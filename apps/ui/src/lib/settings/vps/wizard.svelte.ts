@@ -374,7 +374,14 @@ export class WizardState {
 			);
 			if (this.choice) this.note('Настройка HTTPS закрыта до отправки');
 			this.resetCredential();
-			if (this.proof) await this.bridge.cancel(this.proof.operation_id);
+			if (this.proof) {
+				try {
+					await this.bridge.cancel(this.proof.operation_id);
+				} catch (error) {
+					if (edit || !this.profile) throw error;
+					this.note('Не удалось закрыть черновик подключения SSH · ' + errorCode(error), true);
+				}
+			}
 			this.report = undefined;
 			this.proof = undefined;
 			this.confirmed = false;

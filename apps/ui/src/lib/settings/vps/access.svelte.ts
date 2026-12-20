@@ -1,5 +1,6 @@
 import type { Assessment, Endpoint, Inspection, Selection, VpsStatus } from '#lib/platform/vps.js';
 import { errorCode } from './errors.js';
+import { privateIPv4 } from '#lib/mobile/transport.js';
 
 export function validIp(ip: string) {
 	const parts = ip.split('.');
@@ -102,7 +103,14 @@ export class AddressChoice {
 		const found = this.choices.filter((a) => a.address === value);
 		const suggested = found[0]?.network;
 		this.source = '';
-		if (!value || found.length !== 1 || !suggested || network(suggested) !== suggested) return;
+		if (
+			!value ||
+			!privateIPv4(value) ||
+			found.length !== 1 ||
+			!suggested ||
+			network(suggested) !== suggested
+		)
+			return;
 		const [base, bits] = suggested.split('/');
 		const offset = addressNumber(value) - addressNumber(base!);
 		if (offset >= 0 && offset < 2 ** (32 - Number(bits))) this.source = suggested;

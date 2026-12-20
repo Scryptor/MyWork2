@@ -564,6 +564,10 @@ const pending = {
 };
 const actionArgs = { token, operationId, supportId: expect.stringMatching(/^[a-f0-9]{32}$/) };
 const find = (name: string) => screen.queryByRole('button', { name });
+const enterNetwork = () =>
+	fireEvent.input(screen.getByLabelText('Разрешённая сеть или IPv4'), {
+		target: { value: endpoint.source }
+	});
 it('пишет причину блокировки и отмену HTTPS до отправки на VPS', async () => {
 	render(Server, { status, oncancel });
 	await click('Использовать 18452');
@@ -584,6 +588,7 @@ it('при занятом порте HTTPS отдельно подтвержда
 	respond.mockResolvedValueOnce(pending).mockResolvedValueOnce(shared);
 	render(Server, { status, oncancel });
 	await click('Использовать 18452');
+	await enterNetwork();
 	await click('Настроить HTTPS');
 	const dialog = await screen.findByRole('alertdialog');
 	expect(dialog).toHaveTextContent(endpoint.source);
@@ -751,6 +756,7 @@ it('при замене системного nginx предупреждает о
 		oncancel
 	});
 	await click('Перейти на отдельный nginx');
+	await enterNetwork();
 	await click('Настроить HTTPS');
 	expect(await screen.findByRole('alertdialog')).toHaveTextContent(/перерыв.*5 минут/i);
 	await click('Переключить и проверить');
@@ -1147,6 +1153,7 @@ it.each([true, false])(
 				target: { value: 'example' }
 			});
 			await click('Использовать 18443');
+			await enterNetwork();
 		}
 		expect(commands.map(([name]) => name)).toEqual(['vps_probe', 'vps_check']);
 		await click(firstRun ? 'Установить рядом' : 'Перенести и подключиться');
