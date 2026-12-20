@@ -2,7 +2,7 @@
      layers that open from anywhere: the order panel, the intake sheet and the preview of a document. -->
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
-	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
+	import Bookmark from '@lucide/svelte/icons/bookmark';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Keyboard from '@lucide/svelte/icons/keyboard';
@@ -18,10 +18,6 @@
 	import Type from '@lucide/svelte/icons/type';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
-	import Users from '@lucide/svelte/icons/users';
-	import Warehouse from '@lucide/svelte/icons/warehouse';
-	import Wallet from '@lucide/svelte/icons/wallet';
-	import Wrench from '@lucide/svelte/icons/wrench';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -45,6 +41,8 @@
 	import AppTopBar from '#lib/app/AppTopBar.svelte';
 	import ChangePasswordDialog from '#lib/app/ChangePasswordDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
+	import { programSections, savedViewHref } from '#lib/app/sections.js';
+	import { savedViews } from '#lib/orders/saved-views.svelte.js';
 	import { loginPath } from '#lib/app/login.js';
 	import { clearLoginNotices, queueLoginNotice, queueExpiryNotice } from '#lib/app/login-notice.js';
 	import {
@@ -457,16 +455,14 @@
 	]);
 	let helpOpen = $state(false);
 
-	// Phone (spec 5.6): «Заказы», «Клиенты», «＋», «Ещё» with the stock, the settings and the user's actions.
 	let moreOpen = $state(false);
-	const canSeeClients = $derived(app.can('clients_view') || app.can('orders_create'));
+	const sections = $derived(programSections((p) => app.can(p), app.cashSupported));
+	const inBottom = (item: NavItem) => item.id === 'orders' || item.id === 'clients';
 	const BOTTOM = $derived<NavItem[]>([
-		{ id: 'orders', label: ru.app.orders, icon: Wrench, href: resolve('orders') },
-		...(canSeeClients
-			? [{ id: 'clients', label: ru.app.clients, icon: Users, href: resolve('clients') }]
-			: []),
+		...sections.filter(inBottom),
 		{ id: 'more', label: ru.common.more, icon: Ellipsis }
 	]);
+	const moreSections = $derived(sections.filter((item) => !inBottom(item)));
 	const canSeeStock = $derived(app.can('stock_view'));
 	const bottomActive = $derived(
 		page.url.pathname === resolve('orders') || page.url.pathname.startsWith(`${resolve('orders')}/`)
@@ -580,22 +576,20 @@
 					}
 				/>
 			{/if}
-			{#if canSeeStock}
-				<Button icon={Warehouse} href={resolve('stock')} onclick={() => (moreOpen = false)}
-					>{ru.app.stock}</Button
+			{#each moreSections as item (item.id)}
+				<Button icon={item.icon} href={item.href} onclick={() => (moreOpen = false)}
+					>{item.label}</Button
 				>
-			{/if}
-			{#if app.cashSupported && app.can('cash_view')}
-				<Button icon={Wallet} href={resolve('cash')} onclick={() => (moreOpen = false)}
-					>{ru.app.cash}</Button
-				>
-			{/if}
-			{#if app.can('assignments_use')}
-				<Button
-					icon={ClipboardList}
-					href={resolve('assignments')}
-					onclick={() => (moreOpen = false)}>{ru.app.assignments}</Button
-				>
+			{/each}
+			{#if savedViews.list.length}
+				<h3>{ru.app.views}</h3>
+				{#each savedViews.list as view, i (i)}
+					<Button
+						icon={Bookmark}
+						href={savedViewHref(view.search)}
+						onclick={() => (moreOpen = false)}>{view.name}</Button
+					>
+				{/each}
 			{/if}
 			<Button icon={Settings} href={resolve('settings')} onclick={() => (moreOpen = false)}
 				>{ru.app.settings}</Button
@@ -629,6 +623,13 @@
 	.app {
 		height: 100vh;
 		height: 100dvh;
+	}
+	.more h3 {
+		margin: var(--space-1) 0 0;
+		font-size: var(--text-md);
+	}
+	.more :global(.btn) {
+		max-width: 100%;
 	}
 	.more {
 		display: flex;

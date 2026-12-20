@@ -18,15 +18,9 @@
 </script>
 
 <script lang="ts">
-	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import Bookmark from '@lucide/svelte/icons/bookmark';
-	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Settings from '@lucide/svelte/icons/settings';
-	import Users from '@lucide/svelte/icons/users';
-	import Warehouse from '@lucide/svelte/icons/warehouse';
-	import Wallet from '@lucide/svelte/icons/wallet';
-	import Wrench from '@lucide/svelte/icons/wrench';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ru } from '#lib/i18n/ru.js';
@@ -37,6 +31,7 @@
 	import type { NavItem, NavSection } from '#lib/ui/shell/nav.js';
 	import SidebarNav from '#lib/ui/shell/SidebarNav.svelte';
 	import { app } from './context.svelte.js';
+	import { programSections, savedViewHref } from './sections.js';
 	import { ATTENTION_KEYS, attentionCounts, inWorkCount, summary } from './summary.svelte.js';
 
 	const ORDERS = resolve('orders');
@@ -53,7 +48,7 @@
 			id: `view:${i}`,
 			label: v.name,
 			icon: Bookmark,
-			href: v.search ? resolve(`orders?${v.search}`) : ORDERS,
+			href: savedViewHref(v.search),
 			remove: { label: ru.orders.removeView, onclick: () => savedViews.remove(i) }
 		}))
 	);
@@ -82,57 +77,15 @@
 		href: ORDERS
 	};
 
-	// «Клиенты» needs the right to see the list (the server's rule for `GET /clients`).
-	const canSeeClients = $derived(app.can('clients_view') || app.can('orders_create'));
-
-	// «Склад» needs the right to see the stock; its counter is the number of positions to be bought.
-	const canSeeStock = $derived(app.can('stock_view'));
-	const restockCount = $derived(stockCount.restock);
-
-	// «Отчёты» needs the right of the reports.
-	const canSeeReports = $derived(app.can('reports_view'));
-
 	const sections = $derived<NavSection[]>([
 		{
-			items: [
-				{
-					id: 'orders',
-					label: ru.app.orders,
-					icon: Wrench,
-					href: ORDERS,
-					count: inWorkCount(summary.current, app.statuses)
-				},
-				...(canSeeClients
-					? [{ id: 'clients', label: ru.app.clients, icon: Users, href: CLIENTS }]
-					: []),
-				...(canSeeStock
-					? [
-							{
-								id: 'stock',
-								label: ru.app.stock,
-								icon: Warehouse,
-								href: STOCK,
-								count: restockCount !== null && restockCount > 0 ? restockCount : undefined
-							}
-						]
-					: []),
-				...(app.cashSupported && app.can('cash_view')
-					? [{ id: 'cash', label: ru.app.cash, icon: Wallet, href: CASH }]
-					: []),
-				...(canSeeReports
-					? [{ id: 'reports', label: ru.app.reports, icon: ChartColumn, href: REPORTS }]
-					: []),
-				...(app.can('assignments_use')
-					? [
-							{
-								id: 'assignments',
-								label: ru.app.assignments,
-								icon: ClipboardList,
-								href: ASSIGNMENTS
-							}
-						]
-					: [])
-			]
+			items: programSections((p) => app.can(p), app.cashSupported).map((item) => {
+				if (item.id === 'orders')
+					return { ...item, count: inWorkCount(summary.current, app.statuses) };
+				if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
+					return { ...item, count: stockCount.restock };
+				return item;
+			})
 		},
 		...(counts === null
 			? []

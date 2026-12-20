@@ -138,3 +138,59 @@ test('390: «Склад» is in «Ещё» of the bottom navigation', async ({ p
 	await expect(page).toHaveURL(/\/stock/);
 	await expect(page.getByRole('searchbox', { name: 'Фильтр списка' })).toBeVisible();
 });
+
+async function openMore(page: Page) {
+	await page
+		.getByRole('navigation', { name: 'Основная навигация' })
+		.getByRole('button', { name: 'Ещё' })
+		.click();
+	return page.getByRole('dialog', { name: 'Ещё' });
+}
+
+test('390: «Отчёты» открываются из «Ещё»', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.goto('/orders');
+	const more = await openMore(page);
+	await more.getByRole('link', { name: 'Отчёты' }).click();
+	await expect(page).toHaveURL(/\/reports/);
+	await expect(more).toBeHidden();
+});
+
+test('390: сохранённый вид открывается из «Ещё»', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.goto('/orders?q=USB');
+	await page.getByRole('button', { name: /^Фильтры/ }).click();
+	await page.getByRole('button', { name: 'Сохранить вид…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Сохранить вид' });
+	await dialog.getByRole('textbox', { name: 'Название' }).fill('Разъёмы USB');
+	await dialog.getByRole('button', { name: 'Сохранить' }).click();
+	await expect(dialog).toBeHidden();
+	await page.goto('/orders');
+	const more = await openMore(page);
+	await expect(more.getByRole('heading', { name: 'Мои виды' })).toBeVisible();
+	await more.getByRole('link', { name: 'Разъёмы USB' }).click();
+	await expect(page).toHaveURL(/\/orders\?.*q=USB/);
+	await expect(page.getByRole('searchbox', { name: 'Фильтр списка' })).toHaveValue('USB');
+	await expect(more).toBeHidden();
+});
+
+test('390: длинный список видов в «Ещё» не перекрывает пункты меню', async ({ page }) => {
+	await page.addInitScript(() => {
+		const views = Array.from({ length: 20 }, (_, i) => ({
+			name: `Сохранённый вид с длинным названием для проверки ${i + 1}`,
+			search: `q=${i + 1}`
+		}));
+		localStorage.setItem('mw.views', JSON.stringify(views));
+	});
+	await page.setViewportSize({ width: 390, height: 600 });
+	await page.goto('/orders');
+	const more = await openMore(page);
+	const last = more.getByRole('link', { name: /для проверки 20$/ });
+	await last.scrollIntoViewIfNeeded();
+	await expect(last).toBeInViewport({ ratio: 1 });
+	const settings = more.getByRole('link', { name: 'Настройки' });
+	await settings.scrollIntoViewIfNeeded();
+	await expect(settings).toBeInViewport({ ratio: 1 });
+	await last.click();
+	await expect(page).toHaveURL(/\/orders\?.*q=20/);
+});
