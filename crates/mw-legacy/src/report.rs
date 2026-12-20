@@ -104,6 +104,7 @@ warning_codes! {
     SettingPreserved => ("setting_preserved", Info, "Настройка сохранена до появления в программе"),
     StockPreserved => ("stock_preserved", Info, "Склад сохранён до модуля склада"),
     ClientFilesOrphan => ("client_files_orphan", Info, "Файлы без заказа"),
+    StockPhotosOrphan => ("stock_photos_orphan", Info, "Фото склада без позиции"),
     StockImported => ("stock_imported", Info, "Склад перенесён"),
     NextNumber => ("next_number", Info, "Следующий номер заказа"),
 }
@@ -369,12 +370,13 @@ mod tests {
             assert!(seen.insert(code.as_str()), "{}", code.as_str());
             assert!(!code.title_ru().is_empty());
         }
-        assert_eq!(WarningCode::ALL.len(), 52);
+        assert_eq!(WarningCode::ALL.len(), 53);
         assert_eq!(WarningCode::DiscountAdded.severity(), Severity::Info);
         assert_eq!(WarningCode::DiscountDropped.severity(), Severity::Info);
         assert_eq!(WarningCode::FileUnreadable.severity(), Severity::Warning);
         assert_eq!(WarningCode::ExtraCostsKept.severity(), Severity::Warning);
         assert_eq!(WarningCode::StockImported.severity(), Severity::Info);
+        assert_eq!(WarningCode::StockPhotosOrphan.severity(), Severity::Info);
         assert_eq!(WarningCode::StatusRenamed.severity(), Severity::Info);
         assert_eq!(WarningCode::NextNumber.severity(), Severity::Info);
     }

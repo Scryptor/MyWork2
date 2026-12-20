@@ -5,6 +5,11 @@ use unicode_normalization::UnicodeNormalization;
 const MAX_NUMBER_DIGITS: usize = 10;
 const MIN_PHONE_DIGITS: usize = 5;
 
+/// Для имён файлов важны все пробелы и разница между «е» и «ё».
+pub fn file_name_key(name: &str) -> String {
+    name.nfc().flat_map(char::to_lowercase).collect()
+}
+
 /// Сначала NFC (составные символы, «й» и «ё» одним кодом), затем нижний регистр
 /// Unicode, `ё` -> `е`, любые пробельные символы схлопнуты в один пробел,
 /// края обрезаны.
@@ -197,6 +202,14 @@ mod tests {
         );
         assert_eq!(qwerty_from_jcuken("ЙЦУ-2"), "QWE-2");
         assert_eq!(qwerty_from_jcuken("хъ"), "хъ");
+    }
+
+    #[test]
+    fn file_name_key_preserves_distinct_photos() {
+        let key = file_name_key;
+        assert_eq!(key("Склад/ФОТО.JPG"), key("склад/фото.jpg"));
+        assert_ne!(key("слёт.jpg"), key("слет.jpg"));
+        assert_ne!(key("Фото  1.jpg"), key("фото 1.jpg"));
     }
 
     #[test]

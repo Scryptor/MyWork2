@@ -1079,6 +1079,7 @@ pub async fn write_fixture(dir: &Path, options: &FixtureOptions) -> std::io::Res
     put(dir, "Shablon_Act_Priema.htm", &cp1251(INTAKE_TEMPLATE))?;
     if options.version >= FixtureVersion::V29 {
         put(dir, "settings/Stock/Photos/abc123.jpg", b"stock-photo")?;
+        put(dir, "settings/Stock/Photos/unused.jpg", b"unused-photo")?;
         for name in ["p1.jpg", "p2.png", "p3.jpeg"] {
             put(
                 dir,

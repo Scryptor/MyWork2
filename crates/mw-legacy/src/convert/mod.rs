@@ -16,7 +16,7 @@ use chrono::NaiveDateTime;
 use mw_core::{ImportBundle, ImportedLegacyRow, ImportedOrder, LegacyTarget};
 use serde_json::json;
 
-use crate::folder::LegacyFolder;
+use crate::folder::{LegacyFolder, SkipReason};
 use crate::report::{WarningCode, Warnings};
 use crate::source::{FULL_CATALOG_COLUMNS, LegacyDb, LegacyTable, LegacyValue, SchemaSummary};
 
@@ -27,7 +27,7 @@ pub(crate) struct PlannedFile {
     pub source: PathBuf,
     /// Путь относительно `attachments`.
     pub dest: PathBuf,
-    /// `ClientFiles` или `Stock.Photo`.
+    /// `ClientFiles`, `Stock.Photo` или `Stock.PhotoFile`.
     pub legacy_source: &'static str,
     pub legacy_key: String,
     pub target: Option<LegacyTarget>,
@@ -193,13 +193,19 @@ pub(crate) fn warn_table_unknown_columns(table: &LegacyTable, w: &mut Warnings) 
 
 fn warn_skipped_entries(folder: &LegacyFolder, w: &mut Warnings) {
     for entry in &folder.skipped {
+        let message = match &entry.reason {
+            SkipReason::Link => "Ссылка или особый файл не перенесён.".to_owned(),
+            SkipReason::Unreadable(reason) => {
+                format!("Папка не прочитана, её файлы не перенесены: {reason}.")
+            }
+        };
         w.push(
             WarningCode::FileUnreadable,
             entry.source,
             &entry.path,
             "",
             "",
-            "Ссылка или особый файл не перенесён.",
+            &message,
         );
     }
 }
@@ -420,6 +426,38 @@ fn stock_photo_plan(
     files
 }
 
+/// Фото, которые остались после удаления или изменения позиции в MyWork 2.
+fn keep_orphan_stock_photos(folder: &LegacyFolder, files: &mut Vec<PlannedFile>, w: &mut Warnings) {
+    let used: BTreeSet<_> = files
+        .iter()
+        .filter(|file| file.legacy_source == "Stock.Photo")
+        .map(|file| {
+            mw_domain::search::file_name_key(&file.source.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    for path in &folder.stock_photos {
+        let source = format!("settings/Stock/Photos/{path}");
+        if used.contains(&mw_domain::search::file_name_key(&source)) {
+            continue;
+        }
+        w.push(
+            WarningCode::StockPhotosOrphan,
+            "file",
+            path,
+            "",
+            "",
+            "Фото без позиции перенесено в attachments/legacy/Stock/Photos.",
+        );
+        files.push(PlannedFile {
+            source: PathBuf::from(source),
+            dest: PathBuf::from("legacy/Stock/Photos").join(path),
+            legacy_source: "Stock.PhotoFile",
+            legacy_key: path.clone(),
+            target: None,
+        });
+    }
+}
+
 /// Счётчик `sqlite_sequence` таблицы (нет — 0).
 fn sequence_of(db: &LegacyDb, table: &str) -> i64 {
     db.sequences
@@ -553,6 +591,7 @@ pub(crate) fn convert_with(
     let order_ids: BTreeSet<i64> = converted.iter().map(|o| o.id).collect();
     let mut files = client_file_plan(folder, &order_ids, &mut w);
     files.extend(stock_photo_plan(db, folder, &stock_items));
+    keep_orphan_stock_photos(folder, &mut files, &mut w);
 
     let sequence = sequence_of(db, "Catalog");
     let next_order_id = sequence.max(order_ids.last().copied().unwrap_or(0)) + 1;
@@ -719,8 +758,8 @@ mod tests {
             ),
             (11, 9, 3, 4, 6)
         );
-        // Файлы клиентов, два фото позиции 1 (одного нет в папке) и три фото позиции 3.
-        assert_eq!(c.files.len(), 10);
+        // Файлы клиентов, два фото позиции 1 (одного нет в папке) и три фото позиции 3, одно фото без позиции.
+        assert_eq!(c.files.len(), 11);
     }
 
     #[tokio::test]

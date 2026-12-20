@@ -24796,6 +24796,7 @@
           "setting_preserved",
           "stock_preserved",
           "client_files_orphan",
+          "stock_photos_orphan",
           "stock_imported",
           "next_number"
         ]

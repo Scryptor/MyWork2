@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use mw_domain::search::file_name_key;
+
 use crate::error::LegacyError;
 
 /// Имена текстовых файлов настроек со своим написанием, как в коде MyWork 2.
@@ -41,13 +43,20 @@ const KNOWN_TEMPLATES: &[&str] = &[
     "Shablon_Priem.htm",
 ];
 
-/// Ссылка или особый файл, который не перенесён.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SkipReason {
+    Link,
+    Unreadable(String),
+}
+
+/// Ссылка, особый файл или недоступная папка.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkippedEntry {
     /// `file` (настройки) или `ClientFiles`.
     pub source: &'static str,
     /// Путь относительно старой папки, через `/`.
     pub path: String,
+    pub reason: SkipReason,
 }
 
 /// Что найдено в папке старой программы.
@@ -60,7 +69,9 @@ pub(crate) struct LegacyFolder {
     pub text_files: BTreeMap<String, Vec<u8>>,
     /// Пути внутри `ClientFiles` через `/`, по алфавиту.
     pub client_files: Vec<String>,
-    /// Ссылки и особые файлы, которые не прослеживаются и не переносятся.
+    /// Пути внутри `settings/Stock/Photos` через `/`, по алфавиту.
+    pub stock_photos: Vec<String>,
+    /// Ссылки, особые файлы и недоступные папки.
     pub skipped: Vec<SkippedEntry>,
 }
 
@@ -73,6 +84,7 @@ impl std::fmt::Debug for LegacyFolder {
             .field("config_ini_len", &self.config_ini.as_ref().map(Vec::len))
             .field("text_files", &self.text_files.keys().collect::<Vec<_>>())
             .field("client_files", &self.client_files.len())
+            .field("stock_photos", &self.stock_photos.len())
             .field("skipped", &self.skipped)
             .finish()
     }
@@ -108,11 +120,11 @@ fn find_child(dir: &Path, name: &str) -> Option<PathBuf> {
     if exact.exists() {
         return Some(exact);
     }
-    let wanted = name.to_lowercase();
+    let wanted = file_name_key(name);
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().to_lowercase() == wanted)
+        .filter(|e| file_name_key(&e.file_name().to_string_lossy()) == wanted)
         .map(|e| e.path())
         .collect();
     found.sort();
@@ -121,6 +133,35 @@ fn find_child(dir: &Path, name: &str) -> Option<PathBuf> {
 
 fn find_dir(dir: &Path, name: &str) -> Option<PathBuf> {
     find_child(dir, name).filter(|p| p.is_dir())
+}
+
+/// Установщик ищет каждый файл внутри старой папки. Внешнюю ссылку или точку
+/// соединения лучше назвать сразу, до подсчёта и начала переноса.
+fn own_dir(root: &Path, segments: &[&str]) -> Result<Option<PathBuf>, LegacyError> {
+    let mut path = root.to_path_buf();
+    for segment in segments {
+        let Some(child) = find_child(&path, segment) else {
+            return Ok(None);
+        };
+        if !child.is_dir() {
+            if std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_symlink()) {
+                return Err(LegacyError::LinkedFolder(child));
+            }
+            return Ok(None);
+        }
+        path = child;
+    }
+    let base = root.canonicalize().map_err(io_error(format!(
+        "Не удалось открыть папку {}",
+        root.display()
+    )))?;
+    if !path
+        .canonicalize()
+        .is_ok_and(|actual| actual.starts_with(base))
+    {
+        return Err(LegacyError::LinkedFolder(path));
+    }
+    Ok(Some(path))
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, LegacyError> {
@@ -190,24 +231,22 @@ fn collect_tree(
     dir: &Path,
     prefix: &str,
     out: &mut Vec<String>,
-    skipped: &mut Vec<PathBuf>,
-) -> Result<(), LegacyError> {
-    let entries = std::fs::read_dir(dir).map_err(io_error(format!(
-        "Не удалось прочитать папку {}",
-        dir.display()
-    )))?;
+    skipped: &mut Vec<(PathBuf, SkipReason)>,
+) -> std::io::Result<()> {
+    // Если перебор оборвался, в отчёте будет вся папка, без частичного списка файлов.
+    let entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     for entry in entries {
-        let entry = entry.map_err(io_error(format!(
-            "Не удалось прочитать папку {}",
-            dir.display()
-        )))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => {
-                collect_tree(&entry.path(), &format!("{prefix}{name}/"), out, skipped)?;
+                if let Err(e) =
+                    collect_tree(&entry.path(), &format!("{prefix}{name}/"), out, skipped)
+                {
+                    skipped.push((entry.path(), SkipReason::Unreadable(e.to_string())));
+                }
             }
             Ok(kind) if kind.is_file() => out.push(format!("{prefix}{name}")),
-            _ => skipped.push(entry.path()),
+            _ => skipped.push((entry.path(), SkipReason::Link)),
         }
     }
     Ok(())
@@ -232,7 +271,8 @@ pub(crate) fn scan_folder(source: &Path) -> Result<LegacyFolder, LegacyError> {
     };
 
     let mut skipped_settings = Vec::new();
-    let mut skipped_files = Vec::new();
+    let clients = own_dir(&root, &["ClientFiles"])?;
+    let photos = own_dir(&root, &["settings", "Stock", "Photos"])?;
     let config_ini = match find_child(&root, "Config.ini") {
         Some(path)
             if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) =>
@@ -288,11 +328,31 @@ pub(crate) fn scan_folder(source: &Path) -> Result<LegacyFolder, LegacyError> {
         }
     }
 
+    // При поиске текстов сюда попадают и ссылки на папки. Внутренние ссылки,
+    // через которые действительно переносим файлы, не считаем пропусками.
+    skipped_settings.retain(|entry| {
+        let path = file_name_key(&entry.to_string_lossy());
+        !clients
+            .iter()
+            .chain(photos.iter())
+            .any(|dir| Path::new(&file_name_key(&dir.to_string_lossy())).starts_with(&path))
+    });
     let mut client_files = Vec::new();
-    if let Some(dir) = find_dir(&root, "ClientFiles") {
-        collect_tree(&dir, "", &mut client_files, &mut skipped_files)?;
+    let mut skipped_files = Vec::new();
+    if let Some(dir) = clients {
+        collect_tree(&dir, "", &mut client_files, &mut skipped_files).map_err(io_error(
+            format!("Не удалось прочитать папку {}", dir.display()),
+        ))?;
     }
     client_files.sort();
+    let mut stock_photos = Vec::new();
+    let mut skipped_photos = Vec::new();
+    if let Some(dir) = photos
+        && let Err(e) = collect_tree(&dir, "", &mut stock_photos, &mut skipped_photos)
+    {
+        skipped_photos.push((dir, SkipReason::Unreadable(e.to_string())));
+    }
+    stock_photos.sort();
 
     let relative = |path: &Path| {
         path.strip_prefix(&root)
@@ -307,12 +367,16 @@ pub(crate) fn scan_folder(source: &Path) -> Result<LegacyFolder, LegacyError> {
         .map(|p| SkippedEntry {
             source: "file",
             path: relative(p),
+            reason: SkipReason::Link,
         })
-        .chain(skipped_files.iter().map(|p| SkippedEntry {
-            source: "ClientFiles",
-            path: relative(p),
-        }))
         .collect();
+    for (source, entries) in [("ClientFiles", skipped_files), ("file", skipped_photos)] {
+        skipped.extend(entries.into_iter().map(|(path, reason)| SkippedEntry {
+            source,
+            path: relative(&path),
+            reason,
+        }));
+    }
     skipped.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(LegacyFolder {
@@ -321,6 +385,7 @@ pub(crate) fn scan_folder(source: &Path) -> Result<LegacyFolder, LegacyError> {
         config_ini,
         text_files,
         client_files,
+        stock_photos,
         skipped,
     })
 }
@@ -351,6 +416,78 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_linked_client_files_folder_is_refused() {
+        use std::os::unix::fs::symlink;
+        let outer = tempfile::tempdir().unwrap();
+        let outside = outer.path().join("outside");
+        std::fs::create_dir_all(outside.join("Stock/Photos")).unwrap();
+        let root = outer.path().join("old");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("baza.sqlite"), b"x").unwrap();
+        for (link, target) in [
+            ("ClientFiles", outside.clone()),
+            ("ClientFiles", outside.join("missing")),
+            ("settings", outside.clone()),
+            ("settings/Stock", outside.join("Stock")),
+            ("settings/Stock/Photos", outside.clone()),
+        ] {
+            let path = root.join(link);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            symlink(target, &path).unwrap();
+            let error = scan_folder(&root).unwrap_err();
+            assert!(
+                matches!(&error, LegacyError::LinkedFolder(p) if p.starts_with(&path)),
+                "{error}"
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+        let inside = root.join("inside");
+        std::fs::create_dir(&inside).unwrap();
+        std::fs::write(inside.join("ok.jpg"), b"x").unwrap();
+        symlink(inside, root.join("ClientFiles")).unwrap();
+        let f = scan_folder(&root).unwrap();
+        assert_eq!(f.client_files, ["ok.jpg"]);
+        assert!(f.find_file("ClientFiles/ok.jpg").is_some());
+        assert!(f.skipped.is_empty(), "{:?}", f.skipped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_subfolder_is_skipped_and_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("baza.sqlite"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("ClientFiles/1/1")).unwrap();
+        std::fs::write(root.join("ClientFiles/1/1/ok.jpg"), b"x").unwrap();
+        for path in ["ClientFiles/1/2", "settings/Stock/Photos", "ClientFiles"] {
+            let locked = root.join(path);
+            std::fs::create_dir_all(&locked).unwrap();
+            let permissions = std::fs::metadata(&locked).unwrap().permissions();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let readable = std::fs::read_dir(&locked).is_ok();
+            let result = scan_folder(root);
+            std::fs::set_permissions(&locked, permissions).unwrap();
+            if readable {
+                return;
+            }
+            if path == "ClientFiles" {
+                assert!(result.is_err());
+                continue;
+            }
+            let folder = result.unwrap();
+            assert_eq!(folder.client_files, ["1/1/ok.jpg"]);
+            assert_eq!(folder.skipped.len(), 1);
+            assert_eq!(folder.skipped[0].path, path);
+            assert!(matches!(
+                folder.skipped[0].reason,
+                SkipReason::Unreadable(_)
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn links_are_not_followed_but_reported() {
         use std::os::unix::fs::symlink;
         let outer = tempfile::tempdir().unwrap();
@@ -373,11 +510,13 @@ mod tests {
             [
                 SkippedEntry {
                     source: "ClientFiles",
-                    path: "ClientFiles/1/linked".to_owned()
+                    path: "ClientFiles/1/linked".to_owned(),
+                    reason: SkipReason::Link,
                 },
                 SkippedEntry {
                     source: "file",
-                    path: "settings/brands.txt".to_owned()
+                    path: "settings/brands.txt".to_owned(),
+                    reason: SkipReason::Link,
                 },
             ]
         );

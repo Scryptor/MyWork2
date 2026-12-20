@@ -130,7 +130,7 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
                 &check.body["orders"],
                 &check.body["files"]
             ),
-            (&json!(true), &json!(11), &json!(9)),
+            (&json!(true), &json!(11), &json!(10)),
             "{}",
             check.body
         );
@@ -192,7 +192,7 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
         assert_eq!(r["files_pending"], json!(false), "{}", t.label);
         assert_eq!(
             (&r["files"]["copied"], &r["files"]["missing"]),
-            (&json!(9), &json!(1))
+            (&json!(10), &json!(1))
         );
         let groups = r["groups"].as_array().unwrap();
         let dates = groups

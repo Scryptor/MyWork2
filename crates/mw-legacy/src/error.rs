@@ -9,6 +9,10 @@ use crate::report::ImportReport;
 pub enum LegacyError {
     #[error("Папка или файл не найдены: {0}")]
     SourceNotFound(PathBuf),
+    #[error(
+        "Папка {0} подключена ссылкой, файлы из неё перенести нельзя. Скопируйте её внутрь папки MyWork 2"
+    )]
+    LinkedFolder(PathBuf),
     #[error("В папке нет файла базы baza.sqlite: {0}")]
     NoDatabase(PathBuf),
     #[error("Это не база MyWork 2: нет таблицы Catalog")]

@@ -46,7 +46,7 @@ async fn check_folder_counts_match_the_import() -> Res {
             t.label
         );
         // Файлы клиентов (пять) и найденные фото склада: у позиции 1 — одно, у позиции 3 — три.
-        assert_eq!((c.orders, c.files), (11, 9));
+        assert_eq!((c.orders, c.files), (11, 10));
     }
     Ok(())
 }
@@ -73,6 +73,17 @@ async fn check_folder_explains_what_is_wrong() {
     assert!(text.contains("В папке нет baza.sqlite"), "{text}");
 
     let src = fixture_dir(V32).await;
+    #[cfg(unix)]
+    {
+        let linked = src.path().join("ClientFiles");
+        let saved = src.path().join("saved");
+        std::fs::rename(&linked, &saved).unwrap();
+        std::os::unix::fs::symlink(data.path(), &linked).unwrap();
+        let text = problem(check_folder(src.path(), data.path(), false).await);
+        assert!(text.contains("ClientFiles"), "{text}");
+        std::fs::remove_file(&linked).unwrap();
+        std::fs::rename(saved, linked).unwrap();
+    }
     let inside = src.path().join("MyWork3");
     let text = problem(check_folder(src.path(), &inside, false).await);
     assert!(

@@ -173,6 +173,51 @@ async fn only_issues_after_import_count_as_debts() -> Res {
 }
 
 #[tokio::test]
+async fn stock_photos_without_an_item_are_kept_and_reported() -> Res {
+    use mw_db::entity::legacy_row;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    for t in cores().await {
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let report =
+            import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
+        let path = "attachments/legacy/Stock/Photos/unused.jpg";
+        assert_eq!(std::fs::read(data.path().join(path))?, b"unused-photo");
+        assert_eq!(
+            std::fs::read(data.path().join("attachments/stock/1/abc123.jpg"))?,
+            b"stock-photo"
+        );
+        assert!(
+            !data
+                .path()
+                .join("attachments/legacy/Stock/Photos/abc123.jpg")
+                .exists()
+        );
+        let rows = legacy_row::Entity::find()
+            .filter(legacy_row::Column::Source.eq("Stock.PhotoFile"))
+            .all(t.core.db())
+            .await?;
+        assert_eq!(rows.len(), 1, "{}", t.label);
+        assert_eq!(rows[0].source_key, "unused.jpg");
+        assert_eq!(
+            (rows[0].target_table.as_ref(), rows[0].target_id),
+            (None, None)
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&rows[0].raw)?["stored_as"],
+            path
+        );
+        let warnings: Vec<_> = report
+            .warnings
+            .iter()
+            .filter(|w| w.code.as_str() == "stock_photos_orphan")
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].key, "unused.jpg");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn v32_files_and_warnings_round_trip() -> Res {
     for t in cores().await {
         let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
@@ -197,7 +242,7 @@ async fn v32_files_and_warnings_round_trip() -> Res {
                 .to_string_lossy()
                 .starts_with(".import")
         }));
-        assert_eq!((r.files.copied, r.files.missing), (9, 1), "{}", t.label);
+        assert_eq!((r.files.copied, r.files.missing), (10, 1), "{}", t.label);
         assert_eq!(
             (
                 r.count(WarningCode::FileMissing),

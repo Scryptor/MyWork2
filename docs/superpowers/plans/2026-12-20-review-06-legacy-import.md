@@ -68,14 +68,14 @@
 
 **Не менять:** проверку границ в `find_file` и чтение текстов настроек через ссылку.
 
-- [ ] Фикстура: `settings/Stock/Photos/unused.jpg` рядом с `abc123.jpg`. Счётчики файлов в тестах `mw-legacy` и `mw-api` вырастут на один (9 → 10, `c.files.len()` 10 → 11).
-- [ ] Тесты в `folder.rs`, `#[cfg(unix)]`: `a_linked_client_files_folder_is_refused` (внешняя папка, недоступная ссылка и `settings/Stock/Photos` дают `LinkedFolder` с нужным путём) и `an_unreadable_subfolder_is_skipped_and_reported` (`ClientFiles/1/2` с правами 000: `1/1/ok.jpg` найден, пропуск с причиной есть; права вернуть, от root пропустить). `links_are_not_followed_but_reported` меняется только на новое поле `reason`.
-- [ ] Тест в `crates/mw-legacy/tests/from_interface.rs`, `check_folder_explains_what_is_wrong`: для ссылки `ok == false`, `problem` содержит `ClientFiles`.
-- [ ] Тест `stock_photos_without_an_item_are_kept_and_reported` в `crates/mw-legacy/tests/import.rs`, `all_backends()`: файл лежит в `attachments/legacy/Stock/Photos/unused.jpg`, строка `legacy_rows` без цели, одно предупреждение `stock_photos_orphan`, фото позиций по-прежнему в `attachments/stock/`.
-- [ ] Исправление в `folder.rs` и `convert/mod.rs`, новый код и текст в `ru.ts`. В `docs/server-import.md`, раздел «До переноса», добавить, что папки, подключённые ссылкой, нужно скопировать внутрь.
-- [ ] Обновить контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
-- [ ] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test legacy_import --test contract`, из `apps/ui` — `npm run check` и `npx vitest run src/lib/import`.
-- [ ] Коммит: `Называть папки по ссылке и сохранять фото склада без позиции при импорте`
+- [x] Фикстура: `settings/Stock/Photos/unused.jpg` рядом с `abc123.jpg`. Счётчики файлов в тестах `mw-legacy` и `mw-api` вырастут на один (9 → 10, `c.files.len()` 10 → 11).
+- [x] Тесты в `folder.rs`, `#[cfg(unix)]`: `a_linked_client_files_folder_is_refused` (внешняя папка, недоступная ссылка и `settings/Stock/Photos` дают `LinkedFolder` с нужным путём) и `an_unreadable_subfolder_is_skipped_and_reported` (`ClientFiles/1/2` с правами 000: `1/1/ok.jpg` найден, пропуск с причиной есть; права вернуть, от root пропустить). `links_are_not_followed_but_reported` меняется только на новое поле `reason`.
+- [x] Тест в `crates/mw-legacy/tests/from_interface.rs`, `check_folder_explains_what_is_wrong`: для ссылки `ok == false`, `problem` содержит `ClientFiles`.
+- [x] Тест `stock_photos_without_an_item_are_kept_and_reported` в `crates/mw-legacy/tests/import.rs`, `all_backends()`: файл лежит в `attachments/legacy/Stock/Photos/unused.jpg`, строка `legacy_rows` без цели, одно предупреждение `stock_photos_orphan`, фото позиций по-прежнему в `attachments/stock/`.
+- [x] Исправление в `folder.rs` и `convert/mod.rs`, новый код и текст в `ru.ts`. В `docs/server-import.md`, раздел «До переноса», добавить, что папки, подключённые ссылкой, нужно скопировать внутрь.
+- [x] Обновить контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
+- [x] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test legacy_import --test contract`, из `apps/ui` — `npm run check` и `npx vitest run src/lib/import`.
+- [x] Коммит: `Называть папки по ссылке и сохранять фото склада без позиции при импорте`
 
 **Готово, когда** проверка папки отказывает с названием подключённой ссылкой папки, нечитаемая подпапка не мешает импорту, а лишние фотографии склада лежат в `attachments/legacy` и названы в отчёте.
 
