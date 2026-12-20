@@ -107,11 +107,11 @@ describe('ReportView groups', () => {
 		render(ReportView, { report: view([g]), onorder: vi.fn() });
 		await userEvent.click(screen.getByRole('button', { name: /^Не разобрана дата/ }));
 		const numbers = screen.getByRole('list', { name: ru.legacy.groupOrders(g.title) });
-		expect(
-			within(numbers)
-				.getAllByRole('button')
-				.map((b) => b.textContent)
-		).toEqual(['№ 3', '№ 5', '№ 9']);
+		const buttons = within(numbers).getAllByRole('button');
+		expect(buttons).toHaveLength(3);
+		expect(buttons[0]).toHaveAccessibleName('№ 3');
+		expect(buttons[1]).toHaveAccessibleName('№ 5');
+		expect(buttons[2]).toHaveAccessibleName('№ 9');
 		const list = screen.getByRole('list', { name: ru.importReport.entries(g.title) });
 		expect(within(list).getAllByRole('listitem')).toHaveLength(2);
 		expect(list).toHaveTextContent('31.02.1990');

@@ -4,6 +4,7 @@
 	import type { MovesReport } from '$api/MovesReport';
 	import { formatFull } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 
 	let {
@@ -59,8 +60,8 @@
 						<tr>
 							<td class="text num">{formatFull(item.at)}</td>
 							<td class="text">
-								<button type="button" class="order num" onclick={() => onorder(item.order_id, ids)}
-									>{t.orderNumber(item.order_id)}</button
+								<Button size="sm" class="num" onclick={() => onorder(item.order_id, ids)}
+									>{t.orderNumber(item.order_id)}</Button
 								>
 							</td>
 							<td class="text">{item.from_name}</td>
@@ -121,22 +122,5 @@
 		padding: var(--space-2) var(--space-3);
 		color: var(--text-3);
 		font-size: var(--text-sm);
-	}
-	.order {
-		box-sizing: border-box;
-		min-height: var(--control-sm);
-		padding: 0 var(--space-2);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: var(--accent-text);
-		font: inherit;
-		font-size: var(--text-md);
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.order:hover {
-		border-color: var(--accent);
-		background: var(--accent-soft);
 	}
 </style>

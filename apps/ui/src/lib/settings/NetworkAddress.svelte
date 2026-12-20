@@ -2,6 +2,7 @@
 	import CircleHelp from '@lucide/svelte/icons/circle-help';
 	import { networkAddress as t } from '#lib/i18n/network-address.js';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
+	import RadioList from '#lib/ui/RadioList.svelte';
 
 	let {
 		options,
@@ -15,7 +16,6 @@
 		disabled?: boolean;
 	} = $props();
 
-	const name = $props.id();
 	const copy = $derived(t[device]);
 	const first = $derived(options[0]);
 	const address = $derived(first?.value.replace(/^https?:\/\//, '') ?? '');
@@ -29,14 +29,15 @@
 		<p>{t.single}</p>
 	{:else}
 		<p>{t.hint(copy.device, address.slice(0, address.lastIndexOf('.')))}</p>
-		<div class="choices" role="radiogroup" aria-label={t.group}>
-			{#each options as option (option.value)}
-				<label class:selected={value === option.value}>
-					<input type="radio" {name} value={option.value} {disabled} bind:group={value} />
-					<strong>{option.label}</strong>
-				</label>
-			{/each}
-		</div>
+		<RadioList
+			items={options}
+			key={(option) => option.value}
+			bind:value
+			ariaLabel={t.group}
+			{disabled}
+		>
+			{#snippet row(option)}<strong>{option.label}</strong>{/snippet}
+		</RadioList>
 	{/if}
 	{#if port && options.every((option) => option.value.endsWith(':' + port))}
 		<p>{t.port(port)}</p>
@@ -60,40 +61,5 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-lg);
 		overflow-wrap: anywhere;
-	}
-	.choices {
-		display: grid;
-		gap: var(--space-2);
-	}
-	label {
-		display: flex;
-		gap: var(--space-3);
-		align-items: center;
-		min-height: var(--control-lg);
-		padding: var(--space-2) var(--space-3);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-md);
-		cursor: pointer;
-	}
-	input {
-		margin: 0;
-		flex: none;
-		accent-color: var(--accent);
-		cursor: inherit;
-	}
-	label:has(:disabled) {
-		cursor: default;
-	}
-	label:has(:focus-visible) {
-		outline: 2px solid var(--focus);
-		outline-offset: 1px;
-	}
-	label:hover:has(:enabled),
-	label.selected {
-		border-color: var(--accent);
-	}
-	label.selected {
-		background: var(--accent-soft);
-		color: var(--accent-text);
 	}
 </style>

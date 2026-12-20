@@ -187,12 +187,9 @@
 			/>
 		{/if}
 		{#if editor.saveState !== 'idle'}<div class="save"><SaveIndicator {editor} /></div>{/if}
-		<div class="role-head">
-			<span class="role-label">{t.role}</span>
-			<HelpHint title={t.role} text={ru.help.users.role} />
-		</div>
 		<Select
-			ariaLabel={t.role}
+			label={t.role}
+			help={ru.help.users.role}
 			error={errors.role_id}
 			disabled={busy}
 			items={roles.map((r) => ({ value: r.id, label: r.name }))}
@@ -313,16 +310,6 @@
 		color: var(--text-3);
 	}
 
-	.role-head {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-	}
-	.role-label {
-		font-size: var(--text-sm);
-		font-weight: 500;
-		color: var(--text-2);
-	}
 	.form {
 		display: flex;
 		flex-direction: column;

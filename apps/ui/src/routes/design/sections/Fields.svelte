@@ -25,6 +25,7 @@
 		OrderDateTime,
 		PhoneInput,
 		QuantityInput,
+		RadioList,
 		SegmentedControl,
 		Section,
 		Select,
@@ -79,6 +80,7 @@
 	let off = $state(false);
 	let sw = $state(true);
 	let swOff = $state(false);
+	let urgency = $state('normal');
 	let seg = $state<'normal' | 'urgent' | 'express'>('normal');
 	let segSm = $state<'normal' | 'urgent' | 'express'>('urgent');
 	let kit = $state<string[]>(['Чехол']);
@@ -220,6 +222,14 @@
 	<Checkbox bind:checked={off} label="Отключён" disabled />
 	<Switch bind:checked={sw} label="Уведомлять клиента" hint="СМС при готовности" />
 	<Switch bind:checked={swOff} label="Отключён" disabled />
+	<RadioList
+		items={URGENCY}
+		key={(option) => option.value}
+		bind:value={urgency}
+		label="Срочность, список"
+	>
+		{#snippet row(option)}{option.label}{/snippet}
+	</RadioList>
 	<SegmentedControl bind:value={seg} options={URGENCY} label="Срочность" />
 	<SegmentedControl bind:value={segSm} options={URGENCY} label="Срочность, компактно" size="sm" />
 	<SegmentedControl

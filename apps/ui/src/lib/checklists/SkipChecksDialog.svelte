@@ -5,6 +5,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import RadioList from '#lib/ui/RadioList.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { commentLimit, pendingItems, skipPreview } from './inspection.js';
 
@@ -20,7 +21,6 @@
 		onconfirm: (reason: string) => void;
 	} = $props();
 
-	const name = $props.id();
 	const custom = 'Своя причина';
 	const choices = [
 		'Устройство не включается',
@@ -54,18 +54,17 @@
 				<li><span>{item.group}</span> {item.label}</li>
 			{/each}
 		</ul>
-		<fieldset>
-			<legend>Почему пропускаете?</legend>
-			{#each choices as option (option)}
-				<label class:selected={choice === option}>
-					<input type="radio" {name} value={option} bind:group={choice} />
-					{option}
-				</label>
-			{/each}
-			{#if choice === custom}
-				<TextInput ariaLabel={custom} bind:value={text} placeholder="Укажите причину" />
-			{/if}
-		</fieldset>
+		<RadioList
+			items={choices}
+			key={(option) => option}
+			bind:value={choice}
+			label="Почему пропускаете?"
+		>
+			{#snippet row(option)}{option}{/snippet}
+		</RadioList>
+		{#if choice === custom}
+			<TextInput ariaLabel={custom} bind:value={text} placeholder="Укажите причину" />
+		{/if}
 		<div>
 			<div class="caption">
 				<strong>Комментарий для клиента</strong>
@@ -122,39 +121,6 @@
 	li span,
 	.caption span {
 		color: var(--text-3);
-	}
-	fieldset {
-		min-width: 0;
-		border: 0;
-		margin: 0;
-		padding: 0;
-	}
-	legend {
-		padding: 0;
-		font-weight: 600;
-		margin-bottom: var(--space-1);
-	}
-	label {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		border-radius: var(--radius-sm);
-		padding: var(--space-1) var(--space-2);
-		min-height: var(--control-lg);
-		cursor: pointer;
-	}
-	input {
-		accent-color: var(--accent);
-		flex: none;
-		margin: 0;
-		cursor: inherit;
-	}
-	label:hover {
-		background: var(--surface-2);
-	}
-	label.selected {
-		color: var(--accent-text);
-		background: var(--accent-soft);
 	}
 	.caption {
 		display: flex;

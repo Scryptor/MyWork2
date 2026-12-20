@@ -8,7 +8,6 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
-	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -110,12 +109,9 @@
 				bind:value={password}
 			/>
 		{/if}
-		<div class="role-head">
-			<span class="role-label">{t.role}</span>
-			<HelpHint title={t.role} text={ru.help.users.role} />
-		</div>
 		<Select
-			ariaLabel={t.role}
+			label={t.role}
+			help={ru.help.users.role}
 			required
 			error={errors.role_id}
 			items={roles.map((r) => ({ value: r.id, label: r.name }))}
@@ -130,16 +126,6 @@
 </Dialog>
 
 <style>
-	.role-head {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-	}
-	.role-label {
-		font-size: var(--text-sm);
-		font-weight: 500;
-		color: var(--text-2);
-	}
 	.form {
 		display: flex;
 		flex-direction: column;

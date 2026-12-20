@@ -52,6 +52,7 @@ export { default as PhotoViewer } from './PhotoViewer.svelte';
 export { default as Popover } from './Popover.svelte';
 export { default as ProgressBar } from './ProgressBar.svelte';
 export { default as ColorSwatches } from './ColorSwatches.svelte';
+export { default as RadioList } from './RadioList.svelte';
 export { default as Section } from './Section.svelte';
 export { default as SegmentedControl } from './SegmentedControl.svelte';
 export { default as Select } from './Select.svelte';

@@ -8,6 +8,7 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import RadioList from '#lib/ui/RadioList.svelte';
 
 	let {
 		open = $bindable(false),
@@ -31,7 +32,6 @@
 	} = $props();
 
 	const t = ru.dictionaries;
-	const uid = $props.id();
 	let keep = $state<number | null>(null);
 	let everywhere = $state(true);
 	let busy = $state(false);
@@ -75,17 +75,15 @@
 	size="sm"
 	dismissible={!busy}
 >
-	<fieldset class="choice" disabled={busy}>
-		<legend>{t.mergeKeep}</legend>
-		{#each rows as r (r.id)}
-			<label class="option">
-				<input type="radio" name="{uid}-keep" value={r.id} bind:group={keep} />
+	<div class="choice">
+		<RadioList items={rows} key={(r) => r.id} bind:value={keep} label={t.mergeKeep} disabled={busy}>
+			{#snippet row(r)}
 				<span class="name">{r.label}</span>
 				{#if where !== null && r.count !== null}<span class="count">{countLabel(r.count)}</span
 					>{/if}
-			</label>
-		{/each}
-	</fieldset>
+			{/snippet}
+		</RadioList>
+	</div>
 	{#if where !== null}
 		<Checkbox bind:checked={everywhere} label={t.mergeEverywhere(where)} disabled={busy} />
 	{:else}
@@ -103,30 +101,7 @@
 
 <style>
 	.choice {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-		margin: 0 0 var(--space-3);
-		padding: 0;
-		border: 0;
-	}
-	legend {
-		margin-bottom: var(--space-1);
-		padding: 0;
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--text-2);
-	}
-	.option {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--control-md);
-		font-size: var(--text-md);
-	}
-	.option input {
-		margin: 0;
-		accent-color: var(--accent);
+		margin-bottom: var(--space-3);
 	}
 	.name {
 		flex: 1;

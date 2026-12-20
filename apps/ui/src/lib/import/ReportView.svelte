@@ -102,10 +102,8 @@
 									<ul class="numbers" aria-label={t.groupOrders(group.title)}>
 										{#each visibleOrders(group.order_ids, all[group.code] === true) as id (id)}
 											<li>
-												<button
-													type="button"
-													class="order num"
-													onclick={() => onorder(id, group.order_ids)}>{t.orderNumber(id)}</button
+												<Button size="sm" class="num" onclick={() => onorder(id, group.order_ids)}
+													>{t.orderNumber(id)}</Button
 												>
 											</li>
 										{/each}
@@ -306,23 +304,6 @@
 		margin: 0;
 		color: var(--text-2);
 		font-size: var(--text-md);
-	}
-	.order {
-		box-sizing: border-box;
-		min-height: var(--control-sm);
-		padding: 0 var(--space-2);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: var(--accent-text);
-		font: inherit;
-		font-size: var(--text-md);
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.order:hover {
-		border-color: var(--accent);
-		background: var(--accent-soft);
 	}
 	.actions {
 		display: flex;

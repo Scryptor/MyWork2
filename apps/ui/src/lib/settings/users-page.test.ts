@@ -377,6 +377,18 @@ describe('«Пользователи»', () => {
 		);
 	});
 
+	it('у нового пользователя видимая подпись роли связана с полем, справка доступна отдельно', async () => {
+		api.listUsers.mockResolvedValue([]);
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'Добавить пользователя' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Новый пользователь' }));
+		const role = dialog.getByRole('combobox', { name: /^Роль/ });
+		const label = dialog.getByText('Роль', { selector: 'label' });
+		expect(label).toBeVisible();
+		expect(label).toHaveAttribute('for', role.id);
+		expect(dialog.getByRole('button', { name: 'Что такое «Роль»' })).toBeVisible();
+	});
+
 	it('adds a user without sign-in: no login or password is sent', async () => {
 		api.listUsers.mockResolvedValue([]);
 		api.createUser.mockResolvedValue(

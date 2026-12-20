@@ -17,6 +17,7 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { signInLine, userFailure, userFieldErrors, userTitle } from './users.js';
+	import RadioList from '#lib/ui/RadioList.svelte';
 
 	let {
 		open = $bindable(false),
@@ -111,26 +112,28 @@
 			void submit();
 		}}
 	>
-		<fieldset disabled={busy}>
-			<legend>{t.chooseTarget}</legend>
-			<div class="choices">
-				{#each users as u (u.id)}
-					<label class:chosen={u.id === targetId}>
-						<input type="radio" name="target" value={u.id} bind:group={targetId} />
-						<span class="record">
-							<span class="name">
-								{userTitle(u)}
-								{#if u === own}<Badge>{t.you}</Badge>{/if}
-							</span>
-							<span class="detail">
-								{availableRoles.find((r) => r.id === u.role_id)?.name} · {signInLine(u)}
-							</span>
+		<div class="choices">
+			<RadioList
+				items={users}
+				key={(u) => u.id}
+				bind:value={targetId}
+				label={t.chooseTarget}
+				disabled={busy}
+			>
+				{#snippet row(u)}
+					<span class="record">
+						<span class="name">
+							{userTitle(u)}
+							{#if u === own}<Badge>{t.you}</Badge>{/if}
 						</span>
-						<span class="number">№ {u.id}</span>
-					</label>
-				{/each}
-			</div>
-		</fieldset>
+						<span class="detail">
+							{availableRoles.find((r) => r.id === u.role_id)?.name} · {signInLine(u)}
+						</span>
+					</span>
+					<span class="number">№ {u.id}</span>
+				{/snippet}
+			</RadioList>
+		</div>
 		{#if needsRole}
 			<div>
 				<Select
@@ -205,45 +208,10 @@
 		flex-direction: column;
 		gap: var(--space-3);
 	}
-	fieldset {
-		min-width: 0;
-		margin: 0;
-		padding: 0;
-		border: 0;
-	}
-	legend {
-		padding: 0 0 var(--space-2);
-		font-weight: 600;
-	}
 	.choices {
 		max-height: var(--popup-max-height);
 		overflow-y: auto;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-	}
-	label {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		padding: var(--space-2) var(--space-3);
-		cursor: pointer;
-	}
-	label + label {
-		border-top: 1px solid var(--border);
-	}
-	label:hover {
-		background: var(--surface-3);
-	}
-	.chosen {
-		background: var(--accent-soft);
-	}
-	input {
-		margin: 0;
-		width: var(--space-4);
-		height: var(--space-4);
-		flex: none;
-		accent-color: var(--accent);
-		cursor: inherit;
+		padding: var(--space-1);
 	}
 	.record {
 		display: flex;
