@@ -325,8 +325,8 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком, с `MW_TEST_PG_URL`: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`.
-- [ ] Из `apps/ui`: `npm run verify && npm run test:e2e` (Chromium и WebKit, актуальные сборки сервера и интерфейса).
-- [ ] Из `apps/desktop/src-tauri`: `cargo check` — настольная программа использует изменённые крейты.
+- [x] Проверки этапа целиком, с `MW_TEST_PG_URL`: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`.
+- [x] Из `apps/ui`: `npm run verify && npm run test:e2e` (Chromium и WebKit, актуальные сборки сервера и интерфейса).
+- [x] Из `apps/desktop/src-tauri`: `cargo check` — настольная программа использует изменённые крейты.
 - [x] Для заметок следующего выпуска в журнал записано: новый расчёт скидки больше цены, исправленный перенос скидок MyWork 2 и совет проверить ранее перенесённые базы.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие варианты по умолчанию приняты в 2.1 и 2.2.
