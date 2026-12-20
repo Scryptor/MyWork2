@@ -37,6 +37,8 @@ pub(super) struct Generator {
     pub(super) opts: RenderOptions,
     /// The barcode printed: its width in modules and guard bars.
     shape: Shape,
+    /// Высоту листа заполняет только одиночная печать из одиночного шаблона.
+    fill_barcode: bool,
     /// Хотя бы один видимый блок штрихкода перешёл на текст из-за нехватки места.
     pub(super) barcode_text_only: std::cell::Cell<bool>,
     /// Module and bar height of `barcode.svg` (see [`Self::barcode_svg`]).
@@ -54,6 +56,8 @@ impl Generator {
             ),
             opts: *opts,
             shape,
+            fill_barcode: template.layout == Layout::OnePerPage
+                && opts.layout(template) == Layout::OnePerPage,
             svg: None,
             barcode_text_only: std::cell::Cell::new(false),
         };
@@ -67,7 +71,7 @@ impl Generator {
     /// for every block: a block with module `m` showing bars `H` high needs `H / m` modules of them.
     fn barcode_svg(&self, template: &Template) -> Option<(f64, f64)> {
         let mut found = Vec::new();
-        self.barcodes(template, &template.blocks, self.area_mm.0, &mut found);
+        self.barcodes(&template.blocks, self.area_mm.0, &mut found);
         let (svg_module, _) = *found.first()?;
         let modules = found
             .iter()
@@ -78,13 +82,7 @@ impl Generator {
 
     /// Appends (module, the longest bars it shows) of every Barcode block in `blocks`, which are
     /// `width_mm` wide. A block that fills the page shows at most the page area.
-    fn barcodes(
-        &self,
-        template: &Template,
-        blocks: &[Block],
-        width_mm: f64,
-        found: &mut Vec<(f64, f64)>,
-    ) {
+    fn barcodes(&self, blocks: &[Block], width_mm: f64, found: &mut Vec<(f64, f64)>) {
         for block in blocks {
             match &block.body {
                 BlockBody::Barcode {
@@ -94,7 +92,7 @@ impl Generator {
                     ..
                 } => {
                     let height = f64::from(*height_mm);
-                    let bars = if *fill && template.layout == Layout::OnePerPage {
+                    let bars = if *fill && self.fill_barcode {
                         height.max(self.area_mm.1)
                     } else {
                         height
@@ -104,7 +102,7 @@ impl Generator {
                 BlockBody::Columns { columns, gap_mm } => {
                     let width = column_width(width_mm, columns.len(), *gap_mm);
                     for column in columns {
-                        self.barcodes(template, column, width, found);
+                        self.barcodes(column, width, found);
                     }
                 }
                 _ => {}
@@ -284,7 +282,7 @@ impl Generator {
                         gap = mm(DIGITS_GAP_MM),
                     )
                 };
-                if *fill && copy == CopyRole::Single {
+                if *fill && self.fill_barcode {
                     // The block takes the height the other blocks leave; the bars get it less the digits.
                     let _ = write!(
                         out,

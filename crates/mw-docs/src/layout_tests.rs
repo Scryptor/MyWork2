@@ -1352,3 +1352,48 @@ fn checklist_summary_keeps_every_result_and_both_signatures_on_one_a4()
     assert!(ports.pdf()?.starts_with(b"%PDF-"));
     Ok(())
 }
+
+#[test]
+fn intake_client_copy_keeps_barcode_fill() {
+    let data = DocumentData {
+        barcode: Some(BARCODE.to_owned()),
+        ..DocumentData::default()
+    };
+    let measure = |layout, copies| {
+        let template = template_of(
+            DocumentKind::IntakeAct,
+            page_of(PageSize::A4, 10.0),
+            layout,
+            vec![block(BlockBody::Barcode {
+                height_mm: 10.,
+                digits: false,
+                align: Align::Left,
+                fill: true,
+                stretch: false,
+            })],
+        );
+        let options = RenderOptions {
+            intake_copies: copies,
+            ..Default::default()
+        };
+        let doc = render(&template, &data, &options).expect("renders");
+        crops(&doc)
+    };
+    let single = measure(Layout::OnePerPage, None);
+    let client = measure(Layout::OnePerPage, Some(crate::IntakeCopies::Client));
+    assert_eq!((single.len(), client.len()), (1, 1));
+    assert!(single[0].box_height > 200.);
+    assert!(
+        (single[0].box_height - client[0].box_height).abs() < EPS_MM,
+        "{client:?}"
+    );
+    assert_covered(&client[0], "один экземпляр");
+    let pair = measure(Layout::OnePerPage, Some(crate::IntakeCopies::Both));
+    assert_eq!(pair.len(), 2);
+    let from_double = measure(Layout::TwoPerA4, Some(crate::IntakeCopies::Client));
+    assert_eq!(from_double.len(), 1);
+    for crop in pair.iter().chain(&from_double) {
+        assert!((crop.regular - 10.).abs() < EPS_MM, "{crop:?}");
+        assert_covered(crop, "фиксированная высота");
+    }
+}
