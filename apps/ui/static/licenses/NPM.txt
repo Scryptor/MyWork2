@@ -37,7 +37,7 @@ MyWork 0.2.6 — пакеты интерфейса
   Проект — https://github.com/tauri-apps/plugins-workspace
 @types/estree@1.0.10 | MIT | косвенная | T023
 @types/node@24.19.2 | MIT | косвенная | T023
-@typescript-eslint/types@8.72.2 | MIT | косвенная | T024
+@typescript-eslint/types@8.76.0 | MIT | косвенная | T024
 @zxing/library@0.21.3 | MIT | прямая | T025, T008, T026
   В package.json указана MIT. Файл LICENSE и заголовки модулей линейного сканера содержат Apache-2.0.
   Авторы по данным пакета — Adrian Toșcă, David Werth, Luiz Barni
