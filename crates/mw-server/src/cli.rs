@@ -205,6 +205,13 @@ pub(crate) fn lock_data_dir(config: &Config) -> Result<DataDirLock, ServerError>
 
 pub async fn run(cli: Cli) -> Result<(), ServerError> {
     let config = cli.config()?;
+    if config.database_url.is_none() {
+        crate::moved::refuse_moved_base(
+            &config.data_dir,
+            cli.data_dir.is_some(),
+            cli.command.as_ref(),
+        )?;
+    }
     match cli.command {
         None | Some(Command::Serve) => {
             let _lock = lock_data_dir(&config)?;
@@ -226,7 +233,7 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
         }
         Some(Command::CreateAdmin { login, name }) => {
             let password = ask_password()?;
-            let db = connect_and_migrate(&config).await?;
+            let db = connect_and_migrate(&config, true).await?;
             let core =
                 Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(&config)).await?;
             log_timezone(&core, config.timezone.as_deref());
@@ -241,7 +248,7 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             // Сначала проверка старой папки: замок создаёт папку данных, а в старую папку ничего не пишется.
             crate::import::refuse_inside_source(&config, &source)?;
             let _lock = lock_data_dir(&config)?;
-            let db = connect_and_migrate(&config).await?;
+            let db = connect_and_migrate(&config, true).await?;
             let result = run_import_with_db(&config, db.clone(), &source, replace).await;
             let _ = db.close().await;
             let outcome = match result {
@@ -333,7 +340,7 @@ fn require_data_dir_base(config: &Config) -> Result<(), ServerError> {
 }
 
 async fn open_core(config: &Config) -> Result<(Core, sea_orm::DatabaseConnection), ServerError> {
-    let db = connect_and_migrate(config).await?;
+    let db = connect_and_migrate(config, false).await?;
     match Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config)).await {
         Ok(core) => Ok((
             core.with_attachments_dir(config.data_dir.clone())
@@ -377,7 +384,7 @@ fn system_time(config: &Config) -> chrono::NaiveDateTime {
 /// `mw-server backup` берёт только замок копий, поэтому работает и при запущенной программе.
 async fn run_backup(config: &Config, include_workfiles: bool) -> Result<(), ServerError> {
     require_data_dir_base(config)?;
-    let db = connect(config).await?;
+    let db = connect(config, false).await?;
     let result = async {
         if let Some(core) = current_core(config, &db).await? {
             let actor = Actor::unrestricted(CLI_WHO);
@@ -501,7 +508,7 @@ fn restored_line(config: &Config, result: &mw_core::BackupRestoreResult) -> Stri
 async fn request_time(config: &Config) -> chrono::NaiveDateTime {
     if config.data_dir.join("mywork.db").is_file() {
         let result = async {
-            let db = connect(config).await?;
+            let db = connect(config, false).await?;
             let now = current_core(config, &db).await.map(|core| match core {
                 Some(core) => core.now(),
                 None => system_time(config),

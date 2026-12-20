@@ -8,6 +8,7 @@ mod health;
 pub mod import;
 pub mod lock;
 pub mod logging;
+mod moved;
 pub mod paths;
 pub mod server;
 mod transfer;

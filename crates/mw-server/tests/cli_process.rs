@@ -436,6 +436,99 @@ async fn restore_checks_the_new_copy_before_finishing_a_pending_one() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_do_not_recreate_a_missing_database() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let config = mw_server::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            data_dir: data.to_owned(),
+            timezone: Some("UTC".into()),
+            database_url: None,
+            ui_dir: None,
+            render_worker: None,
+        };
+        mw_server::Server::start(&config)
+            .await
+            .unwrap()
+            .serve(async {})
+            .await
+            .unwrap();
+        std::fs::rename(data.join("mywork.db"), data.join("saved.db")).unwrap();
+        let old = tempfile::tempdir().unwrap();
+        let commands: [&[&std::ffi::OsStr]; 3] = [
+            &["backup".as_ref()],
+            &["create-admin".as_ref(), "--login".as_ref(), "boss".as_ref()],
+            &["import-legacy".as_ref(), old.path().as_os_str()],
+        ];
+        for args in commands {
+            let output = run_on(data, args, "test-password-1\n");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !data.join("mywork.db").exists(),
+                "Команда {args:?} создала пустую базу"
+            );
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(
+                stderr.contains("Рабочая база MyWork не найдена"),
+                "{stderr}"
+            );
+        }
+        assert!(mw_server::Server::start(&config).await.is_err());
+        assert!(!data.join("mywork.db").exists());
+        let mark = data.join("mywork-health.json");
+        std::fs::write(&mark, "{").unwrap();
+        let output = run_on(data, commands[1], "test-password-1\n");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Не удалось определить итог прошлого запуска")
+        );
+        assert!(!data.join("mywork.db").exists());
+        std::fs::write(&mark, br#"{"expected":false}"#).unwrap();
+        create_admin_on(data, "first");
+    }
+}
+
+#[tokio::test]
+async fn backup_refuses_a_data_folder_without_a_database() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("missing");
+        let output = run_on(&data, &["backup".as_ref()], "");
+        assert!(!data.exists(), "Команда backup создала пустую папку данных");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Рабочая база MyWork не найдена"));
+    }
+}
+
+#[tokio::test]
+async fn backup_warns_before_using_an_explicit_archived_database() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        create_admin_on(data, "first");
+        std::fs::write(
+            data.join("vps.json"),
+            br#"{"transfer":true,"phase":"Active"}"#,
+        )
+        .unwrap();
+        let output = run_on(data, &["backup".as_ref()], "");
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("архивная"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Копия сохранена"));
+    }
+}
+
 const UNFINISHED: &str =
     "Восстановление данных не закончено — запустите программу, она его продолжит";
 

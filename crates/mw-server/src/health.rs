@@ -19,6 +19,34 @@ fn io(source: std::io::Error) -> ServerError {
     }
 }
 
+const MISSING_BASE: &str =
+    "Рабочая база MyWork не найдена. Проверьте папку данных и доступность диска";
+
+fn previous_report(dir: &std::path::Path) -> Result<Option<Value>, ServerError> {
+    let marker = dir.join(REPORT);
+    match fs::read(&marker) {
+        Ok(raw) => serde_json::from_slice(&raw).map(Some).map_err(|_| {
+            ServerError::Config(
+                "Не удалось определить итог прошлого запуска. Данные не изменены".into(),
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io(error)),
+    }
+}
+
+/// Команды, в отличие от запуска сервера, только читают отметку и не создают новую.
+pub(crate) fn require_existing_base(config: &Config, first_run: bool) -> Result<(), ServerError> {
+    if config.database_url.is_some() || config.data_dir.join(DB_FILE_NAME).is_file() {
+        return Ok(());
+    }
+    let previous = previous_report(&config.data_dir)?;
+    if first_run && previous.as_ref().is_none_or(|p| p["expected"] == false) {
+        return Ok(());
+    }
+    Err(ServerError::Database(MISSING_BASE.into()))
+}
+
 pub(crate) struct Run {
     dir: PathBuf,
     id: String,
@@ -31,16 +59,7 @@ impl Run {
     pub(crate) async fn begin(config: &Config, supplied: bool) -> Result<Self, ServerError> {
         let dir = config.data_dir.clone();
         fs::create_dir_all(&dir).map_err(io)?;
-        let marker = dir.join(REPORT);
-        let previous = match fs::read(&marker) {
-            Ok(raw) => Some(serde_json::from_slice::<Value>(&raw).map_err(|_| {
-                ServerError::Config(
-                    "Не удалось определить итог прошлого запуска. Данные не изменены".into(),
-                )
-            })?),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(io(error)),
-        };
+        let previous = previous_report(&dir)?;
         let local = !supplied && config.database_url.is_none();
         let file = dir.join(DB_FILE_NAME);
         let existing = local && file.try_exists().map_err(io)?;
@@ -63,10 +82,7 @@ impl Run {
         };
         run.record("Checking", false)?;
         if local && expected && !existing {
-            return run.fail(
-                "Unavailable",
-                "Рабочая база MyWork не найдена. Проверьте папку данных и доступность диска",
-            );
+            return run.fail("Unavailable", MISSING_BASE);
         }
         if existing && run.full {
             match timeout(CHECK_LIMIT, mw_db::health::check_sqlite(&file)).await {

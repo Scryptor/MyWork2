@@ -26,17 +26,22 @@ pub struct Server {
 /// подключение могло бы создать пустую базу вместо перенесённой в страховочную копию.
 pub(crate) async fn connect_and_migrate(
     config: &Config,
+    first_run: bool,
 ) -> Result<DatabaseConnection, ServerError> {
-    let db = connect(config).await?;
+    let db = connect(config, first_run).await?;
     migrate(&db).await?;
     Ok(db)
 }
 
-pub(crate) async fn connect(config: &Config) -> Result<DatabaseConnection, ServerError> {
+pub(crate) async fn connect(
+    config: &Config,
+    first_run: bool,
+) -> Result<DatabaseConnection, ServerError> {
     if config.database_url.is_none() {
         mw_core::backups::check_restore_before_open(&config.data_dir)
             .map_err(|e| ServerError::Config(core_message(&e)))?;
     }
+    crate::health::require_existing_base(config, first_run)?;
     std::fs::create_dir_all(&config.data_dir).map_err(|source| ServerError::Io {
         context: format!(
             "не удалось создать папку данных {}",
@@ -114,7 +119,7 @@ impl Server {
         // Ждущее восстановление идёт до подключения базы: подключение создало бы пустую базу.
         let restored = apply_restore_on_start(config).await?;
         let health = crate::health::Run::begin(config, false).await?;
-        let db = match connect(config).await {
+        let db = match connect(config, true).await {
             Ok(db) => db,
             Err(error) => {
                 health.record("Unavailable", false)?;
