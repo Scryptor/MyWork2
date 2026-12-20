@@ -105,11 +105,6 @@ pub async fn check_sqlite(path: &Path) -> Result<(), DbErr> {
             .await
             .map_err(|_| failed())?;
         if quick != "ok" {
-            // Полная проверка не заменяет и не исправляет исходную базу.
-            sqlx::query("PRAGMA integrity_check")
-                .fetch_one(&mut conn)
-                .await
-                .map_err(|_| failed())?;
             return Err(failed());
         }
         if sqlx::query("PRAGMA foreign_key_check")
