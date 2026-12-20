@@ -3,6 +3,14 @@
 
 use url::{Origin, Url};
 
+pub fn missing_program(scheme: &str) -> &'static str {
+    match scheme {
+        "tel" => "Не удалось начать звонок. Выберите в настройках системы программу для звонков.",
+        "mailto" => "Не удалось создать письмо. Выберите в настройках системы почтовую программу.",
+        _ => "Не удалось открыть ссылку. Выберите в настройках системы браузер по умолчанию.",
+    }
+}
+
 /// Что делать с переходом окна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Navigation {
@@ -45,6 +53,14 @@ mod tests {
 
     fn save(url: &str) -> bool {
         download_allowed(&Url::parse(url).unwrap(), &own())
+    }
+
+    #[test]
+    fn a_failed_system_link_names_the_missing_program() {
+        assert!(missing_program("tel").contains("звонк"));
+        assert!(missing_program("mailto").contains("почт"));
+        assert!(missing_program("https").contains("браузер"));
+        assert_eq!(missing_program("http"), missing_program("https"));
     }
 
     #[test]

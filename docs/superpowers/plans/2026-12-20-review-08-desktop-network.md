@@ -327,11 +327,11 @@
 - Журнал: поле `warning` оставить потерям при записи и неудачной уборке. Ошибки чтения возвращать списком: `load() -> io::Result<(Vec<Stored>, Vec<String>)>`, так же `history`; `files` и `load_files` дополняют переданный список. `support_read` добавляет их в `notices`. Предупреждения прежней папки из `source.load()` дают «Журнал до возврата с VPS прочитан частично.». `pending` список не показывает. `Archive::incomplete` не менять.
 - Печать: `tempfile::Builder::new().prefix("mywork-print-").suffix(".pdf").tempfile_in(std::env::temp_dir())`, запись и `flush`. Результат `output(…)` сохранить, вызвать `file.close()` и при ошибке записать прежнее предупреждение, потом разбирать результат. Удалить `TempPdf`, `create_new`, `TEMP_TRIES`, их импорты и два теста к ним.
 
-- [ ] Тест: `order_file.rs`, `startup_removes_previews_left_by_a_previous_run` — `order-previews/MyWork-old/order-document.pdf` удалён, соседний `mywork.db` на месте, вызов без папки проходит.
-- [ ] Тест: `navigation.rs`, `a_failed_system_link_names_the_missing_program` — для `tel`, `mailto` и `https` тексты разные.
-- [ ] Тест: `support.rs`, `a_read_warning_disappears_once_the_journal_is_readable` — файл `{` с правильным именем в `support-desktop/commands` даёт предупреждение, после удаления файла его нет. Предупреждение о неудачной записи остаётся и после чтения с ошибкой.
+- [x] Тест: `order_file.rs`, `startup_removes_previews_left_by_a_previous_run` — `order-previews/MyWork-old/order-document.pdf` удалён, соседний `mywork.db` на месте, вызов без папки проходит.
+- [x] Тест: `navigation.rs`, `a_failed_system_link_names_the_missing_program` — для `tel`, `mailto` и `https` тексты разные.
+- [x] Тест: `support.rs`, `a_read_warning_disappears_once_the_journal_is_readable` — файл `{` с правильным именем в `support-desktop/commands` даёт предупреждение, после удаления файла его нет. Предупреждение о неудачной записи остаётся и после чтения с ошибкой.
 - [ ] Печать: в `lp_prints_a_temporary_copy_that_is_removed_after_lp_exits` добавить проверку имени (`mywork-print-….pdf`) и прав 0600 во время работы `lp`.
-- [ ] Исправления просмотра, ссылок и журнала. Коммит: `Убирать копии просмотра и сообщать об отказе системной программы и журнала`
+- [x] Исправления просмотра, ссылок и журнала. Коммит: `Убирать копии просмотра и сообщать об отказе системной программы и журнала`
 - [ ] Замена временного PDF. Коммит: `Создавать временный PDF для печати через tempfile`
 - [ ] Проверки из `apps/desktop/src-tauri`: `cargo test order_file`, `cargo test navigation`, `cargo test support`, `cargo test print::`, `cargo clippy --all-targets -- -D warnings`.
 

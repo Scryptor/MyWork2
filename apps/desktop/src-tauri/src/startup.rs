@@ -164,6 +164,7 @@ async fn prepare(app: AppHandle, mut directory: Directory) -> Result<MainWindow,
     *locked(&desktop.log) = super::logging(Some(&log_dir));
     result?;
     tracing::info!("папка данных {}", data.display());
+    super::order_file::clear_previews(&data);
     let ui = app
         .path()
         .resource_dir()

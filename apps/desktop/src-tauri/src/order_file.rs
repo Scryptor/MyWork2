@@ -4,7 +4,8 @@
 use crate::{Desktop, locked};
 use reqwest::{Client, StatusCode, Url, header, redirect};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
@@ -12,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 pub(crate) const FILE_SILENCE: Duration = Duration::from_secs(90);
 const LIMIT: u64 = 100 * 1024 * 1024;
 const MAX_COPIES: usize = 8;
+const PREVIEWS: &str = "order-previews";
 const INTERRUPTED: &str =
     "Связь прервалась, файл не загружен. Повторите попытку или скачайте файл стрелкой справа.";
 const FAILED: &str = "Не удалось получить файл. Обновите список файлов и попробуйте ещё раз.";
@@ -20,6 +22,53 @@ const TOO_BIG: &str = "Для просмотра доступны файлы д�
 const SAVE_FAILED: &str =
     "Не удалось сохранить временную копию файла. Проверьте свободное место на диске.";
 const NO_VIEWER: &str = "Не удалось открыть файл. Выберите в настройках системы программу по умолчанию для этого типа файлов.";
+
+/// Под замком папки данных, до первых запросов просмотра.
+pub(super) fn clear_previews(data: &Path) {
+    let root = data.join(PREVIEWS);
+    let warn = || tracing::warn!("не удалось удалить временную копию просмотра");
+    match root.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        _ => return warn(),
+    }
+    let Ok(items) = root.read_dir() else {
+        return warn();
+    };
+    for item in items {
+        let removed = item.and_then(|entry| {
+            if entry.file_type()?.is_dir() {
+                std::fs::remove_dir_all(entry.path())
+            } else {
+                std::fs::remove_file(entry.path())
+            }
+        });
+        if removed.is_err() {
+            warn();
+        }
+    }
+}
+
+fn preview_root(data: &Path) -> io::Result<PathBuf> {
+    let root = data.join(PREVIEWS);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if let Err(e) = builder.create(&root) {
+        if e.kind() != io::ErrorKind::AlreadyExists || !root.symlink_metadata()?.is_dir() {
+            return Err(e);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(root)
+}
 
 struct PendingCopy {
     ticket: String,
@@ -67,8 +116,12 @@ pub(super) async fn prepare_order_file(
     let _downloading = DOWNLOADING
         .try_lock()
         .map_err(|_| "Дождитесь открытия предыдущего файла.")?;
-    let url = locked(&desktop.running).as_ref().ok_or(FAILED)?.url.clone();
-    let (copy, path) = download(&url, id, &ticket, LIMIT, FILE_SILENCE).await?;
+    let (url, data) = {
+        let running = locked(&desktop.running);
+        let running = running.as_ref().ok_or(FAILED)?;
+        (running.url.clone(), running.network.vps_dir().to_owned())
+    };
+    let (copy, path) = download(&data, &url, id, &ticket, LIMIT, FILE_SILENCE).await?;
     locked(&desktop.file_previews)
         .as_mut()
         .ok_or(FAILED)?
@@ -132,6 +185,7 @@ fn preview_name(headers: &header::HeaderMap) -> Option<&'static str> {
 }
 
 async fn download(
+    data: &Path,
     base: &str,
     id: i64,
     ticket: &str,
@@ -184,7 +238,8 @@ async fn download(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let copy = builder.tempdir().map_err(|_| SAVE_FAILED)?;
+    let root = preview_root(data).map_err(|_| SAVE_FAILED)?;
+    let copy = builder.tempdir_in(root).map_err(|_| SAVE_FAILED)?;
     let path = copy.path().join(name);
     let mut file = tokio::fs::File::create_new(&path)
         .await
@@ -219,6 +274,36 @@ mod tests {
         std::fs::write(&path, b"board").unwrap();
         previews.prepare(ticket.to_owned(), copy, path.clone());
         path
+    }
+
+    #[test]
+    fn startup_removes_previews_left_by_a_previous_run() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path();
+        clear_previews(data);
+        let db = data.join("mywork.db");
+        std::fs::write(&db, b"data").unwrap();
+        let folder = data.join("order-previews");
+        let preview = folder.join("MyWork-old");
+        std::fs::create_dir_all(&preview).unwrap();
+        std::fs::write(preview.join("order-document.pdf"), b"%PDF").unwrap();
+        clear_previews(data);
+        assert!(folder.is_dir() && !preview.exists());
+        assert_eq!(std::fs::read(db).unwrap(), b"data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_does_not_follow_links_in_place_of_previews() {
+        let home = tempfile::tempdir().unwrap();
+        let neighbor = tempfile::tempdir().unwrap();
+        let other = neighbor.path().join("outside");
+        std::fs::write(&other, b"data").unwrap();
+        let link = home.path().join("order-previews");
+        std::os::unix::fs::symlink(neighbor.path(), &link).unwrap();
+        clear_previews(home.path());
+        assert!(link.is_symlink() && other.is_file());
+        assert!(preview_root(home.path()).is_err());
     }
 
     #[test]
@@ -326,13 +411,16 @@ mod tests {
     #[tokio::test]
     async fn a_slow_but_live_download_finishes_and_a_silent_one_fails() {
         let url = server().await;
+        let data = tempfile::tempdir().unwrap();
         let silence = Duration::from_millis(300);
-        let (_copy, path) = download(&url, 42, "steady", 6, silence).await.unwrap();
+        let (_copy, path) = download(data.path(), &url, 42, "steady", 6, silence)
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"xxxxxx");
         for ticket in ["paused", "headers"] {
             let error = tokio::time::timeout(
                 Duration::from_secs(3),
-                download(&url, 42, ticket, 6, silence),
+                download(data.path(), &url, 42, ticket, 6, silence),
             )
             .await
             .unwrap()
@@ -347,12 +435,18 @@ mod tests {
     #[tokio::test]
     async fn only_a_private_copy_with_a_local_name_reaches_the_viewer() {
         let url = server().await;
-        let (copy, path) = download(&url, 42, "valid", 5, FILE_SILENCE).await.unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (copy, path) = download(data.path(), &url, 42, "valid", 5, FILE_SILENCE)
+            .await
+            .unwrap();
         assert_eq!(path, copy.path().join("board.brd"));
+        let root = data.path().join("order-previews");
+        assert_eq!(copy.path().parent(), Some(root.as_path()));
         assert_eq!(std::fs::read(&path).unwrap(), b"board");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
             let mode = copy.path().metadata().unwrap().permissions().mode();
             assert_eq!(mode & 0o077, 0);
         }
@@ -363,7 +457,10 @@ mod tests {
     #[tokio::test]
     async fn pdf_uses_the_system_pdf_association_and_never_the_remote_name() {
         let url = server().await;
-        let (copy, path) = download(&url, 42, "pdf", 8, FILE_SILENCE).await.unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (copy, path) = download(data.path(), &url, 42, "pdf", 8, FILE_SILENCE)
+            .await
+            .unwrap();
         assert_eq!(path, copy.path().join("order-document.pdf"));
         assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7");
         drop(copy);
@@ -373,6 +470,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_redirects_unexpected_responses_and_other_file_types() {
         let url = server().await;
+        let data = tempfile::tempdir().unwrap();
         for ticket in [
             "redirect",
             "expired",
@@ -385,19 +483,36 @@ mod tests {
             "empty",
         ] {
             assert!(
-                download(&url, 42, ticket, 10, FILE_SILENCE).await.is_err(),
+                download(data.path(), &url, 42, ticket, 10, FILE_SILENCE)
+                    .await
+                    .is_err(),
                 "{ticket}"
             );
         }
-        assert!(download(&url, 43, "valid", 10, FILE_SILENCE).await.is_err());
+        assert!(
+            download(data.path(), &url, 43, "valid", 10, FILE_SILENCE)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn enforces_the_limit_even_if_the_relay_omits_content_length() {
         let url = server().await;
-        assert!(download(&url, 42, "valid", 4, FILE_SILENCE).await.is_err());
-        assert!(download(&url, 42, "stream", 5, FILE_SILENCE).await.is_err());
-        let (_copy, path) = download(&url, 42, "stream", 6, FILE_SILENCE).await.unwrap();
+        let data = tempfile::tempdir().unwrap();
+        assert!(
+            download(data.path(), &url, 42, "valid", 4, FILE_SILENCE)
+                .await
+                .is_err()
+        );
+        assert!(
+            download(data.path(), &url, 42, "stream", 5, FILE_SILENCE)
+                .await
+                .is_err()
+        );
+        let (_copy, path) = download(data.path(), &url, 42, "stream", 6, FILE_SILENCE)
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
     }
 }

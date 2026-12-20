@@ -284,12 +284,13 @@ fn open(
     // Сохранение доступно даже при ошибке чтения архива рабочего места.
     #[cfg(target_os = "macos")]
     let builder = builder.initialization_script("window.__MW_SUPPORT_SAVE__ = true;");
+    let navigation_app = app.clone();
     let window = builder
         .visible(false)
         .on_navigation(move |to| match navigation::navigation(to, &origin) {
             Navigation::Allow => true,
             Navigation::System => {
-                open_in_system(to);
+                open_in_system(&navigation_app, to);
                 false
             }
             Navigation::Block => {
@@ -363,10 +364,33 @@ fn main_window_config(url: Url, (width, height): (f64, f64)) -> WindowConfig {
 
 /// Звонок, письмо, внешний сайт — программой системы. Адрес может назвать клиента (номер, почта): в журнал
 /// идёт только схема.
-fn open_in_system(url: &Url) {
-    if let Err(e) = open::that_detached(url.as_str()) {
-        tracing::warn!("система не открыла адрес со схемой {}: {e}", url.scheme());
-    }
+fn open_in_system(app: &AppHandle, url: &Url) {
+    #[cfg(not(windows))]
+    let app = app.clone();
+    #[cfg(windows)]
+    let _ = app;
+    let url = url.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        let result =
+            open::that_detached_with_timeout(url.as_str(), std::time::Duration::from_secs(3));
+        #[cfg(not(target_os = "linux"))]
+        let result = open::that_detached(url.as_str());
+        if let Err(error) = result {
+            // Системный текст ошибки может содержать адрес или номер клиента.
+            tracing::warn!(
+                "система не открыла адрес со схемой {}: {:?}",
+                url.scheme(),
+                error.kind()
+            );
+            #[cfg(not(windows))]
+            app.dialog()
+                .message(navigation::missing_program(url.scheme()))
+                .title(TITLE)
+                .kind(MessageDialogKind::Warning)
+                .show(|_| {});
+        }
+    });
 }
 
 /// `WINDOW_SIZE`, но не больше 90 % рабочей области основного монитора.

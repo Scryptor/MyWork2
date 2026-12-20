@@ -402,6 +402,7 @@ impl Log {
         &self,
         mut visit: impl FnMut(Capture) -> io::Result<()>,
         mut large: Option<&mut Vec<Stored>>,
+        warnings: &mut Vec<String>,
     ) -> io::Result<()> {
         if !self.files.try_exists()? {
             return Ok(());
@@ -444,7 +445,7 @@ impl Log {
                 Ok(())
             })();
             if let Err(error) = result {
-                *locked(&self.warning) = Some(format!(
+                warnings.push(format!(
                     "Не удалось прочитать файл журнала {name} · {error}"
                 ));
             }
@@ -452,9 +453,13 @@ impl Log {
         Ok(())
     }
 
-    pub(super) fn load_files(&self, rows: &mut Vec<Stored>) -> io::Result<()> {
+    pub(super) fn load_files(
+        &self,
+        rows: &mut Vec<Stored>,
+        warnings: &mut Vec<String>,
+    ) -> io::Result<()> {
         let mut large = Vec::new();
-        self.files(|c| c.show(&self.files, rows), Some(&mut large))?;
+        self.files(|c| c.show(&self.files, rows), Some(&mut large), warnings)?;
         rows.append(&mut large);
         Ok(())
     }
@@ -480,6 +485,7 @@ impl Log {
                 Ok(())
             },
             None,
+            &mut Vec::new(),
         )?;
         Ok(result)
     }

@@ -380,8 +380,13 @@ impl Log {
     }
     // Владелец после переноса читает журнал одной и той же базы. Приглашение
     // на другой сервер с таким же номером базы само по себе этого права не даёт.
-    fn history(&self, data: &Path, profile: &str, owner: bool) -> io::Result<Vec<Stored>> {
-        let mut rows = self.load()?;
+    fn history(
+        &self,
+        data: &Path,
+        profile: &str,
+        owner: bool,
+    ) -> io::Result<(Vec<Stored>, Vec<String>)> {
+        let (mut rows, mut warnings) = self.load()?;
         let database = if crate::vps::valid_id(profile) {
             profile
         } else if owner
@@ -401,7 +406,7 @@ impl Log {
             }
             db
         } else {
-            return Ok(rows);
+            return Ok((rows, warnings));
         };
 
         // Каждый возврат меняет папку данных. Идём только по подтверждённым
@@ -412,23 +417,25 @@ impl Log {
                 Ok(Some(link)) => link,
                 Ok(None) => break,
                 Err(_) => {
-                    *locked(&self.warning) =
-                        Some("Не удалось проверить связь с журналом до возврата с VPS.".into());
+                    warnings
+                        .push("Не удалось проверить связь с журналом до возврата с VPS.".into());
                     break;
                 }
             };
             let older = Self::previous(previous)
                 .and_then(|source| source.load().map(|rows| (source, rows)));
-            let (source, old) = match older {
+            let (source, (old, previous_warnings)) = match older {
                 Ok(result) => result,
                 Err(e) => {
-                    *locked(&self.warning) =
-                        Some(format!("Недоступен журнал до возврата с VPS · {e}"));
+                    warnings.push(format!("Недоступен журнал до возврата с VPS · {e}"));
                     break;
                 }
             };
-            if source.archive.incomplete() || locked(&source.warning).is_some() {
-                *locked(&self.warning) = Some("Журнал до возврата с VPS прочитан частично.".into());
+            if source.archive.incomplete()
+                || locked(&source.warning).is_some()
+                || !previous_warnings.is_empty()
+            {
+                warnings.push("Журнал до возврата с VPS прочитан частично.".into());
             }
             let remote = format!("vps-{installation}-{database}");
             let legacy = format!("vps-legacy-{installation}");
@@ -458,20 +465,21 @@ impl Log {
             current = previous;
         }
         rows.sort_by_key(|row| row.entry.at);
-        Ok(rows)
+        Ok((rows, warnings))
     }
-    fn load(&self) -> io::Result<Vec<Stored>> {
+    fn load(&self) -> io::Result<(Vec<Stored>, Vec<String>)> {
+        let mut warnings = Vec::new();
         let mut rows: Vec<Stored> = self
             .archive
             .read(now())?
             .into_iter()
             .filter_map(|row| serde_json::from_value(row).ok())
             .collect();
-        if let Err(error) = self.load_files(&mut rows) {
-            *locked(&self.warning) = Some(format!("Часть файлов журнала недоступна · {error}"));
+        if let Err(error) = self.load_files(&mut rows, &mut warnings) {
+            warnings.push(format!("Часть файлов журнала недоступна · {error}"));
         }
         rows.sort_by_key(|row| row.entry.at);
-        Ok(rows)
+        Ok((rows, warnings))
     }
 }
 
@@ -681,7 +689,7 @@ pub(crate) async fn support_read(
     let data = net.vps_dir().to_owned();
     let scope = profile.clone();
     let peer = net.vps_peer().await;
-    let records = tokio::task::spawn_blocking(move || {
+    let (mut records, read_warnings) = tokio::task::spawn_blocking(move || {
         let owner = peer.as_ref().is_some_and(|p| crate::vps::owner(&data, p));
         log.history(&data, &scope, owner)
     })
@@ -707,7 +715,6 @@ pub(crate) async fn support_read(
             setup = Some(format!("unlock-{}", transport.id()));
         }
     }
-    let mut records = records;
     if admin {
         bind_early(&mut records, &profile, token.as_deref());
     }
@@ -724,6 +731,7 @@ pub(crate) async fn support_read(
     ]
     .into_iter()
     .flatten()
+    .chain(read_warnings)
     .collect::<Vec<_>>();
     let notice = (!notices.is_empty()).then(|| notices.join("\n"));
     Ok(Report {
@@ -740,6 +748,26 @@ pub(crate) async fn support_read(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_read_warning_disappears_once_the_journal_is_readable() {
+        let home = tempfile::tempdir().unwrap();
+        let log = Log::new(home.path());
+        let lost = "Не удалось записать событие";
+        *locked(&log.warning) = Some(lost.into());
+        std::fs::create_dir_all(&log.files).unwrap();
+        let broken = log.files.join(format!("{}.json", "ab".repeat(16)));
+        std::fs::write(&broken, b"{").unwrap();
+        let read = || log.history(home.path(), "", false).unwrap();
+        let (_, warnings) = read();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("Не удалось прочитать файл журнала"));
+        log.pending("example", "", None).unwrap();
+        assert_eq!(locked(&log.warning).as_deref(), Some(lost));
+        std::fs::remove_file(broken).unwrap();
+        assert!(read().1.is_empty());
+        assert_eq!(locked(&log.warning).as_deref(), Some(lost));
+    }
 
     #[tokio::test]
     async fn journal_switch_rejects_mismatched_and_locked_profiles_separately_from_io() {
@@ -782,7 +810,7 @@ mod tests {
         let value = json!({"profile":"A","native":true,"at":now(),"operation":id,"id":id,"section":"vps","failed":true,
             "message":"Публикация","httpsResult":true,"httpsContext":context});
         log.archive.append(&[value], now()).unwrap();
-        let rows = Log::new(home.path()).load().unwrap();
+        let rows = Log::new(home.path()).load().unwrap().0;
         let mut shown = select(&rows, "A", true, None);
         assert_eq!(shown.len(), 1);
         assert_eq!(
@@ -814,7 +842,7 @@ mod tests {
             );
         })
         .await;
-        let rows = Log::new(home.path()).load().unwrap();
+        let rows = Log::new(home.path()).load().unwrap().0;
         for admin in [false, true] {
             let selected = select(&rows, "workshop", admin, Some(&setup));
             let entries = serde_json::to_value(&selected).unwrap();
@@ -825,7 +853,7 @@ mod tests {
             assert_eq!(entries[1]["failed"], true);
             assert!(log.append(selected, "workshop").is_err());
         }
-        assert_eq!(log.load().unwrap().len(), 2);
+        assert_eq!(log.load().unwrap().0.len(), 2);
     }
 
     #[tokio::test]
@@ -851,7 +879,7 @@ mod tests {
         log.set_profile("local-B");
         log.record("app", "saving", true, "Заказ 456");
         let archive = Log::new(home.path());
-        let entries = archive.load().unwrap();
+        let entries = archive.load().unwrap().0;
         let read = |key: &str, admin: bool, setup: Option<&str>| {
             let selected = select(&entries, key, admin, setup);
             selected
@@ -882,7 +910,7 @@ mod tests {
             "Строка\n".repeat(150000)
         );
         log.record("vps", &"ab".repeat(16), true, &text);
-        let rows = Log::new(home.path()).load().unwrap();
+        let rows = Log::new(home.path()).load().unwrap().0;
         assert_eq!(rows[0].entry.message.len(), text.len());
         assert_eq!(rows[0].entry.message, text);
     }
@@ -900,7 +928,7 @@ mod tests {
         let raw = json!({"at":now(),"operation":id,"id":id,"section":"vps","failed":true,"message":message});
         let entry: Entry = serde_json::from_value(raw).unwrap();
         log.append(vec![entry], "workshop").unwrap();
-        let saved = log.load().unwrap();
+        let saved = log.load().unwrap().0;
         assert!(select(&saved, "workshop", false, Some(&id)).is_empty());
         let shown = select(&saved, "workshop", true, None);
         assert_eq!(shown[0].message, message);
@@ -938,7 +966,7 @@ mod tests {
         log.record("network", &op, true, "Событие из сети");
         let ui=serde_json::from_value(json!({"at":now(),"operation":op,"id":op,"section":"vps","failed":true,"message":"Событие интерфейса"})).unwrap();
         log.append(vec![ui], &profile).unwrap();
-        let entries = Log::new(home.path()).load().unwrap();
+        let entries = Log::new(home.path()).load().unwrap().0;
         assert!(select(&entries, &profile, false, Some(&id)).is_empty());
         assert!(select(&entries, &format!("vps-{id}-{op}"), true, None).is_empty());
         let shown = select(&entries, &profile, true, None);
@@ -953,7 +981,7 @@ mod tests {
         log.set_profile("local-A");
         let id = "aa".repeat(16);
         log.record("vps", &id, true, "Ошибка копии");
-        let rows = log.load().unwrap();
+        let rows = log.load().unwrap().0;
         assert!(select(&rows, "local-A", false, Some(&id)).is_empty());
         assert!(select(&rows, "remote-B", true, Some(&id)).is_empty());
     }
@@ -976,7 +1004,7 @@ mod tests {
             })
             .await;
         }
-        let rows = Log::new(home.path()).load().unwrap();
+        let rows = Log::new(home.path()).load().unwrap().0;
         for (profile, op) in [(&old, "11".repeat(16)), (&current, "22".repeat(16))] {
             let shown = select(&rows, profile, true, None);
             assert_eq!(shown.len(), 1);
@@ -1014,7 +1042,7 @@ mod tests {
         drop(out);
         drop(log);
         let log = Log::new(dir.path());
-        let rows = log.load().unwrap();
+        let rows = log.load().unwrap().0;
         assert!(select(&rows, "another", true, None).is_empty());
         assert!(select(&rows, &profile, false, None).is_empty());
         let shown = select(&rows, &profile, true, None);
@@ -1031,7 +1059,7 @@ mod tests {
         assert_eq!(out.metadata().unwrap().len(), cut as u64);
         std::io::Write::write_all(&mut out, &body.as_bytes()[cut..]).unwrap();
         drop(out);
-        let shown = select(&log.load().unwrap(), &profile, true, None);
+        let shown = select(&log.load().unwrap().0, &profile, true, None);
         assert!(shown.iter().all(|e| e.operation == id));
         for part in ["вывод - 1", "вывод - 2"] {
             assert_eq!(shown.iter().filter(|e| e.message.contains(part)).count(), 1);
@@ -1069,7 +1097,7 @@ mod tests {
         trace.finish_locally(&log, "Файл VPS обрывается").unwrap();
         let log = Log::new(dir.path());
         assert!(log.pending("host", "example", None).unwrap().is_empty());
-        let rows = select(&log.load().unwrap(), "example", true, None);
+        let rows = select(&log.load().unwrap().0, "example", true, None);
         for message in ["первые байты", "дальше по SSH", "Файл VPS обрывается"]
         {
             assert_eq!(
@@ -1101,7 +1129,7 @@ mod tests {
             .unwrap();
         }
         drop(out);
-        let rows = log.load().unwrap();
+        let rows = log.load().unwrap().0;
         let late = rows
             .iter()
             .find(|r| r.entry.message.contains("через 20 минут"))
@@ -1127,7 +1155,7 @@ mod tests {
             }).await;
         })).await;
         assert_eq!(journal().map(|log| log.run.clone()), before);
-        let rows = Log::new(&dir.path().join("logs")).load().unwrap();
+        let rows = Log::new(&dir.path().join("logs")).load().unwrap().0;
         let visible = select(&rows, &profile, true, None);
         assert!(
             visible
@@ -1160,7 +1188,7 @@ mod tests {
         )
         .await;
         let log = Log::new(dir.path());
-        let records = log.load().unwrap();
+        let records = log.load().unwrap().0;
         let entries = select(&records, &profile, true, None);
         assert!(
             entries
@@ -1201,7 +1229,7 @@ mod tests {
         let captures = log.pending("host-A", "", Some(&install)).unwrap();
         assert_eq!(captures.len(), 1);
         assert_eq!(captures[0].id(), trace);
-        assert!(!select(&log.load().unwrap(), "", false, Some(&install)).is_empty());
+        assert!(!select(&log.load().unwrap().0, "", false, Some(&install)).is_empty());
     }
 
     #[tokio::test]
@@ -1224,7 +1252,7 @@ mod tests {
         })
         .await;
         let log = Log::new(&dir.path().join("logs"));
-        let mut records = log.load().unwrap();
+        let mut records = log.load().unwrap().0;
         let read = |rows: &[Stored]| {
             select(rows, &profile, true, None)
                 .into_iter()
@@ -1254,7 +1282,7 @@ mod tests {
         })
         .await;
         let archive = Log::new(dir.path());
-        let rows = archive.load().unwrap();
+        let rows = archive.load().unwrap().0;
         assert!(select(&rows, "unrelated", true, None).is_empty());
         for (user, target, expected) in [
             ("example-session", &profile, 1),
@@ -1265,7 +1293,7 @@ mod tests {
                 0,
             ),
         ] {
-            let mut rows = archive.load().unwrap();
+            let mut rows = archive.load().unwrap().0;
             bind_early(&mut rows, target, Some(user));
             assert_eq!(select(&rows, target, true, None).len(), expected);
             assert!(select(&rows, target, false, None).is_empty());
@@ -1301,7 +1329,7 @@ mod tests {
                 writeln!(out, "{row}").unwrap();
             }
         }
-        let events = select(&log.load().unwrap(), "workshop", true, None);
+        let events = select(&log.load().unwrap().0, "workshop", true, None);
         let json = serde_json::to_value(events).unwrap();
         let found = json
             .as_array()
@@ -1342,7 +1370,7 @@ mod tests {
             writeln!(out, "{row}").unwrap();
         }
         drop(out);
-        let rows = log.load().unwrap();
+        let rows = log.load().unwrap().0;
         let entries = serde_json::to_value(rows).unwrap();
         assert_eq!(entries[2]["recoveredBy"], entries[5]["id"]);
         assert_eq!(entries[6]["recoveredBy"], entries[7]["id"]);
@@ -1386,7 +1414,7 @@ mod tests {
         log.record("app", &attempt, true, "Чужая база");
         let view = |dir: &Path, scope: &str, owner: bool| {
             let log = Log::new(&dir.join("logs"));
-            let rows = log.history(dir, scope, owner).unwrap();
+            let rows = log.history(dir, scope, owner).unwrap().0;
             assert!(select(&rows, "", false, None).is_empty());
             select(&rows, scope, true, None)
                 .into_iter()
@@ -1431,7 +1459,7 @@ mod tests {
         let id = "aa".repeat(16);
         let prior = "bb".repeat(16);
         log.record_step(&id, "Строка", Some(prior.clone()), true);
-        let rows = Log::new(home.path()).load().unwrap();
+        let rows = Log::new(home.path()).load().unwrap().0;
         let data = serde_json::to_value(select(&rows, "current", true, None)).unwrap();
         assert_eq!(data[0]["previousOperation"], prior);
         assert_eq!(data[0]["succeeded"], true);
