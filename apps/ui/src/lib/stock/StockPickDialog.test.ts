@@ -78,6 +78,22 @@ beforeEach(() => {
 });
 
 describe('StockPickDialog', () => {
+	it('не списывает три штуки при вводе 30 и Ctrl+Enter', async () => {
+		const ui = userEvent.setup();
+		const add = vi.fn().mockResolvedValue(undefined);
+		api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+		render(Harness, { parts: partsWith(add) });
+		await ui.click(await screen.findByRole('button', { name: /Дисплей/ }));
+		const field = screen.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(field);
+		await ui.type(field, '30');
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(add).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Списать' })).toBeDisabled();
+		expect(field).toHaveValue('30');
+		expect(screen.getByText('Введите целое число от 1 до 3')).toBeVisible();
+	});
+
 	it('для заказа без точки подставляет единственную действующую точку с остатком', async () => {
 		context.points[1]!.archived = true;
 		const ui = userEvent.setup();
@@ -109,7 +125,13 @@ describe('StockPickDialog', () => {
 		expect(row).toHaveTextContent('Север · 2 шт.');
 		await ui.click(row);
 		expect(screen.getByRole('combobox', { name: 'Откуда списать' })).toHaveTextContent('Центр');
-		await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '3');
+		const quantity = screen.getByRole('textbox', { name: 'Количество' });
+		await ui.clear(quantity);
+		await ui.type(quantity, '3');
+		expect(screen.getByRole('button', { name: 'Списать' })).toBeDisabled();
+		expect(add).not.toHaveBeenCalled();
+		await ui.clear(quantity);
+		await ui.type(quantity, '1');
 		await ui.click(screen.getByRole('button', { name: 'Списать' }));
 		expect(add).toHaveBeenCalledWith(5, 1, 1);
 	});

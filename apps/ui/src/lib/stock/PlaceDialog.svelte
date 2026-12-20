@@ -62,6 +62,7 @@
 	let chosen = $state.raw<StockItem | null>(null);
 	let found = $state.raw<StockItem[]>([]);
 	let quantity = $state(1);
+	let invalidQuantity = $state(false);
 	let source = $state<number | null>(null);
 	let busy = $state(false);
 	let cellError = $state<string | undefined>();
@@ -122,6 +123,7 @@
 			found = [];
 			searchProblem = undefined;
 			cellError = itemError = quantityError = problem = undefined;
+			invalidQuantity = false;
 			quantity = Math.max(1, available);
 		});
 	});
@@ -163,6 +165,7 @@
 		chosen = i;
 		source = sources.length === 1 ? (sources[0]!.point ?? 0) : null;
 		itemError = undefined;
+		invalidQuantity = false;
 		quantity = Math.max(1, available);
 	}
 
@@ -171,7 +174,7 @@
 	});
 
 	async function submit() {
-		if (busy) return;
+		if (busy || invalidQuantity) return;
 		cellError = itemError = quantityError = problem = undefined;
 		if (!subject) {
 			itemError = t.pickItem;
@@ -184,6 +187,7 @@
 		if (!available) return;
 		if (quantity > available) {
 			quantityError = exceedText({ unplaced: available }, currentPlace);
+			invalidQuantity = false;
 			quantity = available;
 			return;
 		}
@@ -228,6 +232,7 @@
 				if (conflict) problem = balanceText.changed;
 				else if (uncertain) problem = ru.scan.unknownResult;
 				else quantityError = exceedText({ unplaced }, now);
+				invalidQuantity = false;
 				quantity = Math.max(1, Math.min(quantity, now ? now.quantity : unplaced));
 			} catch (again) {
 				problem = t.failed(errorMessage(again));
@@ -274,6 +279,7 @@
 						() => source,
 						(value) => {
 							source = value;
+							invalidQuantity = false;
 							quantity = Math.max(1, available);
 							quantityError = undefined;
 						}
@@ -292,12 +298,14 @@
 			/>
 		{/if}
 		<QuantityInput
+			strict
+			bind:invalid={invalidQuantity}
 			label={t.quantity}
 			disabled={!available || busy}
 			hint={route}
 			min={1}
 			max={Math.max(1, available)}
-			error={quantityError}
+			error={invalidQuantity ? undefined : quantityError}
 			bind:value={quantity}
 		/>
 		{#if mode === 'here' && cellError}<p class="error" role="alert">{cellError}</p>{/if}
@@ -305,8 +313,11 @@
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 		<div class="actions">
 			<Button onclick={() => (open = false)} disabled={busy}>{ru.common.cancel}</Button>
-			<Button type="submit" variant="primary" {busy} disabled={!!subject && !available}
-				>{submitLabel}</Button
+			<Button
+				type="submit"
+				variant="primary"
+				{busy}
+				disabled={invalidQuantity || (!!subject && !available)}>{submitLabel}</Button
 			>
 		</div>
 	</form>

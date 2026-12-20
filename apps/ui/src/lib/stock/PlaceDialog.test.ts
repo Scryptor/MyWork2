@@ -51,6 +51,27 @@ describe('PlaceDialog of a cell', () => {
 		expect(screen.queryByText('Не удалось найти позиции')).toBeNull();
 	});
 
+	it('пустое количество и Enter не перемещают весь остаток', async () => {
+		const ui = userEvent.setup();
+		const position = stockItem({
+			quantity: 12,
+			unplaced: 12,
+			balances: [{ service_point_id: null, quantity: 12, unplaced: 12, restock_threshold: null }]
+		});
+		api.listStock.mockResolvedValue({ items: [position], total: 1, place: null });
+		const onsubmit = vi.fn().mockResolvedValue(undefined);
+		render(Harness, { onsubmit, reload: vi.fn() });
+		await ui.type(screen.getByRole('combobox', { name: 'Позиция' }), 'диспл');
+		await ui.click(await screen.findByText(/Дисплей iPhone/));
+		const field = screen.getByRole('textbox', { name: 'Количество' });
+		expect(field).toHaveValue('12');
+		await ui.clear(field);
+		await ui.keyboard('{Enter}{Control>}{Enter}{/Control}');
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Положить' })).toBeDisabled();
+		expect(field).toHaveAttribute('aria-invalid', 'true');
+	});
+
 	it('для двух остатков без ячеек требует явно выбрать точку-источник', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem({

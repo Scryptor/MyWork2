@@ -55,6 +55,7 @@
 	let chosenId = $state<number | null>(null);
 	let checkingStock = $state(false);
 	let quantity = $state(1);
+	let invalidQuantity = $state(false);
 	// Ноль — целенаправленное списание из группы без точки.
 	let source = $state(0);
 	let problem = $state<string | null>(null);
@@ -98,6 +99,7 @@
 	function selectSource(item: StockItem, id: number) {
 		attempt += 1;
 		source = id;
+		invalidQuantity = false;
 		quantity = Math.max(1, Math.min(quantity, remaining(item, id)));
 		problem = null;
 	}
@@ -121,6 +123,7 @@
 		attempt += 1;
 		chosenId = null;
 		checkingStock = false;
+		invalidQuantity = false;
 		quantity = 1;
 		problem = null;
 	});
@@ -150,7 +153,12 @@
 	});
 	const refreshing = $derived(waiting || list.loading);
 	const canSubmit = $derived(
-		!busy && !refreshing && chosen && chosen.quantity > 0 && quantity <= available
+		!busy &&
+			!refreshing &&
+			!invalidQuantity &&
+			chosen &&
+			chosen.quantity > 0 &&
+			quantity <= available
 	);
 
 	$effect(() => {
@@ -207,6 +215,7 @@
 				list.update(fresh.id, (row) => (row.version <= fresh.version ? fresh : undefined));
 				list.refresh();
 				const left = remaining(fresh, source);
+				invalidQuantity = false;
 				quantity = Math.max(1, Math.min(quantity, left));
 				problem = source
 					? `${pointName(app.points, source)} · осталось ${ru.stock.pieces(left)}`
@@ -308,6 +317,8 @@
 			{/if}
 			{#if available > 0}
 				<QuantityInput
+					strict
+					bind:invalid={invalidQuantity}
 					label={t.quantity}
 					min={1}
 					max={available}

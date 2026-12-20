@@ -57,6 +57,7 @@
 	let item = $state.raw<StockItem | null>(null);
 	let selected = $state<number | null>(null);
 	let quantity = $state(1);
+	let invalidQuantity = $state(false);
 	const cellStep = $derived(mode === 'move' && !target);
 	const label = $derived(cellStep ? t.cellInput : mode === 'order' ? t.orderInput : t.itemInput);
 	const hint = $derived(cellStep ? t.cellHint : mode === 'order' ? t.orderHint : t.itemHint);
@@ -99,6 +100,7 @@
 	function showItem(next: StockItem | null) {
 		item = next;
 		selected = sources.length === 1 ? 0 : null;
+		invalidQuantity = false;
 		quantity = 1;
 		text = '';
 	}
@@ -190,6 +192,7 @@
 			!source ||
 			!target ||
 			!item ||
+			invalidQuantity ||
 			quantity < 1 ||
 			quantity > source.available
 		)
@@ -286,11 +289,14 @@
 						() => selected,
 						(v) => {
 							selected = v;
+							invalidQuantity = false;
 							quantity = 1;
 						}
 					}
 				/>
 				<QuantityInput
+					strict
+					bind:invalid={invalidQuantity}
 					label={ru.stock.places.quantity}
 					disabled={busy || !source}
 					min={1}
@@ -341,8 +347,11 @@
 		{#if item}
 			<Button disabled={busy} onclick={() => restart('move', true)}>{t.changeItem}</Button>
 			{#if sources.length}
-				<Button variant="primary" {busy} disabled={!source} onclick={() => void confirmMove()}
-					>{t.move}</Button
+				<Button
+					variant="primary"
+					{busy}
+					disabled={!source || invalidQuantity}
+					onclick={() => void confirmMove()}>{t.move}</Button
 				>
 			{/if}
 		{:else}

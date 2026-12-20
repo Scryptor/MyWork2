@@ -49,6 +49,32 @@ function open(canViewStock = true, canEditStock = true) {
 const confirm = () => screen.getByRole('button', { name: 'Переместить' });
 const to = { rack_id: 2, shelf: 2, cell: 4 };
 
+it.each([true, false])(
+	'не перемещает больше доступного, источник в ячейке — %s',
+	async (fromCell) => {
+		const unplaced = fromCell ? 0 : 5;
+		api.getStockItem.mockResolvedValue(
+			stockItem({
+				unplaced,
+				places: fromCell ? [place('B-1-2', 5, 2, 1, 2)] : [],
+				balances: [{ service_point_id: null, quantity: 5, unplaced, restock_threshold: null }]
+			})
+		);
+		const { ui, move } = open();
+		await move();
+		expect(confirm()).toBeEnabled();
+		const field = screen.getByLabelText('Количество');
+		await ui.clear(field);
+		await ui.type(field, '51');
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(confirm()).toBeDisabled();
+		expect(field).toHaveValue('51');
+		expect(field).toHaveAttribute('aria-invalid', 'true');
+		expect(api.moveStock).not.toHaveBeenCalled();
+		expect(api.putStock).not.toHaveBeenCalled();
+	}
+);
+
 it('без доступа к видеопотоку сразу предлагает ручной поиск без неработающей кнопки камеры', async () => {
 	const { enter, onorder } = open();
 	expect(await screen.findByText(/Камера недоступна/)).toBeVisible();
