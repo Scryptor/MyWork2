@@ -61,3 +61,27 @@ cmp "$MW_DATA_DIR/attachments/synthetic" "$work/original/attachments/synthetic"
 # В восстановленной базе уже есть исходный пользователь.
 if openssl rand -hex 24 | "$server" create-admin --login local_admin >/dev/null 2>&1; then exit 1; fi
 openssl rand -hex 24 | "$server" create-admin --login another_admin >/dev/null
+
+# Если оригинал потерян, дамп и оставшиеся вложения всё равно можно восстановить.
+docker exec -u postgres "$container" createdb -O mywork partial_restore
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -d mywork <<'SQL'
+INSERT INTO attachments(id,kind,name,content_type,size,path,created_at)
+VALUES (4512,'file','lost.bin','application/octet-stream',4,'attachments/synthetic-lost',CURRENT_TIMESTAMP);
+SQL
+export MW_DATABASE_URL="$base/mywork" MW_DATA_DIR="$work/original"
+mkdir "$work/partial"
+if "$server" pg-backup "$work/partial" >"$work/out" 2>"$work/error"; then exit 1; fi
+partial=$(echo "$work"/partial/pg-*)
+test -s "$partial/mywork.dump"
+test ! -e "$partial/.mywork-source"
+grep -q '4512' "$work/error"
+grep -q 'missing-attachments.txt' "$work/error"
+grep -Fq "$partial" "$work/out"
+test "$(cat "$partial/missing-attachments.txt")" = 4512
+grep -Eq '"missing_attachments": *1' "$partial/mywork-postgres.json"
+cmp "$partial/attachments/synthetic" "$work/original/attachments/synthetic"
+export MW_DATABASE_URL="$base/partial_restore" MW_DATA_DIR="$work/partial_restored"
+"$server" pg-restore "$partial" 2>"$work/error"
+grep -q 'не хватает файлов вложений: 1' "$work/error"
+cmp "$MW_DATA_DIR/attachments/synthetic" "$work/original/attachments/synthetic"
+test "$(docker exec -u postgres "$container" psql -XAt -d partial_restore -c 'SELECT id FROM attachments WHERE id = 4512')" = 4512

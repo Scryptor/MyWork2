@@ -296,7 +296,7 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             include_workfiles,
         }) => {
             let _lock = lock_data_dir(&config)?;
-            let path = mw_core::backups::postgres::backup(
+            let result = mw_core::backups::postgres::backup(
                 &config.database_url(),
                 &config.data_dir,
                 &folder,
@@ -307,18 +307,41 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
                 context: "не удалось создать копию PostgreSQL".into(),
                 source,
             })?;
-            println!("Копия сохранена: {}", path.display());
+            println!("Копия сохранена: {}", result.path.display());
+            if !result.missing.is_empty() {
+                let ids = result
+                    .missing
+                    .iter()
+                    .take(20)
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(ServerError::Config(format!(
+                    "В копии не хватает файлов вложений: {}. Номера вложений: {ids}. Весь список в файле {}",
+                    result.missing.len(),
+                    mw_core::backups::postgres::MISSING_LIST,
+                )));
+            }
             Ok(())
         }
         Some(Command::PgRestore { copy }) => {
             crate::paths::require_separate_destination(&copy, &config.data_dir)?;
             let _lock = lock_data_dir(&config)?;
-            mw_core::backups::postgres::restore(&config.database_url(), &config.data_dir, &copy)
-                .await
-                .map_err(|source| ServerError::Io {
-                    context: "не удалось восстановить PostgreSQL".into(),
-                    source,
-                })?;
+            let missing = mw_core::backups::postgres::restore(
+                &config.database_url(),
+                &config.data_dir,
+                &copy,
+            )
+            .await
+            .map_err(|source| ServerError::Io {
+                context: "не удалось восстановить PostgreSQL".into(),
+                source,
+            })?;
+            if missing > 0 {
+                eprintln!(
+                    "Предупреждение: в восстановленной копии не хватает файлов вложений: {missing}"
+                );
+            }
             println!("База PostgreSQL и вложения восстановлены");
             Ok(())
         }

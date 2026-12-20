@@ -26,7 +26,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'mw-server.exe') pg-backup $Folder @options
     if ($LASTEXITCODE -ne 0) {
-        throw 'Не удалось создать копию MyWork'
+        throw 'Копия MyWork не создана или в ней не хватает файлов. Причина указана выше'
     }
 }
 finally {

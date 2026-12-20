@@ -185,12 +185,12 @@
 
 **Не менять:** `deploy/vps/vps.py`. Он не добавит неполную копию в свою историю и остановит обновление, это верно. Непомеченные `.partial-…` прежних версий не удалять, упомянуть в документации.
 
-- [ ] Тест: `crates/mw-core/src/backups/postgres/tests.rs`, `interrupted_copies_of_this_workshop_are_removed`. Есть `.partial-old` с меткой, `.partial-other` с чужой меткой, `.partial-plain` без метки. После `partial_dir` нет только первой, в новой папке есть метка.
-- [ ] Тест: там же, `a_description_without_the_missing_count_is_accepted`.
-- [ ] Тест: `deploy/tests/postgres.sh`. Добавить строку `attachments` без файла: код `pg-backup` ненулевой, папка `pg-…` с дампом есть, в stderr номер вложения, метки в папке нет, `pg-restore` этой копии проходит.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --lib backups`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-server --test pg_backup`, `cargo build -p mw-server && sh deploy/tests/postgres.sh`, `python3 deploy/tests/windows.py`.
-- [ ] Коммит: `Сохранять копию PostgreSQL при недостающем вложении и убирать прерванные копии`
+- [x] Тест: `crates/mw-core/src/backups/postgres/tests.rs`, `interrupted_copies_of_this_workshop_are_removed`. Есть `.partial-old` с меткой, `.partial-other` с чужой меткой, `.partial-plain` без метки. После `partial_dir` нет только первой, в новой папке есть метка.
+- [x] Тест: там же, `a_description_without_the_missing_count_is_accepted`.
+- [x] Тест: `deploy/tests/postgres.sh`. Добавить строку `attachments` без файла: код `pg-backup` ненулевой, папка `pg-…` с дампом есть, в stderr номер вложения, метки в папке нет, `pg-restore` этой копии проходит.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --lib backups`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-server --test pg_backup`, `cargo build -p mw-server && sh deploy/tests/postgres.sh`, `python3 deploy/tests/windows.py`.
+- [x] Коммит: `Сохранять копию PostgreSQL при недостающем вложении и убирать прерванные копии`
 
 **Готово, когда** при одном потерянном файле ночная копия с дампом сохраняется, команда сообщает номер вложения и ошибку, а остатки прерванных копий этой установки исчезают при следующем запуске.
 

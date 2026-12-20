@@ -110,11 +110,24 @@ pub(crate) async fn copy_verified(
     cancel: CancellationToken,
     include_workfiles: bool,
 ) -> Result<tree::TreeStats, CoreError> {
+    let stats = copy_attachments(db, source, target, cancel, include_workfiles).await?;
+    verify_references(db, target).await?;
+    Ok(stats)
+}
+
+/// Для дампа PostgreSQL сохраняем доступные файлы и отдельно сообщаем, каких не хватает.
+pub(crate) async fn copy_attachments(
+    db: &impl ConnectionTrait,
+    source: &Path,
+    target: &Path,
+    cancel: CancellationToken,
+    include_workfiles: bool,
+) -> Result<tree::TreeStats, CoreError> {
     let saved = retained_files(db).await?;
     let (source, dest) = (source.to_owned(), target.to_owned());
     let src = source.join("attachments");
     let dst = target.join("attachments");
-    let stats = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let mut stats = tree::copy_tree(
             tree::Scope::live(include_workfiles),
             &src,
@@ -134,9 +147,7 @@ pub(crate) async fn copy_verified(
     })
     .await
     .map_err(|_| CoreError::Internal("Проверка вложений прервана".into()))?
-    .map_err(|e| CoreError::Internal(format!("Не удалось перенести вложения: {e}")))?;
-    verify_references(db, target).await?;
-    Ok(stats)
+    .map_err(|e| CoreError::Internal(format!("Не удалось перенести вложения: {e}")))
 }
 
 pub(crate) async fn verify_references(

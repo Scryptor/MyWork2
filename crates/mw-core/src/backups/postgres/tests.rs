@@ -119,3 +119,59 @@ fn old_checksums_still_cover_explorer_files() {
     fs::write(&attachment, b"other").unwrap();
     assert!(verify_copy(copy).is_err());
 }
+
+#[test]
+fn interrupted_copies_of_this_workshop_are_removed() {
+    use crate::backups::copy::PARTIAL_SOURCE;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let source = backup_source(
+        data.path(),
+        "postgresql://work:secret@example.invalid/workshop?sslmode=require",
+    )
+    .unwrap();
+    let rotated = backup_source(
+        data.path(),
+        "postgresql://work:changed@example.invalid/workshop",
+    )
+    .unwrap();
+    assert_eq!(source, rotated);
+    assert!(!source.contains("secret"));
+    let old = root.path().join(".partial-old");
+    let other = root.path().join(".partial-other");
+    let plain = root.path().join(".partial-plain");
+    for folder in [&old, &other, &plain] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(old.join(PARTIAL_SOURCE), &source).unwrap();
+    fs::write(other.join(PARTIAL_SOURCE), "other").unwrap();
+    let next = partial_dir(root.path(), &rotated).unwrap();
+    assert!(!old.exists());
+    assert!(other.is_dir());
+    assert!(plain.is_dir());
+    assert_eq!(
+        fs::read_to_string(next.path().join(PARTIAL_SOURCE)).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn a_description_without_the_missing_count_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path();
+    fs::create_dir(copy.join("attachments")).unwrap();
+    fs::write(copy.join(DUMP), b"dump").unwrap();
+    let original = checksums(copy).unwrap();
+    let previous = serde_json::to_value(&original).unwrap();
+    fs::write(copy.join(MANIFEST), previous.to_string()).unwrap();
+    let (manifest, _) = verify_copy(copy).unwrap();
+    assert_eq!(manifest.missing_attachments, 0);
+    assert_eq!(manifest.checksums, original);
+    let mut current = previous;
+    current["missing_attachments"] = 20_000.into();
+    fs::write(copy.join(MANIFEST), current.to_string()).unwrap();
+    let (manifest, _) = verify_copy(copy).unwrap();
+    assert_eq!(manifest.missing_attachments, 20_000);
+    assert_eq!(manifest.checksums, original);
+}

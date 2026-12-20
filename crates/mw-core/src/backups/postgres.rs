@@ -9,9 +9,9 @@ use std::process::{Command, Stdio};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement};
 use tokio_util::sync::CancellationToken;
 
-use super::copy::{Checksums, write_synced};
+use super::copy::{Checksums, PARTIAL_SOURCE, remove_partials, write_synced};
 use crate::attachments::{
-    transfer::copy_verified,
+    transfer::{copy_attachments, missing_files},
     tree::{Scope, copy_package},
 };
 use crate::core::begin_write_on;
@@ -21,6 +21,41 @@ mod tests;
 
 const DUMP: &str = "mywork.dump";
 const MANIFEST: &str = "mywork-postgres.json";
+pub const MISSING_LIST: &str = "missing-attachments.txt";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Manifest {
+    #[serde(flatten)]
+    checksums: Checksums,
+    #[serde(default)]
+    missing_attachments: u64,
+}
+
+pub struct BackupResult {
+    pub path: PathBuf,
+    pub missing: Vec<i64>,
+}
+
+/// При смене пароля старая незаконченная копия остаётся копией этой же мастерской.
+fn backup_source(data: &Path, address: &str) -> io::Result<String> {
+    let invalid = || Error::other("Неверный адрес PostgreSQL");
+    let mut url = url::Url::parse(address).map_err(|_| invalid())?;
+    url.set_password(None).map_err(|_| invalid())?;
+    url.set_query(None);
+    url.set_fragment(None);
+    let path = data.canonicalize()?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| Error::other("Путь к папке данных должен быть в UTF-8"))?;
+    Ok(format!("{path}\n{url}"))
+}
+
+fn partial_dir(root: &Path, source: &str) -> io::Result<tempfile::TempDir> {
+    remove_partials(root, source);
+    let partial = super::private_tempdir(root, super::PARTIAL_PREFIX)?;
+    write_synced(&partial.path().join(PARTIAL_SOURCE), source.as_bytes())?;
+    Ok(partial)
+}
 
 /// Для libpq передаём ровно тот же адрес, который проверим через mw-db.
 /// В списке аргументов процесса не должно быть пароля и параметров с секретами.
@@ -121,16 +156,17 @@ fn checksums(copy: &Path) -> io::Result<Checksums> {
     Checksums::read(&copy.join(DUMP), &copy.join("attachments"))
 }
 
-fn verify_copy(copy: &Path) -> io::Result<(Checksums, Scope)> {
+fn verify_copy(copy: &Path) -> io::Result<(Manifest, Scope)> {
     let manifest = copy.join(MANIFEST);
     let meta = fs::symlink_metadata(&manifest)?;
     if !meta.is_file() || meta.len() > 4096 {
         return Err(Error::other("неверное описание копии PostgreSQL"));
     }
-    let expected: Checksums = serde_json::from_slice(&fs::read(manifest)?)
+    let expected: Manifest = serde_json::from_slice(&fs::read(manifest)?)
         .map_err(|_| Error::other("не удалось прочитать описание копии PostgreSQL"))?;
     check_files(copy)?;
     let scope = expected
+        .checksums
         .matching_scope(
             &copy.join(DUMP),
             &copy.join("attachments"),
@@ -147,14 +183,14 @@ pub async fn backup(
     data: &Path,
     root: &Path,
     include_workfiles: bool,
-) -> io::Result<PathBuf> {
+) -> io::Result<BackupResult> {
     let mut cmd = tool("pg_dump", address)?;
     let root = root.canonicalize()?;
     if root.starts_with(data.canonicalize()?) {
         return Err(Error::other("выберите хранилище копий вне папки данных"));
     }
     let tx = preflight(address, false).await?;
-    let partial = super::private_tempdir(&root, ".partial-")?;
+    let partial = partial_dir(&root, &backup_source(data, address)?)?;
     let dir = partial.path();
     let success = cmd
         .args([
@@ -170,14 +206,32 @@ pub async fn backup(
         return Err(Error::other("pg_dump не смог сохранить базу PostgreSQL"));
     }
     fs::create_dir(dir.join("attachments"))?;
-    copy_verified(&tx, data, dir, CancellationToken::new(), include_workfiles)
+    copy_attachments(&tx, data, dir, CancellationToken::new(), include_workfiles)
         .await
         .map_err(Error::other)?;
-    let bytes = serde_json::to_vec_pretty(&checksums(dir)?).map_err(Error::other)?;
+    let missing = missing_files(&tx, dir).await.map_err(Error::other)?;
+    if !missing.is_empty() {
+        use std::io::Write;
+        let mut list = std::io::BufWriter::new(fs::File::create_new(dir.join(MISSING_LIST))?);
+        for id in &missing {
+            writeln!(list, "{id}")?;
+        }
+        list.flush()?;
+        list.get_ref().sync_all()?;
+    }
+    let manifest = Manifest {
+        checksums: checksums(dir)?,
+        missing_attachments: missing.len() as u64,
+    };
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(Error::other)?;
     write_synced(&dir.join(MANIFEST), &bytes)?;
     let ready = root.join(format!("pg-{}", uuid::Uuid::new_v4()));
+    fs::remove_file(dir.join(PARTIAL_SOURCE))?;
     fs::rename(dir, &ready)?;
-    Ok(ready)
+    Ok(BackupResult {
+        path: ready,
+        missing,
+    })
 }
 
 fn check_destination(data: &Path) -> io::Result<()> {
@@ -194,7 +248,7 @@ fn check_destination(data: &Path) -> io::Result<()> {
 
 /// Восстановление только в новую базу и новую папку. Ни очистки таблиц, ни
 /// перезаписи прежних вложений. При обрыве не запускайте сервер на этой паре.
-pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<()> {
+pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<u64> {
     let mut cmd = tool("pg_restore", address)?;
     check_destination(data)?;
     let copy = copy.canonicalize()?;
@@ -203,7 +257,7 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<()> 
     let stage = super::private_tempdir(data, ".pg-restore-")?;
     let staged_files = stage.path().join("attachments");
     copy_package(&copy.join("attachments"), &staged_files)?;
-    if Checksums::read_scope(&copy.join(DUMP), &staged_files, scope)? != expected {
+    if Checksums::read_scope(&copy.join(DUMP), &staged_files, scope)? != expected.checksums {
         return Err(Error::other(
             "копия PostgreSQL изменилась во время восстановления",
         ));
@@ -228,5 +282,5 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<()> 
             "pg_restore не смог восстановить базу. Проверьте копию и повторите в новой пустой папке",
         ));
     }
-    Ok(())
+    Ok(expected.missing_attachments)
 }
