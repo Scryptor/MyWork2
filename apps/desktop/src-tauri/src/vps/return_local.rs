@@ -89,19 +89,48 @@ fn save(data: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
     Ok(())
 }
 
-fn checked_folder(data: &Path, attempt: &str) -> Result<PathBuf, String> {
+fn copy_folder(data: &Path, attempt: &str) -> Result<Option<PathBuf>, String> {
     if !valid_id(attempt) {
         return Err(UNKNOWN.into());
     }
     let folder = data.join(format!("vps-return-{attempt}"));
-    if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir())
-        || !regular(&folder.join("mywork.db"))
-        || folder.canonicalize().map_err(|_| UNKNOWN)?.parent()
-            != Some(data.canonicalize().map_err(|_| UNKNOWN)?.as_path())
+    match fs::symlink_metadata(&folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Ok(info) if info.is_dir() => {}
+        _ => return Err(UNKNOWN.into()),
+    }
+    let canonical = data.canonicalize().map_err(|_| UNKNOWN)?;
+    if folder.canonicalize().map_err(|_| UNKNOWN)?
+        != canonical.join(format!("vps-return-{attempt}"))
     {
         return Err(UNKNOWN.into());
     }
+    Ok(Some(folder))
+}
+
+fn checked_folder(data: &Path, attempt: &str) -> Result<PathBuf, String> {
+    let folder = copy_folder(data, attempt)?.ok_or(UNKNOWN)?;
+    if !regular(&folder.join("mywork.db")) {
+        return Err(UNKNOWN.into());
+    }
     Ok(folder)
+}
+
+async fn discard_copy(data: &Path, attempt: &str) -> Result<(), String> {
+    let data = data.to_owned();
+    let attempt = attempt.to_owned();
+    tokio::task::spawn_blocking(move || {
+        // При обрыве могла сохраниться лишь часть вложений, ещё без mywork.db.
+        if let Some(folder) = copy_folder(&data, &attempt)? {
+            if read::<String>(&data.join(LOCAL))?.as_ref() == Some(&attempt) {
+                return Err(UNKNOWN.into());
+            }
+            fs::remove_dir_all(folder).map_err(|_| UNKNOWN)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| UNKNOWN)?
 }
 
 /// Каждый следующий переход ведёт строго в созданную для него подпапку.
@@ -252,6 +281,12 @@ impl Return {
         let reply = remote.run(&self.attempt, "cancel_export").await?;
         if reply.install_id != self.installation || reply.state != "active" {
             return Err(UNKNOWN.into());
+        }
+        if let Err(code) = discard_copy(data, &self.attempt).await {
+            super::diagnostics::failure(
+                "Не удалось удалить локальную копию после отмены возврата",
+                &code,
+            );
         }
         fs::remove_file(data.join(PENDING)).map_err(|_| UNKNOWN)?;
         let _ = remote.run(&self.attempt, "cleanup").await;
@@ -433,6 +468,20 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::fs;
+
+    #[tokio::test]
+    async fn cancelled_return_never_removes_the_active_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let attempt = "cd".repeat(16);
+        let folder = data.join(format!("vps-return-{attempt}"));
+        discard_copy(data, &attempt).await.unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("mywork.db"), b"database").unwrap();
+        save(data, LOCAL, &attempt).unwrap();
+        assert!(discard_copy(data, &attempt).await.is_err());
+        assert_eq!(fs::read(folder.join("mywork.db")).unwrap(), b"database");
+    }
 
     #[test]
     fn return_journal_remembers_attempt_and_scope_across_restart() {

@@ -3626,6 +3626,16 @@ async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_
 
 #[tokio::test]
 async fn interrupted_return_actually_recovers_to_the_same_journal_before_startup() {
+    recover_cancelled_return(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_return_never_follows_a_link() {
+    recover_cancelled_return(true).await;
+}
+
+async fn recover_cancelled_return(link: bool) {
     use keyring::{Entry, mock::MockCredential};
     use serde_json::{Value, json};
     use std::fs;
@@ -3639,6 +3649,19 @@ async fn interrupted_return_actually_recovers_to_the_same_journal_before_startup
     let pending = json!({"installation":profile.id,"attempt":"cd".repeat(16),"confirming":false,
         "support_profile":scope,"support_id":operation});
     fs::write(data.join("vps-return.json"), pending.to_string()).unwrap();
+    let copy = data.join(format!("vps-return-{}", "cd".repeat(16)));
+    let other = data.join(format!("vps-return-{}", "ce".repeat(16)));
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("mywork.db"), b"other").unwrap();
+    fs::write(data.join("mywork.db"), b"original").unwrap();
+    if link {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, &copy).unwrap();
+    } else {
+        fs::create_dir_all(copy.join("attachments")).unwrap();
+        fs::write(copy.join("mywork.db"), b"partial").unwrap();
+        fs::write(copy.join("attachments/1.jpg"), b"photo").unwrap();
+    }
     *server.start_status.lock().await = Some(
         json!({"ok":true,"busy":false,"state":"active",
         "public":false,"free_bytes":100,"install_id":profile.id})
@@ -3664,6 +3687,10 @@ async fn interrupted_return_actually_recovers_to_the_same_journal_before_startup
         .await;
     assert!(!data.join("vps-return.json").exists());
     assert!(!data.join("vps-local.json").exists());
+    assert_eq!(copy.is_symlink(), link);
+    assert_eq!(copy.exists(), link);
+    assert_eq!(fs::read(data.join("mywork.db")).unwrap(), b"original");
+    assert_eq!(fs::read(other.join("mywork.db")).unwrap(), b"other");
     assert_eq!(*server.starts.lock().await, ["cancel_export", "cleanup"]);
     let mut actions = Vec::new();
     for file in fs::read_dir(data.join("logs/support-desktop/commands")).unwrap() {

@@ -63,6 +63,8 @@ enum Start {
     Ready { data_dir: PathBuf, log_dir: PathBuf },
     /// Папку данных держит другая копия.
     Busy(PathBuf),
+    /// Замок папки данных остаётся у нас, поэтому можно вести журнал.
+    ReturnFailed { code: String, log_dir: PathBuf },
     /// Запуск невозможен: текст для человека и папка журнала, если она есть.
     Failed(String, Option<PathBuf>),
 }
@@ -105,10 +107,47 @@ fn startup_directory(dir: Result<PathBuf, String>) -> (Start, Option<DataDirLock
         let recovery = tauri::async_runtime::block_on(vps::recover(&data_dir))
             .and_then(|_| vps::resolve(&data_dir));
         match recovery {
-            Ok(dir) if dir!=data_dir => data_dir=dir,
-            Ok(_)=>return (Start::Ready{log_dir:data_dir.join("logs"),data_dir},Some(lock)),
-            Err(_)=>return (Start::Failed("Не удалось завершить возврат базы с VPS. Проверьте интернет, доступ к серверу и хранилищу паролей, затем снова запустите MyWork. Исходная копия сохранена.".into(),None),None),
+            Ok(dir) if dir != data_dir => data_dir = dir,
+            Ok(_) => {
+                return (
+                    Start::Ready {
+                        log_dir: data_dir.join("logs"),
+                        data_dir,
+                    },
+                    Some(lock),
+                );
+            }
+            Err(code) => {
+                return (
+                    Start::ReturnFailed {
+                        code,
+                        log_dir: data_dir.join("logs"),
+                    },
+                    Some(lock),
+                );
+            }
         }
+    }
+}
+
+fn return_failure(code: &str) -> &'static str {
+    if matches!(
+        code,
+        "needs_connection"
+            | "ssh_unreachable"
+            | "retry"
+            | "busy"
+            | "host_changed"
+            | "store_locked"
+            | "sftp_unavailable"
+            | "password_rejected"
+            | "agent_unavailable"
+    ) || code.starts_with("key_")
+        || code.starts_with("sudo_")
+    {
+        "Не удалось завершить возврат базы с VPS. Проверьте интернет, доступ к серверу и хранилищу паролей, затем снова запустите MyWork. Исходная копия сохранена."
+    } else {
+        "Не удалось завершить возврат базы с VPS. Проверьте диск и доступ к папке данных, подробности в журнале. Исходная копия сохранена."
     }
 }
 
@@ -117,7 +156,7 @@ pub fn run() {
     let _ = MAIN_THREAD.set(std::thread::current().id());
     let (start, lock) = startup_directory(installation_data_dir());
     let log_dir = match &start {
-        Start::Ready { log_dir, .. } => Some(log_dir.clone()),
+        Start::Ready { log_dir, .. } | Start::ReturnFailed { log_dir, .. } => Some(log_dir.clone()),
         _ => None,
     };
     let log = match mw_server::init_logging(log_dir.as_deref()) {
@@ -243,6 +282,10 @@ pub fn run() {
                         .title(TITLE)
                         .kind(MessageDialogKind::Info)
                         .show(move |_| handle.exit(0));
+                }
+                Start::ReturnFailed { code, log_dir } => {
+                    tracing::error!("Не удалось завершить возврат базы с VPS · {code}");
+                    startup_failed(app.handle(), return_failure(&code), Some(&log_dir));
                 }
                 Start::Failed(problem, log_dir) => {
                     startup_failed(app.handle(), &problem, log_dir.as_deref());
@@ -538,6 +581,24 @@ mod tests {
     use super::*;
     use std::str::FromStr;
     use tauri::utils::acl::RemoteUrlPattern;
+
+    #[test]
+    fn failed_vps_return_names_the_log_and_the_local_cause() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let pending = serde_json::json!({"installation":"ab".repeat(16),"attempt":"cd".repeat(16),"confirming":false});
+        std::fs::write(data.join("vps-return.json"), pending.to_string()).unwrap();
+        std::fs::write(data.join("vps.json"), "{").unwrap();
+        let (start, lock) = startup_directory(Ok(data.to_owned()));
+        assert!(lock.is_some());
+        assert!(
+            matches!(start,Start::ReturnFailed{code,log_dir} if code=="check_failed" && log_dir==data.join("logs"))
+        );
+        assert!(!return_failure("check_failed").contains("интернет"));
+        for code in ["needs_connection", "key_changed", "sudo_required"] {
+            assert!(return_failure(code).contains("интернет"));
+        }
+    }
 
     #[test]
     fn recovery_is_only_offered_for_a_local_database_startup_failure() {
