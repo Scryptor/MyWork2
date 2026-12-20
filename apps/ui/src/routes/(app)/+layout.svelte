@@ -118,6 +118,7 @@
 		}
 	});
 	const here = () => page.url.pathname + page.url.search;
+	let signedOut = $state(false);
 
 	// A session that ends while the program is open (expired, closed elsewhere): sign in again here.
 	$effect(() => {
@@ -147,6 +148,7 @@
 			message: reason === 'expired' ? ru.auth.sessionExpired : ru.auth.sessionChanged
 		});
 		// The login page resets everything the user left in memory when it opens.
+		signedOut = true;
 		await goto(resolve(loginPath(here())));
 	}
 
@@ -208,6 +210,7 @@
 			// Сеанс уже сменился в соседней вкладке. Там мог войти другой сотрудник.
 			return;
 		}
+		signedOut = true;
 		await goto(resolve('/login'));
 		resetSession();
 		// Only signing out takes the draft of the intake away; an expired session keeps it.
@@ -220,6 +223,7 @@
 		// Только успешная смена пароля завершает сеанс и разрешает отбросить остаток.
 		discardQueues();
 		clearToken();
+		signedOut = true;
 		const to = resolve(loginPath(here()));
 		// The login page resets the session (and its toasts): it shows the notice after that.
 		clearLoginNotices();
@@ -480,135 +484,145 @@
 	}
 </script>
 
-<div class="app">
-	<AppShell bind:pinned={() => sidebarPinned, setSidebarPinned}>
-		{#snippet topbar()}
-			<AppTopBar
-				onsearch={() => (paletteOpen = true)}
-				onscan={() => (scannerOpen = true)}
-				onintake={canIntake ? () => intake.open() : undefined}
-				onchangepassword={() => (passwordOpen = true)}
-				onlogout={() => void signOut()}
-			/>
-		{/snippet}
-		{#snippet sidebar()}
-			<AppSidebar />
-		{/snippet}
-		{#snippet bottomNav()}
-			<BottomNav
-				items={BOTTOM}
-				active={bottomActive}
-				primary={canIntake
-					? { label: ru.app.intake, icon: Plus, onclick: () => intake.open() }
-					: undefined}
-				onnavigate={bottomNavigate}
-			/>
-		{/snippet}
-		{@render children()}
-	</AppShell>
-</div>
-
-<OrderPanel />
-{#if deviceWindow.source}
-	{#key deviceWindow.source}<DeviceHistoryDialog source={deviceWindow.source} />{/key}
-{/if}
-<DisputeDialog />
-<UpdateNotices />
-
-<IntakeSheet />
-<DocumentPreview request={preview.current} onclose={() => preview.close()} />
-
-<CommandPalette
-	bind:open={paletteOpen}
-	bind:query={paletteQuery}
-	{groups}
-	loading={searching}
-	{onselect}
-/>
-{#if scannerOpen}
-	<ScanDialog
-		bind:open={scannerOpen}
-		canViewStock={canSeeStock}
-		canEditStock={app.can('stock_edit')}
-		onorder={onscan}
-		onitem={(id) => void goto(resolve(stockItemHref(id)))}
-		onmoved={(message) => toast.show({ message, tone: 'success' })}
-	/>
-{/if}
-<ScanChoiceDialog
-	bind:open={choiceOpen}
-	code={choice.code}
-	orders={choice.orders}
-	onchoose={(id) => void orderPanel.open(id)}
-/>
-<ShortcutsHelp bind:open={helpOpen} groups={SHORTCUTS} />
-{#if !app.me.open_mode}
-	<ChangePasswordDialog
-		bind:open={passwordOpen}
-		onbeforechange={async () => (await settleOrAsk('password')) !== 'stay'}
-		onchanged={() => void passwordChanged()}
-	/>
-{/if}
-{#if question}
-	<UnsavedLogoutDialog
-		bind:open={() => true, (v) => !v && decide('stay')}
-		reason={question.reason}
-		busy={unsavedBusy}
-		failed={unsavedFailed}
-		onsave={() => void retrySave()}
-		onleave={() => decide('discard')}
-	/>
-{/if}
-<Dialog bind:open={moreOpen} title={ru.common.more} position="bottom">
-	<div class="more">
-		{#if app.activePoints.length > 0}
-			<Select
-				label={ru.app.point}
-				items={pointItems}
-				bind:value={
-					() => app.point ?? ALL_POINTS,
-					(v) => (app.point = v === null || v === ALL_POINTS ? null : v)
-				}
-			/>
-		{/if}
-		{#if canSeeStock}
-			<Button icon={Warehouse} href={resolve('stock')} onclick={() => (moreOpen = false)}
-				>{ru.app.stock}</Button
-			>
-		{/if}
-		{#if app.cashSupported && app.can('cash_view')}
-			<Button icon={Wallet} href={resolve('cash')} onclick={() => (moreOpen = false)}
-				>{ru.app.cash}</Button
-			>
-		{/if}
-		{#if app.can('assignments_use')}
-			<Button icon={ClipboardList} href={resolve('assignments')} onclick={() => (moreOpen = false)}
-				>{ru.app.assignments}</Button
-			>
-		{/if}
-		<Button icon={Settings} href={resolve('settings')} onclick={() => (moreOpen = false)}
-			>{ru.app.settings}</Button
-		>
-		{#if !app.me.open_mode}
-			<Button
-				icon={KeyRound}
-				onclick={() => {
-					moreOpen = false;
-					passwordOpen = true;
-				}}>{ru.app.changePassword}</Button
-			>
-			<Button
-				icon={LogOut}
-				onclick={() => {
-					moreOpen = false;
-					void signOut();
-				}}>{ru.app.logout}</Button
-			>
-		{/if}
+{#if signedOut}
+	<div class="app signing-out" role="status">{ru.app.signingOut}</div>
+{:else}
+	<div class="app">
+		<AppShell bind:pinned={() => sidebarPinned, setSidebarPinned}>
+			{#snippet topbar()}
+				<AppTopBar
+					onsearch={() => (paletteOpen = true)}
+					onscan={() => (scannerOpen = true)}
+					onintake={canIntake ? () => intake.open() : undefined}
+					onchangepassword={() => (passwordOpen = true)}
+					onlogout={() => void signOut()}
+				/>
+			{/snippet}
+			{#snippet sidebar()}
+				<AppSidebar />
+			{/snippet}
+			{#snippet bottomNav()}
+				<BottomNav
+					items={BOTTOM}
+					active={bottomActive}
+					primary={canIntake
+						? { label: ru.app.intake, icon: Plus, onclick: () => intake.open() }
+						: undefined}
+					onnavigate={bottomNavigate}
+				/>
+			{/snippet}
+			{@render children()}
+		</AppShell>
 	</div>
-</Dialog>
+
+	<OrderPanel />
+	{#if deviceWindow.source}
+		{#key deviceWindow.source}<DeviceHistoryDialog source={deviceWindow.source} />{/key}
+	{/if}
+	<DisputeDialog />
+	<UpdateNotices />
+
+	<IntakeSheet />
+	<DocumentPreview request={preview.current} onclose={() => preview.close()} />
+
+	<CommandPalette
+		bind:open={paletteOpen}
+		bind:query={paletteQuery}
+		{groups}
+		loading={searching}
+		{onselect}
+	/>
+	{#if scannerOpen}
+		<ScanDialog
+			bind:open={scannerOpen}
+			canViewStock={canSeeStock}
+			canEditStock={app.can('stock_edit')}
+			onorder={onscan}
+			onitem={(id) => void goto(resolve(stockItemHref(id)))}
+			onmoved={(message) => toast.show({ message, tone: 'success' })}
+		/>
+	{/if}
+	<ScanChoiceDialog
+		bind:open={choiceOpen}
+		code={choice.code}
+		orders={choice.orders}
+		onchoose={(id) => void orderPanel.open(id)}
+	/>
+	<ShortcutsHelp bind:open={helpOpen} groups={SHORTCUTS} />
+	{#if !app.me.open_mode}
+		<ChangePasswordDialog
+			bind:open={passwordOpen}
+			onbeforechange={async () => (await settleOrAsk('password')) !== 'stay'}
+			onchanged={() => void passwordChanged()}
+		/>
+	{/if}
+	{#if question}
+		<UnsavedLogoutDialog
+			bind:open={() => true, (v) => !v && decide('stay')}
+			reason={question.reason}
+			busy={unsavedBusy}
+			failed={unsavedFailed}
+			onsave={() => void retrySave()}
+			onleave={() => decide('discard')}
+		/>
+	{/if}
+	<Dialog bind:open={moreOpen} title={ru.common.more} position="bottom">
+		<div class="more">
+			{#if app.activePoints.length > 0}
+				<Select
+					label={ru.app.point}
+					items={pointItems}
+					bind:value={
+						() => app.point ?? ALL_POINTS,
+						(v) => (app.point = v === null || v === ALL_POINTS ? null : v)
+					}
+				/>
+			{/if}
+			{#if canSeeStock}
+				<Button icon={Warehouse} href={resolve('stock')} onclick={() => (moreOpen = false)}
+					>{ru.app.stock}</Button
+				>
+			{/if}
+			{#if app.cashSupported && app.can('cash_view')}
+				<Button icon={Wallet} href={resolve('cash')} onclick={() => (moreOpen = false)}
+					>{ru.app.cash}</Button
+				>
+			{/if}
+			{#if app.can('assignments_use')}
+				<Button
+					icon={ClipboardList}
+					href={resolve('assignments')}
+					onclick={() => (moreOpen = false)}>{ru.app.assignments}</Button
+				>
+			{/if}
+			<Button icon={Settings} href={resolve('settings')} onclick={() => (moreOpen = false)}
+				>{ru.app.settings}</Button
+			>
+			{#if !app.me.open_mode}
+				<Button
+					icon={KeyRound}
+					onclick={() => {
+						moreOpen = false;
+						passwordOpen = true;
+					}}>{ru.app.changePassword}</Button
+				>
+				<Button
+					icon={LogOut}
+					onclick={() => {
+						moreOpen = false;
+						void signOut();
+					}}>{ru.app.logout}</Button
+				>
+			{/if}
+		</div>
+	</Dialog>
+{/if}
 
 <style>
+	.signing-out {
+		display: grid;
+		place-items: center;
+	}
 	/* The shell fills the window: tables need a definite height to draw only the visible rows. */
 	.app {
 		height: 100vh;

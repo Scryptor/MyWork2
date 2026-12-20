@@ -120,6 +120,33 @@ async function openOrderCard(page: Page, playwright: PlaywrightWorkerArgs['playw
 	return o;
 }
 
+test('выход скрывает экраны, пока сервер не отвечает', async ({ page, playwright }) => {
+	const order = await openOrderCard(page, playwright);
+	await page.goto('/orders');
+	const row = page.getByRole('gridcell', { name: String(order.id), exact: true });
+	const user = page.getByRole('button', { name: /Администратор/ });
+	await expect(row).toBeVisible();
+	let release!: () => void;
+	const blocked = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\/api\/v1\/(auth\/logout|server-info)$/, async (route) => {
+		await blocked;
+		await route.continue();
+	});
+	try {
+		await user.click();
+		await page.getByRole('menuitem', { name: 'Выйти' }).click();
+		await Promise.all([
+			expect(row).toBeHidden({ timeout: 1000 }),
+			expect(user).toBeHidden({ timeout: 1000 }),
+			expect(page.getByText('Выход…', { exact: true })).toBeVisible({ timeout: 1000 })
+		]);
+		expect(await page.evaluate(() => localStorage.getItem('mw.session'))).toBeNull();
+	} finally {
+		release();
+	}
+	await expect(page).toHaveURL(/\/login$/);
+});
+
 test('смена пароля спрашивает о неотправленном примечании', async ({ page, playwright }) => {
 	await openOrderCard(page, playwright);
 	const note = page.getByRole('textbox', { name: 'Новая запись' });

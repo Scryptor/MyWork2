@@ -254,7 +254,7 @@
 - В `comment-drafts.svelte.ts` добавить `sendCommentDrafts(): void`: черновики из одних пробелов удалить, для остальных вызвать `sendComment(id)`. Вызывать только по кнопке «Сохранить» в `settleOrAsk` перед `settleQueues()`. В `flush()` отправку не добавлять: он работает и при обычном выходе, и перед обновлением, и незаконченное примечание ушло бы без согласия.
 - `ru.app.unsavedText`: «Правки ещё не отправлены на сервер. Если выйти сейчас, они пропадут. «Сохранить» отправит их.»
 
-- [ ] Новый `src/lib/api/auth.test.ts`: `fetch` для `/auth/logout` не завершается, `logout()` завершается, `getToken()` равен `null`.
+- [x] Новый `src/lib/api/auth.test.ts`: `fetch` для `/auth/logout` не завершается, `logout()` завершается, `getToken()` равен `null`.
 - [ ] Тесты в `src/lib/orders/photos.test.ts`: незавершённая пачка из двух файлов → `hasUnsaved()` истинно, `settleQueues(10)` ложно; после `discardQueues()` второй файл не отправляется; после успеха обоих `settleQueues()` истинно, при отказе — ложно.
 - [ ] Тесты в `src/lib/print/print.test.ts`: «пачка не переживает сеанс» (задержать первую печать, `resetSession()`, отпустить → отправлен только первый заказ, уведомлений нет); «401 завершает пачку» (второй заказ отклонён с `unauthenticated` → третий не запрошен).
 - [ ] Тест в `src/lib/orders/OrderComments.test.ts`: черновик не уходит при `settleQueues()`, после `sendCommentDrafts()` уходит один раз.

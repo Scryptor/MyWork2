@@ -19,7 +19,7 @@ export async function logout(): Promise<void> {
 	// К этому моменту она уже должна видеть в хранилище, что сотрудник вышел.
 	const token = currentSessionToken();
 	clearToken();
-	if (token) await revokeToken(token);
+	if (token) void revokeToken(token);
 }
 
 export const changePassword = (req: ChangePasswordRequest) =>
