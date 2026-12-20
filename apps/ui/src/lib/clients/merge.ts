@@ -8,7 +8,18 @@ import { phoneKey } from '#lib/format/phone.js';
 export const MAX_CLIENT_PHONES = 10;
 
 /** A client with the number of their orders (the target is the one with more). */
-export type MergeClient = Client & { orders_count: number };
+export type MergeClient = Client & {
+	orders_count: number;
+	address: string;
+	source: string;
+	note: string;
+};
+
+export function asMergeClient(c: Client, count: number): MergeClient | null {
+	const { address, source, note } = c;
+	if (address === null || source === null || note === null) return null;
+	return { ...c, address, source, note, orders_count: count };
+}
 
 export const MERGE_FIELDS = ['full_name', 'address', 'note', 'source', 'blacklisted'] as const;
 export type MergeField = (typeof MERGE_FIELDS)[number];
@@ -16,7 +27,8 @@ export type MergeField = (typeof MERGE_FIELDS)[number];
 /** The client who stays and, for every field, the number of the client the value is taken from. */
 export type MergeChoice = { targetId: number; from: Record<MergeField, number> };
 
-const filled = (c: Client, f: MergeField): boolean => (f === 'blacklisted' ? c[f] : c[f] !== '');
+const filled = (c: MergeClient, f: MergeField): boolean =>
+	f === 'blacklisted' ? c[f] : c[f] !== '';
 
 /** The target has the most orders (the smaller number on a tie); a field is the target's or the first filled. */
 export function defaultChoice(clients: readonly MergeClient[]): MergeChoice {
@@ -36,13 +48,13 @@ export function defaultChoice(clients: readonly MergeClient[]): MergeChoice {
 
 export function toMergeRequest(
 	choice: MergeChoice,
-	clients: readonly Client[],
+	clients: readonly MergeClient[],
 	dropped: ReadonlySet<string> = new Set()
 ): MergeClients {
 	const byId = (id: number) => clients.find((c) => c.id === id);
 	const target = byId(choice.targetId);
 	if (!target) throw new Error(`client ${choice.targetId} is not in the merge`);
-	const pick = <F extends MergeField>(f: F): Client[F] => (byId(choice.from[f]) ?? target)[f];
+	const pick = <F extends MergeField>(f: F): MergeClient[F] => (byId(choice.from[f]) ?? target)[f];
 	return {
 		target_id: target.id,
 		target_version: target.version,

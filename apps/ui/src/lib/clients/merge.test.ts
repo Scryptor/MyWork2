@@ -8,13 +8,20 @@ import {
 	MAX_CLIENT_PHONES,
 	mergedPhones,
 	toMergeRequest,
+	asMergeClient,
 	type MergeClient
 } from './merge.js';
 
 const mc = (id: number, orders: number, over: Partial<MergeClient> = {}): MergeClient => ({
-	...client(id),
-	orders_count: orders,
+	...asMergeClient(client(id), orders)!,
 	...over
+});
+
+it('объединение требует доступа ко всем полям справочника', () => {
+	for (const field of ['address', 'source', 'note']) {
+		expect(asMergeClient(client(1, { [field]: null }), 4)).toBeNull();
+	}
+	expect(asMergeClient(client(1), 4)).toEqual({ ...client(1), orders_count: 4 });
 });
 
 describe('defaultChoice', () => {

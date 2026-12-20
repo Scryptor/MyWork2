@@ -66,7 +66,7 @@ pub struct MergeClients {
 impl Core {
     /// Старая ссылка: только при объединении и только тому, кому доступен справочник.
     pub async fn merged_client(&self, actor: &Actor, id: i64) -> Result<Client, CoreError> {
-        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        crate::clients::client_access(actor)?;
         let missing = || CoreError::NotFound { entity: ENTITY, id };
         let mut seen = HashSet::new();
         let mut current = id;
@@ -94,7 +94,7 @@ impl Core {
         actor: &Actor,
         id: i64,
     ) -> Result<Vec<ClientListItem>, CoreError> {
-        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        crate::clients::client_access(actor)?;
         let subject = find_live(&self.db, id)
             .await?
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
@@ -286,6 +286,6 @@ impl Core {
             })?;
         tx.commit().await?;
         self.order_updates.send_replace(());
-        Ok(Client::from_parts(updated, phones))
+        Ok(Client::from_parts(updated, phones).visible_to(actor))
     }
 }

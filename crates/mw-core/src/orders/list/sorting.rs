@@ -21,13 +21,9 @@ use sea_orm::{
 };
 use std::cmp::{Ordering, Reverse};
 
-pub(super) fn client_access(actor: &Actor) -> Result<(), CoreError> {
-    actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])
-}
-
 pub(super) fn authorize(actor: &Actor, field: Field) -> Result<(), CoreError> {
     match field {
-        Field::ClientAddress | Field::ClientSource => client_access(actor),
+        Field::ClientAddress | Field::ClientSource => crate::clients::client_access(actor),
         Field::Profit | Field::MasterPay => actor.require(Permission::ReportsView),
         Field::Storage => actor.require(Permission::StockView),
         _ => Ok(()),

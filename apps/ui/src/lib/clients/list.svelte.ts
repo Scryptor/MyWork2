@@ -23,7 +23,7 @@ export function createClientList(
 				...row,
 				full_name: c.full_name,
 				phones: c.phones,
-				source: c.source,
+				source: c.source ?? '',
 				blacklisted: c.blacklisted
 			}));
 		},

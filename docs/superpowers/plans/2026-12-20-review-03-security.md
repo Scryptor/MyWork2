@@ -183,14 +183,14 @@
 
 **Решение владельца:** какие поля скрывать сотруднику без прав `clients_view` и `orders_create`? По умолчанию: адрес, источник и заметку. Для первых двух правило утверждено, заметку так же закрывает индекс поиска (`crates/mw-core/src/search_index.rs:47-49`), и в карточке заказа её нет. Сохранённые данные не меняются.
 
-- [ ] Тест: `crates/mw-core/tests/clients.rs`, `directory_fields_follow_client_rights`. Клиент с адресом, источником и заметкой. Для `actor_with(&[Permission::Cash])` `get_client` даёт три `None`, ФИО и телефоны на месте. С `[ClientsView]` и с `[OrdersCreate]` — `Some` с исходными значениями. Для `[OrdersEdit]` `update_client` с пустой правкой тоже даёт три `None`.
-- [ ] Тест: там же `client_history_hides_directory_fields`. После смены адреса `list_audit` с `client_id` для `[Cash]` содержит запись `client.updated` без ключа `address`, для `[ClientsView]` — с ним.
-- [ ] Тест: `crates/mw-core/tests/documents.rs`, `document_keeps_client_address_for_any_role`: акт для роли `[OrdersEdit]` содержит адрес.
-- [ ] Исправление ядра, затем контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`. В описании `GET /api/v1/clients/{id}` указать, когда поля равны `null`.
-- [ ] Интерфейс и тесты: `ClientFields.test.ts` — при `address: null` поля «Адрес» нет; `merge.test.ts` — клиент с `null` не превращается в `MergeClient`.
-- [ ] В спецификации 2026-12-17 дополнить пункт о правах: правило действует также для карточки и истории клиента и для заметки.
-- [ ] Проверки: `cargo test -p mw-core --test clients --test clients_merge --test audit --test dictionary_rewrite --test documents --test orders_list`, `cargo test -p mw-api --test clients --test audit`, из `apps/ui` — `npx vitest run src/lib/clients src/lib/intake src/lib/app` и `npm run check`.
-- [ ] Коммит: `Показывать адрес, источник и заметку клиента по правам справочника`
+- [x] Тест: `crates/mw-core/tests/clients.rs`, `directory_fields_follow_client_rights`. Клиент с адресом, источником и заметкой. Для `actor_with(&[Permission::Cash])` `get_client` даёт три `None`, ФИО и телефоны на месте. С `[ClientsView]` и с `[OrdersCreate]` — `Some` с исходными значениями. Для `[OrdersEdit]` `update_client` с пустой правкой тоже даёт три `None`.
+- [x] Тест: там же `client_history_hides_directory_fields`. После смены адреса `list_audit` с `client_id` для `[Cash]` содержит запись `client.updated` без ключа `address`, для `[ClientsView]` — с ним.
+- [x] Тест: `crates/mw-core/tests/documents.rs`, `document_keeps_client_address_for_any_role`: акт для роли `[OrdersEdit]` содержит адрес.
+- [x] Исправление ядра, затем контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`. В описании `GET /api/v1/clients/{id}` указать, когда поля равны `null`.
+- [x] Интерфейс и тесты: `ClientFields.test.ts` — при `address: null` поля «Адрес» нет; `merge.test.ts` — клиент с `null` не превращается в `MergeClient`.
+- [x] В спецификации 2026-12-17 дополнить пункт о правах: правило действует также для карточки и истории клиента и для заметки.
+- [x] Проверки: `cargo test -p mw-core --test clients --test clients_merge --test audit --test dictionary_rewrite --test documents --test orders_list`, `cargo test -p mw-api --test clients --test audit`, из `apps/ui` — `npx vitest run src/lib/clients src/lib/intake src/lib/app` и `npm run check`.
+- [x] Коммит: `Показывать адрес, источник и заметку клиента по правам справочника`
 
 **Готово, когда** сотрудник без прав на клиентов видит в карточке заказа имя и телефон, но не получает адрес, источник и заметку ни одним запросом к клиенту или его истории.
 

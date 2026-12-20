@@ -283,3 +283,17 @@ describe('closeClientEditor', () => {
 		expect(toast.items).toHaveLength(1);
 	});
 });
+
+it('не отправляет скрытые поля вместе с доступными изменениями', async () => {
+	const server = fakeServer(client(1, { address: null, source: null, note: null }));
+	const editor = createClientEditor(server.current, { api: server.api });
+	editor.autosave.edit('address', null);
+	editor.autosave.edit('note', 'Старый текст');
+	editor.autosave.edit('source', '');
+	editor.autosave.edit('full_name', 'Анна');
+	expect(await editor.flush()).toBe(true);
+	expect(server.api.updateClient).toHaveBeenCalledWith(1, server.current.version - 1, {
+		full_name: 'Анна'
+	});
+	editor.dispose();
+});

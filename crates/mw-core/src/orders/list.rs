@@ -483,7 +483,7 @@ impl Core {
         .expr_as(cl(client::Column::FullName), "client_name")
         .expr_as(cl(client::Column::Phone), "client_phone")
         .expr_as(cl(client::Column::Blacklisted), "client_blacklisted");
-        if sorting::client_access(actor).is_ok() {
+        if crate::clients::client_access(actor).is_ok() {
             q.expr_as(cl(client::Column::Address), "client_address")
                 .expr_as(cl(client::Column::Source), "client_source");
         } else {

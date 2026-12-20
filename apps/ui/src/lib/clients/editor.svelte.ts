@@ -65,7 +65,14 @@ export function createClientEditor(initial: Client, opts: ClientEditorOptions = 
 		initial,
 		fields: CLIENT_FIELDS,
 		load: () => api.getClient(initial.id),
-		save: (patch, version) => api.updateClient(initial.id, version, patch),
+		save: ({ address, source, note, ...rest }, version) => {
+			const patch: ClientPatch = rest;
+			// Права могли измениться, пока правка ждала отправки.
+			if (address != null && ed.record.address !== null) patch.address = address;
+			if (source != null && ed.record.source !== null) patch.source = source;
+			if (note != null && ed.record.note !== null) patch.note = note;
+			return api.updateClient(initial.id, version, patch);
+		},
 		emit: opts.emit,
 		lostText,
 		// The phones go as the server keeps them; the field shows them as typed until it is left.

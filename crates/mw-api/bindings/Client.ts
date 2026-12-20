@@ -25,15 +25,15 @@ phones: Array<ClientPhone>,
 /**
  * Адрес.
  */
-address: string, 
+address: string | null, 
 /**
  * Заметка.
  */
-note: string, 
+note: string | null, 
 /**
  * Откуда клиент узнал о сервисе.
  */
-source: string, 
+source: string | null, 
 /**
  * Клиент в чёрном списке.
  */

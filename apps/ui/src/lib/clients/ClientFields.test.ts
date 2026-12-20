@@ -31,6 +31,25 @@ function recordingAutosave() {
 }
 
 describe('ClientFields', () => {
+	it('скрытые поля клиента не видны и не попадают в правку', async () => {
+		const { autosave, saved } = recordingAutosave();
+		render(ClientFields, {
+			client: client(5, { address: null, source: null, note: null }),
+			autosave,
+			sources: []
+		});
+		expect(screen.queryByRole('textbox', { name: 'Адрес' })).toBeNull();
+		expect(screen.queryByRole('combobox', { name: 'Откуда узнали' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Заметка' })).toBeNull();
+		const user = userEvent.setup();
+		const name = screen.getByRole('textbox', { name: 'ФИО' });
+		await user.clear(name);
+		await user.type(name, 'Анна');
+		await user.tab();
+		expect(saved).toEqual([{ full_name: 'Анна' }]);
+		autosave.dispose();
+	});
+
 	it('объединяет ФИО, номера и адрес в контактах, а условия обслуживания и заметку — в блоке сервиса', () => {
 		const { autosave } = recordingAutosave();
 		render(ClientFields, { client: client(5, { phones: PHONES }), autosave, sources: [] });

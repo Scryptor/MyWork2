@@ -185,7 +185,7 @@ export function clientListItem(id: number, over: Partial<ClientListItem> = {}): 
 		id: c.id,
 		full_name: c.full_name,
 		phones: c.phones,
-		source: c.source,
+		source: c.source ?? '',
 		blacklisted: c.blacklisted,
 		orders_count: 0,
 		last_order_at: null,

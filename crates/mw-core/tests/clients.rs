@@ -127,8 +127,8 @@ async fn create_search_and_optimistic_locking() -> Result<(), CoreError> {
             })
         ));
         assert_eq!(
-            t.core.get_client(&admin(), c.id).await?.address,
-            "Ленина, 1"
+            t.core.get_client(&admin(), c.id).await?.address.as_deref(),
+            Some("Ленина, 1")
         );
 
         // no-op update keeps the version and writes no audit
@@ -741,6 +741,124 @@ async fn directory_search_includes_private_fields_and_phone_notes() -> Result<()
             1
         );
         assert_eq!(t.core.reindex_search(&admin()).await?.clients, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn directory_fields_follow_client_rights() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Тестова".into(),
+                    phones: phones(&["79211234567"]),
+                    address: "Садовая".into(),
+                    source: "Сайт".into(),
+                    note: "Вечером".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for permission in [
+            Permission::Cash,
+            Permission::OrdersEdit,
+            Permission::ClientsView,
+            Permission::OrdersCreate,
+        ] {
+            let actor = actor_with(&[permission]);
+            let current = if permission == Permission::OrdersEdit {
+                t.core
+                    .update_client(&actor, c.id, c.version, ClientPatch::default())
+                    .await?
+            } else {
+                t.core.get_client(&actor, c.id).await?
+            };
+            assert_eq!(current.full_name, c.full_name);
+            assert_eq!(current.phones, c.phones);
+            let visible = matches!(
+                permission,
+                Permission::ClientsView | Permission::OrdersCreate
+            );
+            let json = serde_json::json!(current);
+            for (field, value) in [
+                ("address", "Садовая"),
+                ("source", "Сайт"),
+                ("note", "Вечером"),
+            ] {
+                assert_eq!(
+                    json.get(field),
+                    Some(&serde_json::json!(visible.then_some(value))),
+                    "{permission:?} {field}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_history_hides_directory_fields() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Тестова".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        t.core
+            .update_client(
+                &admin(),
+                c.id,
+                c.version,
+                ClientPatch {
+                    address: Some("Садовая".into()),
+                    source: Some("Сайт".into()),
+                    note: Some("Вечером".into()),
+                    full_name: Some("Тестова Анна".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for permission in [
+            Permission::Cash,
+            Permission::ClientsView,
+            Permission::OrdersCreate,
+            Permission::AuditView,
+        ] {
+            let history = t
+                .core
+                .list_audit(
+                    &actor_with(&[permission]),
+                    &mw_core::AuditFilter {
+                        client_id: Some(c.id),
+                        ..Default::default()
+                    },
+                    10,
+                    0,
+                )
+                .await?;
+            let entry = history
+                .items
+                .iter()
+                .find(|e| e.action == "client.updated")
+                .unwrap();
+            let details = entry.details.as_ref().unwrap();
+            assert_eq!(details["full_name"], "Тестова Анна");
+            for field in ["address", "source", "note"] {
+                assert_eq!(
+                    details.get(field).is_some(),
+                    permission != Permission::Cash,
+                    "{permission:?} {field}"
+                );
+            }
+        }
     }
     Ok(())
 }

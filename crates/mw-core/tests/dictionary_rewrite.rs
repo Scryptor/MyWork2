@@ -417,7 +417,7 @@ async fn merge_client_sources_edits_clients() -> Result<(), CoreError> {
         for c in &clients {
             let now = t.core.get_client(&admin(), c.id).await?;
             assert_eq!(now.phones, c.phones, "телефоны не меняются");
-            got.push((now.source, now.version));
+            got.push((now.source.unwrap(), now.version));
         }
         assert_eq!(
             got,
@@ -1021,7 +1021,7 @@ async fn same_value_rename_aligns_spelling_in_lists_and_in_clients() -> Result<(
             .await?;
         assert_eq!(r.records_changed, 1, "{}", t.label);
         let after = t.core.get_client(&admin(), client.id).await?;
-        assert_eq!(after.source, "Авито", "{}", t.label);
+        assert_eq!(after.source.as_deref(), Some("Авито"), "{}", t.label);
         assert_eq!(after.version, client.version + 1);
     }
     Ok(())

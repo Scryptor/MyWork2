@@ -92,6 +92,7 @@ pub(super) async fn merged_client(
 }
 
 /// Карточка клиента (достаточно войти).
+/// Без прав `clients_view` и `orders_create` адрес, источник и заметка равны `null`.
 #[utoipa::path(
     get,
     path = "/api/v1/clients/{id}",

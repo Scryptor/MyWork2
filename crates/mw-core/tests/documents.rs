@@ -2165,3 +2165,31 @@ async fn saved_issue_act_shows_verified_history_after_payment() -> Result<(), Co
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn document_keeps_client_address_for_any_role() -> Result<(), CoreError> {
+    for t in cores().await {
+        let order = t
+            .core
+            .create_order(
+                &admin(),
+                NewOrder {
+                    client: ClientRef::New(NewClient {
+                        full_name: "Тестова".into(),
+                        address: "Зелёный проезд".into(),
+                        ..Default::default()
+                    }),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let actor = actor_with(&[mw_domain::permission::Permission::OrdersEdit]);
+        let out = t
+            .core
+            .render_document(&actor, request(DocumentKind::IntakeAct, Some(order.id)))
+            .await?
+            .text();
+        assert!(out.contains("Зелёный проезд"), "{out}");
+    }
+    Ok(())
+}

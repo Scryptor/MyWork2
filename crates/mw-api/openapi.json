@@ -2023,7 +2023,7 @@
         "tags": [
           "Клиенты"
         ],
-        "summary": "Карточка клиента (достаточно войти).",
+        "summary": "Карточка клиента (достаточно войти).\nБез прав `clients_view` и `orders_create` адрес, источник и заметка равны `null`.",
         "operationId": "get_client",
         "parameters": [
           {
@@ -15215,7 +15215,10 @@
         ],
         "properties": {
           "address": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Адрес."
           },
           "blacklisted": {
@@ -15242,7 +15245,10 @@
             "description": "Номер клиента."
           },
           "note": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Заметка."
           },
           "phones": {
@@ -15253,7 +15259,10 @@
             "description": "Телефоны; первый — основной."
           },
           "source": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Откуда клиент узнал о сервисе."
           },
           "updated_at": {

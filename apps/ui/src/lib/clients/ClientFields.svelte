@@ -224,7 +224,7 @@
 			label={t.address}
 			autocomplete="off"
 			disabled={readonly}
-			bind:value={() => shown('address'), (v) => autosave.edit('address', v)}
+			bind:value={() => shown('address') ?? '', (v) => autosave.edit('address', v)}
 		/>
 	{/snippet}
 
@@ -234,7 +234,7 @@
 			label={t.source}
 			items={sourceItems}
 			disabled={readonly}
-			bind:value={() => shown('source'), (v) => autosave.edit('source', v)}
+			bind:value={() => shown('source') ?? '', (v) => autosave.edit('source', v)}
 			onselect={(v) => autosave.commit('source', v)}
 		/>
 	{/snippet}
@@ -246,7 +246,7 @@
 			help={ru.help.clients.note}
 			minRows={2}
 			disabled={readonly}
-			bind:value={() => shown('note'), (v) => autosave.edit('note', v)}
+			bind:value={() => shown('note') ?? '', (v) => autosave.edit('note', v)}
 		/>
 	{/snippet}
 
@@ -279,17 +279,17 @@
 			{/snippet}
 			{@render flashable('full_name', name)}
 			{@render flashable('phones', list)}
-			{@render flashable('address', address)}
+			{#if client.address !== null}{@render flashable('address', address)}{/if}
 		</Section>
 	</Card>
 
 	<Card padding="sm">
 		<Section title={o.service} icon={NotebookPen} region>
 			<div class="pair">
-				{@render flashable('source', source)}
+				{#if client.source !== null}{@render flashable('source', source)}{/if}
 				{@render flashable('discount_rule', discount)}
 			</div>
-			{@render flashable('note', note)}
+			{#if client.note !== null}{@render flashable('note', note)}{/if}
 			<div class="flag">{@render flashable('blacklisted', blacklisted)}</div>
 		</Section>
 	</Card>

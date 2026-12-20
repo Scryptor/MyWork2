@@ -18,6 +18,7 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import {
+		asMergeClient,
 		defaultChoice,
 		keepChoice,
 		keptMergedPhones,
@@ -57,16 +58,16 @@
 	let token = 0;
 
 	/** Numbers of orders from the list; a client changed meanwhile is read again with a fresh count. */
-	async function readAll(known: Record<number, number>): Promise<MergeClient[]> {
+	async function readAll(known: Record<number, number>): Promise<(MergeClient | null)[]> {
 		return Promise.all(
 			ids.map(async (id) => {
 				const have = known[id];
-				if (have !== undefined) return { ...(await getClient(id)), orders_count: have };
+				if (have !== undefined) return asMergeClient(await getClient(id), have);
 				const [c, orders] = await Promise.all([
 					getClient(id),
 					listOrders({ client_id: id, limit: 1 })
 				]);
-				return { ...c, orders_count: orders.total };
+				return asMergeClient(c, orders.total);
 			})
 		);
 	}
@@ -77,6 +78,12 @@
 		try {
 			const read = await readAll(keep ? {} : counts);
 			if (mine !== token) return;
+			if (!read.every((item) => item !== null)) {
+				clients = null;
+				choice = null;
+				loadError = t.noAccess;
+				return;
+			}
 			const previous = choice;
 			clients = read;
 			choice = keep && previous ? keepChoice(previous, read) : defaultChoice(read);

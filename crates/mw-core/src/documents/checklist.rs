@@ -106,7 +106,7 @@ impl Core {
                 })?;
             crops.push((i, photo, path));
         }
-        let client = self.get_client(actor, order.client_id).await?;
+        let client = self.load_client(order.client_id).await?;
         let point = self.document_point(point).await?;
         let firm = firm_values(&self.settings(), point.as_ref());
         let join = |left: &str, right: &str| {

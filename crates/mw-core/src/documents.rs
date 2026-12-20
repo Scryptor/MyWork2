@@ -876,7 +876,7 @@ impl Core {
                     };
                     let mut order = Order::from(row);
                     order.device = crate::orders::devices::reference(&self.db, id).await?;
-                    let client = self.get_client(actor, order.client_id).await?;
+                    let client = self.load_client(order.client_id).await?;
                     let point_id = match req.kind {
                         DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
                             order.pickup_point_id.or(order.service_point_id)
@@ -1182,7 +1182,7 @@ fn order_data(
             ("client.name", client.full_name.clone()),
             ("client.phone", phones.first().cloned().unwrap_or_default()),
             ("client.phones", phones.join(", ")),
-            ("client.address", client.address.clone()),
+            ("client.address", client.address.clone().unwrap_or_default()),
         ]
         .map(|(key, value)| (key.to_owned(), value)),
     );

@@ -50,11 +50,14 @@ pub struct Client {
     /// Телефоны; первый — основной.
     pub phones: Vec<ClientPhone>,
     /// Адрес.
-    pub address: String,
+    #[schema(required = true)]
+    pub address: Option<String>,
     /// Заметка.
-    pub note: String,
+    #[schema(required = true)]
+    pub note: Option<String>,
     /// Откуда клиент узнал о сервисе.
-    pub source: String,
+    #[schema(required = true)]
+    pub source: Option<String>,
     /// Клиент в чёрном списке.
     pub blacklisted: bool,
     /// Когда создано (местное время предприятия).
@@ -65,7 +68,20 @@ pub struct Client {
     pub version: i64,
 }
 
+pub(crate) fn client_access(actor: &Actor) -> Result<(), CoreError> {
+    actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])
+}
+
 impl Client {
+    pub(crate) fn visible_to(mut self, actor: &Actor) -> Self {
+        if client_access(actor).is_err() {
+            self.address = None;
+            self.source = None;
+            self.note = None;
+        }
+        self
+    }
+
     pub(crate) fn from_parts(m: client::Model, phones: Vec<ClientPhone>) -> Self {
         Self {
             id: m.id,
@@ -75,9 +91,9 @@ impl Client {
             ),
             full_name: m.full_name,
             phones,
-            address: m.address,
-            note: m.note,
-            source: m.source,
+            address: Some(m.address),
+            note: Some(m.note),
+            source: Some(m.source),
             blacklisted: m.blacklisted,
             created_at: m.created_at,
             updated_at: m.updated_at,
@@ -551,10 +567,15 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
-        Ok(model)
+        Ok(model.visible_to(actor))
     }
 
-    pub async fn get_client(&self, _actor: &Actor, id: i64) -> Result<Client, CoreError> {
+    pub async fn get_client(&self, actor: &Actor, id: i64) -> Result<Client, CoreError> {
+        Ok(self.load_client(id).await?.visible_to(actor))
+    }
+
+    /// Полная запись для заполнения печатных документов.
+    pub(crate) async fn load_client(&self, id: i64) -> Result<Client, CoreError> {
         let model = find_live(&self.db, id)
             .await?
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
@@ -577,7 +598,7 @@ impl Core {
         if changed {
             self.order_updates.send_replace(());
         }
-        Ok(updated)
+        Ok(updated.visible_to(actor))
     }
 
     /// Правка клиента внутри открытой транзакции записи: всё, что делает `update_client`, кроме
@@ -729,7 +750,7 @@ impl Core {
         limit: u64,
         offset: u64,
     ) -> Result<Page<ClientListItem>, CoreError> {
-        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        client_access(actor)?;
         validate_page(limit, offset)?;
         let select = client_filtered(filter);
         let total = select.clone().count(&self.db).await?;
@@ -762,7 +783,7 @@ impl Core {
         actor: &Actor,
         phone: &str,
     ) -> Result<Vec<Client>, CoreError> {
-        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        client_access(actor)?;
         let key = phone_key(phone);
         if key.is_empty() {
             return Ok(Vec::new());
@@ -792,7 +813,7 @@ impl Core {
         field: ClientSuggestionField,
         query: &str,
     ) -> Result<Vec<Client>, CoreError> {
-        actor.require_any(&[Permission::ClientsView, Permission::OrdersCreate])?;
+        client_access(actor)?;
         let mut select = client::Entity::find().filter(client::Column::DeletedAt.is_null());
         match field {
             ClientSuggestionField::Phone => {
