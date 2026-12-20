@@ -62,16 +62,12 @@ pub(super) fn bundled(
 pub(super) fn save(path: &Path, current: &str, release: &Release) -> std::io::Result<()> {
     let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     let receipt = Receipt {
         from: current.into(),
         version: release.version.clone(),
         notes: release.notes.clone(),
     };
-    serde_json::to_writer(&mut tmp, &receipt)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
+    crate::files::replace_synced(path, &serde_json::to_vec(&receipt)?)
 }
 
 fn take(path: &Path, current: &str) -> (Option<Release>, Option<String>) {

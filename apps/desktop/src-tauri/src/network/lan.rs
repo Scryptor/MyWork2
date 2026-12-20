@@ -7,7 +7,6 @@ use axum::middleware::{Next, from_fn};
 use axum::response::IntoResponse;
 use if_addrs::Ifv4Addr;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -90,12 +89,8 @@ impl PhoneHttps {
     }
 }
 
-pub(super) fn fingerprint(der: &[u8]) -> String {
-    hex::encode_upper(Sha256::digest(der))
-}
-
 pub(super) fn export(parent: &Path, der: &[u8]) -> Result<String, String> {
-    let name = format!("MyWork-{}.cer", &fingerprint(der)[..12]);
+    let name = format!("MyWork-{}.cer", &super::fingerprint(der)[..12]);
     let failure = "Не удалось сохранить сертификат в выбранной папке";
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| failure)?;
     temp.write_all(der)

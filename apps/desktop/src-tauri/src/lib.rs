@@ -6,6 +6,7 @@
 //! (`mw_server::lock`), закрытие окна останавливает сервер штатно.
 
 mod admin;
+mod files;
 mod geometry;
 pub mod launch;
 pub mod navigation;

@@ -3,7 +3,7 @@ use super::{Https, Inspection, Issue, Transport};
 use super::{identity, new_id, remote::Reply, ssh::HostProof, valid_id};
 use crate::network::{Peer, code, fingerprint};
 use serde::{Deserialize, Serialize};
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 
 pub(super) const PROFILE: &str = "vps.json";
@@ -269,16 +269,7 @@ impl Profile {
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|_| "invalid")?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "no_space")?;
-        temp.write_all(&bytes)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|_| "no_space")?;
-        temp.persist(dir.join(PROFILE)).map_err(|_| "no_space")?;
-        #[cfg(unix)]
-        std::fs::File::open(dir)
-            .and_then(|f| f.sync_all())
-            .map_err(|_| "no_space")?;
-        Ok(())
+        crate::files::replace_synced(&dir.join(PROFILE), &bytes).map_err(|_| "no_space".into())
     }
 
     pub fn update(&mut self, reply: &Reply) -> Result<(), String> {

@@ -222,12 +222,7 @@ fn remember_port(data_dir: &Path, port: u16) {
     };
     local.insert("port".into(), port.into());
     let text = serde_json::Value::Object(local).to_string();
-    // Целиком или никак: временный файл рядом и замена переименованием.
-    let temporary = data_dir.join(format!("{LOCAL_FILE}.tmp"));
-    let written =
-        std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, &path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&temporary);
+    if let Err(e) = crate::files::replace_synced(&path, text.as_bytes()) {
         tracing::warn!("не удалось запомнить порт в {}: {e}", path.display());
     }
 }

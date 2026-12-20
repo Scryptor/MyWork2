@@ -354,11 +354,11 @@
 
 **Не менять:** места с `persist_noclobber` (метка `LOCAL`, `lan::export`, `phone_tls.rs`, `support/save.rs`, `tls::identity` из 8.2), там замена запрещена намеренно. Отказ `remember_port` перезаписывать неразобранный файл. Запись `crash.txt` и `crates/mw-core`: настройки копий правит этап 5.
 
-- [ ] Тест: `files.rs`, `replace_synced_replaces_whole_file` — файл заменён целиком; если на месте цели каталог, возвращается ошибка и временных файлов в папке нет. Сам сброс на диск тестом не проверить.
-- [ ] Исправление: общая запись и шесть вызовов.
-- [ ] Исправление: один отпечаток. Отдельный тест не нужен, вид отпечатка закрепляют тесты `network/tests`.
-- [ ] Проверки из `apps/desktop/src-tauri`: `cargo test files::`, `cargo test launch::`, `cargo test geometry`, `cargo test vps::`, `cargo test updates::`, `cargo test network::`, `cargo clippy --all-targets -- -D warnings`.
-- [ ] Коммит: `Записывать настройки этого компьютера одной надёжной функцией`
+- [x] Тест: `files.rs`, `replace_synced_replaces_whole_file` — файл заменён целиком; если на месте цели каталог, возвращается ошибка и временных файлов в папке нет. Сам сброс на диск тестом не проверить.
+- [x] Исправление: общая запись и шесть вызовов.
+- [x] Исправление: один отпечаток. Отдельный тест не нужен, вид отпечатка закрепляют тесты `network/tests`.
+- [x] Проверки из `apps/desktop/src-tauri`: `cargo test files::`, `cargo test launch::`, `cargo test geometry`, `cargo test vps::`, `cargo test updates::`, `cargo test network::`, `cargo clippy --all-targets -- -D warnings`.
+- [x] Коммит: `Записывать настройки этого компьютера одной надёжной функцией`
 
 **На Mac / вне Mac.** Сброс каталога выполняется только на Unix. Замену существующего файла на Windows подтвердит CI тем же тестом.
 
@@ -369,4 +369,4 @@
 - [ ] Проверки этапа целиком. Из корня и отдельно из `apps/desktop/src-tauri`, с `MW_TEST_PG_URL` для PostgreSQL: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`. Из `apps/ui`: `npm run verify && npm run test:e2e`. Лицензии: `cargo deny check licenses` из корня и `npm run licenses` из `apps/desktop`.
 - [ ] CI на Windows и Linux прошёл для последнего коммита этапа, в том числе тесты поиска в сети (8.1) и замены файла (8.12).
 - [ ] Ручная проверка двух копий программы на Mac, хост и рабочее место с отдельными папками данных: вход, список, фото, скачивание файла, закрытие во время загрузки.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно перечислить Windows и Linux: окно состояния (8.9), кэш фото (8.6), отказ системной программы (8.11), порты (8.8).
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно перечислить Windows и Linux: окно состояния (8.9), кэш фото (8.6), отказ системной программы (8.11), порты (8.8).

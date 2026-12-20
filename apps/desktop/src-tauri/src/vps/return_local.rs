@@ -71,17 +71,16 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String
 }
 
 fn save(data: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
-    let mut tmp = tempfile::NamedTempFile::new_in(data).map_err(|_| "no_space")?;
     let raw = serde_json::to_vec(value).map_err(|_| UNKNOWN)?;
+    if name != LOCAL {
+        return crate::files::replace_synced(&data.join(name), &raw).map_err(|_| "no_space".into());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(data).map_err(|_| "no_space")?;
     tmp.write_all(&raw)
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|_| "no_space")?;
-    if name == LOCAL {
-        tmp.persist_noclobber(data.join(name))
-            .map_err(|_| UNKNOWN)?;
-    } else {
-        tmp.persist(data.join(name)).map_err(|_| "no_space")?;
-    }
+    tmp.persist_noclobber(data.join(name))
+        .map_err(|_| UNKNOWN)?;
     #[cfg(unix)]
     fs::File::open(data)
         .and_then(|f| f.sync_all())

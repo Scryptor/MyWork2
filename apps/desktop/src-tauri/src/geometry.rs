@@ -251,13 +251,10 @@ impl WindowMemory {
 
     fn flush(&self) {
         let last = super::locked(&self.current);
-        if let Ok(json) = serde_json::to_vec(&*last) {
-            let temp = self.path.with_extension("json.tmp");
-            if let Err(e) =
-                std::fs::write(&temp, json).and_then(|()| std::fs::rename(temp, &self.path))
-            {
-                tracing::warn!("Не удалось сохранить положение окна: {e}");
-            }
+        if let Ok(json) = serde_json::to_vec(&*last)
+            && let Err(e) = crate::files::replace_synced(&self.path, &json)
+        {
+            tracing::warn!("Не удалось сохранить положение окна: {e}");
         }
     }
 }

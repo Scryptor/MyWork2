@@ -107,7 +107,7 @@ impl PreparedPhone {
             port: address.port,
             hostname,
             fingerprint: (!identity.certificate.is_empty())
-                .then(|| lan::fingerprint(&identity.certificate)),
+                .then(|| super::fingerprint(&identity.certificate)),
         };
         let mode = PhoneMode::Https(status, identity.certificate);
         Ok(Self {

@@ -155,15 +155,8 @@ impl Settings {
     }
 
     fn save(&self, data: &Path) -> std::io::Result<()> {
-        use std::io::Write;
         let raw = serde_json::to_vec_pretty(self)?;
-        let mut temp = tempfile::NamedTempFile::new_in(data)?;
-        temp.write_all(&raw)?;
-        temp.as_file().sync_all()?;
-        temp.persist(data.join(FILE)).map_err(|e| e.error)?;
-        #[cfg(unix)]
-        std::fs::File::open(data)?.sync_all()?;
-        Ok(())
+        crate::files::replace_synced(&data.join(FILE), &raw)
     }
 
     fn save_settings(&self, data: &Path) -> Result<(), String> {
