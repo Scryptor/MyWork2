@@ -283,6 +283,6 @@
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` на SQLite и PostgreSQL по `docs/development/testing.md#полный-набор`; `cargo clippy --all-targets -- -D warnings` и `cargo test` из `apps/desktop/src-tauri`; `npm run verify` из `apps/ui`; `node --test scripts/*.test.mjs` из `apps/desktop`.
+- [x] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` на SQLite и PostgreSQL по `docs/development/testing.md#полный-набор`; `cargo clippy --all-targets -- -D warnings` и `cargo test` из `apps/desktop/src-tauri`; `npm run verify` из `apps/ui`; `node --test scripts/*.test.mjs` из `apps/desktop`.
 - [x] Сквозные сценарии входа, клиентов и вложений в Chromium и WebKit на свежих сборках.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным (подпись на GitHub до ближайшего `draft`, расход памяти на реальном VPS), ответы владельца по 3.7 и 3.9, напоминание проверить роль «Без прав» в уже перенесённой базе.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным (подпись на GitHub до ближайшего `draft`, расход памяти на реальном VPS), ответы владельца по 3.7 и 3.9, напоминание проверить роль «Без прав» в уже перенесённой базе.
