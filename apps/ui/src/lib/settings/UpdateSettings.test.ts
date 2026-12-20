@@ -140,6 +140,8 @@ it('показывает шаги ручной установки Windows и д�
 	desktop('client', 'Переносная версия', 'windows');
 	render(UpdateSettings, { manage: false, model: createUpdates() });
 	await screen.findByText('Переносная версия');
+	// Дождаться фоновой проверки до отключения Tauri и очистки настроек между тестами.
+	await screen.findByText('Доступно обновление MyWork до 0.1.1');
 	expect(screen.getByRole('list')).toHaveTextContent(/\.exe.*SmartScreen.*администратору/);
 	expect(screen.getByText(/Не отключайте защиту/)).toBeVisible();
 });

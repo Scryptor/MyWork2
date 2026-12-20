@@ -5,7 +5,11 @@
      back is not a failure: a 401 then (the first password ended the program without sign-in, or the own
      password closed this session) sends to the login page. -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
+	import FieldDispute from '#lib/ui/FieldDispute.svelte';
+	import { nameEditorClose } from './name-editor.svelte.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import type { Role } from '$api/Role';
 	import type { User } from '$api/User';
 	import type { UserPatch } from '$api/UserPatch';
@@ -64,6 +68,8 @@
 	let login = $state(initial.login);
 	let password = $state('');
 	let changingPassword = $state(false);
+	let passwordSaved = $state(false);
+	const hasPassword = $derived(rec.has_password || passwordSaved);
 	let newPassword = $state('');
 
 	async function act(patch: UserPatch, onerror?: () => void): Promise<boolean> {
@@ -86,7 +92,7 @@
 	async function turnOn() {
 		const local: Record<string, string> = {};
 		if (!login.trim()) local.login = t.loginRequired;
-		if (!rec.has_password && !password) local.password = t.passwordRequired;
+		if (!hasPassword && !password) local.password = t.passwordRequired;
 		errors = local;
 		if (Object.keys(local).length > 0) return;
 		const patch: UserPatch = { can_sign_in: true, login: login.trim() };
@@ -103,11 +109,12 @@
 		if (!on) {
 			enabling = false;
 			if (rec.can_sign_in) void act({ can_sign_in: false });
-		} else if (rec.login && rec.has_password) void act({ can_sign_in: true });
+		} else if (rec.login && hasPassword) void act({ can_sign_in: true });
 		else enabling = true;
 	}
 
 	async function savePassword() {
+		if (busy) return;
 		if (!newPassword) {
 			errors = { password: t.passwordRequired };
 			return;
@@ -116,6 +123,7 @@
 		errors = {};
 		try {
 			await setUserPassword(rec.id, newPassword);
+			passwordSaved = true;
 		} catch (e) {
 			errors = userFieldErrors(e);
 			toast.show({ message: t.failed(userFailure(e)), tone: 'danger' });
@@ -143,23 +151,24 @@
 		}
 	}
 
-	onDestroy(() => {
-		void editor
-			.flush()
-			.then((ok) => {
-				if (!ok)
-					toast.show({
-						message: t.failed(
-							`${userTitle(editor.current)}: ${editor.autosave.error?.message ?? ru.api.failed}`
-						),
-						tone: 'danger'
-					});
-			})
-			.finally(() => editor.dispose());
+	const exit = nameEditorClose(
+		editor,
+		() => (open = false),
+		(reason) => t.failed(`${userTitle(editor.current)}: ${reason}`)
+	);
+	const dispute = $derived(editor.conflicts.get('display_name'));
+	$effect(() => {
+		if (!open || exit.confirming) return;
+		if (changingPassword) return submitShortcut(() => void savePassword());
+		if (enabling) return submitShortcut(() => void turnOn());
 	});
 </script>
 
-<Dialog bind:open title={t.editTitle} description={rec.login ? rec.login : t.noSignIn}>
+<Dialog
+	bind:open={() => open, (v) => !v && void exit.request()}
+	title={t.editTitle}
+	description={rec.login ? rec.login : t.noSignIn}
+>
 	<div class="form">
 		{#if !rec.active}<Callout tone="warning">{t.disabledNote}</Callout>{/if}
 		<TextInput
@@ -169,6 +178,15 @@
 				(editor.autosave.error?.code === 'validation' ? editor.autosave.error.message : undefined)}
 			bind:value={() => shownName, (v) => editor.autosave.edit('display_name', v)}
 		/>
+		{#if dispute}
+			<FieldDispute
+				label={t.name}
+				theirs={dispute.theirs}
+				onkeep={() => editor.keep('display_name')}
+				ontake={() => editor.take('display_name')}
+			/>
+		{/if}
+		{#if editor.saveState !== 'idle'}<div class="save"><SaveIndicator {editor} /></div>{/if}
 		<div class="role-head">
 			<span class="role-label">{t.role}</span>
 			<HelpHint title={t.role} text={ru.help.users.role} />
@@ -198,11 +216,17 @@
 			bind:checked={() => rec.can_sign_in || enabling, toggleSignIn}
 		/>
 		{#if errors.can_sign_in}<p class="error" role="alert">{errors.can_sign_in}</p>{/if}
-		{#if rec.can_sign_in && !rec.has_password}
+		{#if rec.can_sign_in && !hasPassword}
 			<Callout tone="warning">{t.noPasswordHint}</Callout>
 		{/if}
 		{#if enabling}
-			<div class="group">
+			<form
+				class="group"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void turnOn();
+				}}
+			>
 				<TextInput
 					label={t.login}
 					autocomplete="off"
@@ -210,7 +234,7 @@
 					error={errors.login}
 					bind:value={login}
 				/>
-				{#if !rec.has_password}
+				{#if !hasPassword}
 					<TextInput
 						label={t.password}
 						type="password"
@@ -222,13 +246,19 @@
 					/>
 				{/if}
 				<div>
-					<Button variant="primary" {busy} onclick={() => void turnOn()}>{t.enableSignIn}</Button>
+					<Button variant="primary" {busy} type="submit">{t.enableSignIn}</Button>
 				</div>
-			</div>
+			</form>
 		{/if}
 		{#if rec.login}
 			{#if changingPassword}
-				<div class="group">
+				<form
+					class="group"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void savePassword();
+					}}
+				>
 					<TextInput
 						label={t.newPassword}
 						type="password"
@@ -238,14 +268,14 @@
 						bind:value={newPassword}
 					/>
 					<div class="actions">
-						<Button variant="primary" {busy} onclick={() => void savePassword()}>
+						<Button variant="primary" {busy} type="submit">
 							{t.savePassword}
 						</Button>
 						<Button disabled={busy} onclick={() => ((changingPassword = false), (errors = {}))}>
 							{ru.common.cancel}
 						</Button>
 					</div>
-				</div>
+				</form>
 			{:else}
 				<div><Button onclick={() => (changingPassword = true)}>{t.changePassword}</Button></div>
 			{/if}
@@ -266,7 +296,23 @@
 	</div>
 </Dialog>
 
+<ConfirmDialog
+	bind:open={exit.confirming}
+	title={ru.save.discardTitle}
+	description={exit.reason}
+	confirmLabel={ru.save.discard}
+	onconfirm={exit.discard}
+/>
+
 <style>
+	.save {
+		display: flex;
+		gap: var(--space-1);
+		align-items: center;
+		font-size: var(--text-sm);
+		color: var(--text-3);
+	}
+
 	.role-head {
 		display: flex;
 		align-items: center;

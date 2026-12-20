@@ -281,3 +281,42 @@ describe('«Роли»', () => {
 		);
 	});
 });
+
+it.each([0, 409])('отказ в сохранении имени виден в окне — %i', async (status) => {
+	api.listRoles
+		.mockResolvedValueOnce([role(2, 'Мастер')])
+		.mockResolvedValue([role(2, 'Другое', [], 2)]);
+	api.updateRole.mockRejectedValue(
+		new ApiError(
+			status,
+			status ? 'conflict' : 'network',
+			status ? 'Правка коллеги' : 'Нет связи',
+			null
+		)
+	);
+	const ui = userEvent.setup();
+	render(Page);
+	await ui.click(await screen.findByRole('button', { name: 'Изменить: Мастер' }));
+	const dialog = within(await screen.findByRole('dialog', { name: 'Роль' }));
+	const name = dialog.getByRole('textbox', { name: 'Название' });
+	await ui.clear(name);
+	await ui.type(name, 'Моё');
+	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
+	if (status === 409) {
+		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();
+		await ui.click(dialog.getByRole('button', { name: 'Взять новое' }));
+		expect(name).toHaveValue('Другое');
+		return;
+	}
+	expect(dialog.getByRole('button', { name: 'Повторить' })).toBeVisible();
+	await ui.click(dialog.getByRole('button', { name: 'Закрыть' }));
+	const confirm = within(
+		await screen.findByRole('alertdialog', { name: 'Закрыть без сохранения?' })
+	);
+	expect(confirm.getByText('Нет связи')).toBeVisible();
+	await ui.click(confirm.getByRole('button', { name: 'Отмена' }));
+	expect(name).toHaveValue('Моё');
+	await ui.click(dialog.getByRole('button', { name: 'Закрыть' }));
+	await ui.click(await screen.findByRole('button', { name: 'Не сохранять' }));
+	expect(screen.queryByRole('dialog', { name: 'Роль' })).toBeNull();
+});

@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, setUnauthenticatedHandler } from '#lib/api/client.js';
 import { clearLoginNotices, takeLoginNotices } from '#lib/app/login-notice.js';
 import { ru } from '#lib/i18n/ru.js';
+import { isMac } from '#lib/design/hotkeys.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 // «Пользователи» as a page: the list with «без входа» and «без пароля», the disabled in a group of their own,
@@ -328,6 +329,16 @@ describe('«Пользователи»', () => {
 	const failedToasts = () =>
 		toast.items.filter((t) => t.message.startsWith(ru.users.failed(''))).map((t) => t.message);
 
+	it('после первого пароля предупреждение уходит и при прежней версии записи', async () => {
+		api.listUsers
+			.mockResolvedValueOnce([user(1, { has_password: false })])
+			.mockResolvedValue([user(1)]);
+		api.setUserPassword.mockResolvedValue(undefined);
+		await changePassword(userEvent.setup());
+		await waitFor(() => expect(api.listUsers).toHaveBeenCalledTimes(2));
+		expect(screen.queryByText(ru.users.noPasswordHint)).toBeNull();
+	});
+
 	it('the first password ends the program without sign-in: it asks to sign in, not «Не сохранено»', async () => {
 		toast.clear();
 		clearLoginNotices();
@@ -389,4 +400,80 @@ describe('«Пользователи»', () => {
 			})
 		);
 	});
+});
+
+it.each([0, 409])('отказ в сохранении имени виден в окне — %i', async (status) => {
+	api.listUsers
+		.mockResolvedValueOnce([user(1)])
+		.mockResolvedValue([user(1, { display_name: 'Другое', version: 2 })]);
+	api.updateUser.mockRejectedValue(
+		new ApiError(
+			status,
+			status ? 'conflict' : 'network',
+			status ? 'Правка коллеги' : 'Нет связи',
+			null
+		)
+	);
+	const ui = userEvent.setup();
+	render(Page);
+	await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя 1' }));
+	const dialog = within(await screen.findByRole('dialog', { name: 'Пользователь' }));
+	const name = dialog.getByRole('textbox', { name: 'Имя' });
+	await ui.clear(name);
+	await ui.type(name, 'Моё');
+	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
+	if (status === 409) {
+		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();
+		await ui.click(dialog.getByRole('button', { name: 'Взять новое' }));
+		expect(name).toHaveValue('Другое');
+		return;
+	}
+	expect(dialog.getByRole('button', { name: 'Повторить' })).toBeVisible();
+	await ui.click(dialog.getByRole('button', { name: 'Закрыть' }));
+	const confirm = within(
+		await screen.findByRole('alertdialog', { name: 'Закрыть без сохранения?' })
+	);
+	expect(confirm.getByText('Нет связи')).toBeVisible();
+	await ui.click(confirm.getByRole('button', { name: 'Отмена' }));
+	expect(name).toHaveValue('Моё');
+	await ui.click(dialog.getByRole('button', { name: 'Закрыть' }));
+	await ui.click(await screen.findByRole('button', { name: 'Не сохранять' }));
+	expect(screen.queryByRole('dialog', { name: 'Пользователь' })).toBeNull();
+});
+
+const modEnter = isMac() ? '{Meta>}{Enter}{/Meta}' : '{Control>}{Enter}{/Control}';
+it.each([false, true])(
+	'первый пароль сохраняется один раз по Enter, предупреждение уходит даже при сбое перечитывания — %s',
+	async (fail) => {
+		api.listUsers.mockReset().mockResolvedValueOnce([user(1, { has_password: false })]);
+		if (fail) api.listUsers.mockRejectedValueOnce(new Error('Нет связи'));
+		else api.listUsers.mockResolvedValueOnce([user(1)]);
+		const saved = Promise.withResolvers<void>();
+		api.setUserPassword.mockReturnValue(saved.promise);
+		const ui = userEvent.setup();
+		render(Page);
+		await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя 1' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Пользователь' }));
+		expect(dialog.getByText(ru.users.noPasswordHint)).toBeVisible();
+		await ui.click(dialog.getByRole('button', { name: 'Сменить пароль' }));
+		await ui.type(dialog.getByLabelText(/Новый пароль/), 'secret');
+		await ui.keyboard(fail ? modEnter : '{Enter}');
+		expect(api.setUserPassword).toHaveBeenCalledExactlyOnceWith(1, 'secret');
+		await ui.keyboard(modEnter);
+		expect(api.setUserPassword).toHaveBeenCalledOnce();
+		saved.resolve();
+		await waitFor(() => expect(api.listUsers).toHaveBeenCalledTimes(2));
+		expect(dialog.queryByText(ru.users.noPasswordHint)).toBeNull();
+	}
+);
+
+it('включает вход по Enter в поле логина', async () => {
+	api.listUsers.mockReset().mockResolvedValue([user(1, { login: '', can_sign_in: false })]);
+	api.updateUser.mockResolvedValue(user(1, { version: 2 }));
+	const ui = userEvent.setup();
+	render(Page);
+	await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя 1' }));
+	await ui.click(screen.getByRole('switch', { name: 'Может входить в программу' }));
+	await ui.type(screen.getByRole('textbox', { name: /^Логин/ }), 'u1{Enter}');
+	expect(api.updateUser).toHaveBeenCalledExactlyOnceWith(1, 1, { can_sign_in: true, login: 'u1' });
 });

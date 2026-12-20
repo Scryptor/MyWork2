@@ -612,6 +612,9 @@ export const ru = {
 		saving: 'Сохраняю…',
 		saved: 'Сохранено',
 		failed: 'Не сохранено',
+		discardTitle: 'Закрыть без сохранения?',
+		discard: 'Не сохранять',
+		conflict: 'Это поле изменили на другом компьютере. Выберите, какое значение оставить.',
 		/** Why: nothing was refused as a whole, only fields have a mistake. */
 		checkFields: 'Не сохранено: проверьте поля',
 		/** Why: the order was deleted while it was being edited. */

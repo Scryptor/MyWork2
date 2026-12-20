@@ -3,7 +3,9 @@
      права», the last signing-in administrator, a taken name) is shown and the box shows what the server has.
      A role with users is not deleted: the button says why. -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
+	import FieldDispute from '#lib/ui/FieldDispute.svelte';
+	import { nameEditorClose } from './name-editor.svelte.js';
 	import type { Permission } from '$api/Permission';
 	import type { Role } from '$api/Role';
 	import type { RolePatch } from '$api/RolePatch';
@@ -98,23 +100,19 @@
 		}
 	}
 
-	onDestroy(() => {
-		void editor
-			.flush()
-			.then((ok) => {
-				if (!ok)
-					toast.show({
-						message: t.failed(
-							`${editor.current.name}: ${editor.autosave.error?.message ?? ru.api.failed}`
-						),
-						tone: 'danger'
-					});
-			})
-			.finally(() => editor.dispose());
-	});
+	const exit = nameEditorClose(
+		editor,
+		() => (open = false),
+		(reason) => t.failed(`${editor.current.name}: ${reason}`)
+	);
+	const dispute = $derived(editor.conflicts.get('name'));
 </script>
 
-<Dialog bind:open title={t.editTitle} description={t.usersCount(members)}>
+<Dialog
+	bind:open={() => open, (v) => !v && void exit.request()}
+	title={t.editTitle}
+	description={t.usersCount(members)}
+>
 	<div class="form">
 		<TextInput
 			label={t.name}
@@ -123,6 +121,15 @@
 				(editor.autosave.error?.code === 'validation' ? editor.autosave.error.message : undefined)}
 			bind:value={() => shownName, (v) => editor.autosave.edit('name', v)}
 		/>
+		{#if dispute}
+			<FieldDispute
+				label={t.name}
+				theirs={dispute.theirs}
+				onkeep={() => editor.keep('name')}
+				ontake={() => editor.take('name')}
+			/>
+		{/if}
+		{#if editor.saveState !== 'idle'}<div class="save"><SaveIndicator {editor} /></div>{/if}
 		<h3 class="rights">{t.permissions}</h3>
 		<PermissionChecks value={rec.permissions} {resync} ontoggle={toggle} />
 		{#if errors.permissions}<p class="error" role="alert">{errors.permissions}</p>{/if}
@@ -146,7 +153,23 @@
 	onconfirm={remove}
 />
 
+<ConfirmDialog
+	bind:open={exit.confirming}
+	title={ru.save.discardTitle}
+	description={exit.reason}
+	confirmLabel={ru.save.discard}
+	onconfirm={exit.discard}
+/>
+
 <style>
+	.save {
+		display: flex;
+		gap: var(--space-1);
+		align-items: center;
+		font-size: var(--text-sm);
+		color: var(--text-3);
+	}
+
 	.form {
 		display: flex;
 		flex-direction: column;
