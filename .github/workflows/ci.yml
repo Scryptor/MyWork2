@@ -282,7 +282,8 @@ jobs:
     name: ui-e2e (${{ matrix.project }})
     needs: e2e-server
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.project == 'webkit' && 45 || 30 }}
+    # Время всего задания включает подготовку окружения, сборку и загрузку снимков.
+    timeout-minutes: ${{ matrix.project == 'webkit' && 55 || 40 }}
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-noble
       options: --ipc=host

@@ -14,8 +14,11 @@ test.each(['1', undefined])(
 		const servers = [config.webServer].flat();
 		expect(servers.length).toBeGreaterThan(0);
 		for (const server of servers) expect(server?.reuseExistingServer).toBe(false);
-		const trace = config.use?.trace;
-		expect(typeof trace === 'object' ? trace.mode : trace).toBe('retain-on-failure');
+		if (ci) {
+			expect(config.use?.trace).toMatchObject({ mode: 'retain-on-failure', screenshots: false });
+		} else {
+			expect(config.use?.trace).toBe('retain-on-failure');
+		}
 		expect(config.use?.screenshot).toBe('only-on-failure');
 	}
 );
