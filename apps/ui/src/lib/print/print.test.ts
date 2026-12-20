@@ -2,6 +2,7 @@ import { supportReport } from '#lib/support/journal.js';
 import { ru } from '#lib/i18n/ru.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { resetSession } from '#lib/app/session-reset.js';
 import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -726,6 +727,55 @@ describe('printing a batch of orders', () => {
 		{ id: 13, number: '№ 13' }
 	];
 	const sentIds = () => documents.documentPdf.mock.calls.map((c) => c[1].orderId);
+
+	function silentStop(result: Awaited<ReturnType<typeof printBatch>>) {
+		expect(result).toEqual({ sent: 0, failed: [], stopped: true, printer: null });
+		showBatchResult(result);
+		expect(toasts()).toEqual([]);
+	}
+
+	it('пачка не переживает сеанс', async () => {
+		const first = Promise.withResolvers<void>();
+		platform.printPdf.mockReturnValueOnce(first.promise);
+		const running = printBatch('intake_act', ORDERS);
+		await vi.waitFor(() => expect(platform.printPdf).toHaveBeenCalledOnce());
+		resetSession();
+		first.resolve();
+		const result = await running;
+		expect(sentIds()).toEqual([11]);
+		silentStop(result);
+	});
+
+	it('401 завершает пачку', async () => {
+		documents.documentPdf
+			.mockResolvedValueOnce({ blob: new Blob(['%PDF']) })
+			.mockRejectedValueOnce(new ApiError(401, 'unauthenticated', 'Сеанс завершён', null));
+		const result = await printBatch('intake_act', ORDERS);
+		expect(sentIds()).toEqual([11, 12]);
+		silentStop(result);
+	});
+
+	it('после выхода не сообщает об отсутствии принтера', async () => {
+		const printers = Promise.withResolvers<never[]>();
+		platform.listPrinters.mockReturnValueOnce(printers.promise);
+		const running = printBatch('intake_act', ORDERS);
+		resetSession();
+		printers.resolve([]);
+		silentStop(await running);
+	});
+
+	it('не запрашивает документ от имени другого сотрудника после ожидания формата принтера', async () => {
+		const format = Promise.withResolvers<string>();
+		platform.printFormat.mockReturnValueOnce(format.promise);
+		const running = printBatch('intake_act', ORDERS);
+		await settle();
+		expect(platform.printFormat).toHaveBeenCalledOnce();
+		resetSession();
+		format.resolve('pdf');
+		const result = await running;
+		expect(sentIds()).toEqual([]);
+		silentStop(result);
+	});
 
 	it('printBatch sends each order once, in order', async () => {
 		const progress: [number, number][] = [];

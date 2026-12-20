@@ -17,7 +17,7 @@ import {
 	type DocumentTarget,
 	type PdfOptions
 } from '#lib/api/documents.js';
-import { onSessionReset } from '#lib/app/session-reset.js';
+import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -194,6 +194,7 @@ class Preview {
 export const preview = new Preview();
 
 onSessionReset(() => preview.reset());
+onSessionReset(() => stopBatch());
 
 /** The preview of a document; `kinds` — the documents of the same order it can switch to. */
 export function openPreview(
@@ -297,22 +298,27 @@ async function send(
 	kind: DocumentKind,
 	target: DocumentTarget,
 	printer: string,
-	selection?: string,
-	copies = printTarget(kind).copies
+	settings: PrintOptions & { expired?: () => boolean } = {}
 ): Promise<void> {
+	let copies = settings.copies ?? printTarget(kind).copies;
+	const { expired } = settings;
 	// Экземпляры уже сформированы сервером, даже когда они занимают несколько листов.
 	if (kind === 'intake_act' && target.intakeCopies) copies = 1;
 	const { mediaMm } = printTarget(kind);
-	const opts = withPages(documentOptions(kind), selection);
-	if ((await printFormat()) === 'png') {
+	const opts = withPages(documentOptions(kind), settings.pages);
+	const format = await printFormat();
+	if (expired?.()) return;
+	if (format === 'png') {
 		const label = isLabel(kind);
 		const dpi = label ? printerDpi(kind) : await deviceDpi(printer).catch(() => ACT_DPI);
+		if (expired?.()) return;
 		const render = (resolution: number) =>
 			documentPages(kind, target, { ...opts, dpi: resolution, printerDpi: resolution });
 		// Большой акт (например, A3 при 600 dpi) может превысить предел растра.
 		// Повторяем только построение страниц, пока принтер не получал задание.
 		const pages = await render(dpi).catch((error: unknown) => {
 			if (
+				!expired?.() &&
 				!label &&
 				dpi > ACT_DPI &&
 				error instanceof ApiError &&
@@ -322,6 +328,7 @@ async function send(
 				return render(ACT_DPI);
 			throw error;
 		});
+		if (expired?.()) return;
 		await printPages({
 			printer,
 			pagesBase64: pages.pages,
@@ -334,7 +341,9 @@ async function send(
 		return;
 	}
 	const { blob } = await documentPdf(kind, target, opts);
-	await printPdf({ printer, pdfBase64: await base64Of(blob), copies, mediaMm });
+	if (expired?.()) return;
+	const pdfBase64 = await base64Of(blob);
+	if (!expired?.()) await printPdf({ printer, pdfBase64, copies, mediaMm });
 }
 
 const noPrinter = (e: unknown) =>
@@ -408,7 +417,7 @@ async function printOne(
 	sending.add(job);
 	try {
 		const printer = await printerName(printTarget(kind).printer);
-		await send(kind, target, printer, opts.pages, opts.copies);
+		await send(kind, target, printer, opts);
 		toast.show({ message: ru.print.sent(printer), tone: 'success' });
 	} catch (e) {
 		if (noPrinter(e)) {
@@ -510,6 +519,10 @@ export async function printBatch(
 ): Promise<BatchPrintResult> {
 	const result: BatchPrintResult = { sent: 0, failed: [], stopped: false, printer: null };
 	if (batchRunning) return result;
+	const epoch = sessionEpoch();
+	const expired = (e?: unknown) =>
+		epoch !== sessionEpoch() || (e instanceof ApiError && e.code === 'unauthenticated');
+	const ended: BatchPrintResult = { sent: 0, failed: [], stopped: true, printer: null };
 	batchRunning = true;
 	const stopper = new AbortController();
 	const stopped = () => stopper.signal.aborted || opts.signal?.aborted === true;
@@ -520,16 +533,20 @@ export async function printBatch(
 		try {
 			printer = await printerName(printTarget(kind).printer);
 		} catch (e) {
+			if (expired(e)) return ended;
 			if (noPrinter(e)) showNoPrinter(noPrinterText(e));
 			else toast.show({ message: failureText(e), tone: 'danger' });
 			return result;
 		}
+		if (expired()) return ended;
 		result.printer = printer;
 		for (const [i, order] of orders.entries()) {
 			try {
-				await send(kind, { orderId: order.id }, printer);
+				await send(kind, { orderId: order.id }, printer, { expired });
+				if (expired()) return ended;
 				result.sent++;
 			} catch (e) {
+				if (expired(e)) return ended;
 				result.failed.push({ number: order.number, text: failureText(e) });
 			}
 			batch.progress = { done: i + 1, total: orders.length };
@@ -538,6 +555,7 @@ export async function printBatch(
 			} catch {
 				// A broken screen does not stop the sheets.
 			}
+			if (expired()) return ended;
 			if (stopped() && i + 1 < orders.length) {
 				result.stopped = true;
 				break;
