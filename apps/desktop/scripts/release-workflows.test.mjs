@@ -198,3 +198,43 @@ test('каждый workflow ограничивает токен и закреп�
 		}
 	}
 });
+
+test('ключ обновлений доступен только заданиям подписи', () => {
+	const { bundle, sign } = workflow('desktop-release.yml').jobs;
+	assert.doesNotMatch(JSON.stringify(bundle), /secrets\.|desktop-updates/);
+	assert.equal(bundle.environment, 'desktop-unsigned');
+	assert.equal(sign.environment, 'desktop-updates');
+	assert.deepEqual(sign.needs, ['notes','bundle']);
+	assert.equal(sign.name, '${{ matrix.platform }}');
+	assert.equal(sign['runs-on'], 'ubuntu-24.04');
+	assert.match(sign.if, /inputs\.mode == 'draft'/);
+	assert.match(sign.if, /github\.repository == 'Scryptor\/MyWork2'/);
+	assert.match(sign.if, /refs\/heads\/main/);
+	assert.deepEqual(sign.strategy.matrix.platform.slice().sort(), ['linux-x64','windows-x64']);
+	const stage = bundle.steps.find(s => s.id === 'stage');
+	assert.match(stage.run, /update-release\.mjs stage/);
+	for (const platform of sign.strategy.matrix.platform) {
+		assert.equal(bundle.outputs[platform], '${{ steps.stage.outputs.' + platform + ' }}');
+	}
+	const signStep = sign.steps.find(s => s.run?.includes('update-release.mjs sign'));
+	assert.match(signStep.name, /подписать/);
+	assert.equal(signStep.env.PACKAGE_SUMS, '${{ needs.bundle.outputs[matrix.platform] }}');
+	assert.ok(signStep.env.TAURI_SIGNING_PRIVATE_KEY && signStep.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
+	const unsigned = 'mywork-unsigned-${{ matrix.platform }}';
+	assert.ok(bundle.steps.some(s => s.with?.name === unsigned && s.with['retention-days'] === 7));
+	assert.ok(sign.steps.some(s => s.uses?.startsWith('actions/download-artifact@') && s.with.name === unsigned));
+	assert.ok(sign.steps.some(s => s.uses?.startsWith('actions/upload-artifact@') && s.with.name === 'mywork-${{ matrix.platform }}'));
+	for (const file of readdirSync(root).filter(name => /\.ya?ml$/.test(name))) {
+		for (const job of Object.values(workflow(file).jobs)) {
+			if (!JSON.stringify(job).includes('TAURI_SIGNING_PRIVATE_KEY')) continue;
+			assert.equal(job.environment, 'desktop-updates');
+			assert.doesNotMatch(JSON.stringify(job.env ?? {}), /TAURI_SIGNING_PRIVATE_KEY|GH_TOKEN/);
+			for (const step of job.steps) {
+				assert.doesNotMatch(step.run ?? '', /\bcargo\b|tauri\s+(?:build|bundle)|npm run build|npm ci(?!\s+--ignore-scripts)/);
+				if (JSON.stringify(step).includes('TAURI_SIGNING_PRIVATE_KEY')) {
+					assert.doesNotMatch(JSON.stringify(step), /GH_TOKEN/);
+				}
+			}
+		}
+	}
+});

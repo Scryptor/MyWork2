@@ -271,17 +271,18 @@
 - [x] Тест: `apps/desktop/scripts/release-workflows.test.mjs`, «каждый workflow ограничивает токен и закрепляет сторонние действия»: у каждого файла есть `permissions` верхнего уровня, каждое `uses:` вне `actions/` и `./` закреплено 40 шестнадцатеричными цифрами. Сейчас падает на `ci.yml`.
 - [x] Исправление `ci.yml`. В `docs/development/testing.md`, раздел «Зависимости и лицензии», одной строкой указать, как обновлять закреплённые SHA.
 - [x] Коммит: `Закрепить версии сторонних действий CI и права заданий`
-- [ ] Тест: там же «ключ обновлений доступен только заданиям подписи». В задании `bundle` нет `secrets.`, окружение не `desktop-updates`. В каждом задании с `TAURI_SIGNING_PRIVATE_KEY` нет `cargo`, `tauri build`, `tauri bundle`, `npm run build` и `npm ci` без `--ignore-scripts`, а в шаге с ключом нет `GH_TOKEN`. Сейчас падает на `bundle`.
-- [ ] Тесты: `apps/desktop/scripts/update-release.test.mjs`. Ожидание `createUpdaterArtifacts` — `false`. Подготовка фикстуры вызывает `stagePackages`, затем `signPackages`. Случай «не подписывает повторно пакет, изменённый после tauri bundle» проверяет отказ `signPackages` при несовпадении суммы и при лишнем файле.
-- [ ] Исправление: `update-release.mjs`, затем `desktop-release.yml`.
-- [ ] `docs/update-release.md:18`: `desktop-unsigned` используют все сборки Windows и Linux, в том числе для черновика. `docs/update-release.md:27`: закрытый ключ получают только задания подписи на Linux, которые не собирают программу и не выполняют скрипты зависимостей.
-- [ ] Проверки: из `apps/desktop` — `npm ci --ignore-scripts`, `node --test scripts/*.test.mjs`. После push — обычный CI на Windows и Linux.
-- [ ] Коммит: `Подписывать пакеты Windows и Linux в отдельном задании`
+- [x] Тест: там же «ключ обновлений доступен только заданиям подписи». В задании `bundle` нет `secrets.`, окружение не `desktop-updates`. В каждом задании с `TAURI_SIGNING_PRIVATE_KEY` нет `cargo`, `tauri build`, `tauri bundle`, `npm run build` и `npm ci` без `--ignore-scripts`, а в шаге с ключом нет `GH_TOKEN`. Сейчас падает на `bundle`.
+- [x] Тесты: `apps/desktop/scripts/update-release.test.mjs`. Ожидание `createUpdaterArtifacts` — `false`. Подготовка фикстуры вызывает `stagePackages`, затем `signPackages`. Случай «отказывается от подписи при изменении пакета, описи или состава файлов» проверяет отказ `signPackages` при несовпадении суммы и при лишнем файле.
+- [x] Исправление: `update-release.mjs`, затем `desktop-release.yml`.
+- [x] `docs/update-release.md:18`: `desktop-unsigned` используют все сборки Windows и Linux, в том числе для черновика. `docs/update-release.md:27`: закрытый ключ получают только задания подписи на Linux, которые не собирают программу и не выполняют скрипты зависимостей.
+- [x] Проверки: из `apps/desktop` — `npm ci --ignore-scripts`, `node --test scripts/*.test.mjs`.
+- [ ] После push — обычный CI на Windows и Linux.
+- [x] Коммит: `Подписывать пакеты Windows и Linux в отдельном задании`
 
 **Готово, когда** тесты подтверждают, что ключ подписи не попадает в задания со сборкой, а состав файлов выпуска прежний. Настоящая подпись проверяется при ближайшем `draft`; до этого в журнале отметить её как непроверенную.
 
 ## Завершение этапа
 
 - [ ] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` на SQLite и PostgreSQL по `docs/development/testing.md#полный-набор`; `cargo clippy --all-targets -- -D warnings` и `cargo test` из `apps/desktop/src-tauri`; `npm run verify` из `apps/ui`; `node --test scripts/*.test.mjs` из `apps/desktop`.
-- [ ] Сквозные сценарии входа, клиентов и вложений в Chromium и WebKit на свежих сборках.
+- [x] Сквозные сценарии входа, клиентов и вложений в Chromium и WebKit на свежих сборках.
 - [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным (подпись на GitHub до ближайшего `draft`, расход памяти на реальном VPS), ответы владельца по 3.7 и 3.9, напоминание проверить роль «Без прав» в уже перенесённой базе.

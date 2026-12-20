@@ -1,4 +1,4 @@
-// Подписанный выпуск для GitHub. Закрытый ключ остаётся на шаге упаковки и подписи Tauri.
+// Подписанный выпуск для GitHub. Закрытый ключ получают только отдельные задания подписи.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import {
@@ -37,7 +37,7 @@ export function releaseConfig({ repository: repo, ref, sha, tagSha, version, tag
 		'Ожидался тег v<версия Tauri> без метаданных сборки');
 	check(/^[a-f0-9]{40}$/.test(sha) && sha === tagSha, 'Тег и коммит сборки не совпадают');
 	readPublicKey(publicKey);
-	return { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: publicKey } } };
+	return { bundle: { createUpdaterArtifacts: false }, plugins: { updater: { pubkey: publicKey } } };
 }
 
 export async function fileHash(path, algorithm) {
@@ -48,11 +48,11 @@ export async function fileHash(path, algorithm) {
 
 // Tauri использует формат Minisign. Проверяем и пакет (Ed25519 по BLAKE2b-512),
 // и подписанный комментарий, привязывающий пакет к версии из latest.json.
-async function checkedSignature(file, version, key, signedFile = file) {
-	const name = basename(signedFile);
-	const stat = lstatSync(signedFile + '.sig');
+async function checkedSignature(file, version, key) {
+	const name = basename(file);
+	const stat = lstatSync(file + '.sig');
 	check(stat.isFile() && stat.size <= 8192, 'Недопустимый файл подписи ' + name);
-	const encoded = readFileSync(signedFile + '.sig', 'utf8');
+	const encoded = readFileSync(file + '.sig', 'utf8');
 	const [title, data, comment, global] = decode(encoded).toString().trimEnd().split(/\r?\n/);
 	const packet = decode(data);
 	check(title.startsWith('untrusted comment: ') && packet.length === 74 &&
@@ -110,27 +110,50 @@ function packageSize(path) {
 	return stat.size;
 }
 
-// Подпись от tauri bundle привязана к исходному имени. Подписываем заново только
-// пронумерованные копии. В артефакт запуска не попадают исходные файлы и подписи.
-export async function stagePackages({ bundle, output, platform, version, publicKey, env = process.env }) {
+// Для подписи передаём пронумерованные копии. Опись уходит отдельно от файлов.
+export async function stagePackages({ bundle, output, platform, version }) {
+	const items = formats(version)[platform];
+	check(Array.isArray(items), 'Неизвестная платформа');
+	const sums = {};
+	mkdirSync(output);
+	for (const item of items) {
+		const source = join(bundle, item.folder, item.name);
+		const name = item.number + '-' + item.name;
+		const path = join(output, name);
+		packageSize(source);
+		const original = await fileHash(source, 'sha256');
+		copyFileSync(source, path, constants.COPYFILE_EXCL);
+		check(original.equals(await fileHash(path, 'sha256')), 'При копировании изменился файл ' + item.name);
+		sums[name] = original.toString('hex');
+	}
+	return sums;
+}
+
+export async function signPackages({ folder, platform, version, publicKey, sums, env = process.env }) {
 	const items = formats(version)[platform];
 	check(Array.isArray(items), 'Неизвестная платформа');
 	const key = readPublicKey(publicKey);
 	const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
-	mkdirSync(output);
+	const names = items.map(item => item.number + '-' + item.name);
+	const files = readdirSync(folder);
+	check(sums && typeof sums === 'object' && !Array.isArray(sums) &&
+		Object.keys(sums).length === names.length && files.length === names.length &&
+		names.every(name => files.includes(name) && Object.hasOwn(sums, name)), 'Изменился состав пакетов');
+	async function verifyPackage(name) {
+		const path = join(folder, name);
+		packageSize(path);
+		check((await fileHash(path, 'sha256')).toString('hex') === sums[name], 'Изменился пакет ' + name);
+	}
+	// Сверяем всю опись до первой подписи, включая файлы без подписи.
+	for (const name of names) await verifyPackage(name);
 	for (const item of items) {
-		const source = join(bundle, item.folder, item.name);
-		const path = join(output, item.number + '-' + item.name);
-		packageSize(source);
-		copyFileSync(source, path, constants.COPYFILE_EXCL);
-		const original = await fileHash(source, 'sha256');
-		check(original.equals(await fileHash(path, 'sha256')), 'При копировании изменился файл ' + item.name);
 		if (!item.signature) continue;
-		// Проверяем копию по исходной подписи. Для DEB tauri bundle может её не создать.
-		if (item.targets || existsSync(source + '.sig')) await checkedSignature(path, version, key, source);
+		const name = item.number + '-' + item.name;
+		const path = join(folder, name);
 		execFileSync(process.execPath, [tauri, 'signer', 'sign', '--app-version', version, path], {
 			env, stdio: 'ignore'
 		});
+		await verifyPackage(name);
 		await checkedSignature(path, version, key);
 	}
 }
@@ -306,10 +329,18 @@ async function main() {
 		return;
 	}
 	if (process.argv[2] === 'stage') {
-		await stagePackages({
+		const sums = await stagePackages({
 			bundle: join(env.GITHUB_WORKSPACE, 'apps/desktop/src-tauri/target', env.RELEASE_TARGET, 'release/bundle'),
 			output: join(env.RUNNER_TEMP, 'mywork-' + env.RELEASE_PLATFORM),
-			platform: env.RELEASE_PLATFORM, version, publicKey
+			platform: env.RELEASE_PLATFORM, version
+		});
+		appendFileSync(env.GITHUB_OUTPUT, env.RELEASE_PLATFORM + '=' + JSON.stringify(sums) + '\n');
+		return;
+	}
+	if (process.argv[2] === 'sign') {
+		await signPackages({
+			folder: join(env.RUNNER_TEMP, 'mywork-' + env.RELEASE_PLATFORM),
+			platform: env.RELEASE_PLATFORM, version, publicKey, sums: JSON.parse(env.PACKAGE_SUMS)
 		});
 		return;
 	}

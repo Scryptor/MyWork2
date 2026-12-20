@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkNotesFile, prepareDraft, releaseConfig, saveNotes, stagePackages } from './update-release.mjs';
+import { checkNotesFile, prepareDraft, releaseConfig, saveNotes, stagePackages, signPackages } from './update-release.mjs';
 
 const version = '0.1.1-beta.1';
 const tag = 'v' + version;
@@ -44,16 +44,15 @@ before(async () => {
 	publicKey = readFileSync(key + '.pub', 'utf8');
 	signingEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(key, 'utf8') };
 	mkdirSync(root);
-	for (const [platform, name, folder, signature] of files) {
+	for (const [platform, name, folder] of files) {
 		mkdirSync(join(bundle, folder), { recursive: true });
 		const file = join(bundle, folder, name.slice(3));
 		writeFileSync(file, 'Синтетическая сборка ' + platform);
-		if (signature) signer('sign', '--app-version', version, '--private-key-path', key, file);
 	}
 	for (const platform of new Set(files.map(([platform]) => platform))) {
-		await stagePackages({
-			bundle, output: join(root, 'mywork-' + platform), platform, version, publicKey, env: signingEnv
-		});
+		const folder = join(root, 'mywork-' + platform);
+		const sums = await stagePackages({ bundle, output: folder, platform, version });
+		await signPackages({ folder, platform, version, publicKey, sums, env: signingEnv });
 	}
 });
 
@@ -88,7 +87,7 @@ test('изменение заметок после сборки блокируе
 });
 
 test('подпись разрешена только для доверенного коммита с совпадающими SemVer и ключом', () => {
-	assert.equal(config().bundle.createUpdaterArtifacts, true);
+	assert.equal(config().bundle.createUpdaterArtifacts, false);
 	assert.equal(config().plugins.updater.pubkey, publicKey);
 	assert.doesNotThrow(() => config({ version: '0.1.0', tag: 'v0.1.0' }));
 	for (const change of [
@@ -110,18 +109,23 @@ test('нумерует копии пакетов до подписи и сохр
 	}
 });
 
-test('не подписывает повторно пакет, изменённый после tauri bundle', async () => {
-	const [platform, name, folder] = files[1];
-	const source = join(bundle, folder, name.slice(3));
-	const original = readFileSync(source);
-	try {
-		writeFileSync(source, 'Подмена');
-		await assert.rejects(stagePackages({
-			bundle, output: join(dir, 'modified'), platform, version, publicKey, env: signingEnv
-		}), /Подпись не подходит/);
-	} finally {
-		writeFileSync(source, original);
-	}
+test('отказывается от подписи при изменении пакета, описи или состава файлов', async () => {
+	const [platform, name] = files[0];
+	const folder = join(dir, 'modified');
+	const sums = await stagePackages({ bundle, output: folder, platform, version });
+	const sign = (manifest = sums) => signPackages({ folder, platform, version, publicKey, sums: manifest, env: signingEnv });
+	const path = join(folder, name);
+	assert.deepEqual(Object.keys(sums).sort(), [files[3][1], name]);
+	assert.equal(sums[name], createHash('sha256').update(readFileSync(path)).digest('hex'));
+	await assert.rejects(sign({ ...sums, extra: sums[name] }), /состав/i);
+	await assert.rejects(sign({ [name]: sums[name] }), /состав/i);
+	writeFileSync(join(folder, 'extra'), 'лишний файл');
+	await assert.rejects(sign(), /состав/i);
+	rmSync(join(folder, 'extra'));
+	writeFileSync(path, 'Подмена');
+	await assert.rejects(sign(), /изменился/i);
+	// До проверки всех файлов не подписываем даже первый (DEB).
+	assert.throws(() => readFileSync(join(folder, files[3][1] + '.sig')), { code: 'ENOENT' });
 });
 
 test('загружает пронумерованные файлы с русскими названиями и завершает черновик манифестом', async () => {
