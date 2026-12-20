@@ -626,3 +626,60 @@ async fn fallback_without_renderer_has_private_support_detail() {
         );
     }
 }
+
+#[tokio::test]
+async fn code_refusal_support_detail_has_no_field_values() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let name = "ТестоваяСтрокаКлиента";
+        let order = common::create_order(&t, &token, common::new_order(name, "", "A", "B")).await;
+        let id = order["id"].as_i64().unwrap();
+        let mut template = standard(&t, &token, "intake_act").await;
+        template["blocks"].as_array_mut().unwrap().insert(
+            1,
+            json!({"copies":"both","body":{"type":"typst_code","code":r#"#panic(v("client.name"))"#}}),
+        );
+        let preview = t
+            .send(
+                Method::POST,
+                &format!("{BASE}/intake_act/preview"),
+                Some(&token),
+                Some(json!({"template":template,"order_id":id})),
+            )
+            .await;
+        assert_eq!(preview.status, 422, "{}", t.label);
+        assert!(preview.body["diagnostics"].to_string().contains(name));
+        let saved = t
+            .send(
+                Method::PUT,
+                &format!("{BASE}/intake_act"),
+                Some(&token),
+                Some(json!({"template":template,"version":0})),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let printed = t
+            .get(
+                &format!("/api/v1/orders/{id}/documents/intake_act?format=png&dpi=72"),
+                Some(&token),
+            )
+            .await;
+        assert_eq!(printed.status, 200);
+        assert_eq!(printed.headers["x-mw-support-error"], "1");
+        for response in [preview, printed] {
+            let id = response.headers["x-mw-request-id"].to_str().unwrap();
+            let details = t
+                .send(
+                    Method::POST,
+                    "/api/v1/support/diagnostics",
+                    Some(&token),
+                    Some(json!({"request_ids":[id]})),
+                )
+                .await;
+            assert_eq!(details.status, 200);
+            assert!(!details.body.to_string().contains(name), "{}", t.label);
+            let message = details.body["entries"][0]["message"].as_str().unwrap();
+            assert!(message.contains("ошибок в своём коде: 1"), "{message}");
+        }
+    }
+}

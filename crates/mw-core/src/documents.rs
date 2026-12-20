@@ -92,7 +92,8 @@ fn job_limits(max_total_pages: usize) -> JobLimits {
 
 /// Ошибка рендера как ошибка ядра.
 fn docs_error(e: DocsError, kind: DocumentKind) -> CoreError {
-    crate::support::render_failure(kind.as_str(), &e);
+    let summary = docs_error_summary(&e);
+    crate::support::render_failure(kind.as_str(), &summary);
     match e {
         DocsError::Dpi(_) => CoreError::Validation(vec![FieldError::new("dpi", "out_of_range")]),
         DocsError::TooManyPages(_) => {
@@ -130,9 +131,10 @@ fn docs_error(e: DocsError, kind: DocumentKind) -> CoreError {
             kind.as_str()
         )),
         DocsError::NoPages => CoreError::Validation(vec![FieldError::new("pages", "out_of_range")]),
-        e @ (DocsError::Compile(_) | DocsError::BadFileName(_)) => {
-            CoreError::Internal(format!("документ «{}» не построен: {e}", kind.as_str()))
-        }
+        DocsError::Compile(_) | DocsError::BadFileName(_) => CoreError::Internal(format!(
+            "документ «{}» не построен: {summary}",
+            kind.as_str()
+        )),
     }
 }
 
@@ -155,11 +157,7 @@ impl From<CoreError> for JobFailure {
 
 impl std::fmt::Display for JobFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Core(e) => e.fmt(f),
-            Self::Docs(e) => e.fmt(f),
-            Self::NoCodeRenderer => f.write_str("процесс-рендерер не настроен"),
-        }
+        f.write_str(&refusal_summary(self))
     }
 }
 
@@ -209,11 +207,14 @@ impl JobFailure {
 /// (`#panic(v("client.name"))`) или строка любой длины. Ошибки своего кода — их число и места
 /// (блок, строка, знак); остальное — вид отказа; причина недоступности процесса — наша, от пула.
 fn refusal_summary(failure: &JobFailure) -> String {
-    let error = match failure {
-        JobFailure::NoCodeRenderer => return "процесс-рендерер не настроен".to_owned(),
-        JobFailure::Core(_) => return "сбой ограничителя рендера".to_owned(),
-        JobFailure::Docs(error) => error,
-    };
+    match failure {
+        JobFailure::NoCodeRenderer => "процесс-рендерер не настроен".to_owned(),
+        JobFailure::Core(_) => "сбой ограничителя рендера".to_owned(),
+        JobFailure::Docs(error) => docs_error_summary(error),
+    }
+}
+
+fn docs_error_summary(error: &DocsError) -> String {
     match error {
         DocsError::Code(diagnostics) => {
             let places: Vec<String> = diagnostics
@@ -728,8 +729,8 @@ impl Core {
         match self.build(job).await {
             Ok(result) => Ok(DocumentFile::from_job(result, layout)),
             Err(e) if e.is_code_refusal() => {
-                crate::support::render_failure(kind.as_str(), &e);
                 let (kind_name, summary) = (kind.as_str(), refusal_summary(&e));
+                crate::support::render_failure(kind_name, &summary);
                 if e.renderer_missing() {
                     tracing::error!(
                         "документ «{kind_name}» напечатан стандартным шаблоном: свой Typst-код не построен: {summary}"
@@ -1487,10 +1488,12 @@ mod tests {
     };
 
     #[test]
-    fn pdf_and_png_errors_carry_no_document_text() {
+    fn internal_render_errors_carry_no_document_text() {
         for e in [
             DocsError::Pdf(vec!["ЗНАЧЕНИЕ-ИЗ-ЗАКАЗА".into()]),
             DocsError::Png("ЗНАЧЕНИЕ-ИЗ-ЗАКАЗА".into()),
+            DocsError::Compile(vec!["ЗНАЧЕНИЕ-ИЗ-ЗАКАЗА".into()]),
+            DocsError::BadFileName("ЗНАЧЕНИЕ-ИЗ-ЗАКАЗА".into()),
         ] {
             let CoreError::Internal(text) = docs_error(e, DocumentKind::IntakeAct) else {
                 panic!()
