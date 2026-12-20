@@ -40,6 +40,14 @@ pub(in crate::orders) async fn touch(tx: &DatabaseTransaction, id: i64) -> Resul
     touch_where(tx, link::Column::OrderId.eq(id)).await
 }
 
+/// Одна порция правок описаний меняет версии всех затронутых устройств.
+pub(in crate::orders) async fn touch_many(
+    tx: &DatabaseTransaction,
+    ids: &[i64],
+) -> Result<(), CoreError> {
+    touch_where(tx, link::Column::OrderId.is_in(ids.iter().copied())).await
+}
+
 /// Смена вида статуса изменяет список открытых заказов сразу у нескольких устройств.
 pub(in crate::orders) async fn touch_status(
     tx: &DatabaseTransaction,

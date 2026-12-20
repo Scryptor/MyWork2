@@ -1,7 +1,7 @@
 //! Замена значения справочника в заказах, клиентах и позициях склада.
 //!
-//! Каждая изменённая запись проходит обычную правку (`update_order_in` / `update_client_in` /
-//! `update_stock_item_in`): версия, `updated_at`, `search_text`, ключи, срок гарантии и журнал — те
+//! Простые текстовые поля заказов обновляем порциями, остальные — обычной правкой.
+//! Версия, `updated_at`, `search_text`, ключи, срок гарантии и журнал — те
 //! же, что при правке руками, с пометкой «из справочника». Срок гарантии заказа при этом не
 //! меняется: замена, которая дала бы другой срок, отклоняется целиком.
 
@@ -133,6 +133,7 @@ pub(crate) fn replacement<'a>(
 
 /// Правка одной записи: поле, в котором хранится значение справочника этого вида.
 enum FieldPatch {
+    OrderText(String),
     Order(Box<OrderPatch>),
     Client(ClientPatch),
     Stock(StockItemPatch),
@@ -141,54 +142,32 @@ enum FieldPatch {
 /// То же поле, что читает `usage_target(kind)`. Мастер заказа — пользователь: справочник «Мастера»
 /// заказы не меняет (`None`).
 fn field_patch(kind: DictionaryKind, value: String) -> Option<FieldPatch> {
-    let v = Some(value);
     let order = |p: OrderPatch| FieldPatch::Order(Box::new(p));
     Some(match kind {
-        DictionaryKind::DeviceType => order(OrderPatch {
-            device_type: v,
-            ..Default::default()
-        }),
-        DictionaryKind::Brand => order(OrderPatch {
-            brand: v,
-            ..Default::default()
-        }),
-        DictionaryKind::Color => order(OrderPatch {
-            color: v,
-            ..Default::default()
-        }),
-        DictionaryKind::Completeness => order(OrderPatch {
-            completeness: v,
-            ..Default::default()
-        }),
-        DictionaryKind::Condition => order(OrderPatch {
-            device_condition: v,
-            ..Default::default()
-        }),
-        DictionaryKind::Malfunction => order(OrderPatch {
-            malfunction: v,
-            ..Default::default()
-        }),
-        DictionaryKind::WorkDone => order(OrderPatch {
-            work_done: v,
-            ..Default::default()
-        }),
+        DictionaryKind::DeviceType
+        | DictionaryKind::Brand
+        | DictionaryKind::Color
+        | DictionaryKind::Completeness
+        | DictionaryKind::Condition
+        | DictionaryKind::Malfunction
+        | DictionaryKind::WorkDone => FieldPatch::OrderText(value),
         DictionaryKind::Master | DictionaryKind::CashIncome | DictionaryKind::CashExpense => {
             return None;
         }
         DictionaryKind::ClientPart => order(OrderPatch {
-            client_part: Some(v),
+            client_part: Some(Some(value)),
             ..Default::default()
         }),
         DictionaryKind::PartType => FieldPatch::Stock(StockItemPatch {
-            part_type: v,
+            part_type: Some(value),
             ..Default::default()
         }),
         DictionaryKind::Warranty => order(OrderPatch {
-            warranty: v,
+            warranty: Some(value),
             ..Default::default()
         }),
         DictionaryKind::ClientSource => FieldPatch::Client(ClientPatch {
-            source: v,
+            source: Some(value),
             ..Default::default()
         }),
     })
@@ -233,6 +212,7 @@ impl Core {
             .query_all_raw(Statement::from_string(tx.get_database_backend(), sql))
             .await?;
         let mut changed = 0;
+        let mut orders = Vec::new();
         for row in rows {
             let id = row.try_get_by_index::<i64>(0)?;
             let version = row.try_get_by_index::<i64>(1)?;
@@ -258,6 +238,10 @@ impl Core {
                 return Err(crate::dictionaries::closed_error());
             };
             let edited = match patch {
+                FieldPatch::OrderText(value) => {
+                    orders.push((id, value));
+                    continue;
+                }
                 FieldPatch::Order(patch) => {
                     self.update_order_in(tx, actor, id, version, *patch, via)
                         .await?
@@ -277,6 +261,9 @@ impl Core {
             if edited {
                 changed += 1;
             }
+        }
+        if !orders.is_empty() {
+            changed += self.rewrite_order_field(tx, actor, kind, orders).await?;
         }
         Ok(changed)
     }

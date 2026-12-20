@@ -179,6 +179,16 @@ fn apply_price_rules(
     Ok(())
 }
 
+pub(super) fn estimate_range_error(m: &order::Model) -> Option<FieldError> {
+    if let (Some(from), Some(to)) = (m.estimate_from, m.estimate_to)
+        && from > to
+    {
+        Some(FieldError::new("estimate_to", "estimate_range"))
+    } else {
+        None
+    }
+}
+
 fn trimmed(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_owned())
 }
@@ -317,7 +327,7 @@ impl Core {
     }
 
     /// Правка заказа внутри открытой транзакции записи: всё, что делает `update_order`, кроме
-    /// проверки права `orders_edit` и фиксации (замена значения справочника в заказах идёт через
+    /// проверки права `orders_edit` и фиксации (замена текста гарантии и запчасти клиента идёт через
     /// неё же, с пометкой `via`). Возвращает заказ и признак, что запись изменилась.
     pub(crate) async fn update_order_in(
         &self,
@@ -658,10 +668,8 @@ impl Core {
                 errors.push(FieldError::new(field, "out_of_range"));
             }
         }
-        if let (Some(from), Some(to)) = (m.estimate_from, m.estimate_to)
-            && from > to
-        {
-            errors.push(FieldError::new("estimate_to", "estimate_range"));
+        if let Some(error) = estimate_range_error(&m) {
+            errors.push(error);
         }
         if d.changes.contains_key("device_pattern")
             && let Err(message) = validate_pattern(&m.device_pattern)

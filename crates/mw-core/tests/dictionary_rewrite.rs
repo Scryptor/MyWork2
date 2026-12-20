@@ -1489,3 +1489,122 @@ async fn stock_and_orders_can_be_renamed_independently_for_shared_fields() -> Re
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn rename_in_orders_uses_bounded_queries() -> Result<(), CoreError> {
+    use mw_db::entity::{audit_log, order};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use std::collections::HashSet;
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        let sample = order_with(&t, |n| n.brand = "samsung".into()).await;
+        let other = order_with(&t, |n| n.brand = "Apple".into()).await;
+        let mut changed: HashSet<_> = common::copy_orders(&t, sample.id, 1199)
+            .await
+            .into_iter()
+            .collect();
+        changed.insert(sample.id);
+        common::copy_orders(&t, other.id, 1199).await;
+        t.clock.advance(Duration::minutes(10));
+        let id = item_id(&t.core, DictionaryKind::Brand, "Samsung").await;
+        let (writer, log) = common::logged_core(&t).await;
+        log.take();
+        let result = writer
+            .rename_dictionary_item_everywhere(&admin(), id, rename("Samsung Electronics", true))
+            .await?;
+        let count = log.take().len();
+        eprintln!("{} запросов на 1200 замен: {count}", t.label);
+        measurements.push((t.label, count));
+        assert_eq!(result.records_changed, 1200);
+        let orders = order::Entity::find().all(t.core.db()).await?;
+        assert_eq!(orders.len(), 2400);
+        for row in orders {
+            if changed.contains(&row.id) {
+                assert_eq!(row.version, sample.version + 1);
+                assert_eq!(row.updated_at, t.core.now());
+                assert_eq!(row.brand, "Samsung Electronics");
+                assert_eq!(row.brand_key, "samsung electronics");
+                assert!(row.search_text.contains("samsung electronics"));
+            } else {
+                assert_eq!(row.version, other.version);
+                assert_eq!(row.updated_at, other.updated_at);
+                assert_eq!(row.brand, "Apple");
+            }
+        }
+        let history = audit_log::Entity::find()
+            .filter(audit_log::Column::Action.eq("order.updated"))
+            .all(t.core.db())
+            .await?;
+        assert_eq!(history.len(), 1200);
+        for row in history {
+            assert!(changed.remove(&row.order_id.unwrap()));
+            assert_eq!(row.client_id, Some(sample.client_id));
+            assert_eq!(row.summary, "Изменено: бренд (из справочника)");
+            let details: serde_json::Value =
+                serde_json::from_str(row.details.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                details,
+                json!({"changes":{"brand":["samsung","Samsung Electronics"]}})
+            );
+        }
+        assert!(changed.is_empty());
+    }
+    assert!(
+        measurements.iter().all(|(_, n)| *n <= 60),
+        "{measurements:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_rename_preserves_validation_and_device_versions() -> Result<(), CoreError> {
+    use mw_db::entity::{device, order, order_device};
+    use mw_domain::money::Money;
+    use sea_orm::EntityTrait;
+    for t in cores().await {
+        let o = order_with(&t, |_| {}).await;
+        let db = t.core.db();
+        let device_id = order_device::Entity::find_by_id(o.id)
+            .one(db)
+            .await?
+            .unwrap()
+            .device_id;
+        let device_version = async || {
+            device::Entity::find_by_id(device_id.clone())
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap()
+                .version
+        };
+        let version = device_version().await;
+        let id = item_id(&t.core, DictionaryKind::Brand, "Samsung").await;
+        for (price, valid) in [(200, false), (50, true)] {
+            order::ActiveModel {
+                id: Set(o.id),
+                estimate_from: Set(Some(Money::from_rubles(price).kopecks())),
+                estimate_to: Set(Some(Money::from_rubles(100).kopecks())),
+                ..Default::default()
+            }
+            .update(db)
+            .await?;
+            let result = t
+                .core
+                .rename_dictionary_item_everywhere(
+                    &admin(),
+                    id,
+                    rename("Samsung Electronics", true),
+                )
+                .await;
+            if valid {
+                assert_eq!(result?.records_changed, 1);
+                assert_eq!(device_version().await, version + 1);
+            } else {
+                assert_validation(result, &[("estimate_to", "estimate_range")]);
+                assert_eq!(device_version().await, version);
+                assert_eq!(reload(&t, &o).await.version, o.version);
+            }
+        }
+    }
+    Ok(())
+}

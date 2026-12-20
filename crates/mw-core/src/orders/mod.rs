@@ -11,6 +11,7 @@ mod list;
 mod master;
 mod payments;
 mod public_status;
+mod rewrite;
 mod settlement;
 mod summary;
 pub use settlement::{
