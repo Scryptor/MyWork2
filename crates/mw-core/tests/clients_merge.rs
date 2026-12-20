@@ -24,6 +24,56 @@ fn merge(target: &mw_core::Client, sources: &[(i64, i64)]) -> MergeClients {
 }
 
 #[tokio::test]
+async fn merge_bumps_moved_order_and_device_versions() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let target = make_client(&t, "Клиент", &[]).await;
+        let source = make_client(&t, "Клиент повторно", &[]).await;
+        let unchanged = make_order_for(&t, target.id).await;
+        let moved = make_order_for(&t, source.id).await;
+        let deleted = make_order_for(&t, source.id).await;
+        c.delete_order(a, deleted.id, deleted.version).await?;
+        let deleted = c.get_order(a, deleted.id).await?;
+        t.clock.advance(chrono::Duration::minutes(1));
+        c.merge_clients(a, merge(&target, &[(source.id, source.version)]))
+            .await?;
+
+        let after = c.get_order(a, moved.id).await?;
+        assert_eq!(after.client_id, target.id);
+        assert_eq!(after.version, moved.version + 1, "{}", t.label);
+        assert_eq!(after.updated_at, c.now());
+        let (Some(old_device), Some(device)) = (&moved.device, &after.device) else {
+            panic!("У перенесённого заказа должна сохраниться привязка устройства");
+        };
+        assert_eq!(device.device_id, old_device.device_id);
+        assert_eq!(device.device_version, old_device.device_version + 1);
+        let stale = c
+            .update_order(
+                a,
+                moved.id,
+                moved.version,
+                mw_core::OrderPatch {
+                    work_done: Some("Диагностика".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(
+            matches!(stale, Err(CoreError::Conflict { current_version, .. }) if current_version == after.version)
+        );
+        let existing = c.get_order(a, unchanged.id).await?;
+        assert_eq!(existing.version, unchanged.version);
+        assert!(existing.device == unchanged.device);
+        let gone = c.get_order(a, deleted.id).await?;
+        assert_eq!(gone.client_id, target.id);
+        assert_eq!(gone.deleted_at, deleted.deleted_at);
+        assert_eq!(gone.version, deleted.version + 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn merge_moves_orders_merges_phones_and_keeps_snapshots() -> Result<(), CoreError> {
     for t in cores().await {
         let a = t

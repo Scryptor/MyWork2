@@ -285,11 +285,11 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Не менять:** удалённые заказы источников переносятся по-прежнему. Отдельные записи в историю каждого заказа не нужны.
 
-- [ ] Тест `crates/mw-core/tests/order_settlements.rs`, `cancel_buyout_bumps_device_version`, `cores()`: после `CancelBuyout` `device_version` заказа выросла на 1.
-- [ ] Тест `crates/mw-core/tests/clients_merge.rs`, `merge_bumps_moved_order_and_device_versions`, `cores()`: после объединения версии перенесённого заказа и его устройства выросли, правка `work_done` со старой версией → `Conflict`, заказ клиента-цели сохранил версию.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --test order_settlements --test clients_merge --test devices`.
-- [ ] Коммит: `Повышать версии устройств и заказов при отмене выкупа и объединении клиентов`
+- [x] Тест `crates/mw-core/tests/order_settlements.rs`, `cancel_buyout_bumps_device_version`, `cores()`: после `CancelBuyout` `device_version` заказа выросла на 1.
+- [x] Тест `crates/mw-core/tests/clients_merge.rs`, `merge_bumps_moved_order_and_device_versions`, `cores()`: после объединения версии перенесённого заказа и его устройства выросли, правка `work_done` со старой версией → `Conflict`, заказ клиента-цели сохранил версию.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --test order_settlements --test clients_merge --test devices`.
+- [x] Коммит: `Повышать версии устройств и заказов при отмене выкупа и объединении клиентов`
 
 **Готово, когда** устаревшая карточка заказа или устройства получает конфликт версии после обоих действий.
 

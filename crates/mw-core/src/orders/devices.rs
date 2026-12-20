@@ -3,6 +3,7 @@ pub(in crate::orders) mod warranty;
 pub use warranty::WarrantyDecision;
 mod change;
 mod read;
+pub(crate) use change::touch_clients;
 pub use change::{DeviceAction, DeviceChange};
 pub(super) use change::{touch, touch_status};
 pub use read::{

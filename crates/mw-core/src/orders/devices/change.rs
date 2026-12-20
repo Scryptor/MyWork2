@@ -59,6 +59,25 @@ pub(in crate::orders) async fn touch_status(
     .await
 }
 
+/// Перенос заказов при объединении клиентов меняет владельца в истории устройства.
+/// Подзапрос нужен до переноса, пока у заказов ещё стоят номера клиентов-источников.
+pub(crate) async fn touch_clients(
+    tx: &DatabaseTransaction,
+    client_ids: &[i64],
+) -> Result<(), CoreError> {
+    touch_where(
+        tx,
+        link::Column::OrderId.in_subquery(
+            Query::select()
+                .column(order::Column::Id)
+                .from(order::Entity)
+                .and_where(order::Column::ClientId.is_in(client_ids.iter().copied()))
+                .to_owned(),
+        ),
+    )
+    .await
+}
+
 async fn touch_where(tx: &DatabaseTransaction, selected: Expr) -> Result<(), CoreError> {
     device::Entity::update_many()
         .col_expr(

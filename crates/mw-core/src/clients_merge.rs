@@ -226,8 +226,14 @@ impl Core {
         .await?;
         write_phones(&tx, target.id, &phones).await?;
 
+        crate::orders::touch_clients(&tx, &source_ids).await?;
         let moved = order::Entity::update_many()
             .col_expr(order::Column::ClientId, Expr::value(target.id))
+            .col_expr(order::Column::UpdatedAt, Expr::value(now))
+            .col_expr(
+                order::Column::Version,
+                Expr::col(order::Column::Version).add(1),
+            )
             .filter(order::Column::ClientId.is_in(source_ids.clone()))
             .exec(&tx)
             .await?

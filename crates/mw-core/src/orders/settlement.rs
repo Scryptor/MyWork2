@@ -351,6 +351,7 @@ async fn cancel_buyout(
         .filter(C::Id.eq(m.id))
         .exec(tx)
         .await?;
+    super::devices::touch(tx, m.id).await?;
     super::payments::restage_payments(tx, m.id).await
 }
 

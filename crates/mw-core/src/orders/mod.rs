@@ -22,6 +22,7 @@ mod types;
 mod update;
 
 pub use comments::{NewOrderComment, OrderComment};
+pub(crate) use devices::touch_clients;
 pub use devices::{
     DeviceAction, DeviceChange, DeviceFilter, DeviceHistory, DeviceReference, DeviceSelection,
     DeviceSummary, DeviceVisit, DeviceVisitDetails, DeviceWarranty, WarrantyDecision,

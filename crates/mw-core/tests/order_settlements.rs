@@ -232,6 +232,39 @@ async fn positive_balance_requires_a_decision() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn cancel_buyout_bumps_device_version() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let issued = common::settlements::buyout(c, Money::ZERO).await?;
+        let device = issued.device.as_ref().unwrap();
+        let back = c
+            .resolve_order_settlement(
+                &admin(),
+                issued.id,
+                issued.version,
+                SettlementRequest {
+                    kind: SettlementAction::CancelBuyout,
+                    reason: "Отказ от выкупа".into(),
+                    amount: None,
+                    expected_paid: Money::ZERO,
+                    expected_decision: issued.settlement.as_ref().unwrap().decision_id,
+                },
+            )
+            .await?;
+        let after = back.device.as_ref().unwrap();
+        assert_eq!(after.device_id, device.device_id);
+        assert_eq!(
+            after.device_version,
+            device.device_version + 1,
+            "{}",
+            t.label
+        );
+        assert!(c.get_order(&admin(), issued.id).await?.device == back.device);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn buyout_requires_closed_service_and_only_explicit_cancellation_reopens_it()
 -> Result<(), CoreError> {
     for t in cores().await {
