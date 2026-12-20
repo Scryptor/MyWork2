@@ -482,6 +482,7 @@ async fn open_mode_leaves_received_by_empty() -> Result<(), CoreError> {
                 &Actor::unrestricted("Без входа"),
                 NewOrder {
                     prepayment: Money::from_rubles(100),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )
@@ -516,6 +517,7 @@ async fn priced(t: &TestCore) -> Order {
             &admin(),
             NewOrder {
                 prepayment: Money::from_rubles(500),
+                request_key: Some(uuid::Uuid::new_v4().to_string()),
                 ..sample_new_order()
             },
         )
@@ -930,6 +932,7 @@ async fn cash_permission_is_separate_from_order_editing() -> Result<(), CoreErro
                 &editor,
                 NewOrder {
                     prepayment: Money::from_rubles(10),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )
@@ -980,6 +983,7 @@ async fn receipts_follow_payment_day_and_preserve_missing_methods() -> Result<()
                 &who,
                 NewOrder {
                     prepayment: Money::from_rubles(10),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     payment_method: Some(Cash),
                     payment_time: Some(time),
                     ..sample_new_order()

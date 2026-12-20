@@ -201,6 +201,7 @@ async fn delete_checks_payment_and_parts_even_when_order_version_did_not_change(
         let token = t.admin_token().await;
         let mut input = new_order("Тестов", "", "Телефон", "А");
         input["prepayment"] = json!(50_000);
+        input["request_key"] = json!("delete-prepaid-intake");
         let order = create_order(&t, &token, input).await;
         let base = format!("/api/v1/orders/{}", order["id"]);
         let remove = async |query: &str| {
@@ -252,6 +253,7 @@ async fn intake_and_read() {
         let token = t.admin_token().await;
         let mut body = new_order("Пётр Иванов", "+7 921 123-45-67", "Samsung", "A52");
         body["prepayment"] = json!(200_000);
+        body["request_key"] = json!("prepaid-intake");
         let o = create_order(&t, &token, body).await;
         let id = o["id"].as_i64().unwrap();
         assert_eq!(

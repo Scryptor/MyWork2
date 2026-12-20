@@ -186,6 +186,7 @@ async fn intake_creates_client_order_barcode_and_audit() -> Result<(), CoreError
                 &actor_with(&[Permission::OrdersCreate, Permission::Cash]),
                 NewOrder {
                     prepayment: Money::from_rubles(2000),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )
@@ -335,6 +336,7 @@ async fn negative_money_is_rejected() -> Result<(), CoreError> {
         };
         let too_much = NewOrder {
             prepayment: Money::from_kopecks(MAX_PAYMENT.kopecks() + 1),
+            request_key: Some(uuid::Uuid::new_v4().to_string()),
             ..sample_new_order()
         };
         assert_validation(
@@ -383,6 +385,46 @@ async fn create_order_is_idempotent_by_request_key() -> Result<(), CoreError> {
                 )
                 .await,
             &[("request_key", "invalid")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepaid_intake_requires_request_key() -> Result<(), CoreError> {
+    use mw_db::entity::{cash_entry, order, order_payment};
+    use sea_orm::PaginatorTrait;
+
+    for t in cores().await {
+        let c = &t.core;
+        let mut new = NewOrder {
+            prepayment: Money::from_rubles(100),
+            request_key: None,
+            ..sample_new_order()
+        };
+        let clerk = actor_with(&[Permission::OrdersCreate]);
+        assert!(matches!(
+            c.create_order(&clerk, new.clone()).await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert_validation(
+            c.create_order(&admin(), new.clone()).await,
+            &[("request_key", "required")],
+        );
+        assert_eq!(order::Entity::find().count(c.db()).await?, 0, "{}", t.label);
+        assert_eq!(cash_entry::Entity::find().count(c.db()).await?, 0);
+        new.request_key = Some("prepaid-intake".into());
+        let created = c.create_order(&admin(), new.clone()).await?;
+        let repeated = c.create_order(&admin(), new).await?;
+        assert_eq!(repeated.id, created.id);
+        assert_eq!(order::Entity::find().count(c.db()).await?, 1);
+        assert_eq!(order_payment::Entity::find().count(c.db()).await?, 1);
+        assert_eq!(cash_entry::Entity::find().count(c.db()).await?, 1);
+        assert_eq!(
+            c.list_order_payments(&admin(), created.id)
+                .await?
+                .prepayment,
+            Money::from_rubles(100)
         );
     }
     Ok(())

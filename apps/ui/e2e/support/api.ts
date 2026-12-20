@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { Attachment } from '$api/Attachment';
@@ -128,6 +129,7 @@ export async function createOrder(
 		request_key: null,
 		...rest
 	};
+	if (body.prepayment > 0) body.request_key ??= randomUUID();
 	return json<Order>(await request.post('/api/v1/orders', { data: body }));
 }
 

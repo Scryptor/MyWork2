@@ -572,6 +572,7 @@ async fn priced_order(
                 brand: brand.into(),
                 master_user_id: Some(master.id),
                 prepayment: Money::from_rubles(1000),
+                request_key: Some(uuid::Uuid::new_v4().to_string()),
                 ..sample_new_order()
             },
         )

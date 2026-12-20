@@ -12,6 +12,7 @@ async fn inconsistent_cash_payment_is_reported_without_repair() {
         let dir = tempfile::tempdir().unwrap();
         let mut order = sample_new_order();
         order.prepayment = Money::from_rubles(100);
+        order.request_key = Some(uuid::Uuid::new_v4().to_string());
         t.core.create_order(&admin(), order).await.unwrap();
         verify(t.core.db(), dir.path()).await.unwrap();
         t.core
@@ -35,6 +36,7 @@ async fn inconsistent_prepayment_is_reported_without_repair() {
         let dir = tempfile::tempdir().unwrap();
         let mut order = sample_new_order();
         order.prepayment = Money::from_rubles(100);
+        order.request_key = Some(uuid::Uuid::new_v4().to_string());
         let id = t.core.create_order(&admin(), order).await.unwrap().id;
         verify(t.core.db(), dir.path()).await.unwrap();
         // Имитируем рассогласование в синтетической базе.

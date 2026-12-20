@@ -1403,6 +1403,7 @@ async fn restored_cash_keeps_refund_reversal_and_replay_keys() -> Result<(), Cor
         let actor = admin();
         let mut new = sample_new_order();
         new.prepayment = rub(500);
+        new.request_key = Some(uuid::Uuid::new_v4().to_string());
         new.payment_method = Some(PaymentMethod::Cash);
         let id = core.create_order(&actor, new).await?.id;
         let filter = CashFilter::default();

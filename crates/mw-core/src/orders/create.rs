@@ -81,6 +81,11 @@ impl Core {
         }
         if new.prepayment > Money::ZERO {
             actor.require(Permission::Cash)?;
+            if new.request_key.is_none() {
+                return Err(CoreError::Validation(vec![FieldError::required(
+                    "request_key",
+                )]));
+            }
         }
         for (field, key) in [
             ("request_key", &new.request_key),

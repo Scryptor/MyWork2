@@ -1612,6 +1612,7 @@ mod tests {
                         model: "Тест".into(),
                         malfunction: "Не включается".into(),
                         prepayment: Money::from_rubles(500),
+                        request_key: Some(uuid::Uuid::new_v4().to_string()),
                         ..Default::default()
                     },
                 )
@@ -1865,6 +1866,7 @@ mod tests {
                         model: "Тест".into(),
                         malfunction: "Не включается".into(),
                         prepayment: Money::from_rubles(500),
+                        request_key: Some(uuid::Uuid::new_v4().to_string()),
                         ..Default::default()
                     },
                 )
@@ -2000,6 +2002,7 @@ mod tests {
                 estimate_from: Some(Money::from_rubles(1000)),
                 estimate_to: Some(Money::from_rubles(2500)),
                 prepayment: Money::from_rubles(500),
+                request_key: Some(uuid::Uuid::new_v4().to_string()),
                 warranty: "93 дня".into(),
                 ..Default::default()
             };

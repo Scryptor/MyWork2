@@ -204,10 +204,10 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Решение.** После проверки права `Cash` при `prepayment > 0` и `request_key = None` вернуть `FieldError::required("request_key")`, как для гарантийного приёма. Приём без предоплаты ключа не требует. Тип поля не меняется, в описание поля добавить новое условие.
 
-- [ ] Тест `crates/mw-core/tests/orders_create.rs`, `prepaid_intake_requires_request_key`, `cores()`: предоплата 100 ₽ без ключа → ошибка `request_key`/`required`, заказов и строк кассы нет; с ключом повтор возвращает тот же заказ и одну предоплату.
-- [ ] Исправление и контракт. Помощники `create_order_with` (`crates/mw-core/tests/common/mod.rs`) и `createOrder` (`apps/ui/e2e/support/api.ts`) сами ставят уникальный ключ, если есть предоплата и ключ не задан. Остальным тестам с предоплатой задать разные ключи явно.
-- [ ] Проверки: `cargo test -p mw-core`, `cargo test -p mw-api`.
-- [ ] Коммит: `Требовать ключ запроса при приёме с предоплатой`
+- [x] Тест `crates/mw-core/tests/orders_create.rs`, `prepaid_intake_requires_request_key`, `cores()`: предоплата 100 ₽ без ключа → ошибка `request_key`/`required`, заказов и строк кассы нет; с ключом повтор возвращает тот же заказ и одну предоплату.
+- [x] Исправление и контракт. Помощники `create_order_with` (`crates/mw-core/tests/common/mod.rs`) и `createOrder` (`apps/ui/e2e/support/api.ts`) сами ставят уникальный ключ, если есть предоплата и ключ не задан. Остальным тестам с предоплатой задать разные ключи явно.
+- [x] Проверки: `cargo test -p mw-core`, `cargo test -p mw-api`.
+- [x] Коммит: `Требовать ключ запроса при приёме с предоплатой`
 
 **Готово, когда** заказ с предоплатой нельзя создать запросом, который небезопасно повторить.
 

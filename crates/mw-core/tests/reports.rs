@@ -1033,6 +1033,7 @@ async fn debts_are_positive_balances_of_issued_orders_grouped_by_client_id() -> 
                     NewOrder {
                         client,
                         prepayment: if i == 0 { rub(200) } else { Money::ZERO },
+                        request_key: Some(uuid::Uuid::new_v4().to_string()),
                         ..sample_new_order()
                     },
                 )
@@ -1158,6 +1159,7 @@ async fn price_rules_follow_price_but_snapshot_the_client_at_intake() -> Result<
         let new = || NewOrder {
             client: ClientRef::Existing(c.id),
             prepayment: rub(100),
+            request_key: Some(uuid::Uuid::new_v4().to_string()),
             ..sample_new_order()
         };
         let o = core.create_order(&a, new()).await?;

@@ -239,6 +239,7 @@ async fn buyout_requires_closed_service_and_only_explicit_cancellation_reopens_i
         let a = admin();
         let mut new = common::sample_new_order();
         new.prepayment = rub(500);
+        new.request_key = Some(uuid::Uuid::new_v4().to_string());
         let o = c.create_order(&a, new).await?;
         let master = common::make_master(c, "Специалист").await;
         let mut req = common::settlements::buyout_request(rub(800), Some(master));

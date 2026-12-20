@@ -772,6 +772,9 @@ pub async fn service_point_id_by_name(core: &Core, name: &str) -> i64 {
 pub async fn create_order_with(t: &TestCore, tweak: impl FnOnce(&mut NewOrder)) -> mw_core::Order {
     let mut n = sample_new_order();
     tweak(&mut n);
+    if n.prepayment > mw_domain::money::Money::ZERO && n.request_key.is_none() {
+        n.request_key = Some(uuid::Uuid::new_v4().to_string());
+    }
     t.core.create_order(&admin(), n).await.unwrap()
 }
 

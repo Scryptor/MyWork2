@@ -108,6 +108,7 @@ async fn intake_act_prints_the_order_its_client_and_the_firm() -> Result<(), Cor
                 NewOrder {
                     serial: "SN-1".into(),
                     prepayment: Money::from_rubles(1500),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..order_with_client(&["8 (921) 123 45 67", "123456"])
                 },
             )
@@ -359,6 +360,7 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
                 &admin(),
                 NewOrder {
                     prepayment: Money::from_rubles(1500),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )
@@ -667,6 +669,7 @@ async fn a_blank_or_padded_currency_symbol_prints_as_the_interface_shows_it()
                 &admin(),
                 NewOrder {
                     prepayment: Money::from_rubles(1500),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )
@@ -1891,6 +1894,7 @@ async fn issue_act_due_ignores_the_payment_at_issue() -> Result<(), CoreError> {
                 &admin(),
                 NewOrder {
                     prepayment: Money::from_rubles(1500),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     ..sample_new_order()
                 },
             )

@@ -269,7 +269,8 @@ pub struct NewOrder {
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
     pub attachment_draft: Option<String>,
-    /// Ключ попытки приёма: повтор с тем же ключом возвращает уже созданный заказ.
+    /// Ключ попытки приёма обязателен при предоплате или обращении по гарантии.
+    /// Повтор с тем же ключом возвращает уже созданный заказ.
     #[serde(deserialize_with = "crate::patch::required_nullable")]
     #[schema(required = true)]
     pub request_key: Option<String>,

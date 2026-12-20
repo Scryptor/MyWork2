@@ -68,6 +68,7 @@ async fn cash_authorization_validation_and_export() {
         for (i, n) in [5535000, 800000].into_iter().enumerate() {
             let mut input = new_order("Пример", "", "Тест", "Макет");
             input["prepayment"] = json!(n);
+            input["request_key"] = json!(format!("cash-intake-{i}"));
             input["payment_method"] = json!("cash");
             input["payment_point_id"] = json!(0);
             let order = create_order(&t, &full, input).await;
@@ -161,6 +162,7 @@ async fn empty_filters_select_only_entries_without_category_or_employee() {
         );
         let mut input = new_order("Клиент", "", "Тест", "Макет");
         input["prepayment"] = json!(8500);
+        input["request_key"] = json!("anonymous-intake");
         input["payment_method"] = json!("cash");
         create_order(&t, &token, input).await;
         let all = t.get(BOOK, Some(&token)).await.body;

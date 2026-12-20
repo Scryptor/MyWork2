@@ -40,6 +40,7 @@ pub async fn waive_balance(core: &Core) -> Result<Order, CoreError> {
     let rub = Money::from_rubles;
     let mut new = sample_new_order();
     new.prepayment = rub(500);
+    new.request_key = Some(uuid::Uuid::new_v4().to_string());
     new.master_user_id = Some(make_master(core, "Мастер ремонта").await);
     let order = core.create_order(&admin(), new).await?;
     let order = core

@@ -186,6 +186,7 @@ async fn payments_keep_their_point() -> Result<(), CoreError> {
                 &a,
                 NewOrder {
                     prepayment: rub(100),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     master_user_id: Some(common::make_master(c, "Мастер ремонта").await),
                     payment_method: Some(Cash),
                     ..sample_new_order()
@@ -389,6 +390,7 @@ async fn invalid_commands_leave_no_journal_or_movement() -> Result<(), CoreError
                 &a,
                 NewOrder {
                     prepayment: rub(100),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     payment_point_id: Some(888),
                     ..sample_new_order()
                 },
@@ -419,6 +421,7 @@ async fn partial_refund_and_reversal() -> Result<(), CoreError> {
                 &a,
                 NewOrder {
                     prepayment: rub(1000),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     payment_method: Some(Cash),
                     ..sample_new_order()
                 },
@@ -615,6 +618,7 @@ async fn payment_with_no_method_cannot_be_refunded_as_cash() -> Result<(), CoreE
                 &a,
                 NewOrder {
                     prepayment: rub(500),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     payment_method: None,
                     ..sample_new_order()
                 },
@@ -668,6 +672,7 @@ async fn carried_balances_separate_network_methods_and_both_sides_of_transfers()
             &a,
             NewOrder {
                 prepayment: rub(75),
+                request_key: Some(uuid::Uuid::new_v4().to_string()),
                 ..sample_new_order()
             },
         )
@@ -890,6 +895,7 @@ async fn archived_default_payment_point_needs_an_active_replacement() -> Result<
                 &a,
                 NewOrder {
                     prepayment: rub(100),
+                    request_key: Some(uuid::Uuid::new_v4().to_string()),
                     payment_method: Some(Cash),
                     service_point_id: Some(p),
                     ..sample_new_order()
