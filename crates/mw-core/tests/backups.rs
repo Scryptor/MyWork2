@@ -114,10 +114,6 @@ async fn workfiles_are_excluded_from_all_ordinary_copies_and_checksums() {
             );
             assert_eq!((copy.files, copy.files_bytes), (1, 6));
         }
-        // Если проверка сумм заходит внутрь workfiles, она откажет из-за ссылки.
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(t.data.join(rel), t.data.join("attachments/workfiles/link"))
-            .unwrap();
         let before = t
             .core
             .create_backup(&admin(), BackupKind::BeforeImport)

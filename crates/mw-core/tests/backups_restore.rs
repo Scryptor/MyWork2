@@ -1504,3 +1504,38 @@ async fn regular_copies_keep_accepted_order_files_left_in_drafts() -> Result<(),
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn explorer_files_do_not_damage_a_copy() -> Result<(), CoreError> {
+    use std::fs;
+    for old in [false, true] {
+        for env in envs().await {
+            if !env.sqlite() {
+                refusal(&env).await;
+                continue;
+            }
+            let (core, db) = env.open().await;
+            let file = "attachments/orders/1/a.pdf";
+            fs::create_dir_all(env.data.join("attachments/orders/1")).unwrap();
+            fs::write(env.data.join(file), b"order").unwrap();
+            let copy = core.create_backup(&admin(), BackupKind::Manual).await?;
+            let dir = env.backups().join(&copy.name);
+            fs::write(dir.join("attachments/orders/1/Thumbs.db"), b"old").unwrap();
+            if old {
+                let manifest = dir.join("mywork-backup.json");
+                let mut m: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+                m["files"] = 2.into();
+                m["files_bytes"] = 8.into();
+                fs::write(&manifest, serde_json::to_vec(&m).unwrap()).unwrap();
+            } else {
+                fs::write(dir.join("attachments/orders/1/desktop.ini"), b"new").unwrap();
+            }
+            core.request_restore(&admin(), &copy.name).await?;
+            close(core, db).await;
+            assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+            assert_eq!(fs::read(env.data.join(file)).unwrap(), b"order");
+        }
+    }
+    Ok(())
+}

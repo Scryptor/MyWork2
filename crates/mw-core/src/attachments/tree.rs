@@ -19,14 +19,31 @@ const DRAFTS_DIR: &str = "drafts";
 
 pub(crate) const WORKFILES: &str = "workfiles";
 
-/// Отбор действует только на верхнем уровне attachments. В готовом пакете
-/// могут лежать и сохранённые снимки из drafts. Сами рабочие папки включаются
-/// по отдельному выбору, одинаковому при копировании, подсчёте и сверке.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Root {
+    Live,
+    Stored,
+    Package,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Directory,
+    File,
+    Explorer,
+}
+
+pub(crate) fn explorer_file(name: &str) -> bool {
+    name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("thumbs.db")
+}
+
+/// Выбор служебных папок относится только к корню attachments. Правило подсчёта
+/// файлов Проводника и проверка ссылок сохраняются на всех уровнях.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Scope {
-    drafts: bool,
-    import: bool,
+    root: Root,
     workfiles: bool,
+    exact: bool,
 }
 
 impl Scope {
@@ -34,34 +51,81 @@ impl Scope {
 
     pub(crate) const fn live(workfiles: bool) -> Self {
         Self {
-            drafts: false,
-            import: false,
+            root: Root::Live,
             workfiles,
+            exact: false,
         }
     }
 
     /// В готовой копии в drafts могут лежать снимки принятых заказов.
     pub(crate) const fn stored(workfiles: bool) -> Self {
         Self {
-            drafts: true,
+            root: Root::Stored,
             ..Self::live(workfiles)
         }
     }
 
     pub(crate) const fn package(workfiles: bool) -> Self {
         Self {
-            drafts: true,
-            import: true,
-            workfiles,
+            root: Root::Package,
+            ..Self::live(workfiles)
         }
     }
 
-    fn skips(self, name: &str, is_dir: bool) -> bool {
-        (!self.workfiles && name.eq_ignore_ascii_case(WORKFILES))
-            || (is_dir
-                && ((!self.drafts && name == DRAFTS_DIR)
-                    || (!self.import && name.starts_with(".import-"))))
-            || (!is_dir && name == ".DS_Store")
+    /// Совместимость с прежними суммами и строгая проверка перед заменой папки.
+    pub(crate) const fn exact(self) -> Self {
+        Self {
+            exact: true,
+            ..self
+        }
+    }
+
+    fn nested(self) -> Self {
+        Self {
+            exact: self.exact,
+            ..Self::ALL
+        }
+    }
+
+    fn entry(self, entry: &std::fs::DirEntry) -> std::io::Result<Option<(String, Entry)>> {
+        let Ok(name) = entry.file_name().into_string() else {
+            return if self.exact {
+                Err(Error::other("не удалось прочитать имя вложения"))
+            } else {
+                Ok(None)
+            };
+        };
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if !self.exact && (e.kind() == ErrorKind::NotFound || explorer_file(&name)) => {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        if (!self.workfiles && name.eq_ignore_ascii_case(WORKFILES))
+            || (kind.is_dir()
+                && ((self.root == Root::Live && name == DRAFTS_DIR)
+                    || (self.root != Root::Package && name.starts_with(".import-"))))
+            || (!kind.is_dir() && name == ".DS_Store")
+        {
+            return Ok(None);
+        }
+        let item = if kind.is_dir() {
+            Entry::Directory
+        } else if kind.is_file() {
+            if !self.exact && explorer_file(&name) {
+                Entry::Explorer
+            } else {
+                Entry::File
+            }
+        } else if self.exact {
+            return Err(Error::other(
+                "вместо вложения обнаружена ссылка или специальный файл",
+            ));
+        } else {
+            return Ok(None);
+        };
+        Ok(Some((name, item)))
     }
 }
 
@@ -135,25 +199,35 @@ fn walk(
     for entry in entries {
         check_cancel(cancel)?;
         let entry = entry?;
-        let name = entry.file_name();
-        let Some(text) = name.to_str() else { continue };
-        let Ok(kind) = entry.file_type() else {
+        let Some((name, kind)) = scope.entry(&entry)? else {
             continue;
         };
-        if scope.skips(text, kind.is_dir()) {
-            continue;
-        }
         let from = entry.path();
         let to = dst.join(&name);
-        if kind.is_dir() {
+        if kind == Entry::Directory {
             let sub_link = link.map(|l| l.join(&name));
-            walk(&from, &to, sub_link.as_deref(), Scope::ALL, cancel, stats)?;
-        } else if kind.is_file() {
+            walk(
+                &from,
+                &to,
+                sub_link.as_deref(),
+                scope.nested(),
+                cancel,
+                stats,
+            )?;
+        } else if kind == Entry::Explorer {
+            // Импортированные файлы с такими именами могут быть нужны базе.
+            // Служебные файлы Проводника бывают заняты, на них не делаем жёстких ссылок.
+            if std::fs::copy(&from, &to).is_err() {
+                let _ = std::fs::remove_file(to);
+            }
+        } else {
             let size = match entry.metadata() {
                 Ok(m) => m.len(),
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
+            #[cfg(test)]
+            tests::grow_before_copy(&from);
             let linked = link.is_some_and(|l| try_link(&l.join(&name), &from, &to, size));
             if !linked {
                 match std::fs::copy(&from, &to) {
@@ -164,7 +238,7 @@ fn walk(
                 }
             }
             stats.files += 1;
-            stats.bytes += size;
+            stats.bytes += std::fs::metadata(&to)?.len();
         }
     }
     Ok(())
@@ -204,9 +278,9 @@ pub(crate) fn tree_digest(root: &Path, workfiles: bool) -> std::io::Result<Strin
     digest(root, Scope::live(workfiles))
 }
 
-/// Все вложения, вошедшие в подготовленную копию.
+/// Строгая сверка перед заменой папки. Пропущенная ссылка не должна разрешать удаление.
 pub(crate) fn package_digest(root: &Path) -> std::io::Result<String> {
-    digest(root, Scope::ALL)
+    digest(root, Scope::ALL.exact())
 }
 
 /// При замене отдельной папки (например, orders) вложенные drafts и .import-*
@@ -218,29 +292,20 @@ pub(crate) fn digest(root: &Path, scope: Scope) -> std::io::Result<String> {
         let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
-            let name = entry.file_name();
-            let text = name
-                .to_str()
-                .ok_or_else(|| Error::other("не удалось прочитать имя вложения"))?;
-            let kind = entry.file_type()?;
-            if scope.skips(text, kind.is_dir()) {
+            let Some((text, kind)) = scope.entry(&entry)? else {
                 continue;
-            }
-            if kind.is_dir() {
+            };
+            if kind == Entry::Directory {
                 digest.update(b"dir\0");
                 digest.update(text.as_bytes());
                 digest.update([0]);
-                walk(&entry.path(), Scope::ALL, digest)?;
+                walk(&entry.path(), scope.nested(), digest)?;
                 digest.update(b"end\0");
-            } else if kind.is_file() {
+            } else if kind == Entry::File {
                 digest.update(b"file\0");
                 digest.update(text.as_bytes());
                 digest.update([0]);
                 digest.update(file_digest(&entry.path())?.as_bytes());
-            } else {
-                return Err(Error::other(
-                    "вместо вложения обнаружена ссылка или специальный файл",
-                ));
             }
         }
         Ok(())
@@ -267,21 +332,14 @@ pub(crate) fn count(dir: &Path, scope: Scope) -> (u64, u64) {
     };
     let (mut files, mut bytes) = (0, 0);
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
+        let Ok(Some((_, kind))) = scope.entry(&entry) else {
             continue;
         };
-        if entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| scope.skips(name, kind.is_dir()))
-        {
-            continue;
-        }
-        if kind.is_dir() {
-            let (f, b) = count(&entry.path(), Scope::ALL);
+        if kind == Entry::Directory {
+            let (f, b) = count(&entry.path(), scope.nested());
             files += f;
             bytes += b;
-        } else if kind.is_file() {
+        } else if kind == Entry::File {
             files += 1;
             bytes += entry.metadata().map_or(0, |m| m.len());
         }
@@ -292,6 +350,98 @@ pub(crate) fn count(dir: &Path, scope: Scope) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        static GROW: std::cell::RefCell<Option<std::path::PathBuf>> = const {std::cell::RefCell::new(None)};
+    }
+
+    pub(super) fn grow_before_copy(path: &Path) {
+        GROW.with_borrow_mut(|file| {
+            if file.as_deref() == Some(path) {
+                file.take();
+                std::fs::write(path, b"longer").unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn stats_match_the_copied_bytes_when_a_file_grows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        put(&src, "orders/1/a.jpg", b"old");
+        GROW.set(Some(src.join("orders/1/a.jpg")));
+        let stats = copy_tree(
+            Scope::live(false),
+            &src,
+            &dst,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(dst.join("orders/1/a.jpg")).unwrap(),
+            b"longer"
+        );
+        assert_eq!((stats.files, stats.bytes), count(&dst, Scope::ALL));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_digest_skips_links_like_copy_tree() {
+        #[cfg(not(target_os = "macos"))]
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        put(&src, "orders/1/a.jpg", b"photo");
+        std::os::unix::fs::symlink(src.join("orders/1/a.jpg"), src.join("orders/1/link")).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        std::fs::write(src.join(std::ffi::OsStr::from_bytes(&[255])), b"skipped").unwrap();
+        let stats = copy_tree(
+            Scope::live(false),
+            &src,
+            &dst,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            tree_digest(&src, false).unwrap(),
+            tree_digest(&dst, false).unwrap()
+        );
+        assert_eq!(count(&src, Scope::live(false)), (stats.files, stats.bytes));
+        assert!(!crate::attachments::matches_backup(&src, &dst));
+    }
+
+    #[test]
+    fn explorer_files_are_copied_but_not_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        put(&src, "orders/1/a.jpg", b"photo");
+        let before = tree_digest(&src, false).unwrap();
+        put(&src, "orders/1/THUMBS.DB", b"thumb");
+        put(&src, "desktop.ini", b"desktop");
+        let stats = copy_tree(
+            Scope::live(false),
+            &src,
+            &dst,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(dst.join("orders/1/THUMBS.DB")).unwrap(),
+            b"thumb"
+        );
+        assert_eq!(std::fs::read(dst.join("desktop.ini")).unwrap(), b"desktop");
+        assert_eq!((stats.files, stats.bytes), (1, 5));
+        assert_eq!(count(&src, Scope::live(false)), (1, 5));
+        assert_eq!(tree_digest(&dst, false).unwrap(), before);
+        std::fs::write(dst.join("desktop.ini"), b"other").unwrap();
+        assert!(!crate::attachments::matches_backup(&src, &dst));
+    }
 
     fn put(root: &Path, rel: &str, bytes: &[u8]) {
         let path = root.join(rel);

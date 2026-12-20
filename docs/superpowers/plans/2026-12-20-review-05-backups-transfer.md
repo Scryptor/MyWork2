@@ -61,15 +61,15 @@
 
 **Не менять:** вызывающих `write_upload` — их обернёт этап 11.7. Для копии перед импортом на SQLite строгого отказа не добавлять.
 
-- [ ] Тесты в `crates/mw-core/src/attachments/tree.rs`: `live_digest_skips_links_like_copy_tree` (unix, `tree_digest` источника и копии равны); `stats_match_the_copied_bytes_when_a_file_grows` (перехват `#[cfg(test)]` между чтением размера и копированием, итог равен `count`); `explorer_files_are_copied_but_not_counted`.
-- [ ] Тест: `crates/mw-core/tests/backups_restore.rs`, `explorer_files_do_not_damage_a_copy`. Первый случай: в готовую копию добавлены `attachments/orders/1/Thumbs.db` и `desktop.ini`. Второй: `Thumbs.db` уже учтён в `files` и `files_bytes`, как в прежней версии. Обе копии восстанавливаются.
-- [ ] Тесты прежних сумм: в модулях `copy.rs` и `postgres/tests.rs` описание посчитано через `Scope::ALL.exact()` при наличии `Thumbs.db` — копия принимается, изменённый файл той же длины отвергается.
-- [ ] Тест: `crates/mw-core/tests/transfer.rs`, `export_skips_links_in_order_folders` (unix, `all_backends()`): выгрузка со ссылкой в `workfiles` успешна, пакет проходит `verify_transfer_package`.
-- [ ] Тест: модуль `tests` в `crates/mw-core/src/backups/mod.rs`, `update_copy_is_checked_against_its_own_snapshot`. В паузе после снимка (образец — `pause_before_paths` в `attachments/drafts.rs`) вложение удаляется. Ожидается ошибка с его номером, папки копии нет.
-- [ ] Исправление: отбор записей и совместимая сверка.
-- [ ] Исправление: размер, `replace_file` и сверка по снимку. В `workfiles_are_excluded_from_all_ordinary_copies_and_checksums` ссылка больше не доказывает пропуск `workfiles`; убрать её вместе с комментарием, остальные проверки оставить.
-- [ ] Проверки: `cargo test -p mw-core --lib`, `cargo test -p mw-core --test backups --test backups_restore --test transfer --test order_folders`, `cargo test -p mw-legacy`, `cargo test -p mw-server --test transfer --test import`.
-- [ ] Коммит: `Сверять копии по одному правилу с копированием и принимать описания прежних версий`
+- [x] Тесты в `crates/mw-core/src/attachments/tree.rs`: `live_digest_skips_links_like_copy_tree` (unix, `tree_digest` источника и копии равны); `stats_match_the_copied_bytes_when_a_file_grows` (перехват `#[cfg(test)]` между чтением размера и копированием, итог равен `count`); `explorer_files_are_copied_but_not_counted`.
+- [x] Тест: `crates/mw-core/tests/backups_restore.rs`, `explorer_files_do_not_damage_a_copy`. Первый случай: в готовую копию добавлены `attachments/orders/1/Thumbs.db` и `desktop.ini`. Второй: `Thumbs.db` уже учтён в `files` и `files_bytes`, как в прежней версии. Обе копии восстанавливаются.
+- [x] Тесты прежних сумм: в модулях `copy.rs` и `postgres/tests.rs` описание посчитано через `Scope::ALL.exact()` при наличии `Thumbs.db` — копия принимается, изменённый файл той же длины отвергается.
+- [x] Тест: `crates/mw-core/tests/transfer.rs`, `export_skips_links_in_order_folders` (unix, `all_backends()`): выгрузка со ссылкой в `workfiles` успешна, пакет проходит `verify_transfer_package`.
+- [x] Тест: модуль `tests` в `crates/mw-core/src/backups/mod.rs`, `update_copy_is_checked_against_its_own_snapshot`. В паузе после снимка (образец — `pause_before_paths` в `attachments/drafts.rs`) вложение удаляется. Ожидается ошибка с его номером, папки копии нет.
+- [x] Исправление: отбор записей и совместимая сверка.
+- [x] Исправление: размер, `replace_file` и сверка по снимку. В `workfiles_are_excluded_from_all_ordinary_copies_and_checksums` ссылка больше не доказывает пропуск `workfiles`; убрать её вместе с комментарием, остальные проверки оставить.
+- [x] Проверки: `cargo test -p mw-core --lib`, `cargo test -p mw-core --test backups --test backups_restore --test transfer --test order_folders`, `cargo test -p mw-legacy`, `cargo test -p mw-server --test transfer --test import`.
+- [x] Коммит: `Сверять копии по одному правилу с копированием и принимать описания прежних версий`
 
 **Готово, когда** ссылка в папке заказа, файл Проводника в копии и загрузка во время копирования не мешают сделать и восстановить копию, а описания прежних версий по-прежнему принимаются.
 

@@ -58,6 +58,18 @@ pub(crate) fn write_thumbnail(from: &Path, to: &Path) -> Result<(), String> {
     written
 }
 
+/// Публикуем готовый файл одним переименованием, чтобы читатель не увидел часть данных.
+pub(super) fn replace_file(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = to
+        .parent()
+        .ok_or_else(|| std::io::Error::other("нет папки для вложения"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.persist(to).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// Удаляет файлы после фиксации записи: «нет файла» не ошибка, остальное — в журнал работы.
 pub(crate) fn remove_files(paths: &[PathBuf]) {
     for path in paths {
@@ -66,5 +78,23 @@ pub(crate) fn remove_files(paths: &[PathBuf]) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => tracing::warn!(path = %path.display(), error = %e, "файл вложения не удалён"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn replace_keeps_the_old_file_for_an_open_reader() {
+        use std::{fs, io::Read};
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("photo.jpg");
+        fs::write(&file, b"old").unwrap();
+        let mut reader = fs::File::open(&file).unwrap();
+        super::replace_file(&file, b"new contents").unwrap();
+        let mut old = Vec::new();
+        reader.read_to_end(&mut old).unwrap();
+        assert_eq!(old, b"old");
+        assert_eq!(fs::read(&file).unwrap(), b"new contents");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 }

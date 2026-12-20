@@ -431,12 +431,12 @@ async fn write_upload(
             if let Some(parent) = main.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&main, &prepared.main)?;
+            store::replace_file(&main, &prepared.main)?;
             if let (Some(rel), Some(thumb)) = (&thumb_path, &prepared.thumb)
                 && let Some(p) = store::resolve(&data_dir, rel)
             {
                 files.push(p.clone());
-                std::fs::write(p, thumb)?;
+                store::replace_file(&p, thumb)?;
             }
             Ok(())
         };

@@ -43,6 +43,31 @@ impl Checksums {
         Self::read_scope(database, attachments, Scope::ALL)
     }
 
+    /// Новую и прежнюю описи сверяем целиком по одному правилу.
+    /// При повторной проверке подготовленных файлов используем найденное правило.
+    pub(crate) fn matching_scope(
+        &self,
+        database: &Path,
+        attachments: &Path,
+        scope: Scope,
+        stats: Option<(u64, u64)>,
+    ) -> std::io::Result<Option<Scope>> {
+        if file_digest(database)? != self.database {
+            return Ok(None);
+        }
+        for candidate in [scope, scope.exact()] {
+            if stats.is_some_and(|expected| {
+                crate::attachments::tree::count(attachments, candidate) != expected
+            }) {
+                continue;
+            }
+            if digest(attachments, candidate)? == self.attachments {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn read_scope(
         database: &Path,
         attachments: &Path,
@@ -298,5 +323,38 @@ pub(crate) fn prune_auto(dir: &Path, source: &str, keep: usize, pending: Option<
             continue;
         }
         remove_dir(&path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn old_checksums_still_cover_explorer_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("mywork.db");
+        let files = tmp.path().join("attachments");
+        fs::create_dir_all(files.join("orders/1")).unwrap();
+        let thumb = files.join("orders/1/Thumbs.db");
+        fs::write(&thumb, b"saved").unwrap();
+        fs::write(&db, b"data").unwrap();
+        let expected = Checksums::read_scope(&db, &files, Scope::ALL.exact()).unwrap();
+        let verified = || {
+            expected
+                .matching_scope(&db, &files, Scope::ALL, Some((1, 5)))
+                .unwrap()
+                .is_some()
+        };
+        assert!(
+            expected
+                .matching_scope(&db, &files, Scope::ALL, Some((0, 0)))
+                .unwrap()
+                .is_none()
+        );
+        assert!(verified());
+        fs::write(&thumb, b"other").unwrap();
+        assert!(!verified());
     }
 }

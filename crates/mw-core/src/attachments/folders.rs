@@ -68,8 +68,7 @@ fn valid_part(part: &str) -> bool {
     !matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) && !part.eq_ignore_ascii_case("desktop.ini")
-        && !part.eq_ignore_ascii_case("thumbs.db")
+    ) && !super::tree::explorer_file(part)
         && !["COM", "LPT"].iter().any(|prefix| {
             stem.strip_prefix(prefix)
                 .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))

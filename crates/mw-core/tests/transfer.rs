@@ -718,6 +718,26 @@ async fn old_serial_numbers_transfer_across_database_collations() -> Result<(), 
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn export_skips_links_in_order_folders() -> Result<(), CoreError> {
+    for t in cores().await {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let copy = root.path().join("copy");
+        let orders = data.join("attachments/workfiles/4/5");
+        fs::create_dir_all(&orders).unwrap();
+        fs::write(orders.join("part"), b"real").unwrap();
+        std::os::unix::fs::symlink(root.path(), orders.join("link")).unwrap();
+        let core = t.core.with_attachments_dir(data);
+        let report = core.export_workshop(&admin(), &copy).await?;
+        assert_eq!((report.files, report.bytes), (1, 4));
+        assert!(!copy.join("attachments/workfiles/4/5/link").exists());
+        Core::verify_transfer_package(&copy).await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn transfer_to_postgres_drops_nul() -> Result<(), CoreError> {
     use mw_db::entity::client;

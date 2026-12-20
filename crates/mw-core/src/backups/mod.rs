@@ -748,6 +748,8 @@ impl Core {
         }
         let update = matches!(plan.run, BackupRun::BeforeUpdate);
         let dest = plan.dir.join(&plan.name);
+        #[cfg(test)]
+        tests::pause_after_snapshot().await;
         let snapshot = mw_db::backup::open_copy(&db_path).await?;
         let staged = async {
             let saved = transfer::retained_files(&snapshot).await?;
@@ -757,11 +759,8 @@ impl Core {
                     .await
                     .map_err(|e| CoreError::Internal(e.to_string()))?
                     .map_err(copy::failure)?;
-            if let Some(tx) = postgres {
-                transfer::verify_references(tx, partial).await?;
-            }
-            if update {
-                transfer::verify_references(&self.db, partial).await?;
+            if update || postgres.is_some() {
+                transfer::verify_references(&snapshot, partial).await?;
             }
             Ok::<_, CoreError>(stats)
         }
@@ -1026,6 +1025,78 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    tokio::task_local! { static SNAPSHOT: (Arc<Notify>, Arc<Notify>); }
+
+    pub(super) async fn pause_after_snapshot() {
+        if let Ok((ready, resume)) = SNAPSHOT.try_with(Clone::clone) {
+            ready.notify_one();
+            resume.notified().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn update_copy_is_checked_against_its_own_snapshot() -> Result<(), CoreError> {
+        for (kind, db) in mw_db::testing::all_backends().await {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = tmp.path().join("data");
+            std::fs::create_dir_all(&data).unwrap();
+            let db = if kind == "sqlite" {
+                let live = mw_db::connect(&mw_db::sqlite_url(&tmp.path().join("live.db"))).await?;
+                mw_db::migrate(&live).await?;
+                live
+            } else {
+                db
+            };
+            let core = Core::open(db, Arc::new(crate::SystemClock), "UTC")
+                .await?
+                .with_attachments_dir(data)
+                .with_backups();
+            let actor = Actor::unrestricted("Тест");
+            if kind != "sqlite" {
+                assert!(matches!(
+                    core.backup_before_update(&actor).await,
+                    Err(CoreError::Unavailable(_))
+                ));
+                continue;
+            }
+            let client = core
+                .create_client(
+                    &actor,
+                    crate::NewClient {
+                        full_name: "Тест".into(),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let file = core
+                .add_client_attachment(&actor, client.id, "a.bin", vec![1, 2, 3])
+                .await?;
+            let ready = Arc::new(Notify::new());
+            let resume = Arc::new(Notify::new());
+            let mut backup = std::pin::pin!(SNAPSHOT.scope(
+                (ready.clone(), resume.clone()),
+                core.backup_before_update(&actor)
+            ));
+            tokio::select! {
+                _=ready.notified()=>{},
+                result=&mut backup=>panic!("Копия завершилась до снимка: {result:?}"),
+            }
+            core.delete_attachment(&actor, file.id).await?;
+            resume.notify_one();
+            assert!(
+                matches!(backup.await,Err(CoreError::Internal(m)) if m.contains(&format!("вложение №{}",file.id)))
+            );
+            assert!(core.backup_overview(&actor).await?.copies.is_empty());
+        }
         Ok(())
     }
 }

@@ -99,3 +99,23 @@ fn staging_data_stays_private() {
     let mode = fs::metadata(stage.path()).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0);
 }
+
+#[test]
+fn old_checksums_still_cover_explorer_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path();
+    let attachment = copy.join("attachments/workfiles/4/5/Thumbs.db");
+    fs::create_dir_all(attachment.parent().unwrap()).unwrap();
+    fs::write(&attachment, b"saved").unwrap();
+    fs::write(copy.join(DUMP), b"dump").unwrap();
+    let original = Checksums::read_scope(
+        &copy.join(DUMP),
+        &copy.join("attachments"),
+        Scope::ALL.exact(),
+    )
+    .unwrap();
+    fs::write(copy.join(MANIFEST), serde_json::to_vec(&original).unwrap()).unwrap();
+    verify_copy(copy).unwrap();
+    fs::write(&attachment, b"other").unwrap();
+    assert!(verify_copy(copy).is_err());
+}

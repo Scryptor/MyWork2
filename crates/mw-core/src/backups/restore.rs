@@ -193,7 +193,7 @@ async fn check_snapshot(
     attachments: &Path,
     copy: &BackupCopy,
     sha256: Option<&Checksums>,
-) -> Result<(), &'static str> {
+) -> Result<Scope, &'static str> {
     let path = dir.join(DB_FILE);
     check_base(&path).await?;
     if copy.kind != BackupKind::BeforeImport && sha256.is_none() {
@@ -201,12 +201,15 @@ async fn check_snapshot(
         // Потерянные файлы нельзя молча заменить пустой папкой.
         let attachments = attachments.to_owned();
         let scope = Scope::live(copy.includes_workfiles);
-        let actual = tokio::task::spawn_blocking(move || count(&attachments, scope))
-            .await
-            .map_err(|_| "backup_damaged")?;
-        return (actual == (copy.files, copy.files_bytes))
-            .then_some(())
-            .ok_or("backup_damaged");
+        let expected = (copy.files, copy.files_bytes);
+        return tokio::task::spawn_blocking(move || {
+            [scope, scope.exact()]
+                .into_iter()
+                .find(|&candidate| count(&attachments, candidate) == expected)
+        })
+        .await
+        .map_err(|_| "backup_damaged")?
+        .ok_or("backup_damaged");
     }
     let expected = sha256.ok_or("backup_damaged")?.clone();
     let dir = dir.to_owned();
@@ -215,20 +218,25 @@ async fn check_snapshot(
     // После обрыва шага 3 живые папки уже могут находиться среди
     // подготовленных файлов. Проверяем только исходный состав снимка.
     let scope = Scope::package(copy.includes_workfiles);
-    let valid = tokio::task::spawn_blocking(move || {
-        std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == database_bytes)
-            && !exists(&dir.join(DB_WAL))
-            && count(&attachments, scope) == (files, files_bytes)
-            && Checksums::read_scope(&path, &attachments, scope).is_ok_and(|sums| sums == expected)
+    tokio::task::spawn_blocking(move || {
+        if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == database_bytes)
+            || exists(&dir.join(DB_WAL))
+        {
+            return None;
+        }
+        expected
+            .matching_scope(&path, &attachments, scope, Some((files, files_bytes)))
+            .ok()
+            .flatten()
     })
     .await
-    .map_err(|_| "backup_damaged")?;
-    valid.then_some(()).ok_or("backup_damaged")
+    .map_err(|_| "backup_damaged")?
+    .ok_or("backup_damaged")
 }
 
 pub(crate) async fn check_copy(
     copy_dir: &Path,
-) -> Result<(BackupCopy, Option<Checksums>), &'static str> {
+) -> Result<(BackupCopy, Option<Checksums>, Scope), &'static str> {
     let manifest = read_manifest(copy_dir).ok_or("backup_missing")?;
     if manifest.format > MANIFEST_FORMAT {
         return Err("backup_too_new");
@@ -238,14 +246,14 @@ pub(crate) async fn check_copy(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let copy = manifest.to_copy(&name);
-    check_snapshot(
+    let scope = check_snapshot(
         copy_dir,
         &copy_dir.join(ATTACHMENTS),
         &copy,
         manifest.sha256.as_ref(),
     )
     .await?;
-    Ok((copy, manifest.sha256))
+    Ok((copy, manifest.sha256, scope))
 }
 
 /// Проверенная копия для восстановления без открытия действующей базы. Отметка
@@ -276,7 +284,7 @@ impl RestoreSource {
                 "Выберите папку копии вне рабочих файлов базы и вложений".into(),
             ));
         }
-        let (copy, sha256) = check_copy(&path).await.map_err(bad)?;
+        let (copy, sha256, _) = check_copy(&path).await.map_err(bad)?;
         Ok(Self {
             data,
             path,
@@ -386,7 +394,7 @@ impl Core {
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let path = self.find_copy(name)?;
         let _guard = self.backup_guard()?;
-        let (copy, sha256) = check_copy(&path).await.map_err(bad)?;
+        let (copy, sha256, _) = check_copy(&path).await.map_err(bad)?;
         let at = self.now();
         let tx = self.begin_write().await?;
         write_audit(
@@ -700,7 +708,7 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
     let code_text = |code: &str| FieldError::new("name", code).message_ru().to_owned();
     let copy_dir = &marker.copy_path;
     match check_copy(copy_dir).await {
-        Ok((copy, sha256)) if copy == marker.copy && sha256 == marker.sha256 => {}
+        Ok((copy, sha256, _)) if copy == marker.copy && sha256 == marker.sha256 => {}
         Ok(_) => return Err(code_text("backup_damaged")),
         Err("backup_missing") => {
             return Err(format!("Копии больше нет: {}", copy_dir.display()));

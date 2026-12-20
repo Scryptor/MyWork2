@@ -10,7 +10,10 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement};
 use tokio_util::sync::CancellationToken;
 
 use super::copy::{Checksums, write_synced};
-use crate::attachments::{transfer::copy_verified, tree::copy_package};
+use crate::attachments::{
+    transfer::copy_verified,
+    tree::{Scope, copy_package},
+};
 use crate::core::begin_write_on;
 
 #[cfg(test)]
@@ -102,7 +105,7 @@ async fn preflight(address: &str, restore: bool) -> io::Result<DatabaseTransacti
     Ok(tx)
 }
 
-fn checksums(copy: &Path) -> io::Result<Checksums> {
+fn check_files(copy: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(copy.join(DUMP))?.is_file()
         || !fs::symlink_metadata(copy.join("attachments"))?.is_dir()
     {
@@ -110,10 +113,15 @@ fn checksums(copy: &Path) -> io::Result<Checksums> {
             "вместо дампа или папки вложений обнаружена ссылка",
         ));
     }
+    Ok(())
+}
+
+fn checksums(copy: &Path) -> io::Result<Checksums> {
+    check_files(copy)?;
     Checksums::read(&copy.join(DUMP), &copy.join("attachments"))
 }
 
-fn verify_copy(copy: &Path) -> io::Result<Checksums> {
+fn verify_copy(copy: &Path) -> io::Result<(Checksums, Scope)> {
     let manifest = copy.join(MANIFEST);
     let meta = fs::symlink_metadata(&manifest)?;
     if !meta.is_file() || meta.len() > 4096 {
@@ -121,10 +129,16 @@ fn verify_copy(copy: &Path) -> io::Result<Checksums> {
     }
     let expected: Checksums = serde_json::from_slice(&fs::read(manifest)?)
         .map_err(|_| Error::other("не удалось прочитать описание копии PostgreSQL"))?;
-    if checksums(copy)? != expected {
-        return Err(Error::other("повреждена копия PostgreSQL или её вложения"));
-    }
-    Ok(expected)
+    check_files(copy)?;
+    let scope = expected
+        .matching_scope(
+            &copy.join(DUMP),
+            &copy.join("attachments"),
+            Scope::ALL,
+            None,
+        )?
+        .ok_or_else(|| Error::other("повреждена копия PostgreSQL или её вложения"))?;
+    Ok((expected, scope))
 }
 
 /// Создаёт новую папку в существующем хранилище вне папки данных.
@@ -184,12 +198,12 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<()> 
     let mut cmd = tool("pg_restore", address)?;
     check_destination(data)?;
     let copy = copy.canonicalize()?;
-    let expected = verify_copy(&copy)?;
+    let (expected, scope) = verify_copy(&copy)?;
     let _tx = preflight(address, true).await?;
     let stage = super::private_tempdir(data, ".pg-restore-")?;
     let staged_files = stage.path().join("attachments");
     copy_package(&copy.join("attachments"), &staged_files)?;
-    if Checksums::read(&copy.join(DUMP), &staged_files)? != expected {
+    if Checksums::read_scope(&copy.join(DUMP), &staged_files, scope)? != expected {
         return Err(Error::other(
             "копия PostgreSQL изменилась во время восстановления",
         ));

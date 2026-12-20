@@ -36,7 +36,7 @@ fn staging(parent: &Path) -> Result<tempfile::TempDir, CoreError> {
     crate::backups::private_tempdir(parent, ".mywork-transfer-").map_err(io)
 }
 
-fn checksums(dir: &Path) -> Result<Checksums, CoreError> {
+fn database_file(dir: &Path) -> Result<std::path::PathBuf, CoreError> {
     let file = dir.join("mywork.db");
     if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
         || dir.join("mywork.db-wal").try_exists().map_err(io)?
@@ -45,12 +45,19 @@ fn checksums(dir: &Path) -> Result<Checksums, CoreError> {
             "Нужна папка переноса с файлом mywork.db без журнала WAL",
         ));
     }
-    Checksums::read(&file, &dir.join("attachments")).map_err(io)
+    Ok(file)
+}
+
+fn checksums(dir: &Path) -> Result<Checksums, CoreError> {
+    Checksums::read(&database_file(dir)?, &dir.join("attachments")).map_err(io)
 }
 
 /// Контрольные суммы исходной папки до подготовки временной базы и файлов.
 #[derive(Clone, Debug)]
-pub struct VerifiedTransfer(Checksums);
+pub struct VerifiedTransfer {
+    checksums: Checksums,
+    scope: attachments::tree::Scope,
+}
 
 impl VerifiedTransfer {
     /// Сверяем локальную копию до открытия и применения миграций.
@@ -60,7 +67,7 @@ impl VerifiedTransfer {
             .await
             .map_err(|_| CoreError::Unavailable("Проверка базы прервана"))?
             .map_err(io)?;
-        if digest != self.0.database {
+        if digest != self.checksums.database {
             return Err(CoreError::Unavailable("База изменилась во время переноса"));
         }
         Ok(())
@@ -71,10 +78,13 @@ impl Core {
     /// Проверка после доставки копии на другой компьютер, до открытия SQLite.
     pub async fn verify_transfer_package(dir: &Path) -> Result<VerifiedTransfer, CoreError> {
         if !dir.join(MANIFEST).try_exists().map_err(io)? {
-            if let Ok((copy, Some(sums))) = crate::backups::check_copy(dir).await
+            if let Ok((copy, Some(sums), scope)) = crate::backups::check_copy(dir).await
                 && copy.kind == crate::BackupKind::BeforeImport
             {
-                return Ok(VerifiedTransfer(sums));
+                return Ok(VerifiedTransfer {
+                    checksums: sums,
+                    scope,
+                });
             }
             return Err(CoreError::Unavailable(
                 "Нужна проверенная копия перед импортом или папка переноса",
@@ -90,12 +100,21 @@ impl Core {
             }
             let expected: Checksums =
                 serde_json::from_slice(&std::fs::read(path).map_err(io)?).map_err(|_| invalid())?;
-            if checksums(&dir)? != expected {
-                return Err(CoreError::Unavailable(
+            let scope = expected
+                .matching_scope(
+                    &database_file(&dir)?,
+                    &dir.join("attachments"),
+                    attachments::tree::Scope::ALL,
+                    None,
+                )
+                .map_err(io)?
+                .ok_or(CoreError::Unavailable(
                     "Контрольные суммы базы или вложений не совпадают. Скопируйте папку заново",
-                ));
-            }
-            Ok(VerifiedTransfer(expected))
+                ))?;
+            Ok(VerifiedTransfer {
+                checksums: expected,
+                scope,
+            })
         })
         .await
         .map_err(|_| CoreError::Unavailable("Проверка копии прервана"))?
@@ -128,11 +147,11 @@ impl Core {
         let files = temp.path().join("attachments");
         let staged = files.clone();
         let digest =
-            tokio::task::spawn_blocking(move || attachments::tree::package_digest(&staged))
+            tokio::task::spawn_blocking(move || attachments::tree::digest(&staged, verified.scope))
                 .await
                 .map_err(|_| CoreError::Unavailable("Проверка вложений прервана"))?
                 .map_err(io)?;
-        if digest != verified.0.attachments {
+        if digest != verified.checksums.attachments {
             return Err(CoreError::Unavailable(
                 "Вложения изменились во время переноса",
             ));
