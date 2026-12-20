@@ -431,8 +431,8 @@
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком с `MW_TEST_PG_URL`, из корня: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`
-- [ ] Та же последовательность из `apps/desktop/src-tauri`: сервер и ядро входят в настольную программу
-- [ ] Из `apps/ui`: `npm run verify && npm run test:e2e` на свежих сборках сервера и интерфейса (списки, касса, склад, чек-листы)
+- [x] Проверки этапа целиком с `MW_TEST_PG_URL`, из корня: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`
+- [x] Та же последовательность из `apps/desktop/src-tauri`: сервер и ядро входят в настольную программу
+- [x] Из `apps/ui`: `npm run verify && npm run test:e2e` на свежих сборках сервера и интерфейса (списки, касса, склад, чек-листы)
 - [x] `sh deploy/tests/config.sh`, `python3 deploy/tests/vps.py`, `sh deploy/tests/compose.sh`
 - [x] Итог этапа записан в журнал: числа замеров «до» и «после», какие части закрыты без правки, какие решения владельца приняты по умолчанию, что проверено и что осталось непроверенным
