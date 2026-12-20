@@ -43,7 +43,7 @@ services:
     labels: {io.mywork.installation: "${MW_VPS_ID:?}"}
     pull_policy: never
     restart: unless-stopped
-    stop_grace_period: 60s
+    stop_grace_period: 90s
     depends_on:
       db:
         condition: service_healthy

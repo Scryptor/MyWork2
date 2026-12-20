@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"/..
+python3 tests/stop_timeout.py
 docker compose -f compose.yaml config --format json | python3 -c '
 import json, sys
 config = json.load(sys.stdin)

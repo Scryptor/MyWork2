@@ -11,7 +11,7 @@ Environment=MW_DATA_DIR=/var/lib/mywork MW_UI_DIR=/opt/mywork/ui MW_LISTEN=127.0
 ExecStart=/usr/local/bin/mw-server --trusted-proxy 127.0.0.1 --log-dir none serve
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=60
+TimeoutStopSec=90
 StateDirectory=mywork
 StateDirectoryMode=0700
 UMask=0077

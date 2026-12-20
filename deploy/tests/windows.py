@@ -2,8 +2,13 @@
 from pathlib import Path
 from xml.etree import ElementTree
 
+from stop_timeout import server_wait
+
 service = ElementTree.parse(Path(__file__).parents[1] / "windows" / "MyWork.xml")
 assert service.findtext("id") == "MyWork"
+amount, unit = service.findtext("stoptimeout").split()
+wait = server_wait()
+assert unit == "sec" and int(amount) > wait, f"WinSW: срок остановки должен быть больше {wait} с"
 assert service.findtext("serviceaccount/username") == "NT AUTHORITY\\LocalService"
 assert service.findtext("executable").endswith("mw-server.exe")
 assert "--trusted-proxy 127.0.0.1" in service.findtext("arguments")

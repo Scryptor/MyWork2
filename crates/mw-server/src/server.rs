@@ -415,7 +415,8 @@ async fn finish_interrupted_imports(core: &Core, config: &Config) -> Option<(i64
         .map(|id| (id, !cleanup.placed.is_empty()))
 }
 
-/// Сколько ждать перенос файлов черновиков при остановке, прежде чем закрыть базу.
+/// Сколько ждать фоновые задачи при остановке, прежде чем закрыть базу.
+/// Сроки остановки в deploy/ должны превышать сумму REQUEST_TIMEOUT и BACKGROUND_WAIT.
 const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Срок жизни черновика приёма с вложениями.

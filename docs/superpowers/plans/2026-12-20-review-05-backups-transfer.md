@@ -361,11 +361,11 @@
 
 **Решение.** Увеличить срок до 90 секунд в четырёх файлах: `TimeoutStopSec=90`, `stop_grace_period: 90s` дважды, `<stoptimeout>90 sec</stoptimeout>`. В комментарии у `BACKGROUND_WAIT` указать, что сроки в `deploy/` должны быть больше суммы `REQUEST_TIMEOUT` и `BACKGROUND_WAIT`. Поведение сервера не менять.
 
-- [ ] Тест: `deploy/tests/config.sh` извлекает секунды `REQUEST_TIMEOUT` из `crates/mw-api/src/lib.rs` и `BACKGROUND_WAIT` из `server.rs` и требует, чтобы `TimeoutStopSec` и оба `stop_grace_period` были больше суммы. Значения compose-файлов читать из текста: для `deploy/vps/compose.yaml` нужны переменные установки.
-- [ ] Тест: `deploy/tests/windows.py` — то же для `stoptimeout`. При 60 секундах обе проверки падают.
-- [ ] Исправление.
-- [ ] Проверки: `sh deploy/tests/config.sh`, `python3 deploy/tests/windows.py`, `cargo check -p mw-server`.
-- [ ] Коммит: `Дать серверу время на штатную остановку в systemd, Docker и Windows`
+- [x] Тест: `deploy/tests/config.sh` извлекает секунды `REQUEST_TIMEOUT` из `crates/mw-api/src/lib.rs` и `BACKGROUND_WAIT` из `server.rs` и требует, чтобы `TimeoutStopSec` и оба `stop_grace_period` были больше суммы. Значения compose-файлов читать из текста: для `deploy/vps/compose.yaml` нужны переменные установки.
+- [x] Тест: `deploy/tests/windows.py` — то же для `stoptimeout`. При 60 секундах обе проверки падают.
+- [x] Исправление.
+- [x] Проверки: `sh deploy/tests/config.sh`, `python3 deploy/tests/windows.py`, `cargo check -p mw-server`.
+- [x] Коммит: `Дать серверу время на штатную остановку в systemd, Docker и Windows`
 
 **Готово, когда** срок остановки во всех четырёх файлах больше суммы ожиданий сервера и это проверяют тесты.
 

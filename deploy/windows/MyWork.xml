@@ -15,5 +15,5 @@
   </serviceaccount>
   <logpath>C:\ProgramData\MyWork\logs</logpath>
   <log mode="roll"/>
-  <stoptimeout>60 sec</stoptimeout>
+  <stoptimeout>90 sec</stoptimeout>
 </service>
