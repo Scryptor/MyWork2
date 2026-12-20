@@ -1253,3 +1253,127 @@ async fn backup_cleanup_preserves_unrelated_and_other_workshops_folders() -> Res
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn unreadable_settings_do_not_prune_auto_copies() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        t.core
+            .update_backup_settings(
+                &admin(),
+                BackupSettingsPatch {
+                    keep: Some(50),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        for day in 1..=12 {
+            t.at(day, 10);
+            t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        }
+        t.at(13, 10);
+        std::fs::write(t.data.join("backup-settings.json"), b"{").unwrap();
+        t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        let overview = t.core.backup_overview(&admin()).await.unwrap();
+        assert_eq!(overview.copies.len(), 13);
+        assert!(
+            overview
+                .folder_problem
+                .unwrap()
+                .contains("старые не удаляются")
+        );
+        assert_eq!(overview.settings.keep, 10);
+        assert!(
+            overview
+                .job
+                .unwrap()
+                .note
+                .unwrap()
+                .contains("Настройки копий не прочитаны")
+        );
+
+        let (_, original) = add_original(&t).await;
+        std::fs::remove_file(original).unwrap();
+        t.core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        let note = t
+            .core
+            .backup_overview(&admin())
+            .await
+            .unwrap()
+            .job
+            .unwrap()
+            .note
+            .unwrap();
+        assert!(
+            note.contains("Настройки копий не прочитаны")
+                && note.contains("не хватает файлов вложений: 1")
+        );
+    }
+}
+
+#[tokio::test]
+async fn damaged_settings_can_be_saved_again() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let file = t.data.join("backup-settings.json");
+        std::fs::write(&file, b"{").unwrap();
+        t.core
+            .update_backup_settings(
+                &admin(),
+                BackupSettingsPatch {
+                    keep: Some(10),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["keep"], 10);
+        assert!(
+            t.core
+                .backup_overview(&admin())
+                .await
+                .unwrap()
+                .folder_problem
+                .is_none()
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(matches!(
+            t.core
+                .update_backup_settings(&admin(), BackupSettingsPatch::default())
+                .await,
+            Err(CoreError::Internal(_))
+        ));
+        assert!(matches!(
+            t.core.choose_legacy_backup(&admin(), false).await,
+            Err(CoreError::Internal(_))
+        ));
+        assert!(file.is_dir());
+        let (before_update, _guard) = t.core.backup_before_update(&admin()).await.unwrap();
+        assert!(before_update.starts_with(t.backups()));
+        assert!(
+            t.core
+                .backup_overview(&admin())
+                .await
+                .unwrap()
+                .job
+                .unwrap()
+                .note
+                .unwrap()
+                .contains("Настройки копий не прочитаны")
+        );
+    }
+}

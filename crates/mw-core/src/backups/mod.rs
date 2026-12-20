@@ -53,6 +53,8 @@ pub const KEEP_MAX: u16 = 100;
 const REASON_POSTGRES: &str =
     "Для PostgreSQL резервные копии делает pg_dump по расписанию на сервере";
 const REASON_OTHER: &str = "Резервные копии делаются только для базы в папке данных";
+const SETTINGS_WARNING: &str =
+    "Настройки копий не прочитаны — автокопии идут в папку по умолчанию, старые не удаляются";
 const BUSY: &str = "Копия уже делается — дождитесь её";
 
 /// Вид копии.
@@ -305,7 +307,7 @@ pub async fn backup_outdated(
     include_workfiles: bool,
 ) -> Result<PathBuf, CoreError> {
     let _guard = BackupGuard::acquire(Default::default(), Some(data_dir))?;
-    let dir = Core::manual_target(data_dir)?;
+    let (dir, _) = Core::manual_target(data_dir)?;
     let copy = Core::build_backup(
         db,
         data_dir,
@@ -355,15 +357,26 @@ impl Core {
     /// Папка, из которой список и в которую идёт автокопия, и почему не выбранная.
     pub(crate) fn backups_root(&self) -> Result<(PathBuf, Option<String>), CoreError> {
         let data_dir = self.backups_data_dir()?;
+        let settings = settings::read_checked(data_dir);
+        Ok(Self::auto_target(data_dir, settings.as_ref().ok()))
+    }
+
+    fn auto_target(
+        data_dir: &Path,
+        settings: Option<&BackupSettings>,
+    ) -> (PathBuf, Option<String>) {
         let default = default_backups_dir(data_dir);
-        let Some(folder) = settings::read(data_dir).folder else {
-            return Ok((default, None));
+        let Some(settings) = settings else {
+            return (default, Some(SETTINGS_WARNING.into()));
         };
-        if Path::new(&folder).is_dir() {
-            Ok((PathBuf::from(folder), None))
+        let Some(folder) = &settings.folder else {
+            return (default, None);
+        };
+        if Path::new(folder).is_dir() {
+            (PathBuf::from(folder), None)
         } else {
             let problem = format!("Папки {folder} нет — автокопии идут в папку по умолчанию");
-            Ok((default, Some(problem)))
+            (default, Some(problem))
         }
     }
 
@@ -527,7 +540,7 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let _guard = self.backup_settings_gate.lock().await;
-        let old = settings::read(&data_dir);
+        let (old, repair) = settings::for_edit(&data_dir)?;
         let mut new = old.clone();
         let mut errors = Vec::new();
         if let Some(auto) = patch.auto {
@@ -557,7 +570,7 @@ impl Core {
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
         }
-        if new == old {
+        if !repair && new == old {
             return Ok(old);
         }
         self.store_backup_settings(actor, &data_dir, &old, &new)
@@ -665,14 +678,20 @@ impl Core {
     }
 
     /// Ручная копия идёт в выбранную папку: её нужно проверить заново, нет — отказ.
-    fn manual_target(data_dir: &Path) -> Result<PathBuf, CoreError> {
-        match settings::read(data_dir).folder {
+    fn manual_target(data_dir: &Path) -> Result<(PathBuf, Option<String>), CoreError> {
+        let Ok(settings) = settings::read_checked(data_dir) else {
+            return Ok((
+                default_backups_dir(data_dir),
+                Some(SETTINGS_WARNING.replace("автокопии идут", "копия сохранена")),
+            ));
+        };
+        match settings.folder {
             Some(folder) => {
                 settings::check_folder(data_dir, &folder)
                     .map_err(|e| CoreError::Validation(vec![e]))?;
-                Ok(PathBuf::from(folder))
+                Ok((PathBuf::from(folder), None))
             }
-            None => Ok(default_backups_dir(data_dir)),
+            None => Ok((default_backups_dir(data_dir), None)),
         }
     }
 
@@ -940,8 +959,8 @@ impl Core {
                 }
             }
         }
-        let dir = Self::manual_target(data)?;
-        self.job_begin(BackupKind::Manual, None);
+        let (dir, note) = Self::manual_target(data)?;
+        self.job_begin(BackupKind::Manual, note);
         let copy = self
             .run_backup(&guard, BackupRun::BeforeUpdate, dir.clone(), Some(actor))
             .await?;
@@ -975,12 +994,12 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let kind = run.kind();
-        let dir = match kind {
+        let (dir, note) = match kind {
             BackupKind::Manual => Self::manual_target(&data_dir)?,
-            _ => self.backups_root()?.0,
+            _ => self.backups_root()?,
         };
         let guard = self.backup_guard()?;
-        self.job_begin(kind, None);
+        self.job_begin(kind, note);
         self.run_backup(&guard, run, dir, Some(actor)).await
     }
 
@@ -992,9 +1011,9 @@ impl Core {
     ) -> Result<BackupJob, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
-        let dir = Self::manual_target(&data_dir)?;
+        let (dir, note) = Self::manual_target(&data_dir)?;
         let guard = self.backup_guard()?;
-        let job = self.job_begin(BackupKind::Manual, None);
+        let job = self.job_begin(BackupKind::Manual, note);
         let core = self.clone();
         let actor = actor.clone();
         self.spawn_background(async move {
@@ -1016,8 +1035,8 @@ impl Core {
             return Ok(None);
         };
         let data_dir = data_dir.to_path_buf();
-        let settings = settings::read(&data_dir);
-        if !settings.auto {
+        let settings = settings::read_checked(&data_dir).ok();
+        if settings.as_ref().is_some_and(|s| !s.auto) {
             return Ok(None);
         }
         let guard = match self.backup_guard() {
@@ -1029,7 +1048,7 @@ impl Core {
                 return result.map(Some);
             }
         };
-        let (dir, problem) = self.backups_root()?;
+        let (dir, problem) = Self::auto_target(&data_dir, settings.as_ref());
         let source = Self::backup_source(&data_dir);
         let today = self.now().date();
         let listed = list_copies(&dir);
@@ -1064,6 +1083,9 @@ impl Core {
                 None,
             )
             .await?;
+        let Some(settings) = settings else {
+            return Ok(Some(copy));
+        };
         let keep = usize::from(settings.keep);
         let prune_dir = dir;
         // Отметка читается под замком копий: запрос восстановления его тоже берёт.

@@ -8,14 +8,46 @@ use tempfile::NamedTempFile;
 
 use super::{BackupSettings, KEEP_MAX, SETTINGS_FILE};
 
-/// Читает настройки; нет файла или он испорчен — умолчания.
-pub(crate) fn read(data_dir: &Path) -> BackupSettings {
-    let mut settings: BackupSettings = std::fs::read(data_dir.join(SETTINGS_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    settings.keep = settings.keep.clamp(1, KEEP_MAX);
-    settings
+#[derive(Debug, thiserror::Error)]
+pub(super) enum SettingsProblem {
+    #[error("не удалось открыть файл настроек копий: {0}")]
+    Unreadable(std::io::Error),
+    #[error("повреждены настройки копий: {0}")]
+    Damaged(serde_json::Error),
+}
+
+pub(super) fn read_checked(data_dir: &Path) -> Result<BackupSettings, SettingsProblem> {
+    let path = data_dir.join(SETTINGS_FILE);
+    let result = match std::fs::read(&path) {
+        Ok(bytes) => {
+            serde_json::from_slice::<BackupSettings>(&bytes).map_err(SettingsProblem::Damaged)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BackupSettings::default()),
+        Err(e) => Err(SettingsProblem::Unreadable(e)),
+    };
+    result
+        .map(|mut settings| {
+            settings.keep = settings.keep.clamp(1, KEEP_MAX);
+            settings
+        })
+        .inspect_err(|error| {
+            tracing::warn!(path = %path.display(), %error, "Настройки копий не прочитаны");
+        })
+}
+
+/// Для показа используем умолчания. При изменении и очистке копий нужна проверка ошибки.
+pub(super) fn read(data_dir: &Path) -> BackupSettings {
+    read_checked(data_dir).unwrap_or_default()
+}
+
+/// Повреждённый JSON разрешаем исправить даже при сохранении умолчаний.
+/// Недоступный файл может содержать действующие настройки, не заменяем его.
+pub(super) fn for_edit(data_dir: &Path) -> Result<(BackupSettings, bool), crate::CoreError> {
+    match read_checked(data_dir) {
+        Ok(old) => Ok((old, false)),
+        Err(SettingsProblem::Damaged(_)) => Ok((BackupSettings::default(), true)),
+        Err(e @ SettingsProblem::Unreadable(_)) => Err(crate::CoreError::Internal(e.to_string())),
+    }
 }
 
 /// Пишет настройки во временный файл рядом и переименовывает его.
@@ -23,6 +55,7 @@ pub(crate) fn write(data_dir: &Path, settings: &BackupSettings) -> std::io::Resu
     let mut tmp = NamedTempFile::new_in(data_dir)?;
     let bytes = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
     tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
     tmp.persist(data_dir.join(SETTINGS_FILE))?;
     Ok(())
 }

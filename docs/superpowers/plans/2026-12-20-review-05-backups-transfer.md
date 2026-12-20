@@ -211,11 +211,11 @@
 5. Ручная копия и копия перед обновлением при проблеме идут в папку по умолчанию с той же пометкой в `note`.
 6. `update_backup_settings` и `choose_legacy_backup`: `Unreadable` — `CoreError::Internal`, файл не перезаписывать. `Damaged` — сохранение разрешено и записывает файл, даже если новые значения равны умолчаниям.
 
-- [ ] Тест: `crates/mw-core/tests/backups.rs`, `unreadable_settings_do_not_prune_auto_copies`. `keep = 50`, 12 автокопий в разные дни, в файл записано `{`, следующий день. Автокопий 13, `folder_problem` заполнен, настройки показаны по умолчанию. До исправления остаётся 10.
-- [ ] Тест: там же, `damaged_settings_can_be_saved_again`: правка `keep` на 10 восстанавливает читаемый файл, `folder_problem` исчезает.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --test backups`, `cargo test -p mw-core --lib backups`.
-- [ ] Коммит: `Не удалять автокопии при нечитаемых настройках и сбрасывать файл настроек на диск`
+- [x] Тест: `crates/mw-core/tests/backups.rs`, `unreadable_settings_do_not_prune_auto_copies`. `keep = 50`, 12 автокопий в разные дни, в файл записано `{`, следующий день. Автокопий 13, `folder_problem` заполнен, настройки показаны по умолчанию. До исправления остаётся 10.
+- [x] Тест: там же, `damaged_settings_can_be_saved_again`: правка `keep` на 10 восстанавливает читаемый файл, `folder_problem` исчезает.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --test backups`, `cargo test -p mw-core --lib backups`.
+- [x] Коммит: `Не удалять автокопии при нечитаемых настройках и сбрасывать файл настроек на диск`
 
 **Готово, когда** с повреждённым `backup-settings.json` автокопия делается, прежние копии остаются, а экран называет причину.
 

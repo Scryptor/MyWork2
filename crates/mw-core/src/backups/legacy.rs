@@ -79,7 +79,7 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let _guard = self.backup_settings_gate.lock().await;
-        let old = settings::read(&data_dir);
+        let (old, repair) = settings::for_edit(&data_dir)?;
         let mut new = old.clone();
         new.legacy_reviewed = true;
         if apply && let Some(legacy) = self.read_legacy_backup_settings().await? {
@@ -92,7 +92,7 @@ impl Core {
                 new.folder = Some(folder);
             }
         }
-        if new != old {
+        if repair || new != old {
             self.store_backup_settings(actor, &data_dir, &old, &new)
                 .await?;
         }
