@@ -7,12 +7,10 @@ use super::{
     MAX_DOCUMENT_BYTES, PrinterInfo, check_copies, check_media, decode_base64, known_printer,
 };
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
@@ -23,8 +21,6 @@ const LPSTAT: &str = "lpstat";
 /// Ожидание каждого запроса к службе CUPS и передачи файла в очередь.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
-/// Сколько имён временного файла пробуется, если имя занято.
-const TEMP_TRIES: usize = 16;
 
 /// Принтеры CUPS; без CUPS (нет `lpstat`) — пустой список.
 pub(super) fn printers() -> Result<Vec<PrinterInfo>, String> {
@@ -184,19 +180,28 @@ fn send(
     media: Option<(f32, f32)>,
     limit: Duration,
 ) -> Result<(), String> {
-    let file = TempPdf::create_in(&std::env::temp_dir(), pdf)
-        .map_err(|e| format!("Ошибка печати: временный файл не записан: {e}"))?;
+    let write_error = |e| format!("Ошибка печати: временный файл не записан: {e}");
+    let mut file = tempfile::Builder::new()
+        .prefix("mywork-print-")
+        .suffix(".pdf")
+        .tempfile_in(std::env::temp_dir())
+        .map_err(write_error)?;
+    file.write_all(pdf)
+        .and_then(|()| file.flush())
+        .map_err(write_error)?;
     let out = output(
         Command::new(lp).args(lp_args(printer, copies, media, file.path())),
         limit,
-    )
-    .map_err(|e| match e.kind() {
+    );
+    if let Err(e) = file.close() {
+        tracing::warn!("временный файл печати не удалён: {e}");
+    }
+    let out = out.map_err(|e| match e.kind() {
         io::ErrorKind::TimedOut => {
             "Истекло время ожидания lp. Перед повтором проверьте очередь печати.".to_owned()
         }
         _ => format!("Ошибка печати: lp не запущена: {e}"),
     })?;
-    drop(file);
     if out.status.success() {
         Ok(())
     } else {
@@ -215,68 +220,11 @@ fn output_text(out: &Output) -> String {
         .unwrap_or_else(|| out.status.to_string())
 }
 
-/// Временный PDF для `lp`: своё имя на каждый вызов, файл создаётся только новым ([`create_new`]), доступен только
-/// владельцу и удаляется при `drop` — на любом пути.
-struct TempPdf {
-    path: PathBuf,
-}
-
-impl TempPdf {
-    fn create_in(dir: &Path, pdf: &[u8]) -> io::Result<Self> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        for _ in 0..TEMP_TRIES {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| since.subsec_nanos());
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = dir.join(format!(
-                "mywork-print-{}-{nanos:09}-{n}.pdf",
-                std::process::id()
-            ));
-            match create_new(&path) {
-                Ok(mut file) => {
-                    // Сначала страж: недописанный файл тоже удаляется.
-                    let temp = Self { path };
-                    file.write_all(pdf)?;
-                    return Ok(temp);
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "все пробованные имена временного файла заняты",
-        ))
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempPdf {
-    fn drop(&mut self) {
-        if let Err(e) = std::fs::remove_file(&self.path) {
-            tracing::warn!("временный файл печати не удалён: {e}");
-        }
-    }
-}
-
-/// Новый файл только для владельца (`0600`); существующий файл или ссылка на месте имени — ошибка
-/// `AlreadyExists` (`create_new` — это `O_CREAT | O_EXCL`), чужое не перезаписывается.
-fn create_new(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
 
     /// Тесты, что пишут и запускают программы, — по одному: в Linux сценарий, который в эту минуту держит
     /// открытым на запись потомок соседнего теста (между `fork` и `exec`), не запускается (`ETXTBSY`).
@@ -393,53 +341,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_temporary_pdf_is_new_private_unique_and_removed_on_drop() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = TempPdf::create_in(dir.path(), b"%PDF-1").unwrap();
-        let second = TempPdf::create_in(dir.path(), b"%PDF-2").unwrap();
-        assert_ne!(first.path(), second.path());
-        for (file, bytes) in [(&first, b"%PDF-1"), (&second, b"%PDF-2")] {
-            assert_eq!(file.path().parent(), Some(dir.path()));
-            let name = file.path().file_name().unwrap().to_str().unwrap();
-            assert!(
-                name.starts_with("mywork-print-") && name.ends_with(".pdf"),
-                "{name}"
-            );
-            assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
-            let mode = std::fs::metadata(file.path()).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-        let (first_path, second_path) = (first.path().to_owned(), second.path().to_owned());
-        drop(first);
-        assert!(!first_path.exists());
-        assert!(second_path.exists());
-        drop(second);
-        assert!(!second_path.exists());
-    }
-
-    /// O_EXCL: чужой файл или ссылка на месте имени не перезаписываются и не читаются.
-    #[test]
-    fn a_temporary_file_is_never_opened_over_an_existing_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let taken = dir.path().join("taken.pdf");
-        std::fs::write(&taken, b"someone else's").unwrap();
-        assert_eq!(
-            create_new(&taken).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        assert_eq!(std::fs::read(&taken).unwrap(), b"someone else's");
-        let target = dir.path().join("target");
-        std::fs::write(&target, b"target").unwrap();
-        let link = dir.path().join("link.pdf");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert_eq!(
-            create_new(&link).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        assert_eq!(std::fs::read(&target).unwrap(), b"target");
-    }
-
     /// Подменённая `lp` записывает свои аргументы и копию файла и падает: ошибка — с её выводом, временный
     /// файл после её выхода удалён. При успехе — тоже.
     #[test]
@@ -448,7 +349,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let record = "for arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > \"$(dirname \"$0\")/args.txt\"\n\
                       for last in \"$@\"; do :; done\n\
-                      cp \"$last\" \"$(dirname \"$0\")/copy.pdf\"\n";
+                      cp -p \"$last\" \"$(dirname \"$0\")/copy.pdf\"\n";
         let failing = script(
             dir.path(),
             "lp-failing",
@@ -482,6 +383,13 @@ mod tests {
         assert_eq!(args.len(), 7);
         let printed = Path::new(args[6]);
         assert!(printed.is_absolute());
+        let name = printed.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("mywork-print-") && name.ends_with(".pdf"));
+        let copied = dir.path().join("copy.pdf");
+        assert_eq!(
+            std::fs::metadata(copied).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(std::fs::read(dir.path().join("copy.pdf")).unwrap(), pdf);
         assert!(!printed.exists(), "временный файл остался после ошибки");
 

@@ -330,10 +330,10 @@
 - [x] Тест: `order_file.rs`, `startup_removes_previews_left_by_a_previous_run` — `order-previews/MyWork-old/order-document.pdf` удалён, соседний `mywork.db` на месте, вызов без папки проходит.
 - [x] Тест: `navigation.rs`, `a_failed_system_link_names_the_missing_program` — для `tel`, `mailto` и `https` тексты разные.
 - [x] Тест: `support.rs`, `a_read_warning_disappears_once_the_journal_is_readable` — файл `{` с правильным именем в `support-desktop/commands` даёт предупреждение, после удаления файла его нет. Предупреждение о неудачной записи остаётся и после чтения с ошибкой.
-- [ ] Печать: в `lp_prints_a_temporary_copy_that_is_removed_after_lp_exits` добавить проверку имени (`mywork-print-….pdf`) и прав 0600 во время работы `lp`.
+- [x] Печать: в `lp_prints_a_temporary_copy_that_is_removed_after_lp_exits` добавить проверку имени (`mywork-print-….pdf`) и прав 0600 во время работы `lp`.
 - [x] Исправления просмотра, ссылок и журнала. Коммит: `Убирать копии просмотра и сообщать об отказе системной программы и журнала`
-- [ ] Замена временного PDF. Коммит: `Создавать временный PDF для печати через tempfile`
-- [ ] Проверки из `apps/desktop/src-tauri`: `cargo test order_file`, `cargo test navigation`, `cargo test support`, `cargo test print::`, `cargo clippy --all-targets -- -D warnings`.
+- [x] Замена временного PDF. Коммит: `Создавать временный PDF для печати через tempfile`
+- [x] Проверки из `apps/desktop/src-tauri`: `cargo test order_file`, `cargo test navigation`, `cargo test support`, `cargo test print::`, `cargo clippy --all-targets -- -D warnings`.
 
 **На Mac / вне Mac.** Тексты, уборку, журнал и печать проверяют тесты на Mac. Вручную остаются отказ `tel:` на Linux без обработчика, отсутствие второго сообщения на Windows и удаление файла, который там держит просмотрщик.
 
