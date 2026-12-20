@@ -56,6 +56,7 @@ impl Core {
         require_live(&self.db, client_id).await?;
         let name = name.to_owned();
         let written = write_upload(
+            &self.photo_gate,
             data_dir,
             format!("attachments/clients/{client_id}"),
             move || photo::prepare_original(&name, bytes),

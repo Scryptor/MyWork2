@@ -93,6 +93,7 @@ impl Core {
             return Err(too_many());
         }
         let written = prepare_and_write(
+            &self.photo_gate,
             data_dir,
             format!("attachments/stock/{id}"),
             name.to_owned(),

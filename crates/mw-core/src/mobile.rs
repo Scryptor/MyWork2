@@ -462,6 +462,7 @@ impl Core {
         };
         // Имя с расширением изображения обязательно: неизвестный формат не становится файлом.
         let written = attachments::prepare_and_write(
+            &self.photo_gate,
             self.data_dir()?.to_owned(),
             directory,
             "Снимок.jpg".into(),

@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use image::imageops::FilterType;
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
 
 use super::store::{THUMB_QUALITY, THUMB_SIDE};
@@ -12,9 +13,12 @@ const MAX_SIDE: u32 = 2560;
 /// Качество JPEG фото.
 const PHOTO_QUALITY: u8 = 85;
 /// Больше этого по любой стороне картинку не читаем.
-const MAX_DECODE_SIDE: u32 = 12_000;
-/// Предел памяти при чтении картинки.
-const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
+const MAX_DECODE_SIDE: u32 = 12_288;
+/// Предел памяти для полного кадра.
+pub(super) const MAX_DECODE_ALLOC: u64 = 384 * 1024 * 1024;
+// HEIC уменьшается по плиткам в процессе чтения.
+const MAX_HEIC_SIDE: u32 = 12_000;
+const MAX_HEIC_ALLOC: u64 = 512 * 1024 * 1024;
 
 /// Готовое фото: основной файл и миниатюра.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +93,7 @@ fn flatten(img: DynamicImage) -> DynamicImage {
     if !img.color().has_alpha() {
         return img;
     }
-    let mut rgba = img.to_rgba8();
+    let mut rgba = img.into_rgba8();
     for p in rgba.pixels_mut() {
         let a = u32::from(p.0[3]);
         for c in &mut p.0[..3] {
@@ -112,17 +116,17 @@ fn map_error(e: &ImageError) -> PhotoError {
 /// и отражение контейнера, переводит цвета в sRGB. Повторный поворот по EXIF не нужен.
 fn decode_heic(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
     let info = heifer::read_info(bytes).map_err(|_| PhotoError::Broken)?;
-    if info.width.max(info.height) > MAX_DECODE_SIDE {
+    if info.width.max(info.height) > MAX_HEIC_SIDE {
         return Err(PhotoError::TooLarge);
     }
     // Фото iPhone состоят из плиток. Уменьшаем их при чтении, чтобы даже для
     // 48 Мп хранить только результат и буферы одной плитки.
     let decode = heifer::Options::new()
         .with_max_threads(1)
-        .with_max_memory_bytes(MAX_DECODE_ALLOC)
+        .with_max_memory_bytes(MAX_HEIC_ALLOC)
         .with_fallback_to_coded_color(true);
     let options = heifer::PreviewOptions::new(MAX_SIDE, MAX_SIDE)
-        .with_max_canvas_pixels(u64::from(MAX_DECODE_SIDE).pow(2))
+        .with_max_canvas_pixels(u64::from(MAX_HEIC_SIDE).pow(2))
         .with_decode_options(decode);
     let image = heifer::decode_preview_rgba8(bytes, &options).map_err(|_| PhotoError::Broken)?;
     let pixels = image::RgbaImage::from_raw(image.width, image.height, image.data)
@@ -130,10 +134,10 @@ fn decode_heic(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
     Ok(flatten(DynamicImage::ImageRgba8(pixels)))
 }
 
-/// Формат по сигнатуре, поворот по EXIF, белый фон под прозрачностью.
-fn decode_photo(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
+/// Читаем кадр на белом фоне. Поворот можно применить после уменьшения.
+fn decode_unrotated(bytes: &[u8]) -> Result<(DynamicImage, Orientation), PhotoError> {
     if is_heic(bytes) {
-        return decode_heic(bytes);
+        return Ok((decode_heic(bytes)?, Orientation::NoTransforms));
     }
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -153,21 +157,32 @@ fn decode_photo(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|e| map_error(&e))?;
-    let orientation = decoder.orientation().ok();
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| map_error(&e))?;
-    if let Some(o) = orientation {
-        img.apply_orientation(o);
+    // В отличие от ImageReader::decode, into_decoder не резервирует память кадра.
+    if decoder.total_bytes() > MAX_DECODE_ALLOC {
+        return Err(PhotoError::TooLarge);
     }
-    Ok(flatten(img))
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let img = DynamicImage::from_decoder(decoder).map_err(|e| map_error(&e))?;
+    Ok((flatten(img), orientation))
+}
+
+fn decode_photo(bytes: &[u8]) -> Result<DynamicImage, PhotoError> {
+    let (mut img, orientation) = decode_unrotated(bytes)?;
+    img.apply_orientation(orientation);
+    Ok(img)
 }
 
 /// Приводит картинку к JPEG: длинная сторона не больше 2560 px,
 /// метаданных в выходе нет; плюс миниатюра 320 px.
 pub fn process_photo(bytes: &[u8]) -> Result<ProcessedPhoto, PhotoError> {
-    let mut img = decode_photo(bytes)?;
-    if img.width().max(img.height()) > MAX_SIDE {
+    let (mut img, orientation) = decode_unrotated(bytes)?;
+    let side = img.width().max(img.height());
+    if side > 2 * MAX_SIDE {
+        img = img.thumbnail(MAX_SIDE, MAX_SIDE);
+    } else if side > MAX_SIDE {
         img = img.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
     }
+    img.apply_orientation(orientation);
     let jpeg = encode_jpeg(&img, PHOTO_QUALITY)?;
     let thumb_img = if img.width().max(img.height()) > THUMB_SIDE {
         img.resize(THUMB_SIDE, THUMB_SIDE, FilterType::Triangle)

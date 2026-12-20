@@ -32,12 +32,14 @@ pub(crate) fn thumb_rel(main_rel: &str) -> String {
 
 /// Строит миниатюру JPEG (длинная сторона до 320 px) и пишет её в `to`.
 pub(crate) fn write_thumbnail(from: &Path, to: &Path) -> Result<(), String> {
-    let img = image::ImageReader::open(from)
+    let mut reader = image::ImageReader::open(from)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .decode()
         .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(super::photo::MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let thumb = img.thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgb8();
     // Сначала во временный файл, затем атомарно на место: читатель не увидит половину файла.
     let tmp = to.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));

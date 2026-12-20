@@ -367,6 +367,27 @@ async fn draft_attachments_are_discarded_and_cleaned() -> Result<(), CoreError> 
 }
 
 #[test]
+fn photo_over_memory_limit_is_refused() {
+    // У синтетического BMP нет пикселей. До чтения их отличаем слишком
+    // большой кадр от допустимого, но оборванного файла.
+    let header = |width: i32, height: i32| {
+        let mut bmp = encode(image::DynamicImage::new_rgb8(1, 1), image::ImageFormat::Bmp);
+        bmp.truncate(54);
+        bmp[18..22].copy_from_slice(&width.to_le_bytes());
+        bmp[22..26].copy_from_slice(&height.to_le_bytes());
+        bmp
+    };
+    assert_eq!(
+        process_photo(&header(12_000, 12_000)),
+        Err(PhotoError::TooLarge)
+    );
+    assert_eq!(
+        process_photo(&header(12_032, 9_024)),
+        Err(PhotoError::Broken)
+    );
+}
+
+#[test]
 fn bmp_becomes_a_jpeg_photo() {
     let img = image::RgbImage::from_pixel(12, 6, image::Rgb([1, 2, 3]));
     let bmp = encode(image::DynamicImage::ImageRgb8(img), image::ImageFormat::Bmp);

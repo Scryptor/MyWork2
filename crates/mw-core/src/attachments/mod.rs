@@ -8,6 +8,8 @@ pub use folders::{OrderFile, OrderUpload};
 mod logo;
 mod photo;
 mod store;
+#[cfg(test)]
+mod tests;
 pub(crate) mod transfer;
 pub(crate) mod tree;
 
@@ -37,6 +39,7 @@ pub fn matches_backup(folder: &std::path::Path, saved: &std::path::Path) -> bool
     matches!((tree::package_digest(folder), tree::package_digest(saved)), (Ok(a), Ok(b)) if a == b)
 }
 
+pub(crate) const MAX_CONCURRENT_PHOTOS: usize = 2;
 const ENTITY: &str = "вложение";
 const MAX_CAPTION_CHARS: usize = 500;
 
@@ -238,12 +241,18 @@ impl Core {
         let target = store::resolve(data_dir, &rel).ok_or_else(not_found)?;
         let built = {
             let (from, to) = (main.clone(), target.clone());
-            tokio::task::spawn_blocking(move || store::write_thumbnail(&from, &to))
-                .await
-                .map_err(|e| CoreError::Internal(e.to_string()))?
+            self.photo_gate
+                .run(move || {
+                    // Другой запрос мог атомарно записать файл, пока мы ждали.
+                    if to.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                        Ok(())
+                    } else {
+                        store::write_thumbnail(&from, &to)
+                    }
+                })
+                .await?
         };
         if let Err(e) = built {
-            std::fs::remove_file(&target).ok();
             tracing::warn!(attachment_id = id, error = %e, "миниатюра не построена");
             return Err(not_found());
         }
@@ -382,23 +391,25 @@ pub(crate) struct Written {
 
 /// Разбирает байты и пишет файлы в `rel_dir` (путь внутри папки данных). Блокирующая работа.
 pub(crate) async fn prepare_and_write(
+    gate: &crate::gate::BlockingGate,
     data_dir: PathBuf,
     rel_dir: String,
     name: String,
     bytes: Vec<u8>,
 ) -> Result<Written, CoreError> {
-    write_upload(data_dir, rel_dir, move || {
+    write_upload(gate, data_dir, rel_dir, move || {
         photo::prepare_upload(&name, bytes)
     })
     .await
 }
 
 async fn write_upload(
+    gate: &crate::gate::BlockingGate,
     data_dir: PathBuf,
     rel_dir: String,
     prepare: impl FnOnce() -> Result<photo::Prepared, CoreError> + Send + 'static,
 ) -> Result<Written, CoreError> {
-    tokio::task::spawn_blocking(move || {
+    gate.run(move || {
         let prepared = prepare()?;
         let file_name = if prepared.ext.is_empty() {
             uuid::Uuid::new_v4().to_string()
@@ -436,8 +447,7 @@ async fn write_upload(
             files,
         })
     })
-    .await
-    .map_err(|e| CoreError::Internal(e.to_string()))?
+    .await?
 }
 
 impl Written {
@@ -508,6 +518,7 @@ impl Core {
             });
         }
         let written = prepare_and_write(
+            &self.photo_gate,
             data_dir.clone(),
             format!("attachments/orders/{order_id}"),
             name.to_owned(),

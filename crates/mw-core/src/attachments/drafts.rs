@@ -72,6 +72,7 @@ impl Core {
             return Err(too_many());
         }
         let written = super::prepare_and_write(
+            &self.photo_gate,
             data_dir,
             format!("attachments/drafts/{draft_key}"),
             name.to_owned(),

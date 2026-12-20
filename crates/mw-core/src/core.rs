@@ -43,6 +43,8 @@ pub struct Core {
     pub(crate) settings: Arc<RwLock<settings::CachedSettings>>,
     /// Вычисления Argon2: каждое занимает ЦП и ~19 МиБ памяти.
     pub(crate) hash_gate: BlockingGate,
+    /// Общая очередь загрузок и построения миниатюр.
+    pub(crate) photo_gate: BlockingGate,
     /// Рендер документов Typst: каждый занимает ЦП и десятки МиБ памяти.
     pub(crate) render_gate: BlockingGate,
     /// Построение файлов выгрузки (Excel): каждое держит в памяти всю книгу.
@@ -96,6 +98,10 @@ impl Core {
             restart_check: None,
             clock,
             settings: Arc::new(RwLock::new(loaded)),
+            photo_gate: BlockingGate::new(
+                crate::attachments::MAX_CONCURRENT_PHOTOS,
+                "сбой обработки фото",
+            ),
             hash_gate: BlockingGate::new(
                 MAX_CONCURRENT_PASSWORD_HASHES,
                 "сбой вычисления хэша пароля",
