@@ -11,6 +11,51 @@ use axum::response::{IntoResponse, Response};
 
 use crate::error::ApiError;
 
+#[derive(Clone, Copy)]
+struct LargeText;
+
+impl tower_http::compression::predicate::Predicate for LargeText {
+    fn should_compress<B: http_body::Body>(&self, response: &axum::http::Response<B>) -> bool {
+        let headers = response.headers();
+        let length = response.body().size_hint().exact().or_else(|| {
+            headers
+                .get(header::CONTENT_LENGTH)?
+                .to_str()
+                .ok()?
+                .parse()
+                .ok()
+        });
+        let mime = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next());
+        length.is_some_and(|size| size > 1024)
+            && matches!(
+                mime,
+                Some(
+                    "application/json"
+                        | "text/html"
+                        | "text/css"
+                        | "text/javascript"
+                        | "application/javascript"
+                        | "image/svg+xml"
+                )
+            )
+    }
+}
+
+pub(crate) fn compress(router: Router) -> Router {
+    router
+        .layer(tower_http::compression::CompressionLayer::new().compress_when(LargeText))
+        .layer(from_fn(|mut req: Request, next: Next| async move {
+            // Секреты (токены входа и билеты) выдаём через POST без сжатия.
+            if req.method() != Method::GET {
+                req.headers_mut().remove(header::ACCEPT_ENCODING);
+            }
+            next.run(req).await
+        }))
+}
+
 /// Журнал запроса: метод, путь без строки запроса, статус, длительность.
 pub(crate) async fn request_log(
     axum::extract::State(core): axum::extract::State<mw_core::Core>,
@@ -337,6 +382,38 @@ mod tests {
     use axum::routing::get;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn compresses_only_large_text_responses_to_get() {
+        for (method, mime, size, encoded) in [
+            (Method::GET, "application/json", 1024, false),
+            (Method::GET, "application/json", 1025, true),
+            (Method::POST, "application/json", 2048, false),
+            (Method::GET, "text/html; charset=utf-8", 2048, true),
+            (Method::GET, "text/css", 2048, true),
+            (Method::GET, "text/javascript", 2048, true),
+            (Method::GET, "application/javascript", 2048, true),
+            (Method::GET, "image/svg+xml", 2048, true),
+            (Method::GET, "image/jpeg", 2048, false),
+            (Method::GET, "application/pdf", 2048, false),
+        ] {
+            let router = Router::new().fallback(move || async move {
+                ([(header::CONTENT_TYPE, mime)], vec![b'x'; size])
+            });
+            let app = compress(router);
+            let request = Request::builder()
+                .method(method.clone())
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(
+                response.headers().contains_key(header::CONTENT_ENCODING),
+                encoded,
+                "{method} {mime} {size}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn uploads_are_limited_by_silence_not_by_total_time() {

@@ -11,6 +11,53 @@ use mw_domain::permission::Permission;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn json_lists_are_gzipped_on_request() {
+    use axum::{body::Body, http::Request};
+    use std::io::Read;
+    for listen in [Listen::Network, Listen::Loopback] {
+        for t in apis(listen).await {
+            let token = t.admin_token().await;
+            for name in ["Иван", "Алина", "Василий"] {
+                create_order(&t, &token, new_order(name, "", "A", "B")).await;
+            }
+            let path = "/api/v1/orders";
+            let (status, headers, plain) = t.get_raw(path, &token).await;
+            assert_eq!(status, 200);
+            assert!(plain.len() > 1024);
+            assert!(!headers.contains_key("content-encoding"));
+            let (status, headers, bytes) = t.get_raw_accepting_gzip(path, &token).await;
+            assert_eq!(status, 200);
+            if matches!(listen, Listen::Network) {
+                assert_eq!(headers.get("content-encoding").unwrap(), "gzip");
+                assert!(bytes.len() < plain.len());
+                let mut decoded = Vec::new();
+                flate2::read::GzDecoder::new(bytes.as_slice())
+                    .read_to_end(&mut decoded)
+                    .unwrap();
+                assert_eq!(decoded, plain);
+            } else {
+                assert!(!headers.contains_key("content-encoding"));
+                assert_eq!(bytes, plain);
+            }
+            let login=t.request(Request::post("/api/v1/auth/login")
+                .header("host","127.0.0.1:8080")
+                .header("content-type","application/json")
+                .header("accept-encoding","gzip")
+                .body(Body::from(json!({"login":"admin","password":common::TEST_PASSWORD,"device_label":"тест"}).to_string()))
+                .unwrap()).await;
+            assert_eq!(login.status, 200);
+            assert!(!login.headers.contains_key("content-encoding"));
+            let (status, headers, bytes) = t
+                .get_raw_accepting_gzip("/api/v1/orders/summary", &token)
+                .await;
+            assert_eq!(status, 200);
+            assert!(bytes.len() <= 1024);
+            assert!(!headers.contains_key("content-encoding"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn tac_lookup_needs_intake_access_and_only_eight_digits() {
     const PATH: &str = "/api/v1/devices/tac-lookup";
     for t in apis(Listen::Network).await {

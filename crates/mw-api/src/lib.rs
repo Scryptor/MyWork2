@@ -260,7 +260,7 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
         tracing::error!(error = %e, "не удалось сериализовать документ OpenAPI");
         b"{}".to_vec()
     }));
-    // Слои перечислены изнутри наружу: журнал запроса — самый внешний.
+    // Слои перечислены изнутри наружу. Сжатие ставим последним на сетевом адресе.
     let routes = match config.ui_dir() {
         Some(dir) => routes.fallback(static_ui::handler(dir)),
         None => routes.fallback(not_found_fallback),
@@ -276,28 +276,29 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn(security_headers))
         .layer(from_fn(require_json_content_type));
-    if config.loopback() {
+    let loopback = config.loopback();
+    if loopback {
         app = app.layer(from_fn(require_local_host));
     }
-    with_timeout(
-        app,
-        REQUEST_TIMEOUT,
-        config.loopback(),
-        transfer::TRANSFER_SILENCE,
-    )
-    .layer(axum::middleware::from_fn_with_state(
-        core.clone(),
-        request_log,
-    ))
-    .with_state(AppState {
-        support,
-        core,
-        config,
-        openapi_json,
-        downloads: Arc::default(),
-        order_tickets: Arc::default(),
-        import: Arc::new(ImportJobs::default()),
-    })
+    let app = with_timeout(app, REQUEST_TIMEOUT, loopback, transfer::TRANSFER_SILENCE)
+        .layer(axum::middleware::from_fn_with_state(
+            core.clone(),
+            request_log,
+        ))
+        .with_state(AppState {
+            support,
+            core,
+            config,
+            openapi_json,
+            downloads: Arc::default(),
+            order_tickets: Arc::default(),
+            import: Arc::new(ImportJobs::default()),
+        });
+    if loopback {
+        app
+    } else {
+        middleware::compress(app)
+    }
 }
 
 /// Рабочее место показывает только установленный интерфейс. Удалённые ответы

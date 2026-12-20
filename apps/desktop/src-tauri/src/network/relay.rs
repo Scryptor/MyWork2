@@ -41,16 +41,49 @@ fn upgrade(headers: &mut HeaderMap) {
     headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
 }
 
-fn request_headers(headers: &HeaderMap) -> HeaderMap {
-    copy(
-        headers,
+fn accepts_gzip(value: &str) -> bool {
+    let (encoding, parameter) = value.trim().split_once(';').unwrap_or((value, ""));
+    if !encoding.trim().eq_ignore_ascii_case("gzip") {
+        return false;
+    }
+    parameter.is_empty()
+        || parameter
+            .trim()
+            .split_once('=')
+            .is_some_and(|(key, value)| {
+                key.trim().eq_ignore_ascii_case("q")
+                    && value
+                        .trim()
+                        .parse::<f32>()
+                        .is_ok_and(|q| q > 0.0 && q <= 1.0)
+            })
+}
+
+pub(super) fn request_headers(req: &Request, websocket: bool) -> HeaderMap {
+    let mut safe = copy(
+        req.headers(),
         &[
             "authorization",
             "content-type",
             "content-length",
             "x-mw-request-id",
         ],
-    )
+    );
+    // Сведения о сервере реле само читает как JSON до передачи окну.
+    if !websocket
+        && req.method() == Method::GET
+        && req.uri().path() != "/api/v1/server-info"
+        && req
+            .headers()
+            .get_all(header::ACCEPT_ENCODING)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .any(accepts_gzip)
+    {
+        safe.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    safe
 }
 
 /// Удалённый узел не определяет ни сценарии, ни перенаправления, ни cookies локального окна.
@@ -94,6 +127,13 @@ pub(super) fn response_headers(headers: &HeaderMap, ws: bool) -> HeaderMap {
     };
     if let Ok(value) = HeaderValue::from_str(mime) {
         safe.insert(header::CONTENT_TYPE, value);
+    }
+    if headers.get_all(header::CONTENT_ENCODING).iter().count() == 1
+        && headers
+            .get(header::CONTENT_ENCODING)
+            .is_some_and(|v| v == "gzip")
+    {
+        safe.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
     // У каждой мастерской своё хранилище окна. Срок кэша принимаем только
     // для разрешённых типов фото и при единственном ожидаемом заголовке.
@@ -322,7 +362,7 @@ async fn send_stream(peer: &Peer, mut req: Request, source: Source) -> Result<Re
         .get(header::UPGRADE)
         .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
     let incoming = websocket.then(|| hyper::upgrade::on(&mut req));
-    let mut headers = request_headers(req.headers());
+    let mut headers = request_headers(&req, websocket);
     if websocket {
         headers.extend(copy(
             req.headers(),
@@ -779,7 +819,9 @@ mod tests {
         assert_eq!(response.get("x-mw-support-scope"), Some(&id));
         assert_eq!(response.get("x-mw-request-id"), Some(&id));
         assert!(!response.contains_key("cookie"));
-        let request = request_headers(&headers);
+        let mut req = Request::new(Body::empty());
+        *req.headers_mut() = headers;
+        let request = request_headers(&req, false);
         assert_eq!(request.get("x-mw-request-id"), Some(&id));
         assert!(!request.contains_key("cookie"));
     }

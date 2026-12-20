@@ -461,6 +461,42 @@ fn discovery_uses_the_datagram_source_and_only_private_lan_addresses() {
 }
 
 #[test]
+fn relay_passes_only_gzip() {
+    use axum::{
+        body::Body,
+        http::{Request, header},
+    };
+    for (encoding, expected) in [("gzip", true), ("br", false), ("gzip, br", false)] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_ENCODING, encoding.parse().unwrap());
+        let safe = relay::response_headers(&headers, false);
+        assert_eq!(safe.contains_key(header::CONTENT_ENCODING), expected);
+        assert!(!relay::response_headers(&headers, true).contains_key(header::CONTENT_ENCODING));
+        headers.append(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+        assert!(!relay::response_headers(&headers, false).contains_key(header::CONTENT_ENCODING));
+    }
+    for (path, encoding, websocket, expected) in [
+        ("/api/v1/orders", "gzip, deflate, br", false, true),
+        ("/api/v1/orders", "br, GZip;q=0.8", false, true),
+        ("/api/v1/orders", "br, gzip;q=0", false, false),
+        ("/api/v1/orders", "br", false, false),
+        ("/api/v1/server-info?x=1", "gzip", false, false),
+        ("/api/v1/order-events", "gzip", true, false),
+    ] {
+        let req = Request::get(path)
+            .header(header::ACCEPT_ENCODING, encoding)
+            .body(Body::empty())
+            .unwrap();
+        let safe = relay::request_headers(&req, websocket);
+        assert_eq!(
+            safe.get(header::ACCEPT_ENCODING)
+                .map(|v| v.to_str().unwrap()),
+            expected.then_some("gzip")
+        );
+    }
+}
+
+#[test]
 fn relay_keeps_only_the_immutable_image_cache_header() {
     use axum::http::header;
     let immutable = "private, max-age=31536000, immutable";

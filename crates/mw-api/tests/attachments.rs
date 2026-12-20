@@ -52,10 +52,11 @@ async fn photo_upload_and_thumb() {
         assert_eq!(r.body["kind"], "photo");
         let aid = r.body["id"].as_i64().unwrap();
         let thumb = t
-            .get_raw(&format!("/api/v1/attachments/{aid}/thumb"), &token)
+            .get_raw_accepting_gzip(&format!("/api/v1/attachments/{aid}/thumb"), &token)
             .await;
         assert_eq!(thumb.0, 200);
         assert_eq!(thumb.1["content-type"], "image/jpeg");
+        assert!(!thumb.1.contains_key("content-encoding"));
         assert_eq!(
             thumb.1["cache-control"],
             "private, max-age=31536000, immutable"

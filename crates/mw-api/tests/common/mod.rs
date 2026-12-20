@@ -169,12 +169,28 @@ impl TestApi {
 
     /// GET с токеном; тело как байты.
     pub async fn get_raw(&self, path: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) {
+        self.get_bytes(path, token, false).await
+    }
+
+    pub async fn get_raw_accepting_gzip(
+        &self,
+        path: &str,
+        token: &str,
+    ) -> (u16, HeaderMap, Vec<u8>) {
+        self.get_bytes(path, token, true).await
+    }
+
+    async fn get_bytes(&self, path: &str, token: &str, gzip: bool) -> (u16, HeaderMap, Vec<u8>) {
         use tower::ServiceExt as _;
         let mut req = Request::get(path)
             .header("host", "127.0.0.1:8080")
             .header("authorization", format!("Bearer {token}"))
             .body(Body::empty())
             .unwrap();
+        if gzip {
+            req.headers_mut()
+                .insert("accept-encoding", "gzip".parse().unwrap());
+        }
         req.extensions_mut()
             .insert(ConnectInfo(SocketAddr::from((self.listen.client(), 50000))));
         let resp = self.router.clone().oneshot(req).await.unwrap();
