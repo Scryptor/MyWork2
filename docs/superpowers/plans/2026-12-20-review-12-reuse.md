@@ -383,12 +383,12 @@ createOpenOrder(opts: {
 
 Сохранить отличия: `choose` в `QrProps` записывает блок сам; у текста с нумерацией выравнивание отключено с пояснением; `DocumentPreview` освобождает картинки при очистке эффекта, `TemplatePreview` — после замены страниц и при закрытии. `FieldsProps`, `CopiesField` и `TypstCodeProps` не переводить: они записывают иначе.
 
-- [ ] Тест `apps/ui/src/lib/templates/props/PatternProps.test.ts` (новый): виден текст «Выравнивание», выбор «Справа» даёт `body.align = 'right'`, один `editor.undo()` возвращает прежнее значение. До исправления подписи нет.
-- [ ] Тест в `apps/ui/src/lib/templates/props/QrProps.test.ts`: для `intake_act`, `sticker`, `blank_intake_act`, `cell_sticker` пункт «Статус заказа» есть только тогда, когда `forOrder(kind)` истинно.
-- [ ] Тест в `apps/ui/src/lib/print/pages.test.ts`: для `['iVBORw0KGgo=', '%%%']` функция бросает ошибку, а `revokeObjectURL` вызван один раз с первым адресом.
-- [ ] Исправление. Удалить из `platform.test.ts` два теста о принтере по умолчанию, из `print.test.ts` — тест о сообщении «Принтер по умолчанию не задан».
+- [x] Тест `apps/ui/src/lib/templates/props/PatternProps.test.ts` (новый): виден текст «Выравнивание», выбор «Справа» даёт `body.align = 'right'`, один `editor.undo()` возвращает прежнее значение. До исправления подписи нет.
+- [x] Тест в `apps/ui/src/lib/templates/props/QrProps.test.ts`: для `intake_act`, `sticker`, `blank_intake_act`, `cell_sticker` пункт «Статус заказа» есть только тогда, когда `forOrder(kind)` истинно.
+- [x] Тест в `apps/ui/src/lib/print/pages.test.ts`: для `['iVBORw0KGgo=', '%%%']` функция бросает ошибку, а `revokeObjectURL` вызван один раз с первым адресом.
+- [x] Исправление. Удалить из `platform.test.ts` два теста о принтере по умолчанию, из `print.test.ts` — тест о сообщении «Принтер по умолчанию не задан».
 - [ ] Проверки: `npx vitest run src/lib/templates src/lib/print`, `npx playwright test template-editor print bulk-print`.
-- [ ] Коммит: `Убрать повторы в панелях шаблона и предпросмотре`
+- [x] Коммит: `Убрать повторы в панелях шаблона и предпросмотре`
 
 **Готово, когда** `replaceBlock` в девяти панелях вызывается через `blockProps` (кроме `choose`), а выбор принтера остался только в `print.svelte.ts`.
 

@@ -346,12 +346,9 @@ async function send(
 	if (!expired?.()) await printPdf({ printer, pdfBase64, copies, mediaMm });
 }
 
-const noPrinter = (e: unknown) =>
-	e instanceof NoPrinter || (e instanceof Error && e.message === ru.print.noDefaultPrinter);
-
 /** Why there is no printer: none in the system, or none chosen and no default one. */
-const noPrinterText = (e: unknown) =>
-	e instanceof NoPrinter && !e.found ? ru.print.noPrintersFound : ru.print.noPrinterChosen;
+const noPrinterText = (e: NoPrinter) =>
+	!e.found ? ru.print.noPrintersFound : ru.print.noPrinterChosen;
 
 /** The notice of a document asked over a form: no printer, and the way to «Настройки → Печать». */
 const showNoPrinter = (message: string) =>
@@ -424,7 +421,7 @@ async function printOne(
 		await send(kind, target, printer, opts);
 		toast.show({ message: ru.print.sent(printer), tone: 'success' });
 	} catch (e) {
-		if (noPrinter(e)) {
+		if (e instanceof NoPrinter) {
 			if (opts.noPreview) return noPrinterText(e);
 			openPreview(kind, target, [kind], opts.copies);
 			return null;
@@ -538,7 +535,7 @@ export async function printBatch(
 			printer = await printerName(printTarget(kind).printer);
 		} catch (e) {
 			if (expired(e)) return ended;
-			if (noPrinter(e)) showNoPrinter(noPrinterText(e));
+			if (e instanceof NoPrinter) showNoPrinter(noPrinterText(e));
 			else toast.show({ message: failureText(e), tone: 'danger' });
 			return result;
 		}

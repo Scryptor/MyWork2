@@ -410,14 +410,6 @@ describe('without a printer: the preview', () => {
 		expect(navigation.goto).toHaveBeenCalledWith('/settings/print');
 		expect(preview.current).toBeNull();
 	});
-
-	it('the program saying «Принтер по умолчанию не задан» is the same case', async () => {
-		printSettings.set({ actPrinter: 'Акты HP' });
-		platform.printPdf.mockRejectedValue(new Error('Принтер по умолчанию не задан'));
-		await printDocument('intake_act', { orderId: 7 });
-		expect(preview.current?.kind).toBe('intake_act');
-		expect(toast.items).toEqual([]);
-	});
 });
 
 describe('a failure', () => {

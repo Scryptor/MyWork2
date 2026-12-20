@@ -1,4 +1,21 @@
-// The pages of a document to print, chosen in the preview, as the server's `pages` takes them («1,3-4»).
+/** PNG каждой страницы живёт до закрытия или замены предпросмотра. */
+export function pageUrls(pages: readonly string[]): string[] {
+	const urls: string[] = [];
+	try {
+		for (const page of pages) {
+			const bytes = Uint8Array.from(atob(page), (c) => c.charCodeAt(0));
+			urls.push(URL.createObjectURL(new Blob([bytes], { type: 'image/png' })));
+		}
+		return urls;
+	} catch (error) {
+		freeUrls(urls);
+		throw error;
+	}
+}
+
+export function freeUrls(urls: readonly string[]): void {
+	for (const url of urls) URL.revokeObjectURL(url);
+}
 
 /**
  * The checked pages (`checked[i]` — page i + 1) as `pages` of the server: numbers and ranges by commas.

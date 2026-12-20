@@ -24,7 +24,7 @@
 	import Select from '#lib/ui/Select.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
-	import { pageSelection } from './pages.js';
+	import { freeUrls, pageSelection, pageUrls } from './pages.js';
 	import { canPrintDirectly } from './platform.js';
 	import {
 		documentName,
@@ -108,30 +108,19 @@
 	/** «Повторить» asks again. */
 	let attempt = $state(0);
 
-	/** A page of PNG in base64 as a picture of this page's own. */
-	function pictureOf(base64: string): string {
-		const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-		return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
-	}
-
 	$effect(() => {
 		const r = request;
 		const k = kind;
 		void attempt;
 		if (!r) return;
 		const controller = new AbortController();
-		const urls: string[] = [];
-		const free = () => {
-			for (const url of urls.splice(0)) URL.revokeObjectURL(url);
-		};
+		let urls: string[] = [];
 		load(k, r.target, controller.signal, summaryOnly ? '1' : undefined).then(
 			(doc) => {
 				if (controller.signal.aborted) return;
 				try {
-					// Each address is kept as it is made: a broken page frees the ones before it.
-					for (const page of doc.pages) urls.push(pictureOf(page));
+					urls = pageUrls(doc.pages);
 				} catch {
-					free();
 					error = t.pagesFailed;
 					return;
 				}
@@ -156,7 +145,7 @@
 		);
 		return () => {
 			controller.abort();
-			free();
+			freeUrls(urls);
 			// Opened again or on another document, it starts from nothing: no freed page, no old failure.
 			shown = null;
 			stale = false;

@@ -14,6 +14,7 @@
 	import { previewTemplate } from '#lib/api/document-templates.js';
 	import { documentQuery } from '#lib/api/documents.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { freeUrls, pageUrls } from '#lib/print/pages.js';
 	import { documentOptions } from '#lib/print/print.svelte.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -41,12 +42,6 @@
 
 	const t = ru.templates;
 
-	/** A page of PNG in base64 as a picture of this page's own. */
-	function pictureOf(base64: string): string {
-		const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-		return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
-	}
-
 	let urls = $state.raw<string[]>([]);
 	/** The mistakes of the newest model (a 422), or why it was not drawn; null: drawn. */
 	let failure = $state.raw<{ title?: string; lines: string[]; retry?: boolean } | null>(null);
@@ -56,16 +51,15 @@
 	let qrMinSizeMm = $state<DocumentPages['qr_min_size_mm']>(null);
 
 	function show(doc: DocumentPages) {
-		const made: string[] = [];
+		let made: string[];
 		try {
-			for (const page of doc.pages) made.push(pictureOf(page));
+			made = pageUrls(doc.pages);
 		} catch {
-			for (const url of made) URL.revokeObjectURL(url);
 			failure = { lines: [ru.print.pagesFailed], retry: true };
 			loaded = true;
 			return;
 		}
-		for (const url of urls) URL.revokeObjectURL(url);
+		freeUrls(urls);
 		urls = made;
 		barcodeTextOnly = doc.barcode_text_only;
 		qrMinSizeMm = doc.qr_min_size_mm ?? null;
@@ -115,7 +109,7 @@
 
 	onDestroy(() => {
 		queue.dispose();
-		for (const url of urls) URL.revokeObjectURL(url);
+		freeUrls(urls);
 	});
 </script>
 

@@ -11,8 +11,7 @@ import {
 	type PrinterInfo
 } from './platform.js';
 
-// Printing on this computer goes through the commands of the desktop program; their arguments are
-// camelCase on this side. «Принтер по умолчанию» (null) becomes the system's default printer.
+// Команды настольной программы принимают выбранное имя принтера и аргументы в camelCase.
 
 afterEach(leaveDesktop);
 
@@ -95,34 +94,6 @@ describe('in the desktop program', () => {
 				}
 			]
 		]);
-	});
-
-	it('«Принтер по умолчанию» is the system’s default printer, by its name', async () => {
-		const calls = desktop(PRINTERS);
-		await printPdf({ printer: null, pdfBase64: 'JVBERg==', copies: 1, mediaMm: null });
-		expect(calls).toEqual([
-			['list_printers', {}],
-			[
-				'print_pdf',
-				{ printer: 'Наклейки Xprinter', pdfBase64: 'JVBERg==', copies: 1, mediaMm: null }
-			]
-		]);
-	});
-
-	it('without a default printer in the system nothing is printed, and it says so', async () => {
-		const calls = desktop([{ name: 'Акты HP', is_default: false }]);
-		await expect(
-			printPages({
-				printer: null,
-				pagesBase64: ['iVBORw0KGgo='],
-				dpi: 203,
-				widthMm: 58,
-				heightMm: 40,
-				label: true,
-				copies: 1
-			})
-		).rejects.toThrow('Принтер по умолчанию не задан');
-		expect(calls.map(([cmd]) => cmd)).toEqual(['list_printers']);
 	});
 
 	it('the error of the program (a Russian string) becomes an Error with that text', async () => {

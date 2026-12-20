@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
+import { forOrder } from '#lib/print/print.svelte.js';
 import { editorOf, templateOf } from '../editor-fixtures.test-helper.js';
 import QrProps from './QrProps.svelte';
 
@@ -51,6 +52,18 @@ function setup(link: string) {
 }
 
 describe('QrProps', () => {
+	it.each(['intake_act', 'sticker', 'blank_intake_act', 'cell_sticker'] as const)(
+		'предлагает ссылку на статус только для документа заказа (%s)',
+		async (kind) => {
+			const editor = editorOf(templateOf(kind, [qr('{ссылка.telegram}')]));
+			render(QrProps, { editor, path: [0] });
+			screen.getByRole('combobox', { name: 'Откуда ссылка' }).focus();
+			await userEvent.keyboard('{Enter}');
+			const options = await screen.findAllByRole('option', { hidden: true });
+			expect(options.some((o) => o.textContent?.trim() === 'Статус заказа')).toBe(forOrder(kind));
+		}
+	);
+
 	it('добавляет ссылку конкретного заказа и объясняет, когда код не напечатается', async () => {
 		const { body } = setup('{ссылка.telegram}');
 		await choose('Статус заказа');

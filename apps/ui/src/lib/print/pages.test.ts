@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import { pageSelection } from './pages.js';
+import { describe, expect, it, vi } from 'vitest';
+import { pageSelection, pageUrls } from './pages.js';
+
+it('при повреждённой странице освобождает адрес уже прочитанной страницы', () => {
+	const revokeObjectURL = vi.fn();
+	vi.stubGlobal('URL', { createObjectURL: () => 'blob:page-1', revokeObjectURL });
+	try {
+		expect(() => pageUrls(['iVBORw0KGgo=', '%%%'])).toThrow();
+		expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:page-1');
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
 
 // The pages checked in the preview become `pages` of the document's request: «2-3,5». All of them is
 // the whole document (no parameter), none of them is nothing to print.

@@ -5,33 +5,36 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import type { Align } from '$api/Align';
+	import { forOrder } from '#lib/print/print.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Callout from '#lib/ui/Callout.svelte';
-	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
+	import AlignField from './AlignField.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { QR_LINK_MAX } from '../defaults.js';
 	import type { TemplateEditor } from '../editor.svelte.js';
 	import InsertField from '../InsertField.svelte';
-	import { blockAt, replaceBlock, type BlockPath } from '../ops.js';
-	import { chooseLink, linkName, qrSource, STATUS_SOURCE, type QrBody } from '../qr.js';
+	import { replaceBlock, type BlockPath } from '../ops.js';
+	import { blockProps } from './block-props.svelte.js';
+	import { chooseLink, linkName, qrSource, STATUS_SOURCE } from '../qr.js';
 	import NumberField from './NumberField.svelte';
 
 	let { editor, path }: { editor: TemplateEditor; path: BlockPath } = $props();
 
 	const t = ru.templates;
-	const block = $derived(blockAt(editor.template, path));
-	const body = $derived(block?.body.type === 'qr' ? block.body : null);
-	const key = $derived(path.join('.'));
+	const p = blockProps(
+		() => editor,
+		() => path,
+		'qr'
+	);
+	const body = $derived(p.body);
+	const { set } = p;
 	const links = $derived(app.settings.firm_links);
 	/** The id of the link of the list the block takes, null for a link of its own. */
 	const linkId = $derived(body ? qrSource(body.link) : null);
 	const statusLink = $derived(linkId === STATUS_SOURCE);
-	const forOrder = $derived(
-		!['cell_sticker', 'blank_intake_act', 'calibration'].includes(editor.template.kind)
-	);
+	const withOrder = $derived(forOrder(editor.template.kind));
 	const firmLink = $derived(links.find((l) => l.id === linkId));
 	/** A link the list lacks: the hint around the link to the settings, where it can be added again. */
 	const gone = $derived(
@@ -60,17 +63,8 @@
 		set({ link }, 'link');
 	}
 
-	/** A change of the block; typed fields pass their key, so their keys make one step. */
-	function set(patch: Partial<Omit<QrBody, 'type'>>, field?: string) {
-		if (!block || !body) return;
-		const next = { ...block, body: { ...body, ...patch } };
-		editor.edit(
-			replaceBlock(editor.template, path, next),
-			field === undefined ? undefined : `${key}.${field}`
-		);
-	}
-
 	function choose(value: string | null) {
+		const block = p.block;
 		if (!block || !body || value === null) return;
 		// «Своя ссылка» again leaves the link as it is typed.
 		if (value === 'custom' && custom) return;
@@ -85,11 +79,9 @@
 		...(linkId !== null && !statusLink && !firmLink
 			? [{ value: linkId, label: linkName(linkId) }]
 			: []),
-		...(forOrder || statusLink ? [{ value: STATUS_SOURCE, label: t.qrStatus }] : []),
+		...(withOrder || statusLink ? [{ value: STATUS_SOURCE, label: t.qrStatus }] : []),
 		{ value: 'custom', label: t.qrCustom }
 	]);
-	const ALIGNS: Align[] = ['left', 'center', 'right'];
-	const aligns = ALIGNS.map((value) => ({ value, label: t.aligns[value] }));
 </script>
 
 {#if body}
@@ -129,14 +121,7 @@
 			maxlength={200}
 			bind:value={() => body.caption, (v) => set({ caption: v }, 'caption')}
 		/>
-		<div class="field">
-			<span class="label">{t.align}</span>
-			<SegmentedControl
-				label={t.align}
-				options={aligns}
-				bind:value={() => body.align, (v) => set({ align: v })}
-			/>
-		</div>
+		<AlignField value={body.align} onchange={(align) => set({ align })} />
 		{#if gone}
 			<Callout tone="info">
 				{gone[0]}<a href={resolve('settings/documents')}>{t.documentsSettingsLink}</a>{gone[1]}
@@ -160,14 +145,5 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-	}
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1-5);
-	}
-	.label {
-		font-size: var(--text-sm);
-		font-weight: 500;
 	}
 </style>

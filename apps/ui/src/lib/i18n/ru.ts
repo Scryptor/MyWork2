@@ -3226,7 +3226,6 @@ export const ru = {
 		notNumber: 'Введите число',
 		notWhole: 'Введите целое число',
 		onlyInProgram: 'Печать на принтер — только в программе для компьютера',
-		noDefaultPrinter: 'Принтер по умолчанию не задан',
 		/** «Печать» of the preview with no printer to print on. */
 		noPrinterChosen: 'Принтер не выбран, а принтера по умолчанию в системе нет',
 		/** The system lists no printer at all. */

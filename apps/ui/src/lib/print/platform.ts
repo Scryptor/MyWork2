@@ -1,4 +1,3 @@
-import { beginFailure } from '#lib/support/journal.js';
 // Printing on this computer: the commands of the desktop program (`apps/desktop/src-tauri/src/print`).
 // The module of the bridge is loaded only in the program; a browser never downloads it and prints
 // through a PDF instead.
@@ -35,28 +34,15 @@ export const printFormat = () => call<PrintFormat>('print_format');
 /** Разрешение растра актов для выбранного принтера Windows с учётом предела сервера. */
 export const printerDpi = (printer: string) => call<number>('printer_dpi', { printer });
 
-/** The name to print on: the chosen printer, or for null the system's default one. */
-async function resolvePrinter(printer: string | null): Promise<string> {
-	if (printer !== null) return printer;
-	const failed = beginFailure('Печать');
-	const found = (await listPrinters()).find((p) => p.is_default);
-	if (!found) {
-		failed(ru.print.noDefaultPrinter);
-		throw new Error(ru.print.noDefaultPrinter);
-	}
-	return found.name;
-}
-
 /** A PDF to CUPS; `mediaMm` is the label (width, height), null for an act. */
 export async function printPdf(opts: {
-	printer: string | null;
+	printer: string;
 	pdfBase64: string;
 	copies: number;
 	mediaMm: [number, number] | null;
 }): Promise<void> {
-	const printer = await resolvePrinter(opts.printer);
 	await call<void>('print_pdf', {
-		printer,
+		printer: opts.printer,
 		pdfBase64: opts.pdfBase64,
 		copies: opts.copies,
 		mediaMm: opts.mediaMm
@@ -65,7 +51,7 @@ export async function printPdf(opts: {
 
 /** Pages of PNG to GDI: `dpi` dots per inch, a sheet of `widthMm` × `heightMm`. */
 export async function printPages(opts: {
-	printer: string | null;
+	printer: string;
 	pagesBase64: string[];
 	dpi: number;
 	widthMm: number;
@@ -73,9 +59,8 @@ export async function printPages(opts: {
 	label: boolean;
 	copies: number;
 }): Promise<void> {
-	const printer = await resolvePrinter(opts.printer);
 	await call<void>('print_pages', {
-		printer,
+		printer: opts.printer,
 		pagesBase64: opts.pagesBase64,
 		dpi: opts.dpi,
 		widthMm: opts.widthMm,
