@@ -372,11 +372,11 @@
 
 **Решение владельца:** допустимо ли считать частоту по последним 500 приёмам модели, а не по всем? По умолчанию: да, порядок подсказок от этого становится только свежее. Вопрос возникает, только если замер подтвердит проблему.
 
-- [ ] Удалить поле. Новый тест не нужен, поведения не было. Контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
-- [ ] Замер: полностью заполненный чек-лист на 48 пунктов, длина `orders.checklist` × 1 000 заказов одной модели. Порог: больше 5 МБ на одно открытие мастера. Меньше — закрыть часть записью в журнале.
-- [ ] Если порог превышен: в тест частоты (`crates/mw-core/tests/checklists.rs:70`) добавить 501 приём — учтены последние 500, удалённый заказ, пустой чек-лист и другая модель не считаются. Затем правка.
-- [ ] Проверки: `cargo test -p mw-core --lib checklists`, `cargo test -p mw-core --test checklists --test orders_history --test order_payments --test reports_handoffs --test order_dates`; из `apps/ui` — `npx vitest run src/lib/checklists`, `npm run check`.
-- [ ] Коммит: `Убрать недостижимую отметку прежнего приёма из чек-листов`
+- [x] Удалить поле. Новый тест не нужен, поведения не было. Контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
+- [x] Замер: полностью заполненный чек-лист на 48 пунктов, длина `orders.checklist` × 1 000 заказов одной модели. Порог: больше 5 МБ на одно открытие мастера. Меньше — закрыть часть записью в журнале.
+- [x] Если порог превышен: в тест частоты (`crates/mw-core/tests/checklists.rs:70`) добавить 501 приём — учтены последние 500, удалённый заказ, пустой чек-лист и другая модель не считаются. Затем правка.
+- [x] Проверки: `cargo test -p mw-core --lib checklists`, `cargo test -p mw-core --test checklists --test orders_history --test order_payments --test reports_handoffs --test order_dates`; из `apps/ui` — `npx vitest run src/lib/checklists`, `npm run check`.
+- [x] Коммит: `Убрать недостижимую отметку прежнего приёма из чек-листов`
 
 **Готово, когда** `rg previous_intake` по `crates` и `apps/ui` ничего не находит, а решение о частоте шаблонов записано с числами.
 

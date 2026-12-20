@@ -1487,22 +1487,6 @@ impl Core {
                 current.issued_at
             };
         let mut transition = order::Entity::update_many();
-        #[cfg(feature = "testing")]
-        if matches!(intent, StatusIntent::Warranty) {
-            for (column, snapshot) in [
-                (order::Column::Checklist, current.checklist.as_deref()),
-                (
-                    order::Column::OutgoingChecklist,
-                    current.outgoing_checklist.as_deref(),
-                ),
-            ] {
-                if let Some(text) = snapshot
-                    && let Some(previous) = crate::checklists::mark_previous_intake(text)?
-                {
-                    transition = transition.col_expr(column, Expr::value(previous));
-                }
-            }
-        }
         if to_issued && !buyout && current.storage_rack_id.is_some() {
             transition = transition
                 .col_expr(order::Column::StorageRackId, Expr::value(None::<i64>))

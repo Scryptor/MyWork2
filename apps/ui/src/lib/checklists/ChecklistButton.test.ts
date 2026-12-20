@@ -733,9 +733,9 @@ function reopen() {
 			order: order(10, {
 				received_by: { at: '2026-12-15T00:00:00', user_id: null, name: 'Мастер' },
 				checklist: mark(current, 'hdmi', 'defect', 'Нет сигнала'),
-				checklist_stamp: { at, by: 'Мастер', previous_intake: false },
+				checklist_stamp: { at, by: 'Мастер' },
 				outgoing_checklist: mark(old, 'sound', 'ok'),
-				outgoing_checklist_stamp: { at, by: 'Мастер', previous_intake: true }
+				outgoing_checklist_stamp: { at: '2026-12-14T14:00:00', by: 'Мастер' }
 			}),
 			media: createDraftMedia('draft', {
 				list: async () => [],
@@ -755,7 +755,7 @@ function reopen() {
 	return { onsave, onclose };
 }
 
-it('после повторного приёма задним числом выдача начинается по текущему составу, отмена возвращает прошлый', async () => {
+it('после повторного приёма выдача начинается по текущему составу, отмена возвращает прошлый', async () => {
 	reopen();
 	await screen.findByRole('group', { name: 'HDMI' });
 	expect(screen.getByRole('button', { name: 'Приём' })).toHaveAttribute('aria-pressed', 'true');

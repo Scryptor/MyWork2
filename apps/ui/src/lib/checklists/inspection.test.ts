@@ -85,10 +85,9 @@ it('масштабирует вокруг центра, удерживает р�
 
 it('отличает осмотр прошлого обращения от проверки при текущем приёме', async () => {
 	const { olderThanIntake } = await import('./inspection.js');
-	const stamp = { at: '2026-12-01T22:04:59', by: 'Мастер', previous_intake: false };
+	const stamp = { at: '2026-12-01T22:04:59', by: 'Мастер' };
 	expect(olderThanIntake(stamp, '2026-12-01T22:05:00')).toBe(true);
 	expect(olderThanIntake(stamp, stamp.at)).toBe(false);
-	expect(olderThanIntake({ ...stamp, previous_intake: true }, stamp.at)).toBe(true);
 	expect(olderThanIntake(undefined, '2026-12-01T22:05:00')).toBe(false);
 });
 
@@ -203,7 +202,7 @@ it('проверенными считает только исправные и �
 it('сравнение при выдаче исключает прошлое обращение, а повтор тех же отметок не меняет подпись', async () => {
 	const { currentIntake, sameInspection } = await import('./inspection.js');
 	const sheet = mark(mark(blank(template), 'glass', 'ok'), 'sound', 'absent');
-	const stamp = { by: 'Мастер', at: '2026-12-15T08:30:00', previous_intake: false };
+	const stamp = { by: 'Мастер', at: '2026-12-15T08:30:00' };
 	expect(currentIntake(sheet, stamp, '2026-12-15T09:00:00')).toBeNull();
 	expect(currentIntake(sheet, stamp, stamp.at)).toEqual(sheet);
 	expect(sameInspection(sheet, { ...sheet, results: [...sheet.results].reverse() })).toBe(true);

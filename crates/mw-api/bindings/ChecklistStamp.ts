@@ -3,8 +3,4 @@
 /**
  * Кто и когда сохранил эту проверку в последний раз.
  */
-export type ChecklistStamp = { at: string, by: string, 
-/**
- * После проверки устройство повторно приняли по гарантии, в том числе задним числом.
- */
-previous_intake: boolean, };
+export type ChecklistStamp = { at: string, by: string, };

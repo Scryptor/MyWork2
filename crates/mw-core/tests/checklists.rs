@@ -362,3 +362,67 @@ async fn concurrent_replay_returns_the_same_intake_after_draft_photos_move() -> 
     }
     Ok(())
 }
+
+fn filled_checklist(id: &str) -> Value {
+    let items = (0..48).map(|i| json!({
+        "key":format!("button-{i}"),"label":format!("Кнопка {i}"),"group":"Управление","icon":"button"
+    })).collect::<Vec<_>>();
+    let results = (0..48)
+        .map(|i| {
+            json!({
+                "key":format!("button-{i}"),"status":"ok","note":""
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"template":{"id":id,"name":"Кнопки","items":items},"results":results,"note":"","photos":[]})
+}
+
+#[tokio::test]
+async fn usage_counts_only_recent_model_intakes() -> Result<(), CoreError> {
+    use mw_db::entity::order;
+    use sea_orm::EntityTrait;
+    for t in cores().await {
+        let who = admin();
+        let with_template = |id| {
+            let mut input = sample_new_order();
+            input.checklist = Some(serde_json::from_value(filled_checklist(id)).unwrap());
+            input
+        };
+        let device = ChecklistDevice {
+            device_type: "Телефон".into(),
+            brand: "Samsung".into(),
+            model: "A52".into(),
+        };
+        // Идентификаторы растут, время приёма у первых 501 заказа одинаковое.
+        t.core.create_order(&who, with_template("tablet")).await?;
+        let o = t.core.create_order(&who, with_template("phone")).await?;
+        let size = order::Entity::find_by_id(o.id)
+            .one(t.core.db())
+            .await?
+            .unwrap()
+            .checklist
+            .unwrap()
+            .len();
+        eprintln!("{}: {size} байт на приём, {} на 1000", t.label, size * 1000);
+        copy_orders(&t, o.id, 499).await;
+        let deleted = t.core.create_order(&who, with_template("tablet")).await?;
+        t.core
+            .delete_order(&who, deleted.id, deleted.version)
+            .await?;
+        let mut other = with_template("tablet");
+        other.model = "A53".into();
+        t.core.create_order(&who, other).await?;
+        t.core.create_order(&who, sample_new_order()).await?;
+        // Более поздний номер, но приём днём раньше тоже не попадает в первые 500.
+        t.clock.set(t.core.now_utc() - chrono::Duration::days(1));
+        t.core.create_order(&who, with_template("tablet")).await?;
+        let usage = t.core.checklist_template_usage(&who, &device).await?;
+        assert_eq!(
+            json!(usage),
+            json!([{"id":"phone","count":500}]),
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}

@@ -273,7 +273,6 @@ export function zoomCrop(p: ChecklistPhoto, zoom: number): ChecklistPhoto {
 }
 
 export function olderThanIntake(stamp?: ChecklistStamp | null, intake?: string) {
-	if (stamp?.previous_intake) return true;
 	// Ранее сохранённые проверки могут содержать только время и имя мастера.
 	const a = stamp && parseLocalDateTime(stamp.at);
 	const b = intake && parseLocalDateTime(intake);

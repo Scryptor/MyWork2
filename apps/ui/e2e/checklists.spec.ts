@@ -108,7 +108,7 @@ test('при повторном приёме выдача начинается �
 	expect((await fetchOrder(request, o.id)).outgoing_checklist).toEqual(issued.outgoing_checklist);
 	expect(updated.checklist).toEqual(current.checklist);
 	expect(updated.outgoing_checklist?.results).toEqual([{ key: 'hdmi', status: 'ok', note: '' }]);
-	expect(updated.outgoing_checklist_stamp?.previous_intake).toBe(false);
+	expect(updated.outgoing_checklist_stamp?.at).toBeTruthy();
 });
 
 test('перед выгрузкой PDF показывает добавленные на другом месте фото и запрашивает повторный выбор', async ({

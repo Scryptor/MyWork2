@@ -110,6 +110,7 @@ pub(super) async fn checklist_templates(
 }
 
 /// Применения шаблонов при приёме указанной модели, по частоте и дате приёма.
+/// Учитываются последние 500 неудалённых заказов этой модели с чек-листом приёма.
 #[utoipa::path(
     get,
     path = "/api/v1/checklist-templates/usage",

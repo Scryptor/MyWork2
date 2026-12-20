@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::NaiveDateTime;
 use mw_db::entity::{attachment, order, setting};
 use mw_domain::{permission::Permission, search::normalize_search, validation::FieldError};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -194,10 +194,6 @@ pub struct ChecklistPhoto {
 pub struct ChecklistStamp {
     pub at: NaiveDateTime,
     pub by: String,
-    /// После проверки устройство повторно приняли по гарантии, в том числе задним числом.
-    #[serde(default)]
-    #[schema(required = true)]
-    pub previous_intake: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -352,7 +348,6 @@ impl Checklist {
             stamp: ChecklistStamp {
                 at,
                 by: actor.name().to_owned(),
-                previous_intake: false,
             },
         };
         serde_json::to_string(&row).map_err(|e| CoreError::Internal(e.to_string()))
@@ -413,26 +408,6 @@ fn parse(text: &str) -> Result<StoredChecklist, CoreError> {
         .map_err(|_| CoreError::Internal("Не удалось прочитать сохранённый чек-лист".into()))
 }
 
-/// Дата гарантийного обращения может быть раньше времени осмотра. Отмечаем
-/// границу обращения в той же записи, сохраняя исходные результаты и подпись.
-#[cfg(feature = "testing")]
-pub(crate) fn mark_previous_intake(text: &str) -> Result<Option<String>, CoreError> {
-    let mut saved = match parse(text) {
-        Ok(saved) => saved,
-        Err(error) => {
-            tracing::warn!(%error);
-            return Ok(None);
-        }
-    };
-    if saved.stamp.previous_intake {
-        return Ok(None);
-    }
-    saved.stamp.previous_intake = true;
-    serde_json::to_string(&saved)
-        .map(Some)
-        .map_err(|e| CoreError::Internal(e.to_string()))
-}
-
 pub(crate) fn read(text: Option<&str>) -> (Option<Checklist>, Option<ChecklistStamp>) {
     match text.map(parse).transpose() {
         Ok(Some(saved)) => (Some(saved.checklist), Some(saved.stamp)),
@@ -487,7 +462,7 @@ impl Core {
         load(&self.db).await
     }
 
-    /// Один голос за действующий шаблон с каждого неудалённого заказа.
+    /// По одному голосу за шаблон с последних 500 неудалённых заказов модели с чек-листом приёма.
     /// Выдача и повторная запись результата не влияют на частоту и дату приёма.
     pub async fn checklist_template_usage(
         &self,
@@ -510,6 +485,9 @@ impl Core {
             .filter(order::Column::DeviceTypeKey.eq(device_type))
             .filter(order::Column::BrandKey.eq(brand))
             .filter(order::Column::ModelKey.eq(model))
+            .order_by_desc(order::Column::ReceivedAt)
+            .order_by_desc(order::Column::Id)
+            .limit(500)
             .into_tuple::<(NaiveDateTime, String)>()
             .all(&self.db)
             .await?;
