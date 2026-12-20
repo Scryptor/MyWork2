@@ -6,12 +6,12 @@
 mod checklist;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveDate};
-use mw_db::entity::service_point;
+use mw_db::entity::{client, order, service_point};
 use mw_docs::fields::{LEGACY_LINKS, LINK_KEY_PREFIX, LINK_SAMPLES};
 use mw_docs::{
     DocsError, DocumentData, FontSources, Job, JobBytes, JobLimits, JobOutput, JobResult,
@@ -27,7 +27,7 @@ use mw_domain::phone::format_phone;
 use mw_domain::settlement::SettlementKind;
 use mw_domain::stock_place::cell_code;
 use mw_domain::validation::FieldError;
-use sea_orm::EntityTrait;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::core::CodeRenderer;
 use crate::document_templates::PrintSource;
@@ -488,18 +488,8 @@ impl Core {
         }
         check_options(&options)?;
         let (template, source) = self.template_for_print(kind).await?;
-        let mut docs = Vec::with_capacity(ids.len());
-        for id in ids {
-            let one = DocumentRequest {
-                kind,
-                order_id: Some(id),
-                sample: false,
-                options,
-                draft: None,
-                pages: None,
-            };
-            docs.push(self.document_values(actor, &one).await?);
-        }
+        let mut docs = self.order_documents(actor, kind, &ids).await?;
+        docs.iter_mut().for_each(Self::format_fields);
         let job = Job {
             template,
             options,
@@ -820,26 +810,112 @@ impl Core {
         actor: &Actor,
         req: &DocumentRequest,
     ) -> Result<DocumentData, CoreError> {
-        let mut data = self.document_values(actor, req).await?;
+        let mut data = self.field_values(actor, req).await?;
+        Self::format_fields(&mut data);
         // Логотип фирмы — для блоков «Логотип» любого вида документа, в том числе образца и черновика;
         // битый файл печатается как отсутствующий логотип.
         data.logo = self.firm_logo_png().await;
         Ok(data)
     }
 
-    /// То же без логотипа: пачка заказов читает его один раз.
-    async fn document_values(
-        &self,
-        actor: &Actor,
-        req: &DocumentRequest,
-    ) -> Result<DocumentData, CoreError> {
-        let mut data = self.field_values(actor, req).await?;
+    fn format_fields(data: &mut DocumentData) {
         for value in data.values.values_mut() {
             if let Cow::Owned(text) = doc_text(value) {
                 *value = text;
             }
         }
-        Ok(data)
+    }
+
+    /// Платежи, заказ и связанные карточки читаем в одном снимке, который не держим во время рендера.
+    /// Удалённый заказ доступен для печати, но без ссылки на публичный статус.
+    async fn order_documents(
+        &self,
+        _actor: &Actor,
+        kind: DocumentKind,
+        ids: &[i64],
+    ) -> Result<Vec<DocumentData>, CoreError> {
+        let settings = self.settings();
+        let today = self.now().date();
+        let issue = matches!(
+            kind,
+            DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+        );
+        let point_id = |row: &order::Model| {
+            if issue {
+                row.pickup_point_id.or(row.service_point_id)
+            } else {
+                row.service_point_id
+            }
+        };
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let mut rows: HashMap<_, _> = order::Entity::find()
+            .filter(order::Column::Id.is_in(ids.iter().copied()))
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+        let mut devices = crate::orders::devices::references(&tx, ids).await?;
+        let clients = client::Entity::find()
+            .filter(client::Column::Id.is_in(rows.values().map(|row| row.client_id)))
+            .filter(client::Column::DeletedAt.is_null())
+            .all(&tx)
+            .await?;
+        let clients: HashMap<_, _> = crate::clients::with_phones(&tx, clients)
+            .await?
+            .into_iter()
+            .map(|c| (c.id, c))
+            .collect();
+        let points: HashMap<_, _> = service_point::Entity::find()
+            .filter(service_point::Column::Id.is_in(rows.values().filter_map(point_id)))
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|point| (point.id, point))
+            .collect();
+        let mut sums = payment_sums_by_order(&tx, ids).await?;
+        tx.commit().await?;
+
+        // Обходим номера в исходном порядке и сообщаем номер первой отсутствующей строки.
+        let mut docs = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let row = rows.remove(&id).ok_or(CoreError::NotFound {
+                entity: "заказ",
+                id,
+            })?;
+            if issue && row.settlement_kind == SettlementKind::Buyout.as_str() {
+                return Err(CoreError::Validation(vec![FieldError::with_message(
+                    "kind",
+                    "not_allowed",
+                    "При выкупе устройства сервисом акт выдачи клиенту недоступен",
+                )]));
+            }
+            let status_url = match &row.status_token {
+                Some(key) if !settings.status_url.is_empty() && row.deleted_at.is_none() => {
+                    format!("{}/status?key={key}", settings.status_url)
+                }
+                _ => String::new(),
+            };
+            let client = clients.get(&row.client_id).ok_or(CoreError::NotFound {
+                entity: "клиент",
+                id: row.client_id,
+            })?;
+            let point = point_id(&row).and_then(|id| points.get(&id));
+            let mut order = Order::from(row);
+            order.device = devices.remove(&id);
+            let mut data = order_data(
+                kind,
+                &order,
+                sums.remove(&id).unwrap_or_default(),
+                client,
+                point,
+                &settings,
+                today,
+            )?;
+            data.values.insert("order.status_url".into(), status_url);
+            docs.push(data);
+        }
+        Ok(docs)
     }
 
     async fn field_values(
@@ -870,53 +946,14 @@ impl Core {
             | DocumentKind::WarrantyIntakeAct
             | DocumentKind::WarrantyIssueAct
             | DocumentKind::Sticker => match (req.order_id, req.sample) {
-                (Some(id), _) => {
-                    let row = self.get_order_model(actor, id).await?;
-                    if matches!(
-                        req.kind,
-                        DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
-                    ) && row.settlement_kind == SettlementKind::Buyout.as_str()
-                    {
-                        return Err(CoreError::Validation(vec![FieldError::with_message(
-                            "kind",
-                            "not_allowed",
-                            "При выкупе устройства сервисом акт выдачи клиенту недоступен",
-                        )]));
-                    }
-                    let status_url = match &row.status_token {
-                        Some(key)
-                            if !settings.status_url.is_empty() && row.deleted_at.is_none() =>
-                        {
-                            format!("{}/status?key={key}", settings.status_url)
-                        }
-                        _ => String::new(),
-                    };
-                    let mut order = Order::from(row);
-                    order.device = crate::orders::devices::reference(&self.db, id).await?;
-                    let client = self.load_client(order.client_id).await?;
-                    let point_id = match req.kind {
-                        DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct => {
-                            order.pickup_point_id.or(order.service_point_id)
-                        }
-                        _ => order.service_point_id,
-                    };
-                    let point = self.document_point(point_id).await?;
-                    let sums = payment_sums_by_order(&self.db, &[id])
-                        .await?
-                        .remove(&id)
-                        .unwrap_or_default();
-                    let mut data = order_data(
-                        req.kind,
-                        &order,
-                        sums,
-                        &client,
-                        point.as_ref(),
-                        &settings,
-                        today,
-                    )?;
-                    data.values.insert("order.status_url".into(), status_url);
-                    Ok(data)
-                }
+                (Some(id), _) => self
+                    .order_documents(actor, req.kind, &[id])
+                    .await?
+                    .pop()
+                    .ok_or(CoreError::NotFound {
+                        entity: "заказ",
+                        id,
+                    }),
                 // Образец — на своих реквизитах: фирма и точка из настроек, где они заданы.
                 (None, true) => self.sample_values(req.kind, &settings).await,
                 (None, false) => Err(CoreError::Validation(vec![FieldError::required(

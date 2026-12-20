@@ -14,8 +14,11 @@ use crate::CoreError;
 use mw_db::entity::{device, device_serial, order, order_device as link, status};
 use mw_domain::{status::StatusKind, validation::FieldError, warranty::WarrantyState};
 use sea_orm::sea_query::{OnConflict, Query};
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -93,13 +96,49 @@ pub(crate) async fn reference(
         return Ok(None);
     };
     let device = get(db, &row.device_id).await?;
-    Ok(Some(DeviceReference {
+    Ok(Some(reference_from(row, device.version)?))
+}
+
+fn reference_from(row: link::Model, device_version: i64) -> Result<DeviceReference, CoreError> {
+    Ok(DeviceReference {
         device_id: row.device_id,
-        device_version: device.version,
+        device_version,
         related_order_id: row.related_order_id,
         warranty_state: state(&row.warranty_state)?,
         conclusion: row.conclusion,
-    }))
+    })
+}
+
+/// Для пачки печати (до 100 заказов). Несколько обращений могут относиться к одному аппарату.
+pub(crate) async fn references(
+    db: &impl ConnectionTrait,
+    ids: &[i64],
+) -> Result<HashMap<i64, DeviceReference>, CoreError> {
+    let links = link::Entity::find()
+        .filter(link::Column::OrderId.is_in(ids.iter().copied()))
+        .all(db)
+        .await?;
+    if links.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let versions: HashMap<_, _> = device::Entity::find()
+        .select_only()
+        .columns([device::Column::Id, device::Column::Version])
+        .filter(device::Column::Id.is_in(links.iter().map(|l| l.device_id.as_str())))
+        .into_tuple::<(String, i64)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    links
+        .into_iter()
+        .map(|row| {
+            let version = versions.get(&row.device_id).ok_or_else(|| {
+                invalid("Карточка устройства недоступна. Выберите устройство ещё раз")
+            })?;
+            Ok((row.order_id, reference_from(row, *version)?))
+        })
+        .collect()
 }
 
 async fn new_device(tx: &DatabaseTransaction) -> Result<String, CoreError> {

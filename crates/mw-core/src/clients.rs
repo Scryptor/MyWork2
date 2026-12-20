@@ -232,7 +232,7 @@ pub(crate) async fn load_phones(
 }
 
 /// Клиенты с номерами; порядок сохраняется.
-async fn with_phones(
+pub(crate) async fn with_phones(
     conn: &impl ConnectionTrait,
     models: Vec<client::Model>,
 ) -> Result<Vec<Client>, CoreError> {

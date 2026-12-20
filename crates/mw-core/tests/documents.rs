@@ -1158,7 +1158,7 @@ async fn batch_missing_order_names_it() -> Result<(), CoreError> {
             .core
             .export_documents(
                 &admin(),
-                batch(DocumentKind::Sticker, vec![ids[0], 999_999]),
+                batch(DocumentKind::Sticker, vec![ids[0], 999_999, 999_998]),
             )
             .await;
         assert!(
@@ -2195,5 +2195,30 @@ async fn document_keeps_client_address_for_any_role() -> Result<(), CoreError> {
             .text();
         assert!(out.contains("Зелёный проезд"), "{out}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_documents_use_bounded_queries() -> Result<(), CoreError> {
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        let point = t.core.create_service_point(&admin(), "Центр").await?;
+        let source = create_order_with(&t, |order| order.service_point_id = Some(point.id)).await;
+        let mut ids = copy_orders(&t, source.id, 99).await;
+        ids.push(source.id);
+        let (reader, log) = logged_core(&t).await;
+        log.take();
+        let file = reader
+            .export_documents(&admin(), batch(DocumentKind::Sticker, ids))
+            .await?;
+        assert_eq!(file.page_count, 100, "{}", t.label);
+        let count = log.take().len();
+        eprintln!("{}: {count} запросов на 100 заказов", t.label);
+        measurements.push(count);
+    }
+    assert!(
+        measurements.iter().all(|n| (1..=20).contains(n)),
+        "{measurements:?}"
+    );
     Ok(())
 }
