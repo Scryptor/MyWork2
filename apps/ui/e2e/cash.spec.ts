@@ -531,6 +531,8 @@ test('обрыв дозагрузки сохраняет журнал и сво�
 
 test('Смена вкладки не перечитывает кассу', async ({ page }) => {
 	await login(page);
+	// В ответ на ready касса обновляется независимо от вкладки. Здесь считаем только запросы навигации.
+	await page.routeWebSocket('**/api/v1/orders/events*', () => {});
 	await page.goto('/cash?p=all');
 	await expect(page.getByRole('region', { name: 'Остатки за период' })).toBeVisible();
 	const reads: URL[] = [];
