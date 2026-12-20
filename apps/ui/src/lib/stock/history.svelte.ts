@@ -60,6 +60,7 @@ export function createStockHistory(
 				if (!same || entries.length === 0 || gap) {
 					itemId = id;
 					entries = items;
+					moreFailed = false;
 					cursor = historyCursor(items);
 					done = items.length < pageSize;
 				} else {

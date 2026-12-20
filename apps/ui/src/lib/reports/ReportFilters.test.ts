@@ -164,7 +164,14 @@ it('приём и выдача сразу показывает период, т�
 	await userEvent.type(device, 'Часы');
 	await userEvent.tab();
 	expect(onchange.mock.calls.at(-1)?.[0](current)).toMatchObject({ deviceType: 'Часы' });
-	await waitFor(() => expect(orderValues).toHaveBeenCalledWith('device_type', 'Часы'));
+	await waitFor(() =>
+		expect(orderValues).toHaveBeenCalledWith(
+			'device_type',
+			'Часы',
+			undefined,
+			expect.any(AbortSignal)
+		)
+	);
 	expect(listMasters).not.toHaveBeenCalled();
 });
 

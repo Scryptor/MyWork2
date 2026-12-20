@@ -191,7 +191,7 @@ describe('tokens: sizes live only here', () => {
 			'/src/lib/stock/catalog/StockNameLookup.svelte': ['.mw-option'],
 			'/src/lib/stock/catalog/catalog.css': ['.stock-offer-pick.btn', '.stock-offer-actions .ib'],
 			'/src/lib/stock/load/LoadEdit.svelte': ['.buttons :global(.btn)'],
-			'/src/lib/stock/load/LoadLinkSearch.svelte': ['.search :global(:is(.btn, .mw-box))'],
+			'/src/lib/stock/catalog/CatalogSearch.svelte': ['.search :global(:is(.btn, .mw-box))'],
 			'/src/lib/stock/load/LoadRow.svelte': ['.caption', '.mobile .open'],
 			'/src/lib/stock/load/LoadSource.svelte': ['.modes :global(.seg label)'],
 			'/src/lib/stock/load/StockLoadSheet.svelte': ['.mw-sheet:has(.stock-load)'],

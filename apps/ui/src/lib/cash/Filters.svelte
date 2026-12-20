@@ -2,13 +2,11 @@
 	import type { CashBook } from '$api/CashBook';
 	import type { CashKind } from '$api/CashKind';
 	import type { createListFilter } from '#lib/app/list-filter.svelte.js';
-	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { formatMoney } from '#lib/format/money.js';
 	import Button from '#lib/ui/Button.svelte';
-	import Kbd from '#lib/ui/Kbd.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import ListFilterField from '#lib/app/ListFilterField.svelte';
 	import { kinds, methods, type CashView } from './view.js';
 	let {
 		view,
@@ -61,18 +59,7 @@
 
 <div class="filters">
 	<div class="search">
-		<TextInput
-			type="search"
-			ariaLabel="Поиск по кассе"
-			placeholder="Клиент, № заказа, примечание"
-			autocomplete="off"
-			bind:value={filter.text}
-			bind:ref={filter.ref}
-			focusShortcut={workspaceKeys.value.filter}
-			oninput={filter.typed}
-		>
-			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
-		</TextInput>
+		<ListFilterField {filter} label="Поиск по кассе" placeholder="Клиент, № заказа, примечание" />
 	</div>
 	<Button
 		icon={SlidersHorizontal}

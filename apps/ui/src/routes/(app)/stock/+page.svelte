@@ -4,7 +4,6 @@
      While the stock of MyWork 2 kept by a past import waits to be transferred, a notice above the list and the
      add dialog say that the first position closes the transfer (decision 17). -->
 <script lang="ts">
-	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { readStorage, writeStorage } from '#lib/design/storage.js';
 	import FileInput from '@lucide/svelte/icons/file-input';
@@ -13,7 +12,6 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import Plus from '@lucide/svelte/icons/plus';
-	import Search from '@lucide/svelte/icons/search';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -31,6 +29,7 @@
 	import StockDistributionDialog from '#lib/stock/StockDistributionDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
 	import { onSessionReset } from '#lib/app/session-reset.js';
+	import { toastPageFailure } from '#lib/app/page-failure.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, formatMoney } from '#lib/format/index.js';
 	import { formatFull } from '#lib/format/date.js';
@@ -74,13 +73,12 @@
 	import FilterChips from '#lib/ui/FilterChips.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import InfiniteList from '#lib/ui/InfiniteList.svelte';
-	import Kbd from '#lib/ui/Kbd.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
 	import ListCard from '#lib/ui/ListCard.svelte';
 	import DataTable from '#lib/ui/table/DataTable.svelte';
 	import type { RowId } from '#lib/ui/table/types.js';
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import ListFilterField from '#lib/app/ListFilterField.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 	const t = ru.stock;
@@ -266,17 +264,7 @@
 			current.dispose();
 		};
 	});
-	// A page more that failed keeps the rows; the toast offers to ask again.
-	$effect(() => {
-		const e = list.error;
-		if (e && untrack(() => list.rows.length > 0)) {
-			toast.show({
-				message: `${t.loadFailed}: ${e.message}`,
-				tone: 'danger',
-				action: { label: ru.common.retry, run: () => list.loadMore() }
-			});
-		}
-	});
+	toastPageFailure(() => list, t.loadFailed);
 	const filtered = $derived(
 		view.query.trim() !== '' ||
 			view.restock ||
@@ -531,19 +519,7 @@
 
 {#snippet filterField()}
 	<div class="filter">
-		<TextInput
-			type="search"
-			ariaLabel={t.filter}
-			{placeholder}
-			autocomplete="off"
-			bind:value={filter.text}
-			bind:ref={filter.ref}
-			focusShortcut={workspaceKeys.value.filter}
-			oninput={filter.typed}
-		>
-			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
-		</TextInput>
+		<ListFilterField {filter} label={t.filter} {placeholder} />
 	</div>
 {/snippet}
 

@@ -4,9 +4,8 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import { tick, untrack } from 'svelte';
-	import type { OrderValueField } from '$api/OrderValueField';
 	import { listMasters } from '#lib/api/masters.js';
-	import { orderValues } from '#lib/api/orders.js';
+	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatMoney } from '#lib/format/money.js';
@@ -44,7 +43,6 @@
 	} = $props();
 
 	const t = ru.orders;
-	const SUGGEST_MS = 150;
 	/** «Как в верхней панели»; point ids start at 1. */
 	const TOP_BAR_POINT = 0;
 	/** «Любой» master, and the name of an old saved view; master ids start at 1. */
@@ -120,33 +118,16 @@
 		if (open) untrack(() => (draft = toDraft(filters)));
 	});
 
-	/** Suggestions of a field from the server as the user types; a late answer is dropped. */
-	function suggestions(field: OrderValueField, text: () => string) {
-		let items = $state.raw<{ value: string }[]>([]);
-		let seq = 0;
-		$effect(() => {
-			if (!open) return;
-			const query = text().trim();
-			const timer = setTimeout(() => {
-				const mine = ++seq;
-				orderValues(field, query).then(
-					(values) => {
-						if (mine === seq) items = values.map((value) => ({ value }));
-					},
-					// Without suggestions the field still takes any text.
-					() => {}
-				);
-			}, SUGGEST_MS);
-			return () => clearTimeout(timer);
-		});
-		return {
-			get items() {
-				return items;
-			}
-		};
-	}
-	const types = suggestions('device_type', () => draft.deviceType);
-	const brands = suggestions('brand', () => draft.brand);
+	const types = createValueSuggestions({
+		field: 'device_type',
+		text: () => draft.deviceType,
+		enabled: () => open
+	});
+	const brands = createValueSuggestions({
+		field: 'brand',
+		text: () => draft.brand,
+		enabled: () => open
+	});
 
 	// The masters are read when the menu opens: disabled ones stay, an old order may have them.
 	let masters = $state.raw<MasterList>(null);
@@ -261,8 +242,16 @@
 		}}
 	>
 		<div class="fields">
-			<Combobox label={t.deviceType} bind:value={draft.deviceType} items={types.items} />
-			<Combobox label={t.brand} bind:value={draft.brand} items={brands.items} />
+			<Combobox
+				label={t.deviceType}
+				bind:value={draft.deviceType}
+				items={types.values.map((value) => ({ value }))}
+			/>
+			<Combobox
+				label={t.brand}
+				bind:value={draft.brand}
+				items={brands.values.map((value) => ({ value }))}
+			/>
 			<Select
 				label={t.receiver}
 				items={personOptions}

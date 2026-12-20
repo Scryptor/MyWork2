@@ -441,7 +441,15 @@ it('Из совпадений можно выбрать другую дейст�
 		)
 	);
 	api.listStock.mockResolvedValue({
-		items: [stockItem({ id: 41, version: 7, display_name: 'Другой модуль' })],
+		items: [
+			stockItem({
+				id: 41,
+				version: 7,
+				display_name: 'Другой модуль',
+				brand: 'Марка',
+				price: 125000
+			})
+		],
 		total: 1
 	});
 	await press(/^Строка 2,/);
@@ -450,7 +458,7 @@ it('Из совпадений можно выбрать другую дейст�
 	await press('Найти на складе');
 	const search = screen.getByRole('searchbox', { name: 'Поиск по всему складу' });
 	await userEvent.type(search, 'Другой{Enter}');
-	await press(/Связать с арт. 41/);
+	await press(/Другой модуль.*Арт\. 41.*Марка.*1\s250\s₽/);
 	expect(api.listStock.mock.lastCall![0]).toMatchObject({ as_text: true, query: 'Другой' });
 	expect(api.previewStockLoad).toHaveBeenCalledTimes(1);
 	expect(api.applyStockLoad).not.toHaveBeenCalled();

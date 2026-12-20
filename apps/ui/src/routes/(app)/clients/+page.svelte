@@ -1,9 +1,7 @@
 <!-- «Клиенты» (spec 6.6, 6.12): the list filter, «Все» / «Похожие», the table (cards on a phone) and the
      client panel. The view and the client open live in the address: view.ts reads and writes them. -->
 <script lang="ts">
-	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
-	import Search from '@lucide/svelte/icons/search';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -27,6 +25,7 @@
 		withChips,
 		type ClientsView
 	} from '#lib/clients/view.js';
+	import { toastPageFailure } from '#lib/app/page-failure.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, displayName, formatFull, formatRelative } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -37,12 +36,11 @@
 	import FlagIcons from '#lib/ui/FlagIcons.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import InfiniteList from '#lib/ui/InfiniteList.svelte';
-	import Kbd from '#lib/ui/Kbd.svelte';
 	import ListCard from '#lib/ui/ListCard.svelte';
 	import DataTable from '#lib/ui/table/DataTable.svelte';
 	import SelectionBar from '#lib/ui/table/SelectionBar.svelte';
 	import type { RowId } from '#lib/ui/table/types.js';
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import ListFilterField from '#lib/app/ListFilterField.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 	const t = ru.clients;
@@ -84,17 +82,7 @@
 			selected = new Set();
 		});
 	});
-	// A page more that failed keeps the rows; the toast offers to ask again.
-	$effect(() => {
-		const e = list.error;
-		if (e && untrack(() => list.rows.length > 0)) {
-			toast.show({
-				message: `${t.loadFailed}: ${e.message}`,
-				tone: 'danger',
-				action: { label: ru.common.retry, run: () => list.loadMore() }
-			});
-		}
-	});
+	toastPageFailure(() => list, t.loadFailed);
 	// У принятого заказа может быть как новый клиент, так и уже открытая строка.
 	$effect(() =>
 		onOrderChanged((o, change) => {
@@ -217,19 +205,7 @@
 
 {#snippet filterField()}
 	<div class="filter">
-		<TextInput
-			type="search"
-			ariaLabel={t.filter}
-			placeholder={t.filterPlaceholder}
-			autocomplete="off"
-			bind:value={filter.text}
-			bind:ref={filter.ref}
-			focusShortcut={workspaceKeys.value.filter}
-			oninput={filter.typed}
-		>
-			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
-		</TextInput>
+		<ListFilterField {filter} label={t.filter} placeholder={t.filterPlaceholder} />
 	</div>
 {/snippet}
 

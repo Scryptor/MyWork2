@@ -319,12 +319,12 @@ createOpenOrder(opts: {
 
 **Не менять:** `StockCompatibility` (объединяет два источника), `StockPickDialog` и `PlaceDialog` (выбор точки и количества), отложенное применение фильтра в `typed()` отчётов.
 
-- [ ] Тесты: `apps/ui/src/lib/orders/value-suggestions.svelte.test.ts` (новый) — после двух быстрых правок один запрос, отменённый ответ не виден, смена бренда очищает модели, при `enabled = false` запроса нет; `apps/ui/src/lib/app/page-failure.svelte.test.ts` (новый) — ошибка при пустом списке не показывается, при непустом есть одно уведомление с «Повторить».
-- [ ] Тест в `apps/ui/src/lib/stock/history.svelte.test.ts`: догрузка не удалась, затем `refresh` вернул полную страницу более новых записей — `moreFailed` равно `false`. До исправления `true`.
-- [ ] Тест в `apps/ui/src/lib/stock/load/StockLoadSheet.test.ts`: в окне выбора позиции видны бренд и цена. Имя кнопки в этом тесте обновить.
-- [ ] Шаги 1–2, затем 3, затем 4–5.
+- [x] Тесты: `apps/ui/src/lib/orders/value-suggestions.svelte.test.ts` (новый) — после двух быстрых правок один запрос, отменённый ответ не виден, смена бренда очищает модели, при `enabled = false` запроса нет; `apps/ui/src/lib/app/page-failure.svelte.test.ts` (новый) — ошибка при пустом списке не показывается, при непустом есть одно уведомление с «Повторить».
+- [x] Тест в `apps/ui/src/lib/stock/history.svelte.test.ts`: догрузка не удалась, затем `refresh` вернул полную страницу более новых записей — `moreFailed` равно `false`. До исправления `true`.
+- [x] Тест в `apps/ui/src/lib/stock/load/StockLoadSheet.test.ts`: в окне выбора позиции видны бренд и цена. Имя кнопки в этом тесте обновить.
+- [x] Шаги 1–2, затем 3, затем 4–5.
 - [ ] Проверки: `npx vitest run src/lib/app src/lib/orders src/lib/intake src/lib/checklists src/lib/reports src/lib/stock src/lib/cash src/lib/design`, `npx playwright test orders clients stock cash intake stock-load stock-catalog`.
-- [ ] Коммит: `Использовать общие поле фильтра, подсказки и выбор позиции`
+- [x] Коммит: `Использовать общие поле фильтра, подсказки и выбор позиции`
 
 **Готово, когда** `orderValues` вызывается только из общего загрузчика и `StockCompatibility`, а оба окна связи показывают одинаковые строки.
 

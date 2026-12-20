@@ -1,12 +1,10 @@
 <!-- The main screen «Заказы» (spec 6.1, 6.12): quick filters, the list filter, «Фильтры ▾», the table
      (cards on a phone). The view lives in the address: view.ts reads and writes it. -->
 <script lang="ts">
-	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Clock from '@lucide/svelte/icons/clock';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
-	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -23,6 +21,7 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { summary } from '#lib/app/summary.svelte.js';
+	import { toastPageFailure } from '#lib/app/page-failure.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import {
 		countLabel,
@@ -77,7 +76,6 @@
 	import FlagIcons from '#lib/ui/FlagIcons.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import InfiniteList from '#lib/ui/InfiniteList.svelte';
-	import Kbd from '#lib/ui/Kbd.svelte';
 	import ListCard from '#lib/ui/ListCard.svelte';
 	import StatusBadge from '#lib/ui/StatusBadge.svelte';
 	import DataTable from '#lib/ui/table/DataTable.svelte';
@@ -92,7 +90,7 @@
 	} from '#lib/print/print.svelte.js';
 	import SelectionBar from '#lib/ui/table/SelectionBar.svelte';
 	import type { RowId } from '#lib/ui/table/types.js';
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import ListFilterField from '#lib/app/ListFilterField.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import VisuallyHidden from '#lib/ui/VisuallyHidden.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -133,17 +131,7 @@
 			deleteOpen = false;
 		});
 	});
-	// A page more that failed keeps the rows; the toast offers to ask again.
-	$effect(() => {
-		const e = list.error;
-		if (e && untrack(() => list.rows.length > 0)) {
-			toast.show({
-				message: `${t.loadFailed}: ${e.message}`,
-				tone: 'danger',
-				action: { label: ru.common.retry, run: () => list.loadMore() }
-			});
-		}
-	});
+	toastPageFailure(() => list, t.loadFailed);
 
 	// При переходе к просроченной диагностике в том же списке срок мог измениться на другой станции.
 	const overdueDiagnostics = $derived(view.attention === 'longDiagnostics');
@@ -584,19 +572,7 @@
 
 {#snippet filterField()}
 	<div class="filter">
-		<TextInput
-			type="search"
-			ariaLabel={t.filter}
-			placeholder={t.filterPlaceholder}
-			autocomplete="off"
-			bind:value={filter.text}
-			bind:ref={filter.ref}
-			focusShortcut={workspaceKeys.value.filter}
-			oninput={filter.typed}
-		>
-			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
-		</TextInput>
+		<ListFilterField {filter} label={t.filter} placeholder={t.filterPlaceholder} />
 	</div>
 {/snippet}
 

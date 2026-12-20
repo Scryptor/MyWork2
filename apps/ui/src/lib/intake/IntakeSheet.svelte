@@ -38,12 +38,12 @@
 	import type { DictionaryKind } from '$api/DictionaryKind';
 	import type { Order } from '$api/Order';
 	import type { OrderListItem } from '$api/OrderListItem';
-	import type { OrderValueField } from '$api/OrderValueField';
 	import { discardDraft } from '#lib/api/attachments.js';
 	import { addDictionaryItem, dictionaryUsage, listDictionary } from '#lib/api/catalogs.js';
 	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { listMasters } from '#lib/api/masters.js';
-	import { createOrder, orderValues } from '#lib/api/orders.js';
+	import { createOrder } from '#lib/api/orders.js';
+	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { isTextComposition, registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -136,7 +136,7 @@
 	const t = ru.intake;
 	const NEXT_SHORTCUT = 'Mod+Shift+Enter';
 	const nextHint = shortcutHint(NEXT_SHORTCUT);
-	/** Pause after the last key before the draft is written and the suggestions are asked. */
+	/** Пауза перед записью черновика. */
 	const PAUSE_MS = 300;
 	/** Chips of «Частые неисправности»: the first ones of the dictionary. */
 	const FREQUENT = 12;
@@ -706,44 +706,19 @@
 	}
 
 	// Suggestions: the dictionary, then the values of past orders, asked a moment after the last key.
-	function suggestions(field: OrderValueField, text: () => string, brand?: () => string) {
-		let values = $state.raw<string[]>([]);
-		let previousBrand: string | undefined;
-		$effect(() => {
-			if (!intake.isOpen) return;
-			const query = text().trim();
-			const of = brand?.().trim() || undefined;
-			if (previousBrand !== of) {
-				previousBrand = of;
-				values = [];
-			}
-			const controller = new AbortController();
-			const timer = setTimeout(() => {
-				orderValues(field, query, of, controller.signal).then(
-					(v) => {
-						if (!controller.signal.aborted) values = v;
-					},
-					() => {}
-				);
-			}, PAUSE_MS);
-			return () => {
-				clearTimeout(timer);
-				controller.abort();
-			};
-		});
-		return {
-			get values() {
-				return values;
-			}
-		};
-	}
-	const types = suggestions('device_type', () => draft.deviceType);
-	const brands = suggestions('brand', () => draft.brand);
-	const models = suggestions(
-		'model',
-		() => draft.model,
-		() => draft.brand
-	);
+	const enabled = () => intake.isOpen;
+	const types = createValueSuggestions({
+		field: 'device_type',
+		text: () => draft.deviceType,
+		enabled
+	});
+	const brands = createValueSuggestions({ field: 'brand', text: () => draft.brand, enabled });
+	const models = createValueSuggestions({
+		field: 'model',
+		text: () => draft.model,
+		brand: () => draft.brand,
+		enabled
+	});
 	const items = (values: string[]) => values.map((value) => ({ value }));
 	const typeItems = $derived(items(mergeSuggestions(dictionaries.device_type, types.values)));
 	const brandItems = $derived(items(mergeSuggestions(dictionaries.brand, brands.values)));

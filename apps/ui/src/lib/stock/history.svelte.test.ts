@@ -22,6 +22,19 @@ function journal(n: number) {
 }
 
 describe('createStockHistory', () => {
+	it('после полной страницы новых записей не предлагает повторить старую ошибку догрузки', async () => {
+		const api = journal(4);
+		const h = createStockHistory(api, 2);
+		await h.refresh(7);
+		api.mockRejectedValueOnce(new Error('Нет связи'));
+		await h.more();
+		expect(h.moreFailed).toBe(true);
+		api.mockImplementationOnce(journal(6));
+		await h.refresh(7);
+		expect(h.entries.map((e) => e.id)).toEqual([6, 5]);
+		expect(h.moreFailed).toBe(false);
+	});
+
 	it('shows the first page; «Показать ещё» loads the next, the last page ends it', async () => {
 		const api = journal(5);
 		const h = createStockHistory(api, 2);

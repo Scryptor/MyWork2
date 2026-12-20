@@ -10,7 +10,7 @@
 	import type { ChecklistItem } from '$api/ChecklistItem';
 	import type { ChecklistOutline } from '$api/ChecklistOutline';
 	import type { ChecklistDevice } from '$api/ChecklistDevice';
-	import { orderValues } from '#lib/api/orders.js';
+	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
 	import { dictionaryUsage, listDictionary } from '#lib/api/catalogs.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
@@ -138,33 +138,15 @@
 	});
 
 	function suggestions(key: keyof ChecklistDevice) {
-		let history = $state.raw<string[]>([]);
-		let previousBrand: string | undefined;
-		const choices = $derived(
-			mergeSuggestions(dictionaries[key] ?? [], history).map((value) => ({ value }))
-		);
-		$effect(() => {
-			if (!settings || !linked || standard) return;
-			const query = device[key].trim();
-			const brand = key === 'model' ? device.brand.trim() || undefined : undefined;
-			const controller = new AbortController();
-			if (previousBrand !== brand) {
-				previousBrand = brand;
-				history = [];
-			}
-			const timer = setTimeout(() => {
-				orderValues(key, query, brand, controller.signal).then(
-					(values) => {
-						if (!controller.signal.aborted) history = values;
-					},
-					() => {}
-				);
-			}, 200);
-			return () => {
-				clearTimeout(timer);
-				controller.abort();
-			};
+		const history = createValueSuggestions({
+			field: key,
+			text: () => device[key],
+			brand: key === 'model' ? () => device.brand : undefined,
+			enabled: () => settings && linked && !standard
 		});
+		const choices = $derived(
+			mergeSuggestions(dictionaries[key] ?? [], history.values).map((value) => ({ value }))
+		);
 		return () => choices;
 	}
 	const fields = [

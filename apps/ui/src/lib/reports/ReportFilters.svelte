@@ -5,7 +5,7 @@
 	import { untrack } from 'svelte';
 	import { listDictionary } from '#lib/api/catalogs.js';
 	import { listMasters } from '#lib/api/masters.js';
-	import { orderValues } from '#lib/api/orders.js';
+	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -45,7 +45,6 @@
 	/** На складе ноль означает «Без точки». */
 	const ANY = -1;
 	const ANY_SOURCE = '';
-	const SUGGEST_MS = 150;
 
 	function removeExtra(field: 'deviceType' | 'brand' | 'source', button: HTMLButtonElement) {
 		if (button === document.activeElement) {
@@ -129,9 +128,7 @@
 	/** What is typed in a text filter: it becomes the view after a pause, at Enter, a choice or a blur. */
 	function typed(field: 'deviceType' | 'brand', valueField: 'device_type' | 'brand') {
 		let text = $state(view[field] ?? '');
-		let items = $state.raw<{ value: string }[]>([]);
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let seq = 0;
 		// Back or forward in the history changes the filter under the field; what was typed meanwhile and not
 		// yet applied stays unless the filter itself changed.
 		let seen = view[field];
@@ -146,24 +143,12 @@
 			clearTimeout(timer);
 			untrack(() => (text = next ?? ''));
 		});
-		// Suggestions of the orders' list: the same source as its filters.
-		$effect(() => {
-			if (view.tab === 'handoffs' ? field !== 'deviceType' : !orders || !extraOpen) return;
-			const query = text.trim();
-			const mine = ++seq;
-			const id = setTimeout(() => {
-				orderValues(valueField, query).then(
-					(values) => {
-						if (mine === seq) items = values.map((value) => ({ value }));
-					},
-					() => {}
-				);
-			}, SUGGEST_MS);
-			return () => {
-				clearTimeout(id);
-				seq++;
-			};
+		const suggestions = createValueSuggestions({
+			field: valueField,
+			text: () => text,
+			enabled: () => (view.tab === 'handoffs' ? field === 'deviceType' : orders && extraOpen)
 		});
+		const items = $derived(suggestions.values.map((value) => ({ value })));
 		$effect(() => () => clearTimeout(timer));
 		function apply() {
 			clearTimeout(timer);
