@@ -35,6 +35,9 @@ test('Один артикул по дополнительной модели н�
 	await page.reload();
 	await expect(panel.getByText(model, { exact: true })).toBeVisible();
 	await expect(panel.getByText('Z6', { exact: true })).toHaveCount(0);
+	await panel.getByRole('button', { name: 'Добавить модель для Лира' }).click();
+	await panel.getByRole('combobox', { name: 'Совместимые модели' }).fill('A515, A525');
+	await page.keyboard.press('Tab');
 	await page.keyboard.press('Escape');
 	await expect(panel).toBeHidden();
 	await page.getByRole('searchbox', { name: 'Фильтр списка' }).fill(model.toLowerCase());
@@ -44,6 +47,11 @@ test('Один артикул по дополнительной модели н�
 		.filter({ hasText: name });
 	await expect(result).toHaveCount(1);
 	await expect(result).toContainText(brand + ' ' + model);
+	await result.click();
+	await expect(panel.getByRole('button', { name: 'Убрать Лира A515' })).toBeVisible();
+	await expect(panel.getByRole('button', { name: 'Убрать Лира A525' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(panel).toBeHidden();
 	await page.getByRole('tab', { name: 'Карта' }).click();
 	await expect(page.getByRole('button', { name: cell + ', 1 позиция' })).toHaveAttribute(
 		'data-found',

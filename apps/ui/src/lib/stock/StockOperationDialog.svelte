@@ -182,14 +182,13 @@
 		return { version, operation: operation(), note: note.trim() };
 	}
 	function onconflict() {
+		const followPrice = !invalidPrice && price === snapshot.price && enteredAmount === undefined;
 		snapshot = editor.item;
 		if (pending) {
 			staleReturn = true;
 			return 'Позиция изменилась. Закройте окно и проверьте список возвратов.';
 		}
-		price = snapshot.price;
-		invalidPrice = false;
-		quantity = 1;
+		if (followPrice) price = snapshot.price;
 		return b.changed;
 	}
 	async function refresh() {

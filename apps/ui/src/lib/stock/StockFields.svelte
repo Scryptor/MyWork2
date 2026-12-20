@@ -63,6 +63,13 @@
 	} = $props();
 
 	const t = ru.stock;
+	let compatibilityEditor = $state<StockCompatibility>();
+	export function hasPending() {
+		return compatibilityEditor?.hasPending() ?? false;
+	}
+	export function commitPending() {
+		return compatibilityEditor?.commitPending() ?? true;
+	}
 	const o = ru.order;
 	/** What the field shows: own unsaved value, or the position's. */
 	const shown = <K extends StockEditField>(f: K): StockValues[K] => autosave.value(f, item[f]);
@@ -242,6 +249,7 @@
 
 {#snippet compatibility()}
 	<StockCompatibility
+		bind:this={compatibilityEditor}
 		panel
 		brand={shown('brand')}
 		model={shown('model')}

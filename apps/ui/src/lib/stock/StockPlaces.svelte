@@ -9,7 +9,7 @@
 	import type { StockOpenReturn } from '$api/StockOpenReturn';
 	import type { StockPlace } from '$api/StockPlace';
 	import type { StockRack } from '$api/StockRack';
-	import { errorMessage, errorReason } from '#lib/api/client.js';
+	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { getStockItem, moveStock, putStock, stockReturns, unplaceStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -32,11 +32,13 @@
 	let {
 		editor,
 		racks,
+		ongone,
 		canEdit,
 		preferredPoint
 	}: {
 		editor: StockEditor;
 		racks: StockRack[] | null;
+		ongone: (ed: StockEditor) => void;
 		canEdit: boolean;
 		/** null — фильтр «Без точки», undefined — все точки. */
 		preferredPoint?: number | null;
@@ -96,7 +98,9 @@
 				const fresh = await getStockItem(ed.item.id, controller.signal);
 				if (!controller.signal.aborted) ed.receive(fresh);
 			} catch (error) {
-				if (!controller.signal.aborted) toast.show({ message: errorReason(error), tone: 'danger' });
+				if (controller.signal.aborted) return;
+				if (error instanceof ApiError && error.code === 'not_found') ongone(ed);
+				else toast.show({ message: errorReason(error), tone: 'danger' });
 			}
 		});
 		return () => {

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { POINTS } from '#lib/app/fixtures.test-helper.js';
+import { ApiError } from '#lib/api/client.js';
 import { stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({ listStock: vi.fn(), assignStockPoint: vi.fn() }));
@@ -59,7 +60,7 @@ it('назначает только подтверждённые свободн�
 it('при смене версии дожидается нового подтверждения всей группы', async () => {
 	const ui = userEvent.setup();
 	const p = props();
-	api.assignStockPoint.mockRejectedValueOnce(new Error('Изменено'));
+	api.assignStockPoint.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Изменено', null));
 	render(StockPointAssignmentDialog, p);
 	await ui.click(await screen.findByRole('checkbox', { name: /Выбрать все/ }));
 	await ui.click(screen.getByRole('button', { name: 'Назначить 4 шт.' }));
@@ -69,4 +70,38 @@ it('при смене версии дожидается нового подтв�
 	expect(await screen.findByRole('checkbox', { name: /Матрица 8/ })).not.toBeChecked();
 	await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Матрица 7/ })).toBeNull());
 	expect(api.assignStockPoint).toHaveBeenCalledTimes(1);
+});
+
+it('обрыв следующей страницы не сбрасывает отметки', async () => {
+	api.listStock
+		.mockResolvedValueOnce({ items: [item(7, 3)], total: 2 })
+		.mockRejectedValueOnce(new ApiError(0, 'network', 'Связь прервалась', null))
+		.mockResolvedValueOnce({ items: [item(8, 5)], total: 2 });
+	render(StockPointAssignmentDialog, props());
+	await userEvent.click(await screen.findByRole('checkbox', { name: /Матрица 7/ }));
+	await userEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Связь прервалась');
+	expect(screen.getByRole('checkbox', { name: /Матрица 7/ })).toBeChecked();
+	expect(screen.getByRole('button', { name: 'Назначить 2 шт.' })).toBeEnabled();
+	await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	expect(await screen.findByRole('checkbox', { name: /Матрица 8/ })).not.toBeChecked();
+	expect(screen.getByRole('checkbox', { name: /Матрица 7/ })).toBeChecked();
+	expect(api.listStock.mock.lastCall?.[0]).toMatchObject({ offset: 1 });
+});
+
+it('после потери ответа отметки остаются', async () => {
+	const p = props();
+	api.assignStockPoint
+		.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null))
+		.mockResolvedValueOnce(undefined);
+	render(StockPointAssignmentDialog, p);
+	await userEvent.click(await screen.findByRole('checkbox', { name: /Матрица 7/ }));
+	await userEvent.click(screen.getByRole('button', { name: 'Назначить 2 шт.' }));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи');
+	expect(screen.getByRole('checkbox', { name: /Матрица 7/ })).toBeChecked();
+	await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	expect(api.assignStockPoint).toHaveBeenCalledTimes(2);
+	expect(api.assignStockPoint.mock.calls[1]).toEqual(api.assignStockPoint.mock.calls[0]);
+	expect(api.listStock).toHaveBeenCalledOnce();
+	expect(p.onsaved).toHaveBeenCalledOnce();
 });

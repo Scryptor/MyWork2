@@ -1,4 +1,5 @@
 import userEvent from '@testing-library/user-event';
+import { Tooltip } from 'bits-ui';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import type { StockItem } from '$api/StockItem';
@@ -7,6 +8,7 @@ import { stockItem } from './places.test-helper.js';
 import { category } from './categories.test-helper.js';
 import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
 import StockFields from './StockFieldsHarness.test-helper.svelte';
+import Fields from './StockFields.svelte';
 
 const api = vi.hoisted(() => ({
 	stockOriginalText: vi.fn(),
@@ -158,6 +160,44 @@ function compatibilityFields(readonly = false) {
 	};
 	return { save, autosave, props };
 }
+
+it('перед уходом сохраняет модели через запятую без отдельного подтверждения', async () => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	const { component } = render(Fields, props, { wrapper: Tooltip.Provider });
+	await ui.click(screen.getByRole('button', { name: 'Добавить модель для Лира' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'A515, A525');
+	expect(component.hasPending()).toBe(true);
+	expect(component.commitPending()).toBe(true);
+	await autosave.flush();
+	expect(save).toHaveBeenCalledExactlyOnceWith({
+		compatibility: [extra, { brand: 'Лира', model: 'A515' }, { brand: 'Лира', model: 'A525' }]
+	});
+	autosave.dispose();
+});
+
+it('кнопка «Добавить модель» без ввода не мешает уходу', async () => {
+	const { save, autosave, props } = compatibilityFields();
+	const { component } = render(Fields, props, { wrapper: Tooltip.Provider });
+	await userEvent.click(screen.getByRole('button', { name: 'Добавить модель для Лира' }));
+	expect(component.hasPending()).toBe(false);
+	expect(component.commitPending()).toBe(true);
+	await autosave.flush();
+	expect(save).not.toHaveBeenCalled();
+	autosave.dispose();
+});
+
+it('не закрывает незаполненный бренд с набранной моделью и возвращает фокус к нему', async () => {
+	const ui = userEvent.setup();
+	const { save, autosave, props } = compatibilityFields();
+	const { component } = render(Fields, props, { wrapper: Tooltip.Provider });
+	await ui.click(screen.getByRole('button', { name: 'Добавить бренд' }));
+	await ui.type(screen.getByRole('combobox', { name: 'Совместимые модели' }), 'A525');
+	expect(component.commitPending()).toBe(false);
+	expect(screen.getByRole('combobox', { name: 'Совместимый бренд' })).toHaveFocus();
+	expect(save).not.toHaveBeenCalled();
+	autosave.dispose();
+});
 
 it('сохраняет модели через запятую одной правкой без повторов и основной пары', async () => {
 	const ui = userEvent.setup();

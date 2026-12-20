@@ -8,6 +8,7 @@
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { countLabel } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { uncertainWrite } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -37,6 +38,7 @@
 	let target = $state<number | null>(null);
 	let busy = $state(false);
 	let failed = $state('');
+	let retryWrite = $state('');
 	const selected = new SvelteSet<number>();
 	const choices = $derived(
 		list.rows
@@ -50,11 +52,15 @@
 	const checked = $derived(choices.filter((c) => selected.has(c.row.id)));
 	const amount = $derived(checked.reduce((sum, c) => sum + c.quantity, 0));
 	const all = $derived(choices.length > 0 && checked.length === choices.length);
-	const error = $derived(failed || list.error?.message);
+	const error = $derived(
+		failed ||
+			(list.error && (!list.rows.length || !uncertainWrite(list.error)) ? list.error.message : '')
+	);
 
 	function load() {
 		selected.clear();
 		failed = '';
+		retryWrite = '';
 		list.load({ ...query, service_point_id: 0, unplaced_only: true, out_of_stock: undefined });
 	}
 	onMount(() => {
@@ -71,6 +77,7 @@
 	$effect(() => submitShortcut(() => void submit()));
 	async function submit() {
 		if (busy || list.loading || error || !target || !amount) return;
+		retryWrite = '';
 		busy = true;
 		try {
 			await assignStockPoint({
@@ -79,7 +86,8 @@
 			});
 			onsaved();
 		} catch (e) {
-			failed = errorReason(e);
+			if (uncertainWrite(e)) retryWrite = errorReason(e);
+			else failed = errorReason(e);
 		} finally {
 			busy = false;
 		}
@@ -134,7 +142,25 @@
 					<span class="num">{ru.stock.pieces(quantity)}</span>
 				</div>
 			{/each}
-			{#if list.rows.length < list.total}
+			{#if retryWrite}
+				<Callout tone="danger"
+					>{retryWrite}
+					{#snippet actions()}
+						<Button size="sm" disabled={!amount || !target} onclick={submit}
+							>{ru.common.retry}</Button
+						>
+					{/snippet}
+				</Callout>
+			{:else if list.error}
+				<Callout tone="danger"
+					>{list.error.message}
+					{#snippet actions()}
+						<Button size="sm" disabled={busy} onclick={() => list.loadMore()}
+							>{ru.common.retry}</Button
+						>
+					{/snippet}
+				</Callout>
+			{:else if list.rows.length < list.total}
 				{#if list.rows.length < limit}
 					<Button onclick={() => list.loadMore()} disabled={busy} busy={list.loading}
 						>Показать ещё</Button
@@ -153,7 +179,7 @@
 			<span class="total">{countLabel(checked.length, ru.stock.forms)}</span>
 		{/if}
 		<Button disabled={busy} onclick={onclose}>{ru.common.cancel}</Button>
-		{#if choices.length && !error}
+		{#if choices.length && !error && !retryWrite}
 			<Button
 				variant="primary"
 				{busy}

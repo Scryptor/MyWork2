@@ -38,6 +38,7 @@
 	const primary = $derived({ brand: brand.trim(), model: model.trim() });
 	const groups = $derived(deviceGroups(primary, value));
 	let editing = $state(false);
+	let initialBrand = $state('');
 	let draftBrand = $state('');
 	let models = $state('');
 	let pickedModel = $state(false);
@@ -49,6 +50,7 @@
 	}
 
 	async function start(selected = '') {
+		initialBrand = selected;
 		draftBrand = selected;
 		typeModels('');
 		problem = '';
@@ -87,10 +89,17 @@
 	const brandItems = $derived(suggestions([...brands, ...stockBrands()]));
 	const modelItems = $derived(suggestions(knownModels()));
 
-	/** Кнопка создания позиции и Ctrl/⌘+Enter учитывают незаконченный ввод. */
+	export function hasPending() {
+		return !readonly && editing && (!!models.trim() || draftBrand.trim() !== initialBrand.trim());
+	}
+
 	export function commitPending() {
-		if (!editing || (!draftBrand.trim() && !models.trim())) return true;
-		return add();
+		if (!hasPending() || add()) return true;
+		const brandLength = Array.from(draftBrand.trim()).length;
+		document
+			.getElementById(!brandLength || brandLength > MAX_TEXT_CHARS ? brandId : modelsId)
+			?.focus();
+		return false;
 	}
 
 	function add() {

@@ -35,6 +35,7 @@
 		closeStockEditor,
 		createStockEditor,
 		STOCK_EDIT_FIELDS,
+		stockTitle,
 		stockUnsavedText,
 		type StockEditField,
 		type StockEditor
@@ -91,6 +92,8 @@
 		color: [] as string[]
 	});
 	let deleting = $state.raw<StockItem | null>(null);
+	let removing: StockEditor | null = null;
+	let fields = $state<StockFields>();
 	let previous = $state.raw<StockItem | null>(null);
 	/** The racks to put into; null until they are known (or when they could not be asked). */
 	let racks = $state.raw<StockRack[] | null>(null);
@@ -199,6 +202,7 @@
 
 	/** Own edits saved; a failure is told and the panel stays (its indicator offers «Повторить»). */
 	async function saved(ed: StockEditor): Promise<boolean> {
+		if (editor === ed && fields?.commitPending() === false) return false;
 		if (!ed.unsaved) return true;
 		const ok = await ed.flush();
 		if (!ok && editor === ed) toast.show({ message: stockUnsavedText(ed), tone: 'danger' });
@@ -222,7 +226,7 @@
 	// list's own changes (filter, sort) keep this position open: nothing to wait.
 	leaveGuard<StockEditor>({
 		editor: () => editor,
-		unsaved: (ed) => ed.unsaved,
+		unsaved: (ed) => ed.unsaved || !!fields?.hasPending(),
 		saved,
 		skip: (nav, ed) => {
 			const to = nav.to?.url;
@@ -271,11 +275,22 @@
 	const placement = (row: StockItem) =>
 		row.places.map((p) => t.places.line(p.code, p.quantity)).join(', ') || '—';
 
+	function deletedElsewhere(ed: StockEditor) {
+		if (ed !== editor || removing === ed) return;
+		if (ed.unsaved || fields?.hasPending()) {
+			toast.show({ message: t.unsaved(stockTitle(ed.item), t.lostDeleted), tone: 'danger' });
+			ed.drop();
+		}
+		swap(null);
+		gone = true;
+	}
+
 	/** Разрешение на удаление относится только к той версии, которую видел сотрудник. */
 	async function remove() {
 		const ed = editor;
 		const seen = deleting;
 		if (!ed || !seen || ed.item.id !== seen.id) return;
+		removing = ed;
 		try {
 			await ed.run(
 				async (version) => {
@@ -286,6 +301,11 @@
 			);
 		} catch (e) {
 			if (editor !== ed) return;
+			if (e instanceof ApiError && e.code === 'not_found') {
+				removing = null;
+				deletedElsewhere(ed);
+				return;
+			}
 			if (isConflict(e) && ed.item.version > seen.version) {
 				previous = seen;
 				deleting = ed.item;
@@ -293,6 +313,8 @@
 				toast.show({ message: t.deleteFailed(errorReason(e)), tone: 'danger' });
 			}
 			return false;
+		} finally {
+			if (removing === ed) removing = null;
 		}
 		stockCount.refresh();
 		toast.show({ message: t.deleted });
@@ -341,9 +363,10 @@
 			{@const ed = editor}
 			{#key ed}
 				<Card padding="sm">
-					<StockPlaces editor={ed} {racks} {canEdit} {preferredPoint} />
+					<StockPlaces editor={ed} {racks} {canEdit} {preferredPoint} ongone={deletedElsewhere} />
 				</Card>
 				<StockFields
+					bind:this={fields}
 					{item}
 					{categories}
 					autosave={ed.autosave}
