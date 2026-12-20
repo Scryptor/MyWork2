@@ -174,11 +174,11 @@
 - Ошибку `refreshMe` не показывать как ошибку сохранения.
 - `allowed` на обеих страницах сделать `$derived`.
 
-- [ ] Тесты в `src/lib/app/context.test.ts`: «refreshMe обновляет права текущего сеанса» (`can('cash_view')` становится `true`); ответ после `reset()` и нового `set()` отброшен; параллельный `refreshCatalogs()` не возвращает прежнее `me`.
-- [ ] Тесты в `src/lib/settings/roles-page.test.ts` и `src/lib/settings/users-page.test.ts`: своя запись вызывает `refreshMe` один раз, чужая — ни разу.
-- [ ] Исправить контекст и страницы.
+- [x] Тесты в `src/lib/app/context.test.ts`: «refreshMe обновляет права текущего сеанса» (`can('cash_view')` становится `true`); ответ после `reset()` и нового `set()` отброшен; параллельный `refreshCatalogs()` не возвращает прежнее `me`.
+- [x] Тесты в `src/lib/settings/roles-page.test.ts` и `src/lib/settings/users-page.test.ts`: своя запись вызывает `refreshMe` один раз, чужая — ни разу.
+- [x] Исправить контекст и страницы.
 - [ ] Проверки: `npx vitest run src/lib/app src/lib/settings`, сценарии `e2e/settings-roles.spec.ts e2e/settings-users.spec.ts`.
-- [ ] Коммит: `Обновлять свои права и имя сразу после правки`
+- [x] Коммит: `Обновлять свои права и имя сразу после правки`
 
 **Готово, когда** включённое себе право открывает раздел без перезапуска программы.
 

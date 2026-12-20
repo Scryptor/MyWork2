@@ -29,11 +29,11 @@
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 	const t = ru.users;
-	const allowed = app.can('users_manage');
+	const allowed = $derived(app.can('users_manage'));
 
 	let users = $state.raw<User[]>([]);
 	let roles = $state.raw<Role[]>([]);
-	let loading = $state(allowed);
+	let loading = $state(true);
 	let failure = $state<string | null>(null);
 	let adding = $state(false);
 	let editingId = $state<number | null>(null);
@@ -204,11 +204,14 @@
 		bind:open={adding}
 	/>
 {/if}
-{#if editing}
+{#if allowed && editing}
 	<UserEditDialog
 		user={editing}
 		{roles}
-		onchanged={put}
+		onchanged={(user) => {
+			put(user);
+			if (user.id === app.me.user_id) void app.refreshMe().catch(() => {});
+		}}
 		bind:open={() => true, (v) => v || (editingId = null)}
 	/>
 {/if}

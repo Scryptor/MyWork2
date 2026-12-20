@@ -13,8 +13,12 @@ const api = vi.hoisted(() => ({
 	deleteRole: vi.fn()
 }));
 vi.mock('#lib/api/users.js', () => api);
-const rights = vi.hoisted(() => ({ manage: true }));
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => rights.manage } }));
+const rights = vi.hoisted(() => ({
+	manage: true,
+	me: { user_id: 1 },
+	refreshMe: vi.fn(async () => {})
+}));
+vi.mock('#lib/app/context.svelte.js', () => ({ app: { ...rights, can: () => rights.manage } }));
 
 import Page from './RolesPageHarness.test-helper.svelte';
 
@@ -43,6 +47,19 @@ const open = async (ui: ReturnType<typeof userEvent.setup>, name: string) => {
 };
 
 describe('«Роли»', () => {
+	it.each(['Администратор', 'Мастер'])(
+		'обновляет текущий сеанс только после правки своей роли — %s',
+		async (name) => {
+			const own = name === 'Администратор';
+			api.updateRole.mockResolvedValue(role(own ? 1 : 2, name, ['stock_view', 'users_manage'], 2));
+			const ui = userEvent.setup();
+			render(Page);
+			const dialog = await open(ui, name);
+			await ui.click(within(dialog).getByRole('checkbox', { name: 'Просмотр склада' }));
+			expect(api.updateRole).toHaveBeenCalledOnce();
+			expect(rights.refreshMe).toHaveBeenCalledTimes(own ? 1 : 0);
+		}
+	);
 	it('незнакомое право роли остаётся в отправляемом наборе', async () => {
 		api.listRoles.mockResolvedValue([role(2, 'Мастер', ['future_perm'])]);
 		api.updateRole.mockResolvedValue(role(2, 'Мастер', ['stock_view', 'future_perm'], 2));

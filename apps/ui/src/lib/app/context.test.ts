@@ -36,6 +36,57 @@ afterEach(() => {
 });
 
 describe('app context', () => {
+	it('refreshMe обновляет права текущего сеанса и не теряет параллельное чтение справочников', async () => {
+		const clock = Promise.withResolvers<Response>();
+		const readingClock = Promise.withResolvers<void>();
+		app.set(data());
+		app.point = 1;
+		vi.stubGlobal('fetch', async (url: string) => {
+			const path = new URL(url, location.origin).pathname;
+			if (path.endsWith('/statuses')) return Response.json(STATUSES);
+			if (path.endsWith('/service-points')) return Response.json(POINTS);
+			if (path.endsWith('/auth/me'))
+				return Response.json(user({ permissions: ['cash_view'], name: 'Новое имя' }));
+			if (path.endsWith('/server-info')) {
+				readingClock.resolve();
+				return clock.promise;
+			}
+			return Response.json({ ...SETTINGS, timezone: 'Europe/Moscow', ready_stale_days: 15 });
+		});
+		const catalogs = app.refreshCatalogs();
+		await readingClock.promise;
+		expect(app.can('cash_view')).toBe(false);
+		await app.refreshMe();
+		expect(app.can('cash_view')).toBe(true);
+		clock.resolve(Response.json(SERVER));
+		await catalogs;
+		expect(app.settings.ready_stale_days).toBe(15);
+		expect(app.point).toBe(1);
+		expect(app.me.name).toBe('Новое имя');
+	});
+
+	it.each(['set', 'reset', 'refreshMe'])(
+		'прежний ответ refreshMe отбрасывается после %s',
+		async (action) => {
+			const old = Promise.withResolvers<Response>();
+			app.set(data());
+			vi.stubGlobal(
+				'fetch',
+				vi
+					.fn()
+					.mockReturnValueOnce(old.promise)
+					.mockResolvedValue(Response.json(user({ name: 'Новое имя' })))
+			);
+			const pending = app.refreshMe();
+			if (action === 'reset') app.reset();
+			else if (action === 'set') app.set(data({ me: user({ name: 'Новое имя' }) }));
+			else await app.refreshMe();
+			old.resolve(Response.json(user()));
+			await pending;
+			if (action === 'reset') expect(() => app.me).toThrow();
+			else expect(app.me.name).toBe('Новое имя');
+		}
+	);
 	it('справочник требует явной поддержки сервера и работает независимо от кассы', () => {
 		app.set(data({ server: { ...SERVER, cash_ledger: false, stock_operations: false } }));
 		expect(app.stockCatalogSupported).toBe(true);

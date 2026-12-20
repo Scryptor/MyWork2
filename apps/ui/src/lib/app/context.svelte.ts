@@ -4,7 +4,7 @@ import type { Permission } from '$api/Permission';
 import type { ServerInfo } from '$api/ServerInfo';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { Status } from '$api/Status';
-import { serverInfoWithHeaders } from '#lib/api/auth.js';
+import { me, serverInfoWithHeaders } from '#lib/api/auth.js';
 import { getSettings, listServicePoints, listStatuses } from '#lib/api/catalogs.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
@@ -43,6 +43,7 @@ function storedPoint(points: ServicePoint[]): number | null {
  */
 class AppContext {
 	#catalogRevision = 0;
+	#meRevision = 0;
 	#data = $state.raw<AppData | null>(null);
 	#point = $state<number | null>(null);
 	#statuses = $derived(new Map((this.#data?.statuses ?? []).map((s) => [s.id, s])));
@@ -54,6 +55,7 @@ class AppContext {
 
 	set(data: AppData): void {
 		this.#catalogRevision++;
+		this.#meRevision++;
 		this.#data = data;
 		setCurrencySymbol(data.settings.currency_symbol);
 		this.#point = storedPoint(data.points);
@@ -62,6 +64,7 @@ class AppContext {
 	/** The user signed out: the next one loads their own data (`set`); the point on disk is per device. */
 	reset(): void {
 		this.#catalogRevision++;
+		this.#meRevision++;
 		this.#data = null;
 		this.#point = null;
 		setCurrencySymbol(null);
@@ -114,20 +117,26 @@ class AppContext {
 		return this.#statuses.get(id);
 	}
 
+	/** Данные сотрудника и справочники обновляются независимо. */
+	async refreshMe(): Promise<void> {
+		const revision = ++this.#meRevision;
+		const current = await me();
+		if (revision === this.#meRevision && this.#data) this.#data = { ...this.#data, me: current };
+	}
+
 	/** Statuses, points and settings again, after they were changed. */
 	async refreshCatalogs({ syncClock = false }: { syncClock?: boolean } = {}): Promise<void> {
 		// Только последнее чтение текущего сеанса может менять справочники и часы.
 		const revision = ++this.#catalogRevision;
 		const [statuses, points, settings] = await readCatalogs();
 		if (revision !== this.#catalogRevision) return;
-		const previous = this.#get();
-		if (syncClock || settings.timezone !== previous.settings.timezone) {
+		if (syncClock || settings.timezone !== this.#get().settings.timezone) {
 			// Обновляем часы и зону одновременно, как при входе в программу.
 			const { data, headers } = await serverInfoWithHeaders();
 			if (revision !== this.#catalogRevision) return;
 			serverClock.sync(data.server_time, settings.timezone, Date.now(), headers.get('Date'));
 		}
-		this.#data = { ...previous, statuses, points, settings };
+		this.#data = { ...this.#get(), statuses, points, settings };
 		setCurrencySymbol(settings.currency_symbol);
 		if (this.#point !== null && !points.some((p) => p.id === this.#point && !p.archived)) {
 			this.point = null;

@@ -18,11 +18,11 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 
 	const t = ru.roles;
-	const allowed = app.can('users_manage');
+	const allowed = $derived(app.can('users_manage'));
 
 	let roles = $state.raw<Role[]>([]);
-	let users = $state.raw<Pick<User, 'role_id'>[]>([]);
-	let loading = $state(allowed);
+	let users = $state.raw<Pick<User, 'id' | 'role_id'>[]>([]);
+	let loading = $state(true);
 	let failure = $state<string | null>(null);
 	let adding = $state(false);
 	let editingId = $state<number | null>(null);
@@ -87,11 +87,15 @@
 {#if adding}
 	<RoleAddDialog oncreated={put} bind:open={() => adding, (v) => (adding = v)} />
 {/if}
-{#if editing}
+{#if allowed && editing}
 	<RoleEditDialog
 		role={editing}
 		members={count(editing.id)}
-		onchanged={put}
+		onchanged={(role) => {
+			put(role);
+			if (users.some((u) => u.id === app.me.user_id && u.role_id === role.id))
+				void app.refreshMe().catch(() => {});
+		}}
 		ondeleted={(id) => (roles = roles.filter((r) => r.id !== id))}
 		bind:open={() => true, (v) => v || (editingId = null)}
 	/>

@@ -19,12 +19,14 @@ const api = vi.hoisted(() => ({
 vi.mock('#lib/api/users.js', () => api);
 const rights = vi.hoisted(() => ({
 	manage: true,
+	refreshMe: vi.fn(async () => {}),
 	me: { user_id: 99 as number | null, open_mode: false }
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		can: () => rights.manage,
 		me: rights.me,
+		refreshMe: rights.refreshMe,
 		refreshCatalogs: vi.fn(async () => {})
 	}
 }));
@@ -62,6 +64,18 @@ beforeEach(() => {
 });
 
 describe('«Пользователи»', () => {
+	it.each([1, 99])('обновляет текущий сеанс только после правки своего имени — %i', async (id) => {
+		api.listUsers.mockResolvedValue([user(id)]);
+		api.updateUser.mockResolvedValue(user(id, { display_name: 'Олег', version: 2 }));
+		const ui = userEvent.setup();
+		render(Page);
+		await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя ' + id }));
+		const field = await screen.findByRole('textbox', { name: 'Имя' });
+		await ui.clear(field);
+		await ui.type(field, 'Олег');
+		await waitFor(() => expect(api.updateUser).toHaveBeenCalledOnce(), { timeout: 2000 });
+		expect(rights.refreshMe).toHaveBeenCalledTimes(id === 99 ? 1 : 0);
+	});
 	it('lists users, marks no sign-in and no password, groups the disabled', async () => {
 		api.listUsers.mockResolvedValue([
 			user(1),
