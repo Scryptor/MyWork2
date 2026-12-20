@@ -225,6 +225,7 @@
 		replace: boolean,
 		cell: string | null = next.map ? openCell : null
 	) {
+		if (catalog && catalog !== 'open' && catalog.item !== itemId) catalog = null;
 		const search = stockSearch(next, itemId, cell);
 		if (search === stockSearch(view, openId, openCell)) return;
 		void goto(search ? resolve(`stock?${search}`) : resolve('stock'), { replace, reset: false });
@@ -329,7 +330,7 @@
 	let stockPanel = $state<StockPanel>();
 	// Справочник остаётся в памяти при переходе к карточке, включая его собственный
 	// поиск и фильтры. Поиск и точка склада по-прежнему живут в адресе.
-	let catalog = $state<'open' | 'item' | null>(null);
+	let catalog = $state<'open' | { item: number } | null>(null);
 	const catalogSupported = $derived(canView && app.stockCatalogSupported);
 	$effect(() =>
 		onSessionReset(() => {
@@ -348,12 +349,12 @@
 	}
 
 	function openCatalogItem(id: number) {
-		if (catalog === 'open') catalog = 'item';
+		if (catalog === 'open') catalog = { item: id };
 		openItem(id);
 	}
 
 	function closeItem() {
-		if (catalog === 'item') catalog = 'open';
+		if (catalog && catalog !== 'open') catalog = catalog.item === openId ? 'open' : null;
 		openItem(null);
 	}
 
@@ -389,7 +390,7 @@
 	function created(item: { id: number }, again: boolean) {
 		refreshStock();
 		if (again) return;
-		if (catalog === 'open') catalog = 'item';
+		if (catalog === 'open') catalog = { item: item.id };
 		filter.cancel();
 		navigate({ ...view, query: filter.text, map: false }, item.id, false);
 	}

@@ -202,3 +202,53 @@ test('На телефоне подсказка сохраняет ручную �
 	});
 	expect(result.items[0]!.price).toBe(238000);
 });
+
+test('закрытие другой позиции не открывает покинутый справочник', async ({ page, request }) => {
+	await page.setViewportSize({ width: 1366, height: 768 });
+	const category = await request.post('/api/v1/stock/categories', {
+		data: { name: uniq('Склад'), parent_id: null }
+	});
+	await expect(category).toBeOK();
+	const category_id = (await category.json()).id;
+	const code = 'G' + uniq().slice(-6).toUpperCase();
+	const rack = await request.post('/api/v1/stock/racks', {
+		data: { code, label: uniq('Шкаф'), shelves: 1, cells_per_shelf: 2, service_point_id: null }
+	});
+	await expect(rack).toBeOK();
+	const model = uniq('Плата');
+	const name = uniq('Модуль');
+	const added = await request.post('/api/v1/stock', { data: { name, category_id, quantity: 1 } });
+	await expect(added).toBeOK();
+	const item: StockItem = await added.json();
+	await supplier(request, 'Плата ' + model, 'Z-340', model, '350', item);
+	const otherName = uniq('Дисплей');
+	const other = await request.post('/api/v1/stock', {
+		data: {
+			name: otherName,
+			category_id,
+			quantity: 3,
+			place: { rack_id: (await rack.json()).id, shelf: 1, cell: 1 }
+		}
+	});
+	await expect(other).toBeOK();
+
+	await page.goto('/stock');
+	await page.getByRole('button', { name: 'Справочник', exact: true }).click();
+	const catalog = page.getByRole('dialog', { name: 'Справочник наименований' });
+	await catalog.getByRole('searchbox', { name: /Поиск/ }).fill(model);
+	await catalog.getByRole('button', { name: 'Открыть арт. ' + item.id }).click();
+	await page
+		.getByRole('dialog', { name, exact: true })
+		.getByRole('button', { name: 'Показать категорию на карте' })
+		.click();
+	await page.getByRole('button', { name: code + '-1, 1 позиция' }).click();
+	await page
+		.getByRole('dialog', { name: 'Ячейка ' + code + '-1' })
+		.getByRole('button', { name: new RegExp(otherName) })
+		.click();
+	const panel = page.getByRole('dialog', { name: otherName, exact: true });
+	await panel.getByRole('button', { name: 'Закрыть', exact: true }).click();
+	await expect(panel).toBeHidden();
+	await expect(catalog).toBeHidden();
+	await expect(page.getByRole('grid', { name: 'Склад' })).toBeVisible();
+});
