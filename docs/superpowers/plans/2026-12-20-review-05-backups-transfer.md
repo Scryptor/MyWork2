@@ -92,16 +92,16 @@
 
 **Решение владельца:** при пропаже вложений может храниться на одну автокопию больше, чем задано. По умолчанию: да, иначе пропадут последние фото.
 
-- [ ] Тесты в `crates/mw-core/tests/backups.rs`, `keep = 1`, по копии в день:
+- [x] Тесты в `crates/mw-core/tests/backups.rs`, `keep = 1`, по копии в день:
   - `pruning_keeps_the_last_copy_with_all_attachments`: первая копия полная, затем удалена `attachments`. После третьей копии на диске первая и третья, `auto_missing_files` равно 1. До исправления первая удалена.
   - `one_lost_file_does_not_hide_a_bigger_loss`: в первой копии нет одного файла из трёх, дальше нет всех. Первая остаётся.
   - `missing_originals_are_reported_but_deleted_rows_are_not`: у ручной копии `missing_files == Some(1)` и заполнен `note`; после удаления вложения в программе — `Some(0)`.
-- [ ] Тест: `crates/mw-core/tests/backups_restore.rs`, `a_copy_without_the_missing_count_is_restored`: поле удалено из `mywork-backup.json`, в списке `None`, восстановление успешно.
-- [ ] Тест: `apps/ui/src/lib/settings/backups-page.test.ts`, «показывает, что в копии не хватает файлов».
-- [ ] Исправление: сервер, контракт `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
-- [ ] Исправление: экран.
-- [ ] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-api`; из `apps/ui` — `npm run check && npx vitest run src/lib/settings/backups-page.test.ts`.
-- [ ] Коммит: `Предупреждать о недостающих вложениях и не удалять последнюю более полную автокопию`
+- [x] Тест: `crates/mw-core/tests/backups_restore.rs`, `a_copy_without_the_missing_count_is_restored`: поле удалено из `mywork-backup.json`, в списке `None`, восстановление успешно.
+- [x] Тест: `apps/ui/src/lib/settings/backups-page.test.ts`, «показывает, что в копии не хватает файлов».
+- [x] Исправление: сервер, контракт `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
+- [x] Исправление: экран.
+- [x] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-api`; из `apps/ui` — `npm run check && npx vitest run src/lib/settings/backups-page.test.ts`.
+- [x] Коммит: `Предупреждать о недостающих вложениях и не удалять последнюю более полную автокопию`
 
 **Готово, когда** после пропажи вложений экран показывает их число, а автокопия, где файлы ещё были, остаётся на диске.
 

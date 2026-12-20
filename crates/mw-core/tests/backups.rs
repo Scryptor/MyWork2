@@ -90,6 +90,141 @@ fn names(dir: &Path) -> Vec<String> {
     v
 }
 
+async fn add_original(t: &T) -> (i64, PathBuf) {
+    let order = t
+        .core
+        .create_order(&admin(), sample_new_order())
+        .await
+        .unwrap();
+    let file = t
+        .core
+        .add_order_attachment(&admin(), order.id, "test.pdf", b"%PDF-1.4 test".to_vec())
+        .await
+        .unwrap();
+    let original = t
+        .core
+        .attachment_file(&admin(), file.id, mw_core::AttachmentVariant::Full)
+        .await
+        .unwrap();
+    (file.id, original.path)
+}
+
+async fn check_loss(initial: usize, total: usize, progressive: bool) {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        t.core
+            .update_backup_settings(
+                &admin(),
+                BackupSettingsPatch {
+                    keep: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut paths = vec![];
+        for _ in 0..total {
+            paths.push(add_original(&t).await.1);
+        }
+        for path in &paths[..initial] {
+            std::fs::remove_file(path).unwrap();
+        }
+        t.at(1, 10);
+        let first = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        if progressive {
+            std::fs::remove_file(&paths[initial]).unwrap();
+        } else {
+            std::fs::remove_dir_all(t.data.join("attachments")).unwrap();
+        }
+        t.at(2, 10);
+        let second = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        if progressive {
+            std::fs::remove_dir_all(t.data.join("attachments")).unwrap();
+        }
+        t.at(3, 10);
+        let third = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        assert!(t.backups().join(&first.name).is_dir());
+        assert!(!t.backups().join(&second.name).exists());
+        assert!(t.backups().join(&third.name).is_dir());
+        let overview = t.core.backup_overview(&admin()).await.unwrap();
+        assert_eq!(overview.copies, [third, first]);
+        assert_eq!(overview.auto_missing_files, Some(total as u64));
+        // После возврата всех файлов обычный предел снова действует.
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"%PDF-1.4 test").unwrap();
+        }
+        t.at(4, 10);
+        let fourth = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        assert_eq!(
+            t.core.backup_overview(&admin()).await.unwrap().copies,
+            [fourth]
+        );
+    }
+}
+
+#[tokio::test]
+async fn pruning_keeps_the_last_copy_with_all_attachments() {
+    check_loss(0, 1, false).await;
+}
+
+#[tokio::test]
+async fn one_lost_file_does_not_hide_a_bigger_loss() {
+    check_loss(1, 3, false).await;
+}
+
+#[tokio::test]
+async fn progressive_loss_keeps_the_only_complete_copy() {
+    check_loss(0, 2, true).await;
+}
+
+#[tokio::test]
+async fn missing_originals_are_reported_but_deleted_rows_are_not() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let (id, path) = add_original(&t).await;
+        std::fs::write(path, b"short").unwrap();
+        let copy = t
+            .core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        assert_eq!(copy.missing_files, Some(1));
+        let overview = t.core.backup_overview(&admin()).await.unwrap();
+        assert!(
+            overview
+                .job
+                .unwrap()
+                .note
+                .unwrap()
+                .contains("не хватает файлов вложений: 1")
+        );
+        t.core.delete_attachment(&admin(), id).await.unwrap();
+        let copy = t
+            .core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        assert_eq!(copy.missing_files, Some(0));
+        assert!(
+            t.core
+                .backup_overview(&admin())
+                .await
+                .unwrap()
+                .job
+                .unwrap()
+                .note
+                .is_none()
+        );
+    }
+}
+
 #[tokio::test]
 async fn workfiles_are_excluded_from_all_ordinary_copies_and_checksums() {
     for t in cores().await {

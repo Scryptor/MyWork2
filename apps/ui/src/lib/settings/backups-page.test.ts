@@ -596,6 +596,27 @@ describe('the settings of the copies', () => {
 });
 
 describe('automatic backup status and retry', () => {
+	it('показывает, что в копии не хватает файлов', async () => {
+		api.getBackups.mockResolvedValue(
+			overview({
+				auto_missing_files: 3,
+				copies: [
+					{ ...copy('a', 'auto', '2026-11-24T03:00:00'), missing_files: 3 },
+					{ ...copy('b', 'manual', '2026-11-24T02:00:00'), missing_files: 0 },
+					copy('c', 'auto', '2026-11-23T03:00:00')
+				]
+			})
+		);
+		render(Page);
+		expect(
+			await screen.findByText(
+				'В копии не хватает файлов вложений: 3. В папке данных их нет или они изменились'
+			)
+		).toBeInTheDocument();
+		expect(screen.getByText('Не хватает файлов: 3')).toBeInTheDocument();
+		expect(screen.queryByText('Не хватает файлов: 0')).not.toBeInTheDocument();
+	});
+
 	it('shows the last automatic success and failure independently of a manual copy', async () => {
 		api.getBackups.mockResolvedValue(
 			overview({

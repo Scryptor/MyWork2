@@ -13382,6 +13382,7 @@
           "database_bytes",
           "files",
           "files_bytes",
+          "missing_files",
           "includes_workfiles"
         ],
         "properties": {
@@ -13419,6 +13420,15 @@
           },
           "kind": {
             "$ref": "#/components/schemas/BackupKind"
+          },
+          "missing_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Недостающие или повреждённые оригиналы. У старых и страховочных копий число неизвестно.",
+            "minimum": 0
           },
           "name": {
             "type": "string",
@@ -13533,6 +13543,7 @@
           "list_error",
           "last_auto_at",
           "auto_error",
+          "auto_missing_files",
           "copies",
           "job",
           "pending",
@@ -13546,6 +13557,15 @@
               "null"
             ],
             "description": "Причина последнего сбоя до следующего успешного автокопирования."
+          },
+          "auto_missing_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Сколько оригиналов не хватает в последней автокопии этой мастерской.",
+            "minimum": 0
           },
           "copies": {
             "type": "array",

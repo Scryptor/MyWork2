@@ -25,6 +25,8 @@ pub(crate) struct Manifest {
     pub database_bytes: u64,
     pub files: u64,
     pub files_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_files: Option<u64>,
     #[serde(default)]
     pub includes_workfiles: bool,
     /// Перед импортом или установкой обновления сверяем и базу, и дерево вложений.
@@ -90,6 +92,7 @@ impl Manifest {
             database_bytes: self.database_bytes,
             files: self.files,
             files_bytes: self.files_bytes,
+            missing_files: self.missing_files,
             includes_workfiles: self.includes_workfiles,
         }
     }
@@ -274,7 +277,11 @@ pub(super) fn stage_files(
     })
 }
 
-pub(super) fn describe(plan: &BuildPlan, stats: TreeStats) -> std::io::Result<BackupCopy> {
+pub(super) fn describe(
+    plan: &BuildPlan,
+    stats: TreeStats,
+    missing_files: u64,
+) -> std::io::Result<BackupCopy> {
     let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
     let includes_workfiles = matches!(plan.run, super::BackupRun::WithWorkfiles);
     let sha256 = if plan.run.verified() {
@@ -295,6 +302,7 @@ pub(super) fn describe(plan: &BuildPlan, stats: TreeStats) -> std::io::Result<Ba
         database_bytes: std::fs::metadata(partial.join("mywork.db"))?.len(),
         files: stats.files,
         files_bytes: stats.bytes,
+        missing_files: Some(missing_files),
         includes_workfiles,
     };
     write_manifest(&partial, &manifest)?;
@@ -309,20 +317,26 @@ pub(super) fn failure(e: std::io::Error) -> CoreError {
     }
 }
 
-/// Оставляет `keep` последних автокопий этой папки данных; остальное не трогает. Копию, которая ждёт
-/// восстановления (`pending`), не удаляет никогда.
+/// Кроме последних `keep` оставляем самую полную копию, если файлы пропадают
+/// постепенно. Среди одинаково полных выбираем новейшую. Не трогаем ожидающую восстановления.
 pub(crate) fn prune_auto(dir: &Path, source: &str, keep: usize, pending: Option<&Path>) {
     let Ok(copies) = list_copies(dir) else {
         return;
     };
-    let own_auto = copies
+    let own: Vec<_> = copies
         .into_iter()
-        .filter(|(_, c, m)| c.kind == BackupKind::Auto && m.source == source);
-    for (path, _, _) in own_auto.skip(keep) {
-        if pending == Some(path.as_path()) {
+        .filter(|(_, c, m)| c.kind == BackupKind::Auto && m.source == source)
+        .collect();
+    // Список от новых к старым, min_by_key выбирает первую при равенстве.
+    let best = own
+        .iter()
+        .min_by_key(|(_, c, _)| c.missing_files.unwrap_or(0))
+        .map(|(path, _, _)| path);
+    for (path, _, _) in own.iter().skip(keep) {
+        if pending == Some(path.as_path()) || best == Some(path) {
             continue;
         }
-        remove_dir(&path);
+        remove_dir(path);
     }
 }
 

@@ -117,6 +117,11 @@ pub struct BackupCopy {
     /// Размер файлов вложений, байт.
     #[ts(type = "number")]
     pub files_bytes: u64,
+    /// Недостающие или повреждённые оригиналы. У старых и страховочных копий число неизвестно.
+    #[serde(default)]
+    #[schema(required = true)]
+    #[ts(type = "number | null")]
+    pub missing_files: Option<u64>,
     /// Включены папки заказов и клиентов. В прежних копиях этих папок нет.
     #[serde(default)]
     #[schema(required = true)]
@@ -265,6 +270,11 @@ pub struct BackupOverview {
     /// Причина последнего сбоя до следующего успешного автокопирования.
     #[schema(required = true)]
     pub auto_error: Option<String>,
+    /// Сколько оригиналов не хватает в последней автокопии этой мастерской.
+    #[serde(default)]
+    #[schema(required = true)]
+    #[ts(type = "number | null")]
+    pub auto_missing_files: Option<u64>,
     /// Новые сверху.
     pub copies: Vec<BackupCopy>,
     #[schema(required = true)]
@@ -426,6 +436,7 @@ impl Core {
             .clone();
         let mut list_error = None;
         let mut auto = AutoStatus::default();
+        let mut auto_missing_files = None;
         let (folder, folder_problem, copies) =
             if let Some(data_dir) = data_dir_if(reason, self.data_dir.as_deref()) {
                 let (dir, problem) = self.backups_root()?;
@@ -442,6 +453,7 @@ impl Core {
                 let previous = copies
                     .iter()
                     .find(|(_, c, m)| c.kind == BackupKind::Auto && m.source == source);
+                auto_missing_files = previous.and_then(|(_, c, _)| c.missing_files);
                 auto.last_auto_at = auto
                     .last_auto_at
                     .max(previous.map(|(_, c, _)| c.created_at));
@@ -473,6 +485,7 @@ impl Core {
             list_error,
             last_auto_at: auto.last_auto_at,
             auto_error: auto.error,
+            auto_missing_files,
             copies,
             job,
             pending: data_dir_if(reason, self.data_dir.as_deref())
@@ -616,7 +629,16 @@ impl Core {
         if let Some(job) = guard.as_mut() {
             job.finished_at = Some(self.now());
             match result {
-                Ok(copy) => job.copy = Some(copy.name.clone()),
+                Ok(copy) => {
+                    job.copy = Some(copy.name.clone());
+                    if let Some(count) = copy.missing_files.filter(|n| *n > 0) {
+                        let note = job.note.get_or_insert_with(String::new);
+                        if !note.is_empty() {
+                            note.push(' ');
+                        }
+                        note.push_str(&format!("В копии не хватает файлов вложений: {count}. В папке данных их нет или они изменились"));
+                    }
+                }
                 Err(CoreError::Internal(m)) => job.error = Some(m.clone()),
                 Err(e) => job.error = Some(e.to_string()),
             }
@@ -759,16 +781,26 @@ impl Core {
                     .await
                     .map_err(|e| CoreError::Internal(e.to_string()))?
                     .map_err(copy::failure)?;
-            if update || postgres.is_some() {
+            let missing = if update || postgres.is_some() {
                 transfer::verify_references(&snapshot, partial).await?;
+                Vec::new()
+            } else {
+                let ids = transfer::missing_files(&snapshot, partial).await?;
+                match import_tx {
+                    Some(tx) => transfer::still_present(tx, &ids).await?,
+                    None => transfer::still_present(&self.db, &ids).await?,
+                }
+            };
+            if !missing.is_empty() {
+                tracing::warn!(count = missing.len(), ids = ?&missing[..missing.len().min(20)], "В копии не хватает файлов вложений");
             }
-            Ok::<_, CoreError>(stats)
+            Ok::<_, CoreError>((stats, missing.len() as u64))
         }
         .await;
         // На Windows открытый файл не даст убрать или опубликовать папку.
         snapshot.close().await?;
-        let stats = staged?;
-        let copy = tokio::task::spawn_blocking(move || copy::describe(&plan, stats))
+        let (stats, missing) = staged?;
+        let copy = tokio::task::spawn_blocking(move || copy::describe(&plan, stats, missing))
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?
             .map_err(copy::failure)?;
@@ -1096,6 +1128,22 @@ mod tests {
                 matches!(backup.await,Err(CoreError::Internal(m)) if m.contains(&format!("вложение №{}",file.id)))
             );
             assert!(core.backup_overview(&actor).await?.copies.is_empty());
+
+            // Обычная копия не предупреждает о штатном удалении во время копирования.
+            let file = core
+                .add_client_attachment(&actor, client.id, "b.bin", vec![4, 5, 6])
+                .await?;
+            let mut manual = std::pin::pin!(SNAPSHOT.scope(
+                (ready.clone(), resume.clone()),
+                core.create_backup(&actor, BackupKind::Manual)
+            ));
+            tokio::select! {
+                _ = ready.notified() => {},
+                result = &mut manual => panic!("Копия завершилась до снимка: {result:?}"),
+            }
+            core.delete_attachment(&actor, file.id).await?;
+            resume.notify_one();
+            assert_eq!(manual.await?.missing_files, Some(0));
         }
         Ok(())
     }

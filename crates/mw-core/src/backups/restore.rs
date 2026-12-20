@@ -867,6 +867,7 @@ fn write_safety_manifest(data_dir: &Path, marker: &Marker, safety: &str) -> Resu
     let manifest = Manifest {
         format: MANIFEST_FORMAT,
         kind: BackupKind::BeforeRestore,
+        missing_files: None,
         sha256: None,
         created_at: marker.requested_at,
         app_version: mw_domain::product_version().to_owned(),

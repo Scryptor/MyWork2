@@ -31,6 +31,10 @@ last_auto_at: string | null,
  */
 auto_error: string | null, 
 /**
+ * Сколько оригиналов не хватает в последней автокопии этой мастерской.
+ */
+auto_missing_files: number | null, 
+/**
  * Новые сверху.
  */
 copies: Array<BackupCopy>, job: BackupJob | null, pending: BackupRestorePending | null, last_restore: BackupRestoreResult | null, legacy: BackupLegacySettings | null, };

@@ -154,6 +154,9 @@
 			<div class="fields">
 				<h2 id="{uid}-auto">{t.autoCard}</h2>
 				<p class="hint">{o.last_auto_at ? t.lastAuto(formatFull(o.last_auto_at)) : t.noAuto}</p>
+				{#if o.auto_missing_files}
+					<Callout tone="warning">{t.missing(o.auto_missing_files)}</Callout>
+				{/if}
 				{#if o.auto_error}<Callout tone="danger" title={t.autoFailed}>{o.auto_error}</Callout>{/if}
 				<Switch
 					label={t.auto}
@@ -243,6 +246,9 @@
 								<span class="when">{formatFull(c.created_at)}</span>
 								<Badge tone={tones[c.kind]}>{t.kinds[c.kind]}</Badge>
 								{#if c.includes_workfiles}<Badge tone="neutral">{t.withWorkfiles}</Badge>{/if}
+								{#if c.missing_files}
+									<Badge tone="warning">{t.missingBadge(c.missing_files)}</Badge>
+								{/if}
 								<span class="size">{sizeOf(c)}</span>
 								{#if mayChange}
 									<span class="row-actions">

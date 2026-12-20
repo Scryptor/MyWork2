@@ -486,6 +486,31 @@ async fn workfiles_survive_interrupted_restore_without_copying_them() {
 }
 
 #[tokio::test]
+async fn a_copy_without_the_missing_count_is_restored() {
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let p = prepare(&env).await;
+        let path = env.backups().join(&p.name).join("mywork-backup.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            manifest.as_object_mut().unwrap().remove("missing_files"),
+            Some(serde_json::json!(0))
+        );
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let overview = p.core.backup_overview(&admin()).await.unwrap();
+        assert!(overview.copies[0].missing_files.is_none());
+        p.core.request_restore(&admin(), &p.name).await.unwrap();
+        close(p.core, p.db).await;
+        let result = apply_pending_restore(&env.data).await.unwrap().unwrap();
+        assert!(result.ok, "{:?}", result.error);
+    }
+}
+
+#[tokio::test]
 async fn restore_brings_back_the_base_and_the_files() {
     for env in envs().await {
         if !env.sqlite() {

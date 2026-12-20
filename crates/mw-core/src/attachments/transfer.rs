@@ -143,43 +143,80 @@ pub(crate) async fn verify_references(
     db: &impl ConnectionTrait,
     target: &Path,
 ) -> Result<(), CoreError> {
+    if let Some(id) = missing_files(db, target).await?.first() {
+        return Err(CoreError::Internal(format!(
+            "Не найдено или повреждено вложение №{id}"
+        )));
+    }
+    Ok(())
+}
+
+/// Проверяем только оригиналы принятых вложений. Превью можно создать заново.
+pub(crate) async fn missing_files(
+    db: &impl ConnectionTrait,
+    target: &Path,
+) -> Result<Vec<i64>, CoreError> {
+    use attachment::Column as A;
+    let mut missing = Vec::new();
     let mut after = None;
     loop {
         let mut query = attachment::Entity::find()
+            .select_only()
+            .columns([A::Id, A::Path, A::Size])
             .filter(
                 Condition::any()
-                    .add(attachment::Column::DraftKey.is_null())
-                    .add(attachment::Column::OrderId.is_not_null()),
+                    .add(A::DraftKey.is_null())
+                    .add(A::OrderId.is_not_null()),
             )
-            .order_by_asc(attachment::Column::Id)
+            .order_by_asc(A::Id)
             .limit(256);
         if let Some(id) = after {
-            query = query.filter(attachment::Column::Id.gt(id));
+            query = query.filter(A::Id.gt(id));
         }
-        let rows = query.all(db).await?;
+        let rows = query.into_tuple::<(i64, String, i64)>().all(db).await?;
         let Some(last) = rows.last() else { break };
-        after = Some(last.id);
+        after = Some(last.0);
         let root = target.to_owned();
-        tokio::task::spawn_blocking(move || {
-            for row in rows {
-                let valid = store::resolve(&root, &row.path)
+        let absent = tokio::task::spawn_blocking(move || {
+            let mut absent = Vec::new();
+            for (id, rel, size) in rows {
+                let valid = store::resolve(&root, &rel)
                     .and_then(|path| std::fs::symlink_metadata(path).ok())
                     .is_some_and(|meta| {
-                        meta.is_file() && i64::try_from(meta.len()).ok() == Some(row.size)
+                        meta.is_file() && i64::try_from(meta.len()).ok() == Some(size)
                     });
                 if !valid {
-                    return Err(CoreError::Internal(format!(
-                        "Не найдено или повреждено вложение №{}",
-                        row.id
-                    )));
+                    absent.push(id);
                 }
             }
-            Ok(())
+            absent
         })
         .await
-        .map_err(|_| CoreError::Internal("Проверка файлов прервана".into()))??;
+        .map_err(|_| CoreError::Internal("Проверка файлов прервана".into()))?;
+        missing.extend(absent);
     }
-    Ok(())
+    Ok(missing)
+}
+
+/// Между снимком и копированием пользователь мог удалить вложения.
+pub(crate) async fn still_present(
+    db: &impl ConnectionTrait,
+    ids: &[i64],
+) -> Result<Vec<i64>, CoreError> {
+    use attachment::Column as A;
+    let mut remaining = Vec::new();
+    for batch in ids.chunks(256) {
+        let rows = attachment::Entity::find()
+            .select_only()
+            .column(A::Id)
+            .filter(A::Id.is_in(batch.iter().copied()))
+            .order_by_asc(A::Id)
+            .into_tuple::<i64>()
+            .all(db)
+            .await?;
+        remaining.extend(rows);
+    }
+    Ok(remaining)
 }
 
 #[cfg(test)]
