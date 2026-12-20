@@ -32,7 +32,7 @@ pub(crate) async fn connect_and_migrate(
     Ok(db)
 }
 
-async fn connect(config: &Config) -> Result<DatabaseConnection, ServerError> {
+pub(crate) async fn connect(config: &Config) -> Result<DatabaseConnection, ServerError> {
     if config.database_url.is_none() {
         mw_core::backups::check_restore_before_open(&config.data_dir)
             .map_err(|e| ServerError::Config(core_message(&e)))?;

@@ -247,7 +247,6 @@ impl Core {
 
     /// Перед повторным импортом используется уже открытая транзакция записи.
     pub(crate) async fn export_sqlite(
-        &self,
         tx: &impl ConnectionTrait,
         db_path: &Path,
     ) -> Result<(), CoreError> {

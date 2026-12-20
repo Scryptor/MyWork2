@@ -202,7 +202,8 @@ impl Core {
         Self::in_timezone(at, &cache.base.timezone)
     }
 
-    pub(crate) fn in_timezone(at: chrono::DateTime<chrono::Utc>, timezone: &str) -> NaiveDateTime {
+    /// Время команды до открытия старой базы, в системном часовом поясе мастерской.
+    pub fn in_timezone(at: chrono::DateTime<chrono::Utc>, timezone: &str) -> NaiveDateTime {
         let tz = settings::parse_timezone(timezone);
         tz.from_utc_datetime(&at.naive_utc())
             .naive_local()

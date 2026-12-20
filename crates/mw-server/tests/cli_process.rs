@@ -219,6 +219,107 @@ fn backup_on(data: &std::path::Path) -> std::path::PathBuf {
     copy
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn backup_command_respects_a_lock_from_another_process() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        create_admin_on(data, "user");
+        let file = std::fs::File::create(data.join("backup.lock")).unwrap();
+        file.try_lock().unwrap();
+        let output = run_on(data, &["backup".as_ref()], "");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Копия уже делается"));
+        assert!(!data.join("backups").exists());
+        drop(file);
+        backup_on(data);
+    }
+}
+
+async fn migration_count(file: &std::path::Path) -> i64 {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let db = mw_db::backup::open_copy(file).await.unwrap();
+    let count = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) FROM seaql_migrations",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    db.close().await.unwrap();
+    count
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backup_does_not_upgrade_the_database() {
+    for (backend, _) in mw_db::testing::all_backends().await {
+        if backend != "sqlite" {
+            // Команда backup работает только с файловой SQLite.
+            continue;
+        }
+        // Перед складским каталогом и до появления таблицы вложений.
+        for steps in [50, 5] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = &dir.path().join("data");
+            std::fs::create_dir(data).unwrap();
+            let live = data.join("mywork.db");
+            let db = mw_db::connect(&mw_db::sqlite_url(&live)).await.unwrap();
+            mw_db::migrate_up_to(&db, steps).await.unwrap();
+            assert_eq!(
+                mw_db::health::probe(&db).await.unwrap(),
+                mw_db::health::DatabaseProbe::Upgrade
+            );
+            db.close().await.unwrap();
+            let copies = dir.path().join("external");
+            std::fs::create_dir(&copies).unwrap();
+            std::fs::write(
+                data.join(mw_core::backups::SETTINGS_FILE),
+                serde_json::json!({"folder":copies}).to_string(),
+            )
+            .unwrap();
+            let out = run_on(data, &["backup".as_ref()], "");
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let name = stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("Копия сохранена: "))
+                .unwrap();
+            let copy = std::path::Path::new(name);
+            let file = copy.join("mywork.db");
+            assert_eq!(migration_count(&live).await, i64::from(steps));
+            assert_eq!(migration_count(&file).await, i64::from(steps));
+            assert!(copy.starts_with(&copies));
+            assert!(stdout.contains("База создана прежней версией и не обновлялась"));
+            let check = mw_db::backup::inspect_copy(&file).await.unwrap();
+            assert!(check.intact && check.unknown_migrations.is_empty());
+            let restore = run_on(data, &["restore".as_ref(), copy.as_os_str()], "");
+            assert_eq!(
+                restore.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&restore.stderr)
+            );
+            let saved = safety_copies(data);
+            assert_eq!(saved.len(), 1);
+            assert_eq!(
+                migration_count(&saved[0].join("mywork.db")).await,
+                i64::from(steps)
+            );
+        }
+    }
+}
+
 fn requested_at() -> chrono::NaiveDateTime {
     chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
         .unwrap()

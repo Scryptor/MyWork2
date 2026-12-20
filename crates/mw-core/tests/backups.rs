@@ -90,6 +90,65 @@ fn names(dir: &Path) -> Vec<String> {
     v
 }
 
+#[tokio::test]
+async fn a_second_process_cannot_start_or_clean_up_a_running_copy() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let other_db = mw_db::connect(&mw_db::sqlite_url(&t._tmp.path().join("live.db")))
+            .await
+            .unwrap();
+        let other = Core::open(other_db, t.clock.clone(), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(t.data.clone())
+            .with_backups();
+        let source = t.data.canonicalize().unwrap();
+        let partial = t.backups().join(".partial-x");
+        let guard = t.core.hold_backup_lock_for_tests().unwrap();
+        put(
+            &partial,
+            ".mywork-source",
+            source.to_string_lossy().as_bytes(),
+        );
+        let result = other.create_backup(&admin(), BackupKind::Manual).await;
+        assert!(matches!(result, Err(CoreError::InUse(_))), "{result:?}");
+        assert!(partial.join(".mywork-source").is_file());
+        drop(guard);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                t.data.join("backup.lock"),
+                std::fs::Permissions::from_mode(0o444),
+            )
+            .unwrap();
+        }
+        other
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        assert!(!partial.exists());
+    }
+}
+
+#[tokio::test]
+async fn backup_lock_errors_are_not_silently_treated_as_another_backup() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        std::fs::create_dir(t.data.join("backup.lock")).unwrap();
+        assert!(matches!(
+            t.core.run_auto_backup_if_due().await,
+            Err(CoreError::Internal(_))
+        ));
+    }
+}
+
 async fn add_original(t: &T) -> (i64, PathBuf) {
     let order = t
         .core

@@ -50,6 +50,18 @@ pub async fn open_copy(path: &Path) -> Result<DatabaseConnection, DbErr> {
     Ok(pool.into())
 }
 
+/// В самых ранних версиях таблицы вложений не было. Ориентируемся на миграцию,
+/// чтобы повреждение более новой базы не принять за старый формат.
+pub async fn supports_attachments(db: &DatabaseConnection) -> Result<bool, DbErr> {
+    let installed = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT 1 FROM seaql_migrations WHERE version = 'm20261117_000001_attachments'",
+        ))
+        .await?;
+    Ok(installed.is_some())
+}
+
 /// Что нашлось в файле копии базы.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyCheck {

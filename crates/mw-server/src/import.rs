@@ -66,7 +66,9 @@ pub async fn run_import_with_db(
     replace: bool,
 ) -> Result<ImportOutcome, ServerError> {
     let input = archive::prepare(source).await?;
-    let core = Core::open(db, Arc::new(SystemClock), &system_timezone(config)).await?;
+    let core = Core::open(db, Arc::new(SystemClock), &system_timezone(config))
+        .await?
+        .with_attachments_dir(config.data_dir.clone());
     let actor = Actor::unrestricted("Импорт MyWork 2");
     let options = ImportOptions {
         source: input.folder,

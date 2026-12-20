@@ -4,10 +4,12 @@ use crate::import::run_import_with_db;
 use crate::lock::{DataDirLock, LockError};
 use crate::paths::{os_data_dir, resolve_data_dir};
 use crate::server::{
-    Server, connect_and_migrate, core_message, log_timezone, shutdown_signal, system_timezone,
+    Server, connect, connect_and_migrate, core_message, log_timezone, shutdown_signal,
+    system_timezone,
 };
 use clap::{Parser, Subcommand};
 use mw_core::{Actor, Core, SystemClock};
+use mw_db::health::DatabaseProbe;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -345,21 +347,61 @@ async fn open_core(config: &Config) -> Result<(Core, sea_orm::DatabaseConnection
     }
 }
 
-/// `mw-server backup`: без замка папки данных — копия базы (`VACUUM INTO`) безопасна рядом с работающей
-/// программой.
+/// Открытие Core записывает настройки и поисковый индекс, что недопустимо до миграций.
+async fn current_core(
+    config: &Config,
+    db: &sea_orm::DatabaseConnection,
+) -> Result<Option<Core>, ServerError> {
+    let probe = mw_db::health::probe(db).await.map_err(|error| {
+        ServerError::Database(format!("Не удалось проверить базу данных: {error}"))
+    })?;
+    match probe {
+        DatabaseProbe::Ready => {
+            let core =
+                Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config)).await?;
+            Ok(Some(
+                core.with_attachments_dir(config.data_dir.clone()).with_backups(),
+            ))
+        }
+        DatabaseProbe::Upgrade => Ok(None),
+        _ => Err(ServerError::Database(
+            "База не подходит для этой версии MyWork. Возможно, она создана более новой версией программы".to_owned(),
+        )),
+    }
+}
+
+fn system_time(config: &Config) -> chrono::NaiveDateTime {
+    Core::in_timezone(chrono::Utc::now(), &system_timezone(config))
+}
+
+/// `mw-server backup` берёт только замок копий, поэтому работает и при запущенной программе.
 async fn run_backup(config: &Config, include_workfiles: bool) -> Result<(), ServerError> {
     require_data_dir_base(config)?;
-    let (core, db) = open_core(config).await?;
-    let actor = Actor::unrestricted(CLI_WHO);
+    let db = connect(config).await?;
     let result = async {
-        let copy = core.create_manual_backup(&actor, include_workfiles).await?;
-        let overview = core.backup_overview(&actor).await?;
-        Ok::<_, mw_core::CoreError>(PathBuf::from(overview.folder).join(copy.name))
+        if let Some(core) = current_core(config, &db).await? {
+            let actor = Actor::unrestricted(CLI_WHO);
+            let copy = core
+                .create_manual_backup(&actor, include_workfiles)
+                .await
+                .map_err(|e| ServerError::Config(core_message(&e)))?;
+            Ok::<_, ServerError>(core.backup_folder(&actor)?.join(copy.name))
+        } else {
+            let path = mw_core::backups::backup_outdated(
+                &db,
+                &config.data_dir,
+                system_time(config),
+                include_workfiles,
+            )
+            .await
+            .map_err(|e| ServerError::Config(core_message(&e)))?;
+            println!("База создана прежней версией и не обновлялась. Запись в журнал действий не добавлена");
+            Ok(path)
+        }
     }
     .await;
-    drop(core);
     let _ = db.close().await;
-    let path = result.map_err(|e| ServerError::Config(core_message(&e)))?;
+    let path = result?;
     println!("Копия сохранена: {}", path.display());
     Ok(())
 }
@@ -458,13 +500,18 @@ fn restored_line(config: &Config, result: &mw_core::BackupRestoreResult) -> Stri
 /// открывается, — тогда UTC системы.
 async fn request_time(config: &Config) -> chrono::NaiveDateTime {
     if config.data_dir.join("mywork.db").is_file() {
-        match open_core(config).await {
-            Ok((core, db)) => {
-                let now = core.now();
-                drop(core);
-                let _ = db.close().await;
-                return now;
-            }
+        let result = async {
+            let db = connect(config).await?;
+            let now = current_core(config, &db).await.map(|core| match core {
+                Some(core) => core.now(),
+                None => system_time(config),
+            });
+            let _ = db.close().await;
+            now
+        }
+        .await;
+        match result {
+            Ok(now) => return now,
             Err(e) => tracing::warn!("база не открылась, время запроса — по UTC системы: {e}"),
         }
     } else {

@@ -863,7 +863,7 @@ impl Core {
         actor: &Actor,
         bundle: ImportBundle,
         mode: ImportMode,
-    ) -> Result<(ImportSummary, tokio::sync::OwnedMutexGuard<()>), CoreError> {
+    ) -> Result<(ImportSummary, crate::backups::BackupGuard), CoreError> {
         self.check_import_rights(actor)?;
         validate_bundle(&bundle)?;
         let guard = self.backup_guard()?;

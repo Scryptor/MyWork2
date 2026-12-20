@@ -124,12 +124,12 @@
 4. `run_backup` подключается через `connect` без `migrate` и смотрит `mw_db::health::probe`. `Ready` — прежний путь через `Core`. `Upgrade` — `backup_outdated` со временем в поясе `system_timezone(config)` и строкой в выводе: «База создана прежней версией и не обновлялась. Запись в журнал действий не добавлена». Остальное — отказ с нынешним текстом про более новую версию.
 5. `request_time`: при `Upgrade` базу не открывать через `Core`, взять время в том же поясе.
 
-- [ ] Тест: `crates/mw-core/tests/backups.rs`, `a_second_process_cannot_start_or_clean_up_a_running_copy`. Два `Core::open` на одной файловой SQLite и папке данных. Первый держит `hold_backup_lock_for_tests`, в `backups` лежит `.partial-x` с меткой этой папки. Второй получает `InUse`, `.partial-x` цела. После освобождения копия создаётся. Второй случай (unix): `backup.lock` с правами 0444 не мешает сделать копию.
-- [ ] Тест: `crates/mw-server/tests/cli_process.rs`, `backup_does_not_upgrade_the_database`. Файловая SQLite без последней миграции: код 0, в `seaql_migrations` рабочей базы и копии последней миграции нет, копия проходит `inspect_copy` и восстанавливается командой `restore`.
-- [ ] Исправление: межпроцессный замок и `docs/development.md` (абзац о `mywork.lock` — добавить `backup.lock`).
-- [ ] Исправление: копия и время запроса без миграции.
-- [ ] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-legacy --test import`, `cargo test -p mw-server`; из `apps/desktop/src-tauri` — `cargo clippy --all-targets -- -D warnings && cargo test network`.
-- [ ] Коммит: `Не допускать двух копий из разных процессов и не обновлять базу перед копированием`
+- [x] Тест: `crates/mw-core/tests/backups.rs`, `a_second_process_cannot_start_or_clean_up_a_running_copy`. Два `Core::open` на одной файловой SQLite и папке данных. Первый держит `hold_backup_lock_for_tests`, в `backups` лежит `.partial-x` с меткой этой папки. Второй получает `InUse`, `.partial-x` цела. После освобождения копия создаётся. Второй случай (unix): `backup.lock` с правами 0444 не мешает сделать копию.
+- [x] Тест: `crates/mw-server/tests/cli_process.rs`, `backup_does_not_upgrade_the_database`. Файловая SQLite без последней миграции: код 0, в `seaql_migrations` рабочей базы и копии последней миграции нет, копия проходит `inspect_copy` и восстанавливается командой `restore`.
+- [x] Исправление: межпроцессный замок и `docs/development.md` (абзац о `mywork.lock` — добавить `backup.lock`).
+- [x] Исправление: копия и время запроса без миграции.
+- [x] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-legacy --test import`, `cargo test -p mw-server`; из `apps/desktop/src-tauri` — `cargo clippy --all-targets -- -D warnings && cargo test network`.
+- [x] Коммит: `Не допускать двух копий из разных процессов и не обновлять базу перед копированием`
 
 **Готово, когда** вторая копия из другого процесса получает отказ, не трогая первую, а `mw-server backup` на базе прежней версии оставляет её схему без изменений.
 

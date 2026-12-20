@@ -360,7 +360,7 @@ impl Network {
 #[must_use]
 pub(crate) struct UpdateGuard {
     pub(crate) backup: Option<PathBuf>,
-    _database: Option<(OwnedRwLockWriteGuard<()>, OwnedMutexGuard<()>)>,
+    _database: Option<(OwnedRwLockWriteGuard<()>, mw_core::backups::BackupGuard)>,
     _mode: OwnedMutexGuard<()>,
 }
 
