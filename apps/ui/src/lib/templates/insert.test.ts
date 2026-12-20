@@ -24,6 +24,10 @@ describe('insertAtCaret', () => {
 });
 
 describe('inTypstCode', () => {
+	it.each(['https://t.me/shop', 'http://t.me/shop'])('отличает адрес %s от комментария', (url) => {
+		expect(inTypstCode('#grid(columns: 2,\n  [' + url + '],\n  ')).toBe(true);
+		expect(inTypstCode('#grid(columns: 2,\n  [текст], // [\n  ')).toBe(true);
+	});
 	it('is markup at the top of the code, after a closed block and inside content', () => {
 		expect(inTypstCode('')).toBe(false);
 		expect(inTypstCode('Номер: ')).toBe(false);

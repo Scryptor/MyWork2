@@ -18,7 +18,7 @@
 	import { blockCode } from '#lib/api/document-templates.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { sameValue } from '#lib/orders/merge.js';
-	import { untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -48,6 +48,11 @@
 	let { editor }: { editor: TemplateEditor } = $props();
 
 	const t = ru.templates;
+	let root: HTMLDivElement;
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+	});
 
 	/** A row of a list: the block, its path, its place in its own list and the key of its row. */
 	interface Entry {
@@ -82,13 +87,27 @@
 
 	function remove(path: BlockPath) {
 		const sel = selectionAfterRemove(selected, path);
-		editor.edit(removeBlock(template, path));
+		const container: Container = path.length === 1 ? [] : [path[0]!, path[1]!];
+		const list = blockKeys.listOf(keys, container);
+		const at = path.at(-1)!;
+		const focus = list?.[at + 1] ?? list?.[at - 1];
+		const next = removeBlock(template, path);
+		blockKeys.removed(template, next, path);
+		editor.edit(next);
 		editor.select(sel);
+		void tick().then(() => {
+			if (closed) return;
+			const selector = focus === undefined ? '[data-add-block]' : '[data-actions="' + focus + '"]';
+			root.querySelector<HTMLButtonElement>(selector)?.focus();
+		});
 	}
 
 	function duplicate(path: BlockPath) {
-		editor.edit(duplicateBlock(template, path));
-		editor.select(selectionAfterDuplicate(path));
+		const next = duplicateBlock(template, path);
+		const at = selectionAfterDuplicate(path);
+		blockKeys.inserted(template, next, at);
+		editor.edit(next);
+		editor.select(at);
 	}
 
 	function move(from: BlockPath, to: BlockPath) {
@@ -127,27 +146,32 @@
 	 * shown. A block changed while the code was on its way keeps the change: the code is of what it was.
 	 */
 	async function toCode(path: BlockPath) {
+		const ed = editor;
 		const asked = blockAt(template, path);
 		if (!asked) return;
 		let code: string;
 		try {
-			({ code } = await blockCode(editor.kind, template, path));
+			({ code } = await blockCode(ed.kind, template, path));
 		} catch (e) {
+			if (closed || editor !== ed) return;
 			// The server's reason for this block (`path`/`code_unavailable`), not «Проверьте введённые данные».
 			const why = e instanceof ApiError ? e.body?.fields[0]?.message : undefined;
 			toast.show({ message: why || errorMessage(e), tone: 'danger' });
 			return;
 		}
-		const now = editor.template;
+		if (closed || editor !== ed) return;
+		const now = ed.template;
 		const block = blockAt(now, path);
 		if (!block || !sameValue(block, asked)) return;
-		editor.edit(replaceBlock(now, path, { ...block, body: { type: 'typst_code', code } }));
-		editor.select(path);
+		ed.edit(replaceBlock(now, path, { ...block, body: { type: 'typst_code', code } }));
+		ed.select(path);
 	}
 
 	function add(type: (typeof BLOCK_TYPES)[number]) {
 		const at = placeForNew(template, selected, type);
-		editor.edit(insertBlock(template, at, newBlock(type, template.layout)));
+		const next = insertBlock(template, at, newBlock(type, template.layout));
+		blockKeys.inserted(template, next, at);
+		editor.edit(next);
 		editor.select(at);
 	}
 
@@ -201,7 +225,13 @@
 		>
 		<DropdownMenu items={menuOf(e)} label={t.blockActions(label)}>
 			{#snippet trigger(props)}
-				<IconButton {...props} size="sm" label={t.blockActions(label)} icon={Ellipsis} />
+				<IconButton
+					{...props}
+					data-actions={e.key}
+					size="sm"
+					label={t.blockActions(label)}
+					icon={Ellipsis}
+				/>
 			{/snippet}
 		</DropdownMenu>
 	</div>
@@ -229,7 +259,7 @@
 	{/if}
 {/snippet}
 
-<div class="blocks">
+<div class="blocks" bind:this={root}>
 	<button
 		type="button"
 		class="pick page"
@@ -250,7 +280,7 @@
 	<div>
 		<DropdownMenu items={addItems} label={t.addBlock}>
 			{#snippet trigger(props)}
-				<Button {...props} icon={Plus}>{t.addBlock}</Button>
+				<Button {...props} data-add-block icon={Plus}>{t.addBlock}</Button>
 			{/snippet}
 		</DropdownMenu>
 	</div>

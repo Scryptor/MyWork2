@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Block } from '$api/Block';
 import type { Template } from '$api/Template';
 import { createBlockKeys } from './keys.js';
-import { insertBlock, moveBlock, reorder, replaceBlock } from './ops.js';
+import { insertBlock, moveBlock, removeBlock, reorder, replaceBlock } from './ops.js';
 
 const text = (s: string): Block => ({
 	copies: 'both',
@@ -30,6 +30,28 @@ const T: Template = {
 };
 
 describe('createBlockKeys', () => {
+	it('вставка и удаление меняют только затронутые ключи, в том числе в колонке', () => {
+		const keys = createBlockKeys();
+		const initial = keys.of(T);
+		const added = insertBlock(T, [2], columns);
+		keys.inserted(T, added, [2]);
+		const copy = keys.of(added);
+		expect(copy.top.toSpliced(2, 1)).toEqual(initial.top);
+		expect(copy.columns.toSpliced(2, 1)).toEqual(initial.columns);
+		const all = [...copy.top, ...copy.columns.flatMap((c) => c?.flat() ?? [])];
+		expect(new Set(all).size).toBe(10);
+		const inner = insertBlock(added, [1, 0, 1], text('середина'));
+		keys.inserted(added, inner, [1, 0, 1]);
+		const expanded = keys.of(inner);
+		expect(expanded.top).toEqual(copy.top);
+		expect(expanded.columns[1]?.[0]?.toSpliced(1, 1)).toEqual(initial.columns[1]?.[0]);
+		const without = removeBlock(inner, [1, 0, 1]);
+		keys.removed(inner, without, [1, 0, 1]);
+		expect(keys.of(without)).toEqual(copy);
+		const plain = removeBlock(without, [2]);
+		keys.removed(without, plain, [2]);
+		expect(keys.of(plain)).toEqual(initial);
+	});
 	it('gives every row its own key, and the same template the same keys', () => {
 		const keys = createBlockKeys();
 		const k = keys.of(T);

@@ -2,6 +2,7 @@
      model (`Template::validate`) is an edit at once; anything else stays in the field with its mistake,
      shown once the field is left, and is not sent. `nullable`: an empty field is null. -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import { formatMm, parseMm } from '#lib/print/settings.svelte.js';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -29,6 +30,13 @@
 	/** What is typed while the field is in use; null: the field shows the value. */
 	let draft = $state<string | null>(null);
 	let error = $state<string | undefined>();
+	let last = untrack(() => value);
+	$effect.pre(() => {
+		if (value === last) return;
+		last = value;
+		draft = null;
+		error = undefined;
+	});
 
 	function mistake(text: string): string | undefined {
 		if (nullable && text.trim() === '') return undefined;
@@ -42,7 +50,8 @@
 		const wrong = mistake(text);
 		if (wrong === undefined) {
 			error = undefined;
-			onchange(text.trim() === '' ? null : parseMm(text));
+			last = text.trim() === '' ? null : parseMm(text);
+			onchange(last);
 		} else if (error !== undefined) error = wrong;
 	}
 

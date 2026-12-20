@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Block } from '$api/Block';
@@ -21,6 +22,30 @@ const WARNING = /На наклейке этого рабочего места \(
 afterEach(() => printSettings.set({ labelMm: [58, 40] }));
 
 describe('PageProps: the margins of a sticker', () => {
+	it.each(['undo', 'resetToStandard'] as const)(
+		'возвращает принятое значение вместо ошибочного при %s',
+		async (action) => {
+			const editor = editorOf(templateOf('intake_act', []));
+			render(PageProps, { editor });
+			const top = screen.getByRole('textbox', { name: 'Сверху' });
+			const user = userEvent.setup();
+			await user.clear(top);
+			await user.type(top, '500');
+			await user.tab();
+			expect(editor.template.page.margins_mm.top).toBe(50);
+			expect(screen.getByText('От 0 до 50')).toBeVisible();
+			editor[action]();
+			await tick();
+			expect(top).toHaveValue('3');
+			expect(screen.queryByText('От 0 до 50')).toBeNull();
+			await user.clear(top);
+			await user.type(top, 'abc');
+			await user.tab();
+			expect(top).toHaveValue('abc');
+			expect(screen.getByText('Введите число')).toBeVisible();
+			editor.dispose();
+		}
+	);
 	it('warns when the margins leave less than 10 mm on the label of this computer', () => {
 		printSettings.set({ labelMm: [58, 40] });
 		const margins = { top: 15, right: 3, bottom: 20, left: 3 };

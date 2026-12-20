@@ -10,7 +10,7 @@ import {
 	templateErrors,
 	type TemplateEditorApi
 } from './editor.svelte.js';
-import { insertBlock, insertTextBlock, replaceBlock } from './ops.js';
+import { insertBlock, insertTextBlock, removeBlock, replaceBlock } from './ops.js';
 
 const text = (s: string): Block => ({
 	copies: 'both',
@@ -108,6 +108,49 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('createTemplateEditor', () => {
+	it('отмена и повтор возвращают выбранный блок шага', async () => {
+		const server = fakeServer({ ...STANDARD, blocks: [text('А'), text('Б'), text('В')] });
+		const ed = createTemplateEditor(server.current, { api: server.api });
+		ed.select([2]);
+		ed.edit(removeBlock(ed.template, [0]));
+		ed.select([1]);
+		ed.undo();
+		expect(ed.selected).toEqual([2]);
+		ed.redo();
+		expect(ed.selected).toEqual([1]);
+		await ed.flush();
+		ed.dispose();
+	});
+
+	it('сброс убирает повреждённый сохранённый шаблон', async () => {
+		const server = fakeServer();
+		const initial = { ...server.current, version: 3, print_warning: 'Повреждён шаблон' };
+		server.api.saveTemplate.mockResolvedValueOnce({ ...server.current, version: 4 });
+		const ed = createTemplateEditor(initial, { api: server.api });
+		expect(ed.canReset).toBe(true);
+		ed.resetToStandard();
+		await ed.flush();
+		expect(server.api.saveTemplate).toHaveBeenCalledExactlyOnceWith(initial.kind, STANDARD, 3);
+		expect(ed.printWarning).toBeNull();
+		expect(ed.canReset).toBe(false);
+		ed.dispose();
+	});
+
+	it('повтор одного и того же варианта не заменяет выбор предыдущего шага', async () => {
+		const server = fakeServer();
+		const ed = createTemplateEditor(server.current, { api: server.api });
+		const preset = withText(STANDARD, 'Первый вариант');
+		ed.applyPreset(preset);
+		ed.select([2]);
+		ed.resetToStandard();
+		ed.applyPreset(preset);
+		ed.select([0]);
+		ed.undo();
+		ed.undo();
+		expect(ed.selected).toEqual([2]);
+		await ed.flush();
+		ed.dispose();
+	});
 	it('the text of an old act goes in as one step: one undo takes it out', async () => {
 		const server = fakeServer();
 		const ed = createTemplateEditor(server.current, { api: server.api });

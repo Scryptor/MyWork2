@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, fireEvent } from '@testing-library/svelte';
+import { ru } from '#lib/i18n/ru.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
 import type { CodeDiagnostic } from '$api/CodeDiagnostic';
@@ -43,6 +44,38 @@ const codeError = (diagnostics: CodeDiagnostic[]) =>
 	});
 
 describe('TemplatePreview: the errors of own code', () => {
+	it('повтор после обрыва показывает тот же шаблон без правки', async () => {
+		vi.useFakeTimers();
+		previewTemplate
+			.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет сети', null))
+			.mockResolvedValueOnce(PAGES);
+		render(TemplatePreview, {
+			kind: 'intake_act',
+			template: templateOf('intake_act', []),
+			orderId: 7
+		});
+		await vi.advanceTimersByTimeAsync(400);
+		expect(screen.getByText('Нет сети')).toBeVisible();
+		await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		await vi.advanceTimersByTimeAsync(400);
+		expect(previewTemplate).toHaveBeenCalledTimes(2);
+		expect(previewTemplate.mock.calls[1]?.[1]).toEqual(previewTemplate.mock.calls[0]?.[1]);
+		expect(screen.queryByText('Нет сети')).toBeNull();
+	});
+
+	it('повреждённая страница завершает загрузку и допускает повтор', async () => {
+		vi.useFakeTimers();
+		previewTemplate.mockResolvedValueOnce({ ...PAGES, pages: ['%%%'] });
+		render(TemplatePreview, {
+			kind: 'intake_act',
+			template: templateOf('intake_act', []),
+			orderId: null
+		});
+		await vi.advanceTimersByTimeAsync(400);
+		const message = screen.getByText(ru.print.pagesFailed);
+		expect(message.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'false');
+		expect(screen.getByRole('button', { name: 'Повторить' })).toBeEnabled();
+	});
 	it('a code error fills the diagnostics of the editor; a preview drawn or failed otherwise empties them', async () => {
 		vi.useFakeTimers();
 		const first = templateOf('intake_act', [code('#v("order.number")\n#foo')]);
@@ -60,6 +93,7 @@ describe('TemplatePreview: the errors of own code', () => {
 		});
 		await vi.advanceTimersByTimeAsync(400);
 		expect(editor.diagnostics).toEqual(diagnostics);
+		expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
 		// Over the preview: the block, the line and the column, once.
 		expect(
 			screen.getByText('Typst-код · #v("order.number") · строка 2, знак 2: unknown variable: foo')

@@ -223,6 +223,55 @@ describe('BlockList: «Свой Typst-код»', () => {
 		editor.dispose();
 	});
 
+	it.each([
+		{ success: true, close: false },
+		{ success: false, close: false },
+		{ success: true, close: true }
+	])('поздний ответ преобразования не меняет другой редактор — %j', async ({ success, close }) => {
+		const pending = Promise.withResolvers<{ code: string }>();
+		blockCode.mockReturnValue(pending.promise);
+		const first = editorOf([text('Шапка')]);
+		const next = editorOf([text('Шапка')]);
+		const view = render(BlockList, { editor: first });
+		await choose(await openMenu('Текст · Шапка'), 'Свой Typst-код');
+		await waitFor(() => expect(blockCode).toHaveBeenCalledOnce());
+		if (close) view.unmount();
+		else await view.rerender({ editor: next });
+		if (success) pending.resolve({ code: '#v("order.number")' });
+		else pending.reject(new Error('offline'));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(next.canUndo).toBe(false);
+		expect(first.canUndo).toBe(false);
+		expect(toast.items).toHaveLength(0);
+		first.dispose();
+		next.dispose();
+	});
+
+	it('дублирование с клавиатуры сохраняет фокус исходного блока', async () => {
+		const editor = editorOf([text('Срок')]);
+		render(BlockList, { editor });
+		const original = screen.getByRole('button', { name: 'Действия: Текст · Срок' });
+		await choose(await openMenu('Текст · Срок'), 'Дублировать');
+		expect(shown()).toEqual(['Срок', 'Срок']);
+		await waitFor(() => expect(original).toHaveFocus());
+		editor.dispose();
+	});
+
+	it.each([
+		[['А', 'Б'], 'А', 'Действия: Текст · Б'],
+		[['А', 'Б'], 'Б', 'Действия: Текст · А'],
+		[['А'], 'А', 'Добавить блок']
+	] as const)(
+		'после удаления возвращает фокус в список %j %s',
+		async (names, removed, destination) => {
+			const editor = editorOf(names.map(text));
+			render(BlockList, { editor });
+			await choose(await openMenu('Текст · ' + removed), 'Удалить');
+			await waitFor(() => expect(screen.getByRole('button', { name: destination })).toHaveFocus());
+			editor.dispose();
+		}
+	);
+
 	it('choosing it makes the block a code block of the code the server gave; one undo brings it back', async () => {
 		blockCode.mockResolvedValue({ code: '#{ "x" }' });
 		const footer: Block = { ...text('Подвал'), copies: 'client' };

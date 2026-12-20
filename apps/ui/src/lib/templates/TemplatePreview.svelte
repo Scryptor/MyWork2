@@ -16,6 +16,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { documentOptions } from '#lib/print/print.svelte.js';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import { onDestroy } from 'svelte';
 	import { templateErrors } from './editor.svelte.js';
@@ -48,7 +49,8 @@
 
 	let urls = $state.raw<string[]>([]);
 	/** The mistakes of the newest model (a 422), or why it was not drawn; null: drawn. */
-	let failure = $state.raw<{ title?: string; lines: string[] } | null>(null);
+	let failure = $state.raw<{ title?: string; lines: string[]; retry?: boolean } | null>(null);
+	let attempt = $state(0);
 	let loaded = $state(false);
 	let barcodeTextOnly = $state(false);
 	let qrMinSizeMm = $state<DocumentPages['qr_min_size_mm']>(null);
@@ -59,7 +61,8 @@
 			for (const page of doc.pages) made.push(pictureOf(page));
 		} catch {
 			for (const url of made) URL.revokeObjectURL(url);
-			failure = { lines: [ru.print.pagesFailed] };
+			failure = { lines: [ru.print.pagesFailed], retry: true };
+			loaded = true;
 			return;
 		}
 		for (const url of urls) URL.revokeObjectURL(url);
@@ -86,7 +89,7 @@
 				failure =
 					e instanceof ApiError && e.code === 'validation'
 						? { title: t.previewFailed, lines: templateErrors(e, sent ?? template) }
-						: { lines: [errorMessage(e)] };
+						: { lines: [errorMessage(e)], retry: true };
 			}
 		}
 	);
@@ -94,6 +97,7 @@
 	let sent: Template | null = null;
 
 	$effect(() => {
+		void attempt;
 		// The label, its offset and the printer's resolution of this computer for a sticker; acts at theirs.
 		const q = documentQuery('png', documentOptions(kind));
 		const body: TemplatePreview = {
@@ -118,6 +122,10 @@
 <div class="preview" aria-busy={!loaded}>
 	{#if failure}
 		<Callout tone="danger" title={failure.title}>
+			{#snippet actions()}
+				{#if failure?.retry}<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button
+					>{/if}
+			{/snippet}
 			{#if failure.lines.length === 1}
 				{failure.lines[0]}
 			{:else}

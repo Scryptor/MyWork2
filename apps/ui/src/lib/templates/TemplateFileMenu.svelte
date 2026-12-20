@@ -2,6 +2,7 @@
      file, «Загрузить из файла…» takes one the user picks. A file that is taken is an edit that can be
      undone; one that is not leaves the template as it is and says why. -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Download from '@lucide/svelte/icons/download';
 	import FileIcon from '@lucide/svelte/icons/file';
@@ -30,6 +31,10 @@
 
 	const t = ru.templates;
 	let input = $state<HTMLInputElement | null>(null);
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+	});
 
 	async function save() {
 		try {
@@ -55,11 +60,15 @@
 		// The same file may be picked again.
 		e.currentTarget.value = '';
 		if (!file) return;
+		const ed = editor;
 		try {
-			const read = await readTemplateFile(editor.kind, await file.text());
+			const text = await file.text();
+			if (closed || editor !== ed) return;
+			const read = await readTemplateFile(ed.kind, text);
+			if (closed || editor !== ed) return;
 			if (read.ok) {
 				onmisfit(null);
-				editor.edit(read.template);
+				ed.edit(read.template);
 				toast.show({ message: t.fileLoaded, tone: 'success' });
 			} else if (read.problem === 'misfit') {
 				onmisfit(read.messages);
@@ -71,6 +80,7 @@
 				});
 			}
 		} catch (err) {
+			if (closed || editor !== ed) return;
 			toast.show({ message: errorMessage(err), tone: 'danger' });
 		}
 	}

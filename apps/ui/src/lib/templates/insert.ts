@@ -43,7 +43,9 @@ export function inTypstCode(before: string): boolean {
 	for (let i = 0; i < before.length; i++) {
 		const c = before[i];
 		const rest = before.slice(i, i + 2);
-		if (rest === '//' || rest === '/*') {
+		if (rest === '//' && !code() && /https?:$/i.test(before.slice(Math.max(0, i - 6), i))) {
+			i++;
+		} else if (rest === '//' || rest === '/*') {
 			const end = before.indexOf(rest === '//' ? '\n' : '*/', i + 2);
 			if (end < 0) break;
 			i = rest === '//' ? end : end + 1;

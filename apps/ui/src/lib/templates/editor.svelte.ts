@@ -49,6 +49,7 @@ export interface TemplateEditor {
 	readonly template: Template;
 	readonly standard: Template;
 	readonly isStandard: boolean;
+	readonly canReset: boolean;
 	readonly printWarning: string | null;
 	/** The chosen item; a block that is gone (an undo took it) leaves «Страница». */
 	readonly selected: Selection;
@@ -105,6 +106,8 @@ export function createTemplateEditor(
 	const kind = initial.kind;
 	const history = createHistory<Template>(initial.template, { limit: 100, mergeMs: 1000 });
 	let chosen = $state.raw<Selection>('page');
+	const selections = new WeakMap<Template, Selection>();
+	selections.set(history.current, 'page');
 	let diagnostics = $state.raw<readonly CodeDiagnostic[]>([]);
 
 	/** The answer to the last write of this editor; every other record that arrives was read from the server. */
@@ -125,6 +128,7 @@ export function createTemplateEditor(
 	});
 
 	const owns = () => 'template' in ed.autosave.pending;
+	const damaged = $derived(!ed.record.custom && ed.record.print_warning !== null);
 
 	/** The model to the server; one equal to the saved template is nothing to send. */
 	function send(next: Template, typing: boolean) {
@@ -159,12 +163,24 @@ export function createTemplateEditor(
 
 	/** The model becomes the saved one (taken from elsewhere, own changes dropped): a step to undo. */
 	function follow(saved: Template) {
-		if (!sameValue(history.current, saved)) history.push(saved);
+		if (!sameValue(history.current, saved)) push(saved);
+	}
+
+	function push(next: Template, mergeKey?: string) {
+		// Один и тот же готовый вариант можно применить повторно. У каждого шага свой выбор.
+		history.push(selections.has(next) ? { ...next } : next, mergeKey);
+		selections.set(history.current, chosen);
+	}
+
+	function restore(step: Template | undefined) {
+		if (step === undefined) return;
+		chosen = selections.get(step) ?? 'page';
+		send(step, false);
 	}
 
 	function edit(next: Template, mergeKey?: string) {
 		if (sameValue(next, history.current)) return;
-		history.push(next, mergeKey);
+		push(next, mergeKey);
 		send(next, mergeKey !== undefined);
 	}
 
@@ -195,6 +211,9 @@ export function createTemplateEditor(
 		get isStandard() {
 			return sameValue(history.current, ed.record.standard);
 		},
+		get canReset() {
+			return damaged || !this.isStandard;
+		},
 		get printWarning() {
 			return ed.record.print_warning;
 		},
@@ -203,15 +222,14 @@ export function createTemplateEditor(
 		},
 		select(s) {
 			chosen = s;
+			selections.set(history.current, s);
 		},
 		edit,
 		undo() {
-			const prev = history.undo();
-			if (prev !== undefined) send(prev, false);
+			restore(history.undo());
 		},
 		redo() {
-			const next = history.redo();
-			if (next !== undefined) send(next, false);
+			restore(history.redo());
 		},
 		get canUndo() {
 			return history.canUndo;
@@ -221,6 +239,8 @@ export function createTemplateEditor(
 		},
 		resetToStandard() {
 			edit(ed.record.standard);
+			// Повреждённая запись уже выглядит стандартной, но её нужно заменить на сервере.
+			if (damaged) ed.autosave.commit('template', ed.record.standard);
 		},
 		get presets() {
 			return ed.record.presets;

@@ -45,6 +45,35 @@ export function createBlockKeys() {
 		return keys;
 	}
 
+	function copyOf(template: Template): BlockKeys {
+		const keys = of(template);
+		return {
+			top: [...keys.top],
+			columns: keys.columns.map((cols) => cols && cols.map((list) => [...list]))
+		};
+	}
+
+	function changeLength(before: Template, after: Template, at: BlockPath, insert: boolean) {
+		const { top, columns } = copyOf(before);
+		const i = at[0]!;
+		const list = at.length === 1 ? top : columns[i]?.[at[1]!];
+		if (!list) return;
+		const position = at.at(-1)!;
+		if (insert) list.splice(position, 0, next++);
+		else list.splice(position, 1);
+		if (at.length === 1) {
+			if (insert) {
+				const body = after.blocks[i]!.body;
+				columns.splice(
+					i,
+					0,
+					body.type === 'columns' ? body.columns.map((column) => fresh(column.length)) : null
+				);
+			} else columns.splice(i, 1);
+		}
+		known.set(after, { top, columns });
+	}
+
 	return {
 		/** The keys of a template; the same template always has the same keys. */
 		of,
@@ -52,14 +81,18 @@ export function createBlockKeys() {
 		listOf(keys: BlockKeys, container: Container): number[] | undefined {
 			return container.length === 0 ? keys.top : keys.columns[container[0]]?.[container[1]];
 		},
+		inserted(before: Template, after: Template, at: BlockPath) {
+			changeLength(before, after, at, true);
+		},
+		removed(before: Template, after: Template, at: BlockPath) {
+			changeLength(before, after, at, false);
+		},
 		/**
 		 * `after` is `before` with the block at `from` moved to `to` (`moveBlock`): the block keeps its key
 		 * wherever it goes, and the other rows keep theirs, in a list of the same length too.
 		 */
 		moved(before: Template, after: Template, from: BlockPath, to: BlockPath): void {
-			const keys = of(before);
-			const top = [...keys.top];
-			const columns = keys.columns.map((cols) => cols && cols.map((list) => [...list]));
+			const { top, columns } = copyOf(before);
 			const at = (list: unknown[], i: number) => Math.max(0, Math.min(i, list.length));
 			let key: number | undefined;
 			let own: number[][] | null = null;

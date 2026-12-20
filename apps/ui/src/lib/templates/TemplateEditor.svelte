@@ -192,7 +192,7 @@
 				{/if}
 				<Button
 					icon={RotateCcw}
-					disabled={editor.isStandard}
+					disabled={!editor.canReset}
 					onclick={() => editor.resetToStandard()}>{t.reset}</Button
 				>
 			</div>
