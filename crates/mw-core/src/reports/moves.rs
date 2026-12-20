@@ -9,7 +9,7 @@ use chrono::NaiveDateTime;
 use mw_db::entity::{audit_log, order, service_point};
 use mw_domain::permission::Permission;
 use sea_orm::sea_query::Query;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 
 use super::{check_period, period_bounds, point_title};
@@ -89,8 +89,17 @@ fn point_field(details: &serde_json::Value, key: &str) -> Option<Option<i64>> {
     }
 }
 
+#[derive(sea_orm::FromQueryResult)]
+struct MoveRow {
+    id: i64,
+    at: NaiveDateTime,
+    order_id: Option<i64>,
+    user_name: String,
+    details: Option<String>,
+}
+
 /// Откуда и куда из `details`; `None` у повреждённой записи.
-fn parse_route(row: &audit_log::Model) -> Option<(Option<i64>, Option<i64>)> {
+fn parse_route(row: &MoveRow) -> Option<(Option<i64>, Option<i64>)> {
     let route = row
         .details
         .as_deref()
@@ -146,14 +155,18 @@ impl Core {
         if let Some(at) = before {
             select = select.filter(audit_log::Column::At.lt(at));
         }
-        let rows = select
-            .order_by_desc(audit_log::Column::At)
-            .order_by_desc(audit_log::Column::Id)
-            .all(&self.db)
-            .await?;
+        use audit_log::Column as C;
+        const CHUNK: u64 = 2000;
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let select = select
+            .select_only()
+            .columns([C::Id, C::At, C::OrderId, C::UserName, C::Details])
+            .order_by_desc(C::At)
+            .order_by_desc(C::Id)
+            .limit(CHUNK);
         let names = PointNames(
             service_point::Entity::find()
-                .all(&self.db)
+                .all(&tx)
                 .await?
                 .into_iter()
                 .map(|p| (p.id, point_title(&p.name, p.archived)))
@@ -163,34 +176,53 @@ impl Core {
         let mut counts: BTreeMap<(Option<i64>, Option<i64>), u64> = BTreeMap::new();
         let mut items = Vec::new();
         let mut total = 0u64;
-        for row in &rows {
-            let Some((from, to)) = parse_route(row) else {
-                continue;
-            };
-            let Some(order_id) = row.order_id else {
-                tracing::warn!(audit_id = row.id, "перемещение без заказа в журнале");
-                continue;
-            };
-            if let Some(id) = filter.service_point_id
-                && from != Some(id)
-                && to != Some(id)
-            {
-                continue;
+        let mut cursor = None;
+        loop {
+            let mut query = select.clone();
+            if let Some((at, id)) = cursor {
+                query = query.filter(
+                    Condition::any()
+                        .add(C::At.lt(at))
+                        .add(Condition::all().add(C::At.eq(at)).add(C::Id.lt(id))),
+                );
             }
-            total += 1;
-            *counts.entry((from, to)).or_default() += 1;
-            if items.len() < MAX_ITEMS {
-                items.push(MoveItem {
-                    at: row.at,
-                    order_id,
-                    user_name: row.user_name.clone(),
-                    from,
-                    from_name: names.label(from),
-                    to,
-                    to_name: names.label(to),
-                });
+            let rows = query.into_model::<MoveRow>().all(&tx).await?;
+            // Сдвигаем курсор и при повреждённых записях и при отборе по точке.
+            cursor = rows.last().map(|r| (r.at, r.id));
+            let done = rows.len() < CHUNK as usize;
+            for row in rows {
+                let Some((from, to)) = parse_route(&row) else {
+                    continue;
+                };
+                let Some(order_id) = row.order_id else {
+                    tracing::warn!(audit_id = row.id, "перемещение без заказа в журнале");
+                    continue;
+                };
+                if let Some(id) = filter.service_point_id
+                    && from != Some(id)
+                    && to != Some(id)
+                {
+                    continue;
+                }
+                total += 1;
+                *counts.entry((from, to)).or_default() += 1;
+                if items.len() < MAX_ITEMS {
+                    items.push(MoveItem {
+                        at: row.at,
+                        order_id,
+                        user_name: row.user_name,
+                        from,
+                        from_name: names.label(from),
+                        to,
+                        to_name: names.label(to),
+                    });
+                }
+            }
+            if done {
+                break;
             }
         }
+        tx.commit().await?;
         let mut routes: Vec<MoveRoute> = counts
             .into_iter()
             .map(|((from, to), count)| MoveRoute {

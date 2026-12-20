@@ -880,3 +880,76 @@ async fn return_cannot_overfill_stock_and_cancelling_open_restores_unplaced_unit
     }
     Ok(())
 }
+
+async fn seed_purchases(c: &Core, n: usize, amount: Money) -> Result<(), CoreError> {
+    use mw_db::entity::stock_operation;
+    use sea_orm::{EntityTrait, Set};
+    let item = part(c, 1).await?;
+    for start in (0..n).step_by(200) {
+        stock_operation::Entity::insert_many((start..n.min(start + 200)).map(|i| {
+            stock_operation::ActiveModel {
+                created_at: Set(c.now()),
+                stock_item_id: Set(item.id),
+                item_name: Set(item.name.clone()),
+                point_id: Set(0),
+                point: Set(String::new()),
+                kind: Set("purchase".into()),
+                quantity: Set(1),
+                unit_price: Set(amount.kopecks()),
+                delta: Set(1),
+                cash: Set(-amount.kopecks()),
+                loss: Set(0),
+                employee: Set(String::new()),
+                note: Set(String::new()),
+                request_key: Set(format!("purchase-{i}")),
+                request_data: Set(String::new()),
+                ..Default::default()
+            }
+        }))
+        .exec(c.db())
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stock_report_totals_overflow_keeps_rows() -> Result<(), CoreError> {
+    for t in cores().await {
+        seed_purchases(&t.core, 2, Money::from_kopecks(i64::MAX / 2 + 1)).await?;
+        let report = t.core.stock_report(&admin(), &Default::default()).await?;
+        assert_eq!((report.total, report.items.len()), (2, 2));
+        assert_eq!(report.totals.purchases, None);
+        assert_eq!(report.totals.losses, Some(Money::ZERO));
+        assert_eq!(report.totals.received, 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stock_report_reads_totals_in_large_chunks() -> Result<(), CoreError> {
+    let mut measured = Vec::new();
+    for t in cores().await {
+        seed_purchases(&t.core, 3000, rub(1)).await?;
+        let (reader, log) = common::logged_core(&t).await;
+        log.take();
+        let report = reader.stock_report(&admin(), &Default::default()).await?;
+        assert_eq!((report.total, report.items.len()), (3000, 50));
+        assert_eq!(report.totals.purchases, Some(rub(3000)));
+        let n = log
+            .take()
+            .into_iter()
+            .filter(|q| {
+                q.sql.contains("FROM \"stock_operations\"")
+                    && q.sql.contains(" ORDER BY ")
+                    && q.sql.contains(" LIMIT ")
+            })
+            .count();
+        eprintln!("{}: {n} запросов на страницу складского отчёта", t.label);
+        measured.push(n);
+    }
+    assert!(
+        measured.iter().all(|&n| (2..=3).contains(&n)),
+        "{measured:?}"
+    );
+    Ok(())
+}

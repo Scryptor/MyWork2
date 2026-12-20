@@ -31,6 +31,13 @@ async fn relocate(t: &TestCore, id: i64, version: i64, to: Option<i64>) -> i64 {
 
 /// Запись журнала о перемещении в обход `Core`.
 async fn raw_move(t: &TestCore, order_id: i64, details: Option<&str>) {
+    move_row(order_id, details)
+        .insert(t.core.db())
+        .await
+        .unwrap();
+}
+
+fn move_row(order_id: i64, details: Option<&str>) -> audit_log::ActiveModel {
     audit_log::ActiveModel {
         id: NotSet,
         at: Set(day(2026, 11, 11).and_hms_opt(9, 30, 0).unwrap()),
@@ -43,9 +50,6 @@ async fn raw_move(t: &TestCore, order_id: i64, details: Option<&str>) {
         details: Set(details.map(str::to_owned)),
         stock_item_id: Set(None),
     }
-    .insert(t.core.db())
-    .await
-    .unwrap();
 }
 
 #[tokio::test]
@@ -300,5 +304,86 @@ async fn moves_report_skips_deleted_orders() -> Result<(), CoreError> {
         assert_eq!(report.items.len(), 1);
         assert_eq!(report.items[0].order_id, live.id);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn moves_report_reads_in_chunks() -> Result<(), CoreError> {
+    use sea_orm::{ConnectionTrait, DatabaseBackend, EntityTrait};
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        let o = create_order_with(&t, |_| {}).await;
+        let db = t.core.db();
+        for start in (0..12500).step_by(250) {
+            audit_log::Entity::insert_many((start..start + 250).map(|i| {
+                let mut row = move_row(
+                    o.id,
+                    Some(if i % 500 == 0 {
+                        "не JSON"
+                    } else {
+                        r#"{"from":1,"to":2}"#
+                    }),
+                );
+                if i % 5 != 0 {
+                    row.action = Set("order.updated".into());
+                }
+                row.user_name = Set(format!("Автор {i}"));
+                row
+            }))
+            .exec(db)
+            .await?;
+        }
+        let (reader, log) = logged_core(&t).await;
+        log.take();
+        let report = reader
+            .moves_report(&admin(), &MovesFilter::default())
+            .await?;
+        assert_eq!(report.total, 2475, "{}", t.label);
+        assert_eq!(report.routes.len(), 1);
+        assert_eq!(report.routes[0].count, 2475);
+        let expected = (0..12500)
+            .rev()
+            .filter(|i| i % 5 == 0 && i % 500 != 0)
+            .take(500)
+            .map(|i| format!("Автор {i}"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            report
+                .items
+                .iter()
+                .map(|r| &r.user_name)
+                .collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>()
+        );
+        let queries = log
+            .take()
+            .into_iter()
+            .filter(|s| s.sql.contains("FROM \"audit_log\""))
+            .collect::<Vec<_>>();
+        if db.get_database_backend() == DatabaseBackend::Sqlite {
+            let mut query = queries[0].clone();
+            query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
+            let plan = db
+                .query_all_raw(query)
+                .await?
+                .into_iter()
+                .map(|row| row.try_get_by_index::<String>(3).unwrap())
+                .collect::<Vec<_>>();
+            eprintln!("{}: {plan:?}", t.label);
+        }
+        let bounded = queries
+            .iter()
+            .all(|q| q.sql.contains(" LIMIT ") && !q.sql.contains("summary"));
+        eprintln!(
+            "{}: {} запросов журнала, ограничены: {bounded}",
+            t.label,
+            queries.len()
+        );
+        measurements.push((queries.len(), bounded));
+    }
+    assert!(
+        measurements.iter().all(|&m| m == (2, true)),
+        "{measurements:?}"
+    );
     Ok(())
 }

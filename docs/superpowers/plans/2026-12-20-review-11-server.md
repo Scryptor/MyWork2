@@ -157,15 +157,15 @@
 - Отчёт по складу: порция 512 → 10 000. Итоги оставить в Rust: `SUM` в SQLite при переполнении завершает запрос ошибкой, а `accumulate` скрывает только один итог.
 
 - [x] Тест `moves_report_skips_deleted_orders` в `crates/mw-core/tests/reports_moves.rs`: из двух перемещённых заказов один удалён; в `routes`, `items` и `total` остался второй. Исправление. Коммит: `Не считать перемещения удалённых заказов в отчёте`
-- [ ] Замер через `logged_core`, четыре части независимы:
+- [x] Замер через `logged_core`, четыре части независимы:
   - перемещения: 2 500 записей `raw_move` среди 10 000 других записей журнала. Порог: SELECT из `audit_log` без `LIMIT`. Индекс добавлять, если `EXPLAIN QUERY PLAN` в SQLite показывает отбор не по действию;
   - долги: 1 000 рассчитанных заказов по три платежа и 10 должников. Порог: `QueryLog::rows` больше полутора строк на заказ выборки;
   - сводка: порог — в запросе к `orders` есть `malfunction` или `phone`;
   - склад: 3 000 операций. Порог: больше трёх SELECT из `stock_operations` на страницу, не считая запросов об отменах и открытых возвратах.
-- [ ] Тесты до исправления: `moves_report_reads_in_chunks` (2 500 перемещений, часть с повреждённым `details`: `total`, маршруты, 500 последних строк, `LIMIT` в каждом SELECT); `debt_report_sums_several_payments` в `crates/mw-core/tests/reports.rs` (три платежа с остатком, полная оплата двумя, переплата у того же клиента, заказ на сверку); `order_report_does_not_read_client_texts` там же; `stock_report_totals_overflow_keeps_rows` в `crates/mw-core/tests/stock_operations.rs` (две закупки около `i64::MAX / 2 + 1`, вставленные напрямую: `purchases = null`, строки и `total` на месте; закрепляет поведение, проходит и до правки).
-- [ ] Исправление подтверждённых частей.
-- [ ] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --test reports --test reports_moves --test report_xlsx --test order_settlements --test stock_operations --test stock_load_apply`.
-- [ ] Коммит: `Читать для отчётов только нужные строки и столбцы`
+- [x] Тесты до исправления: `moves_report_reads_in_chunks` (2 500 перемещений, часть с повреждённым `details`: `total`, маршруты, 500 последних строк, `LIMIT` в каждом SELECT); `debt_report_sums_several_payments` в `crates/mw-core/tests/reports.rs` (три платежа с остатком, полная оплата двумя, переплата у того же клиента, заказ на сверку); `order_report_does_not_read_client_texts` там же; `stock_report_totals_overflow_keeps_rows` в `crates/mw-core/tests/stock_operations.rs` (две закупки около `i64::MAX / 2 + 1`, вставленные напрямую: `purchases = null`, строки и `total` на месте; закрепляет поведение, проходит и до правки).
+- [x] Исправление подтверждённых частей.
+- [x] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --test reports --test reports_moves --test report_xlsx --test order_settlements --test stock_operations --test stock_load_apply`.
+- [x] Коммит: `Читать для отчётов только нужные строки и столбцы`
 
 **Готово, когда** удалённые заказы не попадают в перемещения, а подтверждённые замером отчёты укладываются в пороги с прежними суммами.
 

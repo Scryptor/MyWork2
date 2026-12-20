@@ -310,7 +310,7 @@ impl Core {
     ) -> Result<ExportFile, CoreError> {
         actor.require(Permission::ReportsView)?;
         actor.require(Permission::DataExport)?;
-        let (report, rows) = self.report_with_rows(actor, filter).await?;
+        let (report, rows) = self.report_with_rows(actor, filter, true).await?;
         ensure_rows(rows.len(), EXPORT_ROWS_MAX)?;
         let labels = self.report_filter_labels(filter, &rows).await?;
         let sheets = [

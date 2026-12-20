@@ -95,6 +95,7 @@ async fn totals(
     tx: &DatabaseTransaction,
     query: Select<op::Entity>,
 ) -> Result<(StockReportTotals, u64), CoreError> {
+    const CHUNK: u64 = 10_000;
     let mut out = StockReportTotals {
         received: 0,
         removed: 0,
@@ -114,11 +115,11 @@ async fn totals(
             part = part.filter(C::Id.gt(id));
         }
         let rows = part
-            .limit(512)
+            .limit(CHUNK)
             .into_tuple::<(i64, String, i64, i64, i64, Option<i64>)>()
             .all(tx)
             .await?;
-        let done = rows.len() < 512;
+        let done = rows.len() < CHUNK as usize;
         for (id, code, delta, cash, loss, reversed) in rows {
             cursor = Some(id);
             count += 1;

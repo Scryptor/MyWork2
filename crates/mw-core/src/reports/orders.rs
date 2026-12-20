@@ -427,7 +427,11 @@ pub(super) fn order_status_join(
 
 impl Core {
     /// Заказы отчёта по возрастанию даты выдачи, затем номера, с посчитанными суммами.
-    async fn report_rows(&self, filter: &ReportFilter) -> Result<Vec<ReportOrderRow>, CoreError> {
+    async fn report_rows(
+        &self,
+        filter: &ReportFilter,
+        details: bool,
+    ) -> Result<Vec<ReportOrderRow>, CoreError> {
         let backend = self.db.get_database_backend();
         let tx = read_snapshot(&self.db).await?;
 
@@ -440,7 +444,13 @@ impl Core {
             o(order::Column::DeviceType),
             o(order::Column::Brand),
             o(order::Column::Model),
-            o(order::Column::Malfunction),
+        ]);
+        if details {
+            q.column(o(order::Column::Malfunction));
+        } else {
+            q.expr(Expr::cust("''"));
+        }
+        q.columns([
             o(order::Column::WorkDone),
             o(order::Column::Master),
             o(order::Column::MasterUserId),
@@ -451,41 +461,45 @@ impl Core {
             o(order::Column::ExtraCosts),
             o(order::Column::DeviceTypeKey),
             o(order::Column::BrandKey),
-        ])
-        .columns([
-            (client::Entity, client::Column::FullName),
-            (client::Entity, client::Column::Source),
-        ])
-        .column((client_phone::Entity, client_phone::Column::Phone))
-        .column(o(order::Column::UrgencyFee))
-        .column(o(order::Column::SettlementWaiver))
-        .column(o(order::Column::SettlementBuyout))
-        .column((order_device::Entity, order_device::Column::RelatedOrderId))
-        .column((order_device::Entity, order_device::Column::WarrantyState))
-        .column((
-            order_rate_source::Entity,
-            order_rate_source::Column::RateKey,
-        ))
-        .from(order::Entity)
-        .left_join(
-            order_rate_source::Entity,
-            Expr::col(o(order::Column::Id)).equals((
+        ]);
+        if details {
+            q.column((client::Entity, client::Column::FullName))
+                .column((client::Entity, client::Column::Source))
+                .column((client_phone::Entity, client_phone::Column::Phone));
+        } else {
+            q.expr(Expr::cust("''"))
+                .column((client::Entity, client::Column::Source))
+                .expr(Expr::cust("''"));
+        }
+        q.column(o(order::Column::UrgencyFee))
+            .column(o(order::Column::SettlementWaiver))
+            .column(o(order::Column::SettlementBuyout))
+            .column((order_device::Entity, order_device::Column::RelatedOrderId))
+            .column((order_device::Entity, order_device::Column::WarrantyState))
+            .column((
                 order_rate_source::Entity,
-                order_rate_source::Column::OrderId,
-            )),
-        )
-        .left_join(
-            order_device::Entity,
-            Expr::col(o(order::Column::Id))
-                .equals((order_device::Entity, order_device::Column::OrderId)),
-        );
-        order_status_join(&mut q)
-            .inner_join(
-                client::Entity,
-                Expr::col((order::Entity, order::Column::ClientId))
-                    .equals((client::Entity, client::Column::Id)),
+                order_rate_source::Column::RateKey,
+            ))
+            .from(order::Entity)
+            .left_join(
+                order_rate_source::Entity,
+                Expr::col(o(order::Column::Id)).equals((
+                    order_rate_source::Entity,
+                    order_rate_source::Column::OrderId,
+                )),
             )
             .left_join(
+                order_device::Entity,
+                Expr::col(o(order::Column::Id))
+                    .equals((order_device::Entity, order_device::Column::OrderId)),
+            );
+        order_status_join(&mut q).inner_join(
+            client::Entity,
+            Expr::col((order::Entity, order::Column::ClientId))
+                .equals((client::Entity, client::Column::Id)),
+        );
+        if details {
+            q.left_join(
                 client_phone::Entity,
                 Condition::all()
                     .add(
@@ -493,8 +507,9 @@ impl Core {
                             .equals((order::Entity, order::Column::ClientId)),
                     )
                     .add(Expr::col((client_phone::Entity, client_phone::Column::Position)).eq(0)),
-            )
-            .cond_where(base_condition(filter))
+            );
+        }
+        q.cond_where(base_condition(filter))
             .order_by((order::Entity, order::Column::IssuedAt), Order::Asc)
             .order_by((order::Entity, order::Column::Id), Order::Asc);
 
@@ -663,7 +678,7 @@ impl Core {
         actor: &Actor,
         filter: &ReportFilter,
     ) -> Result<OrderReport, CoreError> {
-        Ok(self.report_with_rows(actor, filter).await?.0)
+        Ok(self.report_with_rows(actor, filter, false).await?.0)
     }
 
     /// Строки и суммы одного столбика; нужны право «Отчёты» и обе даты в одном месяце.
@@ -684,7 +699,7 @@ impl Core {
                 "Выберите дни в пределах одного календарного месяца",
             )]));
         }
-        let orders = self.report_rows(filter).await?;
+        let orders = self.report_rows(filter, true).await?;
         let mut totals = ReportTotals::default();
         let mut rows = Vec::with_capacity(orders.len());
         for order in orders {
@@ -717,10 +732,11 @@ impl Core {
         &self,
         actor: &Actor,
         filter: &ReportFilter,
+        details: bool,
     ) -> Result<(OrderReport, Vec<ReportOrderRow>), CoreError> {
         actor.require(Permission::ReportsView)?;
         check_period(filter.from, filter.to)?;
-        let rows = self.report_rows(filter).await?;
+        let rows = self.report_rows(filter, details).await?;
         let mut totals = ReportTotals::default();
         let mut rates = BTreeSet::new();
         for row in &rows {

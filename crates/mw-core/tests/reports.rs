@@ -1364,3 +1364,140 @@ async fn fixed_fee_without_price_still_counts_as_revenue_but_not_debt() -> Resul
     }
     Ok(())
 }
+
+fn debt_payment(id: i64, amount: Money) -> mw_db::entity::order_payment::ActiveModel {
+    let now = at(2026, 11, 11, 10, 0);
+    mw_db::entity::order_payment::ActiveModel {
+        order_id: Set(id),
+        day: Set(now.date()),
+        amount: Set(amount.kopecks()),
+        received_by: Set(String::new()),
+        stage: Set("after_issue".into()),
+        added_by_name: Set(String::new()),
+        added_at: Set(now),
+        legacy: Set(false),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn debt_report_sums_several_payments() -> Result<(), CoreError> {
+    for t in cores().await {
+        relax_issue(&t).await;
+        let (debt, _) = make(
+            &t,
+            Spec {
+                brand: "Марка",
+                price: 600,
+                ..Default::default()
+            },
+        )
+        .await;
+        let ids = copy_orders(&t, debt, 3).await;
+        for (id, amounts) in [
+            (debt, &[100, 200, 50][..]),
+            (ids[0], &[400, 200]),
+            (ids[1], &[700]),
+        ] {
+            for &amount in amounts {
+                debt_payment(id, rub(amount)).insert(t.core.db()).await?;
+            }
+        }
+        order::ActiveModel {
+            id: Set(ids[2]),
+            settlement_kind: Set("review".into()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        let report = t.core.debt_report(&admin()).await?;
+        assert_eq!(report.total, rub(250), "{}", t.label);
+        assert_eq!(report.clients.len(), 1);
+        let client = &report.clients[0];
+        assert_eq!(client.client_name, "Клиент");
+        assert_eq!(client.orders.len(), 1);
+        assert_eq!(
+            (client.orders[0].id, client.orders[0].remaining),
+            (debt, rub(250))
+        );
+        assert_eq!(report.review.len(), 1);
+        assert_eq!(report.review[0].id, ids[2]);
+        assert_eq!(report.review[0].client_name, "Клиент");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn debt_report_reads_one_balance_per_order() -> Result<(), CoreError> {
+    use sea_orm::EntityTrait;
+    let mut measured = Vec::new();
+    for t in cores().await {
+        relax_issue(&t).await;
+        let (id, _) = make(
+            &t,
+            Spec {
+                brand: "Марка",
+                price: 600,
+                ..Default::default()
+            },
+        )
+        .await;
+        let ids = copy_orders(&t, id, 1009).await;
+        for chunk in ids[..1000].chunks(100) {
+            mw_db::entity::order_payment::Entity::insert_many(
+                chunk
+                    .iter()
+                    .flat_map(|&id| [100, 200, 300].map(|r| debt_payment(id, rub(r)))),
+            )
+            .exec(t.core.db())
+            .await?;
+        }
+        let (reader, log) = logged_core(&t).await;
+        log.take();
+        let report = reader.debt_report(&admin()).await?;
+        assert_eq!(report.total, rub(6000), "{}", t.label);
+        assert_eq!(report.clients[0].orders.len(), 10);
+        let n = log.rows(t.core.db()).await;
+        eprintln!("{}: {n} строк для 1010 заказов", t.label);
+        measured.push(n);
+    }
+    assert!(measured.iter().all(|&n| n <= 1515), "{measured:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn order_report_does_not_read_client_texts() -> Result<(), CoreError> {
+    let mut measured = Vec::new();
+    for t in cores().await {
+        relax_issue(&t).await;
+        make(
+            &t,
+            Spec {
+                brand: "Марка",
+                price: 600,
+                ..Default::default()
+            },
+        )
+        .await;
+        let (reader, log) = logged_core(&t).await;
+        log.take();
+        let report = reader
+            .order_report(&admin(), &ReportFilter::default())
+            .await?;
+        assert_eq!(report.totals.orders, 1);
+        let sql = log
+            .take()
+            .into_iter()
+            .find(|q| q.sql.contains("FROM \"orders\""))
+            .unwrap()
+            .sql;
+        let extra = ["malfunction", "full_name", "phone"]
+            .into_iter()
+            .filter(|name| sql.contains(name))
+            .collect::<Vec<_>>();
+        eprintln!("{}: лишние поля {extra:?}", t.label);
+        measured.push(extra);
+    }
+    assert!(measured.iter().all(Vec::is_empty), "{measured:?}");
+    Ok(())
+}

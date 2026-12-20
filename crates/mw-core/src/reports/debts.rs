@@ -1,14 +1,16 @@
 //! Остатки по выданным заказам на текущий момент. Переплата по одному заказу
 //! не погашает долг по другому, даже у того же клиента.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
 use mw_db::entity::{client, order, order_payment};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
-use sea_orm::sea_query::{Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, StatementBuilder};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, StatementBuilder,
+};
 use serde::{Deserialize, Serialize};
 
 use super::orders::{add, base_condition, order_status_join};
@@ -59,8 +61,17 @@ pub struct DebtReport {
 impl Core {
     pub async fn debt_report(&self, actor: &Actor) -> Result<DebtReport, CoreError> {
         actor.require(Permission::ReportsView)?;
-        // Одна выборка, чтобы одновременно видеть цену, статус и все платежи
-        // даже при приёме денег на другом рабочем месте.
+        // Платежи и имена клиентов должны относиться к одному состоянию базы.
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let payments = Query::select()
+            .column(order_payment::Column::OrderId)
+            .expr_as(
+                Expr::cust("CAST(SUM(amount) AS BIGINT)"),
+                Alias::new("paid"),
+            )
+            .from(order_payment::Entity)
+            .group_by_col(order_payment::Column::OrderId)
+            .to_owned();
         let o = |c: order::Column| (order::Entity, c);
         let mut q = Query::select();
         q.columns([
@@ -70,8 +81,7 @@ impl Core {
             o(order::Column::FinalPrice),
             o(order::Column::Discount),
         ])
-        .column((client::Entity, client::Column::FullName))
-        .column((order_payment::Entity, order_payment::Column::Amount))
+        .column((Alias::new("payments"), Alias::new("paid")))
         .column(o(order::Column::UrgencyFee))
         .columns([
             o(order::Column::SettlementKind),
@@ -81,62 +91,48 @@ impl Core {
         ])
         .from(order::Entity);
         order_status_join(&mut q)
-            .inner_join(
-                client::Entity,
-                Expr::col(o(order::Column::ClientId)).equals((client::Entity, client::Column::Id)),
-            )
-            .left_join(
-                order_payment::Entity,
+            .join_subquery(
+                JoinType::LeftJoin,
+                payments,
+                Alias::new("payments"),
                 Expr::col(o(order::Column::Id))
-                    .equals((order_payment::Entity, order_payment::Column::OrderId)),
+                    .equals((Alias::new("payments"), order_payment::Column::OrderId)),
             )
             .cond_where(base_condition(&Default::default()))
             .and_where(Expr::col(o(order::Column::SettlementKind)).is_not_in([
                 "historical",
                 "buyout",
                 "open",
-            ]));
-        let rows = self
-            .db
-            .query_all_raw(StatementBuilder::build(&q, &self.db.get_database_backend()))
+            ]))
+            .order_by(o(order::Column::Id), Order::Asc);
+        let rows = tx
+            .query_all_raw(StatementBuilder::build(&q, &tx.get_database_backend()))
             .await?;
-        let mut orders = BTreeMap::new();
-        for row in rows {
-            let id: i64 = row.try_get_by_index(0)?;
-            let (_, _, _, input) = match orders.entry(id) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    let input = SettlementInput {
-                        price: row
-                            .try_get_by_index::<Option<i64>>(3)?
-                            .map(Money::from_kopecks),
-                        discount: Money::from_kopecks(row.try_get_by_index(4)?),
-                        urgency_fee: Money::from_kopecks(row.try_get_by_index(7)?),
-                        kind: row
-                            .try_get_by_index::<String>(8)?
-                            .parse()
-                            .unwrap_or(SettlementKind::Review),
-                        waiver: Money::from_kopecks(row.try_get_by_index(9)?),
-                        verified_debt: Money::from_kopecks(row.try_get_by_index(10)?),
-                        verified_paid: Money::from_kopecks(row.try_get_by_index(11)?),
-                        ..Default::default()
-                    };
-                    e.insert((
-                        row.try_get_by_index::<i64>(1)?,
-                        row.try_get_by_index::<String>(5)?,
-                        row.try_get_by_index::<Option<NaiveDateTime>>(2)?,
-                        input,
-                    ))
-                }
-            };
-            if let Some(amount) = row.try_get_by_index::<Option<i64>>(6)? {
-                input.paid = add(input.paid, Money::from_kopecks(amount))?;
-            }
-        }
         let mut review = Vec::new();
         let mut clients = BTreeMap::new();
         let mut total = Money::ZERO;
-        for (id, (client_id, client_name, issued_at, input)) in orders {
+        for row in rows {
+            let id: i64 = row.try_get_by_index(0)?;
+            let client_id: i64 = row.try_get_by_index(1)?;
+            let issued_at = row.try_get_by_index(2)?;
+            let input = SettlementInput {
+                price: row
+                    .try_get_by_index::<Option<i64>>(3)?
+                    .map(Money::from_kopecks),
+                discount: Money::from_kopecks(row.try_get_by_index(4)?),
+                paid: Money::from_kopecks(
+                    row.try_get_by_index::<Option<i64>>(5)?.unwrap_or_default(),
+                ),
+                urgency_fee: Money::from_kopecks(row.try_get_by_index(6)?),
+                kind: row
+                    .try_get_by_index::<String>(7)?
+                    .parse()
+                    .unwrap_or(SettlementKind::Review),
+                waiver: Money::from_kopecks(row.try_get_by_index(8)?),
+                verified_debt: Money::from_kopecks(row.try_get_by_index(9)?),
+                verified_paid: Money::from_kopecks(row.try_get_by_index(10)?),
+                ..Default::default()
+            };
             let totals =
                 calculate_settlement(input).map_err(|e| CoreError::Internal(e.to_string()))?;
             if totals.needs_review {
@@ -149,7 +145,7 @@ impl Core {
                 review.push(ReviewOrder {
                     id,
                     client_id,
-                    client_name,
+                    client_name: String::new(),
                     issued_at,
                     remaining: totals.balance,
                     reason,
@@ -166,7 +162,7 @@ impl Core {
             }
             let client = clients.entry(client_id).or_insert_with(|| ClientDebt {
                 client_id,
-                client_name,
+                client_name: String::new(),
                 total: Money::ZERO,
                 orders: Vec::new(),
             });
@@ -174,7 +170,39 @@ impl Core {
             total = add(total, order.remaining)?;
             client.orders.push(order);
         }
+        let ids = clients
+            .keys()
+            .copied()
+            .chain(review.iter().map(|r| r.client_id))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut names = BTreeMap::new();
+        for chunk in ids.chunks(crate::sql::ID_CHUNK) {
+            names.extend(
+                client::Entity::find()
+                    .select_only()
+                    .columns([client::Column::Id, client::Column::FullName])
+                    .filter(client::Column::Id.is_in(chunk.iter().copied()))
+                    .into_tuple::<(i64, String)>()
+                    .all(&tx)
+                    .await?,
+            );
+        }
+        tx.commit().await?;
+        let name = |id| {
+            names
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| CoreError::Internal(format!("Не найден клиент № {id}")))
+        };
+        for row in &mut review {
+            row.client_name = name(row.client_id)?;
+        }
         let mut clients: Vec<_> = clients.into_values().collect();
+        for client in &mut clients {
+            client.client_name = name(client.client_id)?;
+        }
         clients.sort_by(|a, b| {
             b.total
                 .cmp(&a.total)
