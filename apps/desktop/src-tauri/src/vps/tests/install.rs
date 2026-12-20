@@ -53,6 +53,40 @@ pub(super) fn pending() -> serde_json::Value {
     value
 }
 
+#[tokio::test]
+async fn vps_cancel_never_overwrites_a_finished_installation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let p = active();
+    p.save(dir).unwrap();
+    let path = dir.join("vps.json");
+    let before = std::fs::read(&path).unwrap();
+    let net = Network::start(dir, dir, None, crate::network::Settings::default()).await;
+    let state = Controller::default();
+    let guard = state.task.lock().await;
+    assert!(state.finish_cancel(&net, None, &p.id, guard).await.is_err());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn vps_cancelled_snapshot_matches_only_the_approved_previous_attempt() {
+    let mut p = active();
+    p.phase = Phase::Pending;
+    p.reset_attempt = Some("ed".repeat(16));
+    let mut reply = examined();
+    reply["state"] = json!("staging");
+    reply["step"] = json!("cancelled");
+    assert!(!p.adopt_server(&serde_json::from_value(reply.clone()).unwrap()));
+    assert_eq!(p.phase, Phase::Pending);
+    reply["operation_id"] = json!(p.reset_attempt);
+    let status = serde_json::from_value(reply).unwrap();
+    assert!(p.adopt_server(&status));
+    assert_eq!(
+        p.continuation(&status, false),
+        install::Continuation::Prepare
+    );
+}
+
 #[test]
 fn vps_old_response_and_incomplete_inspection_never_offer_reserved_tls_port() {
     let mut p = active();

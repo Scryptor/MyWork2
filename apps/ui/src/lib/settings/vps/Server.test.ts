@@ -78,6 +78,17 @@ const status = {
 	version: '0.0.1',
 	free_bytes: 4096
 };
+it('предлагает только отмену после создания местной мастерской', async () => {
+	render(Server, {
+		status: { ...status, stage: 'paused', problem: 'setup_superseded', can_cancel: true },
+		oncancel
+	});
+	expect(screen.getByText(/до создания мастерской на компьютере/)).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Продолжить установку' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Войти по SSH' })).toBeNull();
+	expect(screen.getByRole('button', { name: 'Отменить установку' })).toBeEnabled();
+});
+
 const shared = {
 	...status,
 	inspection: { ...inspection, proxy: 'container' },

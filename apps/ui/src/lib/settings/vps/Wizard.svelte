@@ -219,11 +219,26 @@
 				</div>
 				{#if !report}
 					{#if !model.confirmed}
+						{#if proof.previous_fingerprint}
+							<Callout tone="danger">{t.changedKey}</Callout>
+							<div class="proof">
+								<span>{t.previousFingerprint}</span>
+								<strong>{proof.previous_fingerprint}</strong>
+							</div>
+						{/if}
 						<div class="proof">
 							<span>{t.fingerprint}</span>
 							<strong>{proof.fingerprint}</strong>
 						</div>
-						<p>{steps.mismatch}</p>
+						{#if proof.previous_fingerprint}
+							<Checkbox
+								label={t.checkedNewKey}
+								bind:checked={model.newKeyChecked}
+								disabled={busy}
+							/>
+						{:else}
+							<p>{steps.mismatch}</p>
+						{/if}
 					{/if}
 					{#if proof.known && proof.remembered && !model.needSudo}
 						<Checkbox

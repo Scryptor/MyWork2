@@ -3333,6 +3333,195 @@ async fn vps_activating_without_route_refreshes_the_snapshot() {
 }
 
 #[tokio::test]
+async fn vps_cancelled_own_staging_can_be_continued() {
+    use super::super::install::Continuation;
+    use serde_json::json;
+    for (transfer, active, expected) in [
+        (true, false, Continuation::Refresh),
+        (false, false, Continuation::ResumeNew),
+        (false, true, Continuation::Connect),
+    ] {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+                .await
+                .unwrap();
+            let mut setup = Setup::new(core, transfer, Phase::Staging).await;
+            setup.cancel().await;
+            assert_eq!(setup.saved().phase, Phase::Pending);
+            setup.probe(false).await.unwrap();
+            if active {
+                setup.reply["state"] = json!("active");
+            }
+            setup.reply["install_id"] = json!("e1".repeat(16));
+            assert_eq!(setup.check().await["problem"], "occupied");
+            assert_eq!(setup.saved().phase, Phase::Pending);
+            setup.reply["install_id"] = json!(setup.profile.id);
+            let report = setup.check().await;
+            assert!(report["problem"].is_null(), "{report}");
+            assert_eq!(report["status"]["stage"], "paused");
+            assert!(report["status"]["problem"].is_null());
+            assert!(report["review_id"].is_null());
+            let saved = setup.saved();
+            assert!(saved.approval.is_some());
+            assert_eq!(saved.attempt, setup.profile.attempt);
+            assert_eq!(
+                saved.continuation(&serde_json::from_value(setup.reply).unwrap(), false),
+                expected
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn vps_transfer_is_not_blocked_by_a_cancelled_first_run_setup() {
+    use tauri::Manager;
+    for (_, db) in mw_db::testing::all_backends().await {
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let mut setup = Setup::new(core, false, Phase::Pending).await;
+        let core = setup.net.vps_core().unwrap();
+        mw_server::create_admin(core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let admin = mw_core::Actor::unrestricted("Тест");
+        let role = core
+            .create_role(
+                &admin,
+                mw_core::NewRole {
+                    name: "Приём".into(),
+                    permissions: mw_domain::permission::PermissionSet::empty(),
+                },
+            )
+            .await
+            .unwrap();
+        core.create_user(
+            &admin,
+            mw_core::NewUser {
+                login: "other".into(),
+                display_name: "Приёмщик".into(),
+                password: "тестовый-пароль".into(),
+                can_sign_in: true,
+                is_master: false,
+                role_id: role.id,
+            },
+        )
+        .await
+        .unwrap();
+        setup.profile.transfer = true;
+        setup.token = Some(
+            core.login("other", "тестовый-пароль", "проверка")
+                .await
+                .unwrap()
+                .token,
+        );
+        assert_eq!(setup.probe(false).await.unwrap_err(), "denied");
+        setup.token = Some(
+            core.login("admin", "тестовый-пароль", "перенос")
+                .await
+                .unwrap()
+                .token,
+        );
+        let probe = setup.probe(false).await.unwrap();
+        assert_ne!(probe["operation_id"], setup.profile.id);
+        assert_eq!(probe["known"], false);
+        assert_eq!(setup.saved().id, setup.profile.id);
+        let mut previous = setup.saved();
+        assert!(!previous.transfer);
+        previous.phase = Phase::Preparing;
+        previous.save(setup.net.vps_dir()).unwrap();
+        assert_eq!(setup.probe(false).await.unwrap_err(), "setup_superseded");
+        let status =
+            super::super::vps_status(setup.app.state(), setup.app.state(), setup.token.clone())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(status.problem.as_deref(), Some("setup_superseded"));
+        assert_eq!(status.stage, "paused");
+        let resume = super::super::vps_resume(
+            setup.app.state(),
+            setup.app.state(),
+            setup.token.clone(),
+            setup.profile.id.clone(),
+        )
+        .await;
+        assert_eq!(resume.err().as_deref(), Some("setup_superseded"));
+        setup.cancel().await;
+        assert_eq!(setup.saved().phase, Phase::Pending);
+    }
+}
+
+#[tokio::test]
+async fn vps_cancelled_setup_accepts_a_reinstalled_host_after_review() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let mut setup = Setup::new(core, true, Phase::Staging).await;
+        let (target, another) = start(vec![key(); 3], false).await;
+        setup.profile.remembered = true;
+        setup.profile.save(setup.net.vps_dir()).unwrap();
+        setup.profile.proof.target = target;
+        assert_eq!(setup.probe(true).await.unwrap_err(), "host_changed");
+        setup.cancel().await;
+        let probe = setup.probe(false).await.unwrap();
+        assert_ne!(probe["operation_id"], setup.profile.id);
+        assert_eq!(probe["known"], false);
+        assert_eq!(probe["remembered"], false);
+        assert_eq!(
+            probe["previous_fingerprint"],
+            setup.profile.proof.fingerprint
+        );
+        assert_ne!(probe["fingerprint"], setup.profile.proof.fingerprint);
+        assert_eq!(another.passwords.load(Ordering::SeqCst), 0);
+        assert_eq!(setup.saved().id, setup.profile.id);
+    }
+}
+
+#[tokio::test]
+async fn replaced_setup_login_is_deleted_for_another_ip() {
+    use keyring::{Entry, mock::MockCredential};
+    for (_, db) in mw_db::testing::all_backends().await {
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let setup = Setup::new(core, false, Phase::Pending).await;
+        let mut old = setup.saved();
+        old.proof.target.ip = "192.0.2.1".parse().unwrap();
+        old.remembered = true;
+        old.save(setup.net.vps_dir()).unwrap();
+        let entry = Arc::new(Entry::new_with_credential(Box::new(
+            MockCredential::default(),
+        )));
+        let account = secrets::account(&old.id, &old.proof);
+        secrets::TEST_ENTRY
+            .scope((account, entry.clone()), async {
+                secrets::save(
+                    &old.id,
+                    &old.proof,
+                    &Credential::Password("valid-example".into()),
+                    Some("example-sudo"),
+                )
+                .await
+                .unwrap();
+                setup.probe(false).await.unwrap();
+                assert!(entry.get_secret().is_ok());
+                setup
+                    .state
+                    .draft
+                    .lock()
+                    .await
+                    .as_ref()
+                    .unwrap()
+                    .retire_previous()
+                    .await;
+                assert!(entry.get_secret().is_err());
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_snapshot() {
     use serde_json::json;
     use tauri::Manager;

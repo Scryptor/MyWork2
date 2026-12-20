@@ -164,6 +164,23 @@ impl Profile {
         self.phase != Phase::Pending && id == Some(self.id.as_str())
     }
 
+    /// После отмены в профиле остаётся номер попытки, включая промежуток
+    /// между сбросом и загрузкой нового снимка. Номер сам по себе недостаточен.
+    pub fn adopt_server(&mut self, reply: &Reply) -> bool {
+        if !self.can_cancel() || reply.install_id != self.id {
+            return false;
+        }
+        let previous = self.phase;
+        if previous == Phase::Pending {
+            self.phase = Phase::Preparing;
+        }
+        if self.matches_staging(reply) || !self.transfer && reply.state == "active" {
+            return true;
+        }
+        self.phase = previous;
+        false
+    }
+
     pub fn can_reinspect(&self) -> bool {
         self.phase == Phase::Preparing && self.failure_target == Some(FailureTarget::Empty)
     }

@@ -303,7 +303,13 @@
 	function change(action: Change) {
 		if (
 			action === 'resume' &&
-			(!paused || unknown || reinspect || verifyStaging || needsOwner || needsSsh)
+			(!paused ||
+				problem === 'setup_superseded' ||
+				unknown ||
+				reinspect ||
+				verifyStaging ||
+				needsOwner ||
+				needsSsh)
 		)
 			return;
 		if (action === 'cancel' && (ready || unknown || current.can_cancel === false)) return;
@@ -521,7 +527,7 @@
 									? t.reenterOwner
 									: t.loginSsh}</Button
 						>
-					{:else if paused}<Button
+					{:else if paused && problem !== 'setup_superseded'}<Button
 							disabled={!!busy}
 							busy={busy === 'resume'}
 							variant="primary"

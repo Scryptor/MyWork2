@@ -16,6 +16,7 @@ export type Credential =
 export interface HostProof {
 	operation_id: string;
 	fingerprint: string;
+	previous_fingerprint?: string;
 	known: boolean;
 	key_only?: boolean;
 	remembered?: boolean;

@@ -55,6 +55,7 @@ export class WizardState {
 	timezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
 	proof = $state.raw<HostProof>();
 	confirmed = $state(false);
+	newKeyChecked = $state(false);
 	askPassword = $state(false);
 	report = $state.raw<Preflight>();
 	status = $state.raw<VpsStatus>();
@@ -74,8 +75,9 @@ export class WizardState {
 	readonly validOwner = $derived(!!this.ownerLogin.trim() && this.validPassword && this.validZone);
 	readonly validTarget = $derived(this.validIp && this.validLogin && this.validPort);
 	readonly canCheck = $derived(
-		(this.useSaved ||
-			(this.method === 'password' ? !!this.password : !!(this.keyFile || this.agentKey))) &&
+		(!this.proof?.previous_fingerprint || this.newKeyChecked) &&
+			(this.useSaved ||
+				(this.method === 'password' ? !!this.password : !!(this.keyFile || this.agentKey))) &&
 			(!this.needPassphrase || !!this.passphrase) &&
 			(!this.needSudo || !!this.sudoPassword)
 	);
@@ -226,12 +228,13 @@ export class WizardState {
 			);
 			if (!this.alive) return;
 			this.proof = proof;
-			this.confirmed = proof.known;
+			this.newKeyChecked = false;
+			this.confirmed = proof.known && !proof.previous_fingerprint;
 			this.askPassword = !this.password;
 			if (proof.key_only) this.chooseMethod('key');
-			if (proof.known && this.method === 'password' && this.password) {
+			if (this.confirmed && this.method === 'password' && this.password) {
 				await this.inspect();
-			} else if (proof.known && proof.remembered && this.method === 'password') {
+			} else if (this.confirmed && proof.remembered && this.method === 'password') {
 				this.useSaved = true;
 			}
 		});
@@ -295,6 +298,18 @@ export class WizardState {
 			);
 			if (!this.alive) return;
 			this.clearSecrets();
+			if (!this.profile && !report.problem && report.status) {
+				if (
+					report.status.operation_id !== proof.operation_id ||
+					report.status.ip !== this.ip.trim()
+				)
+					throw new Error('wrong_server');
+				this.status = report.return_issue
+					? { ...report.status, return_issue: report.return_issue }
+					: report.status;
+				this.onconfigured?.(this.status);
+				return;
+			}
 			if (
 				report.problem ||
 				(report.issue && !report.status) ||

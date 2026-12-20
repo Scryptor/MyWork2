@@ -125,6 +125,41 @@ async function toReport() {
 	await screen.findByText(report.system);
 }
 
+it('возвращает отменённую установку того же сервера к шагу продолжения', async () => {
+	const onconfigured = vi.fn();
+	const status = {
+		operation_id: operationId,
+		stage: 'paused',
+		ip: target.ip,
+		remembered: true,
+		published: false
+	};
+	probe.mockResolvedValue({ ...proof, known: true });
+	check.mockResolvedValue({ ...report, status, review_id: null, actions: [] });
+	render(Wizard, { oncancel, onconfigured });
+	await enter();
+	await click(verify);
+	expect(await screen.findByRole('button', { name: 'Продолжить установку' })).toBeEnabled();
+	expect(onconfigured).toHaveBeenCalledExactlyOnceWith(status);
+	expect(install).not.toHaveBeenCalled();
+});
+
+it('ждёт сверки нового ключа на том же IP перед отправкой пароля', async () => {
+	probe.mockResolvedValue({ ...proof, previous_fingerprint: 'SHA256:previous' });
+	render(Wizard, { oncancel });
+	await enter();
+	await click(verify);
+	expect(await screen.findByText('SHA256:previous')).toBeVisible();
+	expect(screen.getByText(proof.fingerprint)).toBeVisible();
+	expect(button(confirm)).toBeDisabled();
+	expect(check).not.toHaveBeenCalled();
+	await fireEvent.click(screen.getByRole('checkbox', { name: /Я сверил новый ключ/ }));
+	expect(button(confirm)).toBeEnabled();
+	await click(confirm);
+	await screen.findByText(report.system);
+	expect(check).toHaveBeenCalledOnce();
+});
+
 it('отдельно запрашивает IP из панели хостинга и не отправляет данные до проверки', async () => {
 	render(Wizard, { oncancel });
 	expect(screen.getByText('Шаг 1 из 4')).toBeVisible();

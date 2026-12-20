@@ -102,7 +102,7 @@ fn session_key(token: Option<&str>) -> [u8; 32] {
 
 struct Draft {
     profile: Profile,
-    previous_login: Option<ssh::HostProof>,
+    replaced: Option<(String, ssh::HostProof)>,
     pending_login: Option<secrets::Pending>,
     session: [u8; 32],
     key: Option<PathBuf>,
@@ -209,6 +209,20 @@ impl Controller {
                 } else {
                     Route::Https
                 });
+            }
+            if !p.transfer
+                && p.can_cancel()
+                && let Ok(core) = net.vps_core()
+                && (!core.is_open_mode().await.map_err(|_| "denied")?
+                    || !core.setup_required().await.map_err(|_| "denied")?)
+            {
+                // После создания местной мастерской прежний анонимный мастер
+                // разрешено только отменить и только её администратору.
+                net.vps_access(token, true, id).await?;
+                p.problem = Some("setup_superseded".into());
+                p.issue = None;
+                p.failure_target = None;
+                return Ok(p);
             }
             if let Err(error) = net.vps_access(token, p.transfer, id).await {
                 // На публичном маршруте не открываем доступ при отказе в правах.
