@@ -942,6 +942,27 @@ async fn transfer_tree_reuses_sftp_sessions() {
 }
 
 #[tokio::test]
+async fn vps_backup_download_keeps_verified_copy_after_remote_cleanup() {
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    p.save(data).unwrap();
+    let net = Network::start(data, data, None, crate::network::Settings::default()).await;
+    net.route_vps(p.private_peer(&r), false).await.unwrap();
+    grants(&server, &p, 2).await;
+    let state = Controller::default();
+    *locked(&state.active) = Some(r);
+    let dest = data.join("copy.tar");
+    assert_eq!(
+        state.fetch_backup(&net, Some("sample"), &p, &dest).await,
+        Ok(true)
+    );
+    assert_eq!(std::fs::read(dest).unwrap(), b"example");
+    assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn vps_background_install_retry_has_its_own_durable_attempt() {
     let (mut p, remote, server) = active_server().await;
     p.phase = Phase::Pending;

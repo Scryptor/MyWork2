@@ -847,6 +847,49 @@ fn no_password_or_path_in_persistent_state_and_no_silent_fallback() {
     assert!(Profile::read(folder.path()).is_err());
 }
 
+#[tokio::test]
+async fn backup_is_saved_without_hard_link_support() {
+    use super::super::maintenance::*;
+    use std::{fs, io, path::Path};
+    fn unsupported(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "synthetic-fs"))
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("archive");
+    let dest = dir.path().join("saved");
+    let digest = hex::encode(Sha256::digest(b"test"));
+    fs::write(&source, b"test").unwrap();
+    let events = diagnostics::capture(async {
+        save_archive(&source, &dest, 4, &digest, unsupported)
+            .await
+            .unwrap();
+    })
+    .await;
+    verify_archive(&dest, 4, &digest).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|(failed, message)| *failed && message.contains("synthetic-fs"))
+    );
+    fs::write(&dest, b"keep").unwrap();
+    for error in [io::ErrorKind::AlreadyExists, io::ErrorKind::Unsupported] {
+        assert!(
+            save_archive(&source, &dest, 4, &digest, move |_, _| Err(error.into()))
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"keep");
+    }
+    let bad = dir.path().join("bad");
+    assert!(
+        save_archive(&source, &bad, 4, "wrong", unsupported)
+            .await
+            .is_err()
+    );
+    assert!(!bad.exists());
+    assert_eq!(fs::read(&source).unwrap(), b"test");
+}
+
 #[test]
 fn verify_download_before_offering_backup_or_certificate() {
     use super::super::maintenance::*;

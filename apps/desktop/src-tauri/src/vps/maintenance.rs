@@ -34,6 +34,56 @@ pub(super) fn verify_archive(file: &Path, size: u64, digest: &str) -> Result<(),
     Ok(())
 }
 
+pub(super) async fn save_archive(
+    source: &Path,
+    dest: &Path,
+    size: u64,
+    digest: &str,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()> + Send + 'static,
+) -> Result<(), String> {
+    use std::{fs, io};
+    let source = source.to_owned();
+    let dest = dest.to_owned();
+    let (source, dest, result) = tokio::task::spawn_blocking(move || {
+        let result = link(&source, &dest);
+        (source, dest, result)
+    })
+    .await
+    .map_err(|_| "backup_failed")?;
+    // В потоке файловых операций недоступен журнал текущего скачивания.
+    match result {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err("backup_failed".into()),
+        Err(e) => diagnostics::failure(
+            "Не удалось создать жёсткую ссылку, сохраняем архив копированием",
+            &e,
+        ),
+    }
+    let digest = digest.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut input = fs::File::open(source).map_err(|_| "backup_failed")?;
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut output = options.open(&dest).map_err(|_| "backup_failed")?;
+        let copied = io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+        drop(output);
+        let result = copied
+            .map_err(|_| "backup_failed".to_owned())
+            .and_then(|_| verify_archive(&dest, size, &digest));
+        if result.is_err() {
+            let _ = fs::remove_file(dest);
+        }
+        result
+    })
+    .await
+    .map_err(|_| "backup_failed")?
+}
+
 pub(super) fn update(current: &str, candidate: &str) -> Option<String> {
     let old = semver::Version::parse(current).ok()?;
     let new = semver::Version::parse(candidate).ok()?;
@@ -245,11 +295,15 @@ impl Controller {
             let path = tmp.clone();
             let size = reply.size.ok_or("backup_failed")?;
             let digest = reply.sha256.ok_or("backup_failed")?;
-            tokio::task::spawn_blocking(move || verify_archive(&path, size, &digest))
+            let expected = digest.clone();
+            tokio::task::spawn_blocking(move || verify_archive(&path, size, &expected))
                 .await
                 .map_err(|_| "backup_failed")??;
             self.job(net, token, &p.id).await?;
-            std::fs::hard_link(&tmp, dest).map_err(|_| "backup_failed")?;
+            save_archive(&tmp, dest, size, &digest, |source, dest| {
+                std::fs::hard_link(source, dest)
+            })
+            .await?;
             Ok(true)
         }
         .await;
