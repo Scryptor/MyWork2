@@ -152,13 +152,13 @@
 
 **Не менять:** одноразовость, повторную проверку сеанса при скачивании и проверку прав в `support::diagnostics`.
 
-- [ ] Тест: `crates/mw-api/tests/attachments.rs`, `download_tickets_are_limited_per_user`. Второй сотрудник получает билет, затем администратор — 17. Первый билет администратора даёт 401, семнадцатый и билет второго сотрудника — 200. До исправления первый билет тоже даёт 200.
-- [ ] Тест: `crates/mw-api/tests/order_events.rs`, в `only_signed_in_readers_receive_intake_notifications_until_logout` после проверки просроченного билета: билет `master`, затем 17 билетов `receiver`. Подключение по первому билету `receiver` отклонено, по семнадцатому и по билету `master` открыто. До исправления первый тоже подходит.
-- [ ] Тест: `crates/mw-api/tests/attachments.rs`, `failed_download_names_the_user_in_the_journal`. Выдать билет, удалить файл, скачать: в `POST /api/v1/support/diagnostics` по номеру этого запроса есть «Сотрудник admin». Сейчас имени нет.
-- [ ] Тест: там же `open_mode_ticket_stops_after_sign_in_is_enabled` на `Listen::Loopback`. Билет выдан без входа, затем создан администратор: скачивание отвечает 401. Он проходит и сейчас — закрепляет общее правило.
-- [ ] Исправление: `tickets.rs` и оба маршрута, затем `actor_for_token`.
-- [ ] Проверки: `cargo test -p mw-api --test attachments --test order_events --test auth --test logging`.
-- [ ] Коммит: `Считать одноразовые билеты отдельно для каждого сотрудника`
+- [x] Тест: `crates/mw-api/tests/attachments.rs`, `download_tickets_are_limited_per_user`. Второй сотрудник получает билет, затем администратор — 17. Первый билет администратора даёт 401, семнадцатый и билет второго сотрудника — 200. До исправления первый билет тоже даёт 200.
+- [x] Тест: `crates/mw-api/tests/order_events.rs`, в `only_signed_in_readers_receive_intake_notifications_until_logout` после проверки просроченного билета: билет `master`, затем 17 билетов `receiver`. Подключение по первому билету `receiver` отклонено, по семнадцатому и по билету `master` открыто. До исправления первый тоже подходит.
+- [x] Тест: `crates/mw-api/tests/attachments.rs`, `failed_download_names_the_user_in_the_journal`. Выдать билет, удалить файл, скачать: в `POST /api/v1/support/diagnostics` по номеру этого запроса есть «Сотрудник admin». Сейчас имени нет.
+- [x] Тест: там же `open_mode_ticket_stops_after_sign_in_is_enabled` на `Listen::Loopback`. Билет выдан без входа, затем создан администратор: скачивание отвечает 401. Он проходит и сейчас — закрепляет общее правило.
+- [x] Исправление: `tickets.rs` и оба маршрута, затем `actor_for_token`.
+- [x] Проверки: `cargo test -p mw-api --test attachments --test order_events --test auth --test logging`.
+- [x] Коммит: `Считать одноразовые билеты отдельно для каждого сотрудника`
 
 **Готово, когда** скачивания и подписки одного сотрудника не мешают другим, а правило входа записано в одном месте.
 

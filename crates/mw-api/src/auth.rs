@@ -38,6 +38,19 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Result<Option<&str>, ApiError
 /// Пользователь запроса: по токену или, в режиме без входа, `Actor` с полными правами.
 pub(crate) struct CurrentActor(pub(crate) Actor);
 
+pub(crate) async fn actor_for_token(
+    state: &AppState,
+    token: Option<&str>,
+) -> Result<Actor, ApiError> {
+    match token {
+        Some(token) => Ok(state.core.authenticate(token).await?),
+        None if state.config.loopback() && state.core.is_open_mode().await? => {
+            Ok(Actor::unrestricted(OPEN_MODE_ACTOR))
+        }
+        None => Err(CoreError::Unauthenticated.into()),
+    }
+}
+
 impl FromRequestParts<AppState> for CurrentActor {
     type Rejection = ApiError;
 
@@ -45,13 +58,7 @@ impl FromRequestParts<AppState> for CurrentActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let actor = match bearer_token(&parts.headers)? {
-            Some(token) => state.core.authenticate(token).await?,
-            None if state.config.loopback() && state.core.is_open_mode().await? => {
-                Actor::unrestricted(OPEN_MODE_ACTOR)
-            }
-            None => return Err(CoreError::Unauthenticated.into()),
-        };
+        let actor = actor_for_token(state, bearer_token(&parts.headers)?).await?;
         if let Some(participant) = parts.extensions.get::<crate::support::Participant>() {
             participant.authenticated(&actor);
         }

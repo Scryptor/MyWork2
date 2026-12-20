@@ -14,6 +14,7 @@ mod state;
 mod static_ui;
 mod support;
 pub mod support_store;
+mod tickets;
 
 use std::sync::Arc;
 use std::time::Duration;

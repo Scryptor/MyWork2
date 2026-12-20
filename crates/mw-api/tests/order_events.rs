@@ -54,6 +54,15 @@ async fn only_signed_in_readers_receive_intake_notifications_until_logout() {
         t.clock.advance(chrono::Duration::minutes(1));
         assert!(connect(&expired).await.is_err());
         let single_use = ticket().await;
+        let mut pending = Vec::new();
+        for _ in 0..17 {
+            let r = t.send(Method::POST, EVENTS, Some(&receiver), None).await;
+            assert_eq!(r.status, 200);
+            pending.push(r.body.as_str().unwrap().to_owned());
+        }
+        assert!(connect(&pending[0]).await.is_err());
+        let (mut current, _) = connect(&pending[16]).await.unwrap();
+        current.close(None).await.unwrap();
         let (mut reader, _) = connect(&single_use).await.unwrap();
         assert!(connect(&single_use).await.is_err());
         let ready = timeout(Duration::from_secs(3), reader.next())

@@ -96,8 +96,8 @@ pub(crate) struct AppState {
     pub(crate) config: ApiConfig,
     /// Готовый документ OpenAPI (JSON), чтобы не собирать его на каждый запрос.
     pub(crate) openapi_json: Bytes,
-    pub(crate) downloads: Arc<crate::routes::folders::Downloads>,
-    pub(crate) order_tickets: Arc<crate::routes::order_events::Tickets>,
+    pub(crate) downloads: Arc<crate::tickets::Tickets<crate::routes::folders::Download>>,
+    pub(crate) order_tickets: Arc<crate::tickets::Tickets<String>>,
     /// Импорт из MyWork 2, запущенный из интерфейса.
     pub(crate) import: Arc<ImportJobs>,
 }

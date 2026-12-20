@@ -540,6 +540,108 @@ async fn work_files_stream_past_photo_limit_and_download_once() {
     }
 }
 
+async fn order_with_work_file(t: &TestApi, token: Option<&str>) -> String {
+    let order = t
+        .send(
+            axum::http::Method::POST,
+            "/api/v1/orders",
+            token,
+            Some(new_order("Клиент", "", "A", "B")),
+        )
+        .await;
+    assert_eq!(order.status, 201);
+    let base = format!("/api/v1/orders/{}", order.body["id"]);
+    let mut req = Request::post(format!("{base}/files?name=work.txt"))
+        .header("host", "127.0.0.1:8080")
+        .header("content-type", OCTET);
+    if let Some(token) = token {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    assert_eq!(
+        t.request(req.body(Body::from("work")).unwrap())
+            .await
+            .status,
+        201
+    );
+    base
+}
+
+async fn download_url(t: &TestApi, base: &str, token: Option<&str>) -> String {
+    let r = t
+        .send(
+            axum::http::Method::POST,
+            &format!("{base}/download?name=work.txt"),
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    format!("{base}/download?ticket={}", r.body.as_str().unwrap())
+}
+
+#[tokio::test]
+async fn download_tickets_are_limited_per_user() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let other = t.token_with("reader", &[]).await;
+        let base = order_with_work_file(&t, Some(&admin)).await;
+        let reader = download_url(&t, &base, Some(&other)).await;
+        let mut pending = Vec::new();
+        for _ in 0..17 {
+            pending.push(download_url(&t, &base, Some(&admin)).await);
+        }
+        assert_eq!(t.get(&pending[0], None).await.status, 401);
+        for link in [&pending[16], &reader] {
+            let response = t.get(link, None).await;
+            assert_eq!(response.status, 200);
+            assert_eq!(response.body, "work");
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_download_names_the_user_in_the_journal() {
+    use axum::http::Method;
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let base = order_with_work_file(&t, Some(&admin)).await;
+        let link = download_url(&t, &base, Some(&admin)).await;
+        let deleted = t
+            .send(
+                Method::DELETE,
+                &format!("{base}/files?name=work.txt"),
+                Some(&admin),
+                None,
+            )
+            .await;
+        assert_eq!(deleted.status, 204);
+        let response = t.get(&link, None).await;
+        assert_eq!(response.status, 409);
+        let id = response.headers["x-mw-request-id"].to_str().unwrap();
+        let r = t
+            .send(
+                Method::POST,
+                "/api/v1/support/diagnostics",
+                Some(&admin),
+                Some(json!({"request_ids":[id]})),
+            )
+            .await;
+        assert_eq!(r.status, 200);
+        let message = r.body["entries"][0]["message"].as_str().unwrap();
+        assert!(message.contains("Сотрудник admin"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn open_mode_ticket_stops_after_sign_in_is_enabled() {
+    for t in apis(Listen::Loopback).await {
+        let base = order_with_work_file(&t, None).await;
+        let link = download_url(&t, &base, None).await;
+        t.create_admin_user("admin").await;
+        assert_eq!(t.get(&link, None).await.status, 401);
+    }
+}
+
 #[tokio::test]
 async fn downloads_expire_and_follow_session_revocation() {
     use axum::http::Method;

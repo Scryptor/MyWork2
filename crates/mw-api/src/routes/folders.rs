@@ -2,7 +2,7 @@
 
 use super::headers::{self, Disposition};
 use crate::{
-    auth::{CurrentActor, bearer_token},
+    auth::{CurrentActor, actor_for_token, bearer_token},
     dto::{DownloadQuery, WorkFileQuery},
     error::ApiError,
     extract::{Json, Path, Query},
@@ -14,10 +14,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::Response,
 };
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use mw_core::{CoreError, attachments::OrderFile};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::time::Duration;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
@@ -103,17 +102,13 @@ pub(super) async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-struct Download {
-    expires: DateTime<Utc>,
+/// Одноразовые ссылки только для выгрузки одного оригинала. Браузер пишет на диск
+/// сам, даже когда файл не помещается в Blob. Токен сеанса в URL не попадает.
+pub(crate) struct Download {
     token: Option<String>,
     order_id: i64,
     name: String,
 }
-
-/// Одноразовые ссылки только для выгрузки одного оригинала. Браузер пишет на диск
-/// сам, даже когда файл не помещается в Blob. Токен сеанса в URL не попадает.
-#[derive(Default)]
-pub(crate) struct Downloads(Mutex<HashMap<String, Download>>);
 
 #[utoipa::path(post,path="/api/v1/orders/{id}/download",tag="Вложения",security(("bearer"=[])),
     params(("id"=i64,Path,description="Номер заказа"),WorkFileQuery),
@@ -127,22 +122,17 @@ pub(super) async fn prepare_download(
 ) -> Result<Json<String>, ApiError> {
     s.core.read_order_file(&actor, id, &q.name).await?;
     let token = bearer_token(&headers)?.map(str::to_owned);
-    let now = s.core.now_utc();
-    let mut tickets = s.downloads.0.lock().unwrap_or_else(|e| e.into_inner());
-    tickets.retain(|_, item| item.expires > now);
-    if tickets.len() >= 1024 {
-        return Err(CoreError::Unavailable("Слишком много ожидающих скачиваний").into());
-    }
     let ticket = Uuid::new_v4().to_string();
-    tickets.insert(
+    s.downloads.issue(
         ticket.clone(),
+        actor.user_id(),
         Download {
-            expires: now + chrono::Duration::seconds(30),
             token,
             order_id: id,
             name: q.name,
         },
-    );
+        s.core.now_utc(),
+    )?;
     Ok(Json(ticket))
 }
 
@@ -154,22 +144,17 @@ pub(super) async fn download(
     State(s): State<AppState>,
     Path(id): Path<i64>,
     Query(q): Query<DownloadQuery>,
+    participant: Option<axum::Extension<crate::support::Participant>>,
 ) -> Result<Response, ApiError> {
     let item = s
         .downloads
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&q.ticket)
-        .filter(|v| v.order_id == id && v.expires > s.core.now_utc())
+        .take(&q.ticket, s.core.now_utc())
+        .filter(|v| v.order_id == id)
         .ok_or(CoreError::Unauthenticated)?;
-    let actor = match item.token {
-        Some(token) => s.core.authenticate(&token).await?,
-        None if s.config.loopback() && s.core.is_open_mode().await? => {
-            mw_core::Actor::unrestricted(crate::OPEN_MODE_ACTOR)
-        }
-        None => return Err(CoreError::Unauthenticated.into()),
-    };
+    let actor = actor_for_token(&s, item.token.as_deref()).await?;
+    if let Some(axum::Extension(participant)) = participant {
+        participant.authenticated(&actor);
+    }
     let opened = s.core.read_order_file(&actor, id, &item.name).await?;
     let len = opened
         .metadata()
