@@ -1,10 +1,13 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
 import { uniq } from './support/api';
 
-// «Настройки → Документы и реквизиты» are the server's: the firm's phone, details and legal details and
-// the terms of the acts, saved as they are typed. «Настройки → Печать» is this computer's: in a browser
-// it explains that printing goes through a PDF and keeps the label size in the browser's storage.
+import { ownOrigin } from './support/fresh';
+
+// Название, реквизиты и ссылки общие для мастерской. У каждого браузера отдельная база.
+const test = base.extend({
+	baseURL: async ({ browserName }, use) => use(ownOrigin('firmSettings', browserName))
+});
 
 test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
 
@@ -28,7 +31,31 @@ async function currentSettings(request: APIRequestContext): Promise<AppSettings>
 const fieldOf = (page: Page, f: Field) =>
 	page.getByRole('textbox', { name: FIELDS[f], exact: true });
 
-// The server's settings are shared by every test on the server: what is changed here is put back.
+test('«Название сервиса» is saved as it is typed and survives a reload', async ({
+	page,
+	request
+}) => {
+	const before = (await currentSettings(request)).firm_name;
+	const name = uniq('Сервис');
+	try {
+		await page.goto('/settings/general');
+		const field = page.getByRole('textbox', { name: 'Название сервиса' });
+		await expect(field).toBeEnabled();
+		const saved = page.waitForResponse(
+			(r) => r.url().endsWith('/api/v1/settings') && r.request().method() === 'PATCH'
+		);
+		await field.fill(name);
+		expect((await saved).ok()).toBe(true);
+		await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
+		await page.reload();
+		await expect(page.getByRole('textbox', { name: 'Название сервиса' })).toHaveValue(name);
+	} finally {
+		expect((await request.patch('/api/v1/settings', { data: { firm_name: before } })).ok()).toBe(
+			true
+		);
+	}
+});
+
 test('the details and the terms are saved as they are typed and are there after a reload', async ({
 	page,
 	request

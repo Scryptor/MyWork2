@@ -240,7 +240,7 @@ test.describe('phone', () => {
 	});
 });
 
-// The server's settings: shared by every test on the server, so each test puts back what it changed.
+// Изменение названия сервиса проверяем в settings-documents на отдельной базе.
 const settingsSaved = (page: Page) =>
 	page.waitForResponse(
 		(r) => r.url().endsWith('/api/v1/settings') && r.request().method() === 'PATCH'
@@ -253,27 +253,6 @@ async function currentSettings(request: APIRequestContext): Promise<AppSettings>
 }
 
 test.describe('server settings', () => {
-	test('«Название сервиса» is saved as it is typed and survives a reload', async ({
-		page,
-		request
-	}) => {
-		const before = (await currentSettings(request)).firm_name;
-		const name = uniq('Сервис');
-		try {
-			await page.goto('/settings/general');
-			const field = page.getByRole('textbox', { name: 'Название сервиса' });
-			await expect(field).toBeEnabled();
-			const saved = settingsSaved(page);
-			await field.fill(name);
-			expect((await saved).ok()).toBe(true);
-			await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
-			await page.reload();
-			await expect(page.getByRole('textbox', { name: 'Название сервиса' })).toHaveValue(name);
-		} finally {
-			await request.patch('/api/v1/settings', { data: { firm_name: before } });
-		}
-	});
-
 	// The time zone moves the clock of every test on the server: the save is answered here, the server's
 	// zone stays as it is.
 	test('«Часовой пояс» is a list with «Россия» first; another zone is chosen and saved', async ({

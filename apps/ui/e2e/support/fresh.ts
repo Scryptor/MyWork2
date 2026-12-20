@@ -23,6 +23,7 @@ export function freshOrigin(kind: FreshKind, browserName: string): string {
 // Servers that are set up (no `--fresh`, no `--admin`: open mode) but belong to one spec each, for what is the
 // firm's own and one per base, and so cannot be shared by the two engines running at the same time.
 export const OWN_PORTS = {
+	firmSettings: { chromium: 4208, webkit: 4209 },
 	/** Изменение срока диагностики влияет на сводку всей мастерской. */
 	sidebar: { chromium: 4202, webkit: 4203 },
 	/** Приёмка с общей настройкой видимости и заданным следующим номером заказа. */
@@ -57,6 +58,7 @@ export function ownOrigin(kind: OwnKind, browserName: string): string {
 // attempts counts an attempt when it is admitted, by account and by address, and the shared server on 4174
 // has every spec that signs in; a spec that makes wrong attempts on purpose has a server of its own.
 export const ADMIN_PORTS = {
+	issueRequired: { chromium: 4206, webkit: 4207 },
 	/** У каждой кассы свои остатки, проверки связи и смены. */
 	cash: { chromium: 4204, webkit: 4205 },
 	/** Два независимых контекста сотрудника и камеры. */

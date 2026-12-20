@@ -49,10 +49,10 @@
 
 Отдельный тест не нужен: доказательство — повторный параллельный прогон. `--repeat-each` не использовать, повторы одного файла делят один порт.
 
-- [ ] Исправление: порты и перевод `issue-required.spec.ts`.
-- [ ] Исправление: перевод `settings-documents.spec.ts` и перенос теста.
-- [ ] Проверки из `apps/ui`: `npm run check`, `npx eslint e2e`, `npx prettier --check e2e`; `npm run build`, затем по три раза подряд `npx playwright test issue-required network-intake order-handoffs --workers=6` и `npx playwright test settings-documents settings.spec`. Оба набора идут в двух браузерах.
-- [ ] Коммит: `Дать сценариям выдачи и реквизитов собственные серверы`
+- [x] Исправление: порты и перевод `issue-required.spec.ts`.
+- [x] Исправление: перевод `settings-documents.spec.ts` и перенос теста.
+- [x] Проверки из `apps/ui`: `npm run check`, `npx eslint e2e`, `npx prettier --check e2e`; `npm run build`, затем по три раза подряд `npx playwright test issue-required network-intake order-handoffs --workers=6` и `npx playwright test settings-documents settings.spec`. Оба набора идут в двух браузерах.
+- [x] Коммит: `Дать сценариям выдачи и реквизитов собственные серверы`
 
 **Готово, когда** оба набора трижды подряд проходят в Chromium и WebKit, а `rg "mw-e2e-issue-required" apps/ui/e2e` ничего не находит.
 

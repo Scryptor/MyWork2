@@ -1,9 +1,6 @@
-import { mkdirSync, rmSync, statSync, utimesSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
 	expect,
-	test,
+	test as base,
 	type APIRequestContext,
 	type Page,
 	type PlaywrightWorkerArgs
@@ -19,75 +16,36 @@ import {
 	uniq
 } from './support/api';
 
-// Настройка общая для сервера. Меняем её по очереди в каждом браузере и возвращаем
-// в `finally`. На этой же базе тесты параллельной выдачи заполняют все обязательные поля.
-const DEFAULT_SET = ['final_price', 'work_done', 'master'];
-const LOCK = join(tmpdir(), 'mw-e2e-issue-required.lock');
-// The holder touches the lock while its test runs: a lock untouched this long belongs to a run that
-// died. Waiting lasts longer than that, so a dead lock is always taken away before the wait gives up.
-const TOUCH_MS = 5_000;
-const STALE_MS = 60_000;
-const WAIT_MS = 90_000;
-async function lock(): Promise<() => void> {
-	const until = Date.now() + WAIT_MS;
-	for (;;) {
-		try {
-			mkdirSync(LOCK);
-			const alive = setInterval(() => {
-				try {
-					const now = new Date();
-					utimesSync(LOCK, now, now);
-				} catch {
-					// Taken away: the test ends anyway.
-				}
-			}, TOUCH_MS);
-			// The worker may end without the release (a test killed at its timeout): nothing keeps it.
-			alive.unref();
-			return () => {
-				clearInterval(alive);
-				rmSync(LOCK, { recursive: true, force: true });
-			};
-		} catch {
-			// A lock nobody touched for STALE_MS is of a run that died: take it away.
-			try {
-				if (Date.now() - statSync(LOCK).mtimeMs > STALE_MS)
-					rmSync(LOCK, { recursive: true, force: true });
-			} catch {
-				// Gone already.
-			}
-			if (Date.now() > until) {
-				throw new Error(`issue-required: no lock ${LOCK} after ${WAIT_MS / 1000} s`);
-			}
-			await new Promise((r) => setTimeout(r, 200));
-		}
-	}
-}
+import { adminOrigin } from './support/fresh';
 
-/** Signs in as the administrator, holds the lock and puts the default set back at the end. */
+// Обязательные поля действуют на весь сервер, поэтому у каждого браузера своя база.
+const test = base.extend({
+	baseURL: async ({ browserName }, use) => use(adminOrigin('issueRequired', browserName))
+});
+
+const DEFAULT_SET = ['final_price', 'work_done', 'master'];
+
 async function withSetting(
 	page: Page,
 	playwright: PlaywrightWorkerArgs['playwright'],
-	run: (api: APIRequestContext, origin: string) => Promise<void>
+	run: (api: APIRequestContext) => Promise<void>
 ) {
-	const release = await lock();
-	const origin = 'http://127.0.0.1:4174';
 	let api: APIRequestContext | undefined;
 	try {
-		await page.goto(`${origin}/login`);
+		await page.goto('/login');
 		await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
 		await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
 		await page.getByRole('button', { name: 'Войти' }).click();
 		await expect(page).toHaveURL(/\/orders$/);
 		const token = await sessionToken(page);
 		api = await playwright.request.newContext({
-			baseURL: origin,
+			baseURL: new URL(page.url()).origin,
 			extraHTTPHeaders: token ? { Authorization: `Bearer ${token}` } : {}
 		});
-		await run(api, origin);
+		await run(api);
 	} finally {
 		await api?.patch('/api/v1/settings', { data: { issue_required: DEFAULT_SET } });
 		await api?.dispose();
-		release();
 	}
 }
 
@@ -103,8 +61,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 	page,
 	playwright
 }) => {
-	test.setTimeout(WAIT_MS + 60_000);
-	await withSetting(page, playwright, async (api, origin) => {
+	await withSetting(page, playwright, async (api) => {
 		const settings = async () => (await (await api.get('/api/v1/settings')).json()) as AppSettings;
 		const marker = uniq('M');
 		const ready = await statusId(api, 'Готов');
@@ -117,7 +74,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		const filled = (await patched.json()) as Order;
 
 		// The settings screen: three of four are ticked by default; the set is saved as it is edited.
-		await page.goto(`${origin}/settings/orders`);
+		await page.goto('/settings/orders');
 		const group = page.getByRole('group', { name: 'Обязательно при выдаче' });
 		await expect(group.getByRole('checkbox')).toHaveCount(4);
 		await expect(group.getByRole('checkbox', { name: 'Базовая цена' })).toBeChecked();
@@ -143,7 +100,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		]);
 
 		// The dialog follows the same set: no master asked for, the warranty is.
-		await page.goto(`${origin}/orders?q=${encodeURIComponent(marker)}&chips=all`);
+		await page.goto(`/orders?q=${encodeURIComponent(marker)}&chips=all`);
 		await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
 		const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
 		await expect(panel).toBeVisible();
@@ -178,8 +135,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 });
 
 test('bulk issue skips an order that lacks what the set requires', async ({ page, playwright }) => {
-	test.setTimeout(WAIT_MS + 60_000);
-	await withSetting(page, playwright, async (api, origin) => {
+	await withSetting(page, playwright, async (api) => {
 		const set = await api.patch('/api/v1/settings', {
 			data: { issue_required: ['final_price', 'warranty'] }
 		});
@@ -203,7 +159,7 @@ test('bulk issue skips an order that lacks what the set requires', async ({ page
 		const good = await make(100000);
 		const bad = await make(null);
 
-		await page.goto(`${origin}/orders?q=${encodeURIComponent(marker)}&chips=all`);
+		await page.goto(`/orders?q=${encodeURIComponent(marker)}&chips=all`);
 		await expect(rowOf(page, good.id)).toBeVisible();
 		await expect(rowOf(page, bad.id)).toBeVisible();
 		await page.getByRole('checkbox', { name: 'Выбрать все видимые' }).click();
