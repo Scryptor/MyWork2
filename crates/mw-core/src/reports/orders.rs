@@ -17,6 +17,7 @@ use mw_domain::report::{is_without_repair, master_pay};
 use mw_domain::search::normalize_search;
 use mw_domain::settlement::{SettlementInput, calculate_settlement};
 use mw_domain::status::StatusKind;
+use mw_domain::stock::part_sum;
 use mw_domain::validation::FieldError;
 use mw_domain::warranty::WarrantyState;
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Order, Query};
@@ -272,17 +273,11 @@ fn overflow() -> CoreError {
 }
 
 pub(super) fn add(a: Money, b: Money) -> Result<Money, CoreError> {
-    a.kopecks()
-        .checked_add(b.kopecks())
-        .map(Money::from_kopecks)
-        .ok_or_else(overflow)
+    a.checked_add(b).ok_or_else(overflow)
 }
 
 pub(super) fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
-    a.kopecks()
-        .checked_sub(b.kopecks())
-        .map(Money::from_kopecks)
-        .ok_or_else(overflow)
+    a.checked_sub(b).ok_or_else(overflow)
 }
 
 pub(crate) struct IssuedAmounts {
@@ -561,10 +556,7 @@ impl Core {
             let urgency_fee = Money::from_kopecks(r.try_get_by_index(20)?);
             let waiver = Money::from_kopecks(r.try_get_by_index(21)?);
             let buyout = Money::from_kopecks(r.try_get_by_index(22)?);
-            let costs = add(
-                extra_costs,
-                Money::from_kopecks(parts.get(&id).copied().unwrap_or(0)),
-            )?;
+            let costs = add(extra_costs, parts.get(&id).copied().unwrap_or_default())?;
             let has_master = master_user_id.is_some() || !master_key.is_empty();
             let warranty_state = crate::orders::devices::state(
                 &r.try_get::<Option<String>>("", "warranty_state")?
@@ -638,11 +630,11 @@ impl Core {
         Ok(rows)
     }
 
-    /// Σ цена × количество запчастей по заказам отчёта, в копейках.
+    /// Стоимость запчастей по заказам отчёта.
     async fn report_parts_cost(
         tx: &impl ConnectionTrait,
         filter: &ReportFilter,
-    ) -> Result<HashMap<i64, i64>, CoreError> {
+    ) -> Result<HashMap<i64, Money>, CoreError> {
         let backend = tx.get_database_backend();
         let mut q = Query::select();
         q.columns([
@@ -657,7 +649,7 @@ impl Core {
                 .equals((order::Entity, order::Column::Id)),
         );
         order_status_join(&mut q).cond_where(base_condition(filter));
-        let mut sums: HashMap<i64, i64> = HashMap::new();
+        let mut sums: HashMap<i64, Money> = HashMap::new();
         for r in tx
             .query_all_raw(StatementBuilder::build(&q, &backend))
             .await?
@@ -665,7 +657,7 @@ impl Core {
             let order_id: i64 = r.try_get_by_index(0)?;
             let price: i64 = r.try_get_by_index(1)?;
             let quantity: i64 = r.try_get_by_index(2)?;
-            let line = price.checked_mul(quantity).ok_or_else(overflow)?;
+            let line = part_sum(Money::from_kopecks(price), quantity).ok_or_else(overflow)?;
             let sum = sums.entry(order_id).or_default();
             *sum = sum.checked_add(line).ok_or_else(overflow)?;
         }

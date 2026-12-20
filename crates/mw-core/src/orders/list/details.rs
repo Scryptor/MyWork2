@@ -7,6 +7,7 @@ use mw_domain::payment::PaymentMethod;
 use mw_domain::permission::Permission;
 use mw_domain::settlement::{SettlementInput, SettlementKind, calculate_settlement};
 use mw_domain::status::StatusKind;
+use mw_domain::stock::part_sum;
 use mw_domain::stock_place::{Grid, cell_code};
 use mw_domain::warranty::WarrantyState;
 use sea_orm::sea_query::{Expr, SelectStatement};
@@ -232,9 +233,8 @@ impl Calculation {
     }
 
     pub(super) fn costs(&self, parts: Money) -> Result<Money, CoreError> {
-        self.extra_costs
-            .checked_add(parts.kopecks())
-            .map(Money::from_kopecks)
+        Money::from_kopecks(self.extra_costs)
+            .checked_add(parts)
             .ok_or_else(overflow)
     }
 
@@ -331,8 +331,8 @@ pub(super) async fn parts_by_order(
             .await?;
         for (id, price, quantity) in rows {
             let cost = totals.entry(id).or_default();
-            let line = price.checked_mul(quantity).ok_or_else(overflow)?;
-            *cost = Money::from_kopecks(cost.kopecks().checked_add(line).ok_or_else(overflow)?);
+            let line = part_sum(Money::from_kopecks(price), quantity).ok_or_else(overflow)?;
+            *cost = cost.checked_add(line).ok_or_else(overflow)?;
         }
     }
     Ok(totals)

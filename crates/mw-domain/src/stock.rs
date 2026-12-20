@@ -87,10 +87,7 @@ pub fn needs_restock(quantity: i64, threshold: i64) -> bool {
 
 /// Сумма запчасти заказа: цена за штуку × количество; переполнение — `None`.
 pub fn part_sum(price: Money, quantity: i64) -> Option<Money> {
-    price
-        .kopecks()
-        .checked_mul(quantity)
-        .map(Money::from_kopecks)
+    price.checked_mul(quantity)
 }
 
 #[cfg(test)]

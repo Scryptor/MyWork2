@@ -50,13 +50,7 @@ impl SettlementTotals {
     /// «К оплате» в акте и выгрузке учитывает только платежи до выдачи.
     pub fn due(&self, prepayment: Money) -> Result<Option<Money>, SettlementError> {
         self.service_revenue
-            .map(|price| {
-                price
-                    .kopecks()
-                    .checked_sub(prepayment.kopecks())
-                    .map(Money::from_kopecks)
-                    .ok_or(SettlementError)
-            })
+            .map(|price| price.checked_sub(prepayment).ok_or(SettlementError))
             .transpose()
     }
 }
@@ -76,18 +70,8 @@ pub fn calculate_settlement(input: SettlementInput) -> Result<SettlementTotals, 
             ..Default::default()
         });
     };
-    let add = |a: Money, b: Money| {
-        a.kopecks()
-            .checked_add(b.kopecks())
-            .map(Money::from_kopecks)
-            .ok_or(SettlementError)
-    };
-    let sub = |a: Money, b: Money| {
-        a.kopecks()
-            .checked_sub(b.kopecks())
-            .map(Money::from_kopecks)
-            .ok_or(SettlementError)
-    };
+    let add = |a: Money, b: Money| a.checked_add(b).ok_or(SettlementError);
+    let sub = |a: Money, b: Money| a.checked_sub(b).ok_or(SettlementError);
     let gross = add(price, input.urgency_fee)?;
     let discount = applied_discount(gross, input.discount);
     let revenue = sub(sub(gross, discount)?, input.waiver)?;

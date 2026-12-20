@@ -180,9 +180,7 @@ fn validation(field: &str, code: &str) -> CoreError {
 
 fn add_kopecks(total: Money, amount: i64) -> Result<Money, CoreError> {
     total
-        .kopecks()
-        .checked_add(amount)
-        .map(Money::from_kopecks)
+        .checked_add(Money::from_kopecks(amount))
         .ok_or_else(|| CoreError::Internal("сумма платежей заказа не помещается в число".into()))
 }
 

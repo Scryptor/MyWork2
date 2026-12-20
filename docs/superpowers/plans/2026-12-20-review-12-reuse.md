@@ -32,11 +32,11 @@
 
 **Не менять:** выражения SQL, `Money::from_rubles`, вычитание `cost - amount` в `crates/mw-core/src/stock/operations/mod.rs` (оба значения ограничены).
 
-- [ ] Тест `money_checked_arithmetic_refuses_overflow` в `crates/mw-domain/src/money.rs`: `i64::MAX + 1`, `i64::MIN - 1`, `i64::MAX * 2` дают `None`; `is_json_safe` истинно для 9 007 199 254 740 991 и ложно для 9 007 199 254 740 992.
-- [ ] Защитный тест `order_parts_cost_matches_across_views` в `crates/mw-core/tests/order_parts.rs` через `all_backends()`: у выданного заказа две запчасти с разными ценами и количеством; сумма одинакова в `order_parts`, `parts_cost` списка и затратах `order_report`. Он проходит до и после правки.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --test order_parts --test orders_list --test reports --test cash --test stock_operations`.
-- [ ] Коммит: `Считать суммы через проверяемую арифметику Money`
+- [x] Тест `money_checked_arithmetic_refuses_overflow` в `crates/mw-domain/src/money.rs`: `i64::MAX + 1`, `i64::MIN - 1`, `i64::MAX * 2` дают `None`; `is_json_safe` истинно для 9 007 199 254 740 991 и ложно для 9 007 199 254 740 992.
+- [x] Защитный тест `order_parts_cost_matches_across_views` в `crates/mw-core/tests/order_parts.rs` через `all_backends()`: у выданного заказа две запчасти с разными ценами и количеством; сумма одинакова в `order_parts`, `parts_cost` списка и затратах `order_report`. Он проходит до и после правки.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --test order_parts --test orders_list --test reports --test cash --test stock_operations`.
+- [x] Коммит: `Считать суммы через проверяемую арифметику Money`
 
 **Готово, когда** `rg -U "kopecks\(\)\s*\.checked_" crates` ничего не находит, а тесты отчётов, кассы и запчастей проходят с прежними числами.
 

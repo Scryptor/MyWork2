@@ -146,8 +146,7 @@ fn price_before_discount(
     }
     let base = price
         .filter(|m| *m > Money::ZERO)
-        .and_then(|m| m.kopecks().checked_add(discount.kopecks()))
-        .map(Money::from_kopecks)
+        .and_then(|m| m.checked_add(discount))
         .filter(|m| money_in_range(*m));
     let (code, message, result) = if let Some(base) = base {
         (

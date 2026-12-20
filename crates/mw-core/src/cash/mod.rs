@@ -21,17 +21,13 @@ fn invalid(field: &'static str, message: &'static str) -> CoreError {
 
 pub(crate) fn add(a: Money, b: Money) -> Result<Money, CoreError> {
     // Целое должно дойти до интерфейса без потери копеек.
-    a.kopecks()
-        .checked_add(b.kopecks())
-        .filter(|v| v.unsigned_abs() <= 9_007_199_254_740_991)
-        .map(Money::from_kopecks)
+    a.checked_add(b)
+        .filter(|v| v.is_json_safe())
         .ok_or_else(|| CoreError::Internal("Сумма кассы слишком велика".into()))
 }
 
 fn neg(amount: Money) -> Result<Money, CoreError> {
-    amount
-        .kopecks()
-        .checked_neg()
-        .map(Money::from_kopecks)
+    Money::ZERO
+        .checked_sub(amount)
         .ok_or_else(|| CoreError::Internal("Сумма кассы слишком велика".into()))
 }

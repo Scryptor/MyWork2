@@ -85,9 +85,7 @@ fn kind(code: &str) -> Result<Kind, CoreError> {
 
 // Переполнение одного итога не должно скрыть операции и заблокировать отмену ошибки.
 fn accumulate(total: &mut Option<Money>, amount: Money) {
-    *total = total
-        .and_then(|sum| sum.kopecks().checked_add(amount.kopecks()))
-        .map(Money::from_kopecks);
+    *total = total.and_then(|sum| sum.checked_add(amount));
 }
 
 /// Читаем суммы порциями в целых копейках. Отмена вычитает из той же статьи и количества.
@@ -143,7 +141,7 @@ async fn totals(
     }
     // Отмена в конце периода может вернуть сумму в точный диапазон JavaScript.
     for amount in [&mut out.purchases, &mut out.refunds, &mut out.losses] {
-        *amount = amount.filter(|m| m.kopecks().unsigned_abs() <= 9_007_199_254_740_991);
+        *amount = amount.filter(|m| m.is_json_safe());
     }
     Ok((out, count))
 }

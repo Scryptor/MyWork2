@@ -162,12 +162,12 @@ async fn order_parts(
     } else {
         Default::default()
     };
-    let mut total: i64 = 0;
+    let mut total = Money::ZERO;
     let mut parts = Vec::with_capacity(rows.len());
     for r in rows {
         let price = Money::from_kopecks(r.price);
         let sum = part_sum(price, r.quantity).ok_or_else(overflow)?;
-        total = total.checked_add(sum.kopecks()).ok_or_else(overflow)?;
+        total = total.checked_add(sum).ok_or_else(overflow)?;
         parts.push(OrderPart {
             id: r.id,
             item_exists: r.stock_item_id.is_some_and(|id| live.contains(&id)),
@@ -196,10 +196,7 @@ async fn order_parts(
                 .unwrap_or_default(),
         });
     }
-    Ok(OrderParts {
-        parts,
-        total: Money::from_kopecks(total),
-    })
+    Ok(OrderParts { parts, total })
 }
 
 impl Core {

@@ -102,6 +102,23 @@ impl Money {
         self.0
     }
 
+    pub fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+
+    pub fn checked_mul(self, quantity: i64) -> Option<Self> {
+        self.0.checked_mul(quantity).map(Self)
+    }
+
+    /// Целое число копеек можно точно передать в JavaScript через JSON.
+    pub const fn is_json_safe(self) -> bool {
+        self.0.unsigned_abs() <= 9_007_199_254_740_991
+    }
+
     /// Разбирает сумму в русских форматах: `6500`, `6 500`, `6\u{a0}500,50`,
     /// `6500.5`, с суффиксом `₽` / `р` / `р.` / `руб` / `руб.`.
     pub fn parse(input: &str) -> Result<Money, MoneyParseError> {
@@ -261,6 +278,22 @@ impl fmt::Display for Money {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn money_checked_arithmetic_refuses_overflow() {
+        let k = Money::from_kopecks;
+        assert_eq!(k(i64::MAX).checked_add(k(1)), None);
+        assert_eq!(k(i64::MIN).checked_sub(k(1)), None);
+        assert_eq!(k(i64::MAX).checked_mul(2), None);
+        assert_eq!(k(-1).checked_add(k(2)), Some(k(1)));
+        assert_eq!(k(-1).checked_sub(k(2)), Some(k(-3)));
+        assert_eq!(k(3).checked_mul(-2), Some(k(-6)));
+        for sign in [1, -1] {
+            assert!(k(sign * 9_007_199_254_740_991).is_json_safe());
+            assert!(!k(sign * 9_007_199_254_740_992).is_json_safe());
+        }
+        assert!(!k(i64::MIN).is_json_safe());
+    }
 
     #[test]
     fn adjustment_respects_the_amount_limit_even_for_percentages() {

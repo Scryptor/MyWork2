@@ -1260,3 +1260,44 @@ async fn returning_zero_from_legacy_order_does_not_change_stock() -> Result<(), 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn order_parts_cost_matches_across_views() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = order(&t).await;
+        for (name, price, count, key) in [("Стекло", 1000, 2, "glass"), ("Шлейф", 350, 3, "cable")]
+        {
+            let item = item(&t, name, 5, price).await;
+            c.add_order_part(&a, o.id, part(item.id, count, key))
+                .await?;
+        }
+        let o = c
+            .update_order(
+                &a,
+                o.id,
+                o.version,
+                OrderPatch {
+                    master_user_id: Some(Some(common::make_master(c, "Мастер").await)),
+                    work_done: Some("Установлены запчасти".into()),
+                    final_price: Some(Some(Money::from_rubles(5000))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        common::settlements::issue_on_credit(c, &a, o.id, o.version).await?;
+
+        let parts = c.list_order_parts(&a, o.id).await?;
+        let rows = c
+            .list_orders(&a, &Default::default(), Default::default(), 1, 0)
+            .await?;
+        let report = c.order_report(&a, &Default::default()).await?;
+        assert_eq!(parts.total, Money::from_rubles(3050), "{}", t.label);
+        assert_eq!(rows.items[0].id, o.id);
+        assert_eq!(rows.items[0].details.parts_cost, parts.total);
+        assert_eq!(report.totals.orders, 1);
+        assert_eq!(report.totals.costs, parts.total);
+    }
+    Ok(())
+}
