@@ -3,6 +3,7 @@ import type { StockCellRef } from "./StockCellRef";
 
 /**
  * Переложить штуки из одной ячейки в другую.
+ * Версия позиции должна совпадать с той, для которой подтверждено перемещение.
  */
 export type StockMove = { 
 /**
@@ -14,6 +15,6 @@ from: StockCellRef,
  */
 to: StockCellRef, 
 /**
- * Сколько штук переложить: не больше, чем лежит в `from`.
+ * Сколько штук переложить, не больше остатка в `from`.
  */
-quantity: number, };
+quantity: number, version: number, };

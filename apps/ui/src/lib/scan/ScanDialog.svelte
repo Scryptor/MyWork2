@@ -203,8 +203,18 @@
 			if (!(await reload(previous, cell)) || disposed || !open) return;
 			try {
 				const result = from
-					? await moveStock(previous.id, { from: cellOf(from), to: cell.ref, quantity })
-					: await putStock(previous.id, { place: cell.ref, quantity, service_point_id: point });
+					? await moveStock(previous.id, {
+							version: previous.version,
+							from: cellOf(from),
+							to: cell.ref,
+							quantity
+						})
+					: await putStock(previous.id, {
+							version: previous.version,
+							place: cell.ref,
+							quantity,
+							service_point_id: point
+						});
 				const placed = result.places.find((p) => sameCell(p, cell.ref));
 				if (!placed) {
 					showItem(result);

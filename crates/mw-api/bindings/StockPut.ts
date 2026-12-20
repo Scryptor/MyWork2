@@ -3,6 +3,7 @@ import type { StockCellRef } from "./StockCellRef";
 
 /**
  * Положить штуки из «Не разложено» в ячейку.
+ * Версия позиции должна совпадать с той, для которой подтверждена раскладка.
  */
 export type StockPut = { 
 /**
@@ -14,6 +15,6 @@ service_point_id?: number,
  */
 place: StockCellRef, 
 /**
- * Сколько штук положить: не больше, чем «Не разложено».
+ * Сколько штук положить, не больше остатка без ячейки.
  */
-quantity: number, };
+quantity: number, version: number, };

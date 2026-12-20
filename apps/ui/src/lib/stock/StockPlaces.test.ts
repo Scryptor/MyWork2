@@ -782,6 +782,7 @@ describe('StockPlaces', () => {
 		expect(dialog.getByText('Север → Центр')).toBeInTheDocument();
 		await ui.click(dialog.getByRole('button', { name: 'Положить' }));
 		expect(api.putStock).toHaveBeenCalledWith(7, {
+			version: item.version,
 			place: { rack_id: 1, shelf: 1, cell: 1 },
 			quantity: 2,
 			service_point_id: 3
@@ -903,6 +904,56 @@ describe('StockPlaces', () => {
 		expect(screen.queryByRole('button', { name: /^Положить…/ })).not.toBeInTheDocument();
 	});
 
+	it('после конфликта не повторяет раскладку с новой версией', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({ version: 7 });
+		const ed = editorOf(item);
+		api.putStock.mockRejectedValue(new ApiError(409, 'conflict', 'Конфликт', null));
+		api.getStockItem.mockResolvedValue(next(item, { unplaced: 3, places: [place('B-2-4', 2)] }));
+		render(Harness, { editor: ed, racks });
+		await ui.click(screen.getByRole('button', { name: /^Положить…/ }));
+		const dialog = within(await screen.findByRole('dialog'));
+		await ui.type(dialog.getByRole('combobox', { name: 'Ячейка' }), 'B-2-4');
+		await ui.click(await option());
+		await ui.click(dialog.getByRole('button', { name: 'Положить' }));
+		expect(await dialog.findByText(/Позиция изменилась/)).toBeVisible();
+		expect(api.putStock).toHaveBeenCalledTimes(1);
+		expect(api.putStock).toHaveBeenCalledWith(7, expect.objectContaining({ version: 7 }));
+		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('3');
+	});
+
+	it('если остаток уменьшился при открытом окне, показывает доступное количество до записи', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		const ed = editorOf(item);
+		render(Harness, { editor: ed, racks });
+		await ui.click(screen.getByRole('button', { name: /^Положить…/ }));
+		const dialog = within(await screen.findByRole('dialog'));
+		await ui.type(dialog.getByRole('combobox', { name: 'Ячейка' }), 'B-2-4');
+		await ui.click(await option());
+		ed.receive(next(item, { quantity: 3, unplaced: 3 }));
+		await ui.click(dialog.getByRole('button', { name: 'Положить' }));
+		expect(await dialog.findByText('Столько нет — не разложено 3 шт.')).toBeVisible();
+		expect(api.putStock).not.toHaveBeenCalled();
+		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('3');
+	});
+
+	it('при перемещении сверяет остаток в исходной ячейке с текущей позицией', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({ places: [place('B-2-4', 5)], unplaced: 0 });
+		const ed = editorOf(item);
+		render(Harness, { editor: ed, racks });
+		await ui.click(screen.getByRole('button', { name: /^Переложить…/ }));
+		const dialog = within(await screen.findByRole('dialog'));
+		await ui.type(dialog.getByRole('combobox', { name: 'Ячейка' }), 'A-1');
+		await ui.click(await option());
+		ed.receive(next(item, { quantity: 2, places: [place('B-2-4', 2)] }));
+		await ui.click(dialog.getByRole('button', { name: 'Переложить' }));
+		expect(api.moveStock).not.toHaveBeenCalled();
+		expect(await dialog.findByText(/Столько нет.*2 шт/)).toBeVisible();
+		expect(dialog.getByRole('textbox', { name: 'Количество' })).toHaveValue('2');
+	});
+
 	it('puts into a cell through the editor, after what was typed is saved', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem({ unplaced: 5 });
@@ -923,6 +974,7 @@ describe('StockPlaces', () => {
 		await ui.click(within(dialog).getByRole('button', { name: 'Положить' }));
 		await waitFor(() => expect(api.putStock).toHaveBeenCalled());
 		expect(api.putStock).toHaveBeenCalledWith(7, {
+			version: item.version + 1,
 			place: { rack_id: 2, shelf: 2, cell: 4 },
 			quantity: 2,
 			service_point_id: 0
@@ -955,6 +1007,7 @@ describe('StockPlaces', () => {
 		await ui.click(within(dialog).getByRole('button', { name: 'Переложить' }));
 		await waitFor(() => expect(api.moveStock).toHaveBeenCalled());
 		expect(api.moveStock).toHaveBeenCalledWith(7, {
+			version: item.version,
 			from: { rack_id: 2, shelf: 2, cell: 4 },
 			to: { rack_id: 1, shelf: 1, cell: 1 },
 			quantity: 3

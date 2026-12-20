@@ -360,6 +360,7 @@ async fn only_a_new_cell_code_or_point_changes_the_stock_version_once() -> Resul
                 a,
                 id,
                 mw_core::StockPut {
+                    version: c.get_stock_item(a, id).await?.version,
                     place: mw_core::StockCellRef {
                         rack_id: rack.id,
                         shelf: 1,

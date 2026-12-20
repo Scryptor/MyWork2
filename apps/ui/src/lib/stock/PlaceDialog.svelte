@@ -11,6 +11,8 @@
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { listStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { isConflict } from '#lib/app/entity-editor.svelte.js';
+	import { uncertainWrite } from '#lib/orders/write-context.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -44,12 +46,12 @@
 		/** `here`: the cell is given, the position is chosen. */
 		cell?: { ref: StockCellRef; code: string };
 		onsubmit: (
-			itemId: number,
+			item: StockItem,
 			ref: StockCellRef,
 			quantity: number,
 			source?: number
 		) => Promise<void>;
-		/** The position as the server has it now: for the text of `places_exceed`. */
+		/** Остатки после отказа или потери ответа. */
 		reload: (itemId: number) => Promise<StockItem>;
 	} = $props();
 
@@ -66,6 +68,7 @@
 	let itemError = $state<string | undefined>();
 	let quantityError = $state<string | undefined>();
 	let problem = $state<string | undefined>();
+	let searchProblem = $state<string | undefined>();
 
 	const label = (i: StockItem) => `${i.display_name} · ${ru.stock.article(i.id)}`;
 	const options = $derived(
@@ -87,10 +90,13 @@
 	const selected = $derived(mode === 'here' ? source : sourcePoint);
 	const sources = $derived(subject && mode !== 'move' ? unplacedSources(subject) : []);
 	const origin = $derived(sources.find((s) => (s.point ?? 0) === selected));
-	const available = $derived(mode === 'move' ? (from?.quantity ?? 0) : (origin?.available ?? 0));
+	const currentPlace = $derived(from && subject?.places.find((p) => sameCell(p, from)));
+	const available = $derived(
+		mode === 'move' ? (currentPlace?.quantity ?? 0) : (origin?.available ?? 0)
+	);
 	const route = $derived.by(() => {
 		if (!target) return undefined;
-		const start = from?.service_point_id ?? origin?.point;
+		const start = currentPlace?.service_point_id ?? origin?.point;
 		if (!start && !targetPoint) return undefined;
 		const end = pointName(app.points, targetPoint);
 		return (origin || from) && start !== targetPoint
@@ -114,6 +120,7 @@
 			chosen = null;
 			source = null;
 			found = [];
+			searchProblem = undefined;
 			cellError = itemError = quantityError = problem = undefined;
 			quantity = Math.max(1, available);
 		});
@@ -134,10 +141,12 @@
 					sort: 'name'
 				})
 					.then((page) => {
-						if (current) found = page.items.filter((i) => i.unplaced > 0);
+						if (!current) return;
+						searchProblem = undefined;
+						found = page.items.filter((i) => i.unplaced > 0);
 					})
 					.catch(() => {
-						if (current) problem = t.searchFailed;
+						if (current) searchProblem = t.searchFailed;
 					});
 			},
 			text === '' ? 0 : 250
@@ -172,14 +181,20 @@
 			cellError = t.pickCell;
 			return;
 		}
-		if (!available || quantity > available) return;
+		if (!available) return;
+		if (quantity > available) {
+			quantityError = exceedText({ unplaced: available }, currentPlace);
+			quantity = available;
+			return;
+		}
+		const requested = subject;
 		busy = true;
 		try {
-			if (origin?.point === undefined) await onsubmit(subject.id, target, quantity);
-			else await onsubmit(subject.id, target, quantity, origin.point);
+			if (origin?.point === undefined) await onsubmit(requested, target, quantity);
+			else await onsubmit(requested, target, quantity, origin.point);
 			open = false;
 		} catch (e) {
-			await explain(e, subject);
+			await explain(e, requested);
 		} finally {
 			busy = false;
 		}
@@ -187,17 +202,32 @@
 
 	async function explain(e: unknown, subj: StockItem) {
 		const fields = e instanceof ApiError && e.code === 'validation' ? (e.body?.fields ?? []) : [];
-		if (fields.some((f) => f.field === 'quantity' && f.code === 'places_exceed')) {
+		const conflict = isConflict(e);
+		const uncertain = uncertainWrite(e);
+		if (
+			conflict ||
+			uncertain ||
+			fields.some((f) => f.field === 'quantity' && f.code === 'places_exceed')
+		) {
 			try {
-				const fresh = await reload(subj.id);
+				// При конфликте редактор карточки мог уже перечитать позицию.
+				const fresh =
+					conflict && item?.id === subj.id && item.version !== subj.version
+						? item
+						: await reload(subj.id);
 				const now =
 					mode === 'move' && from
 						? (fresh.places.find((p) => sameCell(p, from)) ?? { ...from, quantity: 0 })
 						: undefined;
 				const unplaced =
 					unplacedSources(fresh).find((s) => (s.point ?? 0) === selected)?.available ?? 0;
-				if (mode === 'here') chosen = fresh;
-				quantityError = exceedText({ unplaced }, now);
+				if (mode === 'here') {
+					chosen = fresh;
+					itemText = label(fresh);
+				}
+				if (conflict) problem = balanceText.changed;
+				else if (uncertain) problem = ru.scan.unknownResult;
+				else quantityError = exceedText({ unplaced }, now);
 				quantity = Math.max(1, Math.min(quantity, now ? now.quantity : unplaced));
 			} catch (again) {
 				problem = t.failed(errorMessage(again));
@@ -228,10 +258,11 @@
 				items={itemItems}
 				filter={false}
 				error={itemError}
+				disabled={busy}
 				bind:value={itemText}
 				onselect={pickItem}
 			/>
-			{#if sources.length > 1 || sources[0]?.point}
+			{#if sources.length > 1 || sources[0]?.point || (sources.length && !origin)}
 				<Select
 					label={balanceText.from}
 					items={sources.map((s) => ({
@@ -256,6 +287,7 @@
 				items={options}
 				allowCustom={false}
 				error={cellError}
+				disabled={busy}
 				bind:value={cellText}
 			/>
 		{/if}
@@ -269,6 +301,7 @@
 			bind:value={quantity}
 		/>
 		{#if mode === 'here' && cellError}<p class="error" role="alert">{cellError}</p>{/if}
+		{#if searchProblem}<p class="error" role="alert">{searchProblem}</p>{/if}
 		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 		<div class="actions">
 			<Button onclick={() => (open = false)} disabled={busy}>{ru.common.cancel}</Button>

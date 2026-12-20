@@ -55,8 +55,9 @@ fn at(rack_id: i64, shelf: i32, cell: i32) -> StockCellRef {
     }
 }
 
-fn put(rack_id: i64, shelf: i32, cell: i32, quantity: i64) -> StockPut {
+fn put(version: i64, rack_id: i64, shelf: i32, cell: i32, quantity: i64) -> StockPut {
     StockPut {
+        version,
         service_point_id: None,
         place: at(rack_id, shelf, cell),
         quantity,
@@ -110,6 +111,54 @@ async fn summaries(t: &TestCore, id: i64, action: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn put_and_move_reject_a_stale_version() {
+    for t in cores().await {
+        let a = rack(&t, "A", 1, 2).await;
+        let it = item(&t, 5).await;
+        let command = put(it.version, a, 1, 1, 2);
+        let placed = t.core.put_stock(&admin(), it.id, command).await.unwrap();
+        assert!(
+            matches!(
+                t.core.put_stock(&admin(), it.id, command).await,
+                Err(CoreError::Conflict { current_version, .. }) if current_version == placed.version
+            ),
+            "{}",
+            t.label
+        );
+        let after = get(&t, it.id).await;
+        assert_eq!(places(&after), pl(&[("A-1", 2)]));
+        assert_eq!(after.unplaced, 3);
+        assert_eq!(count_audit(&t.core, "stock.placed").await, 1);
+
+        let placed = t
+            .core
+            .put_stock(&admin(), it.id, put(after.version, a, 1, 1, 2))
+            .await
+            .unwrap();
+        assert_eq!(places(&placed), pl(&[("A-1", 4)]));
+        let command = StockMove {
+            version: placed.version,
+            from: at(a, 1, 1),
+            to: at(a, 1, 2),
+            quantity: 2,
+        };
+        let moved = t.core.move_stock(&admin(), it.id, command).await.unwrap();
+        assert!(
+            matches!(
+                t.core.move_stock(&admin(), it.id, command).await,
+                Err(CoreError::Conflict { current_version, .. }) if current_version == moved.version
+            ),
+            "{}",
+            t.label
+        );
+        let after = get(&t, it.id).await;
+        assert_eq!(places(&after), pl(&[("A-1", 2), ("A-2", 2)]));
+        assert_eq!(after.unplaced, 1);
+        assert_eq!(count_audit(&t.core, "stock.moved").await, 1);
+    }
+}
+
+#[tokio::test]
 async fn put_move_and_unplace_keep_the_sum_within_the_quantity() {
     for t in cores().await {
         let a = rack(&t, "A", 1, 3).await;
@@ -119,7 +168,7 @@ async fn put_move_and_unplace_keep_the_sum_within_the_quantity() {
 
         let r = t
             .core
-            .put_stock(&admin(), it.id, put(b, 2, 4, 6))
+            .put_stock(&admin(), it.id, put(it.version, b, 2, 4, 6))
             .await
             .unwrap();
         assert_eq!(places(&r), pl(&[("B-2-4", 6)]), "{}", t.label);
@@ -138,6 +187,7 @@ async fn put_move_and_unplace_keep_the_sum_within_the_quantity() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: r.version,
                     from: at(b, 2, 4),
                     to: at(a, 1, 1),
                     quantity: 2,
@@ -152,6 +202,7 @@ async fn put_move_and_unplace_keep_the_sum_within_the_quantity() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: r.version,
                     from: at(a, 1, 1),
                     to: at(b, 2, 4),
                     quantity: 2,
@@ -200,21 +251,25 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
         let it = item(&t, 10).await;
         let core = &t.core;
         assert_validation(
-            core.put_stock(&admin(), it.id, put(b, 1, 1, 11)).await,
+            core.put_stock(&admin(), it.id, put(it.version, b, 1, 1, 11))
+                .await,
             &[("quantity", "places_exceed")],
         );
         for q in [0, -1] {
             assert_validation(
-                core.put_stock(&admin(), it.id, put(b, 1, 1, q)).await,
+                core.put_stock(&admin(), it.id, put(it.version, b, 1, 1, q))
+                    .await,
                 &[("quantity", "out_of_range")],
             );
         }
         assert_validation(
-            core.put_stock(&admin(), it.id, put(b, 4, 1, 1)).await,
+            core.put_stock(&admin(), it.id, put(it.version, b, 4, 1, 1))
+                .await,
             &[("place", "no_such_place")],
         );
         assert_validation(
-            core.put_stock(&admin(), it.id, put(9999, 1, 1, 1)).await,
+            core.put_stock(&admin(), it.id, put(it.version, 9999, 1, 1, 1))
+                .await,
             &[("place", "no_such_place")],
         );
         assert_validation(
@@ -222,6 +277,7 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: it.version,
                     from: at(b, 1, 1),
                     to: at(b, 1, 2),
                     quantity: 1,
@@ -235,6 +291,7 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: it.version,
                     from: at(b, 9, 9),
                     to: at(b, 1, 2),
                     quantity: 1,
@@ -248,6 +305,7 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: it.version,
                     from: at(b, 1, 1),
                     to: at(b, 9, 9),
                     quantity: 1,
@@ -257,13 +315,14 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
             &[("to", "no_such_place")],
         );
         assert!(matches!(
-            core.put_stock(&admin(), 9999, put(b, 1, 1, 1)).await,
+            core.put_stock(&admin(), 9999, put(it.version, b, 1, 1, 1))
+                .await,
             Err(CoreError::NotFound { .. })
         ));
 
         // Без изменений: ни версии, ни записи в журнале.
         let r = core
-            .put_stock(&admin(), it.id, put(b, 1, 1, 4))
+            .put_stock(&admin(), it.id, put(it.version, b, 1, 1, 4))
             .await
             .unwrap();
         let (version, entries) = (r.version, count_audit(core, "stock.moved").await);
@@ -272,6 +331,7 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
                 &admin(),
                 it.id,
                 StockMove {
+                    version: r.version,
                     from: at(b, 1, 1),
                     to: at(b, 1, 1),
                     quantity: 2,
@@ -290,7 +350,8 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
 
         let viewer = actor_with(&[Permission::StockView]);
         assert!(matches!(
-            core.put_stock(&viewer, it.id, put(b, 1, 1, 1)).await,
+            core.put_stock(&viewer, it.id, put(r.version, b, 1, 1, 1))
+                .await,
             Err(CoreError::Forbidden(Permission::StockEdit))
         ));
         assert!(matches!(
@@ -360,12 +421,13 @@ async fn write_off_takes_unplaced_first_then_cells_in_code_order() {
         let a = rack(&t, "A", 1, 3).await;
         let b = rack(&t, "B", 3, 5).await;
         let it = item(&t, 10).await;
-        t.core
-            .put_stock(&admin(), it.id, put(b, 1, 1, 3))
+        let it = t
+            .core
+            .put_stock(&admin(), it.id, put(it.version, b, 1, 1, 3))
             .await
             .unwrap();
         t.core
-            .put_stock(&admin(), it.id, put(a, 1, 2, 2))
+            .put_stock(&admin(), it.id, put(it.version, a, 1, 2, 2))
             .await
             .unwrap();
         let o = t
@@ -445,12 +507,13 @@ async fn lowering_the_quantity_and_deleting_the_item_free_the_cells() {
         let a = rack(&t, "A", 1, 3).await;
         let b = rack(&t, "B", 3, 5).await;
         let it = item(&t, 10).await;
-        t.core
-            .put_stock(&admin(), it.id, put(a, 1, 1, 2))
+        let it = t
+            .core
+            .put_stock(&admin(), it.id, put(it.version, a, 1, 1, 2))
             .await
             .unwrap();
         t.core
-            .put_stock(&admin(), it.id, put(b, 1, 1, 3))
+            .put_stock(&admin(), it.id, put(it.version, b, 1, 1, 3))
             .await
             .unwrap();
         let v = get(&t, it.id).await.version;
@@ -500,14 +563,15 @@ async fn parallel_puts_never_place_more_than_the_quantity() {
         let a = rack(&t, "A", 1, 3).await;
         let b = rack(&t, "B", 3, 5).await;
         let it = item(&t, 5).await;
-        t.core
-            .put_stock(&admin(), it.id, put(a, 1, 1, 3))
+        let it = t
+            .core
+            .put_stock(&admin(), it.id, put(it.version, a, 1, 1, 3))
             .await
             .unwrap();
         let adm = admin();
         let (x, y) = tokio::join!(
-            t.core.put_stock(&adm, it.id, put(b, 1, 1, 2)),
-            t.core.put_stock(&adm, it.id, put(b, 1, 2, 2)),
+            t.core.put_stock(&adm, it.id, put(it.version, b, 1, 1, 2)),
+            t.core.put_stock(&adm, it.id, put(it.version, b, 1, 2, 2)),
         );
         assert_eq!(
             [x.is_ok(), y.is_ok()].iter().filter(|&&ok| ok).count(),
@@ -516,7 +580,7 @@ async fn parallel_puts_never_place_more_than_the_quantity() {
             t.label
         );
         let failed = x.err().or(y.err()).unwrap();
-        assert_validation::<()>(Err(failed), &[("quantity", "places_exceed")]);
+        assert!(matches!(failed, CoreError::Conflict { .. }));
         let now = get(&t, it.id).await;
         assert_eq!(now.places.iter().map(|p| p.quantity).sum::<i64>(), 5);
 
@@ -527,7 +591,7 @@ async fn parallel_puts_never_place_more_than_the_quantity() {
             .await
             .unwrap();
         let (_p, w1, w2) = tokio::join!(
-            t.core.put_stock(&adm, two.id, put(b, 2, 1, 3)),
+            t.core.put_stock(&adm, two.id, put(two.version, b, 2, 1, 3)),
             t.core.add_order_part(&adm, o.id, part(two.id, 1, "w1")),
             t.core.add_order_part(&adm, o.id, part(two.id, 1, "w2")),
         );
@@ -547,10 +611,11 @@ async fn places_come_in_code_order_on_every_backend() {
         let a10 = rack(&t, "A10", 1, 1).await;
         let a9 = rack(&t, "A9", 1, 1).await;
         let b = rack(&t, "B", 1, 12).await;
-        let it = item(&t, 8).await;
+        let mut it = item(&t, 8).await;
         for (r, shelf, cell) in [(b, 1, 10), (a9, 1, 1), (b, 1, 2), (a10, 1, 1)] {
-            t.core
-                .put_stock(&admin(), it.id, put(r, shelf, cell, 2))
+            it = t
+                .core
+                .put_stock(&admin(), it.id, put(it.version, r, shelf, cell, 2))
                 .await
                 .unwrap();
         }
@@ -581,7 +646,7 @@ async fn order_parts_show_places_to_who_sees_the_stock() {
         let b = rack(&t, "B", 3, 5).await;
         let it = item(&t, 5).await;
         t.core
-            .put_stock(&admin(), it.id, put(b, 1, 1, 2))
+            .put_stock(&admin(), it.id, put(it.version, b, 1, 1, 2))
             .await
             .unwrap();
         let o = t
@@ -608,7 +673,7 @@ async fn restore_preserves_stock_but_never_refills_a_vacated_cell() -> Result<()
         let old = item(&t, 4).await;
         let placed = t
             .core
-            .put_stock(&admin(), old.id, put(rack, 1, 1, 4))
+            .put_stock(&admin(), old.id, put(old.version, rack, 1, 1, 4))
             .await?;
         t.core
             .delete_stock_item(&admin(), old.id, placed.version)
@@ -616,7 +681,7 @@ async fn restore_preserves_stock_but_never_refills_a_vacated_cell() -> Result<()
         let other = item(&t, 3).await;
         let other = t
             .core
-            .put_stock(&admin(), other.id, put(rack, 1, 1, 3))
+            .put_stock(&admin(), other.id, put(other.version, rack, 1, 1, 3))
             .await?;
         let version = placed.version + 1;
         let viewer = actor_with(&[Permission::StockView]);

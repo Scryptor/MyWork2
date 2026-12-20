@@ -73,6 +73,7 @@ it('показывает каждую точку без ячейки отдел�
 	await ui.click(await screen.findByText(/Центр.*3 шт./));
 	await ui.click(confirm());
 	expect(api.putStock).toHaveBeenCalledExactlyOnceWith(7, {
+		version: 1,
 		place: to,
 		quantity: 1,
 		service_point_id: 1
@@ -113,6 +114,7 @@ it('после двух кодов и до подтверждения ничег
 	await ui.click(confirm());
 	await waitFor(() => expect(onmoved).toHaveBeenCalledOnce());
 	expect(api.putStock).toHaveBeenCalledExactlyOnceWith(7, {
+		version: 1,
 		place: to,
 		quantity: 1,
 		service_point_id: 0
@@ -135,6 +137,7 @@ it('при нескольких источниках просит выбрать
 	await ui.click(screen.getByRole('button', { name: 'Больше' }));
 	await ui.click(confirm());
 	expect(api.moveStock).toHaveBeenCalledExactlyOnceWith(7, {
+		version: 1,
 		from: { rack_id: 2, shelf: 1, cell: 2 },
 		to,
 		quantity: 2

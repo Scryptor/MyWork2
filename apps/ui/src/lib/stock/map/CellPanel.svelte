@@ -98,8 +98,13 @@
 		void load();
 	});
 
-	async function put(id: number, ref: StockCellRef, quantity: number, service_point_id?: number) {
-		await putStock(id, { place: ref, quantity, service_point_id });
+	async function put(
+		item: StockItem,
+		ref: StockCellRef,
+		quantity: number,
+		service_point_id?: number
+	) {
+		await putStock(item.id, { version: item.version, place: ref, quantity, service_point_id });
 		if (target) await load();
 		onchanged();
 	}

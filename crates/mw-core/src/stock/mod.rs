@@ -199,6 +199,7 @@ pub struct StockCellRef {
 }
 
 /// Положить штуки из «Не разложено» в ячейку.
+/// Версия позиции должна совпадать с той, для которой подтверждена раскладка.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
 )]
@@ -215,11 +216,13 @@ pub struct StockPut {
     pub service_point_id: Option<i64>,
     /// Ячейка.
     pub place: StockCellRef,
-    /// Сколько штук положить: не больше, чем «Не разложено».
+    /// Сколько штук положить, не больше остатка без ячейки.
     pub quantity: i64,
+    pub version: i64,
 }
 
 /// Переложить штуки из одной ячейки в другую.
+/// Версия позиции должна совпадать с той, для которой подтверждено перемещение.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
 )]
@@ -229,8 +232,9 @@ pub struct StockMove {
     pub from: StockCellRef,
     /// Куда.
     pub to: StockCellRef,
-    /// Сколько штук переложить: не больше, чем лежит в `from`.
+    /// Сколько штук переложить, не больше остатка в `from`.
     pub quantity: i64,
+    pub version: i64,
 }
 
 /// Позиция из строки БД и её мест (уже по порядку кодов).

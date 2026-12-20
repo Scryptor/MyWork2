@@ -9,7 +9,7 @@
 		onsubmit,
 		reload
 	}: {
-		onsubmit: (id: number, ref: StockCellRef, quantity: number) => Promise<void>;
+		onsubmit: (item: StockItem, ref: StockCellRef, quantity: number) => Promise<void>;
 		reload: (id: number) => Promise<StockItem>;
 	} = $props();
 	let open = $state(true);

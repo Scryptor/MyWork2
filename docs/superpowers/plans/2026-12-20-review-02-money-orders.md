@@ -183,14 +183,14 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Не менять:** поведение `QuantityInput` без `strict` (4.16), прочие операции карточки склада (9.8).
 
-- [ ] Тест `crates/mw-core/tests/stock_places.rs`, `put_and_move_reject_a_stale_version`, `cores()`: 5 штук без ячейки, `put_stock` 2 штук дважды с одной версией → второй раз `Conflict`, в ячейке 2, `unplaced` 3, одна запись `stock.placed`. Для `move_stock` 2 из 4 — в ячейках 2 и 2, одна запись `stock.moved`.
-- [ ] Тесты интерфейса:
+- [x] Тест `crates/mw-core/tests/stock_places.rs`, `put_and_move_reject_a_stale_version`, `cores()`: 5 штук без ячейки, `put_stock` 2 штук дважды с одной версией → второй раз `Conflict`, в ячейке 2, `unplaced` 3, одна запись `stock.placed`. Для `move_stock` 2 из 4 — в ячейках 2 и 2, одна запись `stock.moved`.
+- [x] Тесты интерфейса:
   - `apps/ui/src/lib/stock/PlaceDialog.test.ts`: сетевая ошибка → один вызов `onsubmit`, позиция перечитана, виден текст о неподтверждённом перемещении; ошибка поиска исчезает после удачного;
   - `apps/ui/src/lib/stock/StockPlaces.test.ts`: ответ 409 → один вызов `putStock`; остаток уменьшился с 5 до 3 при открытом окне → «Столько нет — не разложено 3 шт.», `putStock` не вызван.
-- [ ] Исправление сервера, обновление контракта и вызовов в тестах `stock_places.rs`, `stock_racks.rs`, `stock_operations.rs`, `stock_balances.rs`, `order_parts.rs` и `crates/mw-api/tests/stock_map.rs`. В `parallel_puts_never_place_more_than_the_quantity` второй параллельный запрос теперь получает `Conflict`.
-- [ ] Исправление интерфейса.
-- [ ] Проверки: `cargo test -p mw-core --test stock_places --test stock_racks --test stock_operations --test stock_balances --test order_parts --test api_types`, `cargo test -p mw-api --test stock_map --test contract`, `npx vitest run src/lib/stock src/lib/scan`, `npm run check`.
-- [ ] Коммит: `Проверять версию позиции при раскладке по ячейкам`
+- [x] Исправление сервера, обновление контракта и вызовов в тестах `stock_places.rs`, `stock_racks.rs`, `stock_operations.rs`, `stock_balances.rs`, `order_parts.rs` и `crates/mw-api/tests/stock_map.rs`. В `parallel_puts_never_place_more_than_the_quantity` второй параллельный запрос теперь получает `Conflict`.
+- [x] Исправление интерфейса.
+- [x] Проверки: `cargo test -p mw-core --test stock_places --test stock_racks --test stock_operations --test stock_balances --test order_parts --test api_types`, `cargo test -p mw-api --test stock_map --test contract`, `npx vitest run src/lib/stock src/lib/scan`, `npm run check`.
+- [x] Коммит: `Проверять версию позиции при раскладке по ячейкам`
 
 **Готово, когда** повторное нажатие после потерянного ответа не меняет раскладку, а окно показывает текущий остаток и причину отказа.
 

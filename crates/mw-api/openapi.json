@@ -23036,11 +23036,12 @@
       },
       "StockMove": {
         "type": "object",
-        "description": "Переложить штуки из одной ячейки в другую.",
+        "description": "Переложить штуки из одной ячейки в другую.\nВерсия позиции должна совпадать с той, для которой подтверждено перемещение.",
         "required": [
           "from",
           "to",
-          "quantity"
+          "quantity",
+          "version"
         ],
         "properties": {
           "from": {
@@ -23050,11 +23051,15 @@
           "quantity": {
             "type": "integer",
             "format": "int64",
-            "description": "Сколько штук переложить: не больше, чем лежит в `from`."
+            "description": "Сколько штук переложить, не больше остатка в `from`."
           },
           "to": {
             "$ref": "#/components/schemas/StockCellRef",
             "description": "Куда."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -23797,10 +23802,11 @@
       },
       "StockPut": {
         "type": "object",
-        "description": "Положить штуки из «Не разложено» в ячейку.",
+        "description": "Положить штуки из «Не разложено» в ячейку.\nВерсия позиции должна совпадать с той, для которой подтверждена раскладка.",
         "required": [
           "place",
-          "quantity"
+          "quantity",
+          "version"
         ],
         "properties": {
           "place": {
@@ -23810,12 +23816,16 @@
           "quantity": {
             "type": "integer",
             "format": "int64",
-            "description": "Сколько штук положить: не больше, чем «Не разложено»."
+            "description": "Сколько штук положить, не больше остатка без ячейки."
           },
           "service_point_id": {
             "type": "integer",
             "format": "int64",
             "description": "Точка свободного остатка. 0 — явно без точки."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false

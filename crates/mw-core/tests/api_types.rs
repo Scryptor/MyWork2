@@ -469,7 +469,7 @@ fn request_bodies_agree_on_required_fields() {
     );
     check_new::<StockCellRef>(json!({ "rack_id": 1, "shelf": 1, "cell": 1 }));
     check_new::<StockPut>(json!({
-        "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1, "service_point_id": 0
+        "version": 1, "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1, "service_point_id": 0
     }));
     check_new::<mw_core::NewOrderPart>(json!({
         "stock_item_id": 1, "quantity": 1, "service_point_id": 1, "request_key": "p-1"
@@ -484,7 +484,7 @@ fn request_bodies_agree_on_required_fields() {
         "items": [{ "id": 1, "version": 1 }], "service_point_id": 1
     }));
     check_new::<StockMove>(json!({
-        "from": { "rack_id": 1, "shelf": 1, "cell": 1 },
+        "version": 1, "from": { "rack_id": 1, "shelf": 1, "cell": 1 },
         "to": { "rack_id": 1, "shelf": 1, "cell": 2 }, "quantity": 1 }));
     let device = json!({"device_id":"test","device_version":1,"confirm_open":false,"related_order_id":1,"related_version":2,"warranty":false});
     check_new::<mw_core::DeviceSelection>(device.clone());
@@ -535,7 +535,7 @@ fn omitted_stock_point_round_trips_and_zero_explicitly_means_unassigned() {
         serde_json::to_value(<mw_core::NewStockItem as utoipa::PartialSchema>::schema()).unwrap();
     assert_eq!(schema["properties"]["service_point_id"]["default"], 0);
     check::<StockPut>(json!({
-        "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1
+        "version": 1, "place": { "rack_id": 1, "shelf": 1, "cell": 1 }, "quantity": 1
     }));
     check::<mw_core::NewOrderPart>(json!({
         "stock_item_id": 1, "quantity": 1, "request_key": "p-1"

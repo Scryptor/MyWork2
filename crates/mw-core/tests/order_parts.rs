@@ -210,7 +210,8 @@ async fn write_off_only_uses_the_selected_points_cells() -> Result<(), CoreError
                 },
             )
             .await?;
-        t.core
+        let mut it = t
+            .core
             .transfer_stock(
                 &admin(),
                 it.id,
@@ -236,11 +237,13 @@ async fn write_off_only_uses_the_selected_points_cells() -> Result<(), CoreError
                     },
                 )
                 .await?;
-            t.core
+            it = t
+                .core
                 .put_stock(
                     &admin(),
                     it.id,
                     StockPut {
+                        version: it.version,
                         service_point_id: Some(id),
                         place: StockCellRef {
                             rack_id: rack.id,

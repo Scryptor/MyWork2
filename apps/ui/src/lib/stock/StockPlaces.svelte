@@ -150,6 +150,18 @@
 		}
 	}
 
+	async function openPlacement(source: StockPlace | number) {
+		if (!canEdit || preparing) return;
+		preparing = true;
+		try {
+			if (!(await ready())) return;
+			if (typeof source === 'number') putting = source;
+			else moving = source;
+		} finally {
+			preparing = false;
+		}
+	}
+
 	async function unplace(p: StockPlace) {
 		try {
 			await editor.run(() => unplaceStock(item.id, cellOf(p)));
@@ -219,7 +231,7 @@
 										variant="ghost"
 										disabled={preparing}
 										aria-label={t.label(t.move, p.code)}
-										onclick={() => (moving = p)}>{t.move}</Button
+										onclick={() => void openPlacement(p)}>{t.move}</Button
 									>
 								{/if}
 								<Button
@@ -241,7 +253,7 @@
 								size="sm"
 								variant="ghost"
 								disabled={preparing}
-								onclick={() => (putting = row.service_point_id ?? 0)}>{t.put}</Button
+								onclick={() => void openPlacement(row.service_point_id ?? 0)}>{t.put}</Button
 							>
 						{/if}
 					</li>
@@ -351,8 +363,11 @@
 		{racks}
 		{item}
 		sourcePoint={putting ?? undefined}
-		onsubmit={async (_id, ref, quantity, service_point_id) => {
-			await editor.run(() => putStock(item.id, { place: ref, quantity, service_point_id }));
+		onsubmit={async (position, ref, quantity, service_point_id) => {
+			await editor.run(
+				(version) => putStock(position.id, { version, place: ref, quantity, service_point_id }),
+				{ expectedVersion: position.version }
+			);
 		}}
 		reload={async (id) => {
 			const fresh = await getStockItem(id);
@@ -366,10 +381,13 @@
 		{racks}
 		{item}
 		from={moving ?? undefined}
-		onsubmit={async (_id, to, quantity) => {
+		onsubmit={async (position, to, quantity) => {
 			const from = moving;
 			if (!from) return;
-			await editor.run(() => moveStock(item.id, { from: cellOf(from), to, quantity }));
+			await editor.run(
+				(version) => moveStock(position.id, { version, from: cellOf(from), to, quantity }),
+				{ expectedVersion: position.version }
+			);
 		}}
 		reload={async (id) => {
 			const fresh = await getStockItem(id);

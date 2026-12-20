@@ -300,9 +300,10 @@ impl Core {
         put: StockPut,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
-        check_quantity(put.quantity)?;
         let tx = self.begin_write().await?;
         let current = live_item(&tx, id).await?;
+        balances::check_version(&current, put.version)?;
+        check_quantity(put.quantity)?;
         let code = resolve_cell(&tx, put.place)
             .await?
             .ok_or_else(|| invalid("place", "no_such_place"))?;
@@ -340,9 +341,10 @@ impl Core {
         mv: StockMove,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
-        check_quantity(mv.quantity)?;
         let tx = self.begin_write().await?;
-        live_item(&tx, id).await?;
+        let current = live_item(&tx, id).await?;
+        balances::check_version(&current, mv.version)?;
+        check_quantity(mv.quantity)?;
         let from = resolve_cell(&tx, mv.from)
             .await?
             .ok_or_else(|| invalid("from", "no_such_place"))?;

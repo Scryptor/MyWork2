@@ -60,6 +60,7 @@ describe('CellPanel', () => {
 		await ui.click(screen.getByRole('button', { name: 'Положить' }));
 		await waitFor(() =>
 			expect(api.putStock).toHaveBeenCalledWith(9, {
+				version: 1,
 				place: { rack_id: 2, shelf: 2, cell: 4 },
 				quantity: 4,
 				service_point_id: 0

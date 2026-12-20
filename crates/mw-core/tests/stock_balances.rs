@@ -69,6 +69,7 @@ async fn points_survive_shelving_transfer_and_restore() {
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place,
                     quantity: 4,
                     service_point_id: Some(x),
@@ -144,6 +145,7 @@ async fn points_survive_shelving_transfer_and_restore() {
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place,
                     quantity: 1,
                     service_point_id: None
@@ -157,6 +159,7 @@ async fn points_survive_shelving_transfer_and_restore() {
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place,
                     quantity: 1,
                     service_point_id: Some(y),
@@ -304,6 +307,7 @@ async fn unknown_remainder_assignment_is_atomic_and_ignores_cells() {
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place,
                     quantity: 2,
                     service_point_id: None,
@@ -404,6 +408,7 @@ async fn changing_a_nonempty_racks_point_requires_confirmation_and_changes_only_
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place,
                     quantity: 4,
                     service_point_id: Some(x),

@@ -144,8 +144,8 @@ const ALL: [Permission; 3] = [
     Permission::StockCreate,
 ];
 
-/// Шкаф `B` 3×5 и позиция с остатком 10: номера шкафа и позиции.
-async fn rack_and_item(t: &common::TestApi, token: &str) -> (i64, i64) {
+/// Шкаф `B` 3×5 и позиция с остатком 10. Возвращает номера шкафа, позиции и её версию.
+async fn rack_and_item(t: &common::TestApi, token: &str) -> (i64, i64, i64) {
     let r = t
         .send(
             Method::POST,
@@ -164,20 +164,24 @@ async fn rack_and_item(t: &common::TestApi, token: &str) -> (i64, i64) {
         )
         .await;
     assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
-    (rack, r.body["id"].as_i64().unwrap())
+    (
+        rack,
+        r.body["id"].as_i64().unwrap(),
+        r.body["version"].as_i64().unwrap(),
+    )
 }
 
 #[tokio::test]
 async fn places_round_trip() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("sklad", &ALL).await;
-        let (rack, item) = rack_and_item(&t, &token).await;
+        let (rack, item, version) = rack_and_item(&t, &token).await;
         let r = t
             .send(
                 Method::POST,
                 &format!("/api/v1/stock/{item}/places"),
                 Some(&token),
-                Some(json!({ "place": { "rack_id": rack, "shelf": 2, "cell": 4 }, "quantity": 6 })),
+                Some(json!({ "version":version, "place": { "rack_id": rack, "shelf": 2, "cell": 4 }, "quantity": 6 })),
             )
             .await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
@@ -189,6 +193,7 @@ async fn places_round_trip() {
                 &format!("/api/v1/stock/{item}/places/move"),
                 Some(&token),
                 Some(json!({
+                    "version":r.body["version"],
                     "from": { "rack_id": rack, "shelf": 2, "cell": 4 },
                     "to": { "rack_id": rack, "shelf": 1, "cell": 1 },
                     "quantity": 2
@@ -215,13 +220,13 @@ async fn places_round_trip() {
 async fn an_occupied_rack_answers_409_with_its_cells() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("sklad", &ALL).await;
-        let (rack, item) = rack_and_item(&t, &token).await;
+        let (rack, item, version) = rack_and_item(&t, &token).await;
         let r = t
             .send(
                 Method::POST,
                 &format!("/api/v1/stock/{item}/places"),
                 Some(&token),
-                Some(json!({ "place": { "rack_id": rack, "shelf": 3, "cell": 2 }, "quantity": 1 })),
+                Some(json!({ "version":version, "place": { "rack_id": rack, "shelf": 3, "cell": 2 }, "quantity": 1 })),
             )
             .await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
@@ -257,14 +262,14 @@ async fn an_occupied_rack_answers_409_with_its_cells() {
 async fn places_exceed_is_422() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("sklad", &ALL).await;
-        let (rack, item) = rack_and_item(&t, &token).await;
+        let (rack, item, version) = rack_and_item(&t, &token).await;
         let r = t
             .send(
                 Method::POST,
                 &format!("/api/v1/stock/{item}/places"),
                 Some(&token),
                 Some(
-                    json!({ "place": { "rack_id": rack, "shelf": 1, "cell": 1 }, "quantity": 11 }),
+                    json!({ "version":version, "place": { "rack_id": rack, "shelf": 1, "cell": 1 }, "quantity": 11 }),
                 ),
             )
             .await;
@@ -277,13 +282,13 @@ async fn places_exceed_is_422() {
 async fn stock_search_knows_place_codes() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("sklad", &ALL).await;
-        let (rack, item) = rack_and_item(&t, &token).await;
+        let (rack, item, version) = rack_and_item(&t, &token).await;
         let r = t
             .send(
                 Method::POST,
                 &format!("/api/v1/stock/{item}/places"),
                 Some(&token),
-                Some(json!({ "place": { "rack_id": rack, "shelf": 2, "cell": 4 }, "quantity": 6 })),
+                Some(json!({ "version":version, "place": { "rack_id": rack, "shelf": 2, "cell": 4 }, "quantity": 6 })),
             )
             .await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);

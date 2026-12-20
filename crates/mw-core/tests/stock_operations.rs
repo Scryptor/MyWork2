@@ -124,6 +124,7 @@ async fn renamed_rack_cannot_change_the_confirmed_writeoff_cell() -> Result<(), 
                     a,
                     i.id,
                     StockPut {
+                        version: i.version,
                         place: StockCellRef {
                             rack_id: rack.id,
                             shelf: 1,
@@ -190,22 +191,24 @@ async fn writeoff_consumes_only_this_point_and_keeps_cash_untouched() -> Result<
             )
             .await?;
         let i = part(c, 5).await?;
-        c.transfer_stock(
-            a,
-            i.id,
-            StockTransfer {
-                version: i.version,
-                from: 0,
-                to: x,
-                quantity: 3,
-            },
-        )
-        .await?;
+        let i = c
+            .transfer_stock(
+                a,
+                i.id,
+                StockTransfer {
+                    version: i.version,
+                    from: 0,
+                    to: x,
+                    quantity: 3,
+                },
+            )
+            .await?;
         let i = c
             .put_stock(
                 a,
                 i.id,
                 StockPut {
+                    version: i.version,
                     place: StockCellRef {
                         rack_id: rack.id,
                         shelf: 1,

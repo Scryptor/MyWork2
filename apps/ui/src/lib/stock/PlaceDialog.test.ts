@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/client.js';
 import { stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({ listStock: vi.fn() }));
@@ -15,6 +16,41 @@ import Harness from './PlaceDialogHarness.test-helper.svelte';
 beforeEach(() => vi.clearAllMocks());
 
 describe('PlaceDialog of a cell', () => {
+	it('при обрыве связи перечитывает позицию без автоматического повтора', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem();
+		api.listStock.mockResolvedValue({ items: [item], total: 1, place: null });
+		const fresh = stockItem({ version: 2, quantity: 3, unplaced: 3 });
+		const reload = vi.fn().mockResolvedValue(fresh);
+		const onsubmit = vi
+			.fn()
+			.mockRejectedValueOnce(new ApiError(0, 'network', 'Обрыв связи', null))
+			.mockResolvedValue(undefined);
+		render(Harness, { onsubmit, reload });
+		await ui.type(screen.getByRole('combobox', { name: 'Позиция' }), 'диспл');
+		await ui.click(await screen.findByText(/Дисплей iPhone/));
+		const put = screen.getByRole('button', { name: 'Положить' });
+		await ui.click(put);
+		expect(await screen.findByText(/Сервер не подтвердил перемещение/)).toBeVisible();
+		expect(onsubmit).toHaveBeenCalledTimes(1);
+		expect(reload).toHaveBeenCalledWith(7);
+		expect(screen.getByRole('textbox', { name: 'Количество' })).toHaveValue('3');
+		await ui.click(put);
+		expect(onsubmit).toHaveBeenLastCalledWith(fresh, { rack_id: 2, shelf: 2, cell: 4 }, 3, 0);
+	});
+
+	it('убирает прежнюю ошибку поиска после успешного ответа', async () => {
+		const ui = userEvent.setup();
+		api.listStock
+			.mockRejectedValueOnce(new Error('Ошибка'))
+			.mockResolvedValue({ items: [stockItem()], total: 1, place: null });
+		render(Harness, { onsubmit: vi.fn(), reload: vi.fn() });
+		expect(await screen.findByText('Не удалось найти позиции')).toBeVisible();
+		await ui.type(screen.getByRole('combobox', { name: 'Позиция' }), 'диспл');
+		expect(await screen.findByText(/Дисплей iPhone/)).toBeInTheDocument();
+		expect(screen.queryByText('Не удалось найти позиции')).toBeNull();
+	});
+
 	it('для двух остатков без ячеек требует явно выбрать точку-источник', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem({
@@ -35,7 +71,7 @@ describe('PlaceDialog of a cell', () => {
 		await ui.click(await screen.findByText(/Центр · 3 шт./));
 		expect(screen.getByRole('textbox', { name: 'Количество' })).toHaveValue('3');
 		await ui.click(put);
-		expect(onsubmit).toHaveBeenCalledWith(7, { rack_id: 2, shelf: 2, cell: 4 }, 3, 1);
+		expect(onsubmit).toHaveBeenCalledWith(item, { rack_id: 2, shelf: 2, cell: 4 }, 3, 1);
 	});
 
 	it('finds a position with something unplaced and lays it into the given cell', async () => {
@@ -81,7 +117,12 @@ describe('PlaceDialog of a cell', () => {
 		);
 		await ui.click(screen.getByRole('button', { name: 'Положить' }));
 		await waitFor(() =>
-			expect(onsubmit).toHaveBeenCalledWith(9, { rack_id: 2, shelf: 2, cell: 4 }, 4, 0)
+			expect(onsubmit).toHaveBeenCalledWith(
+				expect.objectContaining({ id: 9, version: 1 }),
+				{ rack_id: 2, shelf: 2, cell: 4 },
+				4,
+				0
+			)
 		);
 	});
 
