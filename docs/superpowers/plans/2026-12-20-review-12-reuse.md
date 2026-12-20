@@ -440,9 +440,9 @@ createOpenOrder(opts: {
 6. `reset` в истории шаблона и `offered` в поиске заказа вместе с тестами. `Choice` удалить, `Selection` перенести в `ops.ts`. Отсев повторов в `known` оставить.
 7. В `ru.ts` — `stock.places.itemNone`, `stock.places.searchLabel`, `intake.inService`, `orderParts.giveBackLabel`, `reports.groupByMaster`, `groupByPoint`, `groupByType`, `groupByBrand`, `groupBySource`, `media.addFile`, `support.events.network.requestFailed`. Ключи, которые выбираются по коду ошибки, не трогать.
 
-- [ ] Тест в `apps/ui/src/lib/app/undo.test.ts`: после `undo.push` вызов `toast.undoLast()` выполняет действие один раз, повторный возвращает `false`, при отказе видна ошибка. В `undo.test.ts` и `orders/actions.test.ts` заменить `undo.run()` на `toast.undoLast()` и дождаться результата через `vi.waitFor`.
-- [ ] Тест в `apps/ui/src/lib/ui/toast/Toaster.test.ts`: Ctrl/⌘+Z вне поля отменяет последнее действие один раз.
-- [ ] Пункты 3 и 4. Коммит: `Оставить одну отмену последнего действия и убрать старый расчёт гарантии`
+- [x] Тест в `apps/ui/src/lib/app/undo.test.ts`: после `undo.push` вызов `toast.undoLast()` выполняет действие один раз, повторный возвращает `false`, при отказе видна ошибка. В `undo.test.ts` и `orders/actions.test.ts` заменить `undo.run()` на `toast.undoLast()` и дождаться результата через `vi.waitFor`.
+- [x] Тест в `apps/ui/src/lib/ui/toast/Toaster.test.ts`: Ctrl/⌘+Z вне поля отменяет последнее действие один раз.
+- [x] Пункты 3 и 4. Коммит: `Оставить одну отмену последнего действия и убрать старый расчёт гарантии`
 - [ ] Пункты 1, 2, 5–7. Коммит: `Удалить неиспользуемые компоненты и тексты интерфейса`
 - [ ] Проверки: `npm run check`, `npx vitest run src/lib/app src/lib/ui src/lib/intake src/lib/orders src/lib/templates src/lib/demo`, `npx playwright test basics fields layers template-editor`.
 

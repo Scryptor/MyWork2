@@ -4,7 +4,6 @@ import type { ServerInfo } from '$api/ServerInfo';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { resetSession } from '#lib/app/session-reset.js';
-import { undo } from '#lib/app/undo.svelte.js';
 import { app } from '#lib/app/context.svelte.js';
 import { order, POINTS, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
@@ -748,7 +747,7 @@ describe('payments at issue', () => {
 			expect(toast.items[0]?.message).toContain('уже выдан');
 			if (payment !== null) expect(toast.items[0]?.message).toContain('Новый платёж не добавлен');
 			expect(print.printDocument).not.toHaveBeenCalled();
-			await undo.run();
+			expect(toast.undoLast()).toBe(false);
 			expect(orders.changeStatus).not.toHaveBeenCalled();
 		}
 	);
@@ -874,7 +873,10 @@ describe('payments at issue', () => {
 				switchOrder();
 				orders.getOrder.mockResolvedValueOnce({ ...issued, version: 5 });
 			}
-			await undo.run();
+			expect(toast.undoLast()).toBe(true);
+			await vi.waitFor(() =>
+				expect(toast.items.some((t) => t.message.startsWith('Платёж'))).toBe(true)
+			);
 			expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(
 				7,
 				changed ? 5 : issued.version,
@@ -896,7 +898,10 @@ describe('payments at issue', () => {
 			load.mockClear();
 			if (closed) switchOrder();
 			orders.updateOrder.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
-			await undo.run();
+			expect(toast.undoLast()).toBe(true);
+			await vi.waitFor(() =>
+				expect(toast.items.some((t) => t.message.includes('дату выдачи'))).toBe(true)
+			);
 			expect(orders.changeStatus).toHaveBeenCalledOnce();
 			expect(orders.updateOrder).toHaveBeenCalledExactlyOnceWith(7, 3, { issued_at: null });
 			expect(load).toHaveBeenCalledTimes(closed ? 0 : 1);
@@ -924,8 +929,8 @@ describe('payments at issue', () => {
 				issued_at: '2026-11-26T10:00:00',
 				version: 4
 			});
-			await undo.run();
-			expect(orders.changeStatus).toHaveBeenCalledOnce();
+			expect(toast.undoLast()).toBe(true);
+			await vi.waitFor(() => expect(orders.changeStatus).toHaveBeenCalledOnce());
 			expect(orders.updateOrder).not.toHaveBeenCalled();
 		}
 	);
@@ -937,15 +942,17 @@ describe('payments at issue', () => {
 		const edited = { ...initial, issued_at: '2026-11-26T10:00:00', version: 4 };
 		orders.getOrder.mockResolvedValueOnce(edited);
 		orders.updateOrder.mockRejectedValueOnce(conflict());
-		await undo.run();
+		expect(toast.undoLast()).toBe(true);
+		await vi.waitFor(() => expect(ed.order.issued_at).toBe(edited.issued_at));
 		expect(orders.updateOrder).toHaveBeenCalledExactlyOnceWith(7, 3, { issued_at: null });
-		expect(ed.order.issued_at).toBe(edited.issued_at);
 	});
 
 	it('undo without payment shows no extra toast', async () => {
-		const { actions } = setup();
+		const { actions, load } = setup();
 		await actions.issue({ ...values, payment: null });
-		await undo.run();
+		load.mockClear();
+		expect(toast.undoLast()).toBe(true);
+		await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
 		expect(toast.items).toHaveLength(0);
 	});
 
@@ -965,12 +972,12 @@ describe('payments at issue', () => {
 		const { actions, load } = setup(issued);
 		await actions.returnToWork(3);
 		expect(load).toHaveBeenCalledTimes(1);
-		await undo.run();
+		expect(toast.undoLast()).toBe(true);
+		await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 		expect(orders.changeStatus).toHaveBeenLastCalledWith(7, 3, {
 			status_id: 4,
 			stamp_issued_at: false
 		});
-		expect(load).toHaveBeenCalledTimes(2);
 	});
 
 	it('restages in the payment panel when an open status is picked on an issued order', async () => {

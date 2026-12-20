@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { undo } from '#lib/app/undo.svelte.js';
 import Toaster from './ToasterHarness.test-helper.svelte';
 import { toast } from './toast.svelte.js';
 
@@ -15,6 +16,34 @@ const press = (el: Element) => {
 };
 
 describe('Toaster', () => {
+	it.each([
+		['Win32', 'ctrlKey'],
+		['MacIntel', 'metaKey']
+	])('вне поля отменяет последнее действие ровно один раз (%s)', async (platform, modifier) => {
+		const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+		try {
+			render(Toaster);
+			const action = vi.fn(async () => {});
+			undo.push('Заказ выдан', action);
+			await tick();
+			const event = () =>
+				new KeyboardEvent('keydown', {
+					key: 'z',
+					code: 'KeyZ',
+					[modifier]: true,
+					bubbles: true,
+					cancelable: true
+				});
+			document.body.dispatchEvent(event());
+			await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+			document.body.dispatchEvent(event());
+			expect(action).toHaveBeenCalledOnce();
+			expect(toast.items).toHaveLength(0);
+		} finally {
+			system.mockRestore();
+		}
+	});
+
 	it.each(['touch', 'mouse'])(
 		'таймер не останавливается от касания, указатель %s',
 		async (pointerType) => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { Status } from '$api/Status';
-import { device, item, order, STATUSES } from '#lib/app/fixtures.test-helper.js';
+import { device, order, STATUSES } from '#lib/app/fixtures.test-helper.js';
 import {
 	acceptedAnswer,
 	applyDevice,
@@ -24,7 +24,6 @@ import {
 	prepareTemplatePublication,
 	photosMayBeOrders,
 	REQUIRED_LABELS,
-	serialHits,
 	startsAnotherOrder,
 	serialQuery,
 	selectedMalfunctions,
@@ -32,9 +31,7 @@ import {
 	splitChips,
 	suggestPaymentTime,
 	toNewOrder,
-	underWarranty,
 	updateMalfunctionChips,
-	warrantyUntil,
 	withPrefill,
 	type IntakeDraft
 } from './draft.js';
@@ -676,56 +673,6 @@ describe('lookups', () => {
 	it('the serial is looked up from five characters', () => {
 		expect(serialQuery(' 3560 ')).toBeNull();
 		expect(serialQuery(' 35600 ')).toBe('35600');
-	});
-
-	it('«Этот IMEI уже был» keeps the orders whose serial has the text, ignoring case', () => {
-		const orders = [
-			item(1, { serial: 'AB356000' }),
-			item(2, { serial: '', model: 'ab356' }),
-			item(3, { serial: 'x-ab356-y' })
-		];
-		expect(serialHits(orders, 'Ab356').map((o) => o.id)).toEqual([1, 3]);
-	});
-});
-
-describe('warranty of a past order', () => {
-	const now = { year: 2026, month: 11, day: 17, hour: 12, minute: 0, second: 0 };
-
-	it('ends the term after the issue', () => {
-		expect(warrantyUntil('2026-11-01T10:00:00', { unit: 'days', value: 30 })).toEqual({
-			year: 2026,
-			month: 12,
-			day: 1,
-			hour: 10,
-			minute: 0,
-			second: 0
-		});
-		// The last day of a shorter month.
-		expect(warrantyUntil('2026-01-31T09:00:00', { unit: 'months', value: 1 })).toMatchObject({
-			year: 2026,
-			month: 2,
-			day: 28
-		});
-		expect(warrantyUntil('2026-11-30T09:00:00', { unit: 'months', value: 3 })).toMatchObject({
-			year: 2027,
-			month: 2,
-			day: 28
-		});
-	});
-
-	it('no term, «без гарантии» (0 of any unit) or a broken date: no warranty', () => {
-		expect(warrantyUntil('2026-11-01T10:00:00', null)).toBeNull();
-		expect(warrantyUntil('2026-11-01T10:00:00', { unit: 'months', value: 0 })).toBeNull();
-		expect(warrantyUntil('2026-11-01T10:00:00', { unit: 'days', value: 0 })).toBeNull();
-		expect(warrantyUntil('вчера', { unit: 'days', value: 30 })).toBeNull();
-	});
-
-	it('is under warranty while the end is after now', () => {
-		const until = (issued: string) => underWarranty(issued, { unit: 'days', value: 30 }, now);
-		expect(until('2026-11-01T10:00:00')).toMatchObject({ month: 12, day: 1 });
-		expect(until('2026-10-18T12:00:00')).toBeNull();
-		expect(until('2026-10-18T12:00:01')).not.toBeNull();
-		expect(underWarranty('2026-11-01T10:00:00', { unit: 'days', value: 0 }, now)).toBeNull();
 	});
 });
 

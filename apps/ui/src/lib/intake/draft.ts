@@ -14,9 +14,7 @@ import type { PaymentMethod } from '$api/PaymentMethod';
 import { paymentPoint } from '#lib/cash/view.js';
 import type { NewOrder } from '$api/NewOrder';
 import type { Order } from '$api/Order';
-import type { OrderListItem } from '$api/OrderListItem';
 import type { Status } from '$api/Status';
-import type { WarrantyTerm } from '$api/WarrantyTerm';
 import {
 	formatTime,
 	localDateTimeValue,
@@ -205,12 +203,12 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 
 type Stored = Record<string, unknown>;
 
-export function readText(o: Stored, key: string, fallback = ''): string {
+function readText(o: Stored, key: string, fallback = ''): string {
 	const v = o[key];
 	return typeof v === 'string' ? v : fallback;
 }
 
-export function readList(o: Stored, key: string): string[] {
+function readList(o: Stored, key: string): string[] {
 	const v = o[key];
 	return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
@@ -221,7 +219,7 @@ function readChips(o: Stored, key: string): string[] {
 	return typeof v === 'string' ? splitChips(v) : readList(o, key);
 }
 
-export function readMoney(o: Stored, key: string): number | null {
+function readMoney(o: Stored, key: string): number | null {
 	const v = o[key];
 	return Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : null;
 }
@@ -821,38 +819,4 @@ export function mergeSuggestions(
 export function serialQuery(serial: string): string | null {
 	const text = serial.trim();
 	return text.length >= SERIAL_LOOKUP_MIN ? text : null;
-}
-
-/** «Этот IMEI уже был»: of the orders the search found, those whose serial has the typed text. */
-export function serialHits(orders: readonly OrderListItem[], serial: string): OrderListItem[] {
-	const key = normalizeSearch(serial);
-	return key === '' ? [] : orders.filter((o) => normalizeSearch(o.serial).includes(key));
-}
-
-const asMillis = (t: LocalDateTime) =>
-	Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
-const daysIn = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
-
-/** The end of the warranty after the issue; null without one («без гарантии» is 0 of any unit). */
-export function warrantyUntil(issuedAt: string, term: WarrantyTerm | null): LocalDateTime | null {
-	const t = parseLocalDateTime(issuedAt);
-	if (t === null || term === null || term.value <= 0) return null;
-	if (term.unit === 'days') {
-		const d = new Date(asMillis(t) + term.value * 86_400_000);
-		return { ...t, year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
-	}
-	const months = t.month - 1 + term.value;
-	const year = t.year + Math.floor(months / 12);
-	const month = (months % 12) + 1;
-	return { ...t, year, month, day: Math.min(t.day, daysIn(year, month)) };
-}
-
-/** The end of a warranty still running at `now`, or null. */
-export function underWarranty(
-	issuedAt: string,
-	term: WarrantyTerm | null,
-	now: LocalDateTime
-): LocalDateTime | null {
-	const until = warrantyUntil(issuedAt, term);
-	return until !== null && asMillis(until) > asMillis(now) ? until : null;
 }

@@ -10,9 +10,14 @@ interface Entry {
 
 let entries: Entry[] = [];
 
-async function perform(entry: Entry): Promise<void> {
-	if (!entries.includes(entry)) return;
+function take(entry: Entry): boolean {
+	if (!entries.includes(entry)) return false;
 	entries = entries.filter((e) => e !== entry);
+	return true;
+}
+
+async function perform(entry: Entry): Promise<void> {
+	if (!take(entry)) return;
 	toast.dismiss(entry.toastId);
 	try {
 		await entry.run();
@@ -21,30 +26,25 @@ async function perform(entry: Entry): Promise<void> {
 	}
 }
 
-/**
- * «Отменить» of the last actions. `push` shows the toast «label · Отменить» itself: callers do not show
- * another one. Ctrl/⌘+Z (`run`) and the toast button undo the same entry, so an action can be undone
- * while its toast is on screen (6 s, longer under the pointer), each one once.
- */
+/** Кнопка уведомления и Ctrl/⌘+Z вызывают одну и ту же отмену, пока уведомление на экране. */
 export const undo = {
 	/** Returns the end of the offer: the action can no longer be undone, its toast goes. */
 	push(label: string, run: () => Promise<void>, onclose?: () => void): () => void {
 		const entry: Entry = { run, toastId: '' };
-		entry.toastId = toast.undoable(label, () => perform(entry), onclose);
+		entry.toastId = toast.undoable(
+			label,
+			() => perform(entry),
+			() => {
+				// Кнопка и сочетание клавиш сначала закрывают уведомление, затем сразу вызывают perform.
+				// Если отмены не было, больше не удерживаем действие и его данные.
+				queueMicrotask(() => take(entry));
+				onclose?.();
+			}
+		);
 		entries = [...entries, entry];
 		return () => {
-			if (!entries.includes(entry)) return;
-			entries = entries.filter((e) => e !== entry);
-			toast.dismiss(entry.toastId);
+			if (take(entry)) toast.dismiss(entry.toastId);
 		};
-	},
-
-	/** Undoes the newest action whose toast is still shown; nothing when there is none. */
-	async run(): Promise<void> {
-		const shown = toast.items.map((t) => t.id);
-		entries = entries.filter((e) => shown.includes(e.toastId));
-		const last = entries[entries.length - 1];
-		if (last) await perform(last);
 	}
 };
 

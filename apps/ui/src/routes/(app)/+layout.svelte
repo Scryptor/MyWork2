@@ -1,4 +1,4 @@
-<!-- The frame of every screen of the program (spec 5.1): shell, global search, the scanner, undo, and the
+<!-- The frame of every screen of the program (spec 5.1): shell, global search, the scanner, and the
      layers that open from anywhere: the order panel, the intake sheet and the preview of a document. -->
 <script lang="ts">
 	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
@@ -64,7 +64,6 @@
 	import ScanChoiceDialog from '#lib/app/ScanChoiceDialog.svelte';
 	import ScanDialog from '#lib/scan/ScanDialog.svelte';
 	import { ATTENTION_KEYS, summary } from '#lib/app/summary.svelte.js';
-	import { undo } from '#lib/app/undo.svelte.js';
 	import { forgetDraft } from '#lib/intake/draft.js';
 	import { sendCommentDrafts } from '#lib/orders/comment-drafts.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
@@ -419,7 +418,6 @@
 	$effect(() => {
 		if (canIntake) return registerHotkey(workspaceKeys.value.intake, () => intake.open());
 	});
-	$effect(() => registerHotkey(workspaceKeys.value.undo, () => void undo.run()));
 	// The size of the program replaces the browser zoom (spec decision 49): the keys work in fields and
 	// over dialogs, like the zoom they replace.
 	const SIZE_KEYS = { allowInFields: true, allowWithOverlay: true };
