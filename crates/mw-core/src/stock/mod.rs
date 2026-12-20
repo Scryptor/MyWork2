@@ -23,6 +23,7 @@ pub use catalog::{
     StockItemRef, StockOffer, StockOfferLink, StockOfferLinkState, StockOfferPage, StockOfferPatch,
     StockOfferQuery,
 };
+pub(crate) use categories::validate_name;
 pub use categories::{NewStockCategory, StockCategories, StockCategory, StockCategoryPatch};
 pub use distribution::{
     StockDistribution, StockDistributionGroup, StockDistributionItem, StockDistributionRequest,

@@ -13,11 +13,11 @@ const st = (id: number, name: string, archived = false): Status => ({
 	archived
 });
 
-const validation = (field: string, code: string) =>
+const validation = (field: string, code: string, message = 'x') =>
 	new ApiError(422, 'validation', 'Ошибка', {
 		code: 'validation',
 		message: 'Ошибка',
-		fields: [{ field, code, message: 'x' }],
+		fields: [{ field, code, message }],
 		current_version: null,
 		permission: null,
 		retry_after_secs: null,
@@ -88,6 +88,13 @@ describe('createNamedCatalog', () => {
 		expect(await c.act(() => api.update())).toBe('Нужен хотя бы один статус вида „Выдан“');
 		api.update.mockRejectedValueOnce(validation('name', 'duplicate'));
 		expect(await c.act(() => api.update())).toBe('Такое название уже есть');
+	});
+
+	it.each(['too_long', 'invalid'])('shows the server explanation for name/%s', async (code) => {
+		const { c, api } = make();
+		const message = 'Проверьте название';
+		api.add.mockRejectedValueOnce(validation('name', code, message));
+		expect(await c.act(() => api.add())).toBe(message);
 	});
 
 	it('reorder keeps the archived at the end and rolls back on a refusal', async () => {

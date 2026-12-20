@@ -30,6 +30,7 @@ export function mistake(e: unknown): string {
 			if (f.code === 'last_issued_status') return ru.statuses.lastIssued;
 			if (f.field === 'name' && f.code === 'duplicate') return ru.statuses.duplicate;
 			if (f.field === 'name' && f.code === 'required') return ru.settings.required;
+			if (f.field === 'name' && (f.code === 'too_long' || f.code === 'invalid')) return f.message;
 		}
 	}
 	return errorMessage(e);

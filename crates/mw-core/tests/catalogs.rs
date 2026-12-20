@@ -770,3 +770,65 @@ async fn changing_status_kind_notifies_order_lists() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn catalog_name_limits_apply_to_new_and_changed_names_only() -> Result<(), CoreError> {
+    use mw_db::entity::status;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    for t in cores().await {
+        let new = |name| NewStatus {
+            name,
+            kind: StatusKind::Open,
+            color: "gray".into(),
+        };
+        let limit = "Я".repeat(100);
+        let status = t.core.create_status(&admin(), new(limit.clone())).await?;
+        let point = t.core.create_service_point(&admin(), &limit).await?;
+        for (name, code) in [("Я".repeat(101), "too_long"), ("а\nб".into(), "invalid")] {
+            let expected = &[("name", code)];
+            assert_validation(
+                t.core.create_status(&admin(), new(name.clone())).await,
+                expected,
+            );
+            assert_validation(t.core.create_service_point(&admin(), &name).await, expected);
+            let rename = StatusPatch {
+                name: Some(name.clone()),
+                ..Default::default()
+            };
+            assert_validation(
+                t.core.update_status(&admin(), status.id, rename).await,
+                expected,
+            );
+            let rename = ServicePointPatch {
+                name: Some(name),
+                ..Default::default()
+            };
+            assert_validation(
+                t.core
+                    .update_service_point(&admin(), point.id, rename)
+                    .await,
+                expected,
+            );
+        }
+
+        // Имя из базы, заполненной до появления ограничения.
+        let old = "Ю".repeat(101);
+        status::ActiveModel {
+            id: Set(status.id),
+            name: Set(old.clone()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        let patch = StatusPatch {
+            name: Some(old.clone()),
+            color: Some("pink".into()),
+            ..Default::default()
+        };
+        let edited = t.core.update_status(&admin(), status.id, patch).await?;
+        assert_eq!(edited.name, old);
+        assert_eq!(edited.color, "pink");
+    }
+    Ok(())
+}

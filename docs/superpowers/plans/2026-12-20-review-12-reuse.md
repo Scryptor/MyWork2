@@ -158,9 +158,9 @@ createOpenOrder(opts: {
 - [x] Тесты: `check_version_reports_the_current_version` в `error.rs`; `order_changed_checks_set_then_order_then_seen` и `check_name_trims_and_finds_duplicates` в `statuses.rs`. Прежний порядок даёт `false` даже при устаревшем `seen`.
 - [x] Шаги 1–3 и проверки: `cargo test -p mw-core --lib`, `cargo test -p mw-core --test catalogs --test users --test clients_merge --test stock --test stock_racks --test stock_categories --test stock_catalog --test devices --test checklists`.
 - [x] Коммит: `Свести сверку версии, порядок и проверку имени к общим функциям`
-- [ ] Тест для шага 4 через `cores()` в `crates/mw-core/tests/catalogs.rs` и `crates/mw-core/tests/users.rs`: 101 знак — `too_long`, перевод строки внутри — `invalid`, смена цвета статуса со старым длинным именем проходит.
-- [ ] Шаг 4, `npx vitest run src/lib/settings/named-catalog.test.ts`.
-- [ ] Коммит: `Ограничить длину имён статусов, точек и ролей`
+- [x] Тест для шага 4 через `cores()` в `crates/mw-core/tests/catalogs.rs` и `crates/mw-core/tests/users.rs`: 101 знак — `too_long`, перевод строки внутри — `invalid`, смена цвета статуса со старым длинным именем проходит.
+- [x] Шаг 4, `npx vitest run src/lib/settings/named-catalog.test.ts`.
+- [x] Коммит: `Ограничить длину имён статусов, точек и ролей`
 
 **Готово, когда** в `crates/mw-core/src` одна `check_version`, одна `check_name` и одна проверка перестановки.
 

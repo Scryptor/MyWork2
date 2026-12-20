@@ -91,16 +91,14 @@ fn is_live_issued(m: &status::Model) -> bool {
     m.kind == StatusKind::Issued.as_str() && !m.archived
 }
 
-/// Имя без пробелов по краям; пустое — `required`, совпавшее с чужим — `duplicate`.
+/// Проверяет новое имя без пробелов по краям и исключает совпадение с чужим.
 pub(crate) fn check_name<'a>(
     name: &str,
     others: impl IntoIterator<Item = (i64, &'a str)>,
     own_id: Option<i64>,
 ) -> Result<String, CoreError> {
     let name = name.trim();
-    if name.is_empty() {
-        return Err(CoreError::Validation(vec![FieldError::required("name")]));
-    }
+    crate::stock::validate_name(name).map_err(|e| CoreError::Validation(vec![e]))?;
     let key = normalize_search(name);
     if others
         .into_iter()

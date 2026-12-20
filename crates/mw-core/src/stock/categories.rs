@@ -128,8 +128,8 @@ async fn load(tx: &DatabaseTransaction, id: i64) -> Result<category::Model, Core
         .ok_or(CoreError::NotFound { entity: ENTITY, id })
 }
 
-/// Общие правила для диалога категории и предварительного распределения.
-pub(super) fn validate_name(name: &str) -> Result<(), FieldError> {
+/// Общие правила для названий категорий, статусов, точек и ролей без пробелов по краям.
+pub(crate) fn validate_name(name: &str) -> Result<(), FieldError> {
     if name.is_empty() {
         return Err(FieldError::new("name", "required"));
     }

@@ -446,3 +446,31 @@ async fn user_tells_whether_it_has_a_password() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn role_name_limits_apply_to_new_and_changed_names() -> Result<(), CoreError> {
+    for t in cores().await {
+        let new = |name| NewRole {
+            name,
+            ..Default::default()
+        };
+        let role = t.core.create_role(&admin(), new("Я".repeat(100))).await?;
+        for (name, code) in [("Я".repeat(101), "too_long"), ("а\nб".into(), "invalid")] {
+            assert_validation(
+                t.core.create_role(&admin(), new(name.clone())).await,
+                &[("name", code)],
+            );
+            let rename = RolePatch {
+                name: Some(name),
+                ..Default::default()
+            };
+            assert_validation(
+                t.core
+                    .update_role(&admin(), role.id, role.version, rename)
+                    .await,
+                &[("name", code)],
+            );
+        }
+    }
+    Ok(())
+}
