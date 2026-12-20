@@ -1679,6 +1679,9 @@ export const ru = {
 		/** The server had the order from an earlier attempt: nothing new was made. */
 		alreadyAccepted: (id: number) => `Заказ № ${id} уже был принят`,
 		accepting: 'Принимаю…',
+		closedElsewhere: 'Черновик приняли или отменили в другой вкладке',
+		changedElsewhere:
+			'Этот черновик приняли или отменили в другой вкладке. Ваши правки остались здесь и станут новым заказом. Фото добавьте заново.',
 		/** «Принять» waits for the photos still on their way. */
 		uploadingPhotos: 'Загружаю фото…',
 		/** «Принять» again is the same attempt (its key): the server does not make a second order. */

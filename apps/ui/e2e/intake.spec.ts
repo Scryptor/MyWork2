@@ -1510,6 +1510,37 @@ test('«Повторить» of a failed upload keeps the limit of ten photos', 
 	expect(await photosOnServer(request, await draftKey(page))).toBe(10);
 });
 
+test('две вкладки принимают разные неисправности из одного черновика', async ({
+	page,
+	context,
+	request
+}) => {
+	const one = uniq('Сломан экран');
+	const two = uniq('Не заряжается');
+	const client = await createClient(request, { full_name: `Клиентова ${uniq('k')}` });
+	await openIntake(page);
+	await nameOf(page).fill(client.full_name);
+	await page.getByRole('option').filter({ hasText: client.full_name }).click();
+	await fillByHand(page, one);
+	const stored = () =>
+		page.evaluate(() => JSON.parse(localStorage.getItem('mw.intake.draft') ?? '{}').malfunction);
+	await expect.poll(stored).toBe(one);
+	const other = await context.newPage();
+	await openOrders(other);
+	await other.keyboard.press('n');
+	await expect(malfunctionOf(other)).toHaveValue(one);
+	await malfunctionOf(other).fill(two);
+	await expect.poll(stored).toBe(two);
+	await acceptOrderOf(page).click();
+	const first = await acceptedNumber(page);
+	await expect(sheetOf(other)).toContainText('Ваши правки остались здесь');
+	await acceptOrderOf(other).click();
+	const second = await acceptedNumber(other);
+	expect(second).not.toBe(first);
+	expect((await fetchOrder(request, first)).malfunction).toBe(one);
+	expect((await fetchOrder(request, second)).malfunction).toBe(two);
+});
+
 test('an order the server already had says «уже был принят», not «Принят»', async ({ page }) => {
 	await openIntake(page);
 	await phoneOf(page).fill(uniqPhone());

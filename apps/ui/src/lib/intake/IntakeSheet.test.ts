@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { ServerInfo } from '$api/ServerInfo';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
+import { setToken, clearToken } from '#lib/api/session.js';
 import { app } from '#lib/app/context.svelte.js';
 import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
@@ -539,6 +540,106 @@ it.each([false, true])(
 		} else {
 			await waitFor(() => expect(draft.deleted).toEqual([draft.path]));
 			expect(draft.sent).not.toHaveBeenCalled();
+		}
+	}
+);
+
+function removeInOtherTab(oldValue: string) {
+	localStorage.removeItem(INTAKE_DRAFT_KEY);
+	window.dispatchEvent(
+		new StorageEvent('storage', { key: INTAKE_DRAFT_KEY, oldValue, newValue: null })
+	);
+}
+const storedDraft = () => JSON.parse(localStorage.getItem(INTAKE_DRAFT_KEY) ?? '{}');
+
+it('другая вкладка приняла заказ после записи наших правок, меняет ключ и оставляет текст и ответы без фото', async () => {
+	const key = newDraftKey();
+	const checklist = {
+		template: {
+			id: 'ports',
+			name: 'Осмотр',
+			items: [{ key: 'one', label: 'USB', group: 'Разъёмы', icon: 'usb' }]
+		},
+		results: [{ key: 'one', status: 'defect', note: 'Люфт' }],
+		note: 'Без кабеля',
+		photos: [{ attachment_id: 7, description: 'Порт', x: 0, y: 0, width: 1, height: 1 }],
+		published_template_id: 'template'
+	};
+	await openIntake(true, true, true, undefined, { key, checklist });
+	const first = localStorage.getItem(INTAKE_DRAFT_KEY)!;
+	const field = screen.getByRole('textbox', { name: /^Неисправность/ });
+	await fireEvent.input(field, { target: { value: 'Сломан порт' } });
+	await waitFor(() => expect(storedDraft().malfunction).toBe('Сломан порт'));
+	const removed = vi.fn();
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method === 'DELETE') removed(url);
+		return Response.json([]);
+	});
+	removeInOtherTab(first);
+	await tick();
+	expect(field).toHaveValue('Сломан порт');
+	expect(screen.getByRole('alert')).toHaveTextContent('Ваши правки остались здесь');
+	await waitFor(() => expect(storedDraft().key).toBeTruthy());
+	expect(storedDraft().key).not.toBe(key);
+	expect(storedDraft().checklist).toMatchObject({
+		results: checklist.results,
+		note: checklist.note,
+		photos: []
+	});
+	expect(storedDraft().checklist.published_template_id).toBeUndefined();
+	expect(removed).not.toHaveBeenCalled();
+});
+
+it('другая вкладка закрывает неизменённую форму, даже если приняла более новый текст', async () => {
+	await openIntake(true, true, true, undefined, { key: newDraftKey() });
+	removeInOtherTab(JSON.stringify({ ...storedDraft(), malfunction: 'Новее' }));
+	await tick();
+	expect(intake.isOpen).toBe(false);
+	expect(localStorage.getItem(INTAKE_DRAFT_KEY)).toBeNull();
+});
+
+it.each(['токен', 'попытка'])(
+	'другая вкладка не меняет форму при особом состоянии — %s',
+	async (kind) => {
+		const key = newDraftKey();
+		await openIntake(true, true, true, undefined, {
+			key,
+			attempt: kind === 'попытка' ? '{}' : null
+		});
+		try {
+			if (kind === 'токен') setToken('next', false, 2);
+			removeInOtherTab(JSON.stringify(storedDraft()));
+			await tick();
+			expect(intake.isOpen).toBe(true);
+			expect(localStorage.getItem(INTAKE_DRAFT_KEY)).toBeNull();
+		} finally {
+			clearToken();
+		}
+	}
+);
+
+it.each([false, true])(
+	'отмена передаёт соседней вкладке свою форму и сохраняет чужой черновик, другой ключ — %s',
+	async (other) => {
+		await openIntake(true, true, true, undefined, { key: newDraftKey() });
+		const own = storedDraft();
+		const another = { ...own, key: other ? newDraftKey() : own.key, malfunction: 'Чужая правка' };
+		localStorage.setItem(INTAKE_DRAFT_KEY, JSON.stringify(another));
+		const deleted: string[] = [];
+		const original = Storage.prototype.removeItem;
+		const spy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+			this: Storage,
+			key
+		) {
+			if (key === INTAKE_DRAFT_KEY) deleted.push(storedDraft().malfunction);
+			original.call(this, key);
+		});
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+			if (other) expect(storedDraft()).toEqual(another);
+			else expect(deleted).toEqual(['Нет звука']);
+		} finally {
+			spy.mockRestore();
 		}
 	}
 );

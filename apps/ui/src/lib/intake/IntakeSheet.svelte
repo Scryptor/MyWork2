@@ -23,6 +23,7 @@
 	import { tick, untrack } from 'svelte';
 	import { on } from 'svelte/events';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
+	import { getToken } from '#lib/api/session.js';
 	import {
 		formatDay,
 		formatTime,
@@ -309,6 +310,8 @@
 
 	// The draft is written a moment after the last change; closing writes it at once.
 	let written = '';
+	let opened = '';
+	let openingToken: string | null = null;
 	let unsaved: string | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -361,6 +364,8 @@
 		// В черновике или настройках мог остаться другой мастер.
 		if (!canAssignMaster && next.masterId !== app.me.user_id) next.masterId = null;
 		written = JSON.stringify(next);
+		opened = written;
+		openingToken = getToken();
 		draft = next;
 		rememberDevice();
 		attempted = false;
@@ -465,15 +470,19 @@
 
 	/** The draft becomes another one (another client, an attempt the server refuses): a new key. */
 	function renew() {
+		draft.checklist = null;
+		draft.templateChange = null;
+		printChecklist = false;
+		stickerOverride = undefined;
+		changeKey();
+	}
+
+	function changeKey() {
 		const old = draft.key;
 		// An accepted draft's photos are the order's; an attempt without an answer may still take them.
 		if (photosMayBeOrders(draft)) settled.add(old);
 		release(old);
 		draft.key = newDraftKey();
-		draft.checklist = null;
-		draft.templateChange = null;
-		printChecklist = false;
-		stickerOverride = undefined;
 		draft.attempt = null;
 		draft.acceptedAs = null;
 		photosOf(draft.key);
@@ -558,11 +567,47 @@
 		written = unsaved;
 		unsaved = null;
 	}
-	function discard() {
+	function cancelFlush() {
 		clearTimeout(saveTimer);
 		unsaved = null;
 		written = '';
+	}
+	function discard() {
+		cancelFlush();
+		if (storedKey(readStorage(INTAKE_DRAFT_KEY)) !== draft.key) return;
+		// В oldValue соседняя вкладка должна получить принятый текст, даже если последней писала она.
+		writeStorage(INTAKE_DRAFT_KEY, JSON.stringify(draft));
 		removeStorage(INTAKE_DRAFT_KEY);
+	}
+
+	function onStorage(event: StorageEvent) {
+		if (
+			!intake.isOpen ||
+			event.key !== INTAKE_DRAFT_KEY ||
+			event.newValue !== null ||
+			storedKey(event.oldValue) !== draft.key ||
+			draft.attempt !== null ||
+			draft.acceptedAs ||
+			intake.submitting ||
+			getToken() !== openingToken
+		)
+			return;
+		const other = parseDraft(event.oldValue, app.settings, app.statuses);
+		cancelFlush();
+		settled.add(draft.key);
+		if (JSON.stringify(draft) === opened || attemptOf(draft) === attemptOf(other)) {
+			intake.close();
+			toast.show({ message: t.closedElsewhere });
+			return;
+		}
+		// Фото и опубликованный шаблон могли уже перейти к заказу в соседней вкладке.
+		if (draft.checklist) {
+			draft.checklist.photos = [];
+			delete draft.checklist.published_template_id;
+		}
+		changeKey();
+		keep();
+		showError(t.changedElsewhere);
 	}
 	/**
 	 * The answer to an order sent before Esc came when the sheet was closed, or closed and opened again.
@@ -594,8 +639,10 @@
 	}
 	$effect(() => {
 		window.addEventListener('pagehide', flush);
+		window.addEventListener('storage', onStorage);
 		return () => {
 			window.removeEventListener('pagehide', flush);
+			window.removeEventListener('storage', onStorage);
 			flush();
 		};
 	});

@@ -444,7 +444,7 @@ export function prepareTemplatePublication(draft: IntakeDraft, allowed: boolean)
 export function lateAnswer(
 	now: IntakeDraft,
 	sent: IntakeDraft,
-	replayedOrder: Pick<Order, 'received_at' | 'created_at'> | null
+	replayedOrder: Order | null
 ): 'close' | 'mark' | 'other' {
 	// A repeat of «Принять» after no answer, of a draft changed since the first attempt: the order is
 	// that of the first one, without the changes — marked, not closed.
@@ -477,21 +477,62 @@ export function photosMayBeOrders(d: IntakeDraft): boolean {
 	return d.acceptedAs !== null || d.attempt !== null;
 }
 
+/** Повтор из другой вкладки. В заказе нет исходных полей нового клиента и текста гарантии. */
+function sameAsOrder(d: IntakeDraft, order: Order): boolean {
+	const form = toNewOrder(d, null, true);
+	if ('existing' in form.client && form.client.existing !== order.client_id) return false;
+	if (form.status_id !== null && form.status_id !== order.status_id) return false;
+	if ((form.partner_order_number ?? '').trim() !== (order.partner_order_number ?? '').trim())
+		return false;
+	// Пустая строка означает, что клиент принёс деталь без уточнения.
+	if (form.client_part?.trim() !== order.client_part?.trim()) return false;
+	for (const key of [
+		'device_type',
+		'brand',
+		'model',
+		'serial',
+		'color',
+		'device_password',
+		'device_pattern',
+		'completeness',
+		'device_condition',
+		'malfunction',
+		'internal_comment'
+	] as const) {
+		if (form[key].trim() !== order[key]?.trim()) return false;
+	}
+	for (const key of ['master_user_id', 'estimate_from', 'estimate_to', 'prepayment'] as const) {
+		if (form[key] !== order[key]) return false;
+	}
+	if (form.checklist?.note.trim() !== order.checklist?.note.trim()) return false;
+	const results = form.checklist?.results ?? [];
+	const saved = order.checklist?.results ?? [];
+	return (
+		results.length === saved.length &&
+		results.every((item, i) => {
+			const other = saved[i];
+			return (
+				other?.key === item.key &&
+				other.status === item.status &&
+				other.note.trim() === item.note.trim()
+			);
+		})
+	);
+}
+
 /**
  * «Принять» got its order back. `close`: the order is the draft as it is. `keep`: the order was made by
  * an earlier attempt of this key and the draft was changed since, so the changes are not in it — the
  * sheet stays and says so.
  */
-export function acceptedAnswer(
-	d: IntakeDraft,
-	replayedOrder: Pick<Order, 'received_at' | 'created_at'> | null
-): 'close' | 'keep' {
+export function acceptedAnswer(d: IntakeDraft, replayedOrder: Order | null): 'close' | 'keep' {
 	// После обрыва связи первая попытка могла не дойти до сервера.
 	if (replayedOrder === null) return 'close';
 	// После нескольких обрывов заказ мог создать любой из повторов, а в черновике остался первый.
 	// В режиме «Сейчас» сервер ставит время создания, даже если ответ пришёл на другой день.
 	if ((d.receivedAt ?? replayedOrder.created_at) !== replayedOrder.received_at) return 'keep';
-	return d.attempt !== null && d.attempt !== attemptOf(d) ? 'keep' : 'close';
+	if (d.attempt === null) return sameAsOrder(d, replayedOrder) ? 'close' : 'keep';
+	return d.attempt !== attemptOf(d) ? 'keep' : 'close';
 }
 
 /** The client an attempt was sent for: an existing one or the fields of a new one. */

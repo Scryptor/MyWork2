@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { Status } from '$api/Status';
-import { device, item, STATUSES } from '#lib/app/fixtures.test-helper.js';
+import { device, item, order, STATUSES } from '#lib/app/fixtures.test-helper.js';
 import {
 	acceptedAnswer,
 	applyDevice,
@@ -37,7 +37,6 @@ import {
 	type IntakeDraft
 } from './draft.js';
 
-const replay = { received_at: '2026-12-14T19:50:15', created_at: '2026-12-14T19:50:15' };
 const SETTINGS: AppSettings = {
 	currency_symbol: '₽',
 	master_percent: 40,
@@ -94,6 +93,51 @@ const filled = (over: Partial<IntakeDraft> = {}): IntakeDraft => ({
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Every new draft has a key of its own: compare the rest. */
 const sansKey = (d: IntakeDraft) => ({ ...d, key: '' });
+
+function replayOf(d: IntakeDraft) {
+	const form = toNewOrder(d, null);
+	return order(7, {
+		...form,
+		device: null,
+		client_id: d.clientId ?? 5,
+		status_id: form.status_id ?? 1,
+		received_at: d.receivedAt ?? '2026-12-14T19:50:15',
+		created_at: '2026-12-14T19:50:15'
+	});
+}
+const replay = replayOf(filled());
+
+it('повтор без прежней попытки сравнивает содержимое с заказом', () => {
+	const original = filled({
+		model: 'M-1',
+		clientId: 7,
+		checklist: {
+			template: {
+				id: 'ports',
+				name: 'Осмотр',
+				items: [{ key: 'one', label: 'USB', group: 'Разъёмы', icon: 'usb' }]
+			},
+			results: [{ key: 'one', status: 'defect', note: 'Люфт' }],
+			note: 'Без кабеля',
+			photos: []
+		}
+	});
+	const saved = replayOf(original);
+	expect(acceptedAnswer({ ...original, model: ' M-1 ' }, saved)).toBe('close');
+	for (const change of [
+		{ model: 'M-2' },
+		{ malfunction: 'Другая' },
+		{ clientId: 11 },
+		{ clientPart: '' },
+		{ prepayment: 77 },
+		{ checklist: null },
+		{ checklist: { ...original.checklist!, note: 'С кабелем' } }
+	]) {
+		const changed = { ...original, ...change };
+		expect(acceptedAnswer(changed, saved)).toBe('keep');
+		expect(lateAnswer(structuredClone(changed), changed, saved)).toBe('mark');
+	}
+});
 
 afterEach(() => vi.unstubAllGlobals());
 
