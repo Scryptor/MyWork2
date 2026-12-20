@@ -711,7 +711,7 @@ async fn prepare(data_dir: &Path, marker: &Marker, staging: &Path) -> Result<Str
     let scope = if marker.sha256.is_some() {
         Scope::package(marker.copy.includes_workfiles)
     } else {
-        Scope::live(marker.copy.includes_workfiles)
+        Scope::stored(marker.copy.includes_workfiles)
     };
     tokio::task::spawn_blocking(move || copy_into_staging(&src, &dst, scope))
         .await

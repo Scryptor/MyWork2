@@ -1450,3 +1450,57 @@ async fn restored_cash_keeps_refund_reversal_and_replay_keys() -> Result<(), Cor
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn regular_copies_keep_accepted_order_files_left_in_drafts() -> Result<(), CoreError> {
+    use mw_core::{ImportMode, ImportedLegacyRow, LegacyTarget};
+    use std::fs;
+    for kind in [BackupKind::Auto, BackupKind::Manual] {
+        for env in envs().await {
+            let (core, db) = env.open().await;
+            if !env.sqlite() {
+                assert!(matches!(
+                    core.create_backup(&admin(), kind).await,
+                    Err(CoreError::Unavailable(PG_REASON))
+                ));
+                continue;
+            }
+            let saved = "attachments/drafts/k/a.jpg";
+            let unsaved = "attachments/drafts/k/unsaved.jpg";
+            fs::create_dir_all(env.data.join("attachments/drafts/k")).unwrap();
+            fs::write(env.data.join(saved), b"saved").unwrap();
+            fs::write(env.data.join(unsaved), b"private").unwrap();
+            let mut bundle = sample_bundle();
+            bundle.legacy_rows.push(ImportedLegacyRow {
+                source: "ClientFiles".into(),
+                source_key: "ClientFiles/1/5/a.jpg".into(),
+                target: Some(LegacyTarget::Order(5)),
+                raw: serde_json::json!({"stored_as":saved,"size":5}),
+            });
+            core.import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+                .await?;
+            let copy = core.create_backup(&admin(), kind).await?;
+            let dir = env.backups().join(&copy.name);
+            assert!(dir.join(saved).is_file(), "{kind:?}");
+            assert_eq!(fs::read(dir.join(saved)).unwrap(), b"saved");
+            assert!(!dir.join(unsaved).exists());
+            assert_eq!((copy.files, copy.files_bytes), (0, 0));
+            assert!(!dir.join("mywork.db-wal").exists());
+            assert!(!dir.join("mywork.db-shm").exists());
+            fs::write(env.data.join(saved), b"later").unwrap();
+            core.request_restore(&admin(), &copy.name).await?;
+            close(core, db).await;
+            let result = apply_pending_restore(&env.data).await.unwrap().unwrap();
+            assert!(result.ok);
+            assert_eq!(fs::read(env.data.join(saved)).unwrap(), b"saved");
+            assert!(!env.data.join(unsaved).exists());
+            let (core, db) = env.open().await;
+            core.request_restore(&admin(), &result.safety.unwrap())
+                .await?;
+            close(core, db).await;
+            assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+            assert_eq!(fs::read(env.data.join(saved)).unwrap(), b"later");
+        }
+    }
+    Ok(())
+}

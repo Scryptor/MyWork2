@@ -10,31 +10,68 @@ use tokio_util::sync::CancellationToken;
 use super::{store, tree};
 use crate::CoreError;
 
-/// После сбоя перемещения файл принятого заказа может остаться в drafts.
-/// Сохраняем только перечисленные в базе файлы, не соседние черновики.
-pub(crate) async fn retained_files(db: &impl ConnectionTrait) -> Result<Vec<String>, CoreError> {
+/// Пока создавалась копия базы, принятый заказ мог переехать из drafts в orders.
+pub(crate) struct Retained {
+    path: String,
+    moved: String,
+}
+
+pub(crate) async fn retained_files(db: &impl ConnectionTrait) -> Result<Vec<Retained>, CoreError> {
+    use attachment::Column as A;
+    // Читаем только столбцы, имеющиеся и в прежних версиях базы.
     let rows = attachment::Entity::find()
-        .filter(attachment::Column::OrderId.is_not_null())
-        .filter(attachment::Column::Path.starts_with("attachments/drafts/"))
+        .select_only()
+        .column(A::OrderId)
+        .column(A::Path)
+        .column(A::ThumbPath)
+        .filter(A::OrderId.is_not_null())
+        .filter(A::Path.starts_with("attachments/drafts/"))
+        .into_tuple::<(i64, String, Option<String>)>()
         .all(db)
         .await?;
-    Ok(rows
-        .into_iter()
-        .flat_map(|m| std::iter::once(m.path).chain(m.thumb_path))
-        .collect())
+    let mut files = Vec::with_capacity(rows.len());
+    for (id, path, thumb) in rows {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let moved = format!("attachments/orders/{id}/{name}");
+        if let Some(path) = thumb {
+            files.push(Retained {
+                path,
+                moved: store::thumb_rel(&moved),
+            });
+        }
+        files.push(Retained { path, moved });
+    }
+    Ok(files)
+}
+
+/// Проверяем каждую папку, включая корень вложений. Исчезнувший путь допустим,
+/// символическая ссылка никогда не заменяет файл или папку.
+fn regular_file(root: &Path, file: &Path) -> std::io::Result<bool> {
+    use std::io::{Error, ErrorKind};
+    let mut path = root.to_path_buf();
+    for part in file.strip_prefix(root).map_err(Error::other)?.components() {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if (path == file && meta.is_file()) || (path != file && meta.is_dir()) => {}
+            Ok(_) => return Err(Error::other("Недопустимый путь сохранённого вложения")),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn copy_retained(
     source: &Path,
     target: &Path,
-    paths: &[String],
+    paths: &[Retained],
     stats: &mut tree::TreeStats,
 ) -> std::io::Result<()> {
     use std::{fs, io::Error};
     let invalid = || Error::other("не удалось проверить сохранённое вложение в черновиках");
-    for relative in paths {
-        let from = store::resolve(source, relative).ok_or_else(invalid)?;
-        let to = store::resolve(target, relative).ok_or_else(invalid)?;
+    for saved in paths {
+        let from = store::resolve(source, &saved.path).ok_or_else(invalid)?;
+        let to = store::resolve(target, &saved.path).ok_or_else(invalid)?;
         let draft = from.parent().ok_or_else(invalid)?;
         let drafts = source.join("attachments/drafts");
         if draft.parent() != Some(&*drafts)
@@ -42,18 +79,19 @@ pub(crate) fn copy_retained(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(super::valid_key)
-            || !fs::symlink_metadata(&drafts)?.is_dir()
-            || !fs::symlink_metadata(draft)?.is_dir()
         {
             return Err(invalid());
         }
-        // Отсутствие оригинала обнаружит verify_references. Превью можно создать заново.
-        if !from.try_exists()? {
-            continue;
-        }
-        if !fs::symlink_metadata(&from)?.is_file() {
-            return Err(invalid());
-        }
+        let from = if regular_file(source, &from)? {
+            from
+        } else {
+            let moved = store::resolve(source, &saved.moved).ok_or_else(invalid)?;
+            if !regular_file(source, &moved)? {
+                // Отсутствие оригинала обнаружит сверка со снимком. Превью можно создать заново.
+                continue;
+            }
+            moved
+        };
         fs::create_dir_all(to.parent().ok_or_else(invalid)?)?;
         let size = fs::copy(&from, &to)?;
         if tree::file_digest(&from)? != tree::file_digest(&to)? {
@@ -142,4 +180,34 @@ pub(crate) async fn verify_references(
         .map_err(|_| CoreError::Internal("Проверка файлов прервана".into()))??;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_file_moved_out_of_drafts_is_taken_from_the_order_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let target = root.path().join("copy");
+        let path = "attachments/drafts/k/a.jpg";
+        let moved = "attachments/orders/7/a.jpg";
+        fs::create_dir_all(data.join("attachments/orders/7")).unwrap();
+        fs::write(data.join(moved), b"saved").unwrap();
+        let mut stats = tree::TreeStats::default();
+        copy_retained(
+            &data,
+            &target,
+            &[Retained {
+                path: path.to_owned(),
+                moved: moved.to_owned(),
+            }],
+            &mut stats,
+        )
+        .unwrap();
+        assert_eq!(fs::read(target.join(path)).unwrap(), b"saved");
+        assert_eq!((stats.files, stats.bytes), (1, 5));
+    }
 }

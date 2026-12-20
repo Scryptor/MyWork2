@@ -28,12 +28,12 @@
 
 **Не менять:** `write_safety_manifest` и `check_snapshot` — счёт по `Scope::live` остаётся. Повторный перенос файлов из `drafts` в этой задаче не нужен.
 
-- [ ] Тест: `crates/mw-core/tests/backups_restore.rs`, `regular_copies_keep_accepted_order_files_left_in_drafts`. Данные создать, как в `copies_only_saved_order_files_left_behind_in_drafts` из `crates/mw-core/tests/transfer.rs`: строка с `attachments/drafts/k/a.jpg`, рядом `unsaved.jpg` без строки. Для `Auto` и `Manual` в копии есть `a.jpg`, нет `unsaved.jpg`, `files` равно 0. После восстановления `a.jpg` на месте с прежним содержимым. Затем восстановить страховочную копию: `a.jpg` снова на месте. До исправления падает на первой проверке.
-- [ ] Тест: модуль `tests` в `crates/mw-core/src/attachments/transfer.rs`, `a_file_moved_out_of_drafts_is_taken_from_the_order_folder`: папки черновика уже нет, файл лежит в `orders/7`, в копии он появляется по пути из `drafts`.
-- [ ] Исправление: `open_copy`, `Retained` и новый порядок `build_snapshot`.
-- [ ] Исправление: `Scope::stored` и восстановление.
-- [ ] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --lib attachments`, `cargo test -p mw-core --test backups --test backups_restore --test transfer`, `cargo test -p mw-legacy --test import`.
-- [ ] Коммит: `Сохранять в обычных копиях фото заказов, оставшиеся в папке черновиков`
+- [x] Тест: `crates/mw-core/tests/backups_restore.rs`, `regular_copies_keep_accepted_order_files_left_in_drafts`. Данные создать, как в `copies_only_saved_order_files_left_behind_in_drafts` из `crates/mw-core/tests/transfer.rs`: строка с `attachments/drafts/k/a.jpg`, рядом `unsaved.jpg` без строки. Для `Auto` и `Manual` в копии есть `a.jpg`, нет `unsaved.jpg`, `files` равно 0. После восстановления `a.jpg` на месте с прежним содержимым. Затем восстановить страховочную копию: `a.jpg` снова на месте. До исправления падает на первой проверке.
+- [x] Тест: модуль `tests` в `crates/mw-core/src/attachments/transfer.rs`, `a_file_moved_out_of_drafts_is_taken_from_the_order_folder`: папки черновика уже нет, файл лежит в `orders/7`, в копии он появляется по пути из `drafts`.
+- [x] Исправление: `open_copy`, `Retained` и новый порядок `build_snapshot`.
+- [x] Исправление: `Scope::stored` и восстановление.
+- [x] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --lib attachments`, `cargo test -p mw-core --test backups --test backups_restore --test transfer`, `cargo test -p mw-legacy --test import`.
+- [x] Коммит: `Сохранять в обычных копиях фото заказов, оставшиеся в папке черновиков`
 
 **Готово, когда** фото принятого заказа из `attachments/drafts` есть в автокопии и ручной копии и возвращается на место после восстановления, в том числе из страховочной копии.
 

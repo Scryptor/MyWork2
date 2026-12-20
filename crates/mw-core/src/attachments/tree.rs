@@ -24,7 +24,8 @@ pub(crate) const WORKFILES: &str = "workfiles";
 /// по отдельному выбору, одинаковому при копировании, подсчёте и сверке.
 #[derive(Clone, Copy)]
 pub(crate) struct Scope {
-    working: bool,
+    drafts: bool,
+    import: bool,
     workfiles: bool,
 }
 
@@ -33,21 +34,33 @@ impl Scope {
 
     pub(crate) const fn live(workfiles: bool) -> Self {
         Self {
-            working: true,
+            drafts: false,
+            import: false,
             workfiles,
+        }
+    }
+
+    /// В готовой копии в drafts могут лежать снимки принятых заказов.
+    pub(crate) const fn stored(workfiles: bool) -> Self {
+        Self {
+            drafts: true,
+            ..Self::live(workfiles)
         }
     }
 
     pub(crate) const fn package(workfiles: bool) -> Self {
         Self {
-            working: false,
+            drafts: true,
+            import: true,
             workfiles,
         }
     }
 
     fn skips(self, name: &str, is_dir: bool) -> bool {
         (!self.workfiles && name.eq_ignore_ascii_case(WORKFILES))
-            || (self.working && is_dir && (name == DRAFTS_DIR || name.starts_with(".import-")))
+            || (is_dir
+                && ((!self.drafts && name == DRAFTS_DIR)
+                    || (!self.import && name.starts_with(".import-"))))
             || (!is_dir && name == ".DS_Store")
     }
 }

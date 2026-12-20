@@ -785,3 +785,35 @@ async fn device_migration_keeps_even_identical_orders_separate() {
         mw_db::transfer::check_schema(&db).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn open_copy_neither_creates_nor_changes_the_database() {
+    for (backend, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("копия #1.db");
+        if backend != "sqlite" {
+            assert!(mw_db::backup::vacuum_into(&db, &path).await.is_err());
+            continue;
+        }
+        assert!(mw_db::backup::open_copy(&path).await.is_err());
+        assert!(!path.exists());
+        // VACUUM INTO для базы в памяти не создаёт файл.
+        let live = tempfile::tempdir().unwrap();
+        let db = mw_db::connect(&mw_db::sqlite_url(&live.path().join("live.db")))
+            .await
+            .unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        mw_db::backup::vacuum_into(&db, &path).await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let copy = mw_db::backup::open_copy(&path).await.unwrap();
+        assert_eq!(status::Entity::find().count(&copy).await.unwrap(), 8);
+        assert!(
+            copy.execute_unprepared("PRAGMA user_version=1")
+                .await
+                .is_err()
+        );
+        copy.close().await.unwrap();
+        assert_eq!(before, std::fs::read(&path).unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}

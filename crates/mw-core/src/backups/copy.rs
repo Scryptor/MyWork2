@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BackupCopy, BackupKind, MANIFEST_FILE, PARTIAL_PREFIX};
 use crate::CoreError;
-use crate::attachments::tree::{Scope, copy_tree, digest, file_digest, tree_digest};
+use crate::attachments::tree::{Scope, TreeStats, copy_tree, digest, file_digest, tree_digest};
 
 /// Версия формата описания.
 pub(crate) const MANIFEST_FORMAT: u32 = 1;
@@ -187,6 +187,7 @@ pub(crate) fn remove_dir(path: &Path) {
 }
 
 /// Что нужно, чтобы собрать копию.
+#[derive(Clone)]
 pub(super) struct BuildPlan {
     pub dir: PathBuf,
     pub name: String,
@@ -196,81 +197,91 @@ pub(super) struct BuildPlan {
     pub source: String,
 }
 
-/// Файловая часть копии после снимка базы. Публикация идёт отдельно после проверки вложений.
-/// Ошибка убирает `.partial-…`.
-pub(super) fn stage_copy(
+/// Копируем только файлы, перечисленные в снимке, если они остались в drafts.
+pub(super) fn stage_files(
     plan: &BuildPlan,
     cancel: &CancellationToken,
-    saved: &[String],
-) -> Result<BackupCopy, CoreError> {
+    saved: &[crate::attachments::transfer::Retained],
+) -> std::io::Result<TreeStats> {
     let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
-    let result = (|| {
-        // Копию перед заменой базы или программы делаем независимо. В дальнейшем и она не служит
-        // источником жёстких ссылок для других копий.
-        let link_from = if plan.run.verified() {
-            None
-        } else {
-            list_copies(&plan.dir)?
-                .into_iter()
-                .find(|(path, _, m)| {
-                    m.source == plan.source
-                        && m.kind != BackupKind::BeforeImport
-                        && m.sha256.is_none()
-                        && path.join("attachments").is_dir()
-                })
-                .map(|(path, _, _)| path.join("attachments"))
-        };
-        let includes_workfiles = matches!(plan.run, super::BackupRun::WithWorkfiles);
-        let mut stats = copy_tree(
-            Scope::live(includes_workfiles),
-            &plan.attachments_dir,
-            &partial.join("attachments"),
-            link_from.as_deref(),
-            cancel,
-        )?;
-        let sha256 = if plan.run.verified() {
-            if tree_digest(&plan.attachments_dir, false)?
-                != tree_digest(&partial.join("attachments"), false)?
-            {
-                return Err(std::io::Error::other(
-                    "копия вложений не совпадает с исходными файлами",
-                ));
-            }
-            let source = plan
-                .attachments_dir
-                .parent()
-                .ok_or_else(|| std::io::Error::other("Неверная папка вложений"))?;
-            crate::attachments::transfer::copy_retained(source, &partial, saved, &mut stats)?;
-            Some(Checksums::read(
-                &partial.join("mywork.db"),
-                &partial.join("attachments"),
-            )?)
-        } else {
-            None
-        };
-        let manifest = Manifest {
-            sha256,
-            format: MANIFEST_FORMAT,
-            kind: plan.run.kind(),
-            created_at: plan.at,
-            app_version: mw_domain::product_version().to_owned(),
-            source: plan.source.clone(),
-            database_bytes: std::fs::metadata(partial.join("mywork.db"))?.len(),
-            files: stats.files,
-            files_bytes: stats.bytes,
-            includes_workfiles,
-        };
-        write_manifest(&partial, &manifest)?;
-        Ok::<_, std::io::Error>(manifest.to_copy(&plan.name))
-    })();
-    result.map_err(|e| {
-        remove_dir(&partial);
-        if e.kind() == std::io::ErrorKind::Interrupted {
-            CoreError::Internal("Копия прервана: программа закрывается".to_owned())
-        } else {
-            CoreError::Internal(format!("не удалось сделать копию: {e}"))
-        }
+    // Копию перед заменой базы или программы делаем независимо. В дальнейшем и она не служит
+    // источником жёстких ссылок для других копий.
+    let link_from = if plan.run.verified() {
+        None
+    } else {
+        list_copies(&plan.dir)?
+            .into_iter()
+            .find(|(path, _, m)| {
+                m.source == plan.source
+                    && m.kind != BackupKind::BeforeImport
+                    && m.sha256.is_none()
+                    && path.join("attachments").is_dir()
+            })
+            .map(|(path, _, _)| path.join("attachments"))
+    };
+    let includes_workfiles = matches!(plan.run, super::BackupRun::WithWorkfiles);
+    let stats = copy_tree(
+        Scope::live(includes_workfiles),
+        &plan.attachments_dir,
+        &partial.join("attachments"),
+        link_from.as_deref(),
+        cancel,
+    )?;
+    if plan.run.verified()
+        && tree_digest(&plan.attachments_dir, false)?
+            != tree_digest(&partial.join("attachments"), false)?
+    {
+        return Err(std::io::Error::other(
+            "копия вложений не совпадает с исходными файлами",
+        ));
+    }
+    let source = plan
+        .attachments_dir
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Неверная папка вложений"))?;
+    // У обычной копии счётчики должны по-прежнему совпадать с обходом без drafts.
+    let mut with_drafts = stats;
+    crate::attachments::transfer::copy_retained(source, &partial, saved, &mut with_drafts)?;
+    Ok(if plan.run.verified() {
+        with_drafts
+    } else {
+        stats
     })
+}
+
+pub(super) fn describe(plan: &BuildPlan, stats: TreeStats) -> std::io::Result<BackupCopy> {
+    let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
+    let includes_workfiles = matches!(plan.run, super::BackupRun::WithWorkfiles);
+    let sha256 = if plan.run.verified() {
+        Some(Checksums::read(
+            &partial.join("mywork.db"),
+            &partial.join("attachments"),
+        )?)
+    } else {
+        None
+    };
+    let manifest = Manifest {
+        sha256,
+        format: MANIFEST_FORMAT,
+        kind: plan.run.kind(),
+        created_at: plan.at,
+        app_version: mw_domain::product_version().to_owned(),
+        source: plan.source.clone(),
+        database_bytes: std::fs::metadata(partial.join("mywork.db"))?.len(),
+        files: stats.files,
+        files_bytes: stats.bytes,
+        includes_workfiles,
+    };
+    write_manifest(&partial, &manifest)?;
+    Ok(manifest.to_copy(&plan.name))
+}
+
+pub(super) fn failure(e: std::io::Error) -> CoreError {
+    if e.kind() == std::io::ErrorKind::Interrupted {
+        CoreError::Internal("Копия прервана: программа закрывается".to_owned())
+    } else {
+        CoreError::Internal(format!("не удалось сделать копию: {e}"))
+    }
 }
 
 /// Оставляет `keep` последних автокопий этой папки данных; остальное не трогает. Копию, которая ждёт

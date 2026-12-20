@@ -34,6 +34,22 @@ pub async fn vacuum_into(db: &DatabaseConnection, path: &Path) -> Result<(), DbE
     Ok(())
 }
 
+/// Чтение снимка без создания файла, миграций и переключения журнала на WAL.
+pub async fn open_copy(path: &Path) -> Result<DatabaseConnection, DbErr> {
+    use sea_orm::sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(false)
+        .read_only(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .map_err(|e| DbErr::Custom(format!("не удалось открыть снимок базы: {e}")))?;
+    Ok(pool.into())
+}
+
 /// Что нашлось в файле копии базы.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyCheck {

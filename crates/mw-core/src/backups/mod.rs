@@ -707,84 +707,80 @@ impl Core {
         cancel: tokio_util::sync::CancellationToken,
         import_tx: Option<&DatabaseTransaction>,
     ) -> Result<BackupCopy, CoreError> {
-        let update = matches!(plan.run, BackupRun::BeforeUpdate);
-        let saved = match import_tx {
-            Some(tx) => crate::attachments::transfer::retained_files(tx).await?,
-            None if update => crate::attachments::transfer::retained_files(&self.db).await?,
-            None => Vec::new(),
-        };
         let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
-        let db_path = partial.join("mywork.db");
         std::fs::create_dir_all(&plan.dir)
             .and_then(|()| std::fs::create_dir(&partial))
             .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копии: {e}")))?;
-        if let Err(e) =
-            copy::write_synced(&partial.join(copy::PARTIAL_SOURCE), plan.source.as_bytes())
-        {
+        let result = self.stage_snapshot(plan, cancel, import_tx, &partial).await;
+        if result.is_err() {
             copy::remove_dir(&partial);
-            return Err(CoreError::Internal(format!(
-                "не удалось пометить папку копии: {e}"
-            )));
         }
+        result
+    }
+
+    async fn stage_snapshot(
+        &self,
+        plan: copy::BuildPlan,
+        cancel: tokio_util::sync::CancellationToken,
+        import_tx: Option<&DatabaseTransaction>,
+        partial: &Path,
+    ) -> Result<BackupCopy, CoreError> {
+        use crate::attachments::transfer;
+        let db_path = partial.join("mywork.db");
+        copy::write_synced(&partial.join(copy::PARTIAL_SOURCE), plan.source.as_bytes())
+            .map_err(|e| CoreError::Internal(format!("не удалось пометить папку копии: {e}")))?;
         let postgres =
             import_tx.filter(|_| self.db.get_database_backend() == DatabaseBackend::Postgres);
-        let snapshot = match postgres {
-            Some(tx) => {
-                // Уже держим блокировку писателя до окончания импорта. Вторую брать нельзя.
-                self.export_sqlite(tx, &db_path).await
-            }
+        match postgres {
+            // До окончания импорта уже держим блокировку писателя. Вторую брать нельзя.
+            Some(tx) => self.export_sqlite(tx, &db_path).await,
             None => mw_db::backup::vacuum_into(&self.db, &db_path)
                 .await
                 .map_err(CoreError::from),
-        };
-        if let Err(e) = snapshot {
-            copy::remove_dir(&partial);
-            return Err(CoreError::Internal(format!(
-                "не удалось сделать копию базы: {e}"
-            )));
         }
+        .map_err(|e| CoreError::Internal(format!("не удалось сделать копию базы: {e}")))?;
         if plan.run.kind() == BackupKind::BeforeImport
             && restore::check_base(&db_path).await.is_err()
         {
-            copy::remove_dir(&partial);
             return Err(CoreError::Internal(
                 "Копия базы перед импортом не прошла проверку".into(),
             ));
         }
+        let update = matches!(plan.run, BackupRun::BeforeUpdate);
         let dest = plan.dir.join(&plan.name);
-        let copy = tokio::task::spawn_blocking(move || copy::stage_copy(&plan, &cancel, &saved))
+        let snapshot = mw_db::backup::open_copy(&db_path).await?;
+        let staged = async {
+            let saved = transfer::retained_files(&snapshot).await?;
+            let files = plan.clone();
+            let stats =
+                tokio::task::spawn_blocking(move || copy::stage_files(&files, &cancel, &saved))
+                    .await
+                    .map_err(|e| CoreError::Internal(e.to_string()))?
+                    .map_err(copy::failure)?;
+            if let Some(tx) = postgres {
+                transfer::verify_references(tx, partial).await?;
+            }
+            if update {
+                transfer::verify_references(&self.db, partial).await?;
+            }
+            Ok::<_, CoreError>(stats)
+        }
+        .await;
+        // На Windows открытый файл не даст убрать или опубликовать папку.
+        snapshot.close().await?;
+        let stats = staged?;
+        let copy = tokio::task::spawn_blocking(move || copy::describe(&plan, stats))
             .await
-            .map_err(|e| CoreError::Internal(e.to_string()))??;
-        if let Some(tx) = postgres
-            && let Err(error) = crate::attachments::transfer::verify_references(tx, &partial).await
-        {
-            copy::remove_dir(&partial);
-            return Err(error);
+            .map_err(|e| CoreError::Internal(e.to_string()))?
+            .map_err(copy::failure)?;
+        if update && restore::check_copy(partial).await.is_err() {
+            return Err(CoreError::Unavailable(
+                "Копия перед обновлением не прошла проверку",
+            ));
         }
-        // Пока папка скрыта, проверяем тот же пакет, который прочитает восстановление.
-        // Контрольные суммы сами по себе не обнаружат, что уже в оригинале не хватало файла.
-        if update {
-            if restore::check_copy(&partial).await.is_err() {
-                copy::remove_dir(&partial);
-                return Err(CoreError::Unavailable(
-                    "Копия перед обновлением не прошла проверку",
-                ));
-            }
-            if let Err(error) =
-                crate::attachments::transfer::verify_references(&self.db, &partial).await
-            {
-                copy::remove_dir(&partial);
-                return Err(error);
-            }
-        }
-        if let Err(error) = std::fs::remove_file(partial.join(copy::PARTIAL_SOURCE))
-            .and_then(|()| std::fs::rename(&partial, dest))
-        {
-            copy::remove_dir(&partial);
-            return Err(CoreError::Internal(format!(
-                "не удалось завершить копию: {error}"
-            )));
-        }
+        std::fs::remove_file(partial.join(copy::PARTIAL_SOURCE))
+            .and_then(|()| std::fs::rename(partial, dest))
+            .map_err(|error| CoreError::Internal(format!("не удалось завершить копию: {error}")))?;
         Ok(copy)
     }
 
