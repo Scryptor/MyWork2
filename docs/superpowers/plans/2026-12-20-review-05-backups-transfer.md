@@ -281,9 +281,9 @@
 
 В модуле `tests` файла `transfer.rs` — помощник `column_differences(db) -> Result<Vec<String>, DbErr>`. Для каждой таблицы из `tables()` он сравнивает множества имён: `pragma_table_info` в SQLite, `information_schema.columns` с `table_schema = current_schema()` в PostgreSQL. Расхождения возвращает как `таблица.столбец`.
 
-- [ ] Тест: `every_column_of_the_schema_is_in_the_models` через `crate::testing::all_backends()`. После миграций список пуст. После `ALTER TABLE orders ADD COLUMN extra_data TEXT` он равен `["orders.extra_data"]`. Вторая часть доказывает, что проверка ловит ошибку.
-- [ ] Проверки: `cargo test -p mw-db --lib transfer` с `MW_TEST_PG_URL`.
-- [ ] Коммит: `Проверять, что перенос базы знает все столбцы схемы`
+- [x] Тест: `every_column_of_the_schema_is_in_the_models` через `crate::testing::all_backends()`. После миграций список пуст. После `ALTER TABLE orders ADD COLUMN extra_data TEXT` он равен `["orders.extra_data"]`. Вторая часть доказывает, что проверка ловит ошибку.
+- [x] Проверки: `cargo test -p mw-db --lib transfer` с `MW_TEST_PG_URL`.
+- [x] Коммит: `Проверять, что перенос базы знает все столбцы схемы`
 
 **Готово, когда** столбец, добавленный миграцией без правки модели, останавливает тесты с именем таблицы и столбца.
 

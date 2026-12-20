@@ -317,3 +317,57 @@ async fn set_last_id(db: &DatabaseTransaction, table: &str, last: i64) -> Result
     db.execute_unprepared(&sql).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::all_backends;
+
+    async fn column_differences(db: &impl ConnectionTrait) -> Result<Vec<String>, DbErr> {
+        let backend = db.get_database_backend();
+        let mut differences = Vec::new();
+        for table in tables() {
+            let sql = match backend {
+                DbBackend::Sqlite => "SELECT name FROM pragma_table_info(?)",
+                DbBackend::Postgres => {
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1"
+                }
+                _ => return Err(DbErr::Custom("СУБД не поддерживается".into())),
+            };
+            let actual = db
+                .query_all_raw(Statement::from_sql_and_values(
+                    backend,
+                    sql,
+                    [table.name.into()],
+                ))
+                .await?
+                .into_iter()
+                .map(|r| r.try_get_by_index::<String>(0))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let model = table.columns.into_iter().map(str::to_owned).collect();
+            for name in actual.symmetric_difference(&model) {
+                differences.push(format!("{}.{name}", table.name));
+            }
+        }
+        Ok(differences)
+    }
+
+    #[tokio::test]
+    async fn every_column_of_the_schema_is_in_the_models() -> Result<(), DbErr> {
+        for (label, db) in all_backends().await {
+            assert_eq!(
+                column_differences(&db).await?,
+                Vec::<String>::new(),
+                "{label}"
+            );
+            db.execute_unprepared("ALTER TABLE orders ADD COLUMN extra_data TEXT")
+                .await?;
+            assert_eq!(
+                column_differences(&db).await?,
+                ["orders.extra_data"],
+                "{label}"
+            );
+        }
+        Ok(())
+    }
+}
