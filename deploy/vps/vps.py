@@ -1117,6 +1117,30 @@ class Operation:
     def job(self):
         return "mywork-setup-" + (self.state["operation_id"] or self.state["install_id"])
 
+    def reopen_setup(self):
+        # Повтор допустим только до успешного создания владельца. Потеря
+        # ответа самой команды не означает, что контейнер завершился с ошибкой.
+        if self.config["mode"] != "new" or not self.state.get("attempted") or self.state.get("initialized"):
+            return
+        try:
+            container = self.containers().get(self.job())
+            if container is not None:
+                ident = container["ID"]
+                self.check_container(ident, "server", True)
+                raw = run("docker", "container", "inspect", "--format", "{{json .State}}", ident,
+                          error="uncertain")
+                result = parse(raw, "uncertain")
+                code = result.get("ExitCode")
+                failed = result.get("Status") == "exited" and type(code) is int and code != 0
+                if result.get("Status") != "created" and not failed:
+                    return
+                run("docker", "logs", ident, error="uncertain")
+                run("docker", "rm", ident, error="uncertain")
+        except Failure:
+            # Прежняя проверка результата остаётся обязательной при любой неопределённости.
+            return
+        self.save(attempted=False)
+
     def initialize(self):
         transfer = self.config["mode"] == "transfer"
         password = self.root / "secrets/admin.password"
@@ -1199,6 +1223,7 @@ class Operation:
         if not self.state.get("image"):
             self.prepare(config, request["install_id"], operation_id, request.get("approval"))
         if not self.state.get("initialized"):
+            self.reopen_setup()
             if not self.state.get("attempted"):
                 self.database()
                 if only_prepare:

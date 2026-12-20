@@ -187,7 +187,7 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    fn prior_failure(&self, action: &str) -> bool {
+    pub(super) fn prior_failure(&self, action: &str) -> bool {
         self.saved_error && !self.busy && !self.ok && matches!(action, "inspect" | "status")
     }
 

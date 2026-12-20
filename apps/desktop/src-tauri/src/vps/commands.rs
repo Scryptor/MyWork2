@@ -452,6 +452,13 @@ pub(crate) async fn vps_check(
                     return Err("wrong_server".into());
                 }
             }
+            let previous_failure = existing
+                && !existing_active
+                && reply.prior_failure("inspect")
+                && (profile.matches_staging(&reply)
+                    || !profile.transfer
+                        && reply.state == "active"
+                        && reply.install_id == profile.id);
             let problem = if staging {
                 if existing {
                     profile.staging_problem(&reply).map(|(code, issue)| {
@@ -464,6 +471,7 @@ pub(crate) async fn vps_check(
             } else if reply.busy {
                 Some("busy")
             } else if !(reply.ok
+                || previous_failure
                 || existing_active && reply.state == "active" && reply.install_id == profile.id)
             {
                 Some(remote::error_code(
@@ -599,6 +607,8 @@ pub(crate) async fn vps_check(
                         profile.phase = Phase::Staging;
                     }
                     profile.failure_target = None;
+                }
+                if !active && profile.failure_target.is_none() {
                     profile.issue = None;
                     profile.problem = None;
                 }

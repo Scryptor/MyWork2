@@ -3522,6 +3522,49 @@ async fn replaced_setup_login_is_deleted_for_another_ip() {
 }
 
 #[tokio::test]
+async fn vps_saved_install_failure_allows_a_new_ssh_login() {
+    use serde_json::json;
+    for transfer in [true, false] {
+        for (_, db) in mw_db::testing::all_backends().await {
+            let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+                .await
+                .unwrap();
+            let phase = if transfer {
+                Phase::Staging
+            } else {
+                Phase::Preparing
+            };
+            let mut setup = Setup::new(core, transfer, phase).await;
+            setup.profile.problem = Some("needs_connection".into());
+            setup.profile.save(setup.net.vps_dir()).unwrap();
+            setup.reply["ok"] = json!(false);
+            if transfer {
+                setup.reply["step"] = json!("transfer");
+                setup.reply["error"] = json!("transfer");
+                setup.reply["issue"] = json!({"source":"server","stage":"transfer","code":"transfer","resource":"staging","checked_at":100});
+            } else {
+                setup.reply["state"] = json!("active");
+                setup.reply["error"] = json!("restart");
+            }
+            setup.probe(true).await.unwrap();
+            if transfer {
+                setup.reply["saved_error"] = json!(false);
+                assert_eq!(setup.check().await["problem"], "transfer_failed");
+                assert!(locked(&setup.state.active).is_none());
+            }
+            setup.reply["saved_error"] = json!(true);
+            let report = setup.check().await;
+            assert!(report["problem"].is_null(), "{report}");
+            assert_eq!(report["status"]["stage"], "paused");
+            assert!(report["status"]["problem"].is_null());
+            assert!(report["status"]["issue"].is_null());
+            assert!(setup.saved().problem.is_none());
+            assert!(locked(&setup.state.active).is_some());
+        }
+    }
+}
+
+#[tokio::test]
 async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_snapshot() {
     use serde_json::json;
     use tauri::Manager;

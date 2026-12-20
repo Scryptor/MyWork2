@@ -1144,11 +1144,66 @@ class Install(Fixture):
         self.assertEqual(self.op.status()["report"], REPORT)
         self.op.compose.assert_not_called()
 
-    def test_lost_create_reply_never_recreates(self):
+    def interrupted_setup(self, status=None, exit_code=None):
         self.op.compose.side_effect = vps.Failure("initialize")
         with self.assertRaises(vps.Failure):
             self.op.execute("install")
         self.new_process()
+        job = "mywork-setup-" + REQUEST["install_id"]
+        rows = {job: {"ID": "a" * 64, "State": status}} if status else {}
+        self.op.containers = Mock(return_value=rows)
+        self.op.check_container = Mock()
+        self.run.reset_mock()
+        def docker(*args, **kwargs):
+            if "{{json .State}}" in args:
+                return json.dumps(dict(Status=status, ExitCode=exit_code)).encode()
+            return b""
+        self.run.side_effect = docker
+
+    def test_missing_create_container_allows_one_retry(self):
+        self.interrupted_setup()
+        self.op.execute("install")
+        self.op.database.assert_called_once()
+        self.assertEqual(len([c for c in self.calls() if "create-admin" in c]), 1)
+        self.assertEqual(self.op.status()["state"], "active")
+
+    def test_failed_create_container_is_removed_and_retried(self):
+        self.interrupted_setup("exited", 1)
+        self.op.execute("install")
+        self.op.check_container.assert_any_call("a" * 64, "server", True)
+        commands = [c.args for c in self.run.call_args_list]
+        self.assertLess(commands.index(("docker", "logs", "a" * 64)),
+                        commands.index(("docker", "rm", "a" * 64)))
+        self.assertEqual(len([c for c in self.calls() if "create-admin" in c]), 1)
+        self.assertEqual(self.op.status()["state"], "active")
+
+    def test_created_container_can_retry_after_reboot(self):
+        self.interrupted_setup("created", 0)
+        self.op.compose.side_effect = vps.Failure("initialize")
+        with self.assertRaisesRegex(vps.Failure, "initialize"):
+            self.op.execute("install")
+        self.assertEqual(len([c for c in self.calls() if "create-admin" in c]), 1)
+        self.assertEqual((self.root / "secrets/admin.password").read_bytes(), PASSWORD + b"\n")
+
+    def test_running_create_container_is_never_retried(self):
+        self.interrupted_setup("running", 0)
+        with self.assertRaisesRegex(vps.Failure, "uncertain"):
+            self.op.execute("install")
+        self.assertFalse(any(c.args[:2] == ("docker", "rm") for c in self.run.call_args_list))
+        self.op.compose.assert_not_called()
+        self.assertTrue(self.op.state["attempted"])
+
+    def test_foreign_create_container_is_never_removed(self):
+        self.interrupted_setup("exited", 1)
+        self.op.check_container.side_effect = vps.Failure("conflict")
+        with self.assertRaisesRegex(vps.Failure, "uncertain"):
+            self.op.execute("install")
+        self.assertFalse(any(c.args[:2] == ("docker", "rm") for c in self.run.call_args_list))
+        self.op.compose.assert_not_called()
+        self.assertTrue(self.op.state["attempted"])
+
+    def test_lost_create_reply_never_recreates(self):
+        self.interrupted_setup("exited", 0)
         self.op.previous_result.return_value = b""
         self.op.execute("install")
         self.assertEqual(self.op.status()["state"], "active")
