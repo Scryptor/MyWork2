@@ -12,6 +12,16 @@ test('версии MyWork совпадают во всех файлах', () => 
 	assert.deepEqual(versionProblems(root), []);
 });
 
+test('инструкция сервера не привязана к номеру выпуска', () => {
+	const guide = readFileSync(join(root, 'docs/server-deploy.md'), 'utf8');
+	const section = guide.match(/^## Готовые архивы[\s\S]*?(?=^## )/m)?.[0];
+	assert.ok(section, 'Нет раздела «Готовые архивы»');
+	assert.doesNotMatch(section, /v\d|MyWork-Server_\d|mywork-server:\d|^## Готовые архивы \d/m);
+	assert.ok(section.includes('https://github.com/Scryptor/MyWork2/releases/latest'));
+	assert.ok(section.includes('13-MyWork-Server_${version}_docker_amd64.tar.gz'));
+	assert.ok(section.includes('mywork-server:$version'));
+});
+
 test('находит отставшую версию', t => {
 	const copy = mkdtempSync(join(tmpdir(), 'mywork-versions-'));
 	t.after(() => rmSync(copy, { recursive: true, force: true }));

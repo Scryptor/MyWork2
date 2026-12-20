@@ -10,6 +10,13 @@
 - Берите компоненты из [`#lib/ui/...`](../../apps/ui/src/lib/ui/). Новые добавляйте туда же и показывайте в отдельном разделе [витрины `/design`](../../apps/ui/src/routes/design/).
 - Пишите тексты по-русски, общие строки храните в [`#lib/i18n/ru.ts`](../../apps/ui/src/lib/i18n/ru.ts). Иконки из `@lucide/svelte` импортируйте по одной.
 
+## Особенности библиотек
+
+- Внутри `$effect` вызывайте `layers.open()` через `untrack`, как в [Combobox](../../apps/ui/src/lib/ui/Combobox.svelte). Верните из эффекта функцию, которая уберёт слой при закрытии.
+- Оставляйте TypeScript на 6.0.x, пока установленные версии `svelte-check` и `typescript-eslint` из [package.json](../../apps/ui/package.json) не поддержат TypeScript 7.
+- В [Tooltip](../../apps/ui/src/lib/ui/Tooltip.svelte) передавайте `props` из `children(props)` самому элементу, который получает фокус с клавиатуры. Тогда подсказка bits-ui сработает и при наведении, и при переходе клавишей Tab.
+- В широкой панели [Sheet](../../apps/ui/src/lib/ui/Sheet.svelte) переводите фокус в первое поле после завершения навигации SvelteKit. До `afterNavigate` оставляйте фокус на самой панели, иначе WebKit теряет каретку.
+
 ## Раскладка и оформление
 
 - Для ширины раскладки используйте только `display` из [`#lib/design/prefs.svelte.js`](../../apps/ui/src/lib/design/prefs.svelte.ts) и `:global([data-width=…])`. Запрещены медиазапросы по ширине и `MediaQuery`. Правило проверяет [`no-width-media`](../../apps/ui/src/lib/design/no-width-media.test.ts).

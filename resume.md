@@ -1,3 +1,5 @@
+> Документ устарел и сохранён как история. Действуют [AGENTS.md](AGENTS.md) и [docs/development.md](docs/development.md).
+
 # resume.md — передача разработки MyWork 3
 
 Документ для нового исполнителя (Claude в другом аккаунте). Прочитай его целиком первым, потом `AGENTS.md`,

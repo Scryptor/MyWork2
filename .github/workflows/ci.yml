@@ -181,9 +181,9 @@ jobs:
       - run: npm ci
       - run: npm run verify
 
-  # The desktop program (Tauri 2) is a Cargo workspace of its own, so the main one builds without WebKitGTK on
-  # Linux. Format, lints, tests and the licences of the program — the installers come with plan 11. tauri-build
-  # copies the built interface (apps/ui/build) as a resource of the program, so the interface is built first.
+  # Tauri 2 использует отдельный проект Cargo, чтобы сервер в Linux собирался без WebKitGTK.
+  # Сначала собираем интерфейс, который tauri-build копирует из apps/ui/build в ресурсы программы.
+  # Установщики собирает desktop-release.yml.
   desktop:
     name: desktop (${{ matrix.os }})
     needs: tested

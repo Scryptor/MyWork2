@@ -42,7 +42,7 @@ PY
 export CARGO_ENCODED_RUSTFLAGS
 unset RUSTFLAGS
 # В пакет должны попасть только отслеживаемые исходники нужного коммита.
-git archive "$commit" -- . ':(exclude)legacy' | tar -xf - -C "$work/source"
+git archive "$commit" -- . ':(exclude)legacy' ':(exclude)output' | tar -xf - -C "$work/source"
 cd "$work/source"
 [[ "$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")" = "$version" ]]
 [[ "$(node -p "require('./apps/ui/package.json').version")" = "$version" ]]

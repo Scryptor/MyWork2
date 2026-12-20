@@ -21,5 +21,5 @@ npm run dev                              # http://localhost:5173 (витрина
 Для работы с настоящими данными в соседнем терминале запустите сервер: `cargo run -p mw-server -- serve`.
 Vite проксирует `/api` на `MW_API_URL` (по умолчанию http://127.0.0.1:8080).
 
-- `npm run verify` — svelte-check, Prettier, ESLint, Vitest, сборка и проверка лицензий;
-- `npm run test:e2e` — сквозные тесты Playwright (Chromium и WebKit) на настоящем `mw-server`: собирает интерфейс и запускает два сервера через `e2e/support/server.mjs` (нужен Rust). Проект chromium запускается с флагами поддельной камеры (`--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream`), поэтому снимок с камеры проверяется только в нём; в WebKit проверяется запасной путь.
+- `npm run verify` запускает svelte-check, Prettier, ESLint, Vitest, сборку и проверку лицензий.
+- `npm run test:e2e` собирает интерфейс и запускает сквозные тесты Playwright в Chromium и WebKit. Для них нужны Rust и свободные порты начиная с 4173. Отдельные экземпляры `mw-server` запускает [server.mjs](apps/ui/e2e/support/server.mjs). Все порты перечислены в [playwright.config.ts](apps/ui/playwright.config.ts) и [fresh.ts](apps/ui/e2e/support/fresh.ts). В Chromium снимок проверяется с поддельной камерой (`--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream`), в WebKit проверяется запасной путь.
