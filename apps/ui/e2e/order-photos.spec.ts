@@ -98,6 +98,31 @@ test('photos are added in the panel, captioned in the viewer and deleted', async
 	await expect(tilesOf(panel)).toHaveCount(1);
 });
 
+test('фото открывается, даже если миниатюра загрузилась между нажатием и отпусканием', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Миниатюра') });
+	const photo = await uploadPhoto(request, order.id, tinyPng(17));
+	const release = Promise.withResolvers<void>();
+	await page.route(`**/api/v1/attachments/${photo.id}/thumb`, async (route) => {
+		await release.promise;
+		await route.continue();
+	});
+	const tile = tilesOf(cardOf(page));
+	try {
+		await openCard(page, order.id);
+		await tile.hover();
+		await expect(tile.getByRole('status')).toBeVisible();
+		await page.mouse.down();
+	} finally {
+		release.resolve();
+	}
+	await expect(tile.getByRole('img')).toBeVisible();
+	await page.mouse.up();
+	await expect(page.getByRole('dialog', { name: 'Просмотр фото' })).toBeVisible();
+});
+
 test('photos stay after a reload and the card shows files', async ({ page, request }) => {
 	const o = await createOrder(request, { model: uniq('К') });
 	await uploadPhoto(request, o.id, tinyPng(3), 'one.png');

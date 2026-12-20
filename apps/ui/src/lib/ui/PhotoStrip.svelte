@@ -159,6 +159,10 @@
 	button.thumb {
 		cursor: zoom-in;
 	}
+	/* Если индикатор сменится картинкой до отпускания мыши, нажатие останется на кнопке. */
+	button.thumb :global(.note) {
+		pointer-events: none;
+	}
 	.thumb :global(img),
 	.thumb :global(.note) {
 		display: block;
