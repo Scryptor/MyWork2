@@ -9,6 +9,33 @@ const DATE_ERROR = 'Введите дату, например 15.11.2026';
 const RANGE_ERROR = 'Дата вне допустимого диапазона';
 
 describe('DateInput', () => {
+	it.each([
+		{ min: '2026-12-10', dateMax: undefined },
+		{ min: undefined, dateMax: '2026-12-03' }
+	])('расширение диапазона принимает ранее отклонённую дату %o', async (bounds) => {
+		const { rerender } = render(Harness, { kind: 'date', date: null, ...bounds });
+		const field = screen.getByLabelText('Дата');
+		await userEvent.type(field, '05.12.2026');
+		await userEvent.tab();
+		expect(screen.getByText(RANGE_ERROR)).toBeVisible();
+		expect(screen.getByTestId('out')).toHaveTextContent('null');
+		await rerender({ min: '2026-12-01', dateMax: '2026-12-08' });
+		expect(screen.getByTestId('out')).toHaveTextContent('"2026-12-05"');
+		expect(screen.queryByText(RANGE_ERROR)).toBeNull();
+		expect(screen.getByTestId('invalid')).toHaveTextContent('false');
+		await userEvent.click(field);
+		await userEvent.tab();
+		expect(field).toHaveValue('05.12.2026');
+		expect(screen.getByTestId('out')).toHaveTextContent('"2026-12-05"');
+	});
+
+	it('не помечает ранее принятую дату ошибочной при сужении диапазона', async () => {
+		const { rerender } = render(Harness, { kind: 'date', date: '2026-12-05' });
+		await rerender({ min: '2026-12-10' });
+		expect(screen.getByTestId('invalid')).toHaveTextContent('false');
+		expect(screen.getByLabelText('Дата')).toHaveValue('05.12.2026');
+	});
+
 	it('`invalid` follows the typed text; the error shows on leaving the field, the date is taken then', async () => {
 		render(Harness, { kind: 'date', date: null });
 		const input = screen.getByLabelText('Дата');

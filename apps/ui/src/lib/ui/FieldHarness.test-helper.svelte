@@ -15,6 +15,7 @@
 		phone = '',
 		date = null,
 		min,
+		dateMax,
 		selected = [],
 		options = [],
 		checked = false,
@@ -29,6 +30,7 @@
 		phone?: string;
 		date?: string | null;
 		min?: string;
+		dateMax?: string;
 		selected?: string[];
 		options?: string[];
 		checked?: boolean;
@@ -102,6 +104,7 @@
 		}
 		bind:invalid
 		{min}
+		max={dateMax}
 		label="Дата"
 	/>
 	<output data-testid="out">{JSON.stringify(d)}</output>

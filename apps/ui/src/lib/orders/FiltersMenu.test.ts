@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { listMasters } from '#lib/api/masters.js';
@@ -20,6 +20,45 @@ async function openFilters() {
 	] as unknown as DOMRectList);
 	await userEvent.click(trigger);
 }
+
+it.each([true, false])(
+	'после исправления границы фильтра передаёт обе даты, правка начала — %s',
+	async (start) => {
+		const onapply = vi.fn();
+		render(FiltersMenu, {
+			open: false,
+			filters: {},
+			fromReport: false,
+			people: new Map(),
+			onapply,
+			onsaveview: vi.fn()
+		});
+		await openFilters();
+		const period = within(screen.getByRole('group', { name: 'Принят' }));
+		const from = period.getByRole('textbox', { name: 'с' });
+		const to = period.getByRole('textbox', { name: 'по' });
+		const submit = screen.getByRole('button', { name: 'Применить' });
+		const put = async (field: HTMLElement, value: string) => {
+			await fireEvent.input(field, { target: { value } });
+			await fireEvent.blur(field);
+		};
+		if (start) {
+			await put(from, '10.12.2026');
+			await put(to, '05.12.2026');
+		} else {
+			await put(to, '05.12.2026');
+			await put(from, '10.12.2026');
+		}
+		expect(submit).toBeDisabled();
+		if (start) await put(from, '01.12.2026');
+		else await put(to, '15.12.2026');
+		expect(submit).toBeEnabled();
+		await userEvent.click(submit);
+		expect(onapply).toHaveBeenCalledExactlyOnceWith({
+			received: start ? ['2026-12-01', '2026-12-05'] : ['2026-12-10', '2026-12-15']
+		});
+	}
+);
 
 it('выбирает приёмщика и выдающего с одинаковым именем независимо от мастера', async () => {
 	const onapply = vi.fn();

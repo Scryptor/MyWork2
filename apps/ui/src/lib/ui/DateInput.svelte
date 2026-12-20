@@ -156,29 +156,45 @@
 		if (bad !== invalid) invalid = bad;
 	}
 
+	function accept(date: CalendarDate | null) {
+		problem = undefined;
+		const iso = date === null ? null : toIso(date);
+		synced = iso;
+		if (iso !== value) value = iso;
+		markInvalid(false);
+	}
+
+	// Исправление соседней границы может сделать отвергнутый ввод допустимым.
+	// Саму принятую дату не меняем, если диапазон сузился.
+	$effect.pre(() => {
+		void minValue;
+		void maxValue;
+		untrack(() => {
+			if (!invalid || value !== synced) return;
+			const r = check(text);
+			if ('date' in r) accept(r.date);
+		});
+	});
+
 	/** The value changes as the user types: a text that is a date (or empty) is written at once. */
 	function input(next: string) {
 		dirty = true;
 		const r = check(next);
-		markInvalid('problem' in r);
-		if ('problem' in r) return;
-		problem = undefined;
-		const iso = r.date === null ? null : toIso(r.date);
-		synced = iso;
-		if (iso !== value) value = iso;
+		if ('problem' in r) markInvalid(true);
+		else accept(r.date);
 	}
 
 	/** On leaving the field or Enter: the error shows; a value that came from outside meanwhile wins. */
-	function commit(own = true) {
-		if (own && value !== synced) return show(value);
+	function commit() {
+		if (value !== synced) return show(value);
 		const r = check(text);
-		markInvalid('problem' in r);
 		if ('problem' in r) {
+			markInvalid(true);
 			problem = r.problem;
 			return;
 		}
-		problem = undefined;
-		if (r.date) text = toDisplay(value);
+		accept(r.date);
+		text = toDisplay(value);
 	}
 </script>
 
@@ -204,9 +220,8 @@
 				oninput={(e) => input(e.currentTarget.value)}
 				onblur={() => {
 					focused = false;
-					const own = dirty;
 					dirty = false;
-					commit(own);
+					commit();
 				}}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') commit();
