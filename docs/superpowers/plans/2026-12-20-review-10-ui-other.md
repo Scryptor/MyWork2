@@ -57,7 +57,7 @@
 - [x] Тест: `apps/ui/src/lib/devices/DeviceHistoryDialog.test.ts` (создан в 4.14), окно открыть через `deviceWindow.open`. При незавершённом `deviceHistory` Escape закрывает окно (`deviceWindow.source === null`), после размонтирования переданный сигнал отменён. При незавершённом `changeDevice` Escape окно не закрывает.
 - [x] Тест: `apps/ui/src/lib/intake/ClientStep.test.ts`, «повторяет чтение выбранного клиента»: первый `getClient` отклонён, после «Повторить» видна карточка, вызовов два.
 - [x] Исправления в трёх компонентах.
-- [ ] Проверки: `npx vitest run src/lib/devices src/lib/intake`; `npm run build && npx playwright test e2e/devices.spec.ts e2e/device-conflicts.spec.ts e2e/intake.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/devices src/lib/intake`; `npm run build && npx playwright test e2e/devices.spec.ts e2e/device-conflicts.spec.ts e2e/intake.spec.ts`.
 - [x] Коммит: `Не прятать найденные устройства во время поиска и давать повтор чтения`
 
 **Готово, когда** при наборе IMEI найденная карточка остаётся на месте, а «не найдено» появляется только после ответа сервера.
@@ -91,7 +91,7 @@
 - [ ] Тест: `apps/ui/src/lib/intake/IntakeSheet.test.ts`. Ввести пароль, вызвать `resetSession()`, размонтировать форму — в `localStorage` пароля нет. Открыть черновик с `secretRemoved` — подсказка видна, после ввода пароля исчезает. Тест 4.4 о закрытии второй вкладки без своих правок проходит и с `savedAt` в записи.
 - [x] Единая запись `storeDraft` с `savedAt`.
 - [ ] Удаление секрета по сроку и в конце сеанса, подсказка, запись в спецификации.
-- [ ] Проверки: `npx vitest run src/lib/intake src/lib/app/session-reset.test.ts`; `npm run build && npx playwright test e2e/intake.spec.ts e2e/login.spec.ts`.
+- [x] Проверки безопасной части с `savedAt`: `npx vitest run src/lib/intake src/lib/app/session-reset.test.ts`; `npm run build && npx playwright test e2e/intake.spec.ts e2e/login.spec.ts`.
 - [ ] Коммит: `Удалять пароль устройства из черновика приёма через сутки и в конце сеанса`
 
 **Готово, когда** после истечения сеанса или суток без правок в `mw.intake.draft` нет пароля и ключа, а остальная форма восстанавливается.
@@ -117,7 +117,7 @@
 - [x] Тест: там же, «конфликт при удалении чек-листа предупреждает об удалении чужой проверки»: кнопки «Заменить моими» нет, подтверждение вызывает `onsave('intake', null, новая версия)`. При `checklist: null` в конфликте вопроса нет, вызван `onclose`.
 - [x] Тест: `apps/ui/src/lib/checklists/TemplateEditor.test.ts`. Тип и бренд предлагаются из справочника при пустом `orderValues`. При отказе `listDictionary` поле принимает свой текст. После «Le» → «Len» вариант Lenovo виден до нового ответа. Копия пункта `'А'.repeat(31) + ' · слева'` показывает «Сократите название пункта…», после сокращения до 30 знаков «Добавить» доступна. В этом файле и в `apps/ui/src/lib/checklists/TemplateLibrary.test.ts` понадобится подмена `#lib/api/catalogs.js`.
 - [x] Исправления 1–3 (осмотр) и 4–6 (редактор шаблона).
-- [ ] Проверки: `npx vitest run src/lib/checklists`; `npm run build && npx playwright test e2e/checklists.spec.ts e2e/checklist-dialogs.spec.ts e2e/checklist-map.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/checklists`; `npm run build && npx playwright test e2e/checklists.spec.ts e2e/checklist-dialogs.spec.ts e2e/checklist-map.spec.ts`.
 - [x] Коммит: `Сохранять правки чек-листа при отмене вопроса и предупреждать об удалении чужой проверки`
 
 **Готово, когда** ни одна «Отмена» в мастере чек-листа не закрывает редактор с набранными изменениями, а текст вопроса совпадает с действием кнопки.
@@ -137,7 +137,7 @@
 - [x] Тест: `apps/ui/src/lib/clients/ContactsExportDialog.test.ts`, «выгрузка части списка не запоминает день» — для `{ query: 'Иванов' }` и для `{ duplicates: true }` ключ `mw.contactsExportedOn` пуст.
 - [x] Тест: `apps/ui/src/routes/(app)/assignments/page.test.ts` (создан в 9.1). У срочного просроченного поручения имя кнопки равно названию, описание содержит «Срочно», исполнителя, срок и «Просрочено».
 - [x] Исправления.
-- [ ] Проверки: `npx vitest run src/lib/clients "src/routes/(app)/assignments"`; `npm run build && npx playwright test e2e/clients-merge.spec.ts e2e/assignments.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/clients "src/routes/(app)/assignments"`; `npm run build && npx playwright test e2e/clients-merge.spec.ts e2e/assignments.spec.ts`.
 - [x] Коммит: `Показывать сбой перечитывания при объединении клиентов и описывать строки поручений`
 
 **Готово, когда** после сбоя перечитывания объединить клиентов по старым данным нельзя, а повтор доступен в том же окне.
@@ -174,7 +174,7 @@
 - [x] Форма добавления и модули справочников.
 - [x] Повтор чтения на шести страницах и в `FirmLogo`.
 - [x] Правка названия и запись в спецификации.
-- [ ] Проверки: `npx vitest run src/lib/settings "src/routes/(app)/settings"`; `npm run build && npx playwright test e2e/settings-dictionaries.spec.ts e2e/settings-statuses.spec.ts e2e/settings-roles.spec.ts e2e/settings-logo.spec.ts e2e/stock-points.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/settings "src/routes/(app)/settings"`; `npm run build && npx playwright test e2e/settings-dictionaries.spec.ts e2e/settings-statuses.spec.ts e2e/settings-roles.spec.ts e2e/settings-logo.spec.ts e2e/stock-points.spec.ts`.
 - [x] Коммит: `Сохранять набранное и загруженные списки в справочниках и настройках`
 
 **Готово, когда** на медленной и прерывистой связи в настройках не пропадают ни набранное название, ни загруженный список, а чтение можно повторить кнопкой.
@@ -206,7 +206,7 @@
 - [x] Исправления 1, 2, 4–8 в интерфейсе.
 - [x] Тест: `crates/mw-docs/tests/pattern.rs`, `unlock_pattern_code_made_in_one_copy_layout_stays_off_the_client_copy`. Код из `block_code` в `OnePerPage` печатает «1234». После смены раскладки на `SheetPerCopy` «1234» встречается один раз, вторая страница совпадает со страницей при пустом ключе. Второй случай: в колонках текст виден на обеих страницах, рисунок — только на первой.
 - [x] Исправление 3 в `block_code`.
-- [ ] Проверки: `npx vitest run src/lib/templates`; `cargo test -p mw-docs --test pattern --test block_code`; `cargo clippy -p mw-docs --all-targets -- -D warnings`; `npm run build && npx playwright test e2e/template-editor.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/templates`; `cargo test -p mw-docs --test pattern --test block_code`; `cargo clippy -p mw-docs --all-targets -- -D warnings`; `npm run build && npx playwright test e2e/template-editor.spec.ts`.
 - [x] Коммит интерфейса: `Возвращать выбранный блок и значения полей при отмене в редакторе шаблонов`
 - [x] Коммит `mw-docs`: `Не печатать графический ключ из Typst-кода на экземпляре клиента`
 
@@ -226,7 +226,7 @@
 
 - [x] Тест: `apps/ui/src/lib/print/print.test.ts`. Два отказа с одной причиной дают оба номера и причину один раз. При разных причинах видна причина первого заказа с номером. При пустом `text` формат прежний. Обновить ожидания в «printBatch goes on after a failure» и «a batch stopped after a failure tells both».
 - [x] Исправление.
-- [ ] Проверки: `npx vitest run src/lib/print`; `npm run build && npx playwright test e2e/bulk-print.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/print`; `npm run build && npx playwright test e2e/bulk-print.spec.ts`.
 - [x] Коммит: `Называть причину, по которой не напечатались выбранные заказы`
 
 **Готово, когда** уведомление о сбое массовой печати называет номера и причину.
@@ -250,7 +250,7 @@
 - [x] Тест: `apps/ui/src/lib/ui/FileDrop.test.ts` — фото и PDF дают `onfiles([фото])` и одно уведомление, один PDF — только уведомление, вставка PDF — ничего. `apps/ui/src/lib/ui/PhoneInput.test.ts` — `autocomplete="off"`, `inputmode="tel"`.
 - [x] Тест: `apps/ui/src/lib/ui/SortableList.test.ts` — события с `pointerId` 2 не двигают и не завершают перенос, начатый указателем 1; нажатие на вторую ручку ничего не начинает. `apps/ui/src/lib/ui/toast/Toaster.test.ts` — касание — это `pointerenter` с `pointerType: 'touch'` и следом `mouseenter`, как в браузере, иначе тест пройдёт и без исправления. После него уведомление исчезает через 6 с, под мышью остаётся до ухода указателя.
 - [x] Исправления.
-- [ ] Проверки: `npx vitest run src/lib/ui src/routes/capture`; `npm run build && npx playwright test e2e/media.spec.ts e2e/order-photos.spec.ts e2e/ordering.spec.ts e2e/fields.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui src/routes/capture`; `npm run build && npx playwright test e2e/media.spec.ts e2e/order-photos.spec.ts e2e/ordering.spec.ts e2e/fields.spec.ts`.
 - [x] Коммит: `Давать выбор камеры после сбоя и исправить общие поля, файлы и уведомления`
 
 **Готово, когда** при занятой основной камере можно выбрать другую в том же окне, а пропущенный файл всегда назван в уведомлении.
@@ -275,7 +275,7 @@
 - [x] Тест: `apps/ui/src/lib/support/archive.test.ts`, «запись до первого ответа сервера не стирает восстановленную историю»: после `trace` и `pagehide` в `sessionStorage` обе записи в исходном порядке, а `supportReport().text` старую ещё не содержит.
 - [x] Тест: `apps/ui/src/lib/mobile/panel.test.ts`. Выбранная сеть исчезла, остались HTTP на порту 80 и HTTPS на 443: два переключателя `http://192.168.0.1` и `https://192.168.0.1`, выбор второго даёт адрес HTTPS без предупреждения. «показывает причину отказа сервера при выдаче QR»: для `ApiError(503, 'unavailable', …)` виден текст сервера, для `ApiError(0, 'network', …)` — `t.failed`. `apps/ui/src/lib/settings/NetworkAddress.test.ts` перевести на `options`.
 - [x] Исправления журнала (1, 2) и подключения телефона (3, 4).
-- [ ] Проверки: `npx vitest run src/lib/support src/lib/mobile src/lib/settings`; `npm run build && npx playwright test e2e/mobile-login.spec.ts e2e/mobile-photos.spec.ts e2e/network-wizard.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/support src/lib/mobile src/lib/settings`; `npm run build && npx playwright test e2e/mobile-login.spec.ts e2e/mobile-photos.spec.ts e2e/network-wizard.spec.ts`.
 - [x] Коммит: `Сохранять выбор в журнале поддержки и различать адреса HTTP и HTTPS для телефона`
 
 **Готово, когда** выбранный период и попытка остаются при смене раздела, а в списке адресов для телефона видно, какой из них не шифруется.
@@ -298,13 +298,13 @@
 - [x] Тест: `apps/ui/src/lib/orders/saved-views.test.ts`. Два экземпляра `createSavedViews()` добавляют разные виды, в хранилище оба. Удаление после чужого добавления убирает выбранный вид. Имеющийся тест перевести на `remove(view)`.
 - [x] Тест: `apps/ui/e2e/settings.spec.ts`, `a saved setting does not bring back the closed import notice`: через `page.route` дополнить ответ `/api/v1/auth/me` полем `interrupted_import`, закрыть уведомление, изменить срок диагностики, дождаться сохранения и повторного чтения настроек — уведомления нет.
 - [x] Исправления.
-- [ ] Проверки: `npx vitest run src/lib/orders/saved-views.test.ts src/lib/platform/vps-maintenance.test.ts`; `npm run build && npx playwright test e2e/settings.spec.ts e2e/sidebar.spec.ts e2e/orders.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders/saved-views.test.ts src/lib/platform/vps-maintenance.test.ts`; `npm run build && npx playwright test e2e/settings.spec.ts e2e/sidebar.spec.ts e2e/orders.spec.ts`.
 - [x] Коммит: `Не терять виды из соседней вкладки и не повторять уведомления после сохранения настроек`
 
 **Готово, когда** виды из двух вкладок сохраняются вместе, а закрытое уведомление об импорте не возвращается после правки настроек.
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком: `npm run verify && npm run test:e2e` из `apps/ui` (менялись общие компоненты и макет, поэтому нужен весь набор интерфейса); `cargo fmt --all --check && cargo clippy -p mw-docs --all-targets -- -D warnings && cargo test -p mw-docs && cargo test -p mw-core --test document_templates` из корня. Успешные результаты задач, после которых их входные данные не менялись, засчитываются.
+- [x] Проверки этапа целиком: `npm run verify && npm run test:e2e` из `apps/ui` (менялись общие компоненты и макет, поэтому нужен весь набор интерфейса); `cargo fmt --all --check && cargo clippy -p mw-docs --all-targets -- -D warnings && cargo test -p mw-docs && cargo test -p mw-core --test document_templates` из корня. Успешные результаты задач, после которых их входные данные не менялись, засчитываются.
 - [ ] Вручную, если есть устройства: выбор второй камеры при занятой первой, перетаскивание строк двумя пальцами на планшете, подсказки браузера в поле телефона. Без устройств записать как непроверенное.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие решения приняты по умолчанию (10.3, 10.6, 10.8).
