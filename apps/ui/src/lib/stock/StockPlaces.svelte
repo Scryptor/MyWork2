@@ -32,12 +32,14 @@
 	let {
 		editor,
 		racks,
+		onretryracks,
 		ongone,
 		canEdit,
 		preferredPoint
 	}: {
 		editor: StockEditor;
 		racks: StockRack[] | null;
+		onretryracks?: () => void;
 		ongone: (ed: StockEditor) => void;
 		canEdit: boolean;
 		/** null — фильтр «Без точки», undefined — все точки. */
@@ -179,6 +181,14 @@
 	{#snippet actions()}
 		<strong class="num" aria-live="polite">{b.total(ru.stock.pieces(item.quantity))}</strong>
 	{/snippet}
+	{#if canEdit && onretryracks}
+		<Callout tone="warning"
+			>{t.racksFailed}
+			{#snippet actions()}
+				<Button size="sm" onclick={onretryracks}>{ru.common.retry}</Button>
+			{/snippet}
+		</Callout>
+	{/if}
 	{#each balances as row (row.service_point_id)}
 		{@const name = label(row.service_point_id)}
 		{@const point = row.service_point_id ?? 0}

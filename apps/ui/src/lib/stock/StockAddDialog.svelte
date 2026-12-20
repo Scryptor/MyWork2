@@ -134,6 +134,8 @@
 	});
 	const KINDS = ['part_type', 'device_type', 'brand', 'color'] as const;
 	let cells = $state.raw<ReturnType<typeof cellOptions>>([]);
+	let racksFailed = $state(false);
+	let rackRequest = 0;
 	let cellText = $state('');
 	const points = $derived(app.points.filter((p) => !p.archived));
 	let point = $state(0);
@@ -167,6 +169,23 @@
 		confirm = null;
 	}
 
+	async function loadRacks() {
+		const request = ++rackRequest;
+		racksFailed = false;
+		try {
+			const racks = await listStockRacks({});
+			if (request !== rackRequest) return;
+			cells = cellOptions(
+				racks.filter(
+					(r) => r.service_point_id === null || points.some((p) => p.id === r.service_point_id)
+				),
+				points
+			);
+		} catch {
+			if (request === rackRequest) racksFailed = true;
+		}
+	}
+
 	// Обновление дерева, точек и отложенного переноса не сбрасывает набранные значения.
 	$effect(() => {
 		if (!open) return;
@@ -193,24 +212,14 @@
 					KINDS.map((k, i) => [k, (lists[i] ?? []).map((d) => d.value)])
 				) as typeof dictionaries;
 			});
-			void listStockRacks({})
-				.then((racks) => {
-					if (current)
-						cells = cellOptions(
-							racks.filter(
-								(r) =>
-									r.service_point_id === null || points.some((p) => p.id === r.service_point_id)
-							),
-							points
-						);
-				})
-				.catch(() => {});
+			void loadRacks();
 			const stop = onSessionReset(() => {
 				session.dispose();
 				open = false;
 			});
 			return () => {
 				current = false;
+				rackRequest++;
 				session.dispose();
 				stop();
 			};
@@ -629,6 +638,14 @@
 					</div>
 				</Callout>
 			{/if}
+			{#if racksFailed}
+				<Callout tone="warning"
+					>{t.places.racksFailed}
+					{#snippet actions()}
+						<Button size="sm" disabled={locked} onclick={loadRacks}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
+			{/if}
 			<div class="grid">
 				{#if cells.length > 0}
 					<div>
@@ -637,7 +654,11 @@
 							placeholder={t.places.cellPlaceholder}
 							items={cells}
 							allowCustom={false}
-							hint={cellText ? undefined : t.places.addHint}
+							hint={!cellText
+								? t.places.addHint
+								: !quantityInvalid && form.quantity === 0
+									? t.places.zeroHint
+									: undefined}
 							error={errors.place}
 							disabled={locked}
 							bind:value={cellText}

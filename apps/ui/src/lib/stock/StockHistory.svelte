@@ -31,7 +31,8 @@
 
 <Disclosure title={t.history} icon={History} expanded>
 	{#if history.failed}
-		<p class="muted">{t.historyFailed}</p>
+		<p class="muted" role="alert">{t.historyFailed}</p>
+		<Button size="sm" onclick={() => void history.refresh(itemId)}>{ru.common.retry}</Button>
 	{:else}
 		<Timeline
 			items={historyItems(history.entries)}

@@ -95,8 +95,10 @@
 	let removing: StockEditor | null = null;
 	let fields = $state<StockFields>();
 	let previous = $state.raw<StockItem | null>(null);
-	/** The racks to put into; null until they are known (or when they could not be asked). */
+	/** null — ожидаем ответ о шкафах. */
 	let racks = $state.raw<StockRack[] | null>(null);
+	let racksFailed = $state(false);
+	let racksRevision = $state(0);
 
 	const item = $derived(editor?.item ?? null);
 	const canEdit = $derived(app.can('stock_edit'));
@@ -128,13 +130,18 @@
 	// The racks are asked again at every opening: they may have been changed on the map.
 	$effect(() => {
 		if (!isOpen) return;
+		void racksRevision;
+		racksFailed = false;
+		racks = null;
 		let current = true;
 		void listStockRacks({})
 			.then((list) => {
 				if (current) racks = list;
 			})
 			.catch(() => {
-				if (current) racks = null;
+				if (!current) return;
+				racks = [];
+				racksFailed = true;
 			});
 		return () => {
 			current = false;
@@ -363,7 +370,14 @@
 			{@const ed = editor}
 			{#key ed}
 				<Card padding="sm">
-					<StockPlaces editor={ed} {racks} {canEdit} {preferredPoint} ongone={deletedElsewhere} />
+					<StockPlaces
+						editor={ed}
+						{racks}
+						{canEdit}
+						{preferredPoint}
+						ongone={deletedElsewhere}
+						onretryracks={racksFailed ? () => racksRevision++ : undefined}
+					/>
 				</Card>
 				<StockFields
 					bind:this={fields}

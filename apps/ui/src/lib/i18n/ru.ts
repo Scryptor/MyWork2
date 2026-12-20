@@ -1013,6 +1013,8 @@ export const ru = {
 			pickItem: 'Выберите позицию из списка',
 			noSuchPlace: 'Такого места на складе нет',
 			addHint: 'Куда сразу положить весь остаток; можно не выбирать',
+			racksFailed: 'Не удалось загрузить шкафы',
+			zeroHint: 'При нулевом количестве ячейка не сохранится',
 			exceedUnplaced: (n: number) => `Столько нет — не разложено ${n} шт.`,
 			exceedCell: (code: string, n: number) => `Столько нет — в ячейке ${code} лежит ${n} шт.`,
 			failed: (message: string) => `Не удалось изменить места: ${message}`,

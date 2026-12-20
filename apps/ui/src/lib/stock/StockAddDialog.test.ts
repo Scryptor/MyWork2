@@ -61,6 +61,29 @@ beforeEach(() => {
 });
 
 describe('StockAddDialog', () => {
+	it('повтор загрузки шкафов не сбрасывает модель', async () => {
+		api.listStockRacks
+			.mockRejectedValueOnce(new Error())
+			.mockResolvedValueOnce([rack(1, 'A', 1, 2)]);
+		render(Harness);
+		await userEvent.type(screen.getByRole('textbox', { name: 'Модель' }), 'Модель 3');
+		expect(await screen.findByText('Не удалось загрузить шкафы')).toBeVisible();
+		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByRole('combobox', { name: 'Ячейка' })).toBeVisible();
+		expect(screen.getByRole('textbox', { name: 'Модель' })).toHaveValue('Модель 3');
+	});
+
+	it('при выборе ячейки предупреждает о нулевом количестве до ввода остатка', async () => {
+		api.listStockRacks.mockResolvedValue([rack(1, 'A', 1, 2)]);
+		render(Harness);
+		const ui = userEvent.setup();
+		await ui.type(await screen.findByRole('combobox', { name: 'Ячейка' }), 'A-1');
+		await ui.click(await option());
+		const hint = 'При нулевом количестве ячейка не сохранится';
+		expect(screen.getByText(hint)).toBeVisible();
+		await ui.type(screen.getByRole('textbox', { name: 'Количество' }), '3');
+		expect(screen.queryByText(hint)).toBeNull();
+	});
 	it('для остатка без ячейки берёт точку списка раньше точки компьютера', async () => {
 		context.point = 1;
 		const ui = userEvent.setup();

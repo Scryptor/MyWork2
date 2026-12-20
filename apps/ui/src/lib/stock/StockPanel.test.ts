@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { ru } from '#lib/i18n/ru.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
-import { stockItem } from './places.test-helper.js';
+import { rack, stockItem } from './places.test-helper.js';
 import StockPanel from './StockPanel.svelte';
 
 const api = vi.hoisted(() => ({
@@ -41,6 +41,15 @@ vi.mock('#lib/app/context.svelte.js', async () => {
 });
 
 const missing = new ApiError(404, 'not_found', 'Удалили', null);
+
+it('после ошибки загрузки шкафов можно повторить и положить в ячейку', async () => {
+	api.listStockRacks.mockRejectedValueOnce(new Error()).mockResolvedValueOnce([rack(1, 'A', 1, 2)]);
+	await open();
+	expect(await screen.findByText('Не удалось загрузить шкафы')).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: ru.common.retry }));
+	expect(await screen.findByRole('button', { name: ru.stock.places.put })).toBeVisible();
+	expect(api.getStockItem).toHaveBeenCalledOnce();
+});
 
 beforeEach(() => {
 	vi.clearAllMocks();
