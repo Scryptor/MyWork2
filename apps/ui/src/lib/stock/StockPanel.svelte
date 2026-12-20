@@ -10,7 +10,6 @@
 	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockRack } from '$api/StockRack';
-	import { listDictionary } from '#lib/api/catalogs.js';
 	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { deleteStockItem, getStockItem, listStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -40,7 +39,12 @@
 		type StockEditField,
 		type StockEditor
 	} from './editor.svelte.js';
-	import { MAX_STOCK_PHOTOS, STOCK_FIELDS, stockFieldErrors } from './fields.js';
+	import {
+		loadStockDictionaries,
+		MAX_STOCK_PHOTOS,
+		STOCK_FIELDS,
+		stockFieldErrors
+	} from './fields.js';
 	import { categoryPath } from './categories.js';
 	import { categoryText } from './category-text.js';
 	import { deviceList } from './compatibility.js';
@@ -110,17 +114,12 @@
 	const title = $derived(item ? item.display_name : t.number(itemId ?? 0));
 
 	// The choices come from the dictionaries, asked again at every opening: settings may have changed.
-	const KINDS = ['part_type', 'device_type', 'brand', 'color'] as const;
 	const isOpen = $derived(itemId !== null);
 	$effect(() => {
 		if (!isOpen) return;
 		let current = true;
-		void Promise.all(KINDS.map((k) => listDictionary(k).catch(() => []))).then((lists) => {
-			// Without them the fields still take any text.
-			if (!current) return;
-			dictionaries = Object.fromEntries(
-				KINDS.map((k, i) => [k, (lists[i] ?? []).map((d) => d.value)])
-			) as typeof dictionaries;
+		void loadStockDictionaries().then((lists) => {
+			if (current) dictionaries = lists;
 		});
 		return () => {
 			current = false;

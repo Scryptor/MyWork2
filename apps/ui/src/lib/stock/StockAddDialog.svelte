@@ -9,7 +9,6 @@
 	import type { NewStockItem } from '$api/NewStockItem';
 	import type { StockOffer } from '$api/StockOffer';
 	import type { StockCategory } from '$api/StockCategory';
-	import { listDictionary } from '#lib/api/catalogs.js';
 	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 	import { listStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -38,7 +37,13 @@
 		stockEntryErrors
 	} from './entry.js';
 	import { createEntryWrite } from './entry-write.svelte.js';
-	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, stockFieldErrors } from './fields.js';
+	import {
+		generatedStockName,
+		loadStockDictionaries,
+		MAX_STOCK_QUANTITY,
+		STOCK_FIELDS,
+		stockFieldErrors
+	} from './fields.js';
 	import { cellOptions, pointName } from './places.js';
 	import { offerDraft } from './catalog/offer-draft.js';
 	import StockNameLookup from './catalog/StockNameLookup.svelte';
@@ -132,7 +137,6 @@
 		brand: [] as string[],
 		color: [] as string[]
 	});
-	const KINDS = ['part_type', 'device_type', 'brand', 'color'] as const;
 	let cells = $state.raw<ReturnType<typeof cellOptions>>([]);
 	let racksFailed = $state(false);
 	let rackRequest = 0;
@@ -206,11 +210,8 @@
 			}
 			cells = [];
 			let current = true;
-			void Promise.all(KINDS.map((k) => listDictionary(k).catch(() => []))).then((lists) => {
-				if (!current) return;
-				dictionaries = Object.fromEntries(
-					KINDS.map((k, i) => [k, (lists[i] ?? []).map((d) => d.value)])
-				) as typeof dictionaries;
+			void loadStockDictionaries().then((lists) => {
+				if (current) dictionaries = lists;
 			});
 			void loadRacks();
 			const stop = onSessionReset(() => {
@@ -233,12 +234,7 @@
 			});
 	});
 
-	const generatedName = $derived(
-		[form.part_type, form.device_type, form.brand, form.model, form.color]
-			.map((v) => v.trim())
-			.filter(Boolean)
-			.join(' ')
-	);
+	const generatedName = $derived(generatedStockName(form));
 
 	function selectOffer(row: StockOffer | null) {
 		selected = row;

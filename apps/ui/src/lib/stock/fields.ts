@@ -1,5 +1,8 @@
 // The fields of a stock position: their labels and the words for the server's refusals. The add dialog
 // and the panel both show them.
+import type { DictionaryKind } from '$api/DictionaryKind';
+import type { NewStockItem } from '$api/NewStockItem';
+import { listDictionary } from '#lib/api/catalogs.js';
 import { ApiError } from '#lib/api/client.js';
 import { currencySymbol } from '#lib/format/currency.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -23,6 +26,31 @@ export const STOCK_FIELDS = {
 } as const;
 
 export type StockField = keyof typeof STOCK_FIELDS;
+
+/** Подсказка при пустом наименовании совпадает с mw_domain::stock::derived_name. */
+export function generatedStockName(
+	parts: Pick<NewStockItem, 'part_type' | 'device_type' | 'brand' | 'model' | 'color'>
+): string {
+	return [parts.part_type, parts.device_type, parts.brand, parts.model, parts.color]
+		.map((part) => part.trim())
+		.filter(Boolean)
+		.join(' ');
+}
+
+/** Поля допускают ручной ввод и при недоступном справочнике. */
+export async function loadStockDictionaries() {
+	const values = (kind: DictionaryKind) =>
+		listDictionary(kind)
+			.then((list) => list.map((item) => item.value))
+			.catch(() => []);
+	const [part_type, device_type, brand, color] = await Promise.all([
+		values('part_type'),
+		values('device_type'),
+		values('brand'),
+		values('color')
+	]);
+	return { part_type, device_type, brand, color };
+}
 
 /** Photos of one position (`mw_domain::stock::MAX_STOCK_PHOTOS`). */
 export const MAX_STOCK_PHOTOS = 3;

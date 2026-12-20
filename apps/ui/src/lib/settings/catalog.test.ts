@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DictionaryItem } from '$api/DictionaryItem';
 import { ApiError } from '#lib/api/client.js';
-import { createCatalog, mergeOrder, type CatalogApi } from './catalog.svelte.js';
+import { mergeOrder } from './catalog-state.svelte.js';
+import { createCatalog, type CatalogApi } from './catalog.svelte.js';
 
 const item = (id: number, value: string, archived = false): DictionaryItem => ({
 	id,
@@ -67,6 +68,16 @@ describe('mergeOrder', () => {
 });
 
 describe('createCatalog', () => {
+	it.each(['стекло защитное', 'защитное  стекло'])(
+		'находит значения по словам запроса «%s»',
+		async (query) => {
+			api.list.mockResolvedValueOnce([item(1, 'Защитное стекло'), item(2, 'Стекло камеры')]);
+			const c = await loaded();
+			c.query = query;
+			expect(c.active.map((r) => r.label)).toEqual(['Защитное стекло']);
+		}
+	);
+
 	it('loads the values with archived ones and the counts', async () => {
 		const c = await loaded();
 		expect(api.list).toHaveBeenCalledWith('brand', true);

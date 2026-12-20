@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
-import { STOCK_FIELDS, stockFieldErrors, stockFieldMessage } from './fields.js';
+import { STOCK_FIELDS, generatedStockName, stockFieldErrors, stockFieldMessage } from './fields.js';
 
 describe('stock item fields', () => {
+	it('собирает подсказку наименования в порядке сервера, без пустых частей и лишних пробелов', () => {
+		const parts = {
+			part_type: '  Дисплей ',
+			device_type: ' Телефон',
+			brand: 'Марка  ',
+			model: 'А 10',
+			color: '  Белый '
+		};
+		expect(generatedStockName(parts)).toBe('Дисплей Телефон Марка А 10 Белый');
+		expect(generatedStockName({ ...parts, device_type: '  ', color: '' })).toBe(
+			'Дисплей Марка А 10'
+		);
+	});
+
 	it('names every field of the position in Russian', () => {
 		expect(STOCK_FIELDS.name).toBe('Наименование');
 		expect(STOCK_FIELDS.category_id).toBe('Категория');

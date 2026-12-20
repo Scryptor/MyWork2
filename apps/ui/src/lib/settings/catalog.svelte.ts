@@ -1,6 +1,5 @@
 // One dictionary of «Настройки → Справочники»: its values (archived ones too), how many orders use each,
 // and the actions on them. Every action answers with the text of a mistake or `null`; the screen shows it.
-import type { CatalogUsage } from '$api/CatalogUsage';
 import type { DictionaryItem } from '$api/DictionaryItem';
 import type { DictionaryKind } from '$api/DictionaryKind';
 import type { RewriteResult } from '$api/RewriteResult';
@@ -15,8 +14,9 @@ import {
 	updateDictionaryItem
 } from '#lib/api/catalogs.js';
 import { ApiError, errorMessage } from '#lib/api/client.js';
+import { matchesQuery } from '#lib/format/search.js';
 import { ru } from '#lib/i18n/ru.js';
-import { movedId, putOrder } from './order.js';
+import { createCatalogState, type CatalogRow } from './catalog-state.svelte.js';
 
 export interface CatalogApi {
 	list: typeof listDictionary;
@@ -40,33 +40,11 @@ const realApi: CatalogApi = {
 	merge: mergeDictionary
 };
 
-export interface CatalogRow {
-	id: number;
-	label: string;
-	archived: boolean;
-	/** How many records use it; `null` — not known (the counts could not be read, or need a right). */
-	count: number | null;
-}
-
-/** The counts by id from the answer of the server; a failed reading leaves them unknown (`null`). */
-export function usageCounts(usage: CatalogUsage[] | null): Record<number, number> | null {
-	return usage === null ? null : Object.fromEntries(usage.map((u) => [u.id, u.count]));
-}
-
 export interface Rewritten {
 	error: string | null;
 	changed: number;
 	stockChanged: number;
 	staleStock?: boolean;
-}
-
-/** What is typed in the search box matches without case and without the difference of «е» and «ё». */
-export const fold = (s: string): string => s.trim().toLowerCase().replaceAll('ё', 'е');
-
-/** The visible ones, in their new order, take the places the visible ones had; the hidden stay put. */
-export function mergeOrder(full: number[], visibleOrdered: number[]): number[] {
-	let next = 0;
-	return full.map((id) => (visibleOrdered.includes(id) ? visibleOrdered[next++]! : id));
 }
 
 function mistake(e: unknown): string {
@@ -86,65 +64,30 @@ function mistake(e: unknown): string {
 /** `withCounts`: whether the counts may be asked for — the server gives them only to «settings_manage». */
 export function createCatalog(api: CatalogApi = realApi, withCounts: () => boolean = () => true) {
 	let kind = $state<DictionaryKind>('device_type');
-	let items = $state.raw<DictionaryItem[]>([]);
-	let counts = $state.raw<Record<number, number> | null>({});
-	let loading = $state(true);
-	let loadError = $state<string | null>(null);
 	let query = $state('');
-	let seq = 0;
-	let pendingReads = 0;
-
-	const sorted = (list: DictionaryItem[]) =>
-		[...list].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
-	const row = (i: DictionaryItem): CatalogRow => ({
-		id: i.id,
-		label: i.value,
-		archived: i.archived,
-		count: counts === null ? null : (counts[i.id] ?? 0)
-	});
-	const matches = (i: DictionaryItem) => !query.trim() || fold(i.value).includes(fold(query));
+	const state = createCatalogState<DictionaryItem>(
+		() => {
+			const k = kind;
+			return {
+				list: () => api.list(k, true),
+				usage: () => api.usage(k),
+				reorder: (ids, seen) => api.reorder(k, ids, seen)
+			};
+		},
+		(item) => item.value,
+		mistake,
+		withCounts
+	);
+	const { row, refresh, act, reorder } = state;
+	const matches = (i: DictionaryItem) => matchesQuery(i.value, query);
 
 	function load(k: DictionaryKind): Promise<void> {
 		if (k !== kind) {
-			items = [];
-			counts = {};
+			state.clear();
 			query = '';
 		}
 		kind = k;
-		loading = true;
-		loadError = null;
-		return refresh();
-	}
-
-	async function refresh(): Promise<void> {
-		const mine = ++seq;
-		pendingReads++;
-		try {
-			const [list, usage] = await Promise.all([
-				api.list(kind, true),
-				withCounts() ? api.usage(kind).catch(() => null) : null
-			]);
-			if (mine !== seq) return;
-			items = sorted(list);
-			counts = usageCounts(usage);
-			loadError = null;
-		} catch (e) {
-			if (mine === seq) loadError = errorMessage(e);
-		} finally {
-			pendingReads--;
-			if (mine === seq) loading = false;
-		}
-	}
-
-	async function act(fn: () => Promise<unknown>): Promise<string | null> {
-		try {
-			await fn();
-		} catch (e) {
-			void refresh();
-			return mistake(e);
-		}
-		await refresh();
-		return null;
+		return state.load();
 	}
 
 	async function rewrite(fn: () => Promise<RewriteResult>): Promise<Rewritten> {
@@ -165,10 +108,10 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 			return kind;
 		},
 		get loading() {
-			return loading;
+			return state.loading;
 		},
 		get loadError() {
-			return loadError;
+			return state.loadError;
 		},
 		get query() {
 			return query;
@@ -178,14 +121,14 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 		},
 		/** Not archived values that match the search, in order. */
 		get active(): CatalogRow[] {
-			return items.filter((i) => !i.archived && matches(i)).map(row);
+			return state.items.filter((i) => !i.archived && matches(i)).map(row);
 		},
 		get archived(): CatalogRow[] {
-			return items.filter((i) => i.archived && matches(i)).map(row);
+			return state.items.filter((i) => i.archived && matches(i)).map(row);
 		},
 		/** All the values, whatever the search says (for the choice of a merge). */
 		get all(): CatalogRow[] {
-			return items.map(row);
+			return state.items.map(row);
 		},
 		load,
 		refresh,
@@ -205,32 +148,7 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 			rewrite(() =>
 				api.merge(kind, { target_id: targetId, source_ids: sourceIds, in_orders: inOrders })
 			),
-		/** The shown order at once; the old one comes back when the server refuses. */
-		async reorder(visibleIds: number[]): Promise<string | null> {
-			const k = kind;
-			const before = items;
-			const activeIds = before.filter((i) => !i.archived).map((i) => i.id);
-			const fullActive = mergeOrder(activeIds, visibleIds);
-			const rest = before.filter((i) => i.archived).map((i) => i.id);
-			const order = [...fullActive, ...rest];
-			const shown = sorted(before.map((i) => ({ ...i, sort_order: order.indexOf(i.id) })));
-			items = shown;
-			try {
-				const saved = await putOrder({
-					ordered: order,
-					seen: before.map((i) => i.id),
-					moved: movedId(activeIds, fullActive),
-					put: (ids, seen) => api.reorder(k, ids, seen),
-					fresh: async () => sorted(await api.list(k, true)).map((i) => i.id)
-				});
-				if (kind === k && (saved !== order || items !== shown || pendingReads > 0)) await refresh();
-				return null;
-			} catch (e) {
-				if (items === shown) items = before;
-				else if (kind === k) await refresh();
-				return errorMessage(e);
-			}
-		}
+		reorder
 	};
 }
 

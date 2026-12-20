@@ -23,7 +23,13 @@
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import type { StockConflict, StockEditField, StockValues } from './editor.svelte.js';
-	import { MAX_STOCK_QUANTITY, STOCK_FIELDS, MAX_TEXT_CHARS, MAX_NOTE_CHARS } from './fields.js';
+	import {
+		generatedStockName,
+		MAX_STOCK_QUANTITY,
+		STOCK_FIELDS,
+		MAX_TEXT_CHARS,
+		MAX_NOTE_CHARS
+	} from './fields.js';
 	import { categoryPath } from './categories.js';
 	import StockCompatibility from './StockCompatibility.svelte';
 	import { deviceList } from './compatibility.js';
@@ -114,10 +120,13 @@
 
 	/** The name the server makes when the field stays empty: the hint of the field. */
 	const generatedName = $derived(
-		(['part_type', 'device_type', 'brand', 'model', 'color'] as const)
-			.map((f) => shown(f).trim())
-			.filter((v) => v !== '')
-			.join(' ')
+		generatedStockName({
+			part_type: shown('part_type'),
+			device_type: shown('device_type'),
+			brand: shown('brand'),
+			model: shown('model'),
+			color: shown('color')
+		})
 	);
 
 	/** A price typed that is not an amount is not sent. */
