@@ -8,6 +8,8 @@ config = json.load(sys.stdin)
 services = config["services"]
 db = services["db"]
 app = services["server"]
+assert app["cap_drop"] == ["ALL"]
+assert "no-new-privileges:true" in app["security_opt"]
 assert not db.get("ports")
 assert all(port.get("host_ip") == "127.0.0.1" for port in app["ports"])
 assert "MW_DATABASE_URL" not in app["environment"]

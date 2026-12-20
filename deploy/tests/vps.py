@@ -842,8 +842,7 @@ class Install(Fixture):
         self.assertEqual(reply["health_state"], "Unsafe")
         self.assertNotIn("never sent", json.dumps(reply))
 
-    @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
-    def test_compose_uses_the_selected_loopback_port(self):
+    def server_compose_config(self):
         # config не запускает контейнеры, не обращается к Docker Engine и не требует root.
         import os
         env = dict(os.environ, MW_DATA=str(self.root / "data"), MW_ROOT=str(self.root),
@@ -852,9 +851,20 @@ class Install(Fixture):
                    MW_IMAGE="sha256:" + "b" * 64, MW_POSTGRES=REQUEST["postgres"])
         out = subprocess.check_output(["docker", "compose", "-p", "mywork-vps", "-f",
             self.inbox / "compose.yaml", "config", "--format", "json"], env=env)
-        services = json.loads(out)["services"]
+        return json.loads(out)
+
+    @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
+    def test_server_compose_drops_privileges(self):
+        server = self.server_compose_config()["services"]["server"]
+        self.assertEqual(server["cap_drop"], ["ALL"])
+        self.assertIn("no-new-privileges:true", server["security_opt"])
+
+    @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
+    def test_compose_uses_the_selected_loopback_port(self):
+        config = self.server_compose_config()
+        services = config["services"]
         self.assertNotIn("ports", services["db"])
-        for resource in (*services.values(), json.loads(out)["networks"]["default"]):
+        for resource in (*services.values(), config["networks"]["default"]):
             self.assertEqual(resource["labels"]["io.mywork.installation"], REQUEST["install_id"])
         server = services["server"]
         self.assertEqual(len(server["ports"]), 1)

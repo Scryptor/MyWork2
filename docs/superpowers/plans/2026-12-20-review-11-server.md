@@ -422,10 +422,10 @@
 
 **Не менять:** `read_only` не добавлять. Импорт ZIP из стандартного ввода пишет до 8 ГиБ во временный файл в `/tmp`, с корнем только для чтения он сломается. Сервис `db` не трогать: образ PostgreSQL меняет владельца файлов при запуске.
 
-- [ ] Проверка в `deploy/tests/config.sh`: у `app` значение `cap_drop` равно `["ALL"]`, в `security_opt` есть `no-new-privileges:true`. В `deploy/tests/vps.py` такой же тест `test_server_compose_drops_privileges` для `compose.yaml` по образцу `test_proxy_compose_has_no_privileges_or_database_mounts`. До правки обе падают.
-- [ ] Исправление.
-- [ ] Проверки: `sh deploy/tests/config.sh`, `python3 deploy/tests/vps.py`, `sh deploy/tests/compose.sh` (запуск, копия PostgreSQL, восстановление и импорт). Если Docker недоступен, запиши `compose.sh` в журнал как непроверенный.
-- [ ] Коммит: `Убрать лишние права контейнера сервера`
+- [x] Проверка в `deploy/tests/config.sh`: у `app` значение `cap_drop` равно `["ALL"]`, в `security_opt` есть `no-new-privileges:true`. В `deploy/tests/vps.py` такой же тест `test_server_compose_drops_privileges` для `compose.yaml` по образцу `test_proxy_compose_has_no_privileges_or_database_mounts`. До правки обе падают.
+- [x] Исправление.
+- [x] Проверки: `sh deploy/tests/config.sh`, `python3 deploy/tests/vps.py`, `sh deploy/tests/compose.sh` (запуск, копия PostgreSQL, восстановление и импорт). Если Docker недоступен, запиши `compose.sh` в журнал как непроверенный.
+- [x] Коммит: `Убрать лишние права контейнера сервера`
 
 **Готово, когда** оба файла запускают сервер без дополнительных возможностей, а копия, восстановление и импорт работают.
 
@@ -434,5 +434,5 @@
 - [ ] Проверки этапа целиком с `MW_TEST_PG_URL`, из корня: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`
 - [ ] Та же последовательность из `apps/desktop/src-tauri`: сервер и ядро входят в настольную программу
 - [ ] Из `apps/ui`: `npm run verify && npm run test:e2e` на свежих сборках сервера и интерфейса (списки, касса, склад, чек-листы)
-- [ ] `sh deploy/tests/config.sh`, `python3 deploy/tests/vps.py`, `sh deploy/tests/compose.sh`
-- [ ] Итог этапа записан в журнал: числа замеров «до» и «после», какие части закрыты без правки, какие решения владельца приняты по умолчанию, что проверено и что осталось непроверенным
+- [x] `sh deploy/tests/config.sh`, `python3 deploy/tests/vps.py`, `sh deploy/tests/compose.sh`
+- [x] Итог этапа записан в журнал: числа замеров «до» и «после», какие части закрыты без правки, какие решения владельца приняты по умолчанию, что проверено и что осталось непроверенным

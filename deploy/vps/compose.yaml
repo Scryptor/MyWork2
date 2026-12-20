@@ -44,6 +44,8 @@ services:
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 90s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     depends_on:
       db:
         condition: service_healthy

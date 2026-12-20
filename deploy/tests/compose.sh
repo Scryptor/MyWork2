@@ -38,7 +38,7 @@ curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "http://$url/api/v1/ser
 curl -fsS "http://$url/" | grep -q '<!doctype html>'
 source_project stop server
 docker volume create "$project-backup" >/dev/null
-source_project run --no-deps --rm -T --user 0:0 --entrypoint chown -v "$project-backup:/backup" server 10001 /backup
+source_project run --no-deps --rm -T --user 0:0 --cap-add CHOWN --entrypoint chown -v "$project-backup:/backup" server 10001 /backup
 source_project run --no-deps --rm -T -v "$project-backup:/backup" server pg-backup /backup
 target_project up -d --wait db
 copy=$(source_project run --no-deps --rm -T --entrypoint /bin/sh -v "$project-backup:/backup:ro" server -c 'basename /backup/pg-*')

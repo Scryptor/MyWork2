@@ -25,6 +25,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 90s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       MW_TIMEZONE: ${MW_TIMEZONE:-Europe/Moscow}
       MW_DATA_DIR: /var/lib/mywork
