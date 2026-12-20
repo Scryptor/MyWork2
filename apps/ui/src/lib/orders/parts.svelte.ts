@@ -4,6 +4,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { OrderPart } from '$api/OrderPart';
 import type { OrderParts } from '$api/OrderParts';
 import { ApiError, errorMessage } from '#lib/api/client.js';
+import { uncertainWrite } from './write-context.js';
 import { addOrderPart, listOrderParts, returnOrderPart } from '#lib/api/stock.js';
 import { newDraftKey } from '#lib/intake/draft.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -113,7 +114,7 @@ export function createOrderParts(orderId: number): OrderPartsState {
 				changed();
 			} catch (e) {
 				// The answer may have been lost after the write-off: the repeat asks with the same key.
-				if (!(e instanceof ApiError) || !e.status || e.status === 408 || e.status >= 500) {
+				if (uncertainWrite(e)) {
 					lost = { itemId, quantity, pointId, key };
 				}
 				throw e;

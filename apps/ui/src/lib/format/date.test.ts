@@ -66,6 +66,11 @@ describe('formatRelative', () => {
 });
 
 describe('formatFull / formatDate', () => {
+	it('дата без времени совпадает с местной полуночью того же дня', () => {
+		expect(formatDate('2027-01-31')).toBe('31.01.2027');
+		expect(formatDate('2027-01-31')).toBe(formatDate('2027-01-31T00:00:00'));
+	});
+
 	it('formats', () => {
 		expect(formatFull('2024-11-12T09:51:00')).toBe('12 ноября 2024, 09:51');
 		expect(formatDate('2024-11-12T09:51:00')).toBe('12.11.2024');

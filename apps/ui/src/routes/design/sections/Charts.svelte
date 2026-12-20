@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatMoney } from '#lib/format/money.js';
 	import { Chart, DateRangePicker, PeriodPicker } from '#lib/ui/index.js';
 	import { periodRange, type PeriodKind } from '#lib/ui/period.js';
 
@@ -7,8 +8,6 @@
 		from: null,
 		to: null
 	});
-
-	const rub = (kopecks: number) => `${Math.round(kopecks / 100).toLocaleString('ru-RU')} ₽`;
 
 	let kind = $state<PeriodKind>('month');
 	let from = $state<string | null>(null);
@@ -46,7 +45,7 @@
 			tone: 3
 		}
 	]}
-	format={rub}
+	format={formatMoney}
 />
 <h3>Горизонтальные столбики</h3>
 <Chart
@@ -60,7 +59,7 @@
 			tone: 1
 		}
 	]}
-	format={rub}
+	format={formatMoney}
 	horizontal
 	height={220}
 />

@@ -49,7 +49,7 @@
 		failure = '';
 		try {
 			if (!(await ed.flush())) {
-				failure = 'Сначала сохраните изменения заказа';
+				failure = t.saveOrderFirst;
 				return;
 			}
 			if (ed !== editor || !editable) return;

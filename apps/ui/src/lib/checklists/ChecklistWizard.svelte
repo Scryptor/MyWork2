@@ -744,7 +744,7 @@
 					<Checkbox
 						label={templateChangeLabel(pendingTemplate.source, device)}
 						hint={pendingTemplate.deviceChanged && !pendingTemplate.enabled
-							? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
+							? ru.intake.templateDeviceChanged
 							: undefined}
 						bind:checked={
 							() => !!pendingTemplate?.enabled,

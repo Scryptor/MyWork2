@@ -97,9 +97,7 @@
 							{#if d.open_order_id}<span class="open">{t.open(d.open_order_id)}</span>{/if}
 							{#each d.active_warranties as term (term.order_id)}
 								<span class="active"
-									>№ {term.order_id} · {ru.intake.warrantyUntil(
-										formatDate(term.until + 'T00:00:00')
-									)}</span
+									>№ {term.order_id} · {ru.intake.warrantyUntil(formatDate(term.until))}</span
 								>
 							{/each}
 							{#if onpick}

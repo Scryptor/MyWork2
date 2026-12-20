@@ -172,11 +172,11 @@
 					/>
 					{#if selected}
 						{#if selected.warranty_until}
+							{@const date = formatDate(selected.warranty_until)}
 							<span
 								>{selected.warranty_until < isoDay(serverClock.now())
-									? 'Гарантия истекла'
-									: 'Гарантия до'}
-								{formatDate(selected.warranty_until + 'T00:00:00')}</span
+									? t.warrantyExpired(date)
+									: t.warrantyUntil(date)}</span
 							>
 						{:else if mode === 'warranty'}
 							<span

@@ -44,6 +44,7 @@
 	import { listMasters } from '#lib/api/masters.js';
 	import { createOrder } from '#lib/api/orders.js';
 	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
+	import { uncertainWrite } from '#lib/orders/write-context.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { isTextComposition, registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -998,12 +999,7 @@
 			return;
 		}
 		// Прокси или чтение тела ответа могут дать сбой после создания заказа.
-		const uncertain =
-			timedOut ||
-			!(e instanceof ApiError) ||
-			e.code === 'network' ||
-			e.status === 408 ||
-			e.status >= 500;
+		const uncertain = timedOut || uncertainWrite(e);
 		if (uncertain) unanswered(form);
 		if (uncertain || !current) {
 			const message = uncertain
@@ -1160,7 +1156,7 @@
 								modelDevice(draft.deviceType, draft.brand, draft.model)
 							)}
 							hint={draft.templateChange.deviceChanged
-								? 'Устройство изменилось. Включите сохранение для новой модели, если нужно.'
+								? t.templateDeviceChanged
 								: 'Для всей мастерской. Отметки, комментарии и фото останутся в заказе.'}
 							bind:checked={
 								() => !!draft.templateChange?.enabled,

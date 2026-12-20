@@ -43,7 +43,7 @@
 				<p class="muted">Другой клиент · подробности скрыты</p>
 			{/if}
 			{#if v.warranty_until}<span class="muted"
-					>Гарантия до {formatDate(v.warranty_until + 'T00:00:00')}</span
+					>{t.warrantyUntil(formatDate(v.warranty_until))}</span
 				>
 			{:else if v.details?.warranty && v.can_reference}<span class="muted"
 					>{v.details.warranty}</span

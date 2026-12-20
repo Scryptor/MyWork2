@@ -57,7 +57,7 @@
 		error = '';
 		try {
 			if (source.editor && !(await source.editor.flush())) {
-				error = 'Сначала сохраните изменения заказа';
+				error = t.saveOrderFirst;
 				return;
 			}
 			history = await deviceHistory(source.id, { client_id: source.clientId }, controller.signal);
@@ -180,7 +180,7 @@
 			<div class="summary">
 				<strong>{deviceOf(d) || ru.intake.device}</strong>
 				<span
-					>{[d.color, d.serial || 'Без серийного номера', t.visits(d.visit_count)]
+					>{[d.color, d.serial || t.noSerial, t.visits(d.visit_count)]
 						.filter(Boolean)
 						.join(' · ')}</span
 				>

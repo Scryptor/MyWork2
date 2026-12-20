@@ -197,9 +197,11 @@
 		<div>
 			Откроется новый заказ на проверку. Выдача и оплата заказа № {order?.id} сохранятся.
 			{#if anchor?.warranty_until}
+				{@const date = formatDate(anchor.warranty_until)}
 				<strong
-					>{anchor.warranty_until < today() ? 'Гарантия истекла' : 'Гарантия до'}
-					{formatDate(anchor.warranty_until + 'T00:00:00')}</strong
+					>{anchor.warranty_until < today()
+						? ru.devices.warrantyExpired(date)
+						: ru.devices.warrantyUntil(date)}</strong
 				>
 			{:else if order?.warranty}<strong>{order.warranty}</strong>{/if}
 		</div>
@@ -208,7 +210,7 @@
 				>{[
 					deviceOf(history.device),
 					history.device.color,
-					history.device.serial || 'Без серийного номера'
+					history.device.serial || ru.devices.noSerial
 				]
 					.filter(Boolean)
 					.join(' · ')}</strong
