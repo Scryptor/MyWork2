@@ -42,9 +42,7 @@ pub(super) fn offer(app: AppHandle, data: PathBuf, problem: String, logs: PathBu
             logs.display()
         );
         let backups = data.join(DEFAULT_DIR);
-        while app
-            .dialog()
-            .message(question)
+        while super::startup::message(&app, question)
             .title("Восстановление MyWork")
             .kind(MessageDialogKind::Error)
             .buttons(MessageDialogButtons::OkCancelCustom(
@@ -53,6 +51,7 @@ pub(super) fn offer(app: AppHandle, data: PathBuf, problem: String, logs: PathBu
             ))
             .blocking_show()
         {
+            super::startup::dismiss(&app);
             let Some(chosen) = app
                 .dialog()
                 .file()

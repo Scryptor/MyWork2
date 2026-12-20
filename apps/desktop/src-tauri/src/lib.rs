@@ -13,6 +13,7 @@ mod network;
 mod order_file;
 pub mod print;
 mod recovery;
+mod startup;
 mod support;
 pub mod system;
 mod updates;
@@ -20,7 +21,7 @@ mod vps;
 
 pub use admin::create_import_admin;
 use mw_server::LogGuard;
-use mw_server::lock::{self, DataDirLock, LockError};
+use mw_server::lock::DataDirLock;
 use navigation::Navigation;
 use std::collections::HashMap;
 use std::io::Write;
@@ -30,7 +31,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::DownloadEvent;
-use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 /// Заголовок окна и сообщений.
@@ -51,22 +52,12 @@ const CRASH_MARK: &str = "=== ";
 
 /// То, что живёт, пока работает программа; отпускается по порядку в `RunEvent::Exit`.
 struct Desktop {
+    preparing: AtomicBool,
+    preparation: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     running: Mutex<Option<launch::Running>>,
     file_previews: Mutex<Option<order_file::FilePreviews>>,
     lock: Mutex<Option<DataDirLock>>,
     log: Mutex<Option<LogGuard>>,
-}
-
-/// С чем программа входит в цикл окон.
-enum Start {
-    /// Папка данных своя: поднять сервер и открыть окно.
-    Ready { data_dir: PathBuf, log_dir: PathBuf },
-    /// Папку данных держит другая копия.
-    Busy(PathBuf),
-    /// Замок папки данных остаётся у нас, поэтому можно вести журнал.
-    ReturnFailed { code: String, log_dir: PathBuf },
-    /// Запуск невозможен: текст для человека и папка журнала, если она есть.
-    Failed(String, Option<PathBuf>),
 }
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -91,45 +82,6 @@ fn installation_data_dir() -> Result<PathBuf, String> {
         })
 }
 
-// Перед восстановлением и открытием базы всегда захватываем замок её папки.
-// Подтверждённый возврат может переключить запуск на новую проверенную копию.
-fn startup_directory(dir: Result<PathBuf, String>) -> (Start, Option<DataDirLock>) {
-    let mut data_dir = match dir {
-        Ok(dir) => dir,
-        Err(e) => return (Start::Failed(e, None), None),
-    };
-    loop {
-        let lock = match lock::acquire(&data_dir) {
-            Ok(lock) => lock,
-            Err(LockError::Busy { dir, .. }) => return (Start::Busy(dir), None),
-            Err(e) => return (Start::Failed(e.to_string(), None), None),
-        };
-        let recovery = tauri::async_runtime::block_on(vps::recover(&data_dir))
-            .and_then(|_| vps::resolve(&data_dir));
-        match recovery {
-            Ok(dir) if dir != data_dir => data_dir = dir,
-            Ok(_) => {
-                return (
-                    Start::Ready {
-                        log_dir: data_dir.join("logs"),
-                        data_dir,
-                    },
-                    Some(lock),
-                );
-            }
-            Err(code) => {
-                return (
-                    Start::ReturnFailed {
-                        code,
-                        log_dir: data_dir.join("logs"),
-                    },
-                    Some(lock),
-                );
-            }
-        }
-    }
-}
-
 fn return_failure(code: &str) -> &'static str {
     if matches!(
         code,
@@ -151,15 +103,8 @@ fn return_failure(code: &str) -> &'static str {
     }
 }
 
-/// Запускает программу; возвращается только если окно не удалось создать.
-pub fn run() {
-    let _ = MAIN_THREAD.set(std::thread::current().id());
-    let (start, lock) = startup_directory(installation_data_dir());
-    let log_dir = match &start {
-        Start::Ready { log_dir, .. } | Start::ReturnFailed { log_dir, .. } => Some(log_dir.clone()),
-        _ => None,
-    };
-    let log = match mw_server::init_logging(log_dir.as_deref()) {
+fn logging(log_dir: Option<&Path>) -> Option<LogGuard> {
+    let log = match mw_server::init_logging(log_dir) {
         Ok(guard) => Some(guard),
         Err(e) => {
             let guard = mw_server::init_logging(None).ok();
@@ -167,22 +112,31 @@ pub fn run() {
             guard
         }
     };
-    if let Some(dir) = &log_dir {
+    if let Some(dir) = log_dir {
         support::initialize(dir);
     }
     install_crash_report(log_dir.map(|dir| dir.join(CRASH_FILE)));
     tracing::info!("MyWork {} для компьютера", mw_server::product_version());
 
+    log
+}
+
+/// Запускает программу. Первый замок берём до цикла окон, в том числе при долгом возврате с VPS.
+pub fn run() {
+    let _ = MAIN_THREAD.set(std::thread::current().id());
+    let start = startup::Directory::acquire(installation_data_dir());
+    // launch::start создаёт local.json даже при первом открытии.
+    let previous = start.as_ref().is_ok_and(startup::Directory::previous);
     let desktop = Desktop {
+        preparing: AtomicBool::new(start.is_ok()),
+        preparation: Mutex::new(None),
         running: Mutex::new(None),
         file_previews: Mutex::new(Some(order_file::FilePreviews::default())),
-        lock: Mutex::new(lock),
-        log: Mutex::new(log),
+        lock: Mutex::new(None),
+        log: Mutex::new(if start.is_err() { logging(None) } else { None }),
     };
-    // Учитываем и старые установки без встроенного механизма обновления.
-    // launch::start создаёт local.json даже при первом открытии.
-    let previous = matches!(&start, Start::Ready {data_dir, ..} if data_dir.join(launch::LOCAL_FILE).is_file());
     let built = tauri::Builder::default()
+        .register_uri_scheme_protocol(startup::SCHEME, |_, _| startup::page())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_updater::Builder::new()
@@ -253,49 +207,27 @@ pub fn run() {
         .setup(move |app| {
             let _ = APP.set(app.handle().clone());
             match start {
-                Start::Ready { data_dir, log_dir } => {
-                    tracing::info!("папка данных {}", data_dir.display());
-                    if let Err(e) = open(app, &data_dir) {
-                        support::app(true, format!("Ошибка запуска MyWork · {e}"));
-                        if let Some(error) = e.downcast_ref::<mw_server::ServerError>()
-                            && recovery::can_offer(&data_dir, error)
-                        {
-                            recovery::offer(
-                                app.handle().clone(),
-                                data_dir,
-                                error.to_string(),
-                                log_dir,
-                            );
-                        } else {
-                            startup_failed(app.handle(), &e.to_string(), Some(&log_dir));
-                        }
-                    }
-                }
-                Start::Busy(dir) => {
-                    tracing::warn!("папка данных {} занята другой копией", dir.display());
-                    let handle = app.handle().clone();
-                    app.dialog()
-                        .message(format!(
-                            "Программа уже запущена с папкой данных {}.\nПереключитесь на её окно.",
-                            dir.display()
-                        ))
-                        .title(TITLE)
-                        .kind(MessageDialogKind::Info)
-                        .show(move |_| handle.exit(0));
-                }
-                Start::ReturnFailed { code, log_dir } => {
-                    tracing::error!("Не удалось завершить возврат базы с VPS · {code}");
-                    startup_failed(app.handle(), return_failure(&code), Some(&log_dir));
-                }
-                Start::Failed(problem, log_dir) => {
-                    startup_failed(app.handle(), &problem, log_dir.as_deref());
-                }
+                Ok(directory) => startup::begin(app.handle(), directory),
+                Err(failure) => failure.show(app.handle()),
             }
             Ok(())
         })
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|app, event| {
+            if app.state::<Desktop>().preparing.load(Ordering::Acquire) {
+                match &event {
+                    RunEvent::WindowEvent {
+                        label,
+                        event: tauri::WindowEvent::CloseRequested { api, .. },
+                        ..
+                    } if label == startup::LABEL => api.prevent_close(),
+                    RunEvent::ExitRequested {
+                        code: None, api, ..
+                    } => api.prevent_exit(),
+                    _ => {}
+                }
+            }
             if app.state::<updates::Updates>().block_exit() {
                 match &event {
                     RunEvent::WindowEvent {
@@ -322,17 +254,15 @@ pub fn run() {
     }
 }
 
-/// Поднимает сервер и открывает окно на его адресе.
-fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let ui_dir = app.path().resource_dir()?.join("ui");
-    let running = tauri::async_runtime::block_on(launch::start(data_dir, &ui_dir))?;
-    tauri::async_runtime::block_on(support::started(&running.network, &running.url));
-    let url: Url = running.url.parse()?;
-    let profile = running.profile;
-    app.manage(running.network.clone());
+/// Сервер уже работает. На главном потоке только создаём и показываем окно.
+fn open(
+    app: &AppHandle,
+    data_dir: &Path,
+    address: &str,
+    profile: Option<[u8; 16]>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let url: Url = address.parse()?;
     tracing::info!("окно открывает {url}");
-    *locked(&app.state::<Desktop>().running) = Some(running);
-
     let origin = url.origin();
     let own = origin.clone();
     // Куда сохраняется каждая принятая загрузка: macOS в конце пути не сообщает.
@@ -409,7 +339,7 @@ fn open(app: &App, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build()?;
     geometry::restore_and_track(&window, data_dir)?;
-    vps::show_archive_warning(app.handle(), data_dir);
+    vps::show_archive_warning(app, data_dir);
     Ok(())
 }
 
@@ -440,7 +370,7 @@ fn open_in_system(url: &Url) {
 }
 
 /// `WINDOW_SIZE`, но не больше 90 % рабочей области основного монитора.
-fn window_size(app: &App) -> (f64, f64) {
+fn window_size(app: &AppHandle) -> (f64, f64) {
     let (width, height) = WINDOW_SIZE;
     match app.primary_monitor() {
         Ok(Some(monitor)) => {
@@ -466,8 +396,7 @@ fn startup_failed(app: &AppHandle, problem: &str, log_dir: Option<&Path>) {
         None => format!("Не удалось запустить программу: {problem}"),
     };
     let handle = app.clone();
-    app.dialog()
-        .message(text)
+    startup::message(app, text)
         .title(TITLE)
         .kind(MessageDialogKind::Error)
         .show(move |_| handle.exit(1));
@@ -483,6 +412,12 @@ fn shut_down(app: &AppHandle) {
         tracing::warn!("окно не спрятано: {e}");
     }
     let desktop = app.state::<Desktop>();
+    let preparation = locked(&desktop.preparation).take();
+    if let Some(task) = preparation
+        && let Err(e) = tauri::async_runtime::block_on(task)
+    {
+        tracing::error!("не удалось завершить подготовку базы: {e}");
+    }
     let running = locked(&desktop.running).take();
     drop(locked(&desktop.file_previews).take());
     if let Some(running) = running {
@@ -582,18 +517,22 @@ mod tests {
     use std::str::FromStr;
     use tauri::utils::acl::RemoteUrlPattern;
 
-    #[test]
-    fn failed_vps_return_names_the_log_and_the_local_cause() {
+    #[tokio::test]
+    async fn failed_vps_return_names_the_log_and_the_local_cause() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         let pending = serde_json::json!({"installation":"ab".repeat(16),"attempt":"cd".repeat(16),"confirming":false});
         std::fs::write(data.join("vps-return.json"), pending.to_string()).unwrap();
         std::fs::write(data.join("vps.json"), "{").unwrap();
-        let (start, lock) = startup_directory(Ok(data.to_owned()));
-        assert!(lock.is_some());
+        let mut directory = startup::Directory::acquire(Ok(data.to_owned())).unwrap();
+        let failure = directory.recover().await.unwrap_err();
         assert!(
-            matches!(start,Start::ReturnFailed{code,log_dir} if code=="check_failed" && log_dir==data.join("logs"))
+            matches!(failure,startup::Failure::Return{code,log_dir} if code=="check_failed" && log_dir==data.join("logs"))
         );
+        assert!(matches!(
+            mw_server::lock::acquire(data),
+            Err(mw_server::lock::LockError::Busy { .. })
+        ));
         assert!(!return_failure("check_failed").contains("интернет"));
         for code in ["needs_connection", "key_changed", "sudo_required"] {
             assert!(return_failure(code).contains("интернет"));
@@ -675,6 +614,13 @@ mod tests {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         assert_eq!(capability["windows"], serde_json::json!([MAIN_WINDOW]));
+        assert!(
+            !capability["windows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|label| label == startup::LABEL)
+        );
         assert_eq!(
             capability["permissions"],
             serde_json::json!([
