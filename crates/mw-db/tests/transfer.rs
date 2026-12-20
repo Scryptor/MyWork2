@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
-use mw_db::testing::all_backends;
-use mw_db::transfer::check_schema;
-use sea_orm::ConnectionTrait;
+use mw_db::entity::{device, device_serial, order_device, order_handoff};
+use mw_db::testing::{all_backends, all_backends_up_to};
+use mw_db::transfer::{check_schema, copy_records};
+use sea_orm::{ConnectionTrait, DbErr, EntityTrait, TransactionTrait};
 
 #[tokio::test]
 async fn a_new_or_unknown_table_cannot_be_silently_lost() {
@@ -12,4 +13,103 @@ async fn a_new_or_unknown_table_cannot_be_silently_lost() {
             .unwrap();
         assert!(check_schema(&db).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn composite_and_text_keys_survive_page_borders() -> Result<(), DbErr> {
+    for (source, db) in all_backends().await {
+        db.execute_unprepared(
+            "INSERT INTO clients (id, created_at, updated_at) VALUES (1,'2026-01-17 01:02:03','2026-01-17 01:02:03');
+             WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<400)
+             INSERT INTO orders(id,client_id,status_id,received_at,created_at,updated_at)
+             SELECT n,1,(SELECT id FROM statuses WHERE kind='open' LIMIT 1),'2026-01-17 01:02:03','2026-01-17 01:02:03','2026-01-17 01:02:03' FROM seq;
+             INSERT INTO audit_log(id,at,order_id,action) SELECT id*2,created_at,id,'intake' FROM orders;
+             INSERT INTO audit_log(id,at,order_id,action) SELECT id*2+1,updated_at,id,'issue' FROM orders;
+             INSERT INTO order_handoffs(audit_id,order_id,kind,at) SELECT id,order_id,action,at FROM audit_log WHERE order_id IS NOT NULL;
+             INSERT INTO devices (id) SELECT 'У-' || CAST(id AS TEXT) FROM orders;
+             INSERT INTO order_devices (order_id,device_id) SELECT id, 'У-' || CAST(id AS TEXT) FROM orders;
+             INSERT INTO device_serials (order_id,serial_key,serial)
+                 SELECT id, prefix || CAST(id AS TEXT), prefix || CAST(id AS TEXT) FROM orders
+                 CROSS JOIN (SELECT 'Z' AS prefix UNION ALL SELECT 'a' UNION ALL SELECT 'А') AS letters;"
+        ).await?;
+        // На странице 128 строк. У одного заказа три номера, граница делит составной ключ.
+        for (target, other) in all_backends_up_to(0).await {
+            let tx = other.begin().await?;
+            let counts = copy_records(&db, &tx).await?;
+            assert_eq!(counts.orders, 400, "{source} → {target}");
+            tx.commit().await?;
+            macro_rules! same_rows {
+                ($entity:ident, $rows:expr, $key:expr) => {{
+                    let mut before = $entity::Entity::find().all(&db).await?;
+                    let mut after = $entity::Entity::find().all(&other).await?;
+                    before.sort_by_key($key);
+                    after.sort_by_key($key);
+                    assert_eq!(before.len(), $rows);
+                    assert_eq!(
+                        before,
+                        after,
+                        "{}: {source} → {target}",
+                        stringify!($entity)
+                    );
+                }};
+            }
+            same_rows!(order_handoff, 800, |r| r.audit_id);
+            same_rows!(device, 400, |r| r.id.clone());
+            same_rows!(order_device, 400, |r| r.order_id);
+            same_rows!(device_serial, 1200, |r| (r.order_id, r.serial_key.clone()));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_renamed_sequence_preserves_the_next_id() -> Result<(), DbErr> {
+    for (source, db) in all_backends().await {
+        if source != "postgres" {
+            continue;
+        }
+        use mw_db::ids::{IdTable, next_id, set_next_id};
+        db.execute_unprepared("ALTER SEQUENCE orders_id_seq RENAME TO order_numbers")
+            .await?;
+        set_next_id(&db, IdTable::Orders, 432).await?;
+        for (_, other) in all_backends_up_to(0).await {
+            let tx = other.begin().await?;
+            copy_records(&db, &tx).await?;
+            tx.commit().await?;
+            assert_eq!(next_id(&other, IdTable::Orders).await?, 432);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_source_cursor_keeps_a_nul_at_the_page_boundary() -> Result<(), DbErr> {
+    for (source, db) in all_backends().await {
+        if source != "sqlite" {
+            continue;
+        }
+        // Ключ 128-й строки в SQLite заканчивается NUL. Если искать следующую
+        // страницу уже по очищенному ключу PostgreSQL, эта строка попадёт в неё повторно.
+        db.execute_unprepared(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<129)
+             INSERT INTO devices(id) SELECT printf('%04d', n) ||
+                 CASE WHEN n=128 THEN char(0) ELSE '' END FROM seq;",
+        )
+        .await?;
+        for (target, other) in all_backends_up_to(0).await {
+            let tx = other.begin().await?;
+            copy_records(&db, &tx).await?;
+            tx.commit().await?;
+            let records = device::Entity::find().all(&other).await?;
+            assert_eq!(records.len(), 129);
+            let key = if target == "postgres" {
+                "0128"
+            } else {
+                "0128\0"
+            };
+            assert!(records.iter().any(|r| r.id == key));
+            assert!(records.iter().any(|r| r.id == "0129"));
+        }
+    }
+    Ok(())
 }

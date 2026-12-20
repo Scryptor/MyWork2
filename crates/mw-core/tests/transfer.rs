@@ -194,6 +194,17 @@ async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
             .await
             .unwrap();
         core.login("Ирина", "1234", "test").await.unwrap();
+        use sea_orm::ConnectionTrait;
+        // Выданные номера удалённых последних строк не должны использоваться повторно.
+        core.db().execute_unprepared(
+            "INSERT INTO clients(created_at, updated_at) VALUES ('2026-01-17 01:02:03','2026-01-17 01:02:03');
+             INSERT INTO orders(client_id,status_id,received_at,created_at,updated_at)
+                 SELECT 15,status_id,received_at,created_at,updated_at FROM orders WHERE id=5;
+             INSERT INTO stock_items(created_at, updated_at) VALUES ('2026-01-17 01:02:03','2026-01-17 01:02:03');
+             DELETE FROM orders WHERE id=16;
+             DELETE FROM clients WHERE id=15;
+             DELETE FROM stock_items WHERE id=8;"
+        ).await.unwrap();
         assert_eq!(core.workshop_estimate(&admin()).await.unwrap(), 10);
         let report = core.export_workshop(&admin(), &copy).await.unwrap();
         assert_eq!((report.orders, report.clients, report.files), (3, 2, 2));
@@ -206,9 +217,15 @@ async fn export_preserves_records_files_and_gaps_but_does_not_copy_sessions() {
             .await
             .unwrap();
         assert_eq!(restored.settings().firm_name, "СЕРВИС");
-        assert_eq!(next_id(&db, IdTable::Orders).await.unwrap(), 16);
-        assert_eq!(next_id(&db, IdTable::Clients).await.unwrap(), 15);
-        assert_eq!(next_id(&db, IdTable::StockItems).await.unwrap(), 8);
+        for (table, next) in [
+            (IdTable::Orders, 17),
+            (IdTable::Clients, 16),
+            (IdTable::StockItems, 9),
+        ] {
+            let expected = next_id(core.db(), table).await.unwrap();
+            assert_eq!(expected, next);
+            assert_eq!(next_id(&db, table).await.unwrap(), expected);
+        }
         assert_eq!(session::Entity::find().count(&db).await.unwrap(), 0);
         assert_eq!(session::Entity::find().count(core.db()).await.unwrap(), 1);
         assert_eq!(client_phone::Entity::find().count(&db).await.unwrap(), 2);

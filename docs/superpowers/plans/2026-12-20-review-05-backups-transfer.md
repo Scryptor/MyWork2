@@ -304,13 +304,13 @@
 
 Новый индекс под `COLLATE "C"` не заводить: ключей вне базовой сортировки всего несколько, отбор первых 128 строк без пропуска прежних уже снимает основную стоимость.
 
-- [ ] Тест: `crates/mw-db/tests/transfer.rs`, `composite_and_text_keys_survive_page_borders`. Источники — `all_backends()`, приёмники — `all_backends_up_to(0)`. В источник напрямую вставить 400 заказов с устройствами, серийными номерами и записями приёма и выдачи; в серийных номерах смешать регистр, цифры и кириллицу. После `copy_records` содержимое `order_handoffs`, `devices`, `order_devices` и `device_serials` совпадает. Тест фиксирует границы страниц и проходит и до правки.
-- [ ] Тест: `crates/mw-core/tests/transfer.rs`, в `export_preserves_records_files_and_gaps_but_does_not_copy_sessions` добавить удаление последней записи: `next_id` приёмника равен `next_id` источника для `Orders`, `Clients`, `StockItems`.
-- [ ] Исправление: курсор по ключу.
-- [ ] Исправление: общие счётчики.
-- [ ] Замер, без коммита: временная SQLite с 60 000 заказов и 120 000 `order_handoffs` (вставка рекурсивным запросом), `mw-server export-sqlite` до и после. Результат — в журнал.
-- [ ] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-server --test transfer` — с `MW_TEST_PG_URL`.
-- [ ] Коммит: `Переносить таблицы по ключу без пропуска страниц и считать номера в одном месте`
+- [x] Тест: `crates/mw-db/tests/transfer.rs`, `composite_and_text_keys_survive_page_borders`. Источники — `all_backends()`, приёмники — `all_backends_up_to(0)`. В источник напрямую вставить 400 заказов с устройствами, серийными номерами и записями приёма и выдачи; в серийных номерах смешать регистр, цифры и кириллицу. После `copy_records` содержимое `order_handoffs`, `devices`, `order_devices` и `device_serials` совпадает. Тест фиксирует границы страниц и проходит и до правки.
+- [x] Тест: `crates/mw-core/tests/transfer.rs`, в `export_preserves_records_files_and_gaps_but_does_not_copy_sessions` добавить удаление последней записи: `next_id` приёмника равен `next_id` источника для `Orders`, `Clients`, `StockItems`.
+- [x] Исправление: курсор по ключу.
+- [x] Исправление: общие счётчики.
+- [x] Замер, без коммита: временная SQLite с 60 000 заказов и 120 000 `order_handoffs` (вставка рекурсивным запросом), `mw-server export-sqlite` до и после. Результат — в журнал.
+- [x] Проверки: `cargo test -p mw-db`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-server --test transfer` — с `MW_TEST_PG_URL`.
+- [x] Коммит: `Переносить таблицы по ключу без пропуска страниц и считать номера в одном месте`
 
 **Готово, когда** в `crates/mw-db/src/transfer.rs` нет `offset` и `_id_seq`, а перенос между SQLite и PostgreSQL проходит в обе стороны.
 

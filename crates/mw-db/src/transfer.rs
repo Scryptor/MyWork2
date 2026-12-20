@@ -9,6 +9,7 @@ use sea_orm::{
 };
 use sea_orm_migration::MigratorTrait;
 
+use crate::ids::{next_id_of, set_next_id_of};
 use crate::{entity::*, migration::Migrator};
 
 struct Table {
@@ -186,12 +187,42 @@ pub async fn copy_records(
 }
 
 impl Table {
-    /// Текстовые ключи настроек, шаблонов и повторов должны сортироваться как в SQLite.
+    /// Условие продолжения и сортировка должны сравнивать строки одинаково в обеих СУБД.
+    fn key_expr(&self, backend: DbBackend, key: &'static str) -> Expr {
+        if backend == DbBackend::Postgres
+            && matches!(
+                (self.name, key),
+                (_, "key" | "kind" | "request_key")
+                    | ("device_serials", "serial_key")
+                    | ("devices", "id")
+            )
+        {
+            Expr::cust(format!("\"{key}\" COLLATE \"C\""))
+        } else {
+            Expr::col(Alias::new(key))
+        }
+    }
+
+    fn key_values(&self, row: &[Value]) -> Result<Vec<Value>, DbErr> {
+        self.keys
+            .iter()
+            .map(|key| {
+                self.columns
+                    .iter()
+                    .position(|col| col == key)
+                    .and_then(|i| row.get(i))
+                    .cloned()
+                    .ok_or_else(|| {
+                        DbErr::Custom(format!("В таблице {} нет ключа {key}", self.name))
+                    })
+            })
+            .collect()
+    }
+
     async fn batch(
         &self,
         db: &impl ConnectionTrait,
-        after: Option<i64>,
-        offset: u64,
+        after: Option<&[Value]>,
     ) -> Result<Vec<Vec<Value>>, DbErr> {
         let mut query = Query::select();
         query
@@ -199,27 +230,25 @@ impl Table {
             .from(Alias::new(self.name))
             .limit(128);
         if self.name == "attachments" {
-            query.and_where(Expr::cust("draft_key IS NULL OR order_id IS NOT NULL"));
+            query.and_where(Expr::cust("(draft_key IS NULL OR order_id IS NOT NULL)"));
         }
-        if self.automatic {
-            if let Some(id) = after {
-                query.and_where(sea_orm::ExprTrait::gt(Expr::col(Alias::new("id")), id));
-            }
-        } else {
-            query.offset(offset);
-        }
-        for key in &self.keys {
-            let expr = if db.get_database_backend() == DbBackend::Postgres
-                && matches!(
-                    (self.name, *key),
-                    (_, "key" | "kind" | "request_key")
-                        | ("device_serials", "serial_key")
-                        | ("devices", "id")
-                ) {
-                Expr::cust(format!("\"{key}\" COLLATE \"C\""))
-            } else {
-                Expr::col(Alias::new(*key))
+        let keys = self
+            .keys
+            .iter()
+            .map(|key| self.key_expr(db.get_database_backend(), key));
+        if let Some(after) = after {
+            use sea_orm::ExprTrait;
+            let condition = match after {
+                [value] => self
+                    .key_expr(db.get_database_backend(), self.keys[0])
+                    .gt(value.clone()),
+                values => {
+                    Expr::tuple(keys.clone()).gt(Expr::tuple(values.iter().cloned().map(Expr::val)))
+                }
             };
+            query.and_where(condition);
+        }
+        for expr in keys {
             query.order_by_expr(expr, sea_orm::Order::Asc);
         }
         db.query_all(&query)
@@ -235,12 +264,15 @@ impl Table {
         to: &DatabaseTransaction,
     ) -> Result<u64, DbErr> {
         let mut count = 0;
-        let mut after = None;
+        let mut source_key: Option<Vec<Value>> = None;
+        let mut target_key: Option<Vec<Value>> = None;
         loop {
-            let mut rows = self.batch(from, after, count).await?;
-            if rows.is_empty() {
+            let mut rows = self.batch(from, source_key.as_deref()).await?;
+            let Some(last) = rows.last() else {
                 break;
-            }
+            };
+            // При очистке текстового ключа исходный курсор должен остаться неизменным.
+            source_key = Some(self.key_values(last)?);
             // Старые базы SQLite могут содержать NUL. Приёмник сверяем с теми же
             // очищенными строками, которые отправляем в PostgreSQL.
             if to.get_database_backend() == DbBackend::Postgres {
@@ -260,62 +292,30 @@ impl Table {
                     .map_err(|e| DbErr::Custom(e.to_string()))?;
             }
             to.execute(&query).await?;
-            if self.batch(to, after, count).await? != rows {
+            if self.batch(to, target_key.as_deref()).await? != rows {
                 return Err(DbErr::Custom(format!(
                     "Не совпадают записи таблицы {}",
                     self.name
                 )));
             }
             count += rows.len() as u64;
-            if self.automatic {
-                let Some(Value::BigInt(Some(id))) = rows.last().and_then(|r| r.first()) else {
-                    return Err(DbErr::Custom("Не удалось прочитать номер записи".into()));
-                };
-                after = Some(*id);
-            }
+            target_key = rows.last().map(|row| self.key_values(row)).transpose()?;
         }
+        // После удаления последней строки счётчик может быть больше любого из ключей.
         if self.automatic {
-            let last = last_id(from, self.name).await?.max(after.unwrap_or(0));
-            set_last_id(to, self.name, last).await?;
+            let maximum = match source_key.as_deref() {
+                Some([Value::BigInt(Some(id))]) => *id,
+                None => 0,
+                _ => return Err(DbErr::Custom("Не удалось прочитать номер записи".into())),
+            };
+            let last = (next_id_of(from, self.name).await? - 1).max(maximum);
+            let next = last
+                .checked_add(1)
+                .ok_or_else(|| DbErr::Custom(format!("Исчерпаны номера таблицы {}", self.name)))?;
+            set_next_id_of(to, self.name, next).await?;
         }
         Ok(count)
     }
-}
-
-/// Сохраняем пропуски, в том числе после удаления последней записи или импорта MyWork 2.
-async fn last_id(db: &impl ConnectionTrait, table: &str) -> Result<i64, DbErr> {
-    let backend = db.get_database_backend();
-    let sql = match backend {
-        DbBackend::Sqlite => {
-            format!("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='{table}'),0)")
-        }
-        DbBackend::Postgres => format!(
-            "SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END FROM {table}_id_seq"
-        ),
-        _ => return Err(DbErr::Custom("СУБД не поддерживается".into())),
-    };
-    db.query_one_raw(Statement::from_string(backend, sql))
-        .await?
-        .ok_or_else(|| DbErr::RecordNotFound(table.into()))?
-        .try_get_by_index(0)
-}
-
-async fn set_last_id(db: &DatabaseTransaction, table: &str, last: i64) -> Result<(), DbErr> {
-    // Здесь и выше имена — исключительно из списка сущностей. Все последовательности созданы
-    // миграциями в этой же транзакции, откат не меняет счётчики существующей мастерской.
-    let sql = match db.get_database_backend() {
-        DbBackend::Sqlite => format!(
-            "DELETE FROM sqlite_sequence WHERE name='{table}'; INSERT INTO sqlite_sequence(name,seq) VALUES ('{table}',{last})"
-        ),
-        DbBackend::Postgres => format!(
-            "SELECT setval(pg_get_serial_sequence('{table}', 'id'), {}, {})",
-            last.max(1),
-            last > 0
-        ),
-        _ => return Err(DbErr::Custom("СУБД не поддерживается".into())),
-    };
-    db.execute_unprepared(&sql).await?;
-    Ok(())
 }
 
 #[cfg(test)]
