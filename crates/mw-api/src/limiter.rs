@@ -10,6 +10,13 @@ use chrono::{DateTime, Duration, Utc};
 
 /// Сколько записей можно накопить, прежде чем при добавлении удалять истёкшие.
 const PRUNE_THRESHOLD: usize = 10_000;
+const PRUNE_INTERVAL: Duration = Duration::minutes(1);
+
+#[derive(Default)]
+struct Entries {
+    map: HashMap<String, Entry>,
+    pruned_at: Option<DateTime<Utc>>,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Entry {
@@ -25,7 +32,7 @@ pub(crate) struct LoginLimiter {
     max_failures: u32,
     window: Duration,
     // Замок не держится через `.await`.
-    entries: Mutex<HashMap<String, Entry>>,
+    entries: Mutex<Entries>,
 }
 
 /// Место в ограничителе занято с допуска. Обрыв до проверки возвращает его,
@@ -61,6 +68,7 @@ impl Drop for Admission<'_> {
     fn drop(&mut self) {
         let mut entries = self.limiter.lock();
         let Some(entry) = entries
+            .map
             .get_mut(self.key)
             .filter(|e| e.started == self.window_start)
         else {
@@ -73,7 +81,7 @@ impl Drop for Admission<'_> {
             Outcome::Reset => entry.taken = entry.active,
         }
         if entry.taken == 0 {
-            entries.remove(self.key);
+            entries.map.remove(self.key);
         }
     }
 }
@@ -83,11 +91,11 @@ impl LoginLimiter {
         LoginLimiter {
             max_failures,
             window,
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::default(),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -100,15 +108,22 @@ impl LoginLimiter {
         now: DateTime<Utc>,
     ) -> Result<Admission<'a>, u64> {
         let mut entries = self.lock();
-        if entries.len() > PRUNE_THRESHOLD && !entries.contains_key(key) {
-            entries.retain(|_, e| now < e.started + self.window);
+        // Срок конкретного ключа проверяется ниже независимо от уборки всей таблицы.
+        if entries.map.len() > PRUNE_THRESHOLD
+            && entries
+                .pruned_at
+                .is_none_or(|last| (now - last).abs() >= PRUNE_INTERVAL)
+            && !entries.map.contains_key(key)
+        {
+            entries.map.retain(|_, e| now < e.started + self.window);
+            entries.pruned_at = Some(now);
         }
         let fresh = Entry {
             started: now,
             taken: 0,
             active: 0,
         };
-        let entry = entries.entry(key.to_owned()).or_insert(fresh);
+        let entry = entries.map.entry(key.to_owned()).or_insert(fresh);
         let end = entry.started + self.window;
         if now >= end {
             *entry = fresh;
@@ -128,7 +143,7 @@ impl LoginLimiter {
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.lock().len()
+        self.lock().map.len()
     }
 }
 
@@ -218,6 +233,26 @@ mod tests {
         }
         assert_eq!(l.fail("fresh", t0() + Duration::minutes(2)), Ok(()));
         assert_eq!(l.len(), 1);
+    }
+
+    #[test]
+    fn pruning_runs_at_most_once_a_minute() {
+        let l = LoginLimiter::new(1, Duration::minutes(15));
+        // Эта запись истечёт через секунду после первого обхода.
+        l.fail("old", t0() - Duration::seconds(899)).unwrap();
+        for i in 0..10_000 {
+            l.fail(&format!("k{i}"), t0()).unwrap();
+        }
+        l.fail("first", t0()).unwrap();
+        for i in 0..1000 {
+            l.fail(&format!("next{i}"), t0() + Duration::seconds(59))
+                .unwrap();
+        }
+        assert_eq!(l.len(), 11_002, "повторный обход раньше срока");
+        l.fail("second", t0() + Duration::minutes(1)).unwrap();
+        assert_eq!(l.len(), 11_002, "просроченная запись осталась");
+        l.fail("fresh", t0() + Duration::seconds(930)).unwrap();
+        assert_eq!(l.len(), 1002);
     }
 
     #[test]
