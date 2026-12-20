@@ -388,6 +388,16 @@ pub(crate) async fn vps_check(
             };
             let existing_active = d.existing && d.profile.phase == Phase::Active;
             let staging = d.profile.verify_staging();
+            // Первый маршрут переноса записывает только Installation::transfer,
+            // пока исходная база закрыта для записи.
+            if d.profile.phase == Phase::Activating
+                && net
+                    .vps_peer()
+                    .await
+                    .is_none_or(|peer| !owner(net.vps_dir(), &peer))
+            {
+                return Err("wrong_server".into());
+            }
             if staging {
                 if let Some(issue) = &d.profile.issue {
                     issue.history("Предыдущий отказ");
@@ -397,11 +407,6 @@ pub(crate) async fn vps_check(
                     || saved.phase != d.profile.phase
                     || saved.attempt != d.profile.attempt
                     || saved.reset_attempt != d.profile.reset_attempt
-                    || saved.phase == Phase::Activating
-                        && net
-                            .vps_peer()
-                            .await
-                            .is_none_or(|peer| !owner(net.vps_dir(), &peer))
                 {
                     return Err("wrong_server".into());
                 }

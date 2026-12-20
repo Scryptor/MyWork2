@@ -273,7 +273,12 @@ impl Network {
         settings.host = None;
         settings.phone = None;
         settings.peer = Some(peer);
-        settings.save(&self.data).map_err(|_| "no_space")?;
+        if settings.save(&self.data).is_err() {
+            // Ошибка синхронизации каталога возможна и после замены файла.
+            // До отправки activate возвращаем прежний маршрут и доступ к базе.
+            let _ = state.settings.save(&self.data);
+            return Err("no_space".into());
+        }
         state.settings = settings;
         Ok(())
     }

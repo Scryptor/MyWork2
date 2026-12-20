@@ -3157,6 +3157,181 @@ async fn vps_reinspection_after_restart_checks_the_port_and_the_activation_respo
     assert_eq!(&*server.starts.lock().await, &["activate", "activate"]);
 }
 
+struct Setup {
+    app: tauri::App<tauri::test::MockRuntime>,
+    net: Arc<Network>,
+    state: Arc<Controller>,
+    server: Server,
+    token: Option<String>,
+    profile: Profile,
+    reply: serde_json::Value,
+    _temp: tempfile::TempDir,
+}
+
+impl Setup {
+    async fn new(core: mw_core::Core, transfer: bool, phase: Phase) -> Self {
+        use serde_json::json;
+        use tauri::Manager;
+        let token = if transfer {
+            mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+                .await
+                .unwrap();
+            Some(
+                core.login("admin", "тестовый-пароль", "перенос")
+                    .await
+                    .unwrap()
+                    .token,
+            )
+        } else {
+            None
+        };
+        let (target, server) = start(vec![key(); 12], false).await;
+        let proof = ssh::probe_host(target).await.unwrap();
+        let mut profile = Profile::new(proof, transfer, false).unwrap();
+        profile.phase = phase;
+        let mut reply = super::install::examined();
+        reply["install_id"] = json!(profile.id);
+        reply["state"] = json!("staging");
+        reply["step"] = json!("verify");
+        reply["operation_id"] = if transfer {
+            json!(profile.attempt)
+        } else {
+            json!(null)
+        };
+        reply["inspection"]["https_port"] = json!(8443);
+        profile.inspection = Some(Box::new(
+            serde_json::from_value(reply["inspection"].clone()).unwrap(),
+        ));
+        profile.approve(false, None).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        profile.save(dir).unwrap();
+        let net = Network::start(dir, dir, Some(core), crate::network::Settings::default()).await;
+        let state = Arc::new(Controller::default());
+        let app = tauri::test::mock_app();
+        app.manage(net.clone());
+        app.manage(state.clone());
+        Self {
+            app,
+            net,
+            state,
+            server,
+            token,
+            profile,
+            reply,
+            _temp: temp,
+        }
+    }
+
+    async fn probe(&self, edit: bool) -> Result<serde_json::Value, String> {
+        use tauri::Manager;
+        let response = super::super::vps_probe(
+            self.app.state(),
+            self.app.state(),
+            self.token.clone(),
+            self.profile.proof.target.clone(),
+            self.profile.transfer,
+            false,
+            edit.then(|| self.profile.id.clone()),
+            None,
+        )
+        .await?;
+        Ok(serde_json::to_value(response).unwrap())
+    }
+
+    async fn check(&self) -> serde_json::Value {
+        use tauri::Manager;
+        *self.server.staging_inspection.lock().await =
+            Some(serde_json::to_vec(&self.reply).unwrap());
+        let response = super::super::vps_check(
+            self.app.state(),
+            self.app.state(),
+            self.token.clone(),
+            self.profile.id.clone(),
+            super::super::Login::Password {
+                password: "valid-example".into(),
+            },
+            false,
+            false,
+            Some("example-sudo".into()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        serde_json::to_value(response).unwrap()
+    }
+
+    async fn cancel(&self) {
+        use tauri::Manager;
+        assert!(
+            super::super::vps_cancel(
+                self.app.state(),
+                self.app.state(),
+                self.token.clone(),
+                self.profile.id.clone()
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    fn saved(&self) -> Profile {
+        Profile::read(self.net.vps_dir()).unwrap().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn vps_activating_without_route_refreshes_the_snapshot() {
+    use tauri::Manager;
+    for (_, db) in mw_db::testing::all_backends().await {
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let setup = Setup::new(core, true, Phase::Activating).await;
+        setup.probe(true).await.unwrap();
+        let view = setup.check().await;
+        assert!(view["problem"].is_null());
+        assert!(setup.net.vps_peer().await.is_none());
+        let disk = crate::network::Settings::read(setup.net.vps_dir()).unwrap();
+        assert!(
+            serde_json::to_value(disk)
+                .unwrap()
+                .get("archived")
+                .is_none()
+        );
+        assert_eq!(setup.saved().phase, Phase::Staging);
+        assert_eq!(view["status"]["can_cancel"], true);
+
+        let server = &setup.server;
+        *server.start_status.lock().await = Some(serde_json::to_vec(&setup.reply).unwrap());
+        *server.staging_inspection.lock().await = Some(serde_json::to_vec(&setup.reply).unwrap());
+        let mut reset = setup.reply.clone();
+        reset["step"] = serde_json::json!("database");
+        *server.start_result.lock().await = Some(serde_json::to_vec(&reset).unwrap());
+        super::super::vps_resume(
+            setup.app.state(),
+            setup.app.state(),
+            setup.token.clone(),
+            setup.profile.id.clone(),
+        )
+        .await
+        .unwrap();
+        let guard = tokio::time::timeout(Duration::from_secs(5), setup.state.task.lock())
+            .await
+            .unwrap();
+        assert_eq!(&*server.starts.lock().await, &["reset"]);
+        assert_eq!(setup.saved().problem.as_deref(), Some("wrong_server"));
+        drop(guard);
+
+        // Тот же сбой, но владелец сразу отменяет перенос без повторного входа.
+        setup.profile.save(setup.net.vps_dir()).unwrap();
+        setup.cancel().await;
+        assert_eq!(setup.saved().phase, Phase::Pending);
+    }
+}
+
 #[tokio::test]
 async fn vps_reinspection_rechecks_before_reset_and_never_renumbers_an_occupied_snapshot() {
     use serde_json::json;

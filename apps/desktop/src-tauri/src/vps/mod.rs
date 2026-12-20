@@ -223,6 +223,15 @@ impl Controller {
                     .vps_rights(token.ok_or("denied")?, id)
                     .await?;
             }
+            // После обрыва между vps.json и network.json локальная база снова
+            // доступна для записи. Старый снимок уже нельзя активировать.
+            if p.transfer
+                && p.phase == Phase::Activating
+                && net.vps_core().is_ok()
+                && peer.is_none()
+            {
+                p.phase = Phase::Staging;
+            }
             if p.phase == Phase::Active {
                 p.ssh_restart_required = net.ssh_restart_required(id).await;
             }
