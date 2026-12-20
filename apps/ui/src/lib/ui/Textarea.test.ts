@@ -1,11 +1,51 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { layers } from '#lib/design/layers.svelte.js';
 import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import Textarea from './Textarea.svelte';
 
 afterEach(() => workspaceKeys.reset());
+
+it('пересчитывает высоту при изменении ширины, в том числе после скрытия', () => {
+	let notify = () => {};
+	const disconnect = vi.fn();
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe() {}
+			disconnect = disconnect;
+		}
+	);
+	try {
+		const { unmount } = render(Textarea, { value: 'Новая строка', label: 'Заметка' });
+		const field = screen.getByRole('textbox');
+		field.style.lineHeight = '20px';
+		let width = 180;
+		let height = 100;
+		Object.defineProperties(field, {
+			offsetWidth: { get: () => width },
+			scrollHeight: { get: () => height }
+		});
+		notify();
+		expect(field.style.height).toBe('100px');
+		height = 120;
+		notify();
+		expect(field.style.height).toBe('100px');
+		width = 0;
+		notify();
+		width = 180;
+		notify();
+		expect(field.style.height).toBe('120px');
+		unmount();
+		expect(disconnect).toHaveBeenCalledOnce();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
 
 it('shows and follows the current shortcut only for a field in the active layer', async () => {
 	render(Textarea, {

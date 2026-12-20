@@ -136,18 +136,38 @@ describe('SortableList', () => {
 				return new DOMRect(0, i * 40, 300, 40);
 			});
 		}
-		const pointer = (target: EventTarget, type: string, clientY: number) =>
+		const pointer = (target: EventTarget, type: string, clientY: number, pointerId = 1) =>
 			target.dispatchEvent(
 				new PointerEvent(type, {
 					button: 0,
 					bubbles: true,
 					cancelable: true,
 					clientY,
-					pointerId: 1
+					pointerId
 				})
 			);
 		const handle = (name: string) => screen.getByRole('button', { name: `Переместить „${name}“` });
 		afterEach(() => vi.restoreAllMocks());
+
+		it('второй палец не двигает, не отменяет и не завершает перенос', async () => {
+			layout();
+			const onorder = vi.fn();
+			render(Harness, { onorder });
+			const first = handle('Первый');
+			pointer(first, 'pointerdown', 20);
+			pointer(window, 'pointermove', 110, 2);
+			await tick();
+			expect(first.closest('li')!.style.transform).toBe('translateY(0px)');
+			pointer(handle('Второй'), 'pointerdown', 60, 2);
+			pointer(window, 'pointermove', 110);
+			await tick();
+			expect(first.closest('li')!.style.transform).toBe('translateY(90px)');
+			pointer(window, 'pointercancel', 110, 2);
+			pointer(window, 'pointerup', 110, 2);
+			expect(onorder).not.toHaveBeenCalled();
+			pointer(window, 'pointerup', 110);
+			expect(onorder).toHaveBeenCalledExactlyOnceWith([2, 3, 1]);
+		});
 
 		it('dropping a row lower sends the new order and announces the place', async () => {
 			layout();

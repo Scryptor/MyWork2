@@ -4,6 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import Harness from './FieldHarness.test-helper.svelte';
 
 describe('PhoneInput', () => {
+	it('не предлагает номер сотрудника для карточки клиента', () => {
+		render(Harness, { kind: 'phone' });
+		const input = screen.getByLabelText('Телефон');
+		expect(input).toHaveAttribute('autocomplete', 'off');
+		expect(input).toHaveAttribute('inputmode', 'tel');
+	});
 	it('emits digits and shows the pretty form without focus', async () => {
 		render(Harness, { kind: 'phone' });
 		const input = screen.getByLabelText('Телефон');

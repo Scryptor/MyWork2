@@ -5,6 +5,7 @@ import type { DocumentKind } from '$api/DocumentKind';
 import type { Layout } from '$api/Layout';
 import type { Permission } from '$api/Permission';
 import type { WarningCode } from '$api/WarningCode';
+import { countLabel } from '#lib/format/plural.js';
 
 const NOTHING_TO_DO = 'Делать ничего не нужно.';
 const diagnosticsLimit = (days: number | null) =>
@@ -3915,6 +3916,8 @@ export const ru = {
 		fileDeleted: 'Файл удалён',
 		photoForms: ['фото', 'фото', 'фото'],
 		fileForms: ['файл', 'файла', 'файлов'],
+		skipped: (count: number): string =>
+			`Не добавлено: ${countLabel(count, ru.media.fileForms)}. Такой тип здесь не подходит`,
 		/** Загрузки, которые завершились после закрытия карточки. */
 		addedToOrder: (orderId: number, what: string) => `Добавлено к заказу № ${orderId}: ${what}`,
 		/** A message about an order the user has left. */

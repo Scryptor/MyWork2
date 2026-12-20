@@ -26,7 +26,7 @@
 		return () => toast.resume();
 	});
 
-	// A region that empties under the pointer or focus gets no mouseleave or focusout.
+	// A region that empties under the pointer or focus gets no pointerleave or focusout.
 	$effect(() => {
 		if (toast.items.length > 0) return;
 		hovered = false;
@@ -69,8 +69,8 @@
 		// Only a press on a toast keeps the focus; beside the toasts the page may select its text.
 		if (e.target instanceof Element && e.target.closest('.toast')) e.preventDefault();
 	}}
-	onmouseenter={() => (hovered = true)}
-	onmouseleave={() => (hovered = false)}
+	onpointerenter={(e) => (hovered = e.pointerType !== 'touch')}
+	onpointerleave={() => (hovered = false)}
 	onfocusin={() => (focused = true)}
 	onfocusout={(e) => {
 		if (!(e.relatedTarget instanceof Node && region?.contains(e.relatedTarget))) focused = false;

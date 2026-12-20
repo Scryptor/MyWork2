@@ -15,6 +15,34 @@ const press = (el: Element) => {
 };
 
 describe('Toaster', () => {
+	it.each(['touch', 'mouse'])(
+		'таймер не останавливается от касания, указатель %s',
+		async (pointerType) => {
+			vi.useFakeTimers();
+			const { unmount } = render(Toaster);
+			const close = vi.fn();
+			try {
+				toast.undoable('Фото удалено', vi.fn(), close);
+				await tick();
+				const region = screen.getByRole('status', { name: 'Уведомления' });
+				region.dispatchEvent(new PointerEvent('pointerenter', { pointerType }));
+				region.dispatchEvent(new MouseEvent('mouseenter'));
+				await tick();
+				await vi.advanceTimersByTimeAsync(6000);
+				if (pointerType === 'mouse') {
+					expect(close).not.toHaveBeenCalled();
+					region.dispatchEvent(new PointerEvent('pointerleave', { pointerType }));
+					await tick();
+					await vi.advanceTimersByTimeAsync(6000);
+				}
+				expect(close).toHaveBeenCalledOnce();
+				expect(toast.items).toHaveLength(0);
+			} finally {
+				unmount();
+				vi.useRealTimers();
+			}
+		}
+	);
 	it('«Позже» убирает предложение без перехода к подробностям', async () => {
 		render(Toaster);
 		const run = vi.fn();

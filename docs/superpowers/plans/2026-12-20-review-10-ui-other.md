@@ -245,13 +245,13 @@
 5. **Перетаскивание строк.** Второй палец на планшете сдвигает строку и сохраняет случайный порядок. В начале `ondown` выходить, если `abortDrag` уже задан. Запомнить `pointerId` и в `move`, `up` и `cancel` пропускать события других указателей.
 6. **Уведомления.** Касание уведомления на телефоне останавливает таймеры всех уведомлений, и отложенное удаление фото не отправляется. Заменить обработчики мыши на `onpointerenter={(e) => (hovered = e.pointerType !== 'touch')}` и `onpointerleave`, как в `apps/ui/src/lib/ui/shell/SidebarNav.svelte:40-41`. Паузу по фокусу и скрытой вкладке оставить.
 
-- [ ] Тест: новый `apps/ui/src/lib/ui/CameraDialog.test.ts`. После `NotReadableError` есть сообщение и выбор из двух камер, выбор первой запускает `getUserMedia` с её `deviceId.exact` и убирает сообщение. Сбой второй камеры оставляет список. При `NotAllowedError` `enumerateDevices` не вызван.
-- [ ] Тест: `apps/ui/src/lib/ui/Textarea.test.ts`, «пересчитывает высоту при изменении ширины»: подставной `ResizeObserver`, после смены `offsetWidth` и `scrollHeight = 100` высота `100px`, повторный вызов с той же шириной её не меняет.
-- [ ] Тест: `apps/ui/src/lib/ui/FileDrop.test.ts` — фото и PDF дают `onfiles([фото])` и одно уведомление, один PDF — только уведомление, вставка PDF — ничего. `apps/ui/src/lib/ui/PhoneInput.test.ts` — `autocomplete="off"`, `inputmode="tel"`.
-- [ ] Тест: `apps/ui/src/lib/ui/SortableList.test.ts` — события с `pointerId` 2 не двигают и не завершают перенос, начатый указателем 1; нажатие на вторую ручку ничего не начинает. `apps/ui/src/lib/ui/toast/Toaster.test.ts` — касание — это `pointerenter` с `pointerType: 'touch'` и следом `mouseenter`, как в браузере, иначе тест пройдёт и без исправления. После него уведомление исчезает через 6 с, под мышью остаётся до ухода указателя.
-- [ ] Исправления.
+- [x] Тест: новый `apps/ui/src/lib/ui/CameraDialog.test.ts`. После `NotReadableError` есть сообщение и выбор из двух камер, выбор первой запускает `getUserMedia` с её `deviceId.exact` и убирает сообщение. Сбой второй камеры оставляет список. При `NotAllowedError` `enumerateDevices` не вызван.
+- [x] Тест: `apps/ui/src/lib/ui/Textarea.test.ts`, «пересчитывает высоту при изменении ширины»: подставной `ResizeObserver`, после смены `offsetWidth` и `scrollHeight = 100` высота `100px`, повторный вызов с той же шириной её не меняет.
+- [x] Тест: `apps/ui/src/lib/ui/FileDrop.test.ts` — фото и PDF дают `onfiles([фото])` и одно уведомление, один PDF — только уведомление, вставка PDF — ничего. `apps/ui/src/lib/ui/PhoneInput.test.ts` — `autocomplete="off"`, `inputmode="tel"`.
+- [x] Тест: `apps/ui/src/lib/ui/SortableList.test.ts` — события с `pointerId` 2 не двигают и не завершают перенос, начатый указателем 1; нажатие на вторую ручку ничего не начинает. `apps/ui/src/lib/ui/toast/Toaster.test.ts` — касание — это `pointerenter` с `pointerType: 'touch'` и следом `mouseenter`, как в браузере, иначе тест пройдёт и без исправления. После него уведомление исчезает через 6 с, под мышью остаётся до ухода указателя.
+- [x] Исправления.
 - [ ] Проверки: `npx vitest run src/lib/ui src/routes/capture`; `npm run build && npx playwright test e2e/media.spec.ts e2e/order-photos.spec.ts e2e/ordering.spec.ts e2e/fields.spec.ts`.
-- [ ] Коммит: `Давать выбор камеры после сбоя и исправить общие поля, файлы и уведомления`
+- [x] Коммит: `Давать выбор камеры после сбоя и исправить общие поля, файлы и уведомления`
 
 **Готово, когда** при занятой основной камере можно выбрать другую в том же окне, а пропущенный файл всегда назван в уведомлении.
 

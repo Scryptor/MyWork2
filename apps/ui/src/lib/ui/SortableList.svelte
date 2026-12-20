@@ -129,7 +129,8 @@
 	}
 
 	function ondown(e: PointerEvent, item: T) {
-		if (e.button !== 0) return;
+		if (abortDrag || e.button !== 0) return;
+		const pointer = e.pointerId;
 		e.preventDefault();
 		flush();
 		const id = key(item);
@@ -146,6 +147,7 @@
 		const startCenter = rect ? rect.top + half : startY;
 		drag = { id, dy: 0, to: ids.indexOf(id) };
 		const move = (ev: PointerEvent) => {
+			if (ev.pointerId !== pointer) return;
 			const dy = ev.clientY - startY;
 			drag = { id, dy, to: target(startCenter + dy, id) };
 		};
@@ -162,8 +164,12 @@
 			onreorder(moved(ids, id, d.to));
 		};
 		abortDrag = () => finish(false);
-		const up = () => finish(true);
-		const cancel = () => finish(false);
+		const up = (ev: PointerEvent) => {
+			if (ev.pointerId === pointer) finish(true);
+		};
+		const cancel = (ev: PointerEvent) => {
+			if (ev.pointerId === pointer) finish(false);
+		};
 		// Esc takes the drag back and nothing else: it is heard in the capture phase, before the layers
 		// stack and bits-ui, and stopped, so a panel or dialog under the list stays open.
 		const escape = (ev: KeyboardEvent) => {

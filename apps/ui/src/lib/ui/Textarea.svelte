@@ -72,6 +72,20 @@
 		void value;
 		resize();
 	});
+
+	$effect(() => {
+		const field = el;
+		if (!field || typeof ResizeObserver === 'undefined') return;
+		let width = field.offsetWidth;
+		const observer = new ResizeObserver(() => {
+			const next = field.offsetWidth;
+			if (next === width) return;
+			width = next;
+			if (width > 0) resize();
+		});
+		observer.observe(field);
+		return () => observer.disconnect();
+	});
 </script>
 
 <Field

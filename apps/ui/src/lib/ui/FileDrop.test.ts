@@ -4,6 +4,7 @@ import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { layers } from '#lib/design/layers.svelte.js';
 import FileDrop from './FileDrop.svelte';
+import { toast } from './toast/toast.svelte.js';
 
 const image = new File(['x'], 'photo.png', { type: 'image/png' });
 const second = new File(['y'], 'IMG_0002.jpg', { type: 'image/jpeg' });
@@ -20,6 +21,7 @@ function fire(target: EventTarget, type: string, fields: Record<string, unknown>
 const transfer = (files: File[], types = ['Files']) => ({ files, types, dropEffect: 'none' });
 
 afterEach(() => {
+	toast.clear();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
 });
@@ -40,6 +42,29 @@ describe('FileDrop', () => {
 		Object.defineProperty(input, 'files', { value: [image, pdf, second], configurable: true });
 		input.dispatchEvent(new Event('change', { bubbles: true }));
 		expect(onfiles).toHaveBeenCalledWith([image, second]);
+		expect(toast.items.map((t) => t.message)).toEqual([
+			'Не добавлено: 1 файл. Такой тип здесь не подходит'
+		]);
+	});
+
+	it('предупреждает о неподходящих файлах при переносе и молчит при вставке', () => {
+		const onfiles = vi.fn();
+		const { container } = render(FileDrop, { onfiles, multiple: false });
+		const zone = container.firstElementChild!;
+		fire(zone, 'drop', { dataTransfer: transfer([image, second, pdf]) });
+		expect(onfiles).toHaveBeenCalledExactlyOnceWith([image]);
+		expect(toast.items.map((t) => t.message)).toEqual([
+			'Не добавлено: 1 файл. Такой тип здесь не подходит'
+		]);
+		toast.clear();
+		fire(zone, 'drop', { dataTransfer: transfer([pdf, pdf]) });
+		expect(toast.items.map((t) => t.message)).toEqual([
+			'Не добавлено: 2 файла. Такой тип здесь не подходит'
+		]);
+		toast.clear();
+		fire(window, 'paste', { clipboardData: transfer([pdf]) });
+		expect(toast.items).toHaveLength(0);
+		expect(onfiles).toHaveBeenCalledOnce();
 	});
 
 	it('принимает HEIC и HEIF без известного браузеру типа, отбрасывает посторонние файлы', () => {

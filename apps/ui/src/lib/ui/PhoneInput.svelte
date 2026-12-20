@@ -57,7 +57,7 @@
 				id={f.id}
 				type="tel"
 				inputmode="tel"
-				autocomplete="tel"
+				autocomplete="off"
 				{placeholder}
 				{disabled}
 				value={shown}

@@ -8,6 +8,7 @@
 	import { acceptsFile, PHOTO_ACCEPT } from './accept.js';
 	import Button from './Button.svelte';
 	import Kbd from './Kbd.svelte';
+	import { toast } from './toast/toast.svelte.js';
 
 	let {
 		accept = PHOTO_ACCEPT,
@@ -47,8 +48,10 @@
 	}
 
 	/** Reports the files that fit `accept` (only the first one without `multiple`); false if none did. */
-	function take(list: ArrayLike<File> | null | undefined): boolean {
+	function take(list: ArrayLike<File> | null | undefined, notify = true): boolean {
 		const fit = Array.from(list ?? []).filter((f) => acceptsFile(accept, f));
+		const skipped = (list?.length ?? 0) - fit.length;
+		if (notify && skipped) toast.show({ message: ru.media.skipped(skipped), tone: 'danger' });
 		const files = multiple ? fit : fit.slice(0, 1);
 		if (files.length === 0) return false;
 		onfiles(files);
@@ -87,7 +90,7 @@
 			const data = e.clipboardData;
 			if (e.defaultPrevented || !data || data.files.length === 0 || !takes()) return;
 			if (isEditableTarget(e.target) && Array.from(data.types).includes('text/plain')) return;
-			if (take(data.files)) e.preventDefault();
+			if (take(data.files, false)) e.preventDefault();
 		}
 		window.addEventListener('paste', onpaste);
 		return () => window.removeEventListener('paste', onpaste);

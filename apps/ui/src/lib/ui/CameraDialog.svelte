@@ -33,7 +33,9 @@
 	let ready = $state(false);
 	let shots = $state(0);
 	const selected = $derived(
-		deviceId || stream?.getVideoTracks()[0]?.getSettings().deviceId || devices[0]?.deviceId
+		error
+			? deviceId
+			: deviceId || stream?.getVideoTracks()[0]?.getSettings().deviceId || devices[0]?.deviceId
 	);
 
 	/** Системную съёмку на телефоне запускаем непосредственно по нажатию. */
@@ -77,14 +79,19 @@
 					return;
 				}
 				stream = next;
-				// Labels of cameras appear only after permission is given.
-				const all = await navigator.mediaDevices.enumerateDevices();
-				if (!cancelled) devices = all.filter((d) => d.kind === 'videoinput');
 			} catch (e) {
-				if (!cancelled) {
-					record(e);
-					error = cameraErrorText(e);
-				}
+				if (cancelled) return;
+				record(e);
+				error = cameraErrorText(e);
+				if (typeof e === 'object' && e !== null && 'name' in e && e.name === 'NotAllowedError')
+					return;
+			}
+			// Если первая камера занята, можно перейти на другую прямо в этом окне.
+			try {
+				const all = await navigator.mediaDevices.enumerateDevices();
+				if (!cancelled) devices = all.filter((d) => d.kind === 'videoinput' && d.deviceId);
+			} catch {
+				// Список не обязателен для съёмки. При сбое оставляем прежний выбор и причину отказа.
 			}
 		})();
 		return () => {
@@ -173,7 +180,7 @@
 				onloadedmetadata={() => (ready = true)}
 			></video>
 		{/if}
-		{#if devices.length > 1 && !error}
+		{#if devices.length > 1}
 			<Select
 				label={ru.camera.choose}
 				bind:value={
