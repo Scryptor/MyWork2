@@ -553,3 +553,75 @@ async fn buyout_keeps_storage_until_release() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn rack_update_reads_only_its_cells() -> Result<(), CoreError> {
+    use mw_db::entity::stock_item;
+    use sea_orm::{ConnectionTrait, IntoActiveModel, NotSet};
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        let a = make(&t, new_rack("A", "", 1, 2)).await;
+        let b = make(&t, new_rack("B", "", 1, 1)).await;
+        let c = make(&t, new_rack("C", "", 1, 1)).await;
+        let id = item(&t, "Запчасть", 4, 0).await;
+        let db = t.core.db();
+        let mut sample = stock_item::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .unwrap()
+            .into_active_model();
+        sample.id = NotSet;
+        for _ in 0..5 {
+            let ids = stock_item::Entity::insert_many(std::iter::repeat_n(sample.clone(), 100))
+                .exec_with_returning_keys(db)
+                .await?;
+            stock_place::Entity::insert_many(ids.into_iter().flat_map(|id| {
+                [(a.id, 1), (a.id, 2), (b.id, 1), (c.id, 1)].map(|(rack, cell)| {
+                    stock_place::ActiveModel {
+                        stock_item_id: Set(id),
+                        rack_id: Set(rack),
+                        shelf: Set(1),
+                        cell: Set(cell),
+                        quantity: Set(1),
+                        ..Default::default()
+                    }
+                })
+            }))
+            .exec(db)
+            .await?;
+        }
+        let (reader, log) = common::logged_core(&t).await;
+        log.take();
+        let updated = reader
+            .update_stock_rack(
+                &admin(),
+                a.id,
+                StockRackPatch {
+                    label: Some("Главный".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(updated.cells.len(), 2);
+        assert!(updated.cells.iter().all(|cell| cell.positions == 500));
+        let mut n = 0;
+        for query in log
+            .take()
+            .into_iter()
+            .filter(|q| q.sql.starts_with("SELECT") && q.sql.contains("FROM \"stock_places\""))
+        {
+            n += db.query_all_raw(query).await?.len();
+        }
+        eprintln!(
+            "{}: {n} строк размещений для {} ячеек",
+            t.label,
+            updated.cells.len()
+        );
+        measurements.push((n, updated.cells.len()));
+    }
+    assert!(
+        measurements.iter().all(|&(n, limit)| n > 0 && n <= limit),
+        "{measurements:?}"
+    );
+    Ok(())
+}

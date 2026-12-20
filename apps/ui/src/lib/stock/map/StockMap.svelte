@@ -11,6 +11,7 @@
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { deleteStockRack, listStock, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
+	import { batched } from '#lib/app/batched.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
@@ -71,35 +72,41 @@
 	let confirming = $state(false);
 
 	let ask = 0;
+	let active: AbortController | undefined;
+	const refresh = batched(() => void load());
 	// Сбой подсчёта позиций вне карты не должен скрыть сами шкафы.
-	async function countAvailability(mine: number) {
+	async function countAvailability(mine: number, signal: AbortSignal) {
 		try {
 			const [unplaced, empty] = await Promise.all([
-				listStock({ ...query, unplaced_only: true, limit: 1 }),
-				listStock({ ...query, out_of_stock: true, limit: 1 })
+				listStock({ ...query, unplaced_only: true, limit: 1 }, signal),
+				listStock({ ...query, out_of_stock: true, limit: 1 }, signal)
 			]);
-			if (mine !== ask) return;
+			if (mine !== ask || signal.aborted) return;
 			availability = { unplaced: unplaced.total, empty: empty.total };
 			countFailed = false;
 		} catch {
-			if (mine === ask) countFailed = true;
+			if (mine === ask && !signal.aborted) countFailed = true;
 		}
 	}
 
 	/** The racks as the server has them now; a slower older answer never replaces a newer one. */
 	async function load() {
+		refresh.cancel();
 		const mine = ++ask;
+		active?.abort();
+		active = new AbortController();
+		const { signal } = active;
 		const key = queryKey;
-		if (showAvailability && onavailability) void countAvailability(mine);
+		if (showAvailability && onavailability) void countAvailability(mine, signal);
 		try {
-			const next = await listStockRacks(query);
-			if (mine !== ask) return;
+			const next = await listStockRacks(query, signal);
+			if (mine !== ask || signal.aborted) return;
 			racks = next;
 			successfulKey = key;
 			if (shown.length === 0) editing = false;
 			failed = null;
 		} catch (e) {
-			if (mine !== ask) return;
+			if (mine !== ask || signal.aborted) return;
 			if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
 				successfulKey = null;
 				racks = [];
@@ -113,8 +120,17 @@
 			if (mine === ask) loadedKey = key;
 		}
 	}
-	$effect(() => watchListChanges('stock', () => void load()));
-	$effect(() => watchListChanges('order', () => void load()));
+	$effect(() => {
+		const stopStock = watchListChanges('stock', refresh.call);
+		const stopOrders = watchListChanges('order', refresh.call);
+		return () => {
+			stopStock();
+			stopOrders();
+			refresh.cancel();
+			++ask;
+			active?.abort();
+		};
+	});
 	$effect(() => {
 		void queryKey;
 		availability = null;

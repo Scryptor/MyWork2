@@ -59,8 +59,8 @@ export const listStock = (q: StockListQuery, signal?: AbortSignal) =>
 	request<StockPage>('GET', '/stock', { query: q, signal });
 
 /** The racks with their cells; the cells of a matching position are marked `found`. */
-export const listStockRacks = (q: StockRackQuery) =>
-	request<StockRack[]>('GET', '/stock/racks', { query: q });
+export const listStockRacks = (q: StockRackQuery, signal?: AbortSignal) =>
+	request<StockRack[]>('GET', '/stock/racks', { query: q, signal });
 
 /** Lays units from «Не разложено» into a cell; more than is unplaced is 422 `places_exceed`. */
 export const putStock = (id: number, body: StockPut) =>

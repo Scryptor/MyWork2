@@ -221,8 +221,14 @@ it('считает ячейки на всех точках и позиции б�
 	const onavailability = vi.fn();
 	const { rerender } = render(StockMap, { ...props(), cell: null, query, onavailability });
 	expect(await screen.findByText(/Найдено ячеек во всех точках.*2/)).toBeInTheDocument();
-	expect(api.listStock).toHaveBeenCalledWith({ ...query, unplaced_only: true, limit: 1 });
-	expect(api.listStock).toHaveBeenCalledWith({ ...query, out_of_stock: true, limit: 1 });
+	expect(api.listStock).toHaveBeenCalledWith(
+		{ ...query, unplaced_only: true, limit: 1 },
+		expect.any(AbortSignal)
+	);
+	expect(api.listStock).toHaveBeenCalledWith(
+		{ ...query, out_of_stock: true, limit: 1 },
+		expect.any(AbortSignal)
+	);
 	expect(screen.queryByRole('button', { name: /Без ячейки/ })).toBeNull();
 	await userEvent.click(await screen.findByRole('button', { name: /Нет в наличии.*3/ }));
 	expect(onavailability).toHaveBeenCalledWith('empty');
@@ -317,7 +323,8 @@ it('у точки без шкафов показывает переход в е�
 	await userEvent.click(await screen.findByRole('button', { name: /Без ячейки.*3/ }));
 	expect(onavailability).toHaveBeenCalledWith('unplaced');
 	expect(api.listStock).toHaveBeenCalledWith(
-		expect.objectContaining({ service_point_id: 1, unplaced_only: true })
+		expect.objectContaining({ service_point_id: 1, unplaced_only: true }),
+		expect.any(AbortSignal)
 	);
 	await userEvent.click(screen.getByRole('button', { name: 'Добавить шкаф' }));
 	expect(await screen.findByRole('combobox', { name: 'Точка' })).toHaveTextContent('Центр');
@@ -341,4 +348,48 @@ it('сравнивает запасы в ячейке с порогом выбр
 			expect.any(AbortSignal)
 		)
 	);
+});
+
+it('объединяет события двух подписок, а смену фильтра обрабатывает сразу и отменяет прошлые запросы', async () => {
+	vi.useFakeTimers();
+	try {
+		api.listStockRacks.mockResolvedValue([current]);
+		api.listStock.mockResolvedValue({ items: [], total: 0 });
+		const { rerender, unmount } = render(StockMap, {
+			...props(),
+			cell: null,
+			query: { category_id: 1 },
+			onavailability: vi.fn()
+		});
+		await tick();
+		expect(api.listStockRacks).toHaveBeenCalledTimes(1);
+		const change = (topic: string) =>
+			api.watchListChanges.mock.calls.find(([key]) => key === topic)![1]();
+		for (const topic of ['order', 'stock', 'order', 'stock', 'stock']) {
+			change(topic);
+			await vi.advanceTimersByTimeAsync(20);
+		}
+		await vi.advanceTimersByTimeAsync(200);
+		expect(api.listStockRacks).toHaveBeenCalledTimes(2);
+		const signal = api.listStockRacks.mock.calls[1]![1];
+		expect(signal).toBeInstanceOf(AbortSignal);
+		expect(signal.aborted).toBe(false);
+		expect(api.listStock).toHaveBeenCalledTimes(4);
+		for (const [, requestSignal] of api.listStock.mock.calls.slice(-2)) {
+			expect(requestSignal).toBe(signal);
+		}
+		change('stock');
+		await rerender({ query: { category_id: 2 } });
+		expect(signal.aborted).toBe(true);
+		expect(api.listStockRacks).toHaveBeenCalledTimes(3);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(api.listStockRacks).toHaveBeenCalledTimes(3);
+		change('order');
+		unmount();
+		expect(api.listStockRacks.mock.calls[2]![1].aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(api.listStockRacks).toHaveBeenCalledTimes(3);
+	} finally {
+		vi.useRealTimers();
+	}
 });

@@ -267,18 +267,37 @@ async fn build(
     racks: Vec<stock_rack::Model>,
     filter: &StockFilter,
 ) -> Result<Vec<StockRack>, CoreError> {
-    let mut counts: HashMap<(i64, i32, i32), i64> = HashMap::new();
-    for p in stock_place::Entity::find().all(conn).await? {
-        *counts.entry((p.rack_id, p.shelf, p.cell)).or_default() += 1;
+    use stock_place::Column as P;
+    if racks.is_empty() {
+        return Ok(Vec::new());
     }
     let found = found_cells(conn, filter).await?;
+    let mut counts = HashMap::new();
     let mut buyouts = HashMap::<_, Vec<i64>>::new();
-    if actor.permissions().contains(Permission::StockView) {
+    let ids = racks.iter().map(|rack| rack.id).collect::<Vec<_>>();
+    for chunk in ids.chunks(crate::sql::ID_CHUNK) {
+        let places = stock_place::Entity::find()
+            .select_only()
+            .columns([P::RackId, P::Shelf, P::Cell])
+            .column_as(sea_orm::sea_query::Expr::cust("COUNT(*)"), "positions")
+            .filter(P::RackId.is_in(chunk.iter().copied()))
+            .group_by(P::RackId)
+            .group_by(P::Shelf)
+            .group_by(P::Cell)
+            .into_tuple::<(i64, i32, i32, i64)>()
+            .all(conn)
+            .await?;
+        for (rack, shelf, cell, count) in places {
+            counts.insert((rack, shelf, cell), count);
+        }
+        if !actor.permissions().contains(Permission::StockView) {
+            continue;
+        }
         use order::Column as C;
         let devices = order::Entity::find()
             .select_only()
             .columns([C::StorageRackId, C::StorageShelf, C::StorageCell, C::Id])
-            .filter(C::StorageRackId.is_not_null())
+            .filter(C::StorageRackId.is_in(chunk.iter().copied()))
             .filter(C::DeletedAt.is_null())
             .filter(C::SettlementKind.eq(SettlementKind::Buyout.as_str()))
             .order_by_asc(C::Id)
