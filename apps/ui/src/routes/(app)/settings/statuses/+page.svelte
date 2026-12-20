@@ -18,6 +18,7 @@
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { countLabel as countOf } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { createAddForm } from '#lib/settings/add-form.svelte.js';
 	import CatalogRows from '#lib/settings/CatalogRows.svelte';
 	import { createNamedCatalog } from '#lib/settings/named-catalog.svelte.js';
 	import StatusColorButton from '#lib/settings/StatusColorButton.svelte';
@@ -103,35 +104,17 @@
 		await patch(changing.id, { kind: changing.to });
 	}
 
-	let name = $state('');
 	let kind = $state<StatusKind>('open');
 	let color = $state('gray');
-	let nameError = $state<string | undefined>();
-	/** While a status is being added «Добавить» is unavailable, so Enter in the form does nothing. */
-	let adding = $state(false);
-
-	async function add() {
-		const value = name.trim();
-		if (readonly || adding) return;
-		if (!value) {
-			nameError = ru.settings.required;
-			return;
-		}
-		adding = true;
+	const form = createAddForm(async (name) => {
 		const sent = { kind, color };
-		const error = await catalog.add({ name: value, kind, color });
-		adding = false;
-		if (error) nameError = error;
-		else {
-			// What was typed meanwhile (the next name) stays: only what was sent is cleared.
-			if (name.trim() === value) {
-				name = '';
-				nameError = undefined;
-			}
+		const error = await catalog.add({ name, ...sent });
+		if (!error) {
 			if (kind === sent.kind) kind = 'open';
 			if (color === sent.color) color = 'gray';
 		}
-	}
+		return error;
+	});
 
 	const nothing = $derived(!catalog.loading && !catalog.loadError && catalog.rows.length === 0);
 </script>
@@ -158,7 +141,7 @@
 		class="add"
 		onsubmit={(e) => {
 			e.preventDefault();
-			void add();
+			if (!readonly) void form.submit();
 		}}
 	>
 		<div class="cell" style:grid-area="name">
@@ -166,12 +149,16 @@
 				ariaLabel={t.add}
 				placeholder={t.addPlaceholder}
 				autocomplete="off"
-				error={nameError}
-				bind:value={() => name, (v) => ((name = v), (nameError = undefined))}
+				error={form.error}
+				bind:value={form.text}
 			/>
 		</div>
 		<span class="cell" style:grid-area="color">
-			<StatusColorButton {color} name={name.trim() || t.addColor} onchange={(h) => (color = h)} />
+			<StatusColorButton
+				{color}
+				name={form.text.trim() || t.addColor}
+				onchange={(h) => (color = h)}
+			/>
 		</span>
 		{#snippet addKind()}
 			<Select
@@ -189,13 +176,17 @@
 					type="submit"
 					size="sm"
 					icon={Plus}
-					busy={adding}
-					disabled={adding}
+					busy={form.adding}
+					disabled={form.adding}
 					aria-label={t.addButton}
 				/>
 			{:else}
-				<Button type="submit" size="sm" busy={adding} disabled={adding} aria-label={t.addButton}
-					>{t.addShort}</Button
+				<Button
+					type="submit"
+					size="sm"
+					busy={form.adding}
+					disabled={form.adding}
+					aria-label={t.addButton}>{t.addShort}</Button
 				>
 			{/if}
 		</span>
@@ -212,8 +203,14 @@
 			</p>
 		{/if}
 
+		{#if catalog.loadError}<Callout tone="danger">
+				{t.loadFailed}: {catalog.loadError}
+				{#snippet actions()}
+					<Button size="sm" onclick={() => void catalog.load()}>{ru.common.retry}</Button>
+				{/snippet}
+			</Callout>{/if}
 		<CatalogRows
-			rows={catalog.loadError ? [] : catalog.rows}
+			rows={catalog.rows}
 			{countLabel}
 			{readonly}
 			columns={[
@@ -254,9 +251,7 @@
 			{/snippet}
 		</CatalogRows>
 
-		{#if catalog.loadError}
-			<Callout tone="danger">{t.loadFailed}: {catalog.loadError}</Callout>
-		{:else if catalog.loading && catalog.rows.length === 0}
+		{#if catalog.loading && catalog.rows.length === 0}
 			<Skeleton height="2rem" />
 		{:else if nothing}
 			<EmptyState title={t.empty} />

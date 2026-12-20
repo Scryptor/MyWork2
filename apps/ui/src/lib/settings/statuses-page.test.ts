@@ -40,6 +40,20 @@ beforeEach(() => {
 });
 
 describe('«Статусы»', () => {
+	it('после ошибки изменения и обновления списка оставляет строки до удачного повтора', async () => {
+		render(Page);
+		await screen.findByText('Первый');
+		api.updateStatus.mockRejectedValueOnce(new Error('offline'));
+		api.listStatuses
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce([status(3, 'Новый')]);
+		await userEvent.click(screen.getAllByRole('button', { name: 'В архив' })[0]!);
+		await screen.findByRole('alert');
+		expect(screen.getByText('Первый')).toBeVisible();
+		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByText('Новый')).toBeVisible();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 	it('показывает новое название статуса приёма по гарантии', async () => {
 		api.listStatuses.mockResolvedValue([
 			{ ...status(2, 'Повторный ремонт'), warranty_intake: true }

@@ -14,6 +14,7 @@
 	import { resolve } from '$app/paths';
 	import { countLabel as countOf } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { createAddForm } from '#lib/settings/add-form.svelte.js';
 	import CatalogRows from '#lib/settings/CatalogRows.svelte';
 	import { createNamedCatalog } from '#lib/settings/named-catalog.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
@@ -45,23 +46,7 @@
 	onMount(() => void catalog.load());
 
 	const fail = (message: string) => toast.show({ message, tone: 'danger' });
-	let name = $state('');
-	let nameError = $state<string | undefined>();
-
-	async function add() {
-		const value = name.trim();
-		if (readonly) return;
-		if (!value) {
-			nameError = ru.settings.required;
-			return;
-		}
-		const error = await catalog.add(value);
-		if (error) nameError = error;
-		else {
-			name = '';
-			nameError = undefined;
-		}
-	}
+	const form = createAddForm(catalog.add);
 
 	async function patch(id: number, p: ServicePointPatch) {
 		const error = await catalog.update(id, p);
@@ -123,22 +108,28 @@
 			<form
 				onsubmit={(e) => {
 					e.preventDefault();
-					void add();
+					if (!readonly) void form.submit();
 				}}
 			>
 				<TextInput
 					ariaLabel={t.add}
 					placeholder={t.add}
 					autocomplete="off"
-					error={nameError}
-					bind:value={() => name, (v) => ((name = v), (nameError = undefined))}
+					error={form.error}
+					bind:value={form.text}
 				/>
 			</form>
 		{/if}
 
 		{#if catalog.loadError}
-			<Callout tone="danger">{t.loadFailed}: {catalog.loadError}</Callout>
-		{:else if catalog.loading && catalog.rows.length === 0}
+			<Callout tone="danger">
+				{t.loadFailed}: {catalog.loadError}
+				{#snippet actions()}
+					<Button size="sm" onclick={() => void catalog.load()}>{ru.common.retry}</Button>
+				{/snippet}
+			</Callout>
+		{/if}
+		{#if catalog.loading && catalog.rows.length === 0}
 			<Skeleton height="2rem" />
 		{:else if nothing}
 			<EmptyState title={t.empty} />

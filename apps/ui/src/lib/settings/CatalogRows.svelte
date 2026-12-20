@@ -130,6 +130,7 @@
 
 	let editing = $state<{ id: number; text: string } | null>(null);
 	let input = $state<HTMLInputElement | null>(null);
+	let container: HTMLDivElement;
 
 	async function edit(r: Row) {
 		if (readonly) return;
@@ -139,10 +140,16 @@
 		input?.select();
 	}
 
-	function save(r: Row) {
-		const text = editing?.text.trim() ?? '';
+	async function finishEdit(r: Row, action: 'save' | 'cancel' | 'blur') {
+		if (editing?.id !== r.id) return;
+		const text = editing.text.trim();
 		editing = null;
-		if (text && text !== r.label) onrename(r.id, text);
+		if (action !== 'blur') {
+			// Если откроется диалог, после закрытия он вернёт фокус на эту же строку.
+			await tick();
+			container?.querySelector<HTMLButtonElement>(`[data-rename="${r.id}"]`)?.focus();
+		}
+		if (action !== 'cancel' && text && text !== r.label) onrename(r.id, text);
 	}
 
 	function toggle(id: number, on: boolean) {
@@ -160,19 +167,23 @@
 			onkeydown={(e) => {
 				if (e.key === 'Enter') {
 					e.preventDefault();
-					save(r);
+					void finishEdit(r, 'save');
 				} else if (e.key === 'Escape') {
 					// The edit only: Escape must not also close a layer around the list.
 					e.stopPropagation();
-					editing = null;
+					void finishEdit(r, 'cancel');
 				}
 			}}
-			onblur={() => (editing = null)}
+			onblur={(e) => {
+				if (e.currentTarget !== document.activeElement) void finishEdit(r, 'blur');
+			}}
 		/>
 	{:else if readonly}
 		<span class="text">{r.label}</span>
 	{:else}
-		<button type="button" class="text editable" onclick={() => void edit(r)}>{r.label}</button>
+		<button type="button" class="text editable" data-rename={r.id} onclick={() => void edit(r)}
+			>{r.label}</button
+		>
 	{/if}
 {/snippet}
 
@@ -228,6 +239,7 @@
 
 <div
 	class="catalog"
+	bind:this={container}
 	class:two-lines={twoLines}
 	class:phone={iconOnly}
 	style:--cat-columns={grid.columns}

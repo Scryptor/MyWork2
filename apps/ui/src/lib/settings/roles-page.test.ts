@@ -47,6 +47,13 @@ const open = async (ui: ReturnType<typeof userEvent.setup>, name: string) => {
 };
 
 describe('«Роли»', () => {
+	it('при обрыве связи «Повторить» загружает список ролей', async () => {
+		api.listUsers.mockRejectedValueOnce(new Error('offline'));
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByRole('list', { name: 'Роли' })).toBeVisible();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 	it.each(['Администратор', 'Мастер'])(
 		'обновляет текущий сеанс только после правки своей роли — %s',
 		async (name) => {

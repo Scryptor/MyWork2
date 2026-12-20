@@ -65,6 +65,45 @@ beforeEach(() => {
 });
 
 describe('«Импорт из MyWork 2» in the settings', () => {
+	it('один обрыв связи при чтении базы и истории даёт одну кнопку повтора', async () => {
+		const failure = new ApiError(0, 'network', 'Нет связи с мастерской', null);
+		catalogs.getAbout.mockRejectedValueOnce(failure).mockResolvedValue(about('SQLite'));
+		api.listLegacyImports.mockRejectedValueOnce(failure);
+		render(Page);
+		const buttons = await screen.findAllByRole('button', { name: 'Повторить' });
+		expect(buttons).toHaveLength(1);
+		await userEvent.click(buttons[0]!);
+		expect(await screen.findByText('Импортов пока не было')).toBeVisible();
+		expect(screen.queryByText('Нет связи с мастерской')).toBeNull();
+	});
+
+	it('кнопка «Назад» во время повтора чтения истории не отменяет её загрузку', async () => {
+		catalogs.getAbout.mockResolvedValue(about('SQLite'));
+		const retry = Promise.withResolvers<never[]>();
+		api.listLegacyImports
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockReturnValueOnce(retry.promise);
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'Перенести из MyWork 2' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Назад' }));
+		retry.resolve([]);
+		expect(await screen.findByText('Импортов пока не было')).toBeVisible();
+		expect(screen.getByRole('button', { name: 'Перенести из MyWork 2' })).toBeVisible();
+	});
+	it.each(['история', 'база'])(
+		'после ошибки чтения повторно загружает сведения об импорте (%s)',
+		async (target) => {
+			catalogs.getAbout.mockResolvedValue(about('SQLite'));
+			const fail = target === 'история' ? api.listLegacyImports : catalogs.getAbout;
+			fail.mockRejectedValueOnce(new ApiError(0, 'network', 'Не удалось прочитать', null));
+			render(Page);
+			await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+			expect(await screen.findByRole('button', { name: 'Перенести из MyWork 2' })).toBeVisible();
+			expect(fail).toHaveBeenCalledTimes(2);
+			expect(screen.queryByText('Не удалось прочитать')).toBeNull();
+		}
+	);
 	it('no answer about the base: the network error, not «только SQLite»', async () => {
 		catalogs.getAbout.mockRejectedValue(new ApiError(0, 'network', 'Нет связи с сервером', null));
 		render(Page);

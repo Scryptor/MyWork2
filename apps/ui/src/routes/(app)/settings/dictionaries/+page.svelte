@@ -17,6 +17,7 @@
 	import { countLabel as countOf } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { createCatalog } from '#lib/settings/catalog.svelte.js';
+	import { createAddForm } from '#lib/settings/add-form.svelte.js';
 	import CatalogRows from '#lib/settings/CatalogRows.svelte';
 	import MergeDialog from '#lib/settings/MergeDialog.svelte';
 	import RenameEverywhereDialog from '#lib/settings/RenameEverywhereDialog.svelte';
@@ -55,8 +56,8 @@
 	const readonly = $derived(!app.can('settings_manage'));
 
 	let selected = $state<number[]>([]);
-	let newValue = $state('');
-	let newError = $state<string | undefined>();
+	const fail = (message: string) => toast.show({ message, tone: 'danger' });
+	const form = createAddForm(catalog.add, fail);
 	let removing = $state<number | null>(null);
 	let removeOpen = $state(false);
 	/** The rename that waits for the choice «и в заказах»; the window is open while it is set. `where`: «в 3 заказах». */
@@ -76,8 +77,7 @@
 			selected = [];
 			previewRequest++;
 			renaming = null;
-			newValue = '';
-			newError = undefined;
+			form.reset();
 			void catalog.load(k);
 		});
 	});
@@ -103,23 +103,6 @@
 		if (!k || k === kind) return;
 		const search = new URLSearchParams({ kind: k });
 		void goto(resolve(`settings/dictionaries?${search}`), { replace: true, reset: false });
-	}
-
-	const fail = (message: string) => toast.show({ message, tone: 'danger' });
-
-	async function add() {
-		const value = newValue.trim();
-		if (readonly) return;
-		if (!value) {
-			newError = ru.settings.required;
-			return;
-		}
-		const error = await catalog.add(value);
-		if (error) newError = error;
-		else {
-			newValue = '';
-			newError = undefined;
-		}
 	}
 
 	async function rename(id: number, label: string) {
@@ -292,15 +275,15 @@
 					<form
 						onsubmit={(e) => {
 							e.preventDefault();
-							void add();
+							if (!readonly) void form.submit();
 						}}
 					>
 						<TextInput
 							ariaLabel={t.add}
 							placeholder={t.add}
 							autocomplete="off"
-							error={newError}
-							bind:value={() => newValue, (v) => ((newValue = v), (newError = undefined))}
+							error={form.error}
+							bind:value={form.text}
 						/>
 					</form>
 				{/if}
@@ -313,8 +296,14 @@
 			{/if}
 
 			{#if catalog.loadError}
-				<Callout tone="danger">{t.loadFailed}: {catalog.loadError}</Callout>
-			{:else if catalog.loading && rows.length === 0}
+				<Callout tone="danger">
+					{t.loadFailed}: {catalog.loadError}
+					{#snippet actions()}
+						<Button size="sm" onclick={() => void catalog.load(kind)}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
+			{/if}
+			{#if catalog.loading && rows.length === 0}
 				<Skeleton height="2rem" />
 			{:else if nothing}
 				<EmptyState title={catalog.query.trim() ? t.nothingFound : t.empty} />

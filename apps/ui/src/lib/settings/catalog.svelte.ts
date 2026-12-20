@@ -92,6 +92,7 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 	let loadError = $state<string | null>(null);
 	let query = $state('');
 	let seq = 0;
+	let pendingReads = 0;
 
 	const sorted = (list: DictionaryItem[]) =>
 		[...list].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
@@ -103,20 +104,7 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 	});
 	const matches = (i: DictionaryItem) => !query.trim() || fold(i.value).includes(fold(query));
 
-	async function read(k: DictionaryKind, mine: number) {
-		const [list, usage] = await Promise.all([
-			api.list(k, true),
-			withCounts() ? api.usage(k).catch(() => null) : null
-		]);
-		if (mine !== seq) return;
-		items = sorted(list);
-		counts = usageCounts(usage);
-		loadError = null;
-	}
-
-	/** Reads another dictionary; an older answer that comes late is dropped. */
-	async function load(k: DictionaryKind): Promise<void> {
-		const mine = ++seq;
+	function load(k: DictionaryKind): Promise<void> {
 		if (k !== kind) {
 			items = [];
 			counts = {};
@@ -124,22 +112,27 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 		}
 		kind = k;
 		loading = true;
+		loadError = null;
+		return refresh();
+	}
+
+	async function refresh(): Promise<void> {
+		const mine = ++seq;
+		pendingReads++;
 		try {
-			await read(k, mine);
+			const [list, usage] = await Promise.all([
+				api.list(kind, true),
+				withCounts() ? api.usage(kind).catch(() => null) : null
+			]);
+			if (mine !== seq) return;
+			items = sorted(list);
+			counts = usageCounts(usage);
+			loadError = null;
 		} catch (e) {
 			if (mine === seq) loadError = errorMessage(e);
 		} finally {
+			pendingReads--;
 			if (mine === seq) loading = false;
-		}
-	}
-
-	/** Read again after a change: the order of the server and the counts. */
-	async function refresh(): Promise<void> {
-		const mine = ++seq;
-		try {
-			await read(kind, mine);
-		} catch (e) {
-			if (mine === seq) loadError = errorMessage(e);
 		}
 	}
 
@@ -214,24 +207,27 @@ export function createCatalog(api: CatalogApi = realApi, withCounts: () => boole
 			),
 		/** The shown order at once; the old one comes back when the server refuses. */
 		async reorder(visibleIds: number[]): Promise<string | null> {
+			const k = kind;
 			const before = items;
 			const activeIds = before.filter((i) => !i.archived).map((i) => i.id);
 			const fullActive = mergeOrder(activeIds, visibleIds);
 			const rest = before.filter((i) => i.archived).map((i) => i.id);
 			const order = [...fullActive, ...rest];
-			items = sorted(before.map((i) => ({ ...i, sort_order: order.indexOf(i.id) })));
+			const shown = sorted(before.map((i) => ({ ...i, sort_order: order.indexOf(i.id) })));
+			items = shown;
 			try {
 				const saved = await putOrder({
 					ordered: order,
 					seen: before.map((i) => i.id),
 					moved: movedId(activeIds, fullActive),
-					put: (ids, seen) => api.reorder(kind, ids, seen),
-					fresh: async () => sorted(await api.list(kind, true)).map((i) => i.id)
+					put: (ids, seen) => api.reorder(k, ids, seen),
+					fresh: async () => sorted(await api.list(k, true)).map((i) => i.id)
 				});
-				if (saved !== order) await refresh();
+				if (kind === k && (saved !== order || items !== shown || pendingReads > 0)) await refresh();
 				return null;
 			} catch (e) {
-				items = before;
+				if (items === shown) items = before;
+				else if (kind === k) await refresh();
 				return errorMessage(e);
 			}
 		}

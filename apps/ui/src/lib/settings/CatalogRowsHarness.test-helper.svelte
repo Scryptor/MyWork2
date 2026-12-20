@@ -9,8 +9,15 @@
 		rows,
 		readonly = false,
 		withColumns = true,
-		countTitle
-	}: { rows: Row[]; readonly?: boolean; withColumns?: boolean; countTitle?: string } = $props();
+		countTitle,
+		onrename
+	}: {
+		rows: Row[];
+		readonly?: boolean;
+		withColumns?: boolean;
+		countTitle?: string;
+		onrename?: (id: number, label: string) => void;
+	} = $props();
 	const noop = () => {};
 </script>
 
@@ -26,7 +33,7 @@
 					{ id: 'kind', title: 'Вид', help: ['Что значит вид.'], width: '10rem' }
 				]
 			: []}
-		onrename={noop}
+		onrename={onrename ?? noop}
 		onarchive={noop}
 		onreorder={noop}
 	>

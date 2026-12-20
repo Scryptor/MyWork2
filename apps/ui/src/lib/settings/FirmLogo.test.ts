@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logoUrl, releaseLogoUrl } from '#lib/api/logo.js';
 import FirmLogo from './FirmLogo.svelte';
@@ -41,6 +42,19 @@ afterEach(() => {
 const picture = () => screen.getByRole('img', { name: 'Логотип сервиса' });
 
 describe('FirmLogo', () => {
+	it.each([true, false])(
+		'ошибка чтения убирает индикатор, повтор возвращает логотип (редактор %s)',
+		async (canEdit) => {
+			vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
+			render(FirmLogo, { canEdit });
+			await screen.findByRole('alert');
+			expect.soft(screen.queryByRole('status')).toBeNull();
+			expect.soft(screen.queryByRole('button', { name: /Загрузить/ })).toBeNull();
+			await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+			await waitFor(() => expect(picture()).toHaveAttribute('src', 'blob:logo/1'));
+			expect(screen.queryByRole('alert')).toBeNull();
+		}
+	);
 	it('an address that comes after the screen is gone is let go; the next screen keeps its own', async () => {
 		holdPicture = true;
 		const first = render(FirmLogo, { canEdit: false });

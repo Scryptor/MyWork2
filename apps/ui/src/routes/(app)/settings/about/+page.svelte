@@ -24,14 +24,17 @@
 	let failure = $state<string | null>(null);
 	const readonly = !app.can('settings_manage');
 
-	onMount(async () => {
+	onMount(() => void load());
+
+	async function load() {
 		if (readonly) return;
+		failure = null;
 		try {
 			about = await getAbout();
 		} catch (e) {
 			failure = errorMessage(e);
 		}
-	});
+	}
 
 	async function copyDir(dir: string) {
 		try {
@@ -56,7 +59,12 @@
 		</dl>
 	</Card>
 {:else if failure}
-	<Callout tone="danger" title={t.loadFailed}>{failure}</Callout>
+	<Callout tone="danger" title={t.loadFailed}
+		>{failure}
+		{#snippet actions()}
+			<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
+		{/snippet}
+	</Callout>
 {:else if about}
 	<Card>
 		<dl class="kv">

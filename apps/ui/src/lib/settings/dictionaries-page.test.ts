@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
@@ -18,14 +19,22 @@ const api = vi.hoisted(() => ({
 	mergeDictionary: vi.fn()
 }));
 vi.mock('#lib/api/catalogs.js', () => api);
-const nav = vi.hoisted(() => ({ kind: 'brand' }));
-vi.mock('$app/state', () => ({
-	page: {
-		get url() {
-			return new URL(`http://localhost/settings/dictionaries?kind=${nav.kind}`);
-		}
-	}
+const page = vi.hoisted(() => ({
+	url: new URL('http://localhost/settings/dictionaries?kind=brand')
 }));
+vi.mock('$app/state', async () => {
+	const { SvelteURL } = await import('svelte/reactivity');
+	page.url = new SvelteURL(page.url.href);
+	return { page };
+});
+const nav = {
+	get kind() {
+		return page.url.searchParams.get('kind')!;
+	},
+	set kind(k: string) {
+		page.url.searchParams.set('kind', k);
+	}
+};
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => `/${p}` }));
 const rights = vi.hoisted(() => ({
@@ -144,6 +153,47 @@ describe('«Справочники» for an administrator', () => {
 	beforeEach(() => {
 		rights.manage = true;
 		api.dictionaryUsage.mockResolvedValue([]);
+	});
+
+	it('не отправляет повторный Enter и не сбрасывает следующее название после добавления', async () => {
+		const pending = Promise.withResolvers<unknown>();
+		api.addDictionaryItem.mockReturnValue(pending.promise);
+		render(Page);
+		await screen.findByText('Alpha');
+		const input = screen.getByRole('textbox', { name: 'Добавить значение' });
+		await userEvent.type(input, 'Тестовый бренд{Enter}{Enter}');
+		expect.soft(api.addDictionaryItem).toHaveBeenCalledOnce();
+		await userEvent.clear(input);
+		await userEvent.type(input, 'Следующий');
+		api.listDictionary.mockResolvedValue([item(8, 'Тестовый бренд')]);
+		pending.resolve(item(8, 'Тестовый бренд'));
+		await screen.findByRole('button', { name: 'Тестовый бренд' });
+		await tick();
+		expect(input).toHaveValue('Следующий');
+	});
+
+	it.each([true, false])('поздний ответ по бренду не трогает поле цвета (успех %s)', async (ok) => {
+		const pending = Promise.withResolvers<unknown>();
+		api.addDictionaryItem.mockReturnValueOnce(pending.promise);
+		render(Page);
+		await screen.findByText('Alpha');
+		const input = screen.getByRole('textbox', { name: 'Добавить значение' });
+		await userEvent.type(input, 'Пробное{Enter}');
+		api.listDictionary.mockResolvedValue([item(9, 'Белый')]);
+		nav.kind = 'color';
+		await screen.findByText('Белый');
+		expect(input).toHaveValue('');
+		await userEvent.type(input, 'Красный');
+		if (ok) pending.resolve(item(8, 'Пробное'));
+		else pending.reject(new ApiError(503, 'unavailable', 'Бренд не добавлен', null));
+		if (!ok)
+			await waitFor(() => expect(toast.items.map((t) => t.message)).toContain('Бренд не добавлен'));
+		await userEvent.tab();
+		expect(input).toHaveValue('Красный');
+		expect(screen.queryByText('Бренд не добавлен')).toBeNull();
+		await userEvent.click(input);
+		await userEvent.keyboard('{Enter}');
+		expect(api.addDictionaryItem).toHaveBeenLastCalledWith('color', 'Красный');
 	});
 
 	it('has no «Мастера» section: masters are users, with a link to «Пользователи»', async () => {

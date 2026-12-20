@@ -167,15 +167,15 @@
 
 **Не менять:** не объединять `createCatalog` и `createNamedCatalog`, это задача 12.9.
 
-- [ ] Тест: `apps/ui/src/lib/settings/dictionaries-page.test.ts` и новый `apps/ui/src/lib/settings/points-page.test.ts` (обвязка по образцу `apps/ui/src/lib/settings/DictionariesPageHarness.test-helper.svelte`). Набранное во время добавления остаётся, второй Enter не отправляет запрос. В справочниках поздний ответ не трогает поле другого вида. `apps/ui/src/routes/(app)/settings/statuses/page.test.ts` проходит без правок.
-- [ ] Тест: `apps/ui/src/lib/settings/catalog.test.ts`, «отказ в перестановке не возвращает строки другого справочника». В нём и в `apps/ui/src/lib/settings/named-catalog.test.ts` — «раннее чтение не отменяет новый порядок» и «чтение после действия завершает загрузку» (`loading === false`, строки из второго ответа).
-- [ ] Тест: `apps/ui/src/lib/settings/CatalogRows.test.ts` (в обвязку добавить `onrename`). Tab и Enter дают ровно один вызов с новым текстом. Esc, пустой и прежний текст — ни одного. После Enter и Esc фокус на кнопке названия этой строки.
-- [ ] Тест: `apps/ui/src/lib/settings/FirmLogo.test.ts` — при `canEdit: false` после ошибки есть «Повторить», индикатора нет, после повтора виден логотип. `apps/ui/src/lib/settings/statuses-page.test.ts` — после отказа действия и чтения строки остаются вместе с ошибкой. Там же и в `apps/ui/src/lib/settings/roles-page.test.ts` «Повторить» загружает список.
-- [ ] Форма добавления и модули справочников.
-- [ ] Повтор чтения на шести страницах и в `FirmLogo`.
-- [ ] Правка названия и запись в спецификации.
+- [x] Тест: `apps/ui/src/lib/settings/dictionaries-page.test.ts` и новый `apps/ui/src/lib/settings/points-page.test.ts` (обвязка по образцу `apps/ui/src/lib/settings/DictionariesPageHarness.test-helper.svelte`). Набранное во время добавления остаётся, второй Enter не отправляет запрос. В справочниках поздний ответ не трогает поле другого вида. `apps/ui/src/routes/(app)/settings/statuses/page.test.ts` проходит без правок.
+- [x] Тест: `apps/ui/src/lib/settings/catalog.test.ts`, «отказ в перестановке не возвращает строки другого справочника». В нём и в `apps/ui/src/lib/settings/named-catalog.test.ts` — «раннее чтение не отменяет новый порядок» и «чтение после действия завершает загрузку» (`loading === false`, строки из второго ответа).
+- [x] Тест: `apps/ui/src/lib/settings/CatalogRows.test.ts` (в обвязку добавить `onrename`). Tab и Enter дают ровно один вызов с новым текстом. Esc, пустой и прежний текст — ни одного. После Enter и Esc фокус на кнопке названия этой строки.
+- [x] Тест: `apps/ui/src/lib/settings/FirmLogo.test.ts` — при `canEdit: false` после ошибки есть «Повторить», индикатора нет, после повтора виден логотип. `apps/ui/src/lib/settings/statuses-page.test.ts` — после отказа действия и чтения строки остаются вместе с ошибкой. Там же и в `apps/ui/src/lib/settings/roles-page.test.ts` «Повторить» загружает список.
+- [x] Форма добавления и модули справочников.
+- [x] Повтор чтения на шести страницах и в `FirmLogo`.
+- [x] Правка названия и запись в спецификации.
 - [ ] Проверки: `npx vitest run src/lib/settings "src/routes/(app)/settings"`; `npm run build && npx playwright test e2e/settings-dictionaries.spec.ts e2e/settings-statuses.spec.ts e2e/settings-roles.spec.ts e2e/settings-logo.spec.ts e2e/stock-points.spec.ts`.
-- [ ] Коммит: `Сохранять набранное и загруженные списки в справочниках и настройках`
+- [x] Коммит: `Сохранять набранное и загруженные списки в справочниках и настройках`
 
 **Готово, когда** на медленной и прерывистой связи в настройках не пропадают ни набранное название, ни загруженный список, а чтение можно повторить кнопкой.
 
@@ -307,4 +307,4 @@
 
 - [ ] Проверки этапа целиком: `npm run verify && npm run test:e2e` из `apps/ui` (менялись общие компоненты и макет, поэтому нужен весь набор интерфейса); `cargo fmt --all --check && cargo clippy -p mw-docs --all-targets -- -D warnings && cargo test -p mw-docs && cargo test -p mw-core --test document_templates` из корня. Успешные результаты задач, после которых их входные данные не менялись, засчитываются.
 - [ ] Вручную, если есть устройства: выбор второй камеры при занятой первой, перетаскивание строк двумя пальцами на планшете, подсказки браузера в поле телефона. Без устройств записать как непроверенное.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие решения приняты по умолчанию (10.3, 10.6, 10.8).
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие решения приняты по умолчанию (10.3, 10.6, 10.8).

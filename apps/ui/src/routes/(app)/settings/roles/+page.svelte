@@ -39,8 +39,12 @@
 			: [...roles, r];
 	}
 
-	onMount(async () => {
+	onMount(() => void load());
+
+	async function load() {
 		if (!allowed) return;
+		failure = null;
+		loading = true;
 		try {
 			[roles, users] = await Promise.all([listRoles(), listUsers()]);
 		} catch (e) {
@@ -48,7 +52,7 @@
 		} finally {
 			loading = false;
 		}
-	});
+	}
 </script>
 
 <h1 class="title">{ru.settings.roles}</h1>
@@ -58,7 +62,12 @@
 {:else}
 	<div><Button icon={Plus} variant="primary" onclick={() => (adding = true)}>{t.add}</Button></div>
 	{#if failure}
-		<Callout tone="danger">{t.loadFailed}: {failure}</Callout>
+		<Callout tone="danger"
+			>{t.loadFailed}: {failure}
+			{#snippet actions()}
+				<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
+			{/snippet}
+		</Callout>
 	{:else if loading}
 		<Skeleton height="2rem" />
 	{:else if roles.length === 0}

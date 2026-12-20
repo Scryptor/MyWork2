@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import Harness from './CatalogRowsHarness.test-helper.svelte';
 
 // The rows of statuses, points and dictionaries: one grid with the same columns for every row, and a row of
@@ -16,6 +17,46 @@ const titles = () =>
 		.filter(Boolean);
 
 describe('CatalogRows', () => {
+	it.each([
+		['Tab', 'Новое', true],
+		['Enter', 'Новое', true],
+		['Escape', 'Новое', false],
+		['Enter', ' ', false],
+		['Tab', 'Готов', false]
+	] as const)(
+		'при правке «%s» и названии «%s» сохраняет только изменения',
+		async (key, text, changed) => {
+			let focusAtRename: Element | null = null;
+			const onrename = vi.fn(() => {
+				focusAtRename = document.activeElement;
+			});
+			render(Harness, { rows, onrename });
+			await userEvent.click(screen.getByRole('button', { name: 'Готов' }));
+			const input = screen.getByRole('textbox');
+			await userEvent.clear(input);
+			await userEvent.type(input, text);
+			await userEvent.keyboard('{' + key + '}');
+			if (changed) expect(onrename).toHaveBeenCalledWith(2, 'Новое');
+			expect(onrename).toHaveBeenCalledTimes(changed ? 1 : 0);
+			const button = screen.getByRole('button', { name: 'Готов' });
+			if (key === 'Tab') expect(button).not.toHaveFocus();
+			else expect(button).toHaveFocus();
+			if (key === 'Enter' && changed) expect(focusAtRename).toBe(button);
+		}
+	);
+
+	it('переход в другое окно не завершает правку', async () => {
+		const onrename = vi.fn();
+		render(Harness, { rows, onrename });
+		await userEvent.click(screen.getByRole('button', { name: 'Готов' }));
+		const input = screen.getByRole('textbox');
+		await userEvent.clear(input);
+		await userEvent.type(input, 'Новый');
+		await fireEvent.blur(input);
+		expect(input).toHaveFocus();
+		expect(onrename).not.toHaveBeenCalled();
+	});
+
 	it('titles the columns once, in their order; the help of a column is next to its title', async () => {
 		render(Harness, { rows });
 		expect(titles()).toEqual(['Название', 'Заказов', 'Цвет', 'Вид']);

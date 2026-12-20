@@ -19,12 +19,16 @@
 	let url = $state<string | null>(null);
 	let busy = $state(false);
 	let error = $state<string | undefined>();
+	let loadFailed = $state(false);
 	let confirming = $state(false);
 	let input = $state<HTMLInputElement | null>(null);
 	/** False once the screen is gone: an address that comes after it is let go at once. */
 	let alive = true;
 
 	async function load() {
+		error = undefined;
+		loadFailed = false;
+		busy = true;
 		try {
 			const next = await getLogoInfo();
 			const address = next === null ? null : await logoUrl();
@@ -37,7 +41,12 @@
 			// The logo went between the two requests.
 			if (next !== null && address === null) info = null;
 		} catch (e) {
-			if (alive) error = errorMessage(e);
+			if (alive) {
+				error = errorMessage(e);
+				loadFailed = true;
+			}
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -84,15 +93,23 @@
 	<h2 class="subtitle">{t.logo}</h2>
 	<p class="note">{t.logoNote}</p>
 	{#if info === undefined}
-		<Spinner />
+		{#if !loadFailed}<Spinner />{/if}
 	{:else if info !== null && url !== null}
 		<div class="picture"><img src={url} alt={t.logoAlt} /></div>
 		<p class="note">{t.logoSize(info.width, info.height)}</p>
 	{:else}
 		<p class="none">{t.logoNone}</p>
 	{/if}
-	{#if error}<Callout tone="danger">{error}</Callout>{/if}
-	{#if canEdit}
+	{#if error}
+		<Callout tone="danger">
+			{error}
+			{#snippet actions()}
+				{#if loadFailed}<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button
+					>{/if}
+			{/snippet}
+		</Callout>
+	{/if}
+	{#if canEdit && info !== undefined}
 		<div class="buttons">
 			<input
 				bind:this={input}

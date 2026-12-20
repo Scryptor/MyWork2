@@ -153,3 +153,41 @@ describe('createNamedCatalog', () => {
 		expect(api.reorder).toHaveBeenLastCalledWith([3, 2, 1, 4], [3, 1, 2, 4]);
 	});
 });
+
+it('раннее чтение не отменяет новый порядок', async () => {
+	const { c, api } = make();
+	await c.load();
+	const old = Promise.withResolvers<Status[]>();
+	api.list.mockReturnValueOnce(old.promise);
+	const reading = c.refresh();
+	api.list.mockResolvedValueOnce([{ ...st(3, 'C'), sort_order: 0 }, st(1, 'A'), st(2, 'B')]);
+	expect(await c.reorder([3, 1, 2])).toBeNull();
+	old.resolve([st(1, 'A'), st(2, 'B'), st(3, 'C')]);
+	await reading;
+	expect(c.active.map((r) => r.id)).toEqual([3, 1, 2]);
+});
+
+it('чтение после действия завершает загрузку', async () => {
+	const { c, api } = make();
+	const old = Promise.withResolvers<Status[]>();
+	api.list.mockReturnValueOnce(old.promise).mockResolvedValueOnce([st(9, 'Новое')]);
+	const reading = c.load();
+	await c.add('Новое');
+	old.resolve([]);
+	await reading;
+	expect(c.active.map((r) => r.id)).toEqual([9]);
+	expect(c.loading).toBe(false);
+});
+
+it('отказ в перестановке не отменяет более позднее добавление', async () => {
+	const { c, api } = make();
+	await c.load();
+	const pending = Promise.withResolvers<void>();
+	api.reorder.mockReturnValueOnce(pending.promise);
+	const move = c.reorder([3, 1, 2]);
+	api.list.mockResolvedValue([st(1, 'A'), st(2, 'B'), st(3, 'C'), st(9, 'Новое')]);
+	await c.add('Новое');
+	pending.reject(new ApiError(403, 'forbidden', 'Нельзя', null));
+	expect(await move).toBe('Нельзя');
+	expect(c.active.map((r) => r.id)).toEqual([1, 2, 3, 9]);
+});

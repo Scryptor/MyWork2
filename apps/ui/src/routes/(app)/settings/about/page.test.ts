@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { Tooltip } from 'bits-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { resetSession } from '#lib/app/session-reset.js';
 import Page from './+page.svelte';
@@ -12,6 +13,21 @@ vi.mock('#lib/api/catalogs.js', () => ({ getAbout }));
 afterEach(() => {
 	resetSession();
 	vi.resetAllMocks();
+});
+
+it('после ошибки чтения повторно загружает сведения о программе', async () => {
+	can.mockReturnValue(true);
+	getAbout.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+		database: 'SQLite',
+		version: '0.2.0',
+		orders: 3,
+		clients: 2,
+		data_dir: null
+	});
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+	expect(await screen.findByText('SQLite')).toBeVisible();
+	expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it.each([true, false])(

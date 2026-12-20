@@ -46,6 +46,7 @@ export function createNamedCatalog<T extends NamedItem, N, P>(
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 	let seq = 0;
+	let pendingReads = 0;
 
 	const sorted = (list: T[]) =>
 		[...list].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
@@ -56,36 +57,29 @@ export function createNamedCatalog<T extends NamedItem, N, P>(
 		count: counts === null ? null : (counts[i.id] ?? 0)
 	});
 
-	async function read(mine: number) {
-		const [list, usage] = await Promise.all([
-			api.list(),
-			withCounts() ? api.usage().catch(() => null) : null
-		]);
-		if (mine !== seq) return;
-		items = sorted(list);
-		counts = usageCounts(usage);
-		loadError = null;
-	}
-
-	/** The first reading; a late older answer is dropped. */
-	async function load(): Promise<void> {
-		const mine = ++seq;
+	function load(): Promise<void> {
 		loading = true;
-		try {
-			await read(mine);
-		} catch (e) {
-			if (mine === seq) loadError = errorMessage(e);
-		} finally {
-			if (mine === seq) loading = false;
-		}
+		loadError = null;
+		return refresh();
 	}
 
 	async function refresh(): Promise<void> {
 		const mine = ++seq;
+		pendingReads++;
 		try {
-			await read(mine);
+			const [list, usage] = await Promise.all([
+				api.list(),
+				withCounts() ? api.usage().catch(() => null) : null
+			]);
+			if (mine !== seq) return;
+			items = sorted(list);
+			counts = usageCounts(usage);
+			loadError = null;
 		} catch (e) {
 			if (mine === seq) loadError = errorMessage(e);
+		} finally {
+			pendingReads--;
+			if (mine === seq) loading = false;
 		}
 	}
 
@@ -143,7 +137,8 @@ export function createNamedCatalog<T extends NamedItem, N, P>(
 				...mergeOrder(activeIds, visibleIds),
 				...before.filter((i) => i.archived).map((i) => i.id)
 			];
-			items = sorted(before.map((i) => ({ ...i, sort_order: order.indexOf(i.id) })));
+			const shown = sorted(before.map((i) => ({ ...i, sort_order: order.indexOf(i.id) })));
+			items = shown;
 			try {
 				const saved = await putOrder({
 					ordered: order,
@@ -152,9 +147,10 @@ export function createNamedCatalog<T extends NamedItem, N, P>(
 					put: api.reorder,
 					fresh: async () => sorted(await api.list()).map((i) => i.id)
 				});
-				if (saved !== order) await refresh();
+				if (saved !== order || items !== shown || pendingReads > 0) await refresh();
 			} catch (e) {
-				items = before;
+				if (items === shown) items = before;
+				else await refresh();
 				return errorMessage(e);
 			}
 			await tell();

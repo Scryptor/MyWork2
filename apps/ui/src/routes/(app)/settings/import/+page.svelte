@@ -83,25 +83,35 @@
 		}
 	}
 
-	onMount(async () => {
-		if (!allowed) return;
+	onMount(() => void load());
+
+	async function load() {
+		if (!allowed || migrating) return;
+		const ticket = ++request;
+		failure = null;
+		unknown = null;
+		notHere = null;
+		replaceable = null;
+		stock = null;
 		const [list, about, job, stockState] = await Promise.allSettled([
 			listLegacyImports(),
 			getAbout(),
 			currentLegacyImport(),
 			legacyStockState()
 		]);
+		if (closed) return;
 		// Without an answer about the stock there is nothing to offer: the rest of the page stands.
 		if (stockState.status === 'fulfilled') stock = stockState.value;
 		if (list.status === 'fulfilled') items = list.value;
 		else failure = errorMessage(list.reason);
 		if (job.status === 'rejected' && job.reason instanceof ApiError && job.reason.status === 403)
 			notHere = job.reason.message;
-		if (job.status === 'fulfilled') showJob(job.value);
+		// «Назад» запрашивает заново только задание. История и сведения о базе по-прежнему нужны.
+		if (job.status === 'fulfilled' && !wizard && ticket === request) showJob(job.value);
 		if (about.status === 'rejected' && notHere === null) unknown = errorMessage(about.reason);
 		replaceable =
 			notHere === null && about.status === 'fulfilled' && about.value.database === 'SQLite';
-	});
+	}
 
 	/** One request at a time (the server refuses a repeat anyway); the report of the import shows the result. */
 	async function migrateStock() {
@@ -193,17 +203,31 @@
 	{:else if notHere}
 		<Callout tone="info">{notHere}</Callout>
 	{:else if unknown}
-		<Callout tone="danger">{unknown}</Callout>
+		<Callout tone="danger">
+			{unknown}
+			{#snippet actions()}
+				<Button size="sm" disabled={migrating} onclick={() => void load()}>{ru.common.retry}</Button
+				>
+			{/snippet}
+		</Callout>
 	{:else if replaceable === false}
 		<p class="hint">{t.sqliteOnly}</p>
 	{/if}
 
 	<section class="past" aria-labelledby="{uid}-past">
 		<h2 id="{uid}-past">{t.past}</h2>
-		{#if failure}
-			<Callout tone="danger">{failure}</Callout>
-		{:else if items === null}
-			<Skeleton height="3.5rem" radius="md" />
+		{#if failure && (wizard || failure !== unknown)}
+			<Callout tone="danger">
+				{failure}
+				{#snippet actions()}
+					<Button size="sm" disabled={migrating} onclick={() => void load()}
+						>{ru.common.retry}</Button
+					>
+				{/snippet}
+			</Callout>
+		{/if}
+		{#if items === null}
+			{#if !failure}<Skeleton height="3.5rem" radius="md" />{/if}
 		{:else if items.length === 0}
 			<p class="hint">{t.none}</p>
 		{:else}
