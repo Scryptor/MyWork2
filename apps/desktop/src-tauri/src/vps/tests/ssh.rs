@@ -540,6 +540,14 @@ fn key() -> PrivateKey {
 }
 
 async fn start(keys: Vec<PrivateKey>, key_only: bool) -> (SshTarget, Server) {
+    start_with_limits(keys, key_only, russh::Limits::default()).await
+}
+
+async fn start_with_limits(
+    keys: Vec<PrivateKey>,
+    key_only: bool,
+    limits: russh::Limits,
+) -> (SshTarget, Server) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let target = SshTarget {
         ip: Ipv4Addr::LOCALHOST,
@@ -553,6 +561,7 @@ async fn start(keys: Vec<PrivateKey>, key_only: bool) -> (SshTarget, Server) {
             let (socket, _) = listener.accept().await.unwrap();
             let mut config = server::Config {
                 keys: vec![key],
+                limits: limits.clone(),
                 auth_rejection_time: Duration::ZERO,
                 ..Default::default()
             };
@@ -2221,6 +2230,24 @@ async fn inspect_and_status_fit_an_ssh_request_and_keep_sudo_separate() {
             .iter()
             .all(|(_, text)| !text.contains("example-sudo") && !text.contains("base64"))
     );
+}
+
+#[tokio::test]
+async fn transfer_survives_rekey() {
+    let limits = russh::Limits {
+        rekey_read_limit: 64 * 1024,
+        rekey_write_limit: 64 * 1024,
+        ..Default::default()
+    };
+    let (target, server) = start_with_limits(vec![key(); 2], false, limits).await;
+    let proof = ssh::probe_host(target).await.unwrap();
+    let session = ssh::connect(&proof, &Credential::Password("valid-example".into()))
+        .await
+        .unwrap();
+    let bytes = vec![42; 1024 * 1024];
+    session.upload("large", &bytes).await.unwrap();
+    assert!(!session.closed());
+    assert!(*server.sftp.0.lock().await == bytes);
 }
 
 #[tokio::test]
