@@ -17,7 +17,8 @@ chrono-tz = { workspace = true }
 serde_json = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true }
-sqlx = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite-deserialize"] }
+tokio = { workspace = true, features = ["sync"] }
 mime_guess = { workspace = true }
 
 [dev-dependencies]

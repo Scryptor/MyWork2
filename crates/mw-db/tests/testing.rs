@@ -1,11 +1,73 @@
-//! Уборка тестовых схем PostgreSQL в `mw_db::testing`. Без `MW_TEST_PG_URL` проверять нечего.
+//! Изоляция тестовых баз и уборка временных схем PostgreSQL.
 // Помощники интеграционных тестов вне `#[test]`-функций: unwrap здесь допустим.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 
-use mw_db::testing::postgres_isolated;
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use mw_db::entity::{role, setting, status};
+use mw_db::testing::{all_backends, all_backends_up_to, postgres_isolated};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, QueryOrder, Statement,
+};
+
+async fn seed_rows(
+    db: &DatabaseConnection,
+) -> (Vec<role::Model>, Vec<status::Model>, Vec<setting::Model>) {
+    (
+        role::Entity::find()
+            .order_by_asc(role::Column::Id)
+            .all(db)
+            .await
+            .unwrap(),
+        status::Entity::find()
+            .order_by_asc(status::Column::Id)
+            .all(db)
+            .await
+            .unwrap(),
+        setting::Entity::find()
+            .order_by_asc(setting::Column::Key)
+            .all(db)
+            .await
+            .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn test_databases_match_fresh_migrations_and_are_independent() {
+    let first = all_backends().await;
+    for (label, db) in &first {
+        mw_db::transfer::check_schema(db).await.unwrap();
+        if db.get_database_backend() == DbBackend::Sqlite {
+            let pool = db.get_sqlite_connection_pool();
+            assert_eq!(pool.options().get_max_connections(), 1);
+            let params: (i64, String, i64, i64) = sqlx::query_as(
+                "SELECT foreign_keys, journal_mode, synchronous, timeout
+                 FROM pragma_foreign_keys, pragma_journal_mode, pragma_synchronous, pragma_busy_timeout",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            assert_eq!(params, (1, "memory".into(), 1, 5000));
+        }
+        let changed = db
+            .execute_unprepared("UPDATE roles SET version = version + 1")
+            .await
+            .unwrap();
+        assert!(changed.rows_affected() > 0, "{label}");
+    }
+
+    // Ветка с числом шагов всегда проходит настоящие миграции.
+    let clean = all_backends_up_to(0).await;
+    for ((label, copy), (other, reference)) in all_backends().await.into_iter().zip(clean) {
+        assert_eq!(label, other);
+        mw_db::migrate(&reference).await.unwrap();
+        mw_db::transfer::check_schema(&copy).await.unwrap();
+        let original = &first.iter().find(|(kind, _)| *kind == label).unwrap().1;
+        let expected = seed_rows(&reference).await;
+        assert_ne!(seed_rows(original).await, expected, "{label}");
+        assert_eq!(seed_rows(&copy).await, expected, "{label}");
+    }
+}
 
 /// Отдельное подключение к той же базе: смотреть на схемы со стороны.
 async fn observer() -> Option<DatabaseConnection> {

@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use sea_orm::sqlx::sqlite::SqliteJournalMode;
+use sea_orm::sqlx::sqlite::{SqliteJournalMode, SqliteOwnedBuf};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
+use tokio::sync::OnceCell;
 
 use crate::connect::sqlite_pragmas;
 use crate::{migrate, migrate_up_to};
@@ -16,7 +17,7 @@ pub async fn sqlite_memory() -> DatabaseConnection {
     sqlite_memory_steps(None).await
 }
 
-async fn sqlite_memory_steps(steps: Option<u32>) -> DatabaseConnection {
+async fn empty_sqlite() -> DatabaseConnection {
     let mut options = ConnectOptions::new("sqlite::memory:");
     options
         .max_connections(1)
@@ -25,12 +26,54 @@ async fn sqlite_memory_steps(steps: Option<u32>) -> DatabaseConnection {
         .max_lifetime(None::<Duration>)
         .sqlx_logging(false)
         .map_sqlx_sqlite_opts(|o| sqlite_pragmas(o, SqliteJournalMode::Memory));
-    let db = Database::connect(options)
+    Database::connect(options)
         .await
-        .unwrap_or_else(|e| panic!("не удалось открыть SQLite в памяти: {e}"));
-    apply(&db, steps)
+        .unwrap_or_else(|e| panic!("не удалось открыть SQLite в памяти: {e}"))
+}
+
+async fn sqlite_connection(db: &DatabaseConnection) -> sqlx::pool::PoolConnection<sqlx::Sqlite> {
+    db.get_sqlite_connection_pool()
+        .acquire()
+        .await
+        .unwrap_or_else(|e| panic!("соединение SQLite: {e}"))
+}
+
+/// Образ файла SQLite без привязки к пулу, потоку и времени жизни среды Tokio первого теста.
+async fn sqlite_image() -> Vec<u8> {
+    let db = empty_sqlite().await;
+    migrate(&db)
         .await
         .unwrap_or_else(|e| panic!("миграция SQLite не применилась: {e}"));
+    let image = sqlite_connection(&db)
+        .await
+        .serialize(None)
+        .await
+        .unwrap_or_else(|e| panic!("не удалось сохранить образ SQLite: {e}"));
+    image.to_vec()
+}
+
+async fn sqlite_memory_steps(steps: Option<u32>) -> DatabaseConnection {
+    static IMAGE: OnceCell<Vec<u8>> = OnceCell::const_new();
+    let db = empty_sqlite().await;
+    if let Some(steps) = steps {
+        migrate_up_to(&db, steps)
+            .await
+            .unwrap_or_else(|e| panic!("миграция SQLite не применилась: {e}"));
+    } else {
+        // Миграции выполняем один раз на процесс. У каждого теста своя изменяемая копия.
+        let image = IMAGE.get_or_init(sqlite_image).await;
+        let copy = SqliteOwnedBuf::try_from(image.as_slice())
+            .unwrap_or_else(|e| panic!("не удалось скопировать образ SQLite: {e}"));
+        let mut conn = sqlite_connection(&db).await;
+        conn.deserialize(None, copy, false)
+            .await
+            .unwrap_or_else(|e| panic!("не удалось открыть копию SQLite: {e}"));
+        // При повторном подключении main SQLite сбрасывает synchronous в FULL.
+        sqlx::query("PRAGMA synchronous = NORMAL")
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("не удалось вернуть режим синхронизации SQLite: {e}"));
+    }
     db
 }
 

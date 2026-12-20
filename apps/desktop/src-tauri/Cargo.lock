@@ -4775,6 +4775,7 @@ dependencies = [
  "sea-orm-migration",
  "serde_json",
  "sqlx",
+ "tokio",
 ]
 
 [[package]]
