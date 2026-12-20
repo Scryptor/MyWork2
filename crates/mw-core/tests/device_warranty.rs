@@ -785,3 +785,49 @@ async fn issued_extras_cannot_lose_the_price_after_discount_or_correction() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn covered_then_rejected_clears_system_price() -> Result<(), CoreError> {
+    use mw_domain::issue::IssueRequirement;
+    use serde_json::json;
+
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let source = sale(c).await?;
+        c.update_settings(
+            a,
+            mw_core::SettingsPatch {
+                issue_required: Some(vec![IssueRequirement::FinalPrice]),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let case = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        assert_eq!(case.final_price, None);
+        let covered = decide(c, &case, Covered).await?;
+        assert_eq!(covered.final_price, Some(Money::ZERO));
+        let set = common::last_audit(c, case.id).await;
+        let rejected = decide(c, &covered, Rejected).await?;
+        assert_eq!(rejected.final_price, None);
+        let cleared = common::last_audit(c, case.id).await;
+        common::assert_validation(
+            c.issue_order(a, case.id, rejected.version).await,
+            &[("final_price", "required_for_issue")],
+        );
+        assert_eq!(set.action, "order.warranty_decision");
+        assert!(set.summary.contains("Базовая цена"));
+        assert_eq!(
+            set.details.unwrap()["changes"]["final_price"],
+            json!([null, 0])
+        );
+        assert!(cleared.summary.contains("Базовая цена снята"));
+        assert_eq!(
+            cleared.details.unwrap()["changes"]["final_price"],
+            json!([0, null])
+        );
+    }
+    Ok(())
+}

@@ -116,10 +116,10 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Не менять:** уже сохранённые заказы с нулём — отличить его от введённого вручную нельзя.
 
-- [ ] Тест `crates/mw-core/tests/device_warranty.rs`, `covered_then_rejected_clears_system_price`, `cores()`: обращение без цены → `Covered` (`Some(0)`) → `Rejected` (`None`); при `issue_required = [FinalPrice]` выдача отклоняется с полем `final_price`; `changes` двух записей — `[null, 0]` и `[0, null]`.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --test device_warranty --test documents`.
-- [ ] Коммит: `Снимать нулевую цену при отмене решения о бесплатной гарантии`
+- [x] Тест `crates/mw-core/tests/device_warranty.rs`, `covered_then_rejected_clears_system_price`, `cores()`: обращение без цены → `Covered` (`Some(0)`) → `Rejected` (`None`); при `issue_required = [FinalPrice]` выдача отклоняется с полем `final_price`; `changes` двух записей — `[null, 0]` и `[0, null]`.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --test device_warranty --test documents`.
+- [x] Коммит: `Снимать нулевую цену при отмене решения о бесплатной гарантии`
 
 **Готово, когда** после смены решения программа снова требует цену, а в истории видно, кто и когда её изменил.
 

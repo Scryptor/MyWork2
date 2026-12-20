@@ -1,6 +1,7 @@
 //! Проверка гарантии проходит в самостоятельном заказе. Статус описывает этап работы,
 //! решение определяет доступные способы расчёта.
 use super::{DeviceSelection, state};
+use crate::money_text::MoneyText;
 use crate::orders::{handoffs::with_handoffs, settlement, update};
 use crate::{
     Actor, ClientRef, Core, CoreError, IssueRequest, NewAuditEntry, NewOrder, NewWarrantyCase,
@@ -388,13 +389,38 @@ impl Core {
         }
         let now = self.now();
         let mut change = order::Entity::update_many();
-        if decision.state == WarrantyState::Covered {
+        let price = if decision.state == WarrantyState::Covered {
             if settlement::paid(&tx, id).await? != Money::ZERO || !free(&current) {
                 return Err(invalid(
                     "В заказе есть стоимость, скидка, доплата или платёж. Сверьте расчёт до подтверждения бесплатной гарантии",
                 ));
             }
-            change = change.col_expr(order::Column::FinalPrice, Expr::value(0_i64));
+            Some(Money::ZERO.kopecks())
+        } else if row.warranty_state == WarrantyState::Covered.as_str()
+            && current.final_price == Some(0)
+        {
+            None
+        } else {
+            current.final_price
+        };
+        let mut details = json!({
+            "from": row.warranty_state,
+            "to": decision.state,
+            "conclusion": text,
+            "related_order_id": row.related_order_id,
+        });
+        let mut summary = decision.state.label().to_owned();
+        if price != current.final_price {
+            change = change.col_expr(order::Column::FinalPrice, Expr::value(price));
+            details["changes"] = json!({"final_price": [current.final_price, price]});
+            if price.is_some() {
+                summary.push_str(&format!(
+                    ". Базовая цена: {}",
+                    self.money_text(Money::ZERO, MoneyText::Short)
+                ));
+            } else {
+                summary.push_str(". Базовая цена снята");
+            }
         }
         change
             .col_expr(
@@ -414,11 +440,20 @@ impl Core {
             .filter(link::Column::OrderId.eq(id))
             .exec(&tx)
             .await?;
-        write_audit(&tx,now,actor,NewAuditEntry{
-            action:"order.warranty_decision",order_id:Some(id),client_id:Some(current.client_id),stock_item_id:None,
-            summary:format!("{}. {text}",decision.state.label()),
-            details:Some(json!({"from":row.warranty_state,"to":decision.state,"conclusion":text,"related_order_id":row.related_order_id})),
-        }).await?;
+        write_audit(
+            &tx,
+            now,
+            actor,
+            NewAuditEntry {
+                action: "order.warranty_decision",
+                order_id: Some(id),
+                client_id: Some(current.client_id),
+                stock_item_id: None,
+                summary: format!("{summary}. {text}"),
+                details: Some(details),
+            },
+        )
+        .await?;
         let result = with_handoffs(&tx, update::load(&tx, id).await?.into()).await?;
         tx.commit().await?;
         self.order_updates.send_replace(());
