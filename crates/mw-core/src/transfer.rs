@@ -1,6 +1,7 @@
 //! Администраторский перенос мастерской при остановленном сервере.
 //! Источник остаётся на месте. Работающие программы не меняют подключение сами.
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 use crate::backups::copy::{Checksums, write_synced};
 use mw_db::transfer::{TransferCounts, copy_records};
@@ -48,8 +49,8 @@ fn database_file(dir: &Path) -> Result<std::path::PathBuf, CoreError> {
     Ok(file)
 }
 
-fn checksums(dir: &Path) -> Result<Checksums, CoreError> {
-    Checksums::read(&database_file(dir)?, &dir.join("attachments")).map_err(io)
+fn checksums(dir: &Path, cancel: &CancellationToken) -> Result<Checksums, CoreError> {
+    Checksums::read(&database_file(dir)?, &dir.join("attachments"), cancel).map_err(io)
 }
 
 /// Контрольные суммы исходной папки до подготовки временной базы и файлов.
@@ -146,11 +147,13 @@ impl Core {
         let report = self.copy_files(&from, source, temp.path(), counts).await?;
         let files = temp.path().join("attachments");
         let staged = files.clone();
-        let digest =
-            tokio::task::spawn_blocking(move || attachments::tree::digest(&staged, verified.scope))
-                .await
-                .map_err(|_| CoreError::Unavailable("Проверка вложений прервана"))?
-                .map_err(io)?;
+        let cancel = self.shutdown_token();
+        let digest = tokio::task::spawn_blocking(move || {
+            attachments::tree::digest(&staged, verified.scope, &cancel)
+        })
+        .await
+        .map_err(|_| CoreError::Unavailable("Проверка вложений прервана"))?
+        .map_err(io)?;
         if digest != verified.checksums.attachments {
             return Err(CoreError::Unavailable(
                 "Вложения изменились во время переноса",
@@ -214,8 +217,9 @@ impl Core {
         let counts = export_database(&tx, &temp.path().join("mywork.db")).await?;
         let report = self.copy_files(&tx, source, temp.path(), counts).await?;
         let path = temp.path().to_owned();
+        let cancel = self.shutdown_token();
         tokio::task::spawn_blocking(move || {
-            let bytes = serde_json::to_vec(&checksums(&path)?)
+            let bytes = serde_json::to_vec(&checksums(&path, &cancel)?)
                 .map_err(|_| CoreError::Unavailable("Не удалось записать описание копии"))?;
             write_synced(&path.join(MANIFEST), &bytes).map_err(io)
         })

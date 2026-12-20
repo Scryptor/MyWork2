@@ -66,10 +66,12 @@ pub(crate) fn copy_retained(
     target: &Path,
     paths: &[Retained],
     stats: &mut tree::TreeStats,
+    cancel: &CancellationToken,
 ) -> std::io::Result<()> {
     use std::{fs, io::Error};
     let invalid = || Error::other("не удалось проверить сохранённое вложение в черновиках");
     for saved in paths {
+        tree::check_cancel(cancel)?;
         let from = store::resolve(source, &saved.path).ok_or_else(invalid)?;
         let to = store::resolve(target, &saved.path).ok_or_else(invalid)?;
         let draft = from.parent().ok_or_else(invalid)?;
@@ -94,7 +96,7 @@ pub(crate) fn copy_retained(
         };
         fs::create_dir_all(to.parent().ok_or_else(invalid)?)?;
         let size = fs::copy(&from, &to)?;
-        if tree::file_digest(&from)? != tree::file_digest(&to)? {
+        if tree::file_digest_until(&from, cancel)? != tree::file_digest_until(&to, cancel)? {
             return Err(invalid());
         }
         stats.files += 1;
@@ -135,14 +137,14 @@ pub(crate) async fn copy_attachments(
             None,
             &cancel,
         )?;
-        if tree::tree_digest(&src, include_workfiles)?
-            != tree::tree_digest(&dst, include_workfiles)?
+        if tree::tree_digest(&src, include_workfiles, &cancel)?
+            != tree::tree_digest(&dst, include_workfiles, &cancel)?
         {
             return Err(std::io::Error::other(
                 "контрольные суммы вложений отличаются",
             ));
         }
-        copy_retained(&source, &dest, &saved, &mut stats)?;
+        copy_retained(&source, &dest, &saved, &mut stats, &cancel)?;
         Ok(stats)
     })
     .await
@@ -236,6 +238,26 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn cancelled_transfer_does_not_copy_an_attachment_moved_out_of_drafts() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let target = root.path().join("copy");
+        let moved = "attachments/orders/7/a.jpg";
+        fs::create_dir_all(data.join("attachments/orders/7")).unwrap();
+        fs::write(data.join(moved), b"saved").unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let paths = [Retained {
+            path: "attachments/drafts/k/a.jpg".into(),
+            moved: moved.into(),
+        }];
+        let mut stats = tree::TreeStats::default();
+        let error = copy_retained(&data, &target, &paths, &mut stats, &cancel).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(!target.exists());
+    }
+
+    #[test]
     fn a_file_moved_out_of_drafts_is_taken_from_the_order_folder() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -253,6 +275,7 @@ mod tests {
                 moved: moved.to_owned(),
             }],
             &mut stats,
+            &CancellationToken::new(),
         )
         .unwrap();
         assert_eq!(fs::read(target.join(path)).unwrap(), b"saved");

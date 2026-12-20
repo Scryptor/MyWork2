@@ -8,7 +8,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{BackupCopy, BackupKind, MANIFEST_FILE, PARTIAL_PREFIX};
 use crate::CoreError;
-use crate::attachments::tree::{Scope, TreeStats, copy_tree, digest, file_digest, tree_digest};
+use crate::attachments::tree::{
+    Scope, TreeStats, copy_tree, digest, file_digest, file_digest_until, tree_digest,
+};
 
 /// Версия формата описания.
 pub(crate) const MANIFEST_FORMAT: u32 = 1;
@@ -41,8 +43,12 @@ pub(crate) struct Checksums {
 }
 
 impl Checksums {
-    pub(crate) fn read(database: &Path, attachments: &Path) -> std::io::Result<Self> {
-        Self::read_scope(database, attachments, Scope::ALL)
+    pub(crate) fn read(
+        database: &Path,
+        attachments: &Path,
+        cancel: &CancellationToken,
+    ) -> std::io::Result<Self> {
+        Self::read_scope(database, attachments, Scope::ALL, cancel)
     }
 
     /// Новую и прежнюю описи сверяем целиком по одному правилу.
@@ -63,7 +69,7 @@ impl Checksums {
             }) {
                 continue;
             }
-            if digest(attachments, candidate)? == self.attachments {
+            if digest(attachments, candidate, &CancellationToken::new())? == self.attachments {
                 return Ok(Some(candidate));
             }
         }
@@ -74,10 +80,11 @@ impl Checksums {
         database: &Path,
         attachments: &Path,
         scope: Scope,
+        cancel: &CancellationToken,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            database: file_digest(database)?,
-            attachments: digest(attachments, scope)?,
+            database: file_digest_until(database, cancel)?,
+            attachments: digest(attachments, scope, cancel)?,
         })
     }
 }
@@ -276,8 +283,8 @@ pub(super) fn stage_files(
         cancel,
     )?;
     if plan.run.verified()
-        && tree_digest(&plan.attachments_dir, false)?
-            != tree_digest(&partial.join("attachments"), false)?
+        && tree_digest(&plan.attachments_dir, false, cancel)?
+            != tree_digest(&partial.join("attachments"), false, cancel)?
     {
         return Err(std::io::Error::other(
             "копия вложений не совпадает с исходными файлами",
@@ -289,7 +296,7 @@ pub(super) fn stage_files(
         .ok_or_else(|| std::io::Error::other("Неверная папка вложений"))?;
     // У обычной копии счётчики должны по-прежнему совпадать с обходом без drafts.
     let mut with_drafts = stats;
-    crate::attachments::transfer::copy_retained(source, &partial, saved, &mut with_drafts)?;
+    crate::attachments::transfer::copy_retained(source, &partial, saved, &mut with_drafts, cancel)?;
     Ok(if plan.run.verified() {
         with_drafts
     } else {
@@ -308,6 +315,7 @@ pub(super) fn describe(
         Some(Checksums::read(
             &partial.join("mywork.db"),
             &partial.join("attachments"),
+            &CancellationToken::new(),
         )?)
     } else {
         None
@@ -374,7 +382,9 @@ mod tests {
         let thumb = files.join("orders/1/Thumbs.db");
         fs::write(&thumb, b"saved").unwrap();
         fs::write(&db, b"data").unwrap();
-        let expected = Checksums::read_scope(&db, &files, Scope::ALL.exact()).unwrap();
+        let expected =
+            Checksums::read_scope(&db, &files, Scope::ALL.exact(), &CancellationToken::new())
+                .unwrap();
         let verified = || {
             expected
                 .matching_scope(&db, &files, Scope::ALL, Some((1, 5)))

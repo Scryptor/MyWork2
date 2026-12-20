@@ -97,12 +97,12 @@
 
 **Не менять:** `select_workshop`, который держит `state` на время коротких сетевых проверок; состав копии и правила обхода в `tree.rs` (их правит этап 5).
 
-- [ ] Тест: `network/tests.rs`, `preparing_a_transfer_does_not_block_shutdown`, через `all_backends()`, подготовка как в `only_signed_in_local_admin_can_prepare_the_transfer`. `prepare_transfer` закрепить через `Box::pin` и один раз опросить `futures_util::poll!` — ещё выполняется. Не опрашивая его, `timeout(2 с, net.stop())` завершается, `net.change_mode()` возвращает ошибку. Затем подготовка доходит до успеха. До исправления `stop` не завершается.
-- [ ] Тест: `crates/mw-core/src/attachments/tree.rs`, `a_cancelled_digest_stops` — при отменённом токене `tree_digest` и `file_digest_until` возвращают `ErrorKind::Interrupted`, при обычном сумма та же, что у `file_digest`.
-- [ ] Исправление блокировки.
-- [ ] Исправление отмены подсчёта сумм.
-- [ ] Проверки: из корня — `cargo test -p mw-core attachments::tree`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-core --test backups`; из `apps/desktop/src-tauri` — `cargo test network::tests`.
-- [ ] Коммит: `Освобождать состояние сети на время подготовки переноса и отменять её при закрытии`
+- [x] Тест: `network/tests.rs`, `preparing_a_transfer_does_not_block_shutdown`, через `all_backends()`, подготовка как в `only_signed_in_local_admin_can_prepare_the_transfer`. `prepare_transfer` закрепить через `Box::pin` и один раз опросить `futures_util::poll!` — ещё выполняется. Не опрашивая его, `timeout(2 с, net.stop())` завершается, `net.change_mode()` возвращает ошибку. Затем подготовка доходит до успеха. До исправления `stop` не завершается.
+- [x] Тест: `crates/mw-core/src/attachments/tree.rs`, `a_cancelled_digest_stops` — при отменённом токене `tree_digest` и `file_digest_until` возвращают `ErrorKind::Interrupted`, при обычном сумма та же, что у `file_digest`.
+- [x] Исправление блокировки.
+- [x] Исправление отмены подсчёта сумм.
+- [x] Проверки: из корня — `cargo test -p mw-core attachments::tree`, `cargo test -p mw-core --test transfer`, `cargo test -p mw-core --test backups`; из `apps/desktop/src-tauri` — `cargo test network::tests`.
+- [x] Коммит: `Освобождать состояние сети на время подготовки переноса и отменять её при закрытии`
 
 **Готово, когда** во время подготовки раздел «Сеть» отвечает сразу, а закрытие программы прерывает и копирование, и подсчёт сумм.
 

@@ -885,6 +885,41 @@ async fn websocket_closes_the_local_end_when_the_host_falls_silent() {
     task.await.unwrap();
 }
 
+async fn transfer_session(core: Core, data: &Path) -> (Arc<Network>, String) {
+    mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+        .await
+        .unwrap();
+    let net = Network::start(data, data, Some(core.clone()), Settings::default()).await;
+    let token = core
+        .login("admin", "тестовый-пароль", "проверка")
+        .await
+        .unwrap()
+        .token;
+    (net, token)
+}
+
+#[tokio::test]
+async fn preparing_a_transfer_does_not_block_shutdown() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let data = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(data.path().into());
+        let (net, token) = transfer_session(core, data.path()).await;
+        let mut transfer = Box::pin(net.prepare_transfer(&token, out.path()));
+        assert!(futures_util::poll!(&mut transfer).is_pending());
+        tokio::time::timeout(std::time::Duration::from_secs(2), net.stop())
+            .await
+            .unwrap();
+        assert!(net.change_mode().is_err());
+        let (_, report) = transfer.await.unwrap();
+        assert_eq!(report.orders, 0);
+        assert!(net.change_mode().is_ok());
+    }
+}
+
 #[tokio::test]
 async fn only_signed_in_local_admin_can_prepare_the_transfer() {
     for (_, db) in mw_db::testing::all_backends().await {
@@ -894,23 +929,9 @@ async fn only_signed_in_local_admin_can_prepare_the_transfer() {
             .await
             .unwrap()
             .with_attachments_dir(data.path().into());
-        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
-            .await
-            .unwrap();
-        let net = Network::start(
-            data.path(),
-            data.path(),
-            Some(core.clone()),
-            Settings::default(),
-        )
-        .await;
+        let (net, token) = transfer_session(core, data.path()).await;
         assert!(net.prepare_transfer("", out.path()).await.is_err());
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
-        let token = core
-            .login("admin", "тестовый-пароль", "проверка")
-            .await
-            .unwrap()
-            .token;
         let (folder, report) = net.prepare_transfer(&token, out.path()).await.unwrap();
         assert_eq!(report.orders, 0);
         Core::verify_transfer_package(Path::new(&folder))

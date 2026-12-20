@@ -173,7 +173,7 @@ pub(crate) fn copy_package(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-fn check_cancel(cancel: &CancellationToken) -> std::io::Result<()> {
+pub(super) fn check_cancel(cancel: &CancellationToken) -> std::io::Result<()> {
     if cancel.is_cancelled() {
         Err(Error::new(ErrorKind::Interrupted, "копирование прервано"))
     } else {
@@ -257,13 +257,22 @@ fn try_link(previous: &Path, from: &Path, to: &Path, size: u64) -> bool {
 
 /// Считывает даже крупный файл по частям.
 pub(crate) fn file_digest(path: &Path) -> std::io::Result<String> {
+    file_digest_until(path, &CancellationToken::new())
+}
+
+pub(crate) fn file_digest_until(
+    path: &Path,
+    cancel: &CancellationToken,
+) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
+    check_cancel(cancel)?;
     let mut file = std::fs::File::open(path)?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
+        check_cancel(cancel)?;
         let n = file.read(&mut buffer)?;
         if n == 0 {
             break;
@@ -274,24 +283,42 @@ pub(crate) fn file_digest(path: &Path) -> std::io::Result<String> {
 }
 
 /// Хешируем относительные пути и содержимое в устойчивом порядке.
-pub(crate) fn tree_digest(root: &Path, workfiles: bool) -> std::io::Result<String> {
-    digest(root, Scope::live(workfiles))
+pub(crate) fn tree_digest(
+    root: &Path,
+    workfiles: bool,
+    cancel: &CancellationToken,
+) -> std::io::Result<String> {
+    digest(root, Scope::live(workfiles), cancel)
 }
 
 /// Строгая сверка перед заменой папки. Пропущенная ссылка не должна разрешать удаление.
 pub(crate) fn package_digest(root: &Path) -> std::io::Result<String> {
-    digest(root, Scope::ALL.exact())
+    digest(root, Scope::ALL.exact(), &CancellationToken::new())
 }
 
 /// При замене отдельной папки (например, orders) вложенные drafts и .import-*
 /// принадлежат пользователю, к служебным каталогам корня они не относятся.
-pub(crate) fn digest(root: &Path, scope: Scope) -> std::io::Result<String> {
+pub(crate) fn digest(
+    root: &Path,
+    scope: Scope,
+    cancel: &CancellationToken,
+) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
 
-    fn walk(dir: &Path, scope: Scope, digest: &mut Sha256) -> std::io::Result<()> {
-        let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    fn walk(
+        dir: &Path,
+        scope: Scope,
+        digest: &mut Sha256,
+        cancel: &CancellationToken,
+    ) -> std::io::Result<()> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            check_cancel(cancel)?;
+            entries.push(entry?);
+        }
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
+            check_cancel(cancel)?;
             let Some((text, kind)) = scope.entry(&entry)? else {
                 continue;
             };
@@ -299,21 +326,22 @@ pub(crate) fn digest(root: &Path, scope: Scope) -> std::io::Result<String> {
                 digest.update(b"dir\0");
                 digest.update(text.as_bytes());
                 digest.update([0]);
-                walk(&entry.path(), scope.nested(), digest)?;
+                walk(&entry.path(), scope.nested(), digest, cancel)?;
                 digest.update(b"end\0");
             } else if kind == Entry::File {
                 digest.update(b"file\0");
                 digest.update(text.as_bytes());
                 digest.update([0]);
-                digest.update(file_digest(&entry.path())?.as_bytes());
+                digest.update(file_digest_until(&entry.path(), cancel)?.as_bytes());
             }
         }
         Ok(())
     }
 
+    check_cancel(cancel)?;
     let mut digest = Sha256::new();
     match std::fs::symlink_metadata(root) {
-        Ok(meta) if meta.is_dir() => walk(root, scope, &mut digest)?,
+        Ok(meta) if meta.is_dir() => walk(root, scope, &mut digest, cancel)?,
         Ok(_) => {
             return Err(Error::other(
                 "вместо папки вложений обнаружен файл или ссылка",
@@ -365,6 +393,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_digest_stops() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("photo.jpg");
+        std::fs::write(&file, b"photo").unwrap();
+        let cancel = CancellationToken::new();
+        let original = file_digest(&file).unwrap();
+        assert_eq!(file_digest_until(&file, &cancel).unwrap(), original);
+        cancel.cancel();
+        for digest in [
+            tree_digest(tmp.path(), false, &cancel),
+            file_digest_until(&file, &cancel),
+        ] {
+            assert_eq!(digest.unwrap_err().kind(), ErrorKind::Interrupted);
+        }
+    }
+
+    #[test]
     fn stats_match_the_copied_bytes_when_a_file_grows() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
@@ -407,8 +452,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            tree_digest(&src, false).unwrap(),
-            tree_digest(&dst, false).unwrap()
+            tree_digest(&src, false, &CancellationToken::new()).unwrap(),
+            tree_digest(&dst, false, &CancellationToken::new()).unwrap()
         );
         assert_eq!(count(&src, Scope::live(false)), (stats.files, stats.bytes));
         assert!(!crate::attachments::matches_backup(&src, &dst));
@@ -420,7 +465,7 @@ mod tests {
         let src = tmp.path().join("src");
         let dst = tmp.path().join("dst");
         put(&src, "orders/1/a.jpg", b"photo");
-        let before = tree_digest(&src, false).unwrap();
+        let before = tree_digest(&src, false, &CancellationToken::new()).unwrap();
         put(&src, "orders/1/THUMBS.DB", b"thumb");
         put(&src, "desktop.ini", b"desktop");
         let stats = copy_tree(
@@ -438,7 +483,10 @@ mod tests {
         assert_eq!(std::fs::read(dst.join("desktop.ini")).unwrap(), b"desktop");
         assert_eq!((stats.files, stats.bytes), (1, 5));
         assert_eq!(count(&src, Scope::live(false)), (1, 5));
-        assert_eq!(tree_digest(&dst, false).unwrap(), before);
+        assert_eq!(
+            tree_digest(&dst, false, &CancellationToken::new()).unwrap(),
+            before
+        );
         std::fs::write(dst.join("desktop.ini"), b"other").unwrap();
         assert!(!crate::attachments::matches_backup(&src, &dst));
     }
@@ -540,12 +588,21 @@ mod tests {
                 bytes: 11
             }
         );
-        let digest = tree_digest(&src, false).unwrap();
-        assert_eq!(tree_digest(&dst, false).unwrap(), digest);
+        let digest = tree_digest(&src, false, &CancellationToken::new()).unwrap();
+        assert_eq!(
+            tree_digest(&dst, false, &CancellationToken::new()).unwrap(),
+            digest
+        );
         put(&dst, "orders/.DS_Store", b"other");
-        assert_eq!(tree_digest(&dst, false).unwrap(), digest);
+        assert_eq!(
+            tree_digest(&dst, false, &CancellationToken::new()).unwrap(),
+            digest
+        );
         put(&dst, "orders/1/.photo.jpg", b"wrong");
-        assert_ne!(tree_digest(&dst, false).unwrap(), digest);
+        assert_ne!(
+            tree_digest(&dst, false, &CancellationToken::new()).unwrap(),
+            digest
+        );
     }
 
     #[test]

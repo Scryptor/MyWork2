@@ -268,10 +268,9 @@ impl Network {
     }
 
     pub(crate) fn change_mode(&self) -> Result<OwnedMutexGuard<()>, String> {
-        self.mode_change
-            .clone()
-            .try_lock_owned()
-            .map_err(|_| "Уже идёт обновление программы или смена режима сети".into())
+        self.mode_change.clone().try_lock_owned().map_err(|_| {
+            "Дождитесь окончания обновления, смены режима сети или подготовки переноса".into()
+        })
     }
 
     pub(crate) async fn backup_folder(&self, token: &str) -> Result<PathBuf, String> {
@@ -983,13 +982,18 @@ impl Network {
         token: &str,
         parent: &Path,
     ) -> Result<(String, mw_core::TransferReport), String> {
-        let state = self.state.lock().await;
+        let _mode = self.change_mode()?;
         let core = self
             .core
             .as_ref()
             .ok_or("Сначала вернитесь к локальной базе")?;
-        if state.host.is_some() || state.settings.peer.is_some() {
-            return Err("Для переноса отключите режим хоста и откройте локальную базу".into());
+        // Остановка должна дойти до сервера и отменить копирование.
+        // Режим и доступ к базе остаются закреплены до конца переноса.
+        {
+            let state = self.state.lock().await;
+            if state.host.is_some() || state.settings.peer.is_some() {
+                return Err("Для переноса отключите режим хоста и откройте локальную базу".into());
+            }
         }
         let _access = core.try_hold_api_access().map_err(|e| e.to_string())?;
         let actor = core

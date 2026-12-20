@@ -112,6 +112,7 @@ fn old_checksums_still_cover_explorer_files() {
         &copy.join(DUMP),
         &copy.join("attachments"),
         Scope::ALL.exact(),
+        &CancellationToken::new(),
     )
     .unwrap();
     fs::write(copy.join(MANIFEST), serde_json::to_vec(&original).unwrap()).unwrap();

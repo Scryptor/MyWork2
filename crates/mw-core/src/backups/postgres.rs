@@ -153,7 +153,11 @@ fn check_files(copy: &Path) -> io::Result<()> {
 
 fn checksums(copy: &Path) -> io::Result<Checksums> {
     check_files(copy)?;
-    Checksums::read(&copy.join(DUMP), &copy.join("attachments"))
+    Checksums::read(
+        &copy.join(DUMP),
+        &copy.join("attachments"),
+        &CancellationToken::new(),
+    )
 }
 
 fn verify_copy(copy: &Path) -> io::Result<(Manifest, Scope)> {
@@ -257,7 +261,13 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<u64>
     let stage = super::private_tempdir(data, ".pg-restore-")?;
     let staged_files = stage.path().join("attachments");
     copy_package(&copy.join("attachments"), &staged_files)?;
-    if Checksums::read_scope(&copy.join(DUMP), &staged_files, scope)? != expected.checksums {
+    if Checksums::read_scope(
+        &copy.join(DUMP),
+        &staged_files,
+        scope,
+        &CancellationToken::new(),
+    )? != expected.checksums
+    {
         return Err(Error::other(
             "копия PostgreSQL изменилась во время восстановления",
         ));
