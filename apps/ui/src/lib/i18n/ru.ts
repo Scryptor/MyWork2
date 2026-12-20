@@ -1782,6 +1782,9 @@ export const ru = {
 		markOffDone: (label: string, orders: string) => `Отметка «${label}» снята у ${orders}`,
 		failed: (orders: string, details: string) => `Не удалось у ${orders}: ${details}`,
 		nothingChanged: (_orders: string, details: string) => `Ничего не изменено: ${details}`,
+		issueConfirmed: (orders: string) =>
+			`Выдача подтверждена после обрыва связи: ${orders}. Проверьте раздел «Деньги» в заказах.`,
+		issueUnknown: 'Итог неизвестен, проверьте заказ',
 		/** An order cannot get back its previous master: he is disabled now. */
 		undoMasterDisabled: (was: string, now: string) =>
 			`мастер «${was}» отключён, остаётся ${now ? `«${now}»` : 'без мастера'}`,

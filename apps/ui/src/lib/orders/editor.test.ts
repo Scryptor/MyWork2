@@ -490,11 +490,12 @@ describe('undo of a status', () => {
 		const emit = vi.fn();
 		const issueVersion = server.current.version;
 		server.elsewhere({ internal_comment: 'Уточнение' });
-		await revertIssue(
+		const result = await revertIssue(
 			7,
 			{ statusId: 6, issueVersion, stampedAt: server.current.issued_at },
 			{ api: server.api, emit }
 		);
+		expect(result).toEqual({ order: server.current, dateError: null });
 		expect(server.api.changeStatus).toHaveBeenCalledExactlyOnceWith(7, 2, {
 			status_id: 6,
 			stamp_issued_at: false,
@@ -511,6 +512,22 @@ describe('undo of a status', () => {
 			{ api: server.api, emit }
 		);
 		expect(server.api.updateOrder).toHaveBeenCalledTimes(1);
+	});
+
+	it('возвращает восстановленный статус и ошибку даты раздельно', async () => {
+		const server = fakeServer(order(7, { status_id: 4, issued_at: '2026-11-17T10:00:00' }));
+		const emit = vi.fn();
+		const failure = conflict();
+		server.api.updateOrder.mockRejectedValueOnce(failure);
+		const result = await revertIssue(
+			7,
+			{ statusId: 3, issueVersion: 1, stampedAt: server.current.issued_at },
+			{ api: server.api, emit }
+		);
+		expect(result).toEqual({ order: server.current, dateError: failure });
+		expect(server.current.status_id).toBe(3);
+		expect(emit).toHaveBeenCalledExactlyOnceWith(server.current);
+		expect(server.api.updateOrder).toHaveBeenCalledOnce();
 	});
 
 	it('после закрытия карточки отмена не стирает заменённую дату выдачи', async () => {

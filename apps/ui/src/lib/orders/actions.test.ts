@@ -888,6 +888,31 @@ describe('payments at issue', () => {
 	);
 
 	it.each([false, true])(
+		'отмена выдачи сообщает о платеже, если дату убрать не удалось, карточка закрыта %s',
+		async (closed) => {
+			app.me.permissions.push('order_dates_edit');
+			const { actions, load, switchOrder } = setup();
+			await actions.issue(values);
+			load.mockClear();
+			if (closed) switchOrder();
+			orders.updateOrder.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+			await undo.run();
+			expect(orders.changeStatus).toHaveBeenCalledOnce();
+			expect(orders.updateOrder).toHaveBeenCalledExactlyOnceWith(7, 3, { issued_at: null });
+			expect(load).toHaveBeenCalledTimes(closed ? 0 : 1);
+			const messages = toast.items.map((t) => t.message.replace(/\s/g, ' '));
+			expect(messages).toContain(
+				'Платёж 3 000 ₽ остался в заказе — удалите его в разделе «Деньги», если он ошибочный'
+			);
+			expect(messages).toContain(
+				'Выдачу отменили. Не удалось очистить дату выдачи у № 7. Нет связи'
+			);
+			expect(toast.items.find((t) => t.message.includes('дату выдачи'))?.tone).toBe('danger');
+			expect(messages.some((m) => m.startsWith('Не удалось отменить:'))).toBe(false);
+		}
+	);
+
+	it.each([false, true])(
 		'отмена сохраняет исправленную коллегой дату, карточка закрыта %s',
 		async (closed) => {
 			app.me.permissions.push('order_dates_edit');

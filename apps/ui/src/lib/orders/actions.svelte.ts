@@ -8,7 +8,7 @@ import type { NewWarrantyCase } from '$api/NewWarrantyCase';
 import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { Status } from '$api/Status';
-import { ApiError, errorMessage } from '#lib/api/client.js';
+import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
 import {
 	acceptWarrantyCase,
 	changeStatus,
@@ -495,21 +495,32 @@ export class OrderActions {
 		payment: number | null
 	): Promise<void> {
 		const ed = this.editor;
+		let dateError: unknown = null;
 		if (ed && ed.order.id === id) {
 			const o = await ed.run((v) =>
 				changeStatus(id, v, { status_id: statusId, undo_issue_version: issueVersion })
 			);
 			if (stampedAt !== null && o.issued_at === stampedAt) {
-				await ed.run((v) => updateOrder(id, v, { issued_at: null }), {
-					expectedVersion: o.version
-				});
+				try {
+					await ed.run((v) => updateOrder(id, v, { issued_at: null }), {
+						expectedVersion: o.version
+					});
+				} catch (e) {
+					dateError = e;
+				}
 			}
 		} else {
-			await revertIssue(id, { statusId, issueVersion, stampedAt });
+			({ dateError } = await revertIssue(id, { statusId, issueVersion, stampedAt }));
 		}
 		await this.#reloadPayments(id);
 		if (payment !== null)
 			toast.show({ message: t.payments.stayed(formatMoney(payment)), tone: 'neutral' });
+		if (dateError !== null) {
+			toast.show({
+				message: ru.bulk.dateFailed('№ ' + id, errorReason(dateError)),
+				tone: 'danger'
+			});
+		}
 	}
 
 	async returnToWork(statusId: number): Promise<void> {

@@ -13,6 +13,7 @@ import { ru } from '#lib/i18n/ru.js';
 import { toast as appToast } from '#lib/ui/toast/toast.svelte.js';
 import { emitOrderChanged, emitOrderPaid } from './events.js';
 import { remaining } from './view.js';
+import { uncertainWrite } from './write-context.js';
 
 /** An order of the batch and the version the request is sent with. */
 export interface BulkRow {
@@ -27,6 +28,8 @@ export interface BulkFailure {
 
 export interface BulkResult {
 	done: Order[];
+	/** Выдача обнаружена при перепроверке. Кто её выполнил, неизвестно. */
+	confirmed: Order[];
 	failed: BulkFailure[];
 }
 
@@ -48,7 +51,7 @@ const isConflict = (e: unknown) => e instanceof ApiError && e.code === 'conflict
  */
 export async function runBulk(
 	rows: readonly BulkRow[],
-	apply: (row: BulkRow) => Promise<Order>,
+	apply: (row: BulkRow) => Promise<Order | null>,
 	deps: BulkDeps = {}
 ): Promise<BulkResult> {
 	const reload = deps.getOrder ?? ((id: number) => getOrder(id));
@@ -57,7 +60,7 @@ export async function runBulk(
 	const failed: BulkFailure[] = [];
 	for (const row of rows) {
 		try {
-			let o: Order;
+			let o: Order | null;
 			try {
 				o = await apply(row);
 			} catch (e) {
@@ -65,13 +68,14 @@ export async function runBulk(
 				const fresh = await reload(row.id);
 				o = await apply({ id: row.id, version: fresh.version });
 			}
+			if (!o) continue;
 			emit(o);
 			done.push(o);
 		} catch (e) {
 			failed.push({ id: row.id, error: asApiError(e) });
 		}
 	}
-	return { done, failed };
+	return { done, failed, confirmed: [] };
 }
 
 /** One reason in words: a validation error names the fields to fill in. */
@@ -253,7 +257,9 @@ export async function performBulk(
 		change.kind === 'status' && !change.requests
 			? new Set(items.filter((item) => ctx.isIssued?.(item.status_id)).map((item) => item.id))
 			: null;
-	const apply = async (row: BulkRow): Promise<Order> => {
+	const confirmed: Order[] = [];
+	let unknown = false;
+	const apply = async (row: BulkRow): Promise<Order | null> => {
 		const current = await api.getOrder(row.id);
 		before.set(row.id, current);
 		if (change.kind === 'status' && current.settlement?.kind === 'buyout') {
@@ -281,11 +287,27 @@ export async function performBulk(
 				(!req.settlement || req.expected_paid === undefined)
 			)
 				throw new ApiError(422, 'validation', ru.bulk.skipped, null);
-			const { order, replayed } = await (deps.issue ?? issueOrder)(row.id, row.version, {
-				...req,
-				status_id: change.statusId,
-				stamp_issued_at: change.stamp
-			});
+			let result: Awaited<ReturnType<typeof issueOrder>>;
+			try {
+				result = await (deps.issue ?? issueOrder)(row.id, row.version, {
+					...req,
+					status_id: change.statusId,
+					stamp_issued_at: change.stamp
+				});
+			} catch (e) {
+				if (!uncertainWrite(e)) throw e;
+				// После потери ответа можно только перечитать заказ. Выдать его мог коллега.
+				const fresh = await api.getOrder(row.id).catch(() => null);
+				if (!fresh || fresh.id !== row.id) {
+					unknown = true;
+					throw new ApiError(0, 'network', ru.bulk.issueUnknown, null);
+				}
+				if (!(ctx.isIssued?.(fresh.status_id) ?? fresh.status_id === change.statusId)) throw e;
+				(deps.emit ?? emitOrderChanged)(fresh);
+				confirmed.push(fresh);
+				return null;
+			}
+			const { order, replayed } = result;
 			if (replayed)
 				throw new ApiError(409, 'conflict', ru.order.alreadyIssued(row.id, !!req.payment), null);
 			if (req.payment && req.expected_paid !== undefined) {
@@ -302,6 +324,7 @@ export async function performBulk(
 	};
 
 	const r = await runBulk(items.map(rowOf), apply, runDeps);
+	r.confirmed = confirmed;
 	if (r.done.length > 0) {
 		const stamped = new Map<number, string>();
 		if (change.kind === 'status' && change.stamp && ctx.canClearIssuedAt) {
@@ -324,9 +347,14 @@ export async function performBulk(
 			}
 		});
 	}
+	if (confirmed.length) {
+		toast.show({ message: ru.bulk.issueConfirmed(confirmed.map((o) => '№ ' + o.id).join(', ')) });
+	}
 	if (r.failed.length > 0) {
-		// Nothing changed at all: say so, the selection stays for another try.
-		const text = r.done.length === 0 ? ru.bulk.nothingChanged : ru.bulk.failed;
+		const text =
+			r.done.length === 0 && !confirmed.length && !unknown
+				? ru.bulk.nothingChanged
+				: ru.bulk.failed;
 		toast.show({ message: failureText(r.failed, text), tone: 'danger' });
 	}
 	return r;

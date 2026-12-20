@@ -223,6 +223,106 @@ function harness() {
 const statusName = (id: number) => ({ 1: 'Принят', 3: 'Готов', 4: 'Выдан' })[id] ?? '';
 
 describe('performBulk', () => {
+	it('проверяет выдачу после обрыва связи и не предлагает её отменить', async () => {
+		const server = fakeServer([order(7), order(9)]);
+		const h = harness();
+		const issue = vi.fn(async (id: number, version: number, request: IssueRequest = {}) => {
+			await server.issue(id, version, request);
+			throw new ApiError(0, 'network', 'Нет связи', null);
+		});
+		const result = await performBulk(
+			[item(7), item(9)],
+			{
+				kind: 'status',
+				statusId: 4,
+				stamp: true,
+				requests: new Map([
+					[7, { expected_paid: 0, payment: 10000 }],
+					[9, {}]
+				])
+			},
+			{ statusName, canClearIssuedAt: true, isIssued: (id) => id === 4 },
+			{ api: server.api, issue, ...h.deps }
+		);
+		expect(issue).toHaveBeenCalledTimes(2);
+		expect(result).toMatchObject({
+			done: [],
+			failed: [],
+			confirmed: [
+				{ id: 7, status_id: 4 },
+				{ id: 9, status_id: 4 }
+			]
+		});
+		expect(h.deps.emit.mock.calls.map(([o]) => o.id)).toEqual([7, 9]);
+		expect(h.undo).toHaveLength(0);
+		expect(h.toasts.map((t) => t.message)).toEqual([
+			'Выдача подтверждена после обрыва связи: № 7, № 9. Проверьте раздел «Деньги» в заказах.'
+		]);
+	});
+
+	it('в смешанной выдаче предлагает отменить только запрос с полученным ответом', async () => {
+		const server = fakeServer([order(7), order(8), order(9)]);
+		const h = harness();
+		const issue = vi.fn(async (id: number, version: number, request: IssueRequest = {}) => {
+			if (id === 9) throw apiError('validation');
+			const receipt = await server.issue(id, version, request);
+			if (id === 7) throw new ApiError(0, 'network', 'Нет связи', null);
+			return receipt;
+		});
+		const result = await performBulk(
+			[item(7), item(8), item(9)],
+			{
+				kind: 'status',
+				statusId: 4,
+				stamp: true,
+				requests: new Map([
+					[7, {}],
+					[8, {}],
+					[9, {}]
+				])
+			},
+			{ statusName, canClearIssuedAt: true, isIssued: (id) => id === 4 },
+			{ api: server.api, issue, ...h.deps }
+		);
+		expect(result).toMatchObject({
+			done: [{ id: 8 }],
+			failed: [{ id: 9 }],
+			confirmed: [{ id: 7 }]
+		});
+		expect(h.undo).toHaveLength(1);
+		await h.undo[0]!.run();
+		expect(server.db.get(7)?.status_id).toBe(4);
+		expect(server.db.get(8)?.status_id).toBe(1);
+		expect(h.toasts.some((t) => t.message.includes('Ничего не изменено'))).toBe(false);
+	});
+
+	it.each([false, true])(
+		'после обрыва связи отдельно сообщает о неизвестном результате выдачи, чтение не удалось %s',
+		async (unavailable) => {
+			const { api, issue } = fakeServer([order(7)]);
+			const h = harness();
+			issue.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+			if (unavailable)
+				api.getOrder
+					.mockResolvedValueOnce(order(7))
+					.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+			const result = await performBulk(
+				[item(7)],
+				{ kind: 'status', statusId: 4, stamp: true, requests: new Map([[7, {}]]) },
+				{ statusName, canClearIssuedAt: true, isIssued: (id) => id === 4 },
+				{ api, issue, ...h.deps }
+			);
+			expect(api.getOrder).toHaveBeenCalledTimes(2);
+			expect(issue).toHaveBeenCalledOnce();
+			expect(result).toMatchObject({ done: [], confirmed: [], failed: [{ id: 7 }] });
+			expect(result.failed[0]?.error.message).toBe(
+				unavailable ? 'Итог неизвестен, проверьте заказ' : 'Нет связи'
+			);
+			expect(h.toasts[0]?.message.includes('Ничего не изменено')).toBe(!unavailable);
+			expect(h.undo).toHaveLength(0);
+		}
+	);
+
 	it('при массовой смене статуса оставляет в силе выдачу после загрузки списка', async () => {
 		const { api, db } = fakeServer([
 			order(1, { status_id: 4, version: 2 }),

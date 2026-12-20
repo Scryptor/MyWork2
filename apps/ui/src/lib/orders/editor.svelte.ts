@@ -156,15 +156,19 @@ export async function revertIssue(
 	id: number,
 	back: { statusId: number; issueVersion: number; stampedAt: string | null },
 	opts: Pick<EditorOptions, 'api' | 'emit'> = {}
-): Promise<Order> {
+): Promise<{ order: Order; dateError: unknown }> {
 	const api = opts.api ?? DEFAULT_API;
 	const emit = opts.emit ?? emitOrderChanged;
-	let o = await revertStatus(id, back.statusId, { ...opts, issueVersion: back.issueVersion });
-	if (back.stampedAt !== null && o.issued_at === back.stampedAt) {
-		o = await api.updateOrder(id, o.version, { issued_at: null });
-		emit(o);
+	let order = await revertStatus(id, back.statusId, { ...opts, issueVersion: back.issueVersion });
+	if (back.stampedAt !== null && order.issued_at === back.stampedAt) {
+		try {
+			order = await api.updateOrder(id, order.version, { issued_at: null });
+		} catch (dateError) {
+			return { order, dateError };
+		}
+		emit(order);
 	}
-	return o;
+	return { order, dateError: null };
 }
 
 /**
