@@ -866,7 +866,7 @@ impl Core {
     ) -> Result<(ImportSummary, crate::backups::BackupGuard), CoreError> {
         self.check_import_rights(actor)?;
         validate_bundle(&bundle)?;
-        let guard = self.backup_guard()?;
+        let guard = self.backup_guard().await?;
         let tx = self.begin_write().await?;
         match self.write_bundle(&tx, actor, &bundle, &mode).await {
             Ok(summary) => {

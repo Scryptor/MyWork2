@@ -242,13 +242,13 @@
 
 **Решение владельца:** удалять ли лишние автокопии в папке данных после выбора своей папки, считая N по обеим папкам вместе. По умолчанию: нет, только показывать и давать удалить вручную, потому что удаление необратимо.
 
-- [ ] Тесты в `apps/ui/src/lib/settings/backups-page.test.ts`: «после отказа выбор папок заказов сохраняется» (409, затем успех, второй вызов `startBackup(true)`, после него отметка снята); «правка, ждавшая прошлого сохранения, уходит после закрытия экрана» (второй `updateBackupSettings` с `{ keep: 20 }`, новых `getBackups` нет).
-- [ ] Тесты в `crates/mw-core/tests/backups.rs`: `old_default_copies_stay_listed_after_folder_change` (прежняя ручная копия видна и удаляется, копия чужой мастерской не показана); `a_copy_is_ready_even_if_the_audit_entry_fails` (триггер с `RAISE(ABORT)` на `audit_log`: результат `Ok`, папка одна, `job.error` пуст).
-- [ ] Исправление: экран.
-- [ ] Исправление: список копий и журнал действий.
-- [ ] Исправление: вынос работы с диском. Проверить по diff, что в `async`-функциях `crates/mw-core/src/backups/mod.rs` не осталось прямых вызовов `std::fs`.
-- [ ] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-api`; из `apps/ui` — `npm run check && npx vitest run src/lib/settings/backups-page.test.ts`.
-- [ ] Коммит: `Сохранять выбор и правки на экране копий и показывать копии из прежней папки`
+- [x] Тесты в `apps/ui/src/lib/settings/backups-page.test.ts`: «после отказа выбор папок заказов сохраняется» (409, затем успех, второй вызов `startBackup(true)`, после него отметка снята); «правка, ждавшая прошлого сохранения, уходит после закрытия экрана» (второй `updateBackupSettings` с `{ keep: 20 }`, новых `getBackups` нет).
+- [x] Тесты в `crates/mw-core/tests/backups.rs`: `old_default_copies_stay_listed_after_folder_change` (прежняя ручная копия видна и удаляется, копия чужой мастерской не показана); `a_copy_is_ready_even_if_the_audit_entry_fails` (триггер с `RAISE(ABORT)` на `audit_log`: результат `Ok`, папка одна, `job.error` пуст).
+- [x] Исправление: экран.
+- [x] Исправление: список копий и журнал действий.
+- [x] Исправление: вынос работы с диском. Проверить по diff, что в `async`-функциях `crates/mw-core/src/backups/mod.rs` не осталось прямых вызовов `std::fs`.
+- [x] Проверки: `cargo test -p mw-core --test backups --test backups_restore`, `cargo test -p mw-api`; из `apps/ui` — `npm run check && npx vitest run src/lib/settings/backups-page.test.ts`.
+- [x] Коммит: `Сохранять выбор и правки на экране копий и показывать копии из прежней папки`
 
 **Готово, когда** повтор после отказа сохраняет выбранный состав, прежние копии видны после смены папки, а сбой журнала не превращает готовую копию в ошибку.
 

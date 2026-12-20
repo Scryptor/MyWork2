@@ -225,6 +225,26 @@ pub(super) struct BuildPlan {
     pub source: String,
 }
 
+pub(super) fn prepare_partial(plan: &BuildPlan) -> Result<PathBuf, CoreError> {
+    let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
+    std::fs::create_dir_all(&plan.dir)
+        .and_then(|()| std::fs::create_dir(&partial))
+        .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копии: {e}")))?;
+    if let Err(e) = write_synced(&partial.join(PARTIAL_SOURCE), plan.source.as_bytes()) {
+        remove_dir(&partial);
+        return Err(CoreError::Internal(format!(
+            "не удалось пометить папку копии: {e}"
+        )));
+    }
+    Ok(partial)
+}
+
+pub(super) fn publish(partial: &Path, dest: &Path) -> Result<(), CoreError> {
+    std::fs::remove_file(partial.join(PARTIAL_SOURCE))
+        .and_then(|()| std::fs::rename(partial, dest))
+        .map_err(|error| CoreError::Internal(format!("не удалось завершить копию: {error}")))
+}
+
 /// Копируем только файлы, перечисленные в снимке, если они остались в drafts.
 pub(super) fn stage_files(
     plan: &BuildPlan,

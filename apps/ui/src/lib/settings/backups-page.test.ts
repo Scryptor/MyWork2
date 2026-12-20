@@ -72,6 +72,22 @@ afterEach(() => {
 });
 
 describe('the copies', () => {
+	it('после отказа выбор папок заказов сохраняется', async () => {
+		const user = userEvent.setup();
+		api.startBackup
+			.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Копия уже делается', null))
+			.mockResolvedValueOnce({ kind: 'manual', finished_at: '2026-11-25T10:00:00' });
+		render(Page);
+		const check = await screen.findByRole('checkbox', { name: /Включить папки заказов/ });
+		const make = screen.getByRole('button', { name: 'Сделать копию сейчас' });
+		await user.click(check);
+		await user.click(make);
+		expect(check).toBeChecked();
+		await user.click(make);
+		expect(api.startBackup.mock.calls).toEqual([[true], [true]]);
+		await waitFor(() => expect(check).not.toBeChecked());
+	});
+
 	it('включает папки заказов только в одну копию по явному выбору', async () => {
 		const user = userEvent.setup();
 		const full = { ...copy('full', 'manual', '2026-11-25T10:00:00'), includes_workfiles: true };
@@ -488,6 +504,7 @@ describe('the settings of the copies', () => {
 		expect(api.updateBackupSettings).toHaveBeenCalledWith({ folder: '/missing' });
 		return {
 			page,
+			resolve: () => first.resolve(settings),
 			reject: () => first.reject(validation('folder', 'folder_missing', 'Папки нет'))
 		};
 	}
@@ -499,6 +516,18 @@ describe('the settings of the copies', () => {
 		await waitFor(() =>
 			expect(api.updateBackupSettings).toHaveBeenLastCalledWith({ folder: null })
 		);
+	});
+
+	it('правка, ждавшая прошлого сохранения, уходит после закрытия экрана', async () => {
+		const { page, resolve } = await pendingFolder();
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Хранить автокопий' }), {
+			target: { value: '20' }
+		});
+		page.unmount();
+		resolve();
+		await waitFor(() => expect(api.updateBackupSettings).toHaveBeenLastCalledWith({ keep: 20 }));
+		expect(api.updateBackupSettings).toHaveBeenCalledTimes(2);
+		expect(api.getBackups).toHaveBeenCalledOnce();
 	});
 
 	it('после ухода сохраняет число копий и сообщает об отказе папки', async () => {

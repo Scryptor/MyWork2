@@ -79,19 +79,29 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let _guard = self.backup_settings_gate.lock().await;
-        let (old, repair) = settings::for_edit(&data_dir)?;
-        let mut new = old.clone();
-        new.legacy_reviewed = true;
-        if apply && let Some(legacy) = self.read_legacy_backup_settings().await? {
-            new.auto = legacy.auto;
-            if let Some(folder) = legacy
-                .folders
-                .into_iter()
-                .find(|f| settings::check_folder(&data_dir, f).is_ok())
-            {
-                new.folder = Some(folder);
+        let legacy = if apply {
+            self.read_legacy_backup_settings().await?
+        } else {
+            None
+        };
+        let data = data_dir.clone();
+        let (old, new, repair) = super::on_disk(move || {
+            let (old, repair) = settings::for_edit(&data)?;
+            let mut new = old.clone();
+            new.legacy_reviewed = true;
+            if let Some(legacy) = legacy {
+                new.auto = legacy.auto;
+                if let Some(folder) = legacy
+                    .folders
+                    .into_iter()
+                    .find(|f| settings::check_folder(&data, f).is_ok())
+                {
+                    new.folder = Some(folder);
+                }
             }
-        }
+            Ok((old, new, repair))
+        })
+        .await?;
         if repair || new != old {
             self.store_backup_settings(actor, &data_dir, &old, &new)
                 .await?;

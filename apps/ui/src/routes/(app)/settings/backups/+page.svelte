@@ -46,10 +46,8 @@
 	let removing = $state<BackupCopy | null>(null);
 	let includeWorkfiles = $state(false);
 
-	function makeCopy() {
-		const include = includeWorkfiles;
-		includeWorkfiles = false;
-		void screen.makeCopy(include);
+	async function makeCopy() {
+		if (await screen.makeCopy(includeWorkfiles)) includeWorkfiles = false;
 	}
 
 	const sizeOf = (c: BackupCopy) =>

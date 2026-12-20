@@ -1377,3 +1377,90 @@ async fn damaged_settings_can_be_saved_again() {
         );
     }
 }
+
+#[tokio::test]
+async fn old_default_copies_stay_listed_after_folder_change() {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let manual = t
+            .core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        t.at(11, 10);
+        let auto = t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        manifest(
+            &t.backups(),
+            "foreign",
+            "manual",
+            "2020-01-01T10:00:00",
+            "/other",
+        );
+        let own = t._tmp.path().join("chosen");
+        std::fs::create_dir(&own).unwrap();
+        t.core
+            .update_backup_settings(
+                &admin(),
+                BackupSettingsPatch {
+                    folder: Some(Some(own.to_string_lossy().into_owned())),
+                    keep: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let overview = t.core.backup_overview(&admin()).await.unwrap();
+        assert_eq!(overview.copies, [auto.clone(), manual.clone()]);
+        t.core
+            .request_restore(&admin(), &manual.name)
+            .await
+            .unwrap();
+        t.core.cancel_restore(&admin()).await.unwrap();
+        t.core.delete_backup(&admin(), &manual.name).await.unwrap();
+        assert!(!t.backups().join(&manual.name).exists());
+        assert!(t.backups().join("foreign").exists());
+        // При одинаковых именах выбор однозначен, очистка не затрагивает прежнюю папку.
+        manifest(&own, &auto.name, "manual", "2020-01-01T12:00:00", "/other");
+        let overview = t.core.backup_overview(&admin()).await.unwrap();
+        assert_eq!(overview.copies.len(), 1);
+        assert_eq!(overview.copies[0].kind, BackupKind::Manual);
+        t.core.delete_backup(&admin(), &auto.name).await.unwrap();
+        assert!(!own.join(&auto.name).exists());
+        t.at(12, 10);
+        t.core.run_auto_backup_if_due().await.unwrap().unwrap();
+        assert!(t.backups().join(&auto.name).exists());
+    }
+}
+
+#[tokio::test]
+async fn a_copy_is_ready_even_if_the_audit_entry_fails() {
+    use sea_orm::ConnectionTrait;
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        t.core
+            .db()
+            .execute_unprepared(
+                "CREATE TRIGGER reject_backup BEFORE INSERT ON audit_log
+             WHEN NEW.action='backup.created' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+            )
+            .await
+            .unwrap();
+        let copy = t
+            .core
+            .create_backup(&admin(), BackupKind::Manual)
+            .await
+            .unwrap();
+        assert_eq!(names(&t.backups()), std::slice::from_ref(&copy.name));
+        let job = t.core.backup_overview(&admin()).await.unwrap().job.unwrap();
+        assert!(job.error.is_none());
+        assert_eq!(job.copy.as_ref(), Some(&copy.name));
+        let (before_update, _guard) = t.core.backup_before_update(&admin()).await.unwrap();
+        assert!(before_update.join("mywork.db").is_file());
+    }
+}

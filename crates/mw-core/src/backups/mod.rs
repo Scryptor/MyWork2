@@ -243,6 +243,14 @@ pub struct BackupLegacySettings {
     pub folders: Vec<String>,
 }
 
+struct AutoPlan {
+    guard: BackupGuard,
+    dir: PathBuf,
+    source: String,
+    keep: Option<usize>,
+    note: Option<String>,
+}
+
 /// Итог автоматического копирования хранится отдельно от ручных заданий и настроек.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct AutoStatus {
@@ -299,6 +307,15 @@ pub(crate) fn default_backups_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DEFAULT_DIR)
 }
 
+/// В том числе сетевой диск может надолго остановить поток обработки запросов.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| CoreError::Internal(e.to_string()))?
+}
+
 /// Копия SQLite до миграций. Старая схема не допускает открытия Core и записи в журнал.
 pub async fn backup_outdated(
     db: &DatabaseConnection,
@@ -306,8 +323,13 @@ pub async fn backup_outdated(
     at: NaiveDateTime,
     include_workfiles: bool,
 ) -> Result<PathBuf, CoreError> {
-    let _guard = BackupGuard::acquire(Default::default(), Some(data_dir))?;
-    let (dir, _) = Core::manual_target(data_dir)?;
+    let data = data_dir.to_owned();
+    let (_guard, dir) = on_disk(move || {
+        let guard = BackupGuard::acquire(Default::default(), Some(&data))?;
+        let (dir, _) = Core::manual_target(&data)?;
+        Ok((guard, dir))
+    })
+    .await?;
     let copy = Core::build_backup(
         db,
         data_dir,
@@ -380,8 +402,8 @@ impl Core {
         }
     }
 
-    /// В выбранную папку добавляются копии перед восстановлением и импортом.
-    /// Они всегда лежат в папке данных. При совпадении имён приоритет у выбранной папки.
+    /// Из папки данных добавляем страховочные копии и прежние копии этой мастерской.
+    /// При совпадении имён приоритет у выбранной папки.
     fn listed_copies(&self, dir: &Path) -> Result<Vec<ListedCopy>, CoreError> {
         let read = |folder: &Path| {
             list_copies(folder).map_err(|e| {
@@ -396,9 +418,11 @@ impl Core {
         if dir != default {
             let own: std::collections::HashSet<String> =
                 copies.iter().map(|(_, c, _)| c.name.clone()).collect();
-            copies.extend(read(&default)?.into_iter().filter(|(_, c, _)| {
-                matches!(c.kind, BackupKind::BeforeRestore | BackupKind::BeforeImport)
-                    && !own.contains(&c.name)
+            let source = Self::backup_source(self.backups_data_dir()?);
+            copies.extend(read(&default)?.into_iter().filter(|(_, c, m)| {
+                !own.contains(&c.name)
+                    && (m.source == source
+                        || matches!(c.kind, BackupKind::BeforeRestore | BackupKind::BeforeImport))
             }));
             sort_copies(&mut copies);
         }
@@ -426,15 +450,31 @@ impl Core {
             .clone()
     }
 
-    fn record_auto_status(&self, data_dir: &Path, result: &Result<BackupCopy, CoreError>) {
+    async fn save_auto_status(&self, result: &Result<BackupCopy, CoreError>) {
+        let outcome = match result {
+            Ok(copy) => Ok(copy.created_at),
+            Err(CoreError::Internal(message)) => Err(message.clone()),
+            Err(e) => Err(e.to_string()),
+        };
+        let core = self.clone();
+        if let Err(error) = on_disk(move || {
+            core.record_auto_status(core.backups_data_dir()?, outcome);
+            Ok(())
+        })
+        .await
+        {
+            tracing::warn!(%error, "не удалось обновить итог автокопирования");
+        }
+    }
+
+    fn record_auto_status(&self, data_dir: &Path, outcome: Result<NaiveDateTime, String>) {
         let mut status = self.auto_status(data_dir);
-        status.error = match result {
-            Ok(copy) => {
-                status.last_auto_at = Some(copy.created_at);
+        status.error = match outcome {
+            Ok(at) => {
+                status.last_auto_at = Some(at);
                 None
             }
-            Err(CoreError::Internal(message)) => Some(message.clone()),
-            Err(e) => Some(e.to_string()),
+            Err(message) => Some(message),
         };
         *self.auto_status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
         let saved = serde_json::to_vec(&status)
@@ -462,6 +502,15 @@ impl Core {
     /// Всё для экрана копий.
     pub async fn backup_overview(&self, actor: &Actor) -> Result<BackupOverview, CoreError> {
         actor.require(Permission::SettingsManage)?;
+        let core = self.clone();
+        let mut overview = on_disk(move || core.read_backup_overview()).await?;
+        if overview.supported && !overview.settings.legacy_reviewed {
+            overview.legacy = self.read_legacy_backup_settings().await?;
+        }
+        Ok(overview)
+    }
+
+    fn read_backup_overview(&self) -> Result<BackupOverview, CoreError> {
         let reason = self.backups_unavailable();
         let settings = self.backup_settings_now();
         let job = self
@@ -507,10 +556,6 @@ impl Core {
                     Vec::new(),
                 )
             };
-        let legacy = match reason {
-            None if !settings.legacy_reviewed => self.read_legacy_backup_settings().await?,
-            _ => None,
-        };
         Ok(BackupOverview {
             supported: reason.is_none(),
             reason: reason.map(str::to_owned),
@@ -527,7 +572,7 @@ impl Core {
                 .and_then(restore::pending_restore),
             last_restore: data_dir_if(reason, self.data_dir.as_deref())
                 .and_then(restore::read_last_result),
-            legacy,
+            legacy: None,
         })
     }
 
@@ -540,7 +585,20 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let _guard = self.backup_settings_gate.lock().await;
-        let (old, repair) = settings::for_edit(&data_dir)?;
+        let data = data_dir.clone();
+        let (old, new, repair) = on_disk(move || Self::apply_backup_patch(&data, patch)).await?;
+        if repair || old != new {
+            self.store_backup_settings(actor, &data_dir, &old, &new)
+                .await?;
+        }
+        Ok(new)
+    }
+
+    fn apply_backup_patch(
+        data_dir: &Path,
+        patch: BackupSettingsPatch,
+    ) -> Result<(BackupSettings, BackupSettings, bool), CoreError> {
+        let (old, repair) = settings::for_edit(data_dir)?;
         let mut new = old.clone();
         let mut errors = Vec::new();
         if let Some(auto) = patch.auto {
@@ -559,7 +617,7 @@ impl Core {
                 Some(f) => {
                     let f = f.trim().to_owned();
                     if new.folder.as_deref() != Some(f.as_str())
-                        && let Err(e) = settings::check_folder(&data_dir, &f)
+                        && let Err(e) = settings::check_folder(data_dir, &f)
                     {
                         errors.push(e);
                     }
@@ -570,12 +628,7 @@ impl Core {
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
         }
-        if !repair && new == old {
-            return Ok(old);
-        }
-        self.store_backup_settings(actor, &data_dir, &old, &new)
-            .await?;
-        Ok(new)
+        Ok((old, new, repair))
     }
 
     /// Записывает настройки; изменение `auto`, `keep` или `folder` — ещё и в журнал.
@@ -606,12 +659,14 @@ impl Core {
                 None => "папка по умолчанию".to_owned(),
             });
         }
-        let write = |new: &BackupSettings| {
-            settings::write(data_dir, new)
+        let data = data_dir.to_owned();
+        let saved = new.clone();
+        let write = move || {
+            settings::write(&data, &saved)
                 .map_err(|e| CoreError::Internal(format!("не удалось записать настройки: {e}")))
         };
         if changes.is_empty() {
-            return write(new);
+            return on_disk(write).await;
         }
         let tx = self.begin_write().await?;
         write_audit(
@@ -630,13 +685,18 @@ impl Core {
             },
         )
         .await?;
-        write(new)?;
+        on_disk(write).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    pub(crate) fn backup_guard(&self) -> Result<BackupGuard, CoreError> {
+    fn lock_backups(&self) -> Result<BackupGuard, CoreError> {
         BackupGuard::acquire(self.backup_lock.clone(), self.data_dir.as_deref())
+    }
+
+    pub(crate) async fn backup_guard(&self) -> Result<BackupGuard, CoreError> {
+        let core = self.clone();
+        on_disk(move || core.lock_backups()).await
     }
 
     fn set_job(&self, job: Option<BackupJob>) {
@@ -695,6 +755,18 @@ impl Core {
         }
     }
 
+    fn prepare_folder(
+        data: &Path,
+        folder: &Path,
+        at: NaiveDateTime,
+    ) -> Result<(String, String), CoreError> {
+        let source = Self::backup_source(data);
+        std::fs::create_dir_all(folder)
+            .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копий: {e}")))?;
+        copy::remove_partials(folder, &source);
+        Ok((source, unique_name(folder, at)))
+    }
+
     /// Собирает копию в `dir`; ход и блокировка — на вызывающем.
     async fn build_backup(
         db: &DatabaseConnection,
@@ -704,20 +776,9 @@ impl Core {
         dir: PathBuf,
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<BackupCopy, CoreError> {
-        let source = Self::backup_source(data_dir);
-        let prepared = {
-            let source = source.clone();
-            let dir = dir.clone();
-            tokio::task::spawn_blocking(move || {
-                std::fs::create_dir_all(&dir)?;
-                copy::remove_partials(&dir, &source);
-                Ok::<_, std::io::Error>(unique_name(&dir, at))
-            })
-            .await
-        };
-        let name = prepared
-            .map_err(|e| CoreError::Internal(e.to_string()))?
-            .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копий: {e}")))?;
+        let data = data_dir.to_owned();
+        let folder = dir.clone();
+        let (source, name) = on_disk(move || Self::prepare_folder(&data, &folder, at)).await?;
         Self::build_snapshot(
             db,
             copy::BuildPlan {
@@ -749,16 +810,22 @@ impl Core {
             .and_then(|s| s.to_str())
             .ok_or_else(invalid)?
             .to_owned();
-        if backup_dir.exists() {
-            return Err(CoreError::Internal("Папка копии уже существует".into()));
-        }
+        let data = attachments_dir.parent().ok_or_else(invalid)?.to_owned();
+        let target = backup_dir.to_owned();
+        let source = on_disk(move || {
+            if target.exists() {
+                return Err(CoreError::Internal("Папка копии уже существует".into()));
+            }
+            Ok(Self::backup_source(&data))
+        })
+        .await?;
         let plan = copy::BuildPlan {
             dir,
             name,
             at: self.now(),
             run: BackupRun::Regular(BackupKind::BeforeImport),
             attachments_dir: attachments_dir.to_owned(),
-            source: Self::backup_source(attachments_dir.parent().ok_or_else(invalid)?),
+            source,
         };
         // С этапа записи импорт уже нельзя отменять при закрытии программы.
         Self::build_snapshot(
@@ -777,13 +844,18 @@ impl Core {
         cancel: tokio_util::sync::CancellationToken,
         import_tx: Option<&DatabaseTransaction>,
     ) -> Result<BackupCopy, CoreError> {
-        let partial = plan.dir.join(format!("{PARTIAL_PREFIX}{}", plan.name));
-        std::fs::create_dir_all(&plan.dir)
-            .and_then(|()| std::fs::create_dir(&partial))
-            .map_err(|e| CoreError::Internal(format!("не удалось подготовить папку копии: {e}")))?;
+        let (plan, partial) = on_disk(move || {
+            let partial = copy::prepare_partial(&plan)?;
+            Ok((plan, partial))
+        })
+        .await?;
         let result = Self::stage_snapshot(db, plan, cancel, import_tx, &partial).await;
         if result.is_err() {
-            copy::remove_dir(&partial);
+            on_disk(move || {
+                copy::remove_dir(&partial);
+                Ok(())
+            })
+            .await?;
         }
         result
     }
@@ -797,8 +869,6 @@ impl Core {
     ) -> Result<BackupCopy, CoreError> {
         use crate::attachments::transfer;
         let db_path = partial.join("mywork.db");
-        copy::write_synced(&partial.join(copy::PARTIAL_SOURCE), plan.source.as_bytes())
-            .map_err(|e| CoreError::Internal(format!("не удалось пометить папку копии: {e}")))?;
         let postgres = import_tx.filter(|_| db.get_database_backend() == DatabaseBackend::Postgres);
         match postgres {
             // До окончания импорта уже держим блокировку писателя. Вторую брать нельзя.
@@ -867,10 +937,32 @@ impl Core {
                 "Копия перед обновлением не прошла проверку",
             ));
         }
-        std::fs::remove_file(partial.join(copy::PARTIAL_SOURCE))
-            .and_then(|()| std::fs::rename(partial, dest))
-            .map_err(|error| CoreError::Internal(format!("не удалось завершить копию: {error}")))?;
+        let partial = partial.to_owned();
+        on_disk(move || copy::publish(&partial, &dest)).await?;
         Ok(copy)
+    }
+
+    async fn record_backup(&self, actor: &Actor, copy: &BackupCopy) -> Result<(), CoreError> {
+        let tx = self.begin_write().await?;
+        write_audit(
+            &tx,
+            self.now(),
+            actor,
+            NewAuditEntry {
+                action: "backup.created",
+                order_id: None,
+                client_id: None,
+                stock_item_id: None,
+                summary: format!("Сделана резервная копия {}", copy.name),
+                details: Some(serde_json::json!({
+                    "name": copy.name,
+                    "includes_workfiles": copy.includes_workfiles,
+                })),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Копия под блокировкой: ход, сборка, запись в журнал для ручной.
@@ -882,44 +974,22 @@ impl Core {
         actor: Option<&Actor>,
     ) -> Result<BackupCopy, CoreError> {
         let kind = run.kind();
-        let result = async {
-            let copy = Self::build_backup(
-                &self.db,
-                self.backups_data_dir()?,
-                self.now(),
-                run,
-                dir,
-                self.shutdown_token(),
-            )
-            .await?;
-            if let (Some(actor), BackupKind::Manual) = (actor, kind) {
-                let tx = self.begin_write().await?;
-                write_audit(
-                    &tx,
-                    self.now(),
-                    actor,
-                    NewAuditEntry {
-                        action: "backup.created",
-                        order_id: None,
-                        client_id: None,
-                        stock_item_id: None,
-                        summary: format!("Сделана резервная копия {}", copy.name),
-                        details: Some(serde_json::json!({
-                            "name": copy.name,
-                            "includes_workfiles": copy.includes_workfiles,
-                        })),
-                    },
-                )
-                .await?;
-                tx.commit().await?;
-            }
-            Ok(copy)
-        }
+        let result = Self::build_backup(
+            &self.db,
+            self.backups_data_dir()?,
+            self.now(),
+            run,
+            dir,
+            self.shutdown_token(),
+        )
         .await;
-        if kind == BackupKind::Auto
-            && let Some(data_dir) = self.data_dir.as_deref()
+        if let (Ok(copy), Some(actor), BackupKind::Manual) = (&result, actor, kind)
+            && let Err(error) = self.record_backup(actor, copy).await
         {
-            self.record_auto_status(data_dir, &result);
+            tracing::warn!(name = %copy.name, %error, "Копия создана, но записать это в журнал не удалось");
+        }
+        if kind == BackupKind::Auto {
+            self.save_auto_status(&result).await;
         }
         self.job_end(&result);
         if let Err(e) = &result {
@@ -931,7 +1001,7 @@ impl Core {
     /// Только для тестов: занимает «одну копию за раз», пока жив возвращённый знак.
     #[cfg(any(test, feature = "testing"))]
     pub fn hold_backup_lock_for_tests(&self) -> Result<Box<dyn std::any::Any + Send>, CoreError> {
-        Ok(Box::new(self.backup_guard()?))
+        Ok(Box::new(self.lock_backups()?))
     }
 
     /// Установка в настольной программе. Вызывающий уже исключил запросы к API через
@@ -942,13 +1012,22 @@ impl Core {
         actor: &Actor,
     ) -> Result<(PathBuf, BackupGuard), CoreError> {
         actor.require(Permission::SettingsManage)?;
-        let data = self.backups_data_dir()?;
-        let guard = self.backup_guard()?;
+        let data = self.backups_data_dir()?.to_owned();
+        let guard = self.backup_guard().await?;
         if !self.background.is_empty() || self.shutdown.is_cancelled() {
             return Err(CoreError::Unavailable(
                 "Дождитесь завершения фоновых задач и повторите обновление",
             ));
         }
+        let (dir, note) = on_disk(move || Self::update_target(&data)).await?;
+        self.job_begin(BackupKind::Manual, note);
+        let copy = self
+            .run_backup(&guard, BackupRun::BeforeUpdate, dir.clone(), Some(actor))
+            .await?;
+        Ok((dir.join(copy.name), guard))
+    }
+
+    fn update_target(data: &Path) -> Result<(PathBuf, Option<String>), CoreError> {
         for name in [RESTORE_MARKER, RESTORE_STAGING] {
             match std::fs::symlink_metadata(data.join(name)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -959,12 +1038,7 @@ impl Core {
                 }
             }
         }
-        let (dir, note) = Self::manual_target(data)?;
-        self.job_begin(BackupKind::Manual, note);
-        let copy = self
-            .run_backup(&guard, BackupRun::BeforeUpdate, dir.clone(), Some(actor))
-            .await?;
-        Ok((dir.join(copy.name), guard))
+        Self::manual_target(data)
     }
 
     /// Делает копию и ждёт её конца.
@@ -994,11 +1068,13 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         let kind = run.kind();
-        let (dir, note) = match kind {
-            BackupKind::Manual => Self::manual_target(&data_dir)?,
-            _ => self.backups_root()?,
-        };
-        let guard = self.backup_guard()?;
+        let core = self.clone();
+        let (dir, note) = on_disk(move || match kind {
+            BackupKind::Manual => Self::manual_target(&data_dir),
+            _ => core.backups_root(),
+        })
+        .await?;
+        let guard = self.backup_guard().await?;
         self.job_begin(kind, note);
         self.run_backup(&guard, run, dir, Some(actor)).await
     }
@@ -1011,8 +1087,8 @@ impl Core {
     ) -> Result<BackupJob, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
-        let (dir, note) = Self::manual_target(&data_dir)?;
-        let guard = self.backup_guard()?;
+        let (dir, note) = on_disk(move || Self::manual_target(&data_dir)).await?;
+        let guard = self.backup_guard().await?;
         let job = self.job_begin(BackupKind::Manual, note);
         let core = self.clone();
         let actor = actor.clone();
@@ -1029,52 +1105,68 @@ impl Core {
         Ok(job)
     }
 
-    /// Автокопия, если она нужна: включена, не идёт другая и сегодня своей ещё нет.
-    pub async fn run_auto_backup_if_due(&self) -> Result<Option<BackupCopy>, CoreError> {
+    fn prepare_auto_backup(&self) -> Result<Option<AutoPlan>, CoreError> {
         let Ok(data_dir) = self.backups_data_dir() else {
             return Ok(None);
         };
-        let data_dir = data_dir.to_path_buf();
-        let settings = settings::read_checked(&data_dir).ok();
+        let settings = settings::read_checked(data_dir).ok();
         if settings.as_ref().is_some_and(|s| !s.auto) {
             return Ok(None);
         }
-        let guard = match self.backup_guard() {
+        let guard = match self.lock_backups() {
             Ok(guard) => guard,
             Err(CoreError::InUse(_)) => return Ok(None),
             Err(error) => {
-                let result = Err(error);
-                self.record_auto_status(&data_dir, &result);
-                return result.map(Some);
+                let message = match &error {
+                    CoreError::Internal(message) => message.clone(),
+                    e => e.to_string(),
+                };
+                self.record_auto_status(data_dir, Err(message));
+                return Err(error);
             }
         };
-        let (dir, problem) = Self::auto_target(&data_dir, settings.as_ref());
-        let source = Self::backup_source(&data_dir);
+        let (dir, problem) = Self::auto_target(data_dir, settings.as_ref());
+        let source = Self::backup_source(data_dir);
         let today = self.now().date();
-        let listed = list_copies(&dir);
-        if let Ok(copies) = &listed
-            && copies.iter().any(|(_, c, m)| {
-                c.kind == BackupKind::Auto && m.source == source && c.created_at.date() == today
-            })
-        {
+        let note = problem.map(|p| p.replace("автокопии идут", "копия сохранена"));
+        let copies = match list_copies(&dir) {
+            Ok(copies) => copies,
+            Err(e) => {
+                let message = format!("Не удалось прочитать папку копий {} ({e})", dir.display());
+                self.record_auto_status(data_dir, Err(message.clone()));
+                self.job_begin(BackupKind::Auto, note);
+                self.job_end(&Err(CoreError::Internal(message.clone())));
+                return Err(CoreError::Internal(message));
+            }
+        };
+        if copies.iter().any(|(_, c, m)| {
+            c.kind == BackupKind::Auto && m.source == source && c.created_at.date() == today
+        }) {
             return Ok(None);
         }
-        self.job_begin(
-            BackupKind::Auto,
-            problem.map(|p| {
-                // «Папки X нет — автокопии идут…» → пометка про эту копию.
-                p.replace("автокопии идут", "копия сохранена")
-            }),
-        );
-        if let Err(e) = listed {
-            let failure = Err(CoreError::Internal(format!(
-                "Не удалось прочитать папку копий {} ({e})",
-                dir.display()
-            )));
-            self.record_auto_status(&data_dir, &failure);
-            self.job_end(&failure);
-            return failure.map(Some);
-        }
+        Ok(Some(AutoPlan {
+            guard,
+            dir,
+            source,
+            note,
+            keep: settings.map(|s| usize::from(s.keep)),
+        }))
+    }
+
+    /// Автокопия, если она нужна: включена, не идёт другая и сегодня своей ещё нет.
+    pub async fn run_auto_backup_if_due(&self) -> Result<Option<BackupCopy>, CoreError> {
+        let core = self.clone();
+        let Some(AutoPlan {
+            guard,
+            dir,
+            source,
+            keep,
+            note,
+        }) = on_disk(move || core.prepare_auto_backup()).await?
+        else {
+            return Ok(None);
+        };
+        self.job_begin(BackupKind::Auto, note);
         let copy = self
             .run_backup(
                 &guard,
@@ -1083,18 +1175,17 @@ impl Core {
                 None,
             )
             .await?;
-        let Some(settings) = settings else {
-            return Ok(Some(copy));
-        };
-        let keep = usize::from(settings.keep);
-        let prune_dir = dir;
-        // Отметка читается под замком копий: запрос восстановления его тоже берёт.
-        let pending = restore::pending_copy_path(&data_dir);
-        tokio::task::spawn_blocking(move || {
-            copy::prune_auto(&prune_dir, &source, keep, pending.as_deref())
-        })
-        .await
-        .map_err(|e| CoreError::Internal(e.to_string()))?;
+        if let Some(keep) = keep {
+            let data_dir = self.backups_data_dir()?.to_path_buf();
+            on_disk(move || {
+                // Отметка читается под замком копий: запрос восстановления его тоже берёт.
+                let _guard = guard;
+                let pending = restore::pending_copy_path(&data_dir);
+                copy::prune_auto(&dir, &source, keep, pending.as_deref());
+                Ok(())
+            })
+            .await?;
+        }
         Ok(Some(copy))
     }
 
@@ -1104,18 +1195,22 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
         // Под замком копий: запрос восстановления и чистка автокопий не идут одновременно с удалением.
-        let _guard = self.backup_guard()?;
-        let path = self.find_copy(name)?;
-        if restore::pending_copy_path(&data_dir).is_some_and(|p| p == path) {
-            return Err(CoreError::Validation(vec![FieldError::new(
-                "name",
-                "backup_pending",
-            )]));
-        }
-        tokio::task::spawn_blocking(move || copy::remove_dir_checked(&path))
-            .await
-            .map_err(|e| CoreError::Internal(e.to_string()))?
-            .map_err(|e| CoreError::Internal(format!("не удалось удалить копию: {e}")))?;
+        let core = self.clone();
+        let requested = name.to_owned();
+        let _guard = on_disk(move || {
+            let guard = core.lock_backups()?;
+            let path = core.find_copy(&requested)?;
+            if restore::pending_copy_path(&data_dir).is_some_and(|p| p == path) {
+                return Err(CoreError::Validation(vec![FieldError::new(
+                    "name",
+                    "backup_pending",
+                )]));
+            }
+            copy::remove_dir_checked(&path)
+                .map_err(|e| CoreError::Internal(format!("не удалось удалить копию: {e}")))?;
+            Ok(guard)
+        })
+        .await?;
         let tx = self.begin_write().await?;
         write_audit(
             &tx,

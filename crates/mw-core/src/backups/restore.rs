@@ -392,8 +392,10 @@ impl Core {
         actor.require(Permission::UsersManage)?;
         actor.require(Permission::SettingsManage)?;
         let data_dir = self.backups_data_dir()?.to_path_buf();
-        let path = self.find_copy(name)?;
-        let _guard = self.backup_guard()?;
+        let _guard = self.backup_guard().await?;
+        let core = self.clone();
+        let requested = name.to_owned();
+        let path = super::on_disk(move || core.find_copy(&requested)).await?;
         let (copy, sha256, _) = check_copy(&path).await.map_err(bad)?;
         let at = self.now();
         let tx = self.begin_write().await?;
