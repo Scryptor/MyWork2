@@ -1040,20 +1040,12 @@ fn vps_scope_must_be_a_single_valid_database_id() {
     assert!(filtered.contains_key(name) && peer.support_profile(&filtered).is_none());
 }
 
-#[tokio::test]
-async fn vps_workstation_separates_http_refusal_another_workshop_and_valid_identity() {
-    use crate::vps::identity::Authority;
+fn test_vps_acceptor(ca: &crate::vps::identity::Authority, now: i64) -> tokio_rustls::TlsAcceptor {
     use std::net::Ipv4Addr;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio_rustls::{
-        TlsAcceptor,
-        rustls::{
-            ServerConfig,
-            pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime},
-        },
+    use tokio_rustls::rustls::{
+        ServerConfig,
+        pki_types::{CertificateDer, PrivatePkcs8KeyDer},
     };
-    let now = UnixTime::now().as_secs() as i64;
-    let ca = Authority::generate(now).unwrap();
     let root = ca.der().unwrap();
     let key = rcgen::KeyPair::generate().unwrap();
     let csr = rcgen::CertificateParams::default()
@@ -1067,13 +1059,113 @@ async fn vps_workstation_separates_http_refusal_another_workshop_and_valid_ident
     .unwrap()
     .with_no_client_auth()
     .with_single_cert(
-        vec![
-            CertificateDer::from(cert.der),
-            CertificateDer::from(root.clone()),
-        ],
+        vec![CertificateDer::from(cert.der), CertificateDer::from(root)],
         PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
     )
     .unwrap();
+    tokio_rustls::TlsAcceptor::from(Arc::new(config))
+}
+
+#[test]
+fn host_certificate_is_created_once_without_leftovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workshop-tls.json");
+    let first = tls::identity(dir.path()).unwrap();
+    let data = std::fs::read(&path).unwrap();
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(tls::identity(dir.path()).unwrap().pin, first.pin);
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    std::fs::write(&path, []).unwrap();
+    let error = tls::identity(dir.path()).err().unwrap();
+    assert!(error.contains("workshop-tls.json"), "{error}");
+    assert!(std::fs::read(path).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn vps_pinned_root_outside_validity_period_reports_the_date() {
+    use crate::vps::identity::Authority;
+    use tokio_rustls::rustls::pki_types::UnixTime;
+    let now = UnixTime::now().as_secs() as i64;
+    for issued in [now - 3651 * 86_400, now + 86_400] {
+        let root = Authority::generate(issued).unwrap().der().unwrap();
+        let error = tls::connect_root("127.0.0.1:0", &root, &fingerprint(&root))
+            .await
+            .err()
+            .unwrap();
+        assert!(!identity_error(&error) && error.contains("дату"), "{error}");
+        let wrong_pin = tls::connect_root("127.0.0.1:0", &root, "wrong")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(wrong_pin, CHANGED);
+    }
+}
+
+#[tokio::test]
+async fn vps_handshake_interruption_is_not_a_certificate_change() {
+    use crate::vps::identity::Authority;
+    use tokio_rustls::rustls::pki_types::UnixTime;
+
+    let now = UnixTime::now().as_secs() as i64;
+    let past = now - 400 * 86_400;
+    let ca = Authority::generate(past).unwrap();
+    let another = Authority::generate(now).unwrap();
+    let root = ca.der().unwrap();
+    let pin = fingerprint(&root);
+    let mut failures = Vec::new();
+    for issuer in [None, Some((&another, now)), Some((&ca, past))] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let peer = Peer {
+            address: address.clone(),
+            pin: pin.clone(),
+            vps: Some(Transport::Public {
+                install_id: "aa".repeat(16),
+                root: root.clone(),
+            }),
+        };
+        let acceptor = issuer.map(|(issuer, time)| test_vps_acceptor(issuer, time));
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                if let Some(acceptor) = &acceptor {
+                    let _ = acceptor.accept(socket).await;
+                }
+            }
+        });
+        let error = tls::connect_root(&address, &root, &pin)
+            .await
+            .err()
+            .unwrap();
+        let issue = peer.check_public().await.unwrap_err();
+        server.await.unwrap();
+        assert_eq!(issue.stage, "tls");
+        failures.push((identity_error(&error), error, issue.code));
+    }
+    assert_eq!(
+        failures,
+        vec![
+            (false, "Проверьте соединение с мастерской".into(), "interrupted".into()),
+            (true, CHANGED.into(), "verify".into()),
+            (false, "Сертификат мастерской не действует на дату этого компьютера. Проверьте дату и сообщите администратору.".into(), "expired".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn vps_workstation_separates_http_refusal_another_workshop_and_valid_identity() {
+    use crate::vps::identity::Authority;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::rustls::pki_types::UnixTime;
+    let now = UnixTime::now().as_secs() as i64;
+    let ca = Authority::generate(now).unwrap();
+    let root = ca.der().unwrap();
+    let acceptor = test_vps_acceptor(&ca, now);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let peer = Peer {
@@ -1085,7 +1177,6 @@ async fn vps_workstation_separates_http_refusal_another_workshop_and_valid_ident
         }),
     };
     let server = tokio::spawn(async move {
-        let acceptor = TlsAcceptor::from(Arc::new(config));
         for (code, id) in [("403 Forbidden", "bb"), ("200 OK", "bb"), ("200 OK", "aa")] {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = acceptor.accept(socket).await.unwrap();

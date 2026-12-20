@@ -14,7 +14,7 @@ use tokio_rustls::rustls::client::danger::{
 use tokio_rustls::rustls::crypto::{self, ring::default_provider};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{
-    ClientConfig, DigitallySignedStruct, Error, ServerConfig, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, Error, ServerConfig, SignatureScheme,
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -38,10 +38,10 @@ pub(crate) fn code(pin: &str) -> String {
 
 /// Секретный ключ лежит отдельно от настроек, базы и папок, передаваемых в копию.
 pub(super) fn identity(dir: &Path) -> Result<Identity, String> {
+    const READ: &str = "Не удалось прочитать сертификат мастерской из файла workshop-tls.json. Восстановите файл из копии папки данных.";
     let path = dir.join("workshop-tls.json");
     let (cert, key): (Vec<u8>, Vec<u8>) = match std::fs::read(&path) {
-        Ok(data) => serde_json::from_slice(&data)
-            .map_err(|_| "Не удалось прочитать сертификат мастерской")?,
+        Ok(data) => serde_json::from_slice(&data).map_err(|_| READ)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let names = super::discovery::addresses()
                 .into_iter()
@@ -53,24 +53,16 @@ pub(super) fn identity(dir: &Path) -> Result<Identity, String> {
             let data = (pair.cert.der().to_vec(), pair.signing_key.serialize_der());
             let bytes = serde_json::to_vec(&data)
                 .map_err(|_| "Не удалось записать сертификат мастерской")?;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options
-                .open(&path)
+            let mut temp = tempfile::NamedTempFile::new_in(dir)
                 .map_err(|e| format!("Не удалось создать файл сертификата: {e}"))?;
-            if let Err(e) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
-                drop(file);
-                let _ = std::fs::remove_file(&path);
-                return Err(format!("Не удалось сохранить сертификат: {e}"));
-            }
+            temp.write_all(&bytes)
+                .and_then(|()| temp.as_file().sync_all())
+                .map_err(|e| format!("Не удалось сохранить сертификат: {e}"))?;
+            temp.persist_noclobber(&path)
+                .map_err(|e| format!("Не удалось сохранить сертификат: {e}"))?;
             data
         }
-        Err(e) => return Err(format!("Не удалось открыть сертификат мастерской: {e}")),
+        Err(_) => return Err(READ.into()),
     };
     let pin = fingerprint(&cert);
     let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
@@ -81,7 +73,7 @@ pub(super) fn identity(dir: &Path) -> Result<Identity, String> {
             vec![CertificateDer::from(cert)],
             PrivatePkcs8KeyDer::from(key).into(),
         )
-        .map_err(|_| "Сертификат или ключ мастерской повреждён")?;
+        .map_err(|_| READ)?;
     Ok(Identity {
         pin,
         acceptor: TlsAcceptor::from(Arc::new(config)),
@@ -106,7 +98,7 @@ impl ServerCertVerifier for Verifier {
     ) -> Result<ServerCertVerified, Error> {
         if self.expected.is_none()
             && let [root] = chain
-            && workshop_root(root)
+            && workshop_root(root).is_ok()
         {
             let _ = self.root.set(root.to_vec());
         }
@@ -159,7 +151,9 @@ impl ServerCertVerifier for Verifier {
 #[derive(Clone, Copy)]
 pub(super) enum FailedStep {
     Tcp(std::io::ErrorKind),
-    Tls,
+    Rejected,
+    Interrupted,
+    Expired,
     Timeout(&'static str),
     Invalid,
 }
@@ -233,7 +227,16 @@ async fn open_tls(
                         ),
                     );
                 }
-                FailedStep::Tls
+                match e.get_ref().and_then(|error| error.downcast_ref::<Error>()) {
+                    Some(Error::InvalidCertificate(
+                        CertificateError::Expired
+                        | CertificateError::ExpiredContext { .. }
+                        | CertificateError::NotValidYet
+                        | CertificateError::NotValidYetContext { .. },
+                    )) => FailedStep::Expired,
+                    Some(Error::InvalidCertificate(_)) => FailedStep::Rejected,
+                    _ => FailedStep::Interrupted,
+                }
             })?;
         if (cfg!(test) || crate::support::operation().is_some())
             && let Some(leaf) = tls
@@ -339,23 +342,29 @@ pub(super) async fn probe_chain(address: &str) -> Result<(String, Option<Vec<u8>
         })
 }
 
-fn workshop_root(bytes: &[u8]) -> bool {
+fn workshop_root(bytes: &[u8]) -> Result<(), FailedStep> {
     use x509_parser::prelude::*;
     if bytes.len() > 8192 {
-        return false;
+        return Err(FailedStep::Rejected);
     }
     let Ok(([], cert)) = X509Certificate::from_der(bytes) else {
-        return false;
+        return Err(FailedStep::Rejected);
     };
-    cert.is_ca()
-        && cert.subject() == cert.issuer()
-        && cert.validity().is_valid()
-        && cert
+    if !cert.is_ca()
+        || cert.subject() != cert.issuer()
+        || !cert
             .subject()
             .iter_common_name()
             .next()
             .and_then(|v| v.as_str().ok())
             .is_some_and(|s| s.starts_with("MyWork VPS "))
+    {
+        return Err(FailedStep::Rejected);
+    }
+    if !cert.validity().is_valid() {
+        return Err(FailedStep::Expired);
+    }
+    Ok(())
 }
 
 pub(super) async fn connect_root(
@@ -367,8 +376,11 @@ pub(super) async fn connect_root(
         .await
         .map_err(|step| match step {
             FailedStep::Tcp(_) => "Мастерская не отвечает. Проверяем подключение.".into(),
-            FailedStep::Tls => super::CHANGED.to_owned(),
-            FailedStep::Timeout(_) => "Проверьте соединение с мастерской".into(),
+            FailedStep::Rejected => super::CHANGED.to_owned(),
+            FailedStep::Expired => super::EXPIRED.to_owned(),
+            FailedStep::Interrupted | FailedStep::Timeout(_) => {
+                "Проверьте соединение с мастерской".into()
+            }
             FailedStep::Invalid => super::INVALID.to_owned(),
         })
 }
@@ -378,7 +390,12 @@ pub(super) async fn check_root(
     root: &[u8],
     pin: &str,
 ) -> Result<TlsStream<TcpStream>, FailedStep> {
-    if fingerprint(root) != pin || !workshop_root(root) {
+    let validation = if fingerprint(root) == pin {
+        workshop_root(root)
+    } else {
+        Err(FailedStep::Rejected)
+    };
+    if let Err(step) = validation {
         crate::support::network(
             true,
             format!(
@@ -386,12 +403,12 @@ pub(super) async fn check_root(
                 certificate_summary(root)
             ),
         );
-        return Err(FailedStep::Tls);
+        return Err(step);
     }
     let mut store = tokio_rustls::rustls::RootCertStore::empty();
     store
         .add(CertificateDer::from(root))
-        .map_err(|_| FailedStep::Tls)?;
+        .map_err(|_| FailedStep::Rejected)?;
     let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|_| FailedStep::Invalid)?

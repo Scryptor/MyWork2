@@ -155,15 +155,14 @@ export function issueText(issue: VpsIssue, fallback?: string | null, hadAddress 
 			'. Проверка сертификата ещё не началась. Проверьте сеть и входящие подключения.'
 		);
 	}
-	if (stage === 'tls')
-		return (
-			'Соединение с ' +
-			resource +
-			' установлено, но ' +
-			(code === 'timeout'
-				? 'истекло время проверки сертификата.'
-				: 'не удалось проверить сертификат TLS. Сверьте адрес и центр сертификации.')
-		);
+	if (stage === 'tls') {
+		const prefix = 'Соединение с ' + resource + ' установлено, но ';
+		if (code === 'timeout') return prefix + 'истекло время проверки сертификата.';
+		if (code === 'expired') return prefix + 'сертификат не действует на дату этого компьютера.';
+		if (code === 'interrupted')
+			return prefix + 'связь прервалась при проверке сертификата. Повторите проверку.';
+		return prefix + 'не удалось проверить сертификат TLS. Сверьте адрес и центр сертификации.';
+	}
 	if (stage === 'http' || (stage === 'https_local' && code === 'http'))
 		return (
 			(stage === 'http' ? 'С этого компьютера' : 'На сервере') +

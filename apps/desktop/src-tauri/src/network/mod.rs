@@ -28,6 +28,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
 
+const EXPIRED: &str = "Сертификат мастерской не действует на дату этого компьютера. Проверьте дату и сообщите администратору.";
 const CHANGED: &str = "Сертификат мастерской изменился. Подключение заблокировано. Проверьте адрес и свяжитесь с администратором.";
 const INVALID: &str = "Укажите адрес и порт мастерской, например 192.168.1.10:8443";
 const FILE: &str = "network.json";

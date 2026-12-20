@@ -47,13 +47,13 @@
 
 **Не менять:** `connect` и `handshake` для хоста в локальной сети, там смена определяется по предъявленному отпечатку.
 
-- [ ] Тест: `network/tests.rs`, `vps_handshake_interruption_is_not_a_certificate_change` — корень из `Authority::generate`, слушатель принимает TCP и закрывает соединение: `identity_error` для ошибки `connect_root` равна `false`. Лист от другого корня даёт `CHANGED`. Корень и лист, выпущенные с `now` на 400 дней раньше, дают `EXPIRED`. До исправления первый и третий случаи возвращают `CHANGED`.
-- [ ] Тест там же: `host_certificate_is_created_once_without_leftovers` — после `tls::identity` в папке только `workshop-tls.json`, на Unix права 0600, второй вызов возвращает тот же `pin` и не меняет байты. Пустой файл даёт ошибку с именем файла и остаётся пустым.
-- [ ] Тест: `apps/ui/src/lib/settings/vps/errors.test.ts` (новый) — коды `expired` и `interrupted` дают разные тексты, прежний текст `verify` сохранён.
-- [ ] Исправление разбора ошибок TLS и текстов.
-- [ ] Исправление записи `workshop-tls.json`.
-- [ ] Проверки: из `apps/desktop/src-tauri` — `cargo test network::tests`, `cargo test vps::`; из `apps/ui` — `npx vitest run src/lib/settings/vps`, `npm run check`.
-- [ ] Коммит: `Отличать обрыв TLS от смены сертификата и записывать ключ хоста целиком`
+- [x] Тест: `network/tests.rs`, `vps_handshake_interruption_is_not_a_certificate_change` — корень из `Authority::generate`, слушатель принимает TCP и закрывает соединение: `identity_error` для ошибки `connect_root` равна `false`. Лист от другого корня даёт `CHANGED`. Корень и лист, выпущенные с `now` на 400 дней раньше, дают `EXPIRED`. До исправления первый и третий случаи возвращают `CHANGED`.
+- [x] Тест там же: `host_certificate_is_created_once_without_leftovers` — после `tls::identity` в папке только `workshop-tls.json`, на Unix права 0600, второй вызов возвращает тот же `pin` и не меняет байты. Пустой файл даёт ошибку с именем файла и остаётся пустым.
+- [x] Тест: `apps/ui/src/lib/settings/vps/errors.test.ts` (новый) — коды `expired` и `interrupted` дают разные тексты, прежний текст `verify` сохранён.
+- [x] Исправление разбора ошибок TLS и текстов.
+- [x] Исправление записи `workshop-tls.json`.
+- [x] Проверки: из `apps/desktop/src-tauri` — `cargo test network::tests`, `cargo test vps::`; из `apps/ui` — `npx vitest run src/lib/settings/vps`, `npm run check`.
+- [x] Коммит: `Отличать обрыв TLS от смены сертификата и записывать ключ хоста целиком`
 
 **Готово, когда** о смене сертификата программа сообщает только при отказе его проверки, а прерванное создание ключа не оставляет файла под рабочим именем.
 

@@ -316,7 +316,10 @@ impl Peer {
                 }
                 FailedStep::Tcp(_) => failure("tcp", "unreachable"),
                 FailedStep::Timeout(_) => failure("tls", "timeout"),
-                _ => failure("tls", "verify"),
+                FailedStep::Expired => failure("tls", "expired"),
+                FailedStep::Interrupted => failure("tls", "interrupted"),
+                FailedStep::Rejected => failure("tls", "verify"),
+                FailedStep::Invalid => failure("tls", "invalid"),
             })?;
         let request = Request::get("/api/v1/server-info")
             .body(Body::empty())
