@@ -4,7 +4,11 @@
 	import ClientStep from './ClientStep.svelte';
 	import { emptyDraft, toNewOrder } from './draft.js';
 
-	let { phone = '', manual = false }: { phone?: string; manual?: boolean } = $props();
+	let {
+		phone = '',
+		manual = false,
+		clientId = null
+	}: { phone?: string; manual?: boolean; clientId?: number | null } = $props();
 	let draft = $state({
 		...emptyDraft(
 			{
@@ -32,6 +36,7 @@
 			[]
 		),
 		phones: [{ phone: untrack(() => phone), note: '' }],
+		clientId: untrack(() => clientId),
 		newClient: untrack(() => manual)
 	});
 </script>

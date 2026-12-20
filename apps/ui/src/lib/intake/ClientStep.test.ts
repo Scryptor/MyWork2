@@ -36,6 +36,18 @@ const hidden = { hidden: true } as const;
 const field = (name: string) => screen.getByRole('combobox', { name });
 const payload = () => JSON.parse(screen.getByTestId('client').textContent!);
 
+it('повторяет чтение выбранного клиента', async () => {
+	const read = vi
+		.fn()
+		.mockRejectedValueOnce(new TypeError('offline'))
+		.mockResolvedValueOnce(Response.json(saved));
+	vi.stubGlobal('fetch', read);
+	render(Harness, { clientId: saved.id });
+	await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+	expect(await screen.findByText('Петров Семён')).toBeVisible();
+	expect(read).toHaveBeenCalledTimes(2);
+});
+
 it('добавление номера переводит фокус на новую строку и сохраняет основной номер', async () => {
 	server('phone', 'нет совпадений');
 	render(Harness, { phone: '79001234567' });

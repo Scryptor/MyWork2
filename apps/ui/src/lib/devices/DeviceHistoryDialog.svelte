@@ -31,6 +31,7 @@
 	let target = $state.raw<DeviceHistory | null>(null);
 	let error = $state('');
 	let busy = $state(false);
+	let writing = $state(false);
 	let query = $state('');
 	let note = $state('');
 	let originalNote = $state('');
@@ -106,12 +107,15 @@
 		const body = { device_id: history.device.id, device_version: history.device.version, action };
 		error = '';
 		busy = true;
+		writing = true;
 		try {
 			await ed.run((v) => changeDevice(source.id, v, body), { expectedVersion: anchor.version });
+			writing = false;
 			if (live) await reload();
 		} catch (e) {
 			error = errorReason(e);
 		} finally {
+			writing = false;
 			busy = false;
 		}
 	}
@@ -158,7 +162,7 @@
 	title={t.history}
 	icon={History}
 	size="lg"
-	dismissible={!busy}
+	dismissible={!writing}
 	onclose={() => deviceWindow.close()}
 >
 	<div class="stack">

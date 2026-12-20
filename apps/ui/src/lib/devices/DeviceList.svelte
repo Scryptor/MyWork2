@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { getAbortSignal } from 'svelte';
 	import type { DeviceSummary } from '$api/DeviceSummary';
 	import type { DeviceListQuery } from '$api/DeviceListQuery';
 	import { listDevices } from '#lib/api/devices.js';
@@ -34,40 +33,50 @@
 		showEmpty?: boolean;
 	} = $props();
 	const t = ru.devices;
-	// Уникальная строка страницы определяется доступным заказом. У самого устройства строковый ключ.
+	const params = $derived<DeviceListQuery>({
+		client_id: clientId,
+		q: query.trim() || undefined,
+		serial_only: serialOnly
+	});
+	const scope = $derived(`${clientId}:${serialOnly}`);
 	const results = $derived.by(() => {
-		const params: DeviceListQuery = {
-			client_id: clientId,
-			q: query.trim() || undefined,
-			serial_only: serialOnly
-		};
-		const lifetime = getAbortSignal();
-		const list = createPagedList<{ id: number; device: DeviceSummary }, DeviceListQuery>(
-			async ({ offset }, signal) => {
-				const page = await listDevices(
-					{ ...params, offset, limit: 5 },
-					signal ? AbortSignal.any([signal, lifetime]) : lifetime
-				);
+		// Внутри одного поиска оставляем карточки до ответа. Чужие устройства скрываем сразу.
+		void scope;
+		// Уникальная строка страницы определяется доступным заказом. У самого устройства строковый ключ.
+		return createPagedList<{ id: number; device: DeviceSummary }, DeviceListQuery>(
+			async (request, signal) => {
+				const page = await listDevices({ ...request, limit: 5 }, signal);
 				return {
 					total: page.total,
 					items: page.items.map((device) => ({ id: device.anchor_id, device }))
 				};
 			}
 		);
-		return list;
 	});
 	$effect(() => {
 		const current = results;
-		const timer = setTimeout(() => current.load({}), query ? 250 : 0);
-		return () => {
-			clearTimeout(timer);
-			current.dispose();
-		};
+		return () => current.dispose();
 	});
+	let requested = $state.raw<DeviceListQuery>();
+	$effect(() => {
+		const current = results;
+		const request = params;
+		const timer = setTimeout(
+			() => {
+				requested = request;
+				current.load(request);
+			},
+			query ? 250 : 0
+		);
+		return () => clearTimeout(timer);
+	});
+	const waiting = $derived(requested !== params);
+	const error = $derived(waiting ? null : results.error);
+	const more = $derived(!waiting && results.total > results.rows.length);
 	const cards = $derived(results.rows.filter((row) => row.device.id !== exclude));
 </script>
 
-{#if cards.length || results.error || showEmpty || results.total > results.rows.length}
+{#if cards.length || error || showEmpty || more}
 	<div class="devices" class:matching={serialOnly}>
 		<Section {title} icon={History}>
 			{#if cards.length}
@@ -101,16 +110,16 @@
 						</li>
 					{/each}
 				</ul>
-			{:else if results.loading}<span role="status">{ru.common.loading}</span>
-			{:else if showEmpty && !results.error}<span>Других устройств не найдено</span>{/if}
-			{#if results.error}<span role="alert">{errorReason(results.error)}</span>{/if}
-			{#if results.error || results.total > results.rows.length}
+			{:else if waiting || results.loading}<span role="status">{ru.common.loading}</span>
+			{:else if showEmpty && !error}<span>Других устройств не найдено</span>{/if}
+			{#if error}<span role="alert">{errorReason(error)}</span>{/if}
+			{#if error || more}
 				<Button
 					size="sm"
 					busy={results.loading}
-					onclick={() => (results.rows.length ? results.loadMore() : results.load({}))}
+					onclick={() => (results.rows.length ? results.loadMore() : results.load(params))}
 				>
-					{results.error ? ru.common.retry : 'Ещё устройства'}
+					{error ? ru.common.retry : 'Ещё устройства'}
 				</Button>
 			{/if}
 		</Section>

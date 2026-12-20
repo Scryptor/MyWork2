@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DeviceHistory } from '$api/DeviceHistory';
@@ -8,10 +9,52 @@ import * as orders from '#lib/api/orders.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { createOrderEditor } from '#lib/orders/editor.svelte.js';
 import DeviceHistoryDialog from './DeviceHistoryDialog.svelte';
+import { deviceWindow } from './history.svelte.js';
 
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => true } }));
 vi.mock('#lib/intake/intake.svelte.js', () => ({ intake: {} }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	deviceWindow.close();
+});
+
+it('Escape прерывает чтение истории после закрытия окна', async () => {
+	const read = vi.spyOn(devices, 'deviceHistory').mockReturnValue(new Promise(() => {}));
+	const source = { id: 7 };
+	deviceWindow.open(source);
+	const { unmount } = render(DeviceHistoryDialog, { source }, { wrapper: Tooltip.Provider });
+	await waitFor(() => expect(read).toHaveBeenCalledOnce());
+	const signal = read.mock.calls[0]![2]!;
+	expect(signal.aborted).toBe(false);
+	await userEvent.keyboard('{Escape}');
+	expect(deviceWindow.source).toBeNull();
+	unmount();
+	expect(signal.aborted).toBe(true);
+});
+
+it('Escape ждёт записи, но не следующего чтения истории', async () => {
+	const read = vi
+		.spyOn(devices, 'deviceHistory')
+		.mockResolvedValueOnce(history(1, ''))
+		.mockReturnValue(new Promise(() => {}));
+	const pending = Promise.withResolvers<ReturnType<typeof order>>();
+	const write = vi.spyOn(devices, 'changeDevice').mockReturnValue(pending.promise);
+	const source = { id: 7, editor: createOrderEditor(order(7), { api: orders }) };
+	deviceWindow.open(source);
+	render(DeviceHistoryDialog, { source }, { wrapper: Tooltip.Provider });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Изменить заметку' }));
+	await fireEvent.input(screen.getByRole('textbox', { name: 'Заметка об устройстве' }), {
+		target: { value: 'Замена кнопки' }
+	});
+	await fireEvent.click(screen.getByRole('button', { name: 'Сохранить заметку' }));
+	await waitFor(() => expect(write).toHaveBeenCalledOnce());
+	await userEvent.keyboard('{Escape}');
+	expect(deviceWindow.source).toBe(source);
+	pending.resolve(order(7, { version: 2 }));
+	await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+	await userEvent.keyboard('{Escape}');
+	expect(deviceWindow.source).toBeNull();
+});
 
 function history(version: number, note: string): DeviceHistory {
 	const { received_at, device_type, brand, model, color, serial } = order(7);

@@ -55,6 +55,7 @@
 
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
+	let retry = $state(0);
 	const directory = createPagedList<ClientListItem, ClientListQuery>(listClients);
 	let picking = $state(false);
 	let query = $state('');
@@ -133,7 +134,9 @@
 			return;
 		}
 		if (untrack(() => chosen?.id) === id) return;
+		void retry;
 		let current = true;
+		chosen = null;
 		chosenError = null;
 		getClient(id).then(
 			(c) => {
@@ -273,7 +276,12 @@
 			{#if chosen}
 				{@render card(chosen)}
 			{:else if chosenError}
-				<p class="error">{chosenError}</p>
+				<Callout tone="danger">
+					{chosenError}
+					{#snippet actions()}
+						<Button size="sm" onclick={() => retry++}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
 			{:else}
 				<p class="muted">{ru.common.loading}</p>
 			{/if}
