@@ -125,7 +125,7 @@ createOpenOrder(opts: {
 
 - [x] Тест `apps/ui/src/lib/intake/IntakeAside.test.ts` (новый): у прошлого заказа мастер «Иван», списание 500 ₽, предоплата 1 000 ₽, оплачено 3 000 ₽. После фокуса на строке в группе «Сводка заказа № 7» видны мастер, «Уступка» с 500 ₽ и «Оплачено» с 3 000 ₽. До исправления группы нет.
 - [x] Исправление и удаление старого кода.
-- [ ] Проверки: `npx vitest run src/lib/clients src/lib/intake/IntakeAside.test.ts`, `npx playwright test clients intake`.
+- [x] Проверки: `npx vitest run src/lib/clients src/lib/intake/IntakeAside.test.ts`, `npx playwright test clients intake`.
 - [x] Коммит: `Показывать при приёме ту же сводку прошлого заказа, что и у клиента`
 
 **Готово, когда** подсказка к одному заказу одинакова в карточке клиента и при приёме, а `orderBrief` удалён.
@@ -226,7 +226,7 @@ createOpenOrder(opts: {
 - [x] Тесты: `period_label` в `crates/mw-core/src/export/mod.rs` на пять сочетаний границ; `filter_label_marks_archived_point_without_orders` в `crates/mw-core/tests/report_xlsx.rs` через `all_backends()` — на листе «Итоги» рядом с «Точка» стоит «<имя> (в архиве)»; `payment_methods_have_russian_labels` в `crates/mw-domain/src/payment.rs`.
 - [x] Правка сервера.
 - [x] Правка интерфейса.
-- [ ] Проверки: `cargo test -p mw-domain payment`, `cargo test -p mw-core --lib export`, `cargo test -p mw-core --test report_xlsx --test cash --test exports`, `npx vitest run src/lib/cash src/lib/stock src/lib/orders`, `npx playwright test cash stock-operations reports`.
+- [x] Проверки: `cargo test -p mw-domain payment`, `cargo test -p mw-core --lib export`, `cargo test -p mw-core --test report_xlsx --test cash --test exports`, `npx vitest run src/lib/cash src/lib/stock src/lib/orders`, `npx playwright test cash stock-operations reports`.
 - [x] Коммит: `Брать подписи точек, периодов и способов оплаты из одного места`
 
 **Готово, когда** подпись способа оплаты задана один раз на сервере и один раз в `ru.ts`, а отчёт за день называется одной датой.
@@ -291,7 +291,7 @@ createOpenOrder(opts: {
 - [x] Тест в `apps/ui/src/lib/stock/fields.test.ts`: порядок частей, обрезка пробелов, пропуск пустых.
 - [x] Шаги 1–2. Тесты `catalog.test.ts` и `named-catalog.test.ts` проходят, меняется только импорт `mergeOrder`.
 - [x] Шаги 3–4. Закрыть пункт о справочниках и подсказке наименования в `docs/superpowers/plans/TODO.md`.
-- [ ] Проверки: `npx vitest run src/lib/settings src/lib/stock`, `npx playwright test settings-dictionaries settings-statuses stock`.
+- [x] Проверки: `npx vitest run src/lib/settings src/lib/stock`, `npx playwright test settings-dictionaries settings-statuses stock`.
 - [x] Коммит: `Вести справочники и статусы одним состоянием`
 
 **Готово, когда** перестановка с откатом написана один раз, а поиск в справочниках не зависит от порядка слов.
@@ -323,7 +323,7 @@ createOpenOrder(opts: {
 - [x] Тест в `apps/ui/src/lib/stock/history.svelte.test.ts`: догрузка не удалась, затем `refresh` вернул полную страницу более новых записей — `moreFailed` равно `false`. До исправления `true`.
 - [x] Тест в `apps/ui/src/lib/stock/load/StockLoadSheet.test.ts`: в окне выбора позиции видны бренд и цена. Имя кнопки в этом тесте обновить.
 - [x] Шаги 1–2, затем 3, затем 4–5.
-- [ ] Проверки: `npx vitest run src/lib/app src/lib/orders src/lib/intake src/lib/checklists src/lib/reports src/lib/stock src/lib/cash src/lib/design`, `npx playwright test orders clients stock cash intake stock-load stock-catalog`.
+- [x] Проверки: `npx vitest run src/lib/app src/lib/orders src/lib/intake src/lib/checklists src/lib/reports src/lib/stock src/lib/cash src/lib/design`, `npx playwright test orders clients stock cash intake stock-load stock-catalog`.
 - [x] Коммит: `Использовать общие поле фильтра, подсказки и выбор позиции`
 
 **Готово, когда** `orderValues` вызывается только из общего загрузчика и `StockCompatibility`, а оба окна связи показывают одинаковые строки.
@@ -355,7 +355,7 @@ createOpenOrder(opts: {
 - [x] Тест `apps/ui/src/lib/ui/RadioList.test.ts` (новый): группа доступна по имени, выбор меняет значение, `disabled` блокирует все варианты, две группы на странице независимы.
 - [x] Тест в `apps/ui/src/lib/settings/users-page.test.ts`: в окне добавления видимая подпись «Роль» — элемент `label`, связанный с полем, кнопка «Что такое «Роль»» на месте. До исправления подпись — `span` без связи.
 - [x] Исправление. Если проверка искала `fieldset` по роли `group`, заменить роль на `radiogroup`.
-- [ ] Проверки: `npx vitest run src/lib/ui/RadioList.test.ts src/lib/settings src/lib/checklists src/lib/reports`, `npx playwright test settings-users settings-dictionaries help-everywhere checklists reports import`.
+- [x] Проверки: `npx vitest run src/lib/ui/RadioList.test.ts src/lib/settings src/lib/checklists src/lib/reports`, `npx playwright test settings-users settings-dictionaries help-everywhere checklists reports import`.
 - [x] Коммит: `Добавить общий список с выбором одного варианта`
 
 **Готово, когда** вертикальный выбор одного варианта виден в `/design` и используется в четырёх местах.
@@ -387,7 +387,7 @@ createOpenOrder(opts: {
 - [x] Тест в `apps/ui/src/lib/templates/props/QrProps.test.ts`: для `intake_act`, `sticker`, `blank_intake_act`, `cell_sticker` пункт «Статус заказа» есть только тогда, когда `forOrder(kind)` истинно.
 - [x] Тест в `apps/ui/src/lib/print/pages.test.ts`: для `['iVBORw0KGgo=', '%%%']` функция бросает ошибку, а `revokeObjectURL` вызван один раз с первым адресом.
 - [x] Исправление. Удалить из `platform.test.ts` два теста о принтере по умолчанию, из `print.test.ts` — тест о сообщении «Принтер по умолчанию не задан».
-- [ ] Проверки: `npx vitest run src/lib/templates src/lib/print`, `npx playwright test template-editor print bulk-print`.
+- [x] Проверки: `npx vitest run src/lib/templates src/lib/print`, `npx playwright test template-editor print bulk-print`.
 - [x] Коммит: `Убрать повторы в панелях шаблона и предпросмотре`
 
 **Готово, когда** `replaceBlock` в девяти панелях вызывается через `blockProps` (кроме `choose`), а выбор принтера остался только в `print.svelte.ts`.
@@ -417,7 +417,7 @@ createOpenOrder(opts: {
 
 - [x] Тест в `apps/ui/src/lib/format/date.test.ts`: `formatDate('2027-01-31')` равно «31.01.2027» и результату для `'2027-01-31T00:00:00'`. Он закрепляет правило и проходит до правки.
 - [x] Исправление.
-- [ ] Проверки: `npx vitest run src/lib/format src/lib/devices src/lib/intake src/lib/orders src/lib/checklists`, `npx playwright test devices intake order-parts warranty-complaint`.
+- [x] Проверки: `npx vitest run src/lib/format src/lib/devices src/lib/intake src/lib/orders src/lib/checklists`, `npx playwright test devices intake order-parts warranty-complaint`.
 - [x] Коммит: `Брать даты, общие тексты и признак потерянного ответа из общих модулей`
 
 **Готово, когда** `rg "\+ 'T00:00:00'|Без серийного номера|Сначала сохраните изменения заказа" apps/ui/src/lib` находит строки только в `ru.ts` и тестах.
@@ -444,7 +444,7 @@ createOpenOrder(opts: {
 - [x] Тест в `apps/ui/src/lib/ui/toast/Toaster.test.ts`: Ctrl/⌘+Z вне поля отменяет последнее действие один раз.
 - [x] Пункты 3 и 4. Коммит: `Оставить одну отмену последнего действия и убрать старый расчёт гарантии`
 - [x] Пункты 1, 2, 5–7. Коммит: `Удалить неиспользуемые компоненты и тексты интерфейса`
-- [ ] Проверки: `npm run check`, `npx vitest run src/lib/app src/lib/ui src/lib/intake src/lib/orders src/lib/templates src/lib/demo`, `npx playwright test basics fields layers template-editor`.
+- [x] Проверки: `npm run check`, `npx vitest run src/lib/app src/lib/ui src/lib/intake src/lib/orders src/lib/templates src/lib/demo`, `npx playwright test basics fields layers template-editor`.
 
 **Готово, когда** поиск удалённых имён по `apps/ui/src` ничего не находит, а проверка типов проходит.
 
@@ -479,9 +479,9 @@ createOpenOrder(opts: {
 
 ## Завершение этапа
 
-- [ ] Rust из корня, с `MW_TEST_PG_URL` для PostgreSQL: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test --workspace`. Из `apps/desktop/src-tauri` — те же `fmt`, `clippy`, `check`, `test`.
-- [ ] Интерфейс из `apps/ui`: `npm run verify && npm run test:e2e` в Chromium и WebKit.
-- [ ] Контракт API не должен измениться: `cargo test -p mw-api --test contract` без обновления, `git diff --stat crates/mw-api` пуст.
-- [ ] Сценарии выпуска из `apps/desktop`: `node --test scripts/*.test.mjs`.
-- [ ] Сравнить объём кода до и после этапа (`git diff --stat`). Для задач, где кода стало больше, записать причину.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие решения владельца приняты по умолчанию.
+- [x] Rust из корня, с `MW_TEST_PG_URL` для PostgreSQL: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test --workspace`. Из `apps/desktop/src-tauri` — те же `fmt`, `clippy`, `check`, `test`.
+- [x] Интерфейс из `apps/ui`: `npm run verify && npm run test:e2e` в Chromium и WebKit.
+- [x] Контракт API не должен измениться: `cargo test -p mw-api --test contract` без обновления, `git diff --stat crates/mw-api` пуст.
+- [x] Сценарии выпуска из `apps/desktop`: `node --test scripts/*.test.mjs`.
+- [x] Сравнить объём кода до и после этапа (`git diff --stat`). Для задач, где кода стало больше, записать причину.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какие решения владельца приняты по умолчанию.
