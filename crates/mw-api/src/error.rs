@@ -233,12 +233,46 @@ impl ApiError {
         } else {
             status
         };
-        Self::new(
-            status,
-            ErrorCode::BadRequest,
-            format!("Некорректный запрос: {text}"),
-        )
+        let message = match status {
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                "Запрос слишком большой. Разделите данные на части".into()
+            }
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => "Проверьте тип содержимого запроса".into(),
+            _ => unknown_parameter(&text).unwrap_or_else(|| {
+                "Некорректный запрос. Проверьте параметры и формат данных".into()
+            }),
+        };
+        Self::new(status, ErrorCode::BadRequest, message)
     }
+}
+
+/// Старые клиенты узнают несовместимый сервер по имени поля или варианта сортировки.
+/// В исходном сообщении могут быть введённые данные. Собираем только нужную часть.
+fn unknown_parameter(text: &str) -> Option<String> {
+    let (prefix, rest) = text.split_once('`')?;
+    if prefix.contains(['"', '\'']) {
+        return None;
+    }
+    let kind = if prefix.ends_with("unknown field ") {
+        "unknown field"
+    } else if prefix.ends_with("sort: unknown variant ") {
+        "sort: unknown variant"
+    } else if prefix.ends_with("unknown variant ") {
+        "unknown variant"
+    } else {
+        return None;
+    };
+    let (name, tail) = rest.split_once('`')?;
+    if !(tail.is_empty() || tail.starts_with(", expected ") || tail.starts_with(" at line "))
+        || name.len() > 40
+        || !name.starts_with(|c: char| c.is_ascii_lowercase())
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return None;
+    }
+    Some(format!("Некорректный запрос: {kind} `{name}`"))
 }
 
 impl From<CoreError> for ApiError {

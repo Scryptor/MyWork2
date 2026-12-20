@@ -7,26 +7,10 @@ use crate::{
     state::AppState,
 };
 use axum::extract::State;
-use axum::http::StatusCode;
 use mw_core::{
     StockEntryCommand, StockEntryResult, StockOffer, StockOfferLink, StockOfferPage,
     StockOfferPatch, StockOfferQuery,
 };
-
-/// Отказ стандартного извлекателя может процитировать артикул, значение ячейки
-/// или ключ повтора. Сохраняем статус и код, в журнал клиента уходит только причина.
-pub(super) fn stock_input<T>(input: Result<T, impl Into<ApiError>>) -> Result<T, ApiError> {
-    input.map_err(|err| {
-        let mut error = err.into();
-        error.body.message = match error.status {
-            StatusCode::PAYLOAD_TOO_LARGE => "Запрос слишком большой. Разделите данные на части",
-            StatusCode::UNSUPPORTED_MEDIA_TYPE => "Проверьте тип содержимого запроса",
-            _ => "Некорректный запрос. Проверьте параметры и формат данных",
-        }
-        .into();
-        error
-    })
-}
 
 /// Поиск предложений поставщиков и просмотр связей позиции. Требуется право `stock_view`.
 #[utoipa::path(
@@ -37,9 +21,8 @@ pub(super) fn stock_input<T>(input: Result<T, impl Into<ApiError>>) -> Result<T,
 pub(super) async fn list_stock_offers(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    body: Result<Json<StockOfferQuery>, ApiError>,
+    Json(query): Json<StockOfferQuery>,
 ) -> Result<Json<StockOfferPage>, ApiError> {
-    let Json(query) = stock_input(body)?;
     Ok(Json(state.core.stock_offers(&actor, query).await?))
 }
 
@@ -65,13 +48,10 @@ pub(super) async fn stock_suppliers(
 pub(super) async fn update_stock_offer(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    path: Result<Path<i64>, ApiError>,
-    query: Result<Query<VersionParam>, ApiError>,
-    body: Result<Json<StockOfferPatch>, ApiError>,
+    Path(id): Path<i64>,
+    Query(version): Query<VersionParam>,
+    Json(patch): Json<StockOfferPatch>,
 ) -> Result<Json<StockOffer>, ApiError> {
-    let Path(id) = stock_input(path)?;
-    let Query(version) = stock_input(query)?;
-    let Json(patch) = stock_input(body)?;
     Ok(Json(
         state
             .core
@@ -90,11 +70,9 @@ pub(super) async fn update_stock_offer(
 pub(super) async fn set_stock_offer_link(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    path: Result<Path<i64>, ApiError>,
-    body: Result<Json<StockOfferLink>, ApiError>,
+    Path(id): Path<i64>,
+    Json(cmd): Json<StockOfferLink>,
 ) -> Result<Json<StockOffer>, ApiError> {
-    let Path(id) = stock_input(path)?;
-    let Json(cmd) = stock_input(body)?;
     Ok(Json(
         state.core.set_stock_offer_link(&actor, id, cmd).await?,
     ))
@@ -110,8 +88,7 @@ pub(super) async fn set_stock_offer_link(
 pub(super) async fn create_stock_entry(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    body: Result<Json<StockEntryCommand>, ApiError>,
+    Json(cmd): Json<StockEntryCommand>,
 ) -> Result<Json<StockEntryResult>, ApiError> {
-    let Json(cmd) = stock_input(body)?;
     Ok(Json(state.core.create_stock_entry(&actor, cmd).await?))
 }

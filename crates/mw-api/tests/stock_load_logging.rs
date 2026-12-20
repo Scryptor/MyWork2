@@ -30,6 +30,18 @@ async fn stock_request_errors_never_echo_values_in_replies_logs_or_diagnostics()
             let mut ids = Vec::new();
             let requests = [
                 (
+                    Request::post("/api/v1/orders"),
+                    JSON,
+                    r#"{"need_call":"PRIVATE-MARKER"}"#,
+                    400,
+                ),
+                (
+                    Request::patch("/api/v1/clients/1?version=1"),
+                    JSON,
+                    r#"{"blacklisted":"PRIVATE-MARKER"}"#,
+                    400,
+                ),
+                (
                     Request::post(PREVIEW),
                     JSON,
                     r#"{"options":{"catalog":true,"stock":false,"supplier":"","use_price":false},"rows":[{"source_row":"PRIVATE-MARKER","name":"Модуль"}]}"#,

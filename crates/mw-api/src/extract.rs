@@ -108,12 +108,23 @@ mod tests {
     struct Ids {
         #[serde(default)]
         id: Vec<i64>,
+        #[allow(dead_code)]
+        sort: Option<Sort>,
     }
 
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
     struct BodyDto {
-        #[allow(dead_code)]
         name: String,
+        count: Option<u32>,
+        sort: Option<Sort>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Sort {
+        Name,
     }
 
     fn app() -> Router {
@@ -170,7 +181,52 @@ mod tests {
             .header("content-type", "text/plain")
             .body(Body::from(r#"{"name":"\u0000"}"#))
             .unwrap();
-        assert_eq!(call(wrong_type).await.0, 415);
+        let (status, body) = call(wrong_type).await;
+        assert_eq!(status, 415);
+        assert_eq!(body["message"], "Проверьте тип содержимого запроса");
+    }
+
+    const GENERIC: &str = "Некорректный запрос. Проверьте параметры и формат данных";
+
+    async fn reject_json(raw: &'static str) -> String {
+        let req = Request::post("/j")
+            .header("content-type", "application/json")
+            .body(Body::from(raw))
+            .unwrap();
+        let (status, body) = call(req).await;
+        assert_eq!(status, 400);
+        assert_eq!(body["code"], "bad_request");
+        body["message"].as_str().unwrap().into()
+    }
+
+    #[tokio::test]
+    async fn unknown_api_names_remain_visible_but_values_are_not_echoed() {
+        let msg = reject_json(r#"{"name":"x","zzz":1}"#).await;
+        assert!(msg.starts_with("Некорректный запрос: "));
+        assert!(msg.contains("unknown field `zzz`"));
+        let msg = reject_json(r#"{"name":"x","sort":"device"}"#).await;
+        assert!(msg.contains("sort: unknown variant `device`"));
+        let (status, body) =
+            call(Request::get("/q?sort=device").body(Body::empty()).unwrap()).await;
+        assert_eq!(status, 400);
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("sort: unknown variant `device`"),
+            "{body}"
+        );
+        for raw in [
+            r#"{"name":["PRIVATE-MARKER"]}"#,
+            r#"{"count":"PRIVATE-MARKER unknown field `zzz`"}"#,
+            r#"{"sort":"unknown field `zzz` PRIVATE-MARKER"}"#,
+            r#"{"PRIVATE-MARKER":1}"#,
+            r#"{"a` PRIVATE-MARKER":1}"#,
+            r#"{"123":1}"#,
+            r#"{"abcde012345678901234567890123456789012345":1}"#,
+        ] {
+            assert_eq!(reject_json(raw).await, GENERIC);
+        }
     }
 
     #[tokio::test]
@@ -180,12 +236,7 @@ mod tests {
             (status, &body["code"]),
             (400, &serde_json::json!("bad_request"))
         );
-        assert!(
-            body["message"]
-                .as_str()
-                .unwrap()
-                .starts_with("Некорректный запрос: ")
-        );
+        assert_eq!(body["message"], GENERIC);
         let bad_type = Request::post("/j")
             .header("content-type", "application/json")
             .body(Body::from(r#"{"name": 5}"#))

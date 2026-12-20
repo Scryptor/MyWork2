@@ -46,13 +46,15 @@ pub(crate) async fn record_payment(
         o.service_point_id
     };
     let point = chosen.or(default_point).unwrap_or_default();
-    write::point(tx, point).await.map_err(|e| match e {
-        CoreError::Validation(_) => invalid(
-            "payment_point_id",
-            "Точка оплаты недоступна. Выберите действующую точку или «Без точки»",
-        ),
-        other => other,
-    })?;
+    write::point(tx, point, "point_id")
+        .await
+        .map_err(|e| match e {
+            CoreError::Validation(_) => invalid(
+                "payment_point_id",
+                "Точка оплаты недоступна. Выберите действующую точку или «Без точки»",
+            ),
+            other => other,
+        })?;
     let mut row = write::blank(actor, p.added_at, CashKind::Payment, point);
     row.contact = client::Entity::find_by_id(o.client_id)
         .select_only()

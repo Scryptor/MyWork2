@@ -89,7 +89,7 @@ pub(super) async fn open(
     counted: Money,
     note: &str,
 ) -> Result<entry::Model, CoreError> {
-    write::point(tx, point).await?;
+    write::point(tx, point, "point_id").await?;
     if current(tx, point).await?.is_some() {
         return Err(invalid("point_id", "На этой точке уже открыта смена"));
     }

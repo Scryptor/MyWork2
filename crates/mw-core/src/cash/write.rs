@@ -55,14 +55,23 @@ pub(super) async fn insert(tx: &DatabaseTransaction, row: entry::Model) -> Resul
     Ok(entry::Entity::insert(model).exec(tx).await?.last_insert_id)
 }
 
-pub(super) async fn point(tx: &DatabaseTransaction, id: i64) -> Result<(), CoreError> {
+pub(super) async fn point(
+    tx: &DatabaseTransaction,
+    id: i64,
+    field: &'static str,
+) -> Result<(), CoreError> {
     if id != 0
         && service_point::Entity::find_by_id(id)
             .one(tx)
             .await?
             .is_none_or(|p| p.archived)
     {
-        return Err(invalid("point_id", "Выберите действующую точку"));
+        let message = if field == "target_point_id" {
+            "Выберите действующую точку назначения"
+        } else {
+            "Выберите действующую точку"
+        };
+        return Err(invalid(field, message));
     }
     Ok(())
 }
@@ -188,7 +197,7 @@ impl CashOperation {
                 } else {
                     (CashKind::Income, DictionaryKind::CashIncome)
                 };
-                point(tx, point_id).await?;
+                point(tx, point_id, "point_id").await?;
                 check_amount(amount)?;
                 let mut row = blank(actor, now, kind, point_id);
                 set_day(&mut row, day)?;
@@ -223,8 +232,8 @@ impl CashOperation {
                         "Выберите другую точку назначения",
                     ));
                 }
-                point(tx, point_id).await?;
-                point(tx, target_point_id).await?;
+                point(tx, point_id, "point_id").await?;
+                point(tx, target_point_id, "target_point_id").await?;
                 check_amount(amount)?;
                 let mut row = blank(actor, now, CashKind::Transfer, point_id);
                 set_day(&mut row, day)?;
@@ -242,7 +251,7 @@ impl CashOperation {
                 counted,
                 note,
             } => {
-                point(tx, point_id).await?;
+                point(tx, point_id, "point_id").await?;
                 let mut row = blank(actor, now, CashKind::Opening, point_id);
                 set_day(&mut row, day)?;
                 if counted < Money::ZERO || counted > MAX_PAYMENT {
@@ -288,7 +297,7 @@ impl CashOperation {
                 expected,
                 note,
             } => {
-                point(tx, point_id).await?;
+                point(tx, point_id, "point_id").await?;
                 check_amount(amount)?;
                 let source = original(tx, entry_id).await?;
                 if read::kind(&source)? != CashKind::Payment {

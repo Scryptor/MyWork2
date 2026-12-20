@@ -1287,3 +1287,44 @@ async fn revoked_cash_permission_is_rechecked_under_the_write_lock() -> Result<(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn transfer_to_archived_target_point_reports_target_field() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Архив").await?.id;
+        c.update_service_point(
+            &a,
+            p,
+            mw_core::ServicePointPatch {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+        for (from, to, field, message) in [
+            (
+                0,
+                p,
+                "target_point_id",
+                "Выберите действующую точку назначения",
+            ),
+            (p, 0, "point_id", "Выберите действующую точку"),
+        ] {
+            let transfer = command(
+                "transfer",
+                json!({
+                    "kind":"transfer","day":"2026-11-11","point_id":from,"target_point_id":to,
+                    "method":"cash","amount":rub(10),"note":""
+                }),
+            );
+            let Err(CoreError::Validation(errors)) = c.post_cash(&a, transfer).await else {
+                panic!("Архивная точка недоступна для перемещения")
+            };
+            assert_eq!(errors[0].field, field, "{}", t.label);
+            assert_eq!(errors[0].message.as_deref(), Some(message));
+        }
+    }
+    Ok(())
+}

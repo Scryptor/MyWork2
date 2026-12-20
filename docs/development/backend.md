@@ -23,6 +23,7 @@
 
 - Описывайте типы API в `mw-core` или `mw-domain` с `Serialize`/`Deserialize`, `ts_rs::TS` и `utoipa::ToSchema`. Не ставьте `#[ts(export)]`.
 - У входных типов задавайте `deny_unknown_fields`. В правках различайте отсутствие поля и `null` через [`patch::present` и `patch::nullable`](../../crates/mw-core/src/patch.rs).
+- В новых списках используйте `query` для строки поиска, необязательные `limit` и `offset` для страницы. Передавайте их в строке GET-запроса. Для совместимости в устройствах, подсказках клиентов и кассе сохраняются `q` и `search`.
 - Разбивайте маршруты в [routes/mod.rs](../../crates/mw-api/src/routes/mod.rs) на функции по разделам с `#[inline(never)]`. В отладочной сборке каждый `routes!(…)` в общей цепочке увеличивает кадр стека функции. У главного потока Windows всего 1 МБ стека. Ограничение проверяет [stack.rs](../../crates/mw-api/tests/stack.rs).
 
 ## Обновление контракта

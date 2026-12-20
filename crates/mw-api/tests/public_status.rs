@@ -160,3 +160,40 @@ async fn only_current_status_is_visible_with_an_enabled_link() {
         assert!(!logs.text().contains(&key));
     }
 }
+
+#[tokio::test]
+async fn status_page_ignores_extra_query_params() {
+    for api in apis(Listen::Network).await {
+        let auth = api.admin_token().await;
+        let created = create_order(&api, &auth, new_order("Тест", "", "Марка", "Модель")).await;
+        let key = order::Entity::find_by_id(created["id"].as_i64().unwrap())
+            .one(api.core.db())
+            .await
+            .unwrap()
+            .unwrap()
+            .status_token
+            .unwrap();
+        api.core
+            .update_settings(
+                &Actor::unrestricted("Тест"),
+                mw_core::SettingsPatch {
+                    status_url: Some("https://shop.example".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        for path in [
+            format!("/status?key={key}&fbclid=x"),
+            format!("/status?utm=1&key={key}"),
+            format!("/status?key={key}&key=bad"),
+        ] {
+            let (code, _, html) = page(&api, &path).await;
+            assert_eq!(code, 200);
+            assert!(html.contains("Диагностика"));
+            assert!(!html.contains(&key));
+        }
+        let (code, _, _) = page(&api, &format!("/status?key=bad&key={key}")).await;
+        assert_eq!(code, 404);
+    }
+}

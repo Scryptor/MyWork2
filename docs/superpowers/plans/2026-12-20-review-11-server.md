@@ -399,14 +399,14 @@
 - `write::point(tx, id, field: &'static str)`. Для точки назначения — `target_point_id` и «Выберите действующую точку назначения», для остальных вызовов — `point_id` и прежний текст. Замену ошибки в `payments.rs` оставить.
 - Имена параметров не менять. В раздел «Типы и маршруты API» файла `backend.md` записать: в новых списках строка поиска — `query`, страница — необязательные `limit` и `offset` в строке GET-запроса; `q` и `search` в устройствах, подсказках клиентов и кассе сохранены для совместимости.
 
-- [ ] Тесты:
+- [x] Тесты:
   - `status_page_ignores_extra_query_params` в `crates/mw-api/tests/public_status.rs`: `?key=<ключ>&fbclid=x` и `?utm=1&key=<ключ>` дают 200 с названием статуса;
   - в `crates/mw-api/tests/stock_load_logging.rs` добавить к списку запросов `POST /api/v1/orders` и `PATCH /api/v1/clients/{id}` с `PRIVATE-MARKER` в поле неверного типа: 400 `bad_request` без маркера в ответе, журнале и диагностике;
   - в `crates/mw-api/src/extract.rs`: неизвестное поле `zzz` названо в сообщении; `["PRIVATE-MARKER"]` в строковом поле и строка, содержащая «unknown field», не цитируются. В `rejections_become_json_bad_requests` ожидать новый общий текст;
   - `transfer_to_archived_target_point_reports_target_field` в `crates/mw-core/tests/cash.rs`: архивная точка назначения — поле `target_point_id`, архивная точка отправления — `point_id`.
-- [ ] Исправление и запись правила в документацию.
-- [ ] Проверки: `cargo test -p mw-api --lib`, `cargo test -p mw-api --test public_status --test stock_load_logging --test stock_load --test stock_catalog --test errors --test logging`, `cargo test -p mw-core --test cash`; из `apps/ui` — `npx vitest run src/lib/api/order-query.test.ts src/lib/stock/StockAddDialog.test.ts`.
-- [ ] Коммит: `Не цитировать данные в ошибках запросов и точнее разбирать параметры`
+- [x] Исправление и запись правила в документацию.
+- [x] Проверки: `cargo test -p mw-api --lib`, `cargo test -p mw-api --test public_status --test stock_load_logging --test stock_load --test stock_catalog --test errors --test logging`, `cargo test -p mw-core --test cash`; из `apps/ui` — `npx vitest run src/lib/api/order-query.test.ts src/lib/stock/StockAddDialog.test.ts`.
+- [x] Коммит: `Не цитировать данные в ошибках запросов и точнее разбирать параметры`
 
 **Готово, когда** ссылка статуса работает с лишними параметрами, отказ разбора не содержит введённых значений, а ошибка перемещения указывает на нужную точку.
 

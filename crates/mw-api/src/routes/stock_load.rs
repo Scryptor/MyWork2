@@ -1,5 +1,4 @@
 //! Чтение исходной таблицы, предпросмотр и запись подтверждённой части.
-use super::stock_catalog::stock_input;
 use crate::{
     auth::CurrentActor,
     error::ApiError,
@@ -29,11 +28,10 @@ pub(super) const PREVIEW_LIMIT: usize = 16 * 1024 * 1024;
 pub(super) async fn read_stock_source(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    query: Result<Query<StockSourceOptions>, ApiError>,
+    Query(options): Query<StockSourceOptions>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<StockSourceTable>, ApiError> {
-    let Query(options) = stock_input(query)?;
-    let bytes = stock_input(body)?;
+    let bytes = body?;
     Ok(Json(
         state
             .core
@@ -52,9 +50,8 @@ pub(super) async fn read_stock_source(
 pub(super) async fn preview_stock_load(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    body: Result<Json<StockLoadInput>, ApiError>,
+    Json(input): Json<StockLoadInput>,
 ) -> Result<Json<StockLoadPreview>, ApiError> {
-    let Json(input) = stock_input(body)?;
     Ok(Json(state.core.preview_stock_load(&actor, input).await?))
 }
 
@@ -69,8 +66,7 @@ pub(super) async fn preview_stock_load(
 pub(super) async fn apply_stock_load(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    body: Result<Json<StockLoadBatch>, ApiError>,
+    Json(batch): Json<StockLoadBatch>,
 ) -> Result<Json<StockLoadResult>, ApiError> {
-    let Json(batch) = stock_input(body)?;
     Ok(Json(state.core.apply_stock_load(&actor, batch).await?))
 }

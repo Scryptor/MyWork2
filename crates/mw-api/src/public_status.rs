@@ -10,7 +10,7 @@ use crate::state::AppState;
 pub(crate) async fn page(State(state): State<AppState>, RawQuery(query): RawQuery) -> Response {
     let key = query
         .as_deref()
-        .and_then(|q| q.strip_prefix("key="))
+        .and_then(|q| q.split('&').find_map(|param| param.strip_prefix("key=")))
         .unwrap_or_default();
     // Страница вне /api/v1, поэтому держим ту же границу замены базы явно.
     let Ok(_guard) = state.core.try_hold_api_access() else {
