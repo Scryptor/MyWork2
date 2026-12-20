@@ -21,7 +21,7 @@
 	import { formatDate, formatFull } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
-	import { uncertainWrite, writeContext } from '#lib/orders/write-context.js';
+	import { sessionGuard, uncertainWrite } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import DateInput from '#lib/ui/DateInput.svelte';
@@ -223,17 +223,24 @@
 	}
 
 	$effect(() => submitShortcut(() => void submit()));
-	const context = writeContext(() => open);
+	const sameSession = sessionGuard();
+	function active() {
+		if (!open) return false;
+		if (sameSession()) return true;
+		open = false;
+		onclose();
+		return false;
+	}
 	async function submit() {
-		if (!allowed || !context.active()) return;
+		if (!allowed || !active()) return;
 		error = '';
 		busy = true;
 		const command = uncertain ?? { request_key: newDraftKey(), operation: operation() };
 		try {
 			await postCash(command);
-			if (context.active()) ondone();
+			if (active()) ondone();
 		} catch (e) {
-			if (!context.active()) return;
+			if (!active()) return;
 			// Отказ при повторе ничего не говорит о результате исходной записи.
 			if (uncertain || uncertainWrite(e)) {
 				if (uncertain) error = errorReason(e);
@@ -295,7 +302,13 @@
 			<div class="pair">
 				<Select
 					label={kind === 'transfer' ? 'Откуда' : 'Точка'}
-					bind:value={point}
+					bind:value={
+						() => point,
+						(value) => {
+							point = value;
+							if (target === value) target = null;
+						}
+					}
 					items={points}
 					required
 					disabled={locked}

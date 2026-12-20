@@ -3,15 +3,13 @@
 	import { type Component, type Snippet } from 'svelte';
 	import type { StockBalanceUpdate } from '$api/StockBalanceUpdate';
 	import type { StockOperationCommand } from '$api/StockOperationCommand';
-	import { currentSessionToken, errorReason } from '#lib/api/client.js';
-	import { getToken, sessionUserId } from '#lib/api/session.js';
+	import { errorReason } from '#lib/api/client.js';
 	import { postStockOperation, saveStockBalance } from '#lib/api/stock.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
-	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
-	import { uncertainWrite } from '#lib/orders/write-context.js';
+	import { sessionGuard, uncertainWrite } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -51,22 +49,10 @@
 	let problem = $state('');
 	let uncertain = $state.raw<StockOperationCommand | null>(null);
 	const locked = $derived(busy || !!uncertain);
-	const epoch = sessionEpoch();
-	const token = getToken();
-	const author = sessionUserId();
-
-	// Повторный вход того же сотрудника в соседней вкладке меняет токен.
-	// Другая учётная запись и новый сеанс после выхода не наследуют эту команду.
+	const sameSession = sessionGuard();
 	function active() {
 		if (!open) return false;
-		if (sessionEpoch() === epoch) {
-			try {
-				const current = currentSessionToken();
-				if (current === token || (author !== null && sessionUserId() === author)) return true;
-			} catch {
-				// При смене пользователя клиент уже завершает старый сеанс.
-			}
-		}
+		if (sameSession()) return true;
 		open = false;
 		return false;
 	}

@@ -1,20 +1,16 @@
 import type { StockEntryCommand } from '$api/StockEntryCommand';
-import { ApiError, currentSessionToken } from '#lib/api/client.js';
-import { getToken, sessionUserId } from '#lib/api/session.js';
+import { ApiError } from '#lib/api/client.js';
 import { createStockItem } from '#lib/api/stock.js';
 import { createStockEntry } from '#lib/api/stock-catalog.js';
 import { app } from '#lib/app/context.svelte.js';
-import { sessionEpoch } from '#lib/app/session-reset.js';
 import { newDraftKey } from '#lib/intake/draft.js';
-import { uncertainWrite } from '#lib/orders/write-context.js';
+import { sessionGuard, uncertainWrite } from '#lib/orders/write-context.js';
 
 type Attempt = { command: StockEntryCommand; again: boolean };
 
 /** Одна открытая форма. Неизвестный исход разрешаем только повтором того же запроса. */
 export function createEntryWrite() {
-	const epoch = sessionEpoch();
-	const token = getToken();
-	const author = sessionUserId();
+	const sameSession = sessionGuard();
 	const catalog = app.stockCatalogSupported;
 	let disposed = false;
 	let busy = $state(false);
@@ -27,14 +23,7 @@ export function createEntryWrite() {
 
 	function active() {
 		if (disposed) return false;
-		if (sessionEpoch() === epoch) {
-			try {
-				const current = currentSessionToken();
-				if (current === token || (author !== null && sessionUserId() === author)) return true;
-			} catch {
-				// При смене пользователя клиент уже закрывает старый сеанс.
-			}
-		}
+		if (sameSession()) return true;
 		dispose();
 		return false;
 	}

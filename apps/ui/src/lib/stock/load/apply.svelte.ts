@@ -4,14 +4,12 @@ import type { StockLoadPreview } from '$api/StockLoadPreview';
 import type { StockLoadResult } from '$api/StockLoadResult';
 import type { StockLoadReview } from '$api/StockLoadReview';
 import type { StockLoadSummary } from '$api/StockLoadSummary';
-import { ApiError, currentSessionToken, errorReason } from '#lib/api/client.js';
-import { getToken, sessionUserId } from '#lib/api/session.js';
+import { ApiError, errorReason } from '#lib/api/client.js';
 import { applyStockLoad } from '#lib/api/stock-catalog.js';
 import { app } from '#lib/app/context.svelte.js';
-import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { newDraftKey } from '#lib/intake/draft.js';
-import { uncertainWrite } from '#lib/orders/write-context.js';
+import { sessionGuard, uncertainWrite } from '#lib/orders/write-context.js';
 
 const t = ru.stock.load;
 const encoder = new TextEncoder();
@@ -143,10 +141,8 @@ export type CreatedItem = { id: number; name: string; sourceRow: number };
 /** Один экземпляр на открытый импорт. Только подтверждённые части попадают в итог.
  * После новой проверки остатка старые цифры не сбрасываются. */
 export function createLoadWriter() {
-	const epoch = sessionEpoch(),
-		token = getToken(),
-		user = sessionUserId(),
-		author = app.me.user_id;
+	const sameSession = sessionGuard();
+	const author = app.me.user_id;
 	let disposed = false;
 	let queue = $state.raw<StockLoadBatch[]>([]);
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- индекс только для проверки ответов сервера
@@ -179,14 +175,7 @@ export function createLoadWriter() {
 	}
 	function active() {
 		if (disposed) return false;
-		if (epoch === sessionEpoch() && app.stockCatalogSupported && app.me.user_id === author) {
-			try {
-				const now = currentSessionToken();
-				if (now === token || (user !== null && user === sessionUserId())) return true;
-			} catch {
-				// Сеанс сменился в соседней вкладке.
-			}
-		}
+		if (app.stockCatalogSupported && app.me.user_id === author && sameSession()) return true;
 		dispose();
 		return false;
 	}
