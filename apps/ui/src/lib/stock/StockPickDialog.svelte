@@ -46,7 +46,12 @@
 			? { model: model.trim(), brand: brand.trim() || undefined }
 			: {}
 	);
-	const request = $derived({ query: text.trim() || undefined, sort: 'name' as const, ...device });
+	const request = $derived({
+		query: text.trim() || undefined,
+		as_text: true,
+		sort: 'name' as const,
+		...device
+	});
 	const filters = $derived([
 		{ value: 'all', label: t.all },
 		{ value: 'device', label: t.device(deviceName({ brand, model })) }
@@ -297,7 +302,12 @@
 					</li>
 				{/each}
 			</ul>
-			{#if list.rows.length < list.total}
+			{#if list.error}
+				<p class="error" role="alert">{t.loadFailed}</p>
+				<div>
+					<Button size="sm" onclick={() => list.loadMore()}>{ru.common.retry}</Button>
+				</div>
+			{:else if list.rows.length < list.total}
 				<div>
 					<Button size="sm" busy={list.loading} onclick={() => list.loadMore()}>{t.more}</Button>
 				</div>

@@ -74,10 +74,38 @@ const partsWith = (add: OrderPartsState['add']): OrderPartsState => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	api.listStock.mockReset();
 	context.points[1]!.archived = false;
 });
 
 describe('StockPickDialog', () => {
+	it('модель, похожая на код шкафа, ищется как текст', async () => {
+		api.listStock.mockResolvedValue({ items: [item()], total: 1 });
+		render(Harness, { parts: partsWith(vi.fn()) });
+		await screen.findByRole('button', { name: /Дисплей/ });
+		await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск по складу' }), 'A12');
+		await waitFor(() => expect(api.listStock.mock.lastCall?.[0]).toMatchObject({ query: 'A12' }));
+		expect(api.listStock.mock.lastCall?.[0]).toMatchObject({ as_text: true });
+	});
+
+	it('сбой следующей страницы виден и повторяется', async () => {
+		api.listStock
+			.mockResolvedValueOnce({ items: [item()], total: 2 })
+			.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null))
+			.mockResolvedValueOnce({
+				items: [item({ id: 6, name: 'Шлейф', display_name: 'Шлейф' })],
+				total: 2
+			});
+		render(Harness, { parts: partsWith(vi.fn()) });
+		await userEvent.click(await screen.findByRole('button', { name: 'Показать ещё' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Склад не удалось загрузить');
+		expect(screen.getByRole('button', { name: /Дисплей/ })).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByRole('button', { name: /Шлейф/ })).toBeVisible();
+		expect(api.listStock.mock.calls.map(([q]) => q.offset)).toEqual([0, 1, 1]);
+	});
+
 	it('не списывает три штуки при вводе 30 и Ctrl+Enter', async () => {
 		const ui = userEvent.setup();
 		const add = vi.fn().mockResolvedValue(undefined);
