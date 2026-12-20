@@ -528,3 +528,29 @@ test('обрыв дозагрузки сохраняет журнал и сво�
 	await expect(summary).toBeHidden();
 	await expect(rows).toHaveCount(0);
 });
+
+test('Смена вкладки не перечитывает кассу', async ({ page }) => {
+	await login(page);
+	await page.goto('/cash?p=all');
+	await expect(page.getByRole('region', { name: 'Остатки за период' })).toBeVisible();
+	const reads: URL[] = [];
+	page.on('request', (req) => {
+		const url = new URL(req.url());
+		if (req.method() === 'GET' && url.pathname === '/api/v1/cash') reads.push(url);
+	});
+	for (const name of ['По способам', 'По точкам', 'Журнал']) {
+		const tab = page.getByRole('tab', { name });
+		await tab.click();
+		await expect(tab).toHaveAttribute('aria-selected', 'true');
+	}
+	expect(reads).toHaveLength(0);
+	await page.getByRole('button', { name: 'Фильтры' }).click();
+	const changed = page.waitForResponse((response) => {
+		const url = new URL(response.url());
+		return url.pathname === '/api/v1/cash' && url.searchParams.get('method') === 'card';
+	});
+	await choose(page, 'Способ оплаты', 'Карта');
+	await changed;
+	await expect(page.getByRole('region', { name: 'Остатки за период' })).toBeVisible();
+	expect(reads).toHaveLength(1);
+});

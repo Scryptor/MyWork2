@@ -18,6 +18,7 @@
 	import { errorReason } from '#lib/api/client.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { createPagedList } from '#lib/app/paged-list.svelte.js';
+	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { formatFull, isoDay } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
@@ -78,7 +79,24 @@
 			if (pending === next) pending = null;
 		});
 	}
+	const filter = createListFilter({
+		query: () => view.search ?? '',
+		send: (q) => navigate((v) => ({ ...v, search: q || undefined }), true)
+	});
+	function change(fn: (v: CashView) => CashView) {
+		filter.cancel();
+		navigate((v) => fn({ ...v, search: filter.text || undefined }));
+	}
+	function clearSearch() {
+		filter.cancel();
+		filter.text = '';
+	}
+	function reset() {
+		clearSearch();
+		navigate(clearFilters);
+	}
 	function drill(tab: Tab, value: string) {
+		clearSearch();
 		navigate((v) => {
 			const next = clearFilters(v);
 			switch (tab) {
@@ -114,11 +132,11 @@
 	const failed = $derived(!!list.error && (denied || list.rows.length === 0));
 	const book = $derived(access.view && !reversed && loadedKey === key && !failed ? loaded : null);
 	$effect(() => {
-		const request = query;
+		void key;
 		if (!access.view || reversed) return;
 		untrack(() => {
 			loaded = null;
-			list.load(request);
+			list.load(query);
 		});
 	});
 	$effect(() => () => list.dispose());
@@ -225,7 +243,7 @@
 				to={view.to}
 				{today}
 				title="Период кассы"
-				onchange={(period, from, to) => navigate((v) => ({ ...v, period, from, to }))}
+				onchange={(period, from, to) => change((v) => ({ ...v, period, from, to }))}
 			/>
 			<div class="point">
 				<Select
@@ -234,7 +252,7 @@
 					bind:value={
 						() => (view.point === null ? 'all' : String(view.point)),
 						(value) =>
-							navigate((v) => ({ ...v, point: !value || value === 'all' ? null : Number(value) }))
+							change((v) => ({ ...v, point: !value || value === 'all' ? null : Number(value) }))
 					}
 				/>
 			</div>
@@ -286,10 +304,10 @@
 			{/if}
 			<Tabs
 				items={tabItems}
-				bind:value={() => view.tab, (tab) => navigate((v) => ({ ...v, tab: tab as Tab }))}
+				bind:value={() => view.tab, (tab) => change((v) => ({ ...v, tab: tab as Tab }))}
 			/>
 			{#if view.tab === 'journal'}
-				<Filters {view} {book} onchange={navigate} />
+				<Filters {view} {book} {filter} onchange={change} onreset={reset} />
 			{/if}
 			{#if failed && list.error}
 				<Callout tone="danger" title="Не удалось обновить кассу"

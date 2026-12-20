@@ -10,6 +10,13 @@ import {
 
 describe('Касса мастерской', () => {
 	const today = '2026-12-17';
+	it('адрес хранит пробелы, запрос убирает их по краям', () => {
+		const view = viewFromSearch(new URLSearchParams({ q: 'иван ' }), null);
+		expect(view.search).toBe('иван ');
+		expect(new URLSearchParams(viewToSearch(view)).get('q')).toBe('иван ');
+		expect(bookQuery(view, today).search).toBe('иван');
+		expect(bookQuery({ ...view, search: '   ' }, today)).not.toHaveProperty('search');
+	});
 	it('берёт месяц и точку рабочего места, различает сеть и кассу без точки', () => {
 		const read = (s: string) => viewFromSearch(new URLSearchParams(s), 7);
 		expect(bookQuery(read(''), today)).toEqual({ from: '2026-12-01', to: today, point_id: 7 });

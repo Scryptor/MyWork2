@@ -68,7 +68,7 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>, fallback: number
 		kind: (Object.keys(kinds) as CashKind[]).find((k) => k === p.get('kind')),
 		category: p.get('category') ?? undefined,
 		employee: p.get('employee') ?? undefined,
-		search: p.get('q')?.trim() || undefined
+		search: p.get('q') || undefined
 	};
 }
 
@@ -84,7 +84,7 @@ export function viewToSearch(v: CashView): string {
 	for (const key of ['category', 'employee', 'kind', 'method'] as const) {
 		if (v[key] !== undefined) p.set(key, v[key]);
 	}
-	if (v.search?.trim()) p.set('q', v.search.trim());
+	if (v.search) p.set('q', v.search);
 	return p.toString();
 }
 
@@ -97,7 +97,7 @@ export function bookQuery(v: CashView, today: string): CashFilter {
 	if (v.tab === 'journal') {
 		if (v.method) query.method = v.method;
 		if (v.kind) query.kind = v.kind;
-		if (v.search) query.search = v.search;
+		if (v.search?.trim()) query.search = v.search.trim();
 		if (v.category !== undefined) query.category = v.category;
 		if (v.employee !== undefined) query.employee = v.employee;
 	}

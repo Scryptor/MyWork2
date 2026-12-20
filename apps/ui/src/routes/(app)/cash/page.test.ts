@@ -16,8 +16,16 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 		activePoints: []
 	}
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/cash') } }));
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$app/state', async () => {
+	const { SvelteURL } = await import('svelte/reactivity');
+	const url = new SvelteURL('http://localhost/cash');
+	goto.mockImplementation(async (target: string) => {
+		url.href = new URL(target, url).href;
+	});
+	return { page: { url } };
+});
 
 function book(id: number): CashBook {
 	const totals = { opening: 0, income: 200, expense: 0, transfer: 0, adjustment: 0, closing: 200 };
@@ -60,6 +68,28 @@ function book(id: number): CashBook {
 		]
 	};
 }
+
+it('смена вкладок сохраняет загруженные страницы, фильтр журнала меняет запрос', async () => {
+	cashBook
+		.mockReset()
+		.mockResolvedValueOnce(book(1))
+		.mockResolvedValueOnce(book(2))
+		.mockResolvedValue(book(3));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await fireEvent.click(await screen.findByRole('button', { name: /^Показать ещё/ }));
+	await screen.findByText('Операция 2');
+	for (const name of ['По способам', 'По точкам', 'Журнал'])
+		await fireEvent.click(screen.getByRole('tab', { name }));
+	expect(cashBook).toHaveBeenCalledTimes(2);
+	expect(screen.getByText('Операция 2')).toBeVisible();
+	const field = screen.getByRole('searchbox', { name: 'Поиск по кассе' });
+	await fireEvent.input(field, { target: { value: 'иванов ' } });
+	await fireEvent.click(screen.getByRole('tab', { name: 'По способам' }));
+	expect(cashBook).toHaveBeenCalledTimes(2);
+	await fireEvent.click(screen.getByRole('tab', { name: 'Журнал' }));
+	expect(cashBook.mock.calls[2]![0]).toMatchObject({ offset: 0, search: 'иванов' });
+	expect(screen.getByRole('searchbox', { name: 'Поиск по кассе' })).toHaveValue('иванов ');
+});
 
 it.each([0, 403])(
 	'ошибка %i при подгрузке журнала определяет, что показать и какую страницу повторить',

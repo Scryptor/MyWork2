@@ -1,21 +1,27 @@
 <script lang="ts">
 	import type { CashBook } from '$api/CashBook';
 	import type { CashKind } from '$api/CashKind';
-	import { untrack } from 'svelte';
+	import type { createListFilter } from '#lib/app/list-filter.svelte.js';
+	import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { formatMoney } from '#lib/format/money.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Kbd from '#lib/ui/Kbd.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
-	import { kinds, methods, clearFilters, type CashView } from './view.js';
+	import { kinds, methods, type CashView } from './view.js';
 	let {
 		view,
 		book,
+		filter,
+		onreset,
 		onchange
 	}: {
 		view: CashView;
 		book: CashBook | null;
-		onchange: (change: (v: CashView) => CashView, replace?: boolean) => void;
+		filter: ReturnType<typeof createListFilter>;
+		onreset: () => void;
+		onchange: (change: (v: CashView) => CashView) => void;
 	} = $props();
 	let extra = $state<boolean | null>(null);
 	const active = $derived(
@@ -24,28 +30,9 @@
 			view.category !== undefined ||
 			view.employee !== undefined
 	);
-	let search = $state('');
-	let timer: ReturnType<typeof setTimeout>;
-	$effect(() => {
-		const value = view.search ?? '';
-		untrack(() => {
-			if (search.trim() !== value) {
-				clearTimeout(timer);
-				search = value;
-			}
-		});
-	});
-	$effect(() => () => clearTimeout(timer));
-	function find(s: string) {
-		search = s;
-		clearTimeout(timer);
-		timer = setTimeout(() => onchange((v) => ({ ...v, search: s.trim() || undefined }), true), 220);
-	}
 	function reset() {
-		clearTimeout(timer);
-		search = '';
 		extra = false;
-		onchange(clearFilters);
+		onreset();
 	}
 	const kindItems = [
 		{ value: 'all', label: 'Все операции' },
@@ -78,21 +65,27 @@
 			type="search"
 			ariaLabel="Поиск по кассе"
 			placeholder="Клиент, № заказа, примечание"
-			bind:value={() => search, find}
-		/>
+			autocomplete="off"
+			bind:value={filter.text}
+			bind:ref={filter.ref}
+			focusShortcut={workspaceKeys.value.filter}
+			oninput={filter.typed}
+		>
+			{#snippet suffix()}<Kbd shortcut={workspaceKeys.value.filter} />{/snippet}
+		</TextInput>
 	</div>
 	<Button
 		icon={SlidersHorizontal}
 		aria-expanded={extra ?? active}
 		onclick={() => (extra = !(extra ?? active))}>Фильтры{active ? ' · включены' : ''}</Button
 	>
-	{#if active || search}
+	{#if active || filter.text.trim()}
 		<Button variant="ghost" onclick={reset}>Сбросить фильтры</Button>
 	{/if}
 	{#if book}
 		<span class="count"
 			>Операций <strong class="num">{book.total}</strong>
-			{#if active || view.search}
+			{#if active || view.search?.trim()}
 				· Изменение по выборке <strong class="num">{formatMoney(book.selected.closing)}</strong
 				>{/if}</span
 		>
