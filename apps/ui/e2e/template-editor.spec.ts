@@ -625,26 +625,34 @@ test.describe('own Typst code', () => {
 		await expect(pageImage(page)).toBeVisible();
 	});
 
-	test('a block turns into Typst code and back with undo', async ({ page }, info) => {
-		await openEditor(page, info);
-		const menu = blocks(page)
-			.getByRole('button', { name: /^Действия: Текст · / })
-			.first();
-		const label = (await menu.getAttribute('aria-label'))!.replace(/^Действия: /, '');
-		await menu.click();
-		await page.getByRole('menuitem', { name: 'Свой Typst-код', exact: true }).click();
-		await expect(
-			props(page).getByRole('heading', { name: 'Typst-код', exact: true })
-		).toBeVisible();
-		await expect(code(page)).toHaveValue(/v\("/);
-		await expect(item(page, label)).toHaveCount(0);
+	for (const selected of ['Страница', 'Текст']) {
+		test(`отмена преобразования в Typst-код возвращает выбор «${selected}»`, async ({
+			page
+		}, info) => {
+			await openEditor(page, info);
+			const menu = blocks(page)
+				.getByRole('button', { name: /^Действия: Текст · / })
+				.first();
+			const label = (await menu.getAttribute('aria-label'))!.replace(/^Действия: /, '');
+			if (selected === 'Текст') await item(page, label).click();
+			const previous = item(page, selected === 'Текст' ? label : selected);
+			await expect(previous).toHaveAttribute('aria-pressed', 'true');
+			await menu.click();
+			await page.getByRole('menuitem', { name: 'Свой Typst-код', exact: true }).click();
+			await expect(
+				props(page).getByRole('heading', { name: 'Typst-код', exact: true })
+			).toBeVisible();
+			await expect(code(page)).toHaveValue(/v\("/);
+			await expect(item(page, label)).toHaveCount(0);
 
-		// Out of the field: the key is the editor's, not the field's own undo.
-		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
-		await page.keyboard.press('ControlOrMeta+z');
-		await expect(props(page).getByRole('heading', { name: 'Текст', exact: true })).toBeVisible();
-		await expect(item(page, label)).toBeVisible();
-	});
+			// Out of the field: the key is the editor's, not the field's own undo.
+			await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+			await page.keyboard.press('ControlOrMeta+z');
+			await expect(props(page).getByRole('heading', { name: selected, exact: true })).toBeVisible();
+			await expect(item(page, label)).toBeVisible();
+			await expect(previous).toHaveAttribute('aria-pressed', 'true');
+		});
+	}
 
 	test('badges insert code at the caret', async ({ page }, info) => {
 		await openEditor(page, info);

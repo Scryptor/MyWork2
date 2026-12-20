@@ -9,8 +9,10 @@ test('браузер открывает значки вкладки и дома�
 	await page.goto('/orders');
 	const tab = page.locator('link[rel="icon"]');
 	const home = page.locator('link[rel="apple-touch-icon"]');
-	await expect(tab).toHaveAttribute('href', '/mywork-192.png');
-	await expect(home).toHaveAttribute('href', '/mywork-192.png');
+	// При запуске SvelteKit заменяет относительные адреса значков на абсолютные.
+	const icon = new URL('/mywork-192.png', page.url()).href;
+	await expect(tab).toHaveJSProperty('href', icon);
+	await expect(home).toHaveJSProperty('href', icon);
 
 	// Для отсутствующего файла сервер может вернуть HTML со статусом 200.
 	for (const src of ['/favicon.ico', '/mywork-192.png', '/mywork-512.png']) {
