@@ -90,13 +90,21 @@
 		errors = {};
 		try {
 			await editor.flush();
-			await deleteRole(rec.id, editor.record.version);
+			await editor.run(
+				async (version) => {
+					await deleteRole(rec.id, version);
+					return editor.record;
+				},
+				{ expectedVersion: editor.record.version }
+			);
 			toast.show({ message: t.deleted });
 			ondeleted(rec.id);
 			open = false;
 		} catch (e) {
-			errors = { delete: userFailure(e) };
-			toast.show({ message: t.failed(userFailure(e)), tone: 'danger' });
+			const message =
+				e instanceof ApiError && e.body?.current_version != null ? t.deleteChanged : userFailure(e);
+			errors = { delete: message };
+			toast.show({ message: t.failed(message), tone: 'danger' });
 		}
 	}
 

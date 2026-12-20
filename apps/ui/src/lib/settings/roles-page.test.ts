@@ -201,6 +201,41 @@ describe('«Роли»', () => {
 		);
 	});
 
+	it('после конфликта удаления роль перечитывается, удаление подтверждают заново', async () => {
+		api.deleteRole
+			.mockRejectedValueOnce(
+				new ApiError(409, 'conflict', 'Версия устарела', {
+					code: 'conflict',
+					message: 'Версия устарела',
+					fields: [],
+					current_version: 2,
+					permission: null,
+					retry_after_secs: null,
+					diagnostics: []
+				})
+			)
+			.mockResolvedValueOnce(undefined);
+		const ui = userEvent.setup();
+		render(Page);
+		const dialog = await open(ui, 'Пустая');
+		api.listRoles.mockResolvedValue([role(3, 'Курьер', [], 2)]);
+		const remove = async () => {
+			await ui.click(within(dialog).getByRole('button', { name: 'Удалить роль' }));
+			await ui.click(
+				within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Удалить' })
+			);
+		};
+		await remove();
+		await waitFor(() =>
+			expect(within(dialog).getByRole('textbox', { name: 'Название' })).toHaveValue('Курьер')
+		);
+		expect(within(dialog).getByRole('alert')).toHaveTextContent(/роль изменил/i);
+		expect(api.deleteRole).toHaveBeenCalledExactlyOnceWith(3, 1);
+		await remove();
+		await waitFor(() => expect(api.deleteRole).toHaveBeenLastCalledWith(3, 2));
+		expect(api.deleteRole).toHaveBeenCalledTimes(2);
+	});
+
 	it('adds a role with a name and ticked rights', async () => {
 		api.createRole.mockResolvedValue(role(9, 'Курьер', ['orders_edit', 'clients_view']));
 		const ui = userEvent.setup();
