@@ -479,6 +479,84 @@ fn the_relay_does_not_serve_remote_pages_or_cookies_as_local_content() {
 }
 
 #[tokio::test]
+async fn relay_shutdown_does_not_wait_for_a_silent_host() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::timeout;
+
+    let dir = tempfile::tempdir().unwrap();
+    let identity = tls::identity(dir.path()).unwrap();
+    let host = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = Peer {
+        vps: None,
+        address: host.local_addr().unwrap().to_string(),
+        pin: identity.pin,
+    };
+    let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = local.local_addr().unwrap();
+    let ui = dir.path().to_owned();
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        relay::serve(local, &ui, peer, done, Duration::from_millis(300)).await
+    });
+    let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "POST /api/v1/orders/1/files HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/octet-stream\r\nContent-Length: 1\r\n\r\nx"
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    let _silent_host = timeout(Duration::from_secs(3), async {
+        let (socket, _) = host.accept().await.unwrap();
+        let mut tls = identity.acceptor.accept(socket).await.unwrap();
+        let mut bytes = vec![];
+        while !bytes.ends_with(b"\r\n\r\nx") {
+            bytes.push(tls.read_u8().await.unwrap());
+        }
+        assert!(bytes.starts_with(b"POST /api/v1/orders/1/files "));
+        tls
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    timeout(Duration::from_secs(3), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn response_body_fails_when_the_host_falls_silent() {
+    use axum::body::{Body, Bytes, to_bytes};
+    use futures_util::{StreamExt, stream};
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+
+    let silence = Duration::from_millis(250);
+    let block = || Ok::<_, std::io::Error>(Bytes::from_static(b"x"));
+    let paused = Body::from_stream(stream::iter([block()]).chain(stream::pending()));
+    let mut data = relay::limit_silence(paused, silence).into_data_stream();
+    assert_eq!(data.next().await.unwrap().unwrap(), "x");
+    // Задержка до следующего чтения самим окном не расходует срок ответа хоста.
+    sleep(silence).await;
+    assert!(futures_util::poll!(data.next()).is_pending());
+    let (error, events) =
+        crate::support::capture(timeout(Duration::from_secs(3), data.next())).await;
+    assert!(error.unwrap().unwrap().is_err());
+    assert!(events.contains("Передача данных"), "{events}");
+
+    let steady = Body::from_stream(stream::iter(0..5).then(move |_| async move {
+        sleep(Duration::from_millis(100)).await;
+        block()
+    }));
+    assert_eq!(
+        to_bytes(relay::limit_silence(steady, silence), 16)
+            .await
+            .unwrap(),
+        "xxxxx"
+    );
+}
+
+#[tokio::test]
 async fn tls_is_stable_across_restarts_and_the_pinned_client_rejects_a_different_host() {
     let dir = tempfile::tempdir().unwrap();
     let first = tls::identity(dir.path()).unwrap();
@@ -616,7 +694,9 @@ async fn host_needs_an_account_and_the_same_database_always_requires_sign_in_ove
         let (stop, done) = tokio::sync::oneshot::channel();
         let local_peer = peer.clone();
         let ui = dir.path().to_owned();
-        let server = tokio::spawn(async move { relay::serve(local, &ui, local_peer, done).await });
+        let server = tokio::spawn(async move {
+            relay::serve(local, &ui, local_peer, done, mw_api::REQUEST_TIMEOUT).await
+        });
         let mut req = format!("ws://{address}{events}")
             .into_client_request()
             .unwrap();
@@ -1320,7 +1400,9 @@ async fn stock_load_through_tls_workstation_respects_permissions_and_body_limits
         let base = format!("http://{}/api/v1/stock/load", local.local_addr().unwrap());
         let (stop, done) = tokio::sync::oneshot::channel();
         let ui = dir.path().to_owned();
-        let server = tokio::spawn(async move { relay::serve(local, &ui, peer, done).await });
+        let server = tokio::spawn(async move {
+            relay::serve(local, &ui, peer, done, mw_api::REQUEST_TIMEOUT).await
+        });
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let client = reqwest::Client::builder()
             .no_proxy()

@@ -97,8 +97,9 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
         })?;
         let ui = ui_dir.to_owned();
         let (stop, stopped) = oneshot::channel::<()>();
-        let serving =
-            tokio::spawn(async move { network::relay::serve(listener, &ui, peer, stopped).await });
+        let serving = tokio::spawn(async move {
+            network::relay::serve(listener, &ui, peer, stopped, mw_api::REQUEST_TIMEOUT).await
+        });
         return Ok(Running {
             url: format!("http://{addr}/"),
             network,

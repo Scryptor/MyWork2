@@ -7,6 +7,8 @@ use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -155,6 +157,63 @@ pub(super) async fn send(peer: &Peer, req: Request) -> Result<Response, String> 
     }
 }
 
+struct HostBody {
+    body: Body,
+    silence: Duration,
+    waiting: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl hyper::body::Body for HostBody {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        if frame.is_ready() {
+            this.waiting = None;
+            return frame;
+        }
+        // Пока окно не запросило следующий блок, медленное чтение простоем не считается.
+        let timer = this
+            .waiting
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(this.silence)));
+        if timer.as_mut().poll(cx).is_pending() {
+            return Poll::Pending;
+        }
+        this.body = Body::empty();
+        crate::support::network(
+            true,
+            format!(
+                "Передача данных от мастерской остановилась · лимит {} мс",
+                this.silence.as_millis()
+            ),
+        );
+        Poll::Ready(Some(Err(axum::Error::new(std::io::Error::from(
+            std::io::ErrorKind::TimedOut,
+        )))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+pub(super) fn limit_silence(body: Body, silence: Duration) -> Body {
+    Body::new(HostBody {
+        body,
+        silence,
+        waiting: None,
+    })
+}
+
 async fn send_stream(
     peer: &Peer,
     mut req: Request,
@@ -229,7 +288,14 @@ async fn send_stream(
         return Err(INVALID.into());
     }
     *response.headers_mut() = response_headers(response.headers(), switching);
-    Ok(response.map(Body::new))
+    Ok(response.map(|body| {
+        let body = Body::new(body);
+        if switching {
+            body
+        } else {
+            limit_silence(body, HOST_SILENCE)
+        }
+    }))
 }
 
 /// Проверяется после закрепления и при каждом открытии интерфейса. Запрещён автоматический
@@ -454,21 +520,36 @@ pub(crate) async fn serve(
     ui_dir: &Path,
     peer: Peer,
     stop: oneshot::Receiver<()>,
+    grace: Duration,
 ) -> Result<(), mw_server::ServerError> {
     let handler = axum::routing::any(move |req| forward(peer.clone(), req));
     let router = mw_api::workstation_router(ui_dir, handler);
-    axum::serve(
+    let (signalled, on_signal) = oneshot::channel();
+    let serving = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
+    .with_graceful_shutdown(async move {
         let _ = stop.await;
+        let _ = signalled.send(());
     })
-    .await
-    .map_err(|source| mw_server::ServerError::Io {
-        context: "Не удалось запустить рабочее место".into(),
-        source,
-    })
+    .into_future();
+    let deadline = async move {
+        match on_signal.await {
+            Ok(()) => tokio::time::sleep(grace).await,
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        served = serving => served.map_err(|source| mw_server::ServerError::Io {
+            context: "Не удалось запустить рабочее место".into(),
+            source,
+        }),
+        () = deadline => {
+            tracing::warn!("Запросы рабочего места не завершились за {} мс после сигнала остановки", grace.as_millis());
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
