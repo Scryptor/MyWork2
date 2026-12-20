@@ -877,3 +877,19 @@ test('журнал сохраняет отказ записи удалённог
 	await save.click();
 	expect(await readFile(await (await downloading).path(), 'utf8')).toBe(text);
 });
+
+test('историю и статусы можно повторно загрузить после обрыва', async ({ page, request }) => {
+	const order = await createOrder(request, { model: uniq('Проверка истории') });
+	await page.route(`**/api/v1/orders/${order.id}/history?*`, (route) => route.abort(), {
+		times: 1
+	});
+	await openCard(page, order.id);
+	const card = cardOf(page);
+	await expect(card.getByRole('button', { name: 'Повторить загрузку статусов' })).toBeVisible();
+	await card.getByRole('button', { name: 'Повторить загрузку истории' }).click();
+	for (const name of ['Статусы и сроки', 'История изменений']) {
+		const region = regionOf(page, name);
+		await expect(region).toContainText(`Заказ № ${order.id} принят`);
+		await expect(region).not.toContainText('Историю не удалось загрузить');
+	}
+});

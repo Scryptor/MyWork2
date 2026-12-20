@@ -61,3 +61,15 @@ it('asks the journal again when a part action asks for it, though the version is
 	expect(await screen.findByText('Списано со склада: Дисплей × 2')).toBeInTheDocument();
 	expect(api.orderHistory).toHaveBeenCalledTimes(2);
 });
+
+it('после сбоя история загружается по кнопке «Повторить»', async () => {
+	api.orderHistory
+		.mockRejectedValueOnce(new Error())
+		.mockResolvedValueOnce({ items: [entry(4, 'Принят в работу')], total: 1 });
+	render(Harness);
+	await screen.findByText('Историю не удалось загрузить');
+	await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	expect(await screen.findByText('Принят в работу')).toBeVisible();
+	expect(screen.queryByText('Историю не удалось загрузить')).toBeNull();
+	expect(api.orderHistory).toHaveBeenCalledTimes(2);
+});

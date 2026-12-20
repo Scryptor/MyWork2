@@ -3,7 +3,13 @@
 	import type { OrderComment } from '$api/OrderComment';
 	import { errorMessage } from '#lib/api/client.js';
 	import { orderComments } from '#lib/api/orders.js';
-	import { createPagedList, type Paged, type PagedList } from '#lib/app/paged-list.svelte.js';
+	import { watchListChanges } from '#lib/api/order-events.js';
+	import {
+		createPagedList,
+		PAGE_SIZE,
+		type Paged,
+		type PagedList
+	} from '#lib/app/paged-list.svelte.js';
 	import { formatFull } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import {
@@ -23,15 +29,28 @@
 	const feed: PagedList<OrderComment, Paged> = createPagedList(async (query, signal) => {
 		const shown = query.offset ?? 0;
 		const cursor = shown ? feed.rows.at(-1)?.id : undefined;
+		// В фоне перечитываем уже раскрытую ленту. Оставляем размер меньше страницы,
+		// чтобы общий список не запросил продолжение по смещению вместо курсора.
+		const size =
+			shown === 0 && !feed.loading
+				? Math.min(PAGE_SIZE - 1, Math.max(previewSize, feed.rows.length))
+				: previewSize;
 		// Одна дополнительная строка показывает, есть ли продолжение именно за этим курсором.
-		const page = await orderComments(orderId, previewSize + 1, cursor, signal);
-		return { items: page.items.slice(0, previewSize), total: shown + page.items.length };
+		const page = await orderComments(orderId, size + 1, cursor, signal);
+		return { items: page.items.slice(0, size), total: shown + page.items.length };
 	});
 	const draft = $derived(commentDraft(orderId));
 	const sending = $derived(!!draft?.pending);
 	$effect(() => {
 		latestCommentId(orderId);
 		untrack(() => feed.load({}));
+	});
+	$effect(() => {
+		const stop = watchListChanges('order', () => feed.refresh());
+		return () => {
+			stop();
+			feed.dispose();
+		};
 	});
 </script>
 

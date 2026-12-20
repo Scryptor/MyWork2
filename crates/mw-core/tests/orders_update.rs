@@ -1645,3 +1645,24 @@ async fn saved_discount_above_price_counts_as_full_discount() -> Result<(), Core
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn order_comment_notifies_subscribers() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let actor = admin();
+        let order = c.create_order(&actor, sample_new_order()).await?;
+        let mut changes = c.subscribe_order_updates(&actor);
+        let comment = mw_core::NewOrderComment {
+            body: "Заказали запчасти".to_owned(),
+            request_key: "notify-once".to_owned(),
+        };
+        c.add_order_comment(&actor, order.id, comment.clone())
+            .await?;
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        c.add_order_comment(&actor, order.id, comment).await?;
+        assert!(!changes.has_changed().unwrap());
+    }
+    Ok(())
+}

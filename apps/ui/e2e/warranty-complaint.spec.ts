@@ -166,13 +166,8 @@ for (const price of [0, 500]) {
 	});
 }
 
-test('старая жалоба до обновления остаётся в своей карточке, ссылка ждёт журнал', async ({
-	page,
-	request
-}) => {
-	const order = await createOrder(request, { model: uniq('До обновления') });
-	const text = uniq('Снова гаснет');
-	await page.route(`**/api/v1/orders/${order.id}/warranty-cases`, (route) =>
+async function showOldCases(page: Page, id: number, text: string) {
+	await page.route(`**/api/v1/orders/${id}/warranty-cases`, (route) =>
 		route.fulfill({
 			json: [
 				{
@@ -194,6 +189,15 @@ test('старая жалоба до обновления остаётся в с
 			]
 		})
 	);
+}
+
+test('старая жалоба до обновления остаётся в своей карточке, ссылка ждёт журнал', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('До обновления') });
+	const text = uniq('Снова гаснет');
+	await showOldCases(page, order.id, text);
 	await page.goto(`/orders?q=${encodeURIComponent(order.model)}&chips=all`);
 	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
 	const panel = panelOf(page, order.id);
@@ -465,4 +469,18 @@ test('Приёмщик сверяет изменения исходного за
 	expect(second.malfunction).toBe('Выключается сам');
 	expect(second.device?.related_order_id).toBe(first.id);
 	await expect(page).toHaveURL(new RegExp(`/orders/${second.id}$`));
+});
+
+test('переход к гарантиям в карточке не добавляет лишний шаг назад', async ({ page, request }) => {
+	const model = uniq('Back');
+	const order = await createOrder(request, { model });
+	await showOldCases(page, order.id, uniq('Снова гаснет'));
+	await page.goto(`/orders?q=${model}&chips=all`);
+	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
+	await panelOf(page, order.id).getByRole('button', { name: 'Открыть карточку' }).click();
+	const card = page.getByRole('main');
+	await allCases(card).click();
+	await expect(casesOf(page)).toBeInViewport();
+	await card.getByRole('button', { name: 'Назад', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/orders\\?q=${model}`));
 });

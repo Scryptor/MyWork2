@@ -7,6 +7,7 @@
 	import { orderHistory } from '#lib/api/orders.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import Button from '#lib/ui/Button.svelte';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Timeline from '#lib/ui/Timeline.svelte';
 	import { historyItems } from './history.js';
@@ -30,11 +31,13 @@
 
 	let entries = $state.raw<AuditEntry[] | null>(null);
 	let failed = $state(false);
+	let attempt = $state(0);
 
 	$effect(() => {
 		const id = orderId;
 		void version;
 		void refresh;
+		void attempt;
 		latestCommentId(id);
 		let current = true;
 		orderHistory(id, { limit: LIMIT }).then(
@@ -59,7 +62,9 @@
 	meta={failed ? ru.order.historyFailed : undefined}
 	expanded
 >
-	{#if entries}
+	{#if failed}
+		<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button>
+	{:else if entries}
 		<Timeline
 			items={historyItems(entries)}
 			now={serverClock.now()}

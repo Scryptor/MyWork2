@@ -136,6 +136,7 @@ impl Core {
         )
         .await?;
         tx.commit().await?;
+        self.order_updates.send_replace(());
         Ok(row.into())
     }
 }

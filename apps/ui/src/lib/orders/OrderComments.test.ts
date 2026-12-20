@@ -10,6 +10,9 @@ vi.mock('#lib/api/orders.js', () => ({
 	orderComments: vi.fn()
 }));
 
+const changes = vi.hoisted(() => ({ subscribe: vi.fn(), stop: vi.fn() }));
+vi.mock('#lib/api/order-events.js', () => ({ watchListChanges: changes.subscribe }));
+
 const entry = {
 	id: 8,
 	author_name: 'Мастер',
@@ -20,7 +23,42 @@ const entry = {
 beforeEach(() => {
 	resetSession();
 	vi.resetAllMocks();
+	changes.subscribe.mockReturnValue(changes.stop);
 	vi.mocked(orderComments).mockResolvedValue({ items: [], total: 0 });
+});
+
+it('показывает комментарий коллеги в открытом заказе и снимает подписку при закрытии', async () => {
+	vi.mocked(orderComments).mockResolvedValueOnce({ items: [entry], total: 1 });
+	const view = render(OrderComments, { orderId: 19, canPost: true });
+	await screen.findByText(entry.body);
+	await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Мой черновик' } });
+	expect(changes.subscribe).toHaveBeenCalledExactlyOnceWith('order', expect.any(Function));
+	const added = { ...entry, id: 9, body: 'Плата готова' };
+	vi.mocked(orderComments).mockResolvedValueOnce({ items: [added, entry], total: 2 });
+	changes.subscribe.mock.calls[0]?.[1]();
+	expect(await screen.findByText(added.body)).toBeVisible();
+	expect(screen.getByRole('textbox')).toHaveValue('Мой черновик');
+	view.unmount();
+	expect(changes.stop).toHaveBeenCalledOnce();
+});
+
+it('обновление не сворачивает раскрытую ленту', async () => {
+	const page = [6, 5, 4, 3, 2, 1].map((id) => ({ ...entry, id, body: `Запись ${id}` }));
+	vi.mocked(orderComments).mockImplementation(async (_orderId, limit, beforeId) => ({
+		items: page.filter((note) => beforeId === undefined || note.id < beforeId).slice(0, limit),
+		total: page.length
+	}));
+	render(OrderComments, { orderId: 21, canPost: false });
+	await fireEvent.click(
+		await screen.findByRole('button', { name: 'Показать более ранние записи' })
+	);
+	await screen.findByText('Запись 1');
+	expect(screen.getAllByRole('listitem')).toHaveLength(6);
+	expect(changes.subscribe).toHaveBeenCalledOnce();
+	changes.subscribe.mock.calls[0]?.[1]();
+	await waitFor(() => expect(orderComments).toHaveBeenCalledTimes(3));
+	expect(orderComments).toHaveBeenLastCalledWith(21, 7, undefined, expect.any(AbortSignal));
+	expect(screen.getAllByRole('listitem')).toHaveLength(6);
 });
 
 it('выход отправляет черновики только по кнопке «Сохранить» и пропускает пустые', async () => {

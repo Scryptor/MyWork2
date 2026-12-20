@@ -468,6 +468,15 @@
 		for (const f of fields) onflashend?.(f);
 	}
 
+	function secretField(f: OrderField): boolean {
+		return f === 'device_password' || (f === 'device_pattern' && !editDevice);
+	}
+
+	function resolveDispute(f: OrderField, choose?: (field: OrderField) => void) {
+		if (secretField(f)) revealed = false;
+		choose?.(f);
+	}
+
 	function asText(f: OrderField, v: unknown): string {
 		if (f === 'pickup_point_id') return typeof v === 'number' ? pointLabel(v) : t.atIntake;
 		if (f === 'storage_cell' && v) {
@@ -477,8 +486,7 @@
 		if (f === 'service_point_id') return typeof v === 'number' ? pointLabel(v) : t.noPoint;
 		if (typeof v === 'boolean') return v ? t.yes : t.no;
 		if (v === null || v === '') return t.empty;
-		if (!revealed && (f === 'device_password' || (f === 'device_pattern' && !editDevice)))
-			return '••••';
+		if (!revealed && secretField(f)) return '••••';
 		if (f === 'master_user_id' && typeof v === 'number') {
 			return masterName(dictionaries.masters, v, String(v));
 		}
@@ -495,9 +503,23 @@
 		<FieldDispute
 			label={LABELS[f] ?? f}
 			theirs={asText(f, c.theirs)}
-			onkeep={f === 'master_user_id' && masterOptions.disabled ? undefined : () => onkeep?.(f)}
-			ontake={() => ontake?.(f)}
-		/>
+			onkeep={f === 'master_user_id' && masterOptions.disabled
+				? undefined
+				: () => resolveDispute(f, onkeep)}
+			ontake={() => resolveDispute(f, ontake)}
+		>
+			{#snippet actions()}
+				{#if secretField(f) && c.theirs}
+					<Button size="sm" onclick={() => (revealed = !revealed)}>
+						{#if f === 'device_pattern'}
+							{revealed ? t.hidePattern : t.showPattern}
+						{:else}
+							{revealed ? ru.fields.hidePassword : ru.fields.showPassword}
+						{/if}
+					</Button>
+				{/if}
+			{/snippet}
+		</FieldDispute>
 	{/if}
 {/snippet}
 

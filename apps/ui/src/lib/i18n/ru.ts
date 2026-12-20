@@ -1777,6 +1777,8 @@ export const ru = {
 		showMore: 'Показать ещё',
 		moreFailed: 'Не удалось загрузить следующие записи',
 		timelineFailed: 'Загрузилась только часть истории статусов',
+		retryStatuses: 'Повторить загрузку статусов',
+		retryHistory: 'Повторить загрузку истории',
 		/** Statuses of a very long journal: only its newest part. */
 		timelineCut: (entries: string) => `Показаны последние ${entries}`,
 		entryForms: ['запись', 'записи', 'записей'],

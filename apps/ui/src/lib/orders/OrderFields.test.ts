@@ -313,6 +313,18 @@ it('в сводке видны устройство и номер, после с
 	expect(screen.queryByText(/пример/)).toBeNull();
 });
 
+it('в карточке пароль с другого компьютера можно показать и скрыть при разрешении спора', async () => {
+	const { ontake } = show(5, 'Борис', true, { device_password: 'пример' }, { editDevice: true });
+	const dispute = screen.getByRole('group', { name: /^Пароль:/ });
+	expect(dispute).toHaveTextContent('Там: ••••');
+	await userEvent.click(within(dispute).getByRole('button', { name: 'Показать пароль' }));
+	expect(dispute).toHaveTextContent('Там: новое');
+	expect(within(dispute).getByRole('button', { name: 'Скрыть пароль' })).toBeVisible();
+	await userEvent.click(within(dispute).getByRole('button', { name: 'Взять новое' }));
+	expect(ontake).toHaveBeenCalledWith('device_password');
+	expect(dispute).toHaveTextContent('Там: ••••');
+});
+
 it('спор о пароле виден и разрешается при закрытых сведениях об устройстве', async () => {
 	const { ontake } = show(5, 'Борис', true, { device_password: 'пример' });
 	expect(screen.getByRole('button', { name: 'Сведения об устройстве' })).toHaveAttribute(

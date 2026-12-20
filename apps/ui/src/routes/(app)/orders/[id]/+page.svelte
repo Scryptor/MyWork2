@@ -370,6 +370,7 @@
 	// На узком экране сначала открываем вкладку. Прямая ссылка может прийти до загрузки заказа.
 	function openWarranty(e: MouseEvent) {
 		if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+		e.preventDefault();
 		warrantyTarget = id;
 	}
 
@@ -475,6 +476,9 @@
 						<Section title={c.statuses} icon={CalendarClock} region>
 							{#if journal.failed}
 								<p class="muted">{t.historyFailed}</p>
+								<Button size="sm" aria-label={c.retryStatuses} onclick={retryTimeline}
+									>{ru.common.retry}</Button
+								>
 							{:else}
 								{#key ed}
 									<OrderStatusTimeline
@@ -543,6 +547,9 @@
 						<Section title={c.changes} icon={History} region>
 							{#if journal.failed}
 								<p class="muted">{t.historyFailed}</p>
+								<Button size="sm" aria-label={c.retryHistory} onclick={retryTimeline}
+									>{ru.common.retry}</Button
+								>
 							{:else}
 								<!-- Только длинный журнал получает фокус для прокрутки клавишами. -->
 								<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
