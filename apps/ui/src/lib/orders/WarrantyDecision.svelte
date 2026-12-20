@@ -4,6 +4,7 @@
 	import { decideWarranty } from '#lib/api/devices.js';
 	import { errorReason } from '#lib/api/client.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { isConflict } from '#lib/app/entity-editor.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -30,18 +31,17 @@
 	const choices: Result[] = ['covered', 'extras', 'rejected', 'no_fault'];
 	const options = choices.map((value) => ({ value, label: t[value] }));
 	const decisionState = $derived(order.device?.warranty_state);
-	const editable = $derived(
-		!readonly &&
-			!!editor &&
-			app.can('orders_edit') &&
-			app.statusById(order.status_id)?.kind !== 'issued'
+	const issued = $derived(
+		app.statusById(editor?.order.status_id ?? order.status_id)?.kind === 'issued'
 	);
+	const editable = $derived(!readonly && !!editor && app.can('orders_edit') && !issued);
 	let open = $state(false);
 	let busy = $state(false);
 	let failure = $state('');
 	let result = $state<Result | null>(null);
 	let conclusion = $state('');
 	let expectedVersion = 0;
+	let previous: Order['device'] = null;
 	async function edit() {
 		const ed = editor;
 		if (!ed || busy || !editable) return;
@@ -57,6 +57,7 @@
 			if (!ref?.warranty_state) return;
 			result = ref.warranty_state === 'pending' ? null : ref.warranty_state;
 			conclusion = ref.conclusion;
+			previous = ref;
 			expectedVersion = ed.order.version;
 			open = true;
 		} catch (e) {
@@ -81,6 +82,27 @@
 			open = false;
 		} catch (e) {
 			failure = errorReason(e);
+			// После 409 редактор перечитывает заказ. Новую версию принимаем только
+			// с пояснением для мастера. Набранное решение само повторно не отправляется.
+			if (
+				isConflict(e) &&
+				ed === editor &&
+				ed.order.id === id &&
+				ed.order.version > expectedVersion
+			) {
+				const fresh = ed.order.device;
+				if (issued) failure = t.warrantyIssued;
+				else if (fresh?.warranty_state) {
+					const changed =
+						previous?.warranty_state !== fresh.warranty_state ||
+						previous.conclusion !== fresh.conclusion;
+					failure = changed
+						? t.warrantyChanged(t[fresh.warranty_state], fresh.conclusion)
+						: t.warrantyCheck;
+					previous = fresh;
+					expectedVersion = ed.order.version;
+				}
+			}
 		} finally {
 			busy = false;
 		}
@@ -126,7 +148,7 @@
 				items={options}
 				bind:value={result}
 				required
-				disabled={busy}
+				disabled={busy || !editable}
 			/>
 			{#if result}<Callout tone="info">{explanation[result]}</Callout>{/if}
 			<Textarea
@@ -146,8 +168,12 @@
 					open = false;
 				}}>{ru.common.cancel}</Button
 			>
-			<Button variant="primary" shortcut="Mod+Enter" {busy} onclick={() => void save()}
-				>Сохранить решение</Button
+			<Button
+				variant="primary"
+				shortcut="Mod+Enter"
+				{busy}
+				disabled={!editable}
+				onclick={() => void save()}>Сохранить решение</Button
 			>
 		{/snippet}
 	</Dialog>

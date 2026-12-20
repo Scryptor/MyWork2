@@ -33,6 +33,7 @@
 	let busy = $state(false);
 	let query = $state('');
 	let note = $state('');
+	let originalNote = $state('');
 	type Mode = 'view' | 'note' | 'choose' | 'preview' | 'move' | 'merge' | 'detach';
 	let mode = $state<Mode>('view');
 	const editable = $derived(!!source.editor && app.can('orders_edit'));
@@ -50,7 +51,7 @@
 		};
 	});
 
-	async function reload() {
+	async function reload(keepNote = false) {
 		busy = true;
 		error = '';
 		try {
@@ -59,18 +60,18 @@
 				return;
 			}
 			history = await deviceHistory(source.id, { client_id: source.clientId }, controller.signal);
-			reset();
+			reset(keepNote);
 		} catch (e) {
 			error = errorReason(e);
 		} finally {
 			busy = false;
 		}
 	}
-	function reset() {
+	function reset(keepNote = false) {
 		target = null;
 		query = '';
 		error = '';
-		mode = 'view';
+		if (!keepNote) mode = 'view';
 	}
 	async function preview(d: DeviceSummary) {
 		busy = true;
@@ -164,7 +165,7 @@
 		{#if error}
 			<Callout tone="danger"
 				>{error}
-				{#snippet actions()}<Button size="sm" onclick={() => void reload()}
+				{#snippet actions()}<Button size="sm" onclick={() => void reload(mode === 'note')}
 						>{ru.common.retry}</Button
 					>{/snippet}
 			</Callout>
@@ -182,6 +183,9 @@
 				{#if d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span>{/if}
 			</div>
 			{#if mode === 'note'}
+				{#if history.note !== originalNote}
+					<Callout tone="warning">{t.noteChanged(history.note)}</Callout>
+				{/if}
 				<Textarea
 					label={t.note}
 					bind:value={note}
@@ -199,6 +203,7 @@
 									variant="ghost"
 									onclick={() => {
 										note = history?.note ?? '';
+										originalNote = note;
 										mode = 'note';
 									}}
 									disabled={busy}>Изменить заметку</Button
