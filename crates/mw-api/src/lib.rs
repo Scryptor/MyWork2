@@ -15,6 +15,7 @@ mod static_ui;
 mod support;
 pub mod support_store;
 mod tickets;
+pub mod transfer;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,7 +49,7 @@ pub use dto::{
     SupportReport, TemplatePreview, VersionParam,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorField};
-pub use middleware::request_timeout;
+pub use middleware::{buffered_upload, request_timeout};
 pub use mw_core::documents::CellStickerRequest;
 pub use state::ApiConfig;
 
@@ -276,20 +277,25 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
     if config.loopback() {
         app = app.layer(from_fn(require_local_host));
     }
-    with_timeout(app, REQUEST_TIMEOUT, config.loopback())
-        .layer(axum::middleware::from_fn_with_state(
-            core.clone(),
-            request_log,
-        ))
-        .with_state(AppState {
-            support,
-            core,
-            config,
-            openapi_json,
-            downloads: Arc::default(),
-            order_tickets: Arc::default(),
-            import: Arc::new(ImportJobs::default()),
-        })
+    with_timeout(
+        app,
+        REQUEST_TIMEOUT,
+        config.loopback(),
+        transfer::TRANSFER_SILENCE,
+    )
+    .layer(axum::middleware::from_fn_with_state(
+        core.clone(),
+        request_log,
+    ))
+    .with_state(AppState {
+        support,
+        core,
+        config,
+        openapi_json,
+        downloads: Arc::default(),
+        order_tickets: Arc::default(),
+        import: Arc::new(ImportJobs::default()),
+    })
 }
 
 /// Рабочее место показывает только установленный интерфейс. Удалённые ответы

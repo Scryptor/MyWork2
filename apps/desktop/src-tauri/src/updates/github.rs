@@ -66,19 +66,18 @@ pub(crate) fn client() -> Result<Client, String> {
         .map_err(|_| OFFLINE.into())
 }
 
-async fn get(
+pub(super) async fn get(
     client: &Client,
     url: &str,
     limit: u64,
-    timeout: Duration,
+    timeout: Option<Duration>,
     mut progress: impl FnMut(u64),
 ) -> Result<Vec<u8>, String> {
-    let mut response = client
-        .get(url)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|_| OFFLINE)?;
+    let mut request = client.get(url);
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    let mut response = request.send().await.map_err(|_| OFFLINE)?;
     if matches!(response.status().as_u16(), 403 | 429) {
         return Err("GitHub ограничил число запросов. Повторите проверку позже.".into());
     }
@@ -102,7 +101,7 @@ async fn get(
 }
 
 pub(crate) async fn json(client: &Client, url: &str, limit: u64) -> Result<Value, String> {
-    let bytes = get(client, url, limit, Duration::from_secs(30), |_| {}).await?;
+    let bytes = get(client, url, limit, Some(Duration::from_secs(30)), |_| {}).await?;
     serde_json::from_slice(&bytes).map_err(|_| BAD.into())
 }
 
@@ -225,14 +224,7 @@ pub(super) async fn check(
 
 impl Package {
     pub async fn download(&self, progress: impl FnMut(u64)) -> Result<Vec<u8>, String> {
-        let bytes = get(
-            &client()?,
-            &self.url,
-            self.size,
-            Duration::from_secs(900),
-            progress,
-        )
-        .await?;
+        let bytes = get(&client()?, &self.url, self.size, None, progress).await?;
         if bytes.len() as u64 != self.size {
             return Err(TOO_BIG.into());
         }

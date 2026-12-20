@@ -1,6 +1,52 @@
 use super::*;
 use serde_json::json;
 
+#[tokio::test]
+async fn slow_package_download_is_limited_only_by_stalls() {
+    use axum::{Router, body::Body};
+    use futures_util::{StreamExt, stream};
+    use std::time::Duration;
+
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    let silence = Duration::from_millis(200);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .read_timeout(silence)
+        .build()
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().fallback(|uri: axum::http::Uri| async move {
+        let block = || Ok::<_, std::io::Error>("x");
+        if uri.path() == "/paused" {
+            return Body::from_stream(stream::iter([block()]).chain(stream::pending()));
+        }
+        Body::from_stream(stream::iter(0..10).then(move |_| async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            block()
+        }))
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let package = github::get(&client, &base, 10, None, |_| {}).await.unwrap();
+    assert_eq!(package, b"xxxxxxxxxx");
+    assert!(
+        github::get(&client, &base, 10, Some(silence), |_| {})
+            .await
+            .is_err()
+    );
+    let paused = format!("{base}/paused");
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            github::get(&client, &paused, 10, None, |_| {})
+        )
+        .await
+        .unwrap()
+        .is_err()
+    );
+    server.abort();
+}
+
 fn entry(tag: &str, preview: bool) -> serde_json::Value {
     json!({"tag_name": tag, "prerelease": preview, "draft": false, "body": "## Что нового\n- Печать",
            "assets": [{"name": "latest.json"}]})

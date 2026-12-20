@@ -9,6 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+http-body = { workspace = true }
 http-body-util = { workspace = true }
 mw-core = { path = "../mw-core" }
 mw-domain = { path = "../mw-domain" }

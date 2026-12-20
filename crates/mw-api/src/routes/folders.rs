@@ -16,7 +16,6 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use mw_core::{CoreError, attachments::OrderFile};
-use std::time::Duration;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
@@ -73,7 +72,7 @@ pub(super) async fn upload(
     mut body: Body,
 ) -> Result<(StatusCode, Json<OrderFile>), ApiError> {
     let mut upload = s.core.start_order_file(&actor, id, &q.name).await?;
-    while let Some(frame) = tokio::time::timeout(Duration::from_secs(60), body.frame())
+    while let Some(frame) = tokio::time::timeout(crate::transfer::TRANSFER_SILENCE, body.frame())
         .await
         .map_err(|_| ApiError::timed_out())?
     {

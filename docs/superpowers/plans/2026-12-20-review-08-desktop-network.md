@@ -137,14 +137,14 @@
 
 **Не менять:** пределы размеров, `DOWNLOADING` и два одновременных приёма фото с телефонов в `crates/mw-core/src/mobile.rs`. Медленный телефон займёт место дольше, остальные получат прежнюю просьбу повторить.
 
-- [ ] Тест: `middleware.rs`, `uploads_are_limited_by_silence_not_by_total_time` — обычный срок 20 мс, простой 200 мс, обработчик читает тело целиком. Шесть блоков с паузой 60 мс дают 200 для `POST` `/api/v1/orders/3/attachments`, `/clients/3/attachments`, `/intake-drafts/k/attachments`, `/stock/3/photos`, `/mobile/photos`, `/stock/load/read` и `PUT /settings/logo`. Замолчавшее тело — 503 `timeout`. `POST /api/v1/orders/3/attachments/x` с теми же блоками — 503. До исправления загрузки получают 503.
-- [ ] Тест: модуль тестов в `relay.rs`, `relay_waits_for_uploads_by_silence` — `deadline` для `POST /api/v1/orders/3/attachments` — `Silence(95 с)`, для `POST /api/v1/orders/3/files` — `Total(24 ч + 5 с)`, для `GET /api/v1/orders/3` — `Total(35 с)`. Там же `TRANSFER_SILENCE < UPLOAD_SILENCE` и `HOST_SILENCE < FILE_SILENCE`.
-- [ ] Тест: `order_file.rs`, `a_slow_but_live_download_finishes_and_a_silent_one_fails` — шесть частей с паузой 100 мс при сроке 300 мс приняты; первая часть и тишина дают ошибку с новым текстом.
-- [ ] Тест: `updates/tests.rs`, `slow_package_download_is_limited_only_by_stalls` — `get` сделать `pub(super)`, клиент обычный с `read_timeout` 200 мс, сервер отдаёт тело по 50 мс в течение 500 мс: с `None` все байты, с `Some(200 мс)` ошибка, при тишине ошибка и с `None`.
-- [ ] Исправление сервера и реле.
-- [ ] Исправление файла заказа и обновлений.
-- [ ] Проверки: из корня — `cargo test -p mw-api --lib middleware`, `cargo test -p mw-api --test attachments`, `cargo test -p mw-api --test mobile`, `cargo test -p mw-api --test stock_load`; из `apps/desktop/src-tauri` — `cargo test network::tests`, `cargo test order_file`, `cargo test updates::`.
-- [ ] Коммит: `Ограничивать простой передачи, а не её полное время`
+- [x] Тест: `middleware.rs`, `uploads_are_limited_by_silence_not_by_total_time` — обычный срок 20 мс, простой 200 мс, обработчик читает тело целиком. Шесть блоков с паузой 60 мс дают 200 для `POST` `/api/v1/orders/3/attachments`, `/clients/3/attachments`, `/intake-drafts/k/attachments`, `/stock/3/photos`, `/mobile/photos`, `/stock/load/read` и `PUT /settings/logo`. Замолчавшее тело — 503 `timeout`. `POST /api/v1/orders/3/attachments/x` с теми же блоками — 503. До исправления загрузки получают 503.
+- [x] Тест: модуль тестов в `relay.rs`, `relay_waits_for_uploads_by_silence` — `deadline` для `POST /api/v1/orders/3/attachments` — `Silence(95 с)`, для `POST /api/v1/orders/3/files` — `Total(24 ч + 5 с)`, для `GET /api/v1/orders/3` — `Total(35 с)`. Там же `TRANSFER_SILENCE < UPLOAD_SILENCE` и `HOST_SILENCE < FILE_SILENCE`.
+- [x] Тест: `order_file.rs`, `a_slow_but_live_download_finishes_and_a_silent_one_fails` — шесть частей с паузой 100 мс при сроке 300 мс приняты; первая часть и тишина дают ошибку с новым текстом.
+- [x] Тест: `updates/tests.rs`, `slow_package_download_is_limited_only_by_stalls` — `get` сделать `pub(super)`, клиент обычный с `read_timeout` 200 мс, сервер отдаёт тело по 50 мс в течение 500 мс: с `None` все байты, с `Some(200 мс)` ошибка, при тишине ошибка и с `None`.
+- [x] Исправление сервера и реле.
+- [x] Исправление файла заказа и обновлений.
+- [x] Проверки: из корня — `cargo test -p mw-api --lib middleware`, `cargo test -p mw-api --test attachments`, `cargo test -p mw-api --test mobile`, `cargo test -p mw-api --test stock_load`; из `apps/desktop/src-tauri` — `cargo test network::tests`, `cargo test order_file`, `cargo test updates::`.
+- [x] Коммит: `Ограничивать простой передачи, а не её полное время`
 
 **Готово, когда** загрузка, файл заказа и обновление доходят при любой скорости, пока данные идут, и завершаются ошибкой, когда поток остановился.
 

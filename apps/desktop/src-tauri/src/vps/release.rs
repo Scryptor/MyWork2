@@ -5,7 +5,6 @@ use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::Write;
-use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,7 +96,6 @@ pub(super) async fn download(
     let bundle = verify(&manifest, version, KEY)?;
     let mut response = client
         .get(format!("{url}{}", bundle.name))
-        .timeout(Duration::from_secs(900))
         .send()
         .await
         .map_err(|_| "retry")?;

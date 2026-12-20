@@ -156,6 +156,7 @@ pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     limit: Duration,
     loopback: bool,
+    silence: Duration,
 ) -> Router<S> {
     router.layer(from_fn(move |req: Request, next: Next| async move {
         if loopback
@@ -167,18 +168,31 @@ pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
         {
             return next.run(req).await;
         }
-        let deadline = time_limit(req.method(), req.uri().path(), limit);
-        match tokio::time::timeout(deadline, next.run(req)).await {
-            Ok(response) => response,
-            Err(_) => {
-                let mut response = ApiError::timed_out().into_response();
-                response.extensions_mut().insert(Interrupted(format!(
-                    "Тайм-аут ожидания ответа · лимит {} мс",
-                    deadline.as_millis()
-                )));
-                response
-            }
-        }
+        let (response, reason, deadline) = if buffered_upload(req.method(), req.uri().path()) {
+            let (parts, body) = req.into_parts();
+            let (body, progress) = crate::transfer::track(body);
+            let work = next.run(Request::from_parts(parts, body));
+            (
+                crate::transfer::until_silent(&progress, silence, work).await,
+                "Передача данных остановилась",
+                silence,
+            )
+        } else {
+            let deadline = time_limit(req.method(), req.uri().path(), limit);
+            (
+                tokio::time::timeout(deadline, next.run(req)).await.ok(),
+                "Тайм-аут ожидания ответа",
+                deadline,
+            )
+        };
+        response.unwrap_or_else(|| {
+            let mut response = ApiError::timed_out().into_response();
+            response.extensions_mut().insert(Interrupted(format!(
+                "{reason} · лимит {} мс",
+                deadline.as_millis()
+            )));
+            response
+        })
     }))
 }
 
@@ -228,20 +242,16 @@ pub(crate) async fn require_local_host(req: Request, next: Next) -> Response {
 }
 
 /// Только маршруты загрузки файлов принимают `application/octet-stream`.
-fn is_upload_route(req: &Request) -> bool {
-    if req.method() == Method::PUT {
-        return req.uri().path() == "/api/v1/settings/logo";
+fn upload_route(method: &Method, path: &str) -> bool {
+    if method == Method::PUT {
+        return path == "/api/v1/settings/logo";
     }
-    if req.method() != Method::POST {
+    if method != Method::POST {
         return false;
     }
-    if matches!(
-        req.uri().path(),
-        "/api/v1/mobile/photos" | "/api/v1/stock/load/read"
-    ) {
+    if matches!(path, "/api/v1/mobile/photos" | "/api/v1/stock/load/read") {
         return true;
     }
-    let path = req.uri().path();
     [
         ("/api/v1/orders/", "/files"),
         ("/api/v1/orders/", "/attachments"),
@@ -252,6 +262,11 @@ fn is_upload_route(req: &Request) -> bool {
     .iter()
     .filter_map(|(prefix, suffix)| path.strip_prefix(prefix)?.strip_suffix(suffix))
     .any(|id| !id.is_empty() && !id.contains('/'))
+}
+
+/// Рабочие файлы записываются по блокам и ограничивают ожидание в обработчике.
+pub fn buffered_upload(method: &Method, path: &str) -> bool {
+    upload_route(method, path) && !path.ends_with("/files")
 }
 
 /// Изменяющие методы принимают только JSON или байты на маршрутах загрузки,
@@ -269,7 +284,7 @@ pub(crate) async fn require_json_content_type(req: Request, next: Next) -> Respo
             .and_then(|v| v.split(';').next())
             .unwrap_or_default()
             .trim();
-        if is_upload_route(&req) {
+        if upload_route(req.method(), req.uri().path()) {
             if !content_type.eq_ignore_ascii_case("application/octet-stream") {
                 return ApiError::octet_required().into_response();
             }
@@ -324,6 +339,65 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn uploads_are_limited_by_silence_not_by_total_time() {
+        use futures::{StreamExt, stream};
+        let app = with_timeout(
+            Router::new()
+                .fallback(|body: Body| async move { body.collect().await.unwrap().to_bytes() }),
+            Duration::from_millis(20),
+            false,
+            Duration::from_millis(200),
+        );
+        let block = || Ok::<_, std::io::Error>("x");
+        for (method, path, status) in [
+            (Method::POST, "/api/v1/orders/3/attachments", 200),
+            (Method::POST, "/api/v1/clients/3/attachments", 200),
+            (Method::POST, "/api/v1/intake-drafts/k/attachments", 200),
+            (Method::POST, "/api/v1/stock/3/photos", 200),
+            (Method::POST, "/api/v1/mobile/photos", 200),
+            (Method::POST, "/api/v1/stock/load/read", 200),
+            (Method::PUT, "/api/v1/settings/logo", 200),
+            (Method::POST, "/api/v1/orders/3/attachments/x", 503),
+        ] {
+            let stream = stream::iter(0..6).then(move |_| async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                block()
+            });
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::from_stream(stream))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status().as_u16(), status, "{path}");
+            if status == 200 {
+                assert_eq!(
+                    response.into_body().collect().await.unwrap().to_bytes(),
+                    "xxxxxx"
+                );
+            }
+        }
+        let paused = Body::from_stream(stream::iter([block()]).chain(stream::pending()));
+        let request = Request::post("/api/v1/mobile/photos").body(paused).unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(3), app.oneshot(request))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), 503);
+        assert!(
+            response
+                .extensions()
+                .get::<Interrupted>()
+                .unwrap()
+                .0
+                .contains("Передача данных остановилась")
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "timeout");
+    }
+
+    #[tokio::test]
     async fn journal_includes_handler_deadline_and_early_database_refusal() {
         for (_, db) in mw_db::testing::all_backends().await {
             let dir = tempfile::tempdir().unwrap();
@@ -341,9 +415,16 @@ mod tests {
                     (core.clone(), Some(archive.clone())),
                     guard_database_access,
                 ));
-            let app = with_timeout(routes, Duration::from_millis(20), false).layer(
-                axum::middleware::from_fn_with_state(core.clone(), request_log),
-            );
+            let app = with_timeout(
+                routes,
+                Duration::from_millis(20),
+                false,
+                crate::transfer::TRANSFER_SILENCE,
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                core.clone(),
+                request_log,
+            ));
             for (busy, detail) in [(false, "20 мс"), (true, "замена базы")] {
                 let _guard = busy.then(|| core.reserve_replacement().unwrap());
                 let response = app
@@ -387,6 +468,7 @@ mod tests {
             Router::new().route("/{*path}", axum::routing::post(slow).get(slow)),
             Duration::from_millis(20),
             false,
+            crate::transfer::TRANSFER_SILENCE,
         );
         for (method, path, status) in [
             (
@@ -454,6 +536,7 @@ mod tests {
             ),
             Duration::from_millis(20),
             false,
+            crate::transfer::TRANSFER_SILENCE,
         );
         let resp = app
             .oneshot(Request::get("/").body(Body::empty()).unwrap())
@@ -477,6 +560,7 @@ mod tests {
             Router::new().route("/{*path}", axum::routing::post(slow)),
             Duration::from_millis(20),
             false,
+            crate::transfer::TRANSFER_SILENCE,
         );
         for path in [UNTIMED_LEGACY_CHECK, UNTIMED_RESTORE_CHECK] {
             let response = app
@@ -507,6 +591,7 @@ mod tests {
                 .route("/api/v1/legacy-import", axum::routing::post(slow)),
             Duration::from_millis(20),
             true,
+            crate::transfer::TRANSFER_SILENCE,
         );
         let status = |method: Method, path: &'static str| {
             let app = app.clone();

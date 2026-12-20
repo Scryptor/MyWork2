@@ -4676,6 +4676,7 @@ dependencies = [
  "axum-extra",
  "base64 0.22.1",
  "chrono",
+ "http-body",
  "http-body-util",
  "mw-core",
  "mw-docs",

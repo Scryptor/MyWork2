@@ -2,7 +2,7 @@
 //! к закреплённому адресу уходят только запросы API, включая подписки WebSocket.
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
@@ -214,6 +214,25 @@ pub(super) fn limit_silence(body: Body, silence: Duration) -> Body {
     })
 }
 
+// Получив блок в буфер, ждём его доставки хосту и даём хосту время на ответ.
+const UPLOAD_SILENCE: Duration = mw_api::transfer::TRANSFER_SILENCE
+    .saturating_add(mw_api::REQUEST_TIMEOUT)
+    .saturating_add(Duration::from_secs(5));
+
+#[derive(Debug, PartialEq, Eq)]
+enum Deadline {
+    Total(Duration),
+    Silence(Duration),
+}
+
+fn deadline(method: &Method, path: &str) -> Deadline {
+    if mw_api::buffered_upload(method, path) {
+        Deadline::Silence(UPLOAD_SILENCE)
+    } else {
+        Deadline::Total(mw_api::request_timeout(method, path) + Duration::from_secs(5))
+    }
+}
+
 async fn send_stream(
     peer: &Peer,
     mut req: Request,
@@ -259,12 +278,16 @@ async fn send_stream(
         .body(req.into_body())
         .map_err(|_| INVALID)?;
     *outgoing.headers_mut() = headers;
-    let mut response = timeout(
-        mw_api::request_timeout(outgoing.method(), outgoing.uri().path()) + Duration::from_secs(5),
-        client.send_request(outgoing),
-    )
-    .await
-    .map_err(|_| {
+    let mut response = match deadline(outgoing.method(), outgoing.uri().path()) {
+        Deadline::Total(limit) => timeout(limit, client.send_request(outgoing)).await.ok(),
+        Deadline::Silence(limit) => {
+            let (parts, body) = outgoing.into_parts();
+            let (body, progress) = mw_api::transfer::track(body);
+            let work = client.send_request(Request::from_parts(parts, body));
+            mw_api::transfer::until_silent(&progress, limit, work).await
+        }
+    }
+    .ok_or_else(|| {
         crate::support::network(
             true,
             format!("HTTP {} · превышен срок ответа", peer.address),
@@ -555,6 +578,26 @@ pub(crate) async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relay_waits_for_uploads_by_silence() {
+        assert_eq!(
+            deadline(&Method::POST, "/api/v1/orders/3/attachments"),
+            Deadline::Silence(Duration::from_secs(95))
+        );
+        assert_eq!(
+            deadline(&Method::POST, "/api/v1/orders/3/files"),
+            Deadline::Total(Duration::from_secs(24 * 3600 + 5))
+        );
+        assert_eq!(
+            deadline(&Method::GET, "/api/v1/orders/3"),
+            Deadline::Total(Duration::from_secs(35))
+        );
+        const {
+            assert!(mw_api::transfer::TRANSFER_SILENCE.as_secs() < UPLOAD_SILENCE.as_secs());
+            assert!(HOST_SILENCE.as_secs() < crate::order_file::FILE_SILENCE.as_secs());
+        }
+    }
+
     #[tokio::test]
     #[allow(clippy::unwrap_used)]
     async fn support_local_gateway_errors_keep_the_client_request_id() {

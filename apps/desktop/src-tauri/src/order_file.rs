@@ -9,8 +9,11 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
+pub(crate) const FILE_SILENCE: Duration = Duration::from_secs(90);
 const LIMIT: u64 = 100 * 1024 * 1024;
 const MAX_COPIES: usize = 8;
+const INTERRUPTED: &str =
+    "Связь прервалась, файл не загружен. Повторите попытку или скачайте файл стрелкой справа.";
 const FAILED: &str = "Не удалось получить файл. Обновите список файлов и попробуйте ещё раз.";
 const INVALID: &str = "В программе по умолчанию можно открыть только файлы PDF и BRD.";
 const TOO_BIG: &str = "Для просмотра доступны файлы до 100 МБ. Скачайте файл стрелкой справа.";
@@ -65,7 +68,7 @@ pub(super) async fn prepare_order_file(
         .try_lock()
         .map_err(|_| "Дождитесь открытия предыдущего файла.")?;
     let url = locked(&desktop.running).as_ref().ok_or(FAILED)?.url.clone();
-    let (copy, path) = download(&url, id, &ticket, LIMIT).await?;
+    let (copy, path) = download(&url, id, &ticket, LIMIT, FILE_SILENCE).await?;
     locked(&desktop.file_previews)
         .as_mut()
         .ok_or(FAILED)?
@@ -133,6 +136,7 @@ async fn download(
     id: i64,
     ticket: &str,
     limit: u64,
+    silence: Duration,
 ) -> Result<(TempDir, PathBuf), String> {
     let mut url = Url::parse(base).map_err(|_| FAILED)?;
     if url.scheme() != "http"
@@ -151,13 +155,20 @@ async fn download(
     let mut response = Client::builder()
         .no_proxy()
         .redirect(redirect::Policy::none())
-        .timeout(Duration::from_secs(90))
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(silence)
         .build()
         .map_err(|_| FAILED)?
         .get(url)
         .send()
         .await
-        .map_err(|_| FAILED)?;
+        .map_err(|error| {
+            if error.is_timeout() {
+                INTERRUPTED
+            } else {
+                FAILED
+            }
+        })?;
     if response.status() != StatusCode::OK {
         return Err(FAILED.into());
     }
@@ -179,7 +190,7 @@ async fn download(
         .await
         .map_err(|_| SAVE_FAILED)?;
     let mut size = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| INTERRUPTED)? {
         size += chunk.len() as u64;
         if size > limit {
             return Err(TOO_BIG.into());
@@ -281,6 +292,20 @@ mod tests {
                     response = response.header(header::CONTENT_TYPE, "text/html");
                 }
                 "/api/v1/orders/42/download?ticket=empty" => body = Body::empty(),
+                "/api/v1/orders/42/download?ticket=steady" => {
+                    use futures_util::{StreamExt, stream};
+                    body = Body::from_stream(stream::iter(0..6).then(|_| async {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        Ok::<_, std::io::Error>("x")
+                    }));
+                }
+                "/api/v1/orders/42/download?ticket=paused" => {
+                    use futures_util::{StreamExt, stream};
+                    body = Body::from_stream(
+                        stream::iter([Ok::<_, std::io::Error>("x")]).chain(stream::pending()),
+                    );
+                }
+                "/api/v1/orders/42/download?ticket=headers" => std::future::pending().await,
                 "/api/v1/orders/42/download?ticket=stream" => {
                     body = Body::from_stream(futures_util::stream::iter([
                         Ok::<_, std::io::Error>("abc"),
@@ -299,9 +324,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_slow_but_live_download_finishes_and_a_silent_one_fails() {
+        let url = server().await;
+        let silence = Duration::from_millis(300);
+        let (_copy, path) = download(&url, 42, "steady", 6, silence).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"xxxxxx");
+        for ticket in ["paused", "headers"] {
+            let error = tokio::time::timeout(
+                Duration::from_secs(3),
+                download(&url, 42, ticket, 6, silence),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert!(
+                error.contains("Связь прервалась, файл не загружен"),
+                "{error}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn only_a_private_copy_with_a_local_name_reaches_the_viewer() {
         let url = server().await;
-        let (copy, path) = download(&url, 42, "valid", 5).await.unwrap();
+        let (copy, path) = download(&url, 42, "valid", 5, FILE_SILENCE).await.unwrap();
         assert_eq!(path, copy.path().join("board.brd"));
         assert_eq!(std::fs::read(&path).unwrap(), b"board");
         #[cfg(unix)]
@@ -317,7 +363,7 @@ mod tests {
     #[tokio::test]
     async fn pdf_uses_the_system_pdf_association_and_never_the_remote_name() {
         let url = server().await;
-        let (copy, path) = download(&url, 42, "pdf", 8).await.unwrap();
+        let (copy, path) = download(&url, 42, "pdf", 8, FILE_SILENCE).await.unwrap();
         assert_eq!(path, copy.path().join("order-document.pdf"));
         assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7");
         drop(copy);
@@ -338,17 +384,20 @@ mod tests {
             "duplicate",
             "empty",
         ] {
-            assert!(download(&url, 42, ticket, 10).await.is_err(), "{ticket}");
+            assert!(
+                download(&url, 42, ticket, 10, FILE_SILENCE).await.is_err(),
+                "{ticket}"
+            );
         }
-        assert!(download(&url, 43, "valid", 10).await.is_err());
+        assert!(download(&url, 43, "valid", 10, FILE_SILENCE).await.is_err());
     }
 
     #[tokio::test]
     async fn enforces_the_limit_even_if_the_relay_omits_content_length() {
         let url = server().await;
-        assert!(download(&url, 42, "valid", 4).await.is_err());
-        assert!(download(&url, 42, "stream", 5).await.is_err());
-        let (_copy, path) = download(&url, 42, "stream", 6).await.unwrap();
+        assert!(download(&url, 42, "valid", 4, FILE_SILENCE).await.is_err());
+        assert!(download(&url, 42, "stream", 5, FILE_SILENCE).await.is_err());
+        let (_copy, path) = download(&url, 42, "stream", 6, FILE_SILENCE).await.unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
     }
 }
