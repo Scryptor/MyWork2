@@ -16,6 +16,7 @@ version="${tag#v}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ && "$2" =~ ^[1-9][0-9]*$ ]]
 cd "$(git rev-parse --show-toplevel)"
 commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+tools=$(git rev-parse HEAD)
 mkdir -m 700 "$3"
 work="$(cd "$3" && pwd -P)"
 mkdir "$work"/{source,tmp,mac,server-package}
@@ -85,4 +86,5 @@ CARGO_TARGET_DIR="$CARGO_TARGET_DIR/aarch64-apple-darwin" PLATFORM=macos_arm64 V
 name="MyWork-Server_${version}_macos_arm64.tar.gz"
 cp "$work/server-package/$name" "$work/mac/12-$name"
 printf '%s\n' "$commit" > "$work/commit"
+printf '%s\n' "$tools" > "$work/tools"
 bash "$scripts/verify-macos.sh" "$work" "$version" "$2"

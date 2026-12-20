@@ -34,7 +34,13 @@ function compileMac(tag, number, work, publicKey) {
 	});
 }
 
-export async function buildLocally(input, parent = tmpdir(), compile = compileMac) {
+function checkBuildTools(work, head, verify) {
+	const file = join(work, 'tools');
+	check(existsSync(file), 'Неизвестны инструменты сборки. Соберите комплект Mac заново');
+	verify(readFileSync(file, 'utf8').trim(), head);
+}
+
+export async function buildLocally(input, parent = tmpdir(), compile = compileMac, sameTools = github.sameTools) {
 	const { tag, build, publicKey, run } = input;
 	const work = resolve(parent, 'mywork-macos-' + github.id(build));
 	const reused = existsSync(work);
@@ -44,7 +50,6 @@ export async function buildLocally(input, parent = tmpdir(), compile = compileMa
 			'Рабочая папка не принадлежит текущему пользователю или доступна для чужой записи');
 		check(existsSync(join(work, 'mac.sha256')),
 			'Сборка уже идёт или прервалась. Проверьте журнал и сохранённые файлы в ' + work);
-		await localMac(input, work);
 	} else {
 		console.log('Mac ' + tag + ', сборка № ' + run.run_number + ', ID ' + build + '\n' + work);
 		compile(tag, run.run_number, work, publicKey);
@@ -52,6 +57,8 @@ export async function buildLocally(input, parent = tmpdir(), compile = compileMa
 		check(readFileSync(join(work, 'commit'), 'utf8').trim() === input.sha &&
 			lstatSync(join(work, 'mac.sha256')).size > 0, 'Сборка не завершена или изменился тег');
 	}
+	checkBuildTools(work, input.tools, sameTools);
+	if (reused) await localMac(input, work);
 	const quoted = "'" + work.replaceAll("'", "'\\''") + "'";
 	return { work, reused, command: 'node apps/desktop/scripts/mac-release.mjs stage ' + tag + ' ' + build + ' ' + quoted };
 }
@@ -63,6 +70,7 @@ export async function runRelease(args, api = github) {
 	const number = mode === 'complete' ? github.id(sign) : null;
 	const work = resolve(directory);
 	const input = api.localContext(tag, github.id(build));
+	checkBuildTools(work, input.tools, api.sameTools);
 	const mac = await localMac(input, work);
 	const draft = api.findDraft(input);
 	const entries = api.artifacts(input.run);

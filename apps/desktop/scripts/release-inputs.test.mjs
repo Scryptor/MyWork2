@@ -21,6 +21,16 @@ const draft = { id: 17, tag_name: 'v0.1.9', draft: true, prerelease: false, body
 		name, label, size: 77, digest: 'sha256:' + String(index).repeat(64), id: index + 10, state: 'uploaded'
 	})) };
 
+test('сборка Mac требует инструменты из main без локальных правок', async () => {
+	const { verifyTools } = await import('./release-inputs.mjs');
+	const clean = { head: sha, main: sha, status: '' };
+	verifyTools(clean);
+	assert.throws(() => verifyTools({ ...clean, main: 'b'.repeat(40) }), /main/);
+	for (const status of [' M apps/desktop/scripts/package-server.py\n', '?? apps/desktop/scripts/local.py\n']) {
+		assert.throws(() => verifyTools({ ...clean, status }), /правки/);
+	}
+});
+
 test('подпись разрешена для исходного запуска с полным набором проверенных задач', () => {
 	verifyBuild(input, run, jobs);
 	for (const change of [{ id: 12 }, { head_sha: 'f'.repeat(40) }, { repository: { full_name: 'other' } },

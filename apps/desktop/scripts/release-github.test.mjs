@@ -44,6 +44,27 @@ test('используем только подписывающий коммит,
 	assert.throws(() => verifyHead(sha, head, () => 'AGENTS.md\0apps/ui/src/ui.ts\0'));
 });
 
+test('комплект Mac годится, пока не менялись сборщик и упаковщик', async () => {
+	const { sameTools } = await import('./release-github.mjs');
+	const head = 'f'.repeat(40);
+	const diff = file => (...args) => {
+		if (args[0] === 'merge-base') {
+			assert.deepEqual(args, ['merge-base', '--is-ancestor', sha, head]);
+			return '';
+		}
+		assert.deepEqual(args, ['diff', '--name-only', '-z', '--no-renames', sha, head, '--']);
+		return file + '\0';
+	};
+	sameTools(sha, sha, () => '');
+	sameTools(sha, head, diff('docs/update-release.md'));
+	sameTools(sha, head, diff('apps/desktop/scripts/verify-macos.sh'));
+	for (const file of ['build-macos.sh', 'package-server.py']) {
+		assert.throws(() => sameTools(sha, head, diff('apps/desktop/scripts/' + file)), /Соберите комплект Mac заново/);
+	}
+	assert.throws(() => sameTools(sha, head, () => { throw Error('вне истории'); }), /Соберите комплект Mac заново/);
+	assert.throws(() => sameTools('не коммит', head, () => ''), /Соберите комплект Mac заново/);
+});
+
 test('запрещаем пропуски, дубликаты и непроверенные артефакты GitHub', () => {
 	const pick = items => artifact(run, items, item.name);
 	assert.equal(pick([item]), item);

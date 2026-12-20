@@ -54,6 +54,11 @@ export function verifyBuild({ sha, build }, run, jobs) {
 	jobs.forEach(job => successful(job.name));
 }
 
+export function verifyTools({ head, main, status }) {
+	check(head === main, 'Для выпуска нужны инструменты из актуальной main');
+	check(status === '', 'В инструментах выпуска есть локальные правки');
+}
+
 export function verifyChanges(paths) {
 	for (const path of paths) {
 		check(path === 'AGENTS.md' || path === 'docs/update-release.md' ||

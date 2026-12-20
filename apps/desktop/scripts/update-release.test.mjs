@@ -355,10 +355,11 @@ test('клиент от подготовки Mac до дозагрузки то�
 	const { runRelease } = await import('./mac-release.mjs');
 	const { macFiles, hash, serverFiles } = await import('./release-inputs.mjs');
 	const { signVps } = await import('./update-release.mjs');
-	const input = { ...source, build: 115, run: { id: 115, run_number: 4 }, notes: body, publicKey };
+	const input = { ...source, tools: 'e'.repeat(40), build: 115, run: { id: 115, run_number: 4 }, notes: body, publicKey };
 	const work = mkdtempSync(join(dir, 'cli-'));
 	mkdirSync(join(work, 'source/docs/releases'), { recursive: true });
 	writeFileSync(join(work, 'commit'), input.sha);
+	writeFileSync(join(work, 'tools'), input.tools + '\n');
 	writeFileSync(join(work, 'source/docs/releases', version + '.md'), body);
 	writeFileSync(join(work, 'updater.json'), JSON.stringify({ plugins: { updater: { pubkey: publicKey } },
 		bundle: { macOS: { bundleVersion: '4' } } }));
@@ -378,6 +379,7 @@ test('клиент от подготовки Mac до дозагрузки то�
 	let signed, failed = false;
 	const github = {
 		localContext(t, b) { assert.equal(t, tag); assert.equal(b, 115); return input; },
+		sameTools(built, head) { assert.equal(head, input.tools); if (built !== head) throw Error('Чужие инструменты'); },
 		findDraft: () => structuredClone(remote),
 		getDraft: () => structuredClone(remote),
 		getSigningRun: (_, n) => ({ id: n }),
@@ -418,6 +420,10 @@ test('клиент от подготовки Mac до дозагрузки то�
 	const complete = () => runRelease(['complete', tag, '115', work, '116'], github);
 	await assert.rejects(runRelease(['complete', tag, '115', work], github));
 	await assert.rejects(runRelease(['unknown', tag, '115', work], github));
+	writeFileSync(join(work, 'tools'), 'c'.repeat(40));
+	await assert.rejects(stage(), /Чужие инструменты/);
+	assert.equal(remote.assets.length, 0);
+	writeFileSync(join(work, 'tools'), input.tools);
 	const { fingerprint, command } = await stage();
 	assert.equal(remote.assets.length, 3);
 	assert.equal((await stage()).fingerprint, fingerprint);

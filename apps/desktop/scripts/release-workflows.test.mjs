@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../../.github/workflows/', import.meta.url);
@@ -174,6 +176,33 @@ test('обновление Mac не переносит имя разработч
 	assert.ok(build.includes('--uid 0 --gid 0 --uname root --gname wheel'));
 	assert.ok(build.includes('--no-xattrs'));
 	assert.ok(verify.includes('pax_headers') && verify.includes('member.uname'));
+});
+
+test('проверка Mac не заменяет готовую опись', t => {
+	const verify = readFileSync(new URL('verify-macos.sh', import.meta.url), 'utf8');
+	assert.match(verify, /\bcmp\b/);
+	assert.doesNotMatch(verify, />\s*"\$work\/mac\.sha256"/);
+	const build = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
+	assert.ok(build.includes('tools=$(git rev-parse HEAD)') && build.includes('"$tools" > "$work/tools"'));
+	assert.ok(build.indexOf('tools=$(git rev-parse HEAD)') < build.indexOf('cd "$work/source"'));
+
+	// Выполняем только запись описи, без монтирования образа и запуска программы.
+	const start = verify.indexOf('sums=$(mktemp ');
+	assert.ok(start > 0);
+	const dir = mkdtempSync(join(tmpdir(), 'mac-checksums-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, 'mac'));
+	const run = () => execFileSync('bash', ['-euc', 'work=$1\ncheck=$1\n' + verify.slice(start), 'verify', dir], { stdio: 'pipe' });
+	const file = join(dir, 'mac', '02-example.dmg');
+	const receipt = join(dir, 'mac.sha256');
+	writeFileSync(file, 'первый комплект');
+	run();
+	const saved = readFileSync(receipt, 'utf8');
+	assert.match(saved, /^[a-f0-9]{64}  \.\/02-example\.dmg\n$/);
+	run();
+	writeFileSync(file, 'другой комплект');
+	assert.throws(run, /опись/);
+	assert.equal(readFileSync(receipt, 'utf8'), saved);
 });
 
 test('для предрелиза macOS получает три числа, права запуска проверены на обеих копиях', () => {

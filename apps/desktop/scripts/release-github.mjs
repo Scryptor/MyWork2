@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileHash, releaseConfig, repository } from './update-release.mjs';
-import { check, verifyBuild, verifyChanges, verifyDraft } from './release-inputs.mjs';
+import { check, verifyBuild, verifyChanges, verifyDraft, verifyTools } from './release-inputs.mjs';
 
 const base = 'repos/' + repository + '/';
 const command = (name, ...args) => execFileSync(name, args, { encoding: 'utf8', maxBuffer: 32 * 1024 ** 2 });
@@ -18,10 +18,35 @@ export function id(value) {
 	return Number(value);
 }
 
-export function verifyHead(sha, head, read = git) {
+function changedPaths(sha, head, read) {
 	check(commit(sha) && commit(head), 'Неизвестен коммит инструментов выпуска');
 	read('merge-base', '--is-ancestor', sha, head);
-	verifyChanges(read('diff', '--name-only', '-z', '--no-renames', sha, head, '--').split('\0').filter(Boolean));
+	return read('diff', '--name-only', '-z', '--no-renames', sha, head, '--').split('\0').filter(Boolean);
+}
+
+export function verifyHead(sha, head, read = git) {
+	verifyChanges(changedPaths(sha, head, read));
+}
+
+export function sameTools(built, head, read = git) {
+	const message = 'Инструменты сборки изменились. Соберите комплект Mac заново';
+	let paths;
+	try {
+		paths = changedPaths(built, head, read);
+	} catch (cause) {
+		throw new Error(message, { cause });
+	}
+	// После исправления самой проверки её можно повторить на тех же файлах.
+	check(!paths.includes('apps/desktop/scripts/build-macos.sh') &&
+		!paths.includes('apps/desktop/scripts/package-server.py'), message);
+}
+
+function trustedHead() {
+	const main = api('git/ref/heads/main').object.sha;
+	const head = git('rev-parse', 'HEAD').trim();
+	const status = git('status', '--porcelain', '--untracked-files=all', '--', ':(top)apps/desktop/scripts');
+	verifyTools({ head, main, status });
+	return head;
 }
 
 export function signingRun(run, number) {
@@ -84,17 +109,19 @@ export function findMacRun(sha, chosen, read = api) {
 export function macBuildInput(tag, chosen) {
 	check(/^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$/.test(tag), 'Укажите тег v<версия>');
 	const sha = git('rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}').trim();
+	const tools = trustedHead();
+	verifyHead(sha, tools);
 	const run = findMacRun(sha, chosen);
 	const { version } = JSON.parse(git('show', sha + ':apps/desktop/src-tauri/tauri.conf.json'));
 	const publicKey = command('gh', 'variable', 'get', 'TAURI_SIGNING_PUBLIC_KEY', '-R', repository).trim();
 	releaseConfig({ repository, ref: 'refs/heads/main', sha: run.head_sha, tagSha: sha, version, tag, publicKey });
-	return { tag, version, sha, build: run.id, run, publicKey, notes: git('show', sha + ':docs/releases/' + version + '.md') };
+	return { tag, version, sha, tools, build: run.id, run, publicKey, notes: git('show', sha + ':docs/releases/' + version + '.md') };
 }
 
 export function localContext(tag, build) {
-	const head = api('git/ref/heads/main').object.sha;
+	const head = trustedHead();
 	const publicKey = command('gh', 'variable', 'get', 'TAURI_SIGNING_PUBLIC_KEY', '-R', repository).trim();
-	return context({ tag, build, head, publicKey });
+	return { ...context({ tag, build, head, publicKey }), tools: head };
 }
 
 export function getDraft(input, number) {

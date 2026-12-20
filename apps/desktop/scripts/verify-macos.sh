@@ -74,5 +74,15 @@ codesign --verify --strict "$check/server/mw-server"
 [[ "$("$check/server/mw-server" --version)" = "mw-server $version" ]]
 test -s "$check/server/ui/index.html"
 grep -Fq "MyWork $version" "$check/server/ui/licenses/README.txt"
-(cd "$work/mac" && shasum -a 256 ./*) > "$work/mac.sha256"
+sums=$(mktemp "$work/mac.sha256.XXXXXXXX")
+trap 'rm -f "$sums"' EXIT
+(cd "$work/mac" && shasum -a 256 ./*) > "$sums"
+if [[ ! -e "$work/mac.sha256" ]]; then
+    mv -n "$sums" "$work/mac.sha256"
+fi
+# При повторном или одновременном запуске сохраняем первую опись.
+if [[ -f "$sums" ]] && ! cmp -s "$sums" "$work/mac.sha256"; then
+    echo 'Контрольные суммы пакетов изменились. Прежняя опись сохранена.' >&2
+    exit 1
+fi
 printf 'Проверены обе архитектуры, содержимое и сервер. Для проверки запуска используйте отдельный профиль и копию %s\n' "$check/MyWork.app"
