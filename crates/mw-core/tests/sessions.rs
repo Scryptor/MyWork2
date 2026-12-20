@@ -6,6 +6,66 @@ use mw_core::{CoreError, NewRole, NewUser, UserPatch};
 use mw_domain::permission::{Permission, PermissionSet};
 
 #[tokio::test]
+async fn authenticate_survives_a_busy_writer() {
+    use mw_db::entity::session;
+    use sea_orm::{EntityTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait};
+    for t in cores().await {
+        if t.label != "sqlite" {
+            continue;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let url = mw_db::sqlite_url(&temp.path().join("mywork.db"));
+        let db = mw_db::connect(&url).await.unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let core = mw_core::Core::open(db, t.clock.clone(), "UTC")
+            .await
+            .unwrap();
+        let user = core
+            .create_user(
+                &admin(),
+                NewUser {
+                    login: "Импорт".into(),
+                    display_name: "Импорт".into(),
+                    role_id: role_id_by_name(&core, "Администратор").await,
+                    password: "1234".into(),
+                    can_sign_in: true,
+                    is_master: false,
+                },
+            )
+            .await
+            .unwrap();
+        let logged = core.login("Импорт", "1234", "Импорт").await.unwrap();
+        let seen = || async {
+            session::Entity::find()
+                .one(core.db())
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen_at
+        };
+        let start = seen().await;
+        t.clock.advance(Duration::minutes(2));
+        let other = mw_db::connect(&url).await.unwrap();
+        let writer = other
+            .begin_with_options(TransactionOptions {
+                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let result = core.authenticate(&logged.token).await;
+        writer.rollback().await.unwrap();
+        assert_eq!(result.unwrap().user_id(), Some(user.id));
+        assert_eq!(seen().await, start);
+        assert_eq!(
+            core.authenticate(&logged.token).await.unwrap().user_id(),
+            Some(user.id)
+        );
+        assert_eq!(seen().await, start + Duration::minutes(2));
+    }
+}
+
+#[tokio::test]
 async fn login_sessions_and_legacy_upgrade() {
     for t in cores().await {
         let role = role_id_by_name(&t.core, "Администратор").await;

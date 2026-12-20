@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LegacyStockState } from '$api/LegacyStockState';
 import type { StockImportSummary } from '$api/StockImportSummary';
 import { ApiError } from '#lib/api/client.js';
+import type { ToastOptions } from '#lib/ui/toast/toast.svelte.js';
 
 // «Настройки → Импорт из MyWork 2»: what the server is (SQLite or not) comes from «О программе». Without an
 // answer (no connection) the page says so — not «Перенос с заменой есть только для базы SQLite».
@@ -22,6 +23,8 @@ vi.mock('$app/paths', () => ({ resolve: (p: string) => `/${p}` }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can: () => true } }));
 const counter = vi.hoisted(() => ({ stockCount: { refresh: vi.fn() } }));
 vi.mock('#lib/stock/summary.svelte.js', () => counter);
+const toast = vi.hoisted(() => ({ show: vi.fn<(options: ToastOptions) => void>() }));
+vi.mock('#lib/ui/toast/toast.svelte.js', () => ({ toast }));
 
 import Page from './ImportPageHarness.test-helper.svelte';
 
@@ -42,7 +45,13 @@ const stockState = (available: boolean, blocked = false): LegacyStockState => ({
 });
 
 beforeEach(() => {
-	for (const f of [...Object.values(api), catalogs.getAbout, nav.goto, counter.stockCount.refresh])
+	for (const f of [
+		...Object.values(api),
+		catalogs.getAbout,
+		nav.goto,
+		counter.stockCount.refresh,
+		toast.show
+	])
 		f.mockReset();
 	api.listLegacyImports.mockResolvedValue([]);
 	api.currentLegacyImport.mockResolvedValue(null);
@@ -70,6 +79,36 @@ describe('«Импорт из MyWork 2» in the settings', () => {
 		expect(
 			await screen.findByText(/Для замены данных PostgreSQL обратитесь к администратору сервера/)
 		).toBeInTheDocument();
+	});
+
+	it('при возврате на страницу видна причина неудачи и доступен новый перенос', async () => {
+		catalogs.getAbout.mockResolvedValue(about('SQLite'));
+		api.currentLegacyImport
+			.mockResolvedValueOnce({
+				error: 'Ошибка переноса',
+				import_id: null,
+				stage: 'writing',
+				percent: 0
+			})
+			.mockResolvedValueOnce({
+				error: 'Не удалось установить файлы',
+				import_id: 7,
+				stage: 'placing',
+				percent: 0
+			});
+		render(Page);
+		expect(await screen.findByText('Ошибка переноса')).toBeInTheDocument();
+		expect(screen.getByText('Перенос не удался')).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: 'Открыть отчёт' })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Перенести из MyWork 2' }));
+		expect(screen.queryByText('Ошибка переноса')).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Назад' }));
+		expect(await screen.findByText('Не удалось установить файлы')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Открыть отчёт' })).toHaveAttribute(
+			'href',
+			'/settings/import/7'
+		);
+		expect(api.currentLegacyImport).toHaveBeenCalledTimes(2);
 	});
 
 	it('SQLite: the transfer is offered', async () => {
@@ -133,6 +172,42 @@ describe('the stock of a past import', () => {
 		await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/settings/import/3'));
 		// Positions below their threshold count in «Докупить» of the sidebar at once.
 		expect(counter.stockCount.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('после ухода со страницы сообщает об успехе и оставляет переход к отчёту на выбор', async () => {
+		catalogs.getAbout.mockResolvedValue(about('SQLite'));
+		api.legacyStockState.mockResolvedValue(stockState(true));
+		const migration = Promise.withResolvers<StockImportSummary>();
+		api.migrateLegacyStock.mockReturnValue(migration.promise);
+		const page = render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: MIGRATE }));
+		await page.unmount();
+		migration.resolve({ import_id: 3, stock_items: 4, order_parts: 5, orders_changed: 2 });
+		await vi.waitFor(() => expect(counter.stockCount.refresh).toHaveBeenCalledTimes(1));
+		expect(nav.goto).not.toHaveBeenCalled();
+		const shown = toast.show.mock.calls[0]?.[0];
+		expect(shown).toMatchObject({ tone: 'success', action: { label: 'Открыть отчёт' } });
+		await shown?.action?.run();
+		expect(nav.goto).toHaveBeenCalledWith('/settings/import/3');
+	});
+
+	it('об отказе после ухода сообщает уведомлением и не запрашивает склад повторно', async () => {
+		catalogs.getAbout.mockResolvedValue(about('SQLite'));
+		api.legacyStockState.mockResolvedValue(stockState(true));
+		const migration = Promise.withResolvers<StockImportSummary>();
+		api.migrateLegacyStock.mockReturnValue(migration.promise);
+		const page = render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: MIGRATE }));
+		await page.unmount();
+		migration.reject(new ApiError(409, 'conflict', 'Импорт уже идёт', null));
+		await vi.waitFor(() =>
+			expect(toast.show).toHaveBeenCalledWith(
+				expect.objectContaining({ tone: 'danger', message: 'Импорт уже идёт' })
+			)
+		);
+		expect(nav.goto).not.toHaveBeenCalled();
+		expect(counter.stockCount.refresh).not.toHaveBeenCalled();
+		expect(api.legacyStockState).toHaveBeenCalledTimes(1);
 	});
 
 	it('a refusal is shown', async () => {

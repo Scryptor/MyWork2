@@ -29,7 +29,7 @@
 	import KeyValue from '#lib/ui/KeyValue.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import ImportProgress from './ImportProgress.svelte';
-	import { followImport, type Followed } from './progress.js';
+	import { cutShort, followImport, type Followed } from './progress.js';
 
 	let {
 		replace = false,
@@ -49,8 +49,9 @@
 	let path = $state('');
 	let pathError = $state<string | undefined>();
 	let checking = $state(false);
+	let ticket = 0;
 	let found = $state.raw<FolderCheck | null>(null);
-	/** The path `found` is about: the transfer goes from it, whatever the field holds by then. */
+	/** Путь, для которого получен текущий результат проверки. */
 	let checkedPath = '';
 	let failure = $state<string | null>(null);
 	let starting = $state(false);
@@ -64,15 +65,11 @@
 	let chosenReplace = $state(false);
 	const replacing = $derived(replace || chosenReplace);
 
-	/** No answer to the request (cut by the webview, the connection) or the server's time limit. */
-	const cutShort = (err: unknown) =>
-		err instanceof ApiError && (err.code === 'network' || err.code === 'timeout');
-
 	function follow(from: ImportJob) {
 		stop?.();
 		job = from;
 		followed = { kind: 'running', job: from, offline: false };
-		stop = followImport(currentLegacyImport, onstate);
+		stop = followImport(currentLegacyImport, onstate, { initial: from });
 	}
 
 	function onstate(state: Followed) {
@@ -89,6 +86,8 @@
 	});
 
 	function edited() {
+		ticket++;
+		checking = false;
 		found = null;
 		failure = null;
 		pathError = undefined;
@@ -120,15 +119,18 @@
 	}
 
 	async function runCheck(p: string) {
+		const request = ticket;
 		checking = true;
 		try {
-			found = await checkLegacyFolder({ path: p, replace: replacing });
+			const result = await checkLegacyFolder({ path: p, replace: replacing });
+			if (ticket !== request) return;
+			found = result;
 			checkedPath = p;
 		} catch (err) {
 			// The check reads the whole folder; a webview may cut a request that is silent for a minute.
-			failure = cutShort(err) ? t.checkCut : errorMessage(err);
+			if (ticket === request) failure = cutShort(err) ? t.checkCut : errorMessage(err);
 		} finally {
-			checking = false;
+			if (ticket === request) checking = false;
 		}
 	}
 

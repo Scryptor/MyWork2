@@ -6,7 +6,7 @@
      (decision 17; any server, the folder is not needed). Once the stock is started by hand the button is gone and
      a notice says why and what is left. Rights: «settings_manage» and «users_manage». -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ImportJob } from '$api/ImportJob';
@@ -27,7 +27,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { reportRoute } from '#lib/import/report.js';
 	import ImportWizard from '#lib/setup/ImportWizard.svelte';
-	import { jobState } from '#lib/setup/progress.js';
+	import { jobState, type JobState } from '#lib/setup/progress.js';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -51,10 +51,37 @@
 	let unknown = $state<string | null>(null);
 	let wizard = $state(false);
 	let resume = $state.raw<ImportJob | null>(null);
+	let lastFailure = $state.raw<Extract<JobState, { kind: 'failed' }> | null>(null);
+	let closed = false;
+	let request = 0;
 	/** The stock of the last import, kept as it was: offered while `available`. */
 	let stock = $state.raw<LegacyStockState | null>(null);
 	let migrating = $state(false);
 	let stockFailure = $state<string | null>(null);
+
+	onDestroy(() => {
+		closed = true;
+	});
+
+	function showJob(job: ImportJob | null) {
+		const state = job && jobState(job);
+		lastFailure = state?.kind === 'failed' ? state : null;
+		if (state?.kind === 'running') {
+			resume = job;
+			wizard = true;
+		}
+	}
+
+	async function back() {
+		wizard = false;
+		const ticket = ++request;
+		try {
+			const job = await currentLegacyImport();
+			if (!closed && !wizard && ticket === request) showJob(job);
+		} catch {
+			// Если связи нет, оставляем последнюю известную причину.
+		}
+	}
 
 	onMount(async () => {
 		if (!allowed) return;
@@ -70,10 +97,7 @@
 		else failure = errorMessage(list.reason);
 		if (job.status === 'rejected' && job.reason instanceof ApiError && job.reason.status === 403)
 			notHere = job.reason.message;
-		if (job.status === 'fulfilled' && job.value && jobState(job.value).kind === 'running') {
-			resume = job.value;
-			wizard = true;
-		}
+		if (job.status === 'fulfilled') showJob(job.value);
 		if (about.status === 'rejected' && notHere === null) unknown = errorMessage(about.reason);
 		replaceable =
 			notHere === null && about.status === 'fulfilled' && about.value.database === 'SQLite';
@@ -86,20 +110,27 @@
 		stockFailure = null;
 		try {
 			const done = await migrateLegacyStock();
+			const openReport = () => goto(resolve(reportRoute(done.import_id)));
 			toast.show({
 				message: t.stockDone(
 					countLabel(done.stock_items, t.stockItemForms),
 					countLabel(done.order_parts, t.stockPartForms)
 				),
-				tone: 'success'
+				tone: 'success',
+				...(closed ? { action: { label: t.openReport, run: openReport } } : {})
 			});
 			stock = null;
 			// Positions below their threshold go into «Докупить» of the sidebar at once.
 			stockCount.refresh();
-			await goto(resolve(reportRoute(done.import_id)));
+			if (!closed) await openReport();
 		} catch (e) {
-			stockFailure =
+			const message =
 				(e instanceof ApiError ? e.body?.fields[0]?.message : undefined) ?? errorMessage(e);
+			if (closed) {
+				toast.show({ message, tone: 'danger' });
+				return;
+			}
+			stockFailure = message;
 			// A refusal can mean there is nothing to transfer any more: the offer follows the server.
 			try {
 				stock = await legacyStockState();
@@ -137,9 +168,19 @@
 		</Callout>
 	{/if}
 	{#if stockFailure && !wizard}<Callout tone="danger">{stockFailure}</Callout>{/if}
+	{#if lastFailure && !wizard}
+		{@const report =
+			lastFailure.importId === null ? null : resolve(reportRoute(lastFailure.importId))}
+		<Callout tone="danger" title={report ? undefined : t.failed}>
+			{lastFailure.message}
+			{#snippet actions()}
+				{#if report}<Button size="sm" href={report}>{t.openReport}</Button>{/if}
+			{/snippet}
+		</Callout>
+	{/if}
 	{#if wizard}
 		<Card>
-			<ImportWizard replace {resume} onback={resume ? undefined : () => (wizard = false)} />
+			<ImportWizard replace {resume} onback={resume ? undefined : back} />
 		</Card>
 	{:else if replaceable}
 		<div class="again">

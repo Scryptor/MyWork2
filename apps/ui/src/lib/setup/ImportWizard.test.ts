@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FolderCheck } from '$api/FolderCheck';
 import { ApiError } from '#lib/api/client.js';
@@ -98,6 +99,55 @@ describe('ImportWizard on a base that already has users', () => {
 		const hint = await screen.findByRole('dialog', { name: 'Перенос с заменой' });
 		expect(hint).toHaveTextContent('пользователи и пароли');
 		expect(hint).toHaveTextContent('backups');
+	});
+
+	it.each([false, true])(
+		'ответ о прежней папке не показывается после смены пути, замена %s',
+		async (replace) => {
+			const late = Promise.withResolvers<FolderCheck>();
+			if (replace) api.checkLegacyFolder.mockResolvedValueOnce(notEmpty(true));
+			api.checkLegacyFolder.mockReturnValueOnce(late.promise).mockResolvedValueOnce(found());
+			render(ImportWizard, {});
+			await check();
+			if (replace)
+				await userEvent.click(await screen.findByRole('button', { name: 'Перенести с заменой' }));
+			expect(api.checkLegacyFolder).toHaveBeenLastCalledWith({ path: PATH, replace });
+			await userEvent.type(
+				screen.getByRole('textbox', { name: /Путь к папке MyWork 2/ }),
+				'-новая'
+			);
+			late.resolve(found());
+			await late.promise;
+			await tick();
+			expect(screen.queryByRole('button', { name: 'Перенести' })).toBeNull();
+			await userEvent.click(screen.getByRole('button', { name: 'Проверить' }));
+			expect(api.checkLegacyFolder).toHaveBeenLastCalledWith({
+				path: `${PATH}-новая`,
+				replace: false
+			});
+			await userEvent.click(await screen.findByRole('button', { name: 'Перенести' }));
+			expect(api.startLegacyImport).toHaveBeenCalledWith({ path: `${PATH}-новая`, replace: false });
+		}
+	);
+
+	it('ошибка предыдущей проверки не прерывает новую', async () => {
+		const old = Promise.withResolvers<FolderCheck>();
+		const fresh = Promise.withResolvers<FolderCheck>();
+		api.checkLegacyFolder.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+		render(ImportWizard, {});
+		await check();
+		await userEvent.type(screen.getByRole('textbox', { name: /Путь к папке MyWork 2/ }), '-копия');
+		await userEvent.click(screen.getByRole('button', { name: 'Проверить' }));
+		expect(api.checkLegacyFolder).toHaveBeenCalledTimes(2);
+		old.reject(new ApiError(400, 'bad_request', 'Ошибка старой проверки', null));
+		await tick();
+		expect(screen.queryByText('Ошибка старой проверки')).toBeNull();
+		const checkAgain = screen.getByRole('button', { name: /^Проверить/ });
+		expect(checkAgain).toHaveAttribute('aria-busy', 'true');
+		await userEvent.click(checkAgain);
+		expect(api.checkLegacyFolder).toHaveBeenCalledTimes(2);
+		fresh.resolve(found());
+		expect(await screen.findByRole('button', { name: 'Перенести' })).toBeInTheDocument();
 	});
 
 	it('a new path forgets the replacement chosen for the old one', async () => {

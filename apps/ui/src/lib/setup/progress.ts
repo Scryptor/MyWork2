@@ -10,6 +10,11 @@ import { ru } from '#lib/i18n/ru.js';
 /** How often the progress is asked for. */
 export const POLL_MS = 1000;
 
+/** Обрыв соединения или истечение времени ожидания ответа ничего не говорят об итоге переноса. */
+export function cutShort(error: unknown): boolean {
+	return error instanceof ApiError && (error.code === 'network' || error.code === 'timeout');
+}
+
 /** What a state of the job means to the screen. */
 export type JobState =
 	| { kind: 'running' }
@@ -45,12 +50,12 @@ export type Followed =
 export function followImport(
 	current: () => Promise<ImportJob | null>,
 	onstate: (state: Followed) => void,
-	opts: { interval?: number } = {}
+	opts: { interval?: number; initial?: ImportJob } = {}
 ): () => void {
 	const interval = opts.interval ?? POLL_MS;
 	let stopped = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let last: ImportJob | null = null;
+	let last = opts.initial ?? null;
 
 	const report = (state: Followed) => {
 		if (!stopped) onstate(state);
@@ -68,7 +73,7 @@ export function followImport(
 			if (e instanceof ApiError && e.status === 401) return report({ kind: 'signin' });
 			if (e instanceof ApiError && e.status === 403)
 				return report({ kind: 'forbidden', message: e.message });
-			if (e instanceof ApiError && e.code === 'network') {
+			if (cutShort(e)) {
 				if (last !== null) report({ kind: 'running', job: last, offline: true });
 				return next();
 			}

@@ -92,7 +92,10 @@ describe('followImport', () => {
 		expect(states).toEqual([{ kind: 'forbidden', message: 'Недостаточно прав' }]);
 	});
 
-	it('no connection for a while: it keeps asking and says so, then goes on', async () => {
+	it.each([
+		new ApiError(0, 'network', 'Нет связи с сервером', null),
+		new ApiError(503, 'timeout', 'Сервер не ответил вовремя', null)
+	])('после $code опрос продолжается с прежним ходом', async (error) => {
 		const answers: (ImportJob | 'offline')[] = [
 			job({ stage: 'copying', percent: 10 }),
 			'offline',
@@ -100,18 +103,29 @@ describe('followImport', () => {
 		];
 		const current = vi.fn(async () => {
 			const next = answers.shift();
-			if (next === 'offline') throw new ApiError(0, 'network', 'Нет связи с сервером', null);
+			if (next === 'offline') throw error;
 			return next ?? null;
 		});
 		const states: Followed[] = [];
 		const stop = followImport(current, (s) => states.push(s));
 		await vi.advanceTimersByTimeAsync(3000);
+		expect(current).toHaveBeenCalledTimes(3);
 		expect(states).toEqual([
 			{ kind: 'running', job: job({ stage: 'copying', percent: 10 }), offline: false },
 			{ kind: 'running', job: job({ stage: 'copying', percent: 10 }), offline: true },
 			{ kind: 'running', job: job({ stage: 'copying', percent: 70 }), offline: false }
 		]);
 		stop();
+	});
+
+	it('при тайм-ауте первого опроса сохраняет сведения о начале переноса', async () => {
+		const initial = job({ stage: 'reading', percent: 5 });
+		const current = vi.fn().mockRejectedValueOnce(new ApiError(503, 'timeout', 'Нет ответа', null));
+		const states: Followed[] = [];
+		const stop = followImport(current, (state) => states.push(state), { initial });
+		await vi.advanceTimersByTimeAsync(1000);
+		stop();
+		expect(states).toEqual([{ kind: 'running', job: initial, offline: true }]);
 	});
 
 	it('another refusal stops it with its text', async () => {

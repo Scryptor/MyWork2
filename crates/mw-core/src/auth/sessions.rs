@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::OnceLock;
 
-use chrono::Duration;
+use chrono::{Duration, NaiveDateTime};
 use mw_db::entity::{role, session, user};
 use mw_domain::permission::PermissionSet;
 use mw_domain::search::normalize_search;
@@ -294,24 +294,33 @@ impl Core {
             .filter(user_signs_in)
             .ok_or(CoreError::Unauthenticated)?;
         let permissions = current_permissions(&self.db, u.role_id).await?;
-        if now - s.last_seen_at > Duration::seconds(LAST_SEEN_THROTTLE_SECS) {
-            let tx = self.begin_write().await?;
-            session::ActiveModel {
-                id: Set(s.id),
-                last_seen_at: Set(now),
-                ..Default::default()
-            }
-            .update(&tx)
-            .await
-            .map(|_| ())
-            .or_else(|e| match e {
-                // сессию удалили (выход) между чтением и записью
-                DbErr::RecordNotUpdated => Ok(()),
-                other => Err(other),
-            })?;
-            tx.commit().await?;
+        if now - s.last_seen_at > Duration::seconds(LAST_SEEN_THROTTLE_SECS)
+            && let Err(error) = self.touch_session(s.id, now).await
+        {
+            // Сеанс и права уже проверены. Если база занята импортом,
+            // обновление активности повторится при следующем запросе.
+            tracing::warn!(%error, "не удалось обновить время активности сеанса");
         }
         Ok(actor_for(&u, permissions))
+    }
+
+    async fn touch_session(&self, id: i64, now: NaiveDateTime) -> Result<(), CoreError> {
+        let tx = self.begin_write().await?;
+        session::ActiveModel {
+            id: Set(id),
+            last_seen_at: Set(now),
+            ..Default::default()
+        }
+        .update(&tx)
+        .await
+        .map(|_| ())
+        .or_else(|e| match e {
+            // Сеанс удалили при выходе между чтением и записью.
+            DbErr::RecordNotUpdated => Ok(()),
+            other => Err(other),
+        })?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Удаляет сессию; если её нет — тоже успех.
