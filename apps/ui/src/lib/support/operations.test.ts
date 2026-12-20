@@ -165,7 +165,7 @@ it('различает сетевой отказ и повреждённый о�
 			.mockResolvedValueOnce(new Response('{bad'))
 			.mockImplementation(async () => Response.json({}))
 	);
-	await request('GET', '/orders/17');
+	await expect(request('GET', '/orders/17')).rejects.toThrow('Не удалось выполнить запрос');
 	for (let i = 0; i < 5; i++) await request('GET', '/orders/18');
 	const { text } = supportReport('all', 'session');
 	expect(text).toContain('разбор JSON');

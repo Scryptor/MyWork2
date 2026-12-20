@@ -4,6 +4,7 @@ import { ru } from '#lib/i18n/ru.js';
 import { causeText } from '#lib/support/cause.js';
 import {
 	withOperation,
+	operationOf,
 	currentSupport,
 	beginSupportRequest,
 	eventLabel,
@@ -79,6 +80,15 @@ export function apiUrl(path: string, query?: Query): string {
 type Finish = (data?: unknown, reason?: string) => void;
 const pending = new WeakMap<Response, Finish>();
 
+function transportError(error: unknown, id?: string) {
+	if (
+		error instanceof ApiError ||
+		((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
+	)
+		return error;
+	return withOperation(new ApiError(0, 'network', ru.api.offline, null), id);
+}
+
 async function readBody(response: Response): Promise<unknown> {
 	const finish = pending.get(response);
 	let text: string;
@@ -86,13 +96,15 @@ async function readBody(response: Response): Promise<unknown> {
 		text = await response.text();
 	} catch (error) {
 		finish?.(undefined, 'чтение ответа · ' + causeText(error));
-		throw error;
+		throw transportError(error, operationOf(response));
 	}
 	let data: unknown;
 	try {
 		if (text) data = JSON.parse(text);
 	} catch (error) {
 		finish?.(undefined, 'разбор JSON · ' + causeText(error));
+		// Прокси мог вернуть страницу ошибки с HTTP 200. Результат записи неизвестен.
+		if (response.ok) throw withOperation(new Error(ru.api.failed), operationOf(response));
 		return undefined;
 	}
 	finish?.(data);
@@ -293,13 +305,13 @@ async function send(
 			current = currentSupport();
 			pending.set(response, (data, reason) => report(response, data, reason));
 		}
-		return response;
+		return withOperation(response, id);
 	} catch (error) {
-		if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError')
-			throw error;
+		const failure = transportError(error, id);
+		if (failure.name === 'AbortError') throw failure;
 		if (!init.signal?.aborted && token === getToken() && accept())
 			report(undefined, undefined, 'Сеть · ' + causeText(error));
-		throw withOperation(new ApiError(0, 'network', ru.api.offline, null), id);
+		throw failure;
 	}
 }
 
@@ -310,7 +322,8 @@ async function readFile(response: Response, read: () => Promise<Blob>) {
 		return blob;
 	} catch (error) {
 		pending.get(response)?.(undefined, 'чтение файла · ' + causeText(error));
-		throw error;
+		if (error instanceof Error && error.message === ru.folders.previewFailed) throw error;
+		throw transportError(error, operationOf(response));
 	}
 }
 

@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ru } from '#lib/i18n/ru.js';
+import { uncertainWrite } from '#lib/orders/write-context.js';
+import { operationOf } from '#lib/support/journal.js';
 import {
 	ApiError,
 	apiUrl,
@@ -7,6 +10,8 @@ import {
 	fileNameOf,
 	request,
 	requestFile,
+	requestPreview,
+	upload,
 	setUnauthenticatedHandler
 } from './client.js';
 import { logout, revokeToken } from './auth.js';
@@ -179,6 +184,86 @@ describe('request keepalive', () => {
 });
 
 describe('request', () => {
+	it.each([
+		['GET', () => request('GET', '/x')],
+		['DELETE', () => request('DELETE', '/x')],
+		['upload', () => upload('/x', new Blob(['file']))]
+	] as const)(
+		'успешный ответ не в формате JSON — ошибка с неизвестным результатом записи (%s)',
+		async (_method, send) => {
+			vi.stubGlobal('fetch', async () => new Response('<html>Ошибка прокси</html>'));
+			const error = await send().catch((e: unknown) => e);
+			expect(error).toBeInstanceOf(Error);
+			expect(error).not.toBeInstanceOf(ApiError);
+			expect(errorMessage(error)).toBe(ru.api.failed);
+			expect(uncertainWrite(error)).toBe(true);
+			expect(operationOf(error)).toMatch(/^[a-f0-9]{32}$/);
+		}
+	);
+
+	it('пустой ответ допустим, нечитаемый отказ сохраняет статус сервера', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn()
+				.mockResolvedValueOnce(new Response(''))
+				.mockResolvedValueOnce(new Response(null, { status: 204 }))
+				.mockResolvedValueOnce(new Response('<html>', { status: 503 }))
+		);
+		await expect(request('DELETE', '/x')).resolves.toBeUndefined();
+		await expect(request('DELETE', '/x')).resolves.toBeUndefined();
+		await expect(request('DELETE', '/x')).rejects.toMatchObject({
+			status: 503,
+			message: ru.api.failed
+		});
+	});
+
+	it.each([
+		['text', () => request('GET', '/x')],
+		['blob', () => requestFile('/x')],
+		['preview', () => requestPreview('/x', 'ticket', new AbortController().signal, 5)]
+	] as const)(
+		'обрыв при чтении ответа — сетевая ошибка, отмена сохраняется (%s)',
+		async (_kind, read) => {
+			let failure: Error | DOMException = new TypeError('Сеть недоступна');
+			vi.stubGlobal(
+				'fetch',
+				async () =>
+					new Response(
+						new ReadableStream({
+							start(controller) {
+								controller.error(failure);
+							}
+						})
+					)
+			);
+			const error = await read().catch((e: unknown) => e);
+			expect(error).toMatchObject({ status: 0, code: 'network', message: ru.api.offline });
+			expect(operationOf(error)).toMatch(/^[a-f0-9]{32}$/);
+			failure = new DOMException('Отмена', 'AbortError');
+			await expect(read()).rejects.toBe(failure);
+		}
+	);
+
+	it('предпросмотр оставляет ошибку лимита и сообщение об отсутствующем теле', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn()
+				.mockResolvedValueOnce(new Response('123456'))
+				.mockResolvedValueOnce(new Response(null))
+		);
+		const preview = () => requestPreview('/x', 'ticket', new AbortController().signal, 5);
+		await expect(preview()).rejects.toMatchObject({ status: 413, code: 'validation' });
+		await expect(preview()).rejects.toThrow(ru.folders.previewFailed);
+	});
+
+	it('сохраняет готовую ошибку API при отказе транспорта', async () => {
+		const failure = new ApiError(403, 'forbidden', 'Нет права', null);
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure));
+		await expect(request('GET', '/x')).rejects.toBe(failure);
+	});
+
 	it('throws ApiError with the server body', async () => {
 		stubFetch(409, {
 			code: 'conflict',
