@@ -16,7 +16,11 @@ type Groups = BTreeMap<String, CashTotals>;
 type Names = HashMap<i64, String>;
 
 pub(super) fn kind(row: &entry::Model) -> Result<CashKind, CoreError> {
-    row.kind
+    parse_kind(&row.kind)
+}
+
+fn parse_kind(value: &str) -> Result<CashKind, CoreError> {
+    value
         .parse()
         .map_err(|_| CoreError::Internal("Неизвестный вид операции кассы".into()))
 }
@@ -76,13 +80,10 @@ impl Balance {
     }
 }
 
-async fn balances(
-    tx: &DatabaseTransaction,
-    query: sea_orm::Select<entry::Entity>,
-) -> Result<Vec<Balance>, CoreError> {
+fn group_balances(query: sea_orm::Select<entry::Entity>) -> sea_orm::Select<entry::Entity> {
     use entry::Column as C;
     // PostgreSQL расширяет SUM(bigint) до numeric. Возвращаем целые копейки на обеих СУБД.
-    Ok(query
+    query
         .select_only()
         .columns([C::PointId, C::TargetPointId, C::Method, C::Estimated])
         .column_as(
@@ -93,7 +94,52 @@ async fn balances(
         .group_by(C::TargetPointId)
         .group_by(C::Method)
         .group_by(C::Estimated)
+}
+
+async fn balances(
+    tx: &DatabaseTransaction,
+    query: sea_orm::Select<entry::Entity>,
+) -> Result<Vec<Balance>, CoreError> {
+    Ok(group_balances(query)
         .into_model::<Balance>()
+        .all(tx)
+        .await?)
+}
+
+/// Детализации достаточно и для итогов, и для всех фильтров кроме текстового поиска.
+#[derive(sea_orm::FromQueryResult)]
+struct Turnover {
+    #[sea_orm(nested)]
+    balance: Balance,
+    kind: String,
+    category: String,
+    employee: String,
+    entries: i64,
+}
+
+impl Turnover {
+    fn selected(&self, f: &CashFilter) -> bool {
+        f.kind.is_none_or(|k| k.as_str() == self.kind)
+            && f.method
+                .as_deref()
+                .is_none_or(|m| self.balance.method.as_deref().unwrap_or("unknown") == m)
+            && f.category.as_ref().is_none_or(|s| s == &self.category)
+            && f.employee.as_ref().is_none_or(|s| s == &self.employee)
+    }
+}
+
+async fn turnovers(
+    tx: &DatabaseTransaction,
+    query: sea_orm::Select<entry::Entity>,
+) -> Result<Vec<Turnover>, CoreError> {
+    use entry::Column as C;
+    Ok(group_balances(query)
+        .columns([C::Kind, C::Category, C::Employee])
+        .column_as(sea_orm::sea_query::Expr::cust("COUNT(*)"), "entries")
+        .group_by(C::Kind)
+        .group_by(C::Category)
+        .group_by(C::Employee)
+        .into_model::<Turnover>()
         .all(tx)
         .await?)
 }
@@ -150,16 +196,32 @@ pub(super) async fn opening(
         .try_fold(Money::ZERO, |total, row| add(total, row.delta(Some(id))?))
 }
 
-fn matches(row: &entry::Model, f: &CashFilter, search: &str) -> bool {
-    if f.kind.is_some_and(|kind| kind.as_str() != row.kind)
-        || f.method
-            .as_deref()
-            .is_some_and(|m| row.method.as_deref().unwrap_or("unknown") != m)
-        || f.category.as_ref().is_some_and(|s| s != &row.category)
-        || f.employee.as_ref().is_some_and(|s| s != &row.employee)
-    {
-        return false;
+/// Те же условия, что у `Turnover::selected`, для получения самих строк журнала.
+fn filtered(
+    mut query: sea_orm::Select<entry::Entity>,
+    f: &CashFilter,
+) -> sea_orm::Select<entry::Entity> {
+    use entry::Column as C;
+    if let Some(kind) = f.kind {
+        query = query.filter(C::Kind.eq(kind.as_str()));
     }
+    if let Some(method) = f.method.as_deref() {
+        query = query.filter(if method == "unknown" {
+            C::Method.is_null()
+        } else {
+            C::Method.eq(method)
+        });
+    }
+    if let Some(category) = &f.category {
+        query = query.filter(C::Category.eq(category));
+    }
+    if let Some(employee) = &f.employee {
+        query = query.filter(C::Employee.eq(employee));
+    }
+    query
+}
+
+fn matches_search(row: &entry::Model, search: &str) -> bool {
     search.is_empty()
         || row
             .order_id
@@ -236,24 +298,30 @@ impl Overview {
 
     fn collect(
         &mut self,
-        row: &entry::Model,
-        kind: CashKind,
-        scope: Option<i64>,
+        row: Turnover,
+        f: &CashFilter,
         before: bool,
-    ) -> Result<Money, CoreError> {
-        let amount = self.collect_balance(row.into(), kind, scope, before)?;
+        count_groups: bool,
+    ) -> Result<(), CoreError> {
+        let kind = parse_kind(&row.kind)?;
+        let selected = count_groups && row.selected(f);
+        let transfer = row.balance.target_point_id.is_some();
+        let amount = self.collect_balance(row.balance, kind, f.point_id, before)?;
         if !before {
-            let transfer = row.target_point_id.is_some();
             self.by_category
-                .entry(row.category.clone())
+                .entry(row.category)
                 .or_default()
                 .record(kind, amount, false, transfer)?;
             self.by_employee
-                .entry(row.employee.clone())
+                .entry(row.employee)
                 .or_default()
                 .record(kind, amount, false, transfer)?;
         }
-        Ok(amount)
+        if selected {
+            self.book.selected.record(kind, amount, before, transfer)?;
+            self.book.total += row.entries as u64;
+        }
+        Ok(())
     }
 
     fn finish(mut self, names: &Names) -> CashBook {
@@ -395,51 +463,77 @@ impl Core {
         if let Some(end) = f.to {
             query = query.filter(entry::Column::Day.lte(end));
         }
-        let query = query
+        // Начальная сверка первого дня входит во входящий остаток. Позднейшие
+        // сверки в том же периоде остаются корректировками.
+        let page_only = !export && search.is_empty();
+        let mut period = query.clone();
+        if let Some(start) = f.from {
+            let first = Condition::all()
+                .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
+                .add(entry::Column::Day.eq(start));
+            for group in turnovers(&tx, query.clone().filter(first.clone())).await? {
+                view.collect(group, f, true, page_only)?;
+            }
+            period = period.filter(first.not());
+        }
+        for group in turnovers(&tx, period).await? {
+            view.collect(group, f, false, page_only)?;
+        }
+
+        let query = filtered(query, f)
             .order_by_desc(entry::Column::Day)
             .order_by_desc(entry::Column::Id);
         let mut cursor = None;
-        // Курсор вместо OFFSET. В памяти только текущая порция и запрошенная страница.
+        // Для обычной страницы достаточно одного запроса. Для поиска и выгрузки
+        // перебираем порции после отбора в БД, пока не закончатся записи.
         loop {
             let mut chunk = query.clone();
-            if let Some((day, id)) = cursor {
-                chunk = chunk.filter(
-                    Condition::any().add(entry::Column::Day.lt(day)).add(
-                        Condition::all()
-                            .add(entry::Column::Day.eq(day))
-                            .add(entry::Column::Id.lt(id)),
-                    ),
-                );
+            if page_only {
+                chunk = chunk.offset(offset).limit(limit);
+            } else {
+                if let Some((day, id)) = cursor {
+                    chunk = chunk.filter(
+                        Condition::any().add(entry::Column::Day.lt(day)).add(
+                            Condition::all()
+                                .add(entry::Column::Day.eq(day))
+                                .add(entry::Column::Id.lt(id)),
+                        ),
+                    );
+                }
+                chunk = chunk.limit(512);
             }
-            let rows = chunk.limit(512).all(&tx).await?;
+            let rows = chunk.all(&tx).await?;
             let Some(last) = rows.last() else {
                 break;
             };
             cursor = Some((last.day, last.id));
-            let done = rows.len() < 512;
+            let done = page_only || rows.len() < 512;
             for row in rows {
-                let kind = kind(&row)?;
-                let before = f.from == Some(row.day) && kind == CashKind::Opening;
-                let amount = view.collect(&row, kind, f.point_id, before)?;
-                if !matches(&row, f, &search) {
+                if !matches_search(&row, &search) {
                     continue;
                 }
+                let kind = kind(&row)?;
+                let amount = Balance::from(&row).delta(f.point_id)?;
                 let book = &mut view.book;
-                book.selected
-                    .record(kind, amount, before, row.target_point_id.is_some())?;
-                if export {
-                    crate::export::ensure_rows(book.items.len() + 1, crate::EXPORT_ROWS_MAX)?;
+                if !page_only {
+                    let before = f.from == Some(row.day) && kind == CashKind::Opening;
+                    book.selected
+                        .record(kind, amount, before, row.target_point_id.is_some())?;
+                    let index = book.total;
+                    book.total += 1;
+                    if export {
+                        crate::export::ensure_rows(book.items.len() + 1, crate::EXPORT_ROWS_MAX)?;
+                    } else if index < offset || index >= offset + limit {
+                        continue;
+                    }
                 }
-                if export || (book.total >= offset && book.total < offset + limit) {
-                    // При просмотре всей сети перемещение показываем со стороны отправителя.
-                    let shown = if f.point_id.is_none() {
-                        Money::from_kopecks(row.amount)
-                    } else {
-                        amount
-                    };
-                    book.items.push(line(row, kind, &names, shown)?);
-                }
-                book.total += 1;
+                // При просмотре всей сети перемещение показываем со стороны отправителя.
+                let shown = if f.point_id.is_none() {
+                    Money::from_kopecks(row.amount)
+                } else {
+                    amount
+                };
+                book.items.push(line(row, kind, &names, shown)?);
             }
             if done {
                 break;

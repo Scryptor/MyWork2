@@ -939,3 +939,307 @@ async fn archived_default_payment_point_needs_an_active_replacement() -> Result<
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn cash_book_page_does_not_scan_the_period() -> Result<(), CoreError> {
+    use mw_db::entity::cash_entry;
+    use sea_orm::{EntityTrait, IntoActiveModel, NotSet, Set};
+    let mut measurements = Vec::new();
+    for t in cores().await {
+        let c = &t.core;
+        let p = c.create_service_point(&admin(), "Центр").await?.id;
+        let q = c.create_service_point(&admin(), "Север").await?.id;
+        c.post_cash(&admin(), movement("income", p, 25, false))
+            .await?;
+        c.post_cash(&admin(), movement("expense", q, 12, true))
+            .await?;
+        let seed = cash_entry::Entity::find().all(c.db()).await?;
+        let (reader, log) = common::logged_core(&t).await;
+        log.take();
+        let mut counts = Vec::new();
+        let mut start = seed.len();
+        for end in [30usize, 3000] {
+            while start < end {
+                let next = (start + 200).min(end);
+                cash_entry::Entity::insert_many((start..next).map(|i| {
+                    let mut row = seed[i % seed.len()].clone().into_active_model();
+                    row.id = NotSet;
+                    row.request_key = Set(None);
+                    row.request_data = Set(None);
+                    row
+                }))
+                .exec(c.db())
+                .await?;
+                start = next;
+            }
+            let book = reader
+                .cash_book(
+                    &admin(),
+                    &CashFilter {
+                        limit: Some(50),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            assert_eq!(book.total, end as u64);
+            assert_eq!(book.items.len(), end.min(50));
+            assert_eq!(book.totals.closing, rub(13 * (end as i64 / 2)));
+            let rows = log.rows(c.db()).await;
+            let count = log
+                .take()
+                .iter()
+                .filter(|s| s.sql.starts_with("SELECT"))
+                .count();
+            eprintln!("{} касса, {end}: {count} SELECT, строк {rows}", t.label);
+            assert!(rows <= 60, "{} {rows}", t.label);
+            counts.push(count);
+        }
+        measurements.push((t.label, counts));
+    }
+    for (backend, counts) in &measurements {
+        assert_eq!(counts[0], counts[1], "{backend} {measurements:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cash_book_sql_totals_match_full_scan() -> Result<(), CoreError> {
+    use mw_core::{CashGroup, CashTotals};
+    use mw_db::entity::cash_entry;
+    use mw_domain::cash::CashKind;
+    use sea_orm::{EntityTrait, Set};
+
+    fn totals(opening: i64, income: i64, expense: i64, transfer: i64) -> CashTotals {
+        CashTotals {
+            opening: rub(opening),
+            income: rub(income),
+            expense: rub(expense),
+            transfer: rub(transfer),
+            adjustment: Money::ZERO,
+            closing: rub(opening + income - expense + transfer),
+        }
+    }
+    fn check_groups(groups: &[CashGroup], expected: &[(&str, bool, CashTotals)]) {
+        assert_eq!(
+            groups.len(),
+            expected.iter().filter(|(_, show, _)| *show).count()
+        );
+        for (key, show, values) in expected {
+            let group = groups.iter().find(|g| g.key == *key);
+            assert_eq!(
+                group.map(|g| &g.totals),
+                show.then_some(values),
+                "группа {key}"
+            );
+        }
+    }
+
+    for t in cores().await {
+        let c = &t.core;
+        let p = c.create_service_point(&admin(), "Центр").await?.id;
+        let now = c.now();
+        let today = now.date();
+        let yesterday = today - Duration::days(1);
+        // Два прихода одной группы, перемещение между кассами и две сверки.
+        let rows = [
+            (yesterday, "opening", p, None, Some("cash"), 100, "", ""),
+            (today, "opening", p, None, Some("cash"), 10, "", ""),
+            (
+                today,
+                "income",
+                p,
+                None,
+                Some("cash"),
+                30,
+                "Продажи",
+                "Алёна",
+            ),
+            (
+                today,
+                "income",
+                p,
+                None,
+                Some("cash"),
+                20,
+                "Продажи",
+                "Алёна",
+            ),
+            (
+                today,
+                "expense",
+                p,
+                None,
+                Some("card"),
+                -5,
+                "Запчасти",
+                "Борис",
+            ),
+            (
+                today,
+                "transfer",
+                p,
+                Some(0),
+                Some("cash"),
+                -12,
+                "Резерв",
+                "Борис",
+            ),
+            (
+                today,
+                "refund",
+                0,
+                None,
+                Some("card"),
+                -7,
+                "Продажи",
+                "Алёна",
+            ),
+            (today, "payment", 0, None, None, 40, "", ""),
+        ];
+        cash_entry::Entity::insert_many(rows.into_iter().map(
+            |(day, kind, point, target, method, amount, category, employee)| {
+                cash_entry::ActiveModel {
+                    day: Set(day),
+                    kind: Set(kind.into()),
+                    point_id: Set(point),
+                    target_point_id: Set(target),
+                    method: Set(method.map(str::to_owned)),
+                    amount: Set(rub(amount).kopecks()),
+                    category: Set(category.into()),
+                    employee: Set(employee.into()),
+                    created_at: Set(now),
+                    estimated: Set(method.is_none()),
+                    note: Set("Запись".into()),
+                    ..Default::default()
+                }
+            },
+        ))
+        .exec(c.db())
+        .await?;
+
+        for scope in [None, Some(p), Some(0)] {
+            let here = scope != Some(0);
+            let other = scope != Some(p);
+            let x = i64::from(here);
+            let y = i64::from(other);
+            let sent = 12 * (y - x);
+            let income = 50 * x + 40 * y;
+            let expense = 5 * x + 7 * y;
+            let filters = [
+                (
+                    CashFilter::default(),
+                    4 * x + 1 + 2 * y,
+                    totals(10 * x, income, expense, sent),
+                ),
+                (
+                    CashFilter {
+                        kind: Some(CashKind::Transfer),
+                        ..Default::default()
+                    },
+                    1,
+                    totals(0, 0, 0, sent),
+                ),
+                (
+                    CashFilter {
+                        method: Some("unknown".into()),
+                        ..Default::default()
+                    },
+                    y,
+                    totals(0, 40 * y, 0, 0),
+                ),
+                (
+                    CashFilter {
+                        method: Some("cash".into()),
+                        ..Default::default()
+                    },
+                    3 * x + 1,
+                    totals(10 * x, 50 * x, 0, sent),
+                ),
+                (
+                    CashFilter {
+                        category: Some("Продажи".into()),
+                        ..Default::default()
+                    },
+                    2 * x + y,
+                    totals(0, 50 * x, 7 * y, 0),
+                ),
+                (
+                    CashFilter {
+                        employee: Some("Борис".into()),
+                        ..Default::default()
+                    },
+                    x + 1,
+                    totals(0, 0, 5 * x, sent),
+                ),
+                (
+                    CashFilter {
+                        employee: Some(String::new()),
+                        ..Default::default()
+                    },
+                    x + y,
+                    totals(10 * x, 40 * y, 0, 0),
+                ),
+            ];
+            for (filter, count, selected) in filters {
+                let f = CashFilter {
+                    from: Some(today),
+                    to: Some(today),
+                    point_id: scope,
+                    ..filter
+                };
+                let book = c.cash_book(&admin(), &f).await?;
+                // С поиском по общей заметке считаем по строкам и получаем то же самое.
+                let scanned = c
+                    .cash_book(
+                        &admin(),
+                        &CashFilter {
+                            search: Some("запись".into()),
+                            ..f
+                        },
+                    )
+                    .await?;
+                assert_eq!(book, scanned);
+                assert_eq!(book.totals, totals(110 * x, income, expense, sent));
+                assert_eq!(book.selected, selected);
+                assert_eq!(
+                    (book.total, book.items.len()),
+                    (count as u64, count as usize)
+                );
+                assert_eq!(book.estimated, other);
+                check_groups(
+                    &book.by_point,
+                    &[
+                        (&p.to_string(), here, totals(110, 50, 5, -12)),
+                        ("0", other, totals(0, 40, 7, 12)),
+                    ],
+                );
+                check_groups(
+                    &book.by_method,
+                    &[
+                        ("cash", true, totals(110 * x, 50 * x, 0, sent)),
+                        ("card", true, totals(0, 0, expense, 0)),
+                        ("unknown", other, totals(0, 40, 0, 0)),
+                    ],
+                );
+                check_groups(
+                    &book.by_category,
+                    &[
+                        ("Продажи", true, totals(0, 50 * x, 7 * y, 0)),
+                        ("Запчасти", here, totals(0, 0, 5, 0)),
+                        ("Резерв", true, totals(0, 0, 0, sent)),
+                        ("", other, totals(0, 40, 0, 0)),
+                    ],
+                );
+                check_groups(
+                    &book.by_employee,
+                    &[
+                        ("Алёна", true, totals(0, 50 * x, 7 * y, 0)),
+                        ("Борис", true, totals(0, 0, 5 * x, sent)),
+                        ("", other, totals(0, 40, 0, 0)),
+                    ],
+                );
+            }
+        }
+    }
+    Ok(())
+}
