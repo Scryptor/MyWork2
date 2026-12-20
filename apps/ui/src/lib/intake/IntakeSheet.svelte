@@ -112,6 +112,7 @@
 		selectedMalfunctions,
 		setReceivedAt,
 		startsAnotherOrder,
+		storeDraft,
 		suggestPaymentTime,
 		toNewOrder,
 		updateMalfunctionChips,
@@ -312,7 +313,6 @@
 	let written = '';
 	let opened = '';
 	let openingToken: string | null = null;
-	let unsaved: string | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	// Every opening starts from the draft of this device (and the client asked for), with fresh dictionaries.
@@ -500,14 +500,15 @@
 		}
 		const json = readStorage(INTAKE_DRAFT_KEY);
 		const stored = json === null ? null : parseDraft(json, app.settings, app.statuses);
-		if (stored?.key === form.key && stored.attempt === null)
-			writeStorage(INTAKE_DRAFT_KEY, JSON.stringify({ ...stored, attempt }));
+		if (stored?.key === form.key && stored.attempt === null) storeDraft({ ...stored, attempt });
 	}
 
 	/** Photos are on their way: the draft that holds their key is written at once. */
 	function keep() {
-		unsaved = JSON.stringify(draft);
-		flush();
+		clearTimeout(saveTimer);
+		saveTimer = undefined;
+		storeDraft(draft);
+		written = JSON.stringify(draft);
 	}
 
 	function showError(message: string) {
@@ -553,30 +554,24 @@
 			// An error of the server is about the old value: editing hides it.
 			if (Object.keys(serverErrors).length > 0) serverErrors = {};
 			if (submitError !== null && json !== errorFor) submitError = null;
-			if (json === written) return;
-			unsaved = json;
+			// Возврат к сохранённому значению отменяет и ещё не записанную правку.
 			clearTimeout(saveTimer);
-			saveTimer = setTimeout(flush, PAUSE_MS);
+			saveTimer = json === written ? undefined : setTimeout(keep, PAUSE_MS);
 		});
 	});
 	function flush() {
-		clearTimeout(saveTimer);
-		if (unsaved === null) return;
-		// Storage unavailable: the draft lives as long as the page.
-		writeStorage(INTAKE_DRAFT_KEY, unsaved);
-		written = unsaved;
-		unsaved = null;
+		if (saveTimer !== undefined) keep();
 	}
 	function cancelFlush() {
 		clearTimeout(saveTimer);
-		unsaved = null;
+		saveTimer = undefined;
 		written = '';
 	}
 	function discard() {
 		cancelFlush();
 		if (storedKey(readStorage(INTAKE_DRAFT_KEY)) !== draft.key) return;
 		// В oldValue соседняя вкладка должна получить принятый текст, даже если последней писала она.
-		writeStorage(INTAKE_DRAFT_KEY, JSON.stringify(draft));
+		storeDraft(draft);
 		removeStorage(INTAKE_DRAFT_KEY);
 	}
 
@@ -635,7 +630,7 @@
 			draft.acceptedAs = mark;
 			// Its photos are the order's now.
 			void media?.reload();
-		} else writeStorage(INTAKE_DRAFT_KEY, JSON.stringify({ ...now, attempt, acceptedAs: mark }));
+		} else storeDraft({ ...now, attempt, acceptedAs: mark });
 	}
 	$effect(() => {
 		window.addEventListener('pagehide', flush);

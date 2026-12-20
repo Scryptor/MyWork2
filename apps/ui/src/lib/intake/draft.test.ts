@@ -8,6 +8,8 @@ import {
 	unlinkDevice,
 	attemptOf,
 	claimDraft,
+	INTAKE_DRAFT_KEY,
+	storeDraft,
 	checkTemplateDevice,
 	emptyDraft,
 	finishClientName,
@@ -106,6 +108,22 @@ function replayOf(d: IntakeDraft) {
 	});
 }
 const replay = replayOf(filled());
+
+it('помечает сохранённый черновик временем, сохраняя поля и возможность повтора', () => {
+	const draft = filled({ password: '4821', pattern: '1596', owner: 5 });
+	draft.attempt = attemptOf(draft);
+	try {
+		storeDraft(draft, 1234567);
+		const raw = localStorage.getItem(INTAKE_DRAFT_KEY)!;
+		expect(JSON.parse(raw)).toEqual({ ...draft, savedAt: 1234567 });
+		expect(draft).not.toHaveProperty('savedAt');
+		const restored = parseDraft(claimDraft(raw, 5), SETTINGS, STATUS_LIST);
+		expect(restored).toEqual(draft);
+		expect(acceptedAnswer(restored, replayOf(draft))).toBe('close');
+	} finally {
+		localStorage.removeItem(INTAKE_DRAFT_KEY);
+	}
+});
 
 it('повтор без прежней попытки сравнивает содержимое с заказом', () => {
 	const original = filled({

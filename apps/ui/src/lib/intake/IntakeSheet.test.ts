@@ -570,6 +570,7 @@ it('другая вкладка приняла заказ после запис�
 	const field = screen.getByRole('textbox', { name: /^Неисправность/ });
 	await fireEvent.input(field, { target: { value: 'Сломан порт' } });
 	await waitFor(() => expect(storedDraft().malfunction).toBe('Сломан порт'));
+	expect(storedDraft().savedAt).toEqual(expect.any(Number));
 	const removed = vi.fn();
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (init?.method === 'DELETE') removed(url);
@@ -591,11 +592,21 @@ it('другая вкладка приняла заказ после запис�
 });
 
 it('другая вкладка закрывает неизменённую форму, даже если приняла более новый текст', async () => {
-	await openIntake(true, true, true, undefined, { key: newDraftKey() });
+	await openIntake(true, true, true, undefined, { key: newDraftKey(), savedAt: 1 });
+	expect(storedDraft().savedAt).toBe(1);
 	removeInOtherTab(JSON.stringify({ ...storedDraft(), malfunction: 'Новее' }));
 	await tick();
 	expect(intake.isOpen).toBe(false);
 	expect(localStorage.getItem(INTAKE_DRAFT_KEY)).toBeNull();
+});
+
+it('возврат к исходному значению до автосохранения не записывает промежуточный текст', async () => {
+	await openIntake(true, true, true, undefined, { key: newDraftKey(), savedAt: 1 });
+	const field = screen.getByRole('textbox', { name: /^Неисправность/ });
+	await fireEvent.input(field, { target: { value: 'Лишний текст' } });
+	await fireEvent.input(field, { target: { value: 'Нет звука' } });
+	window.dispatchEvent(new Event('pagehide'));
+	expect(storedDraft()).toMatchObject({ malfunction: 'Нет звука', savedAt: 1 });
 });
 
 it.each(['токен', 'попытка'])(

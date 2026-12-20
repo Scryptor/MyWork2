@@ -24,7 +24,7 @@ import {
 	paymentTime,
 	type LocalDateTime
 } from '#lib/format/date.js';
-import { removeStorage } from '#lib/design/storage.js';
+import { removeStorage, writeStorage } from '#lib/design/storage.js';
 import { correctPersonalName } from '#lib/format/name.js';
 import { phoneDigits, phoneKey } from '#lib/format/phone.js';
 import { normalizeSearch } from '#lib/format/search.js';
@@ -302,6 +302,11 @@ export function claimDraft(raw: string | null, userId: number | null): string | 
 	const owner = positiveId(o.owner);
 	if (owner === null) return JSON.stringify({ ...o, owner: userId });
 	return owner === userId ? raw : null;
+}
+
+/** Время последней записи хранится только в браузере и не участвует в сравнении формы с отправленной. */
+export function storeDraft(draft: IntakeDraft, now = Date.now()): void {
+	writeStorage(INTAKE_DRAFT_KEY, JSON.stringify({ ...draft, savedAt: now }));
 }
 
 /** The draft of this device is removed: the user signed out, nobody else may see a client's data. */

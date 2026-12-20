@@ -89,7 +89,7 @@
 - [ ] Тест: `apps/ui/src/lib/intake/draft.test.ts`. `withoutSecret` для черновика с паролем `4821`, ключом `1596` и `attempt` не оставляет их ни в полях, ни в `attempt`, а `acceptedAnswer` для повтора с тем же временем приёма возвращает `close`. `forgetSecret`: через 23 ч 59 мин секрет на месте, через 24 ч удалён, ФИО сохранено; запись без `savedAt` получает его и сохраняет секрет.
 - [ ] Тест: `apps/ui/src/lib/app/session-reset.test.ts`, импортировать `#lib/intake/intake.svelte.js`: без него подписка на сброс в тесте не появится. После `resetSession()` в черновике нет пароля и ключа, остальные поля на месте. Прежний случай `{"owner":5}` проходит без изменений.
 - [ ] Тест: `apps/ui/src/lib/intake/IntakeSheet.test.ts`. Ввести пароль, вызвать `resetSession()`, размонтировать форму — в `localStorage` пароля нет. Открыть черновик с `secretRemoved` — подсказка видна, после ввода пароля исчезает. Тест 4.4 о закрытии второй вкладки без своих правок проходит и с `savedAt` в записи.
-- [ ] Единая запись `storeDraft` с `savedAt`.
+- [x] Единая запись `storeDraft` с `savedAt`.
 - [ ] Удаление секрета по сроку и в конце сеанса, подсказка, запись в спецификации.
 - [ ] Проверки: `npx vitest run src/lib/intake src/lib/app/session-reset.test.ts`; `npm run build && npx playwright test e2e/intake.spec.ts e2e/login.spec.ts`.
 - [ ] Коммит: `Удалять пароль устройства из черновика приёма через сутки и в конце сеанса`
