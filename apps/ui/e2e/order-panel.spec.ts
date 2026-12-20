@@ -428,24 +428,30 @@ test('typing during a slow save keeps the text', async ({ page, request }) => {
 	const panel = panelOf(page, o.id);
 	const field = panel.getByRole('textbox', { name: 'Выполненные работы' });
 
-	// The first save takes 1.5 s, the next one 1 s: the panel gets the old answer while typing went on.
-	const delays = [1500, 1000];
+	// Ответ на первую запись отпустим после ввода остатка слова. Вторая
+	// запись уйдёт, когда очередь обработает первый ответ.
+	const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
 	const patches = patchesOf(o.id);
+	let sent = 0;
 	await page.route(patches, async (route) => {
-		if (isPatch(route)) await new Promise((r) => setTimeout(r, delays.shift() ?? 0));
+		if (isPatch(route)) await gates[sent++]?.promise;
 		await route.continue();
 	});
-	const firstAnswer = page.waitForResponse(
-		(r) => r.request().method() === 'PATCH' && patches(new URL(r.url()))
-	);
-	await field.click();
-	await page.keyboard.type('не за');
-	await page.waitForTimeout(700);
-	await page.keyboard.type('ряжается');
-	await firstAnswer;
-	await page.waitForTimeout(200);
-	// The answer about «не за» has come; the field keeps what was typed after it.
-	expect(await field.inputValue()).toBe('не заряжается');
+	const nextPatch = () =>
+		page.waitForRequest((r) => r.method() === 'PATCH' && patches(new URL(r.url())));
+	try {
+		await field.click();
+		const first = nextPatch();
+		await page.keyboard.type('не за');
+		await first;
+		const second = nextPatch();
+		await page.keyboard.type('ряжается');
+		gates[0].resolve();
+		await second;
+		expect(await field.inputValue()).toBe('не заряжается');
+	} finally {
+		for (const gate of gates) gate.resolve();
+	}
 	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
 	await expect(field).toHaveValue('не заряжается');
 	expect((await fetchOrder(request, o.id)).work_done).toBe('не заряжается');
@@ -467,7 +473,7 @@ test('a space or a new line typed before a save stays: the next word does not st
 	let saved = page.waitForResponse(isPatch);
 	await page.keyboard.type('Замена ');
 	await saved;
-	await page.waitForTimeout(100);
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
 	// The server keeps «Замена»; the field keeps the space.
 	expect((await fetchOrder(request, o.id)).work_done).toBe('Замена');
 	await expect(field).toHaveValue('Замена ');
@@ -478,7 +484,7 @@ test('a space or a new line typed before a save stays: the next word does not st
 	saved = page.waitForResponse(isPatch);
 	await page.keyboard.press('Enter');
 	await saved;
-	await page.waitForTimeout(100);
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
 	await page.keyboard.type('Пайка');
 	await expect(field).toHaveValue('Замена разъёма\nПайка');
 	await expect

@@ -1142,6 +1142,7 @@ test('a photo deleted just before «Принять» is not in the order, and it
 	page,
 	request
 }) => {
+	await page.clock.install();
 	await openIntake(page);
 	await phoneOf(page).fill(uniqPhone());
 	await fillDevice(page);
@@ -1175,7 +1176,8 @@ test('a photo deleted just before «Принять» is not in the order, and it
 	expect(photos.map((p) => p.name.replace(/\..*$/, ''))).toEqual(['keep']);
 	// Nothing is left to undo, and nothing is deleted from the order later.
 	await expect(toastsOf(page).getByText('Фото удалено')).toHaveCount(0);
-	await page.waitForTimeout(7000);
+	await page.clock.fastForward(30_000);
+	await page.waitForTimeout(300);
 	expect(sent).toEqual(['delete', 'order']);
 	const history = (await (await request.get(`/api/v1/orders/${id}/history`)).json()) as {
 		items: { action: string }[];

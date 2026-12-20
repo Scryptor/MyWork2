@@ -312,6 +312,7 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 	page,
 	playwright
 }) => {
+	await page.clock.install();
 	await page.goto('/orders');
 	await signIn(page);
 	await expect(page).toHaveURL(/\/orders$/);
@@ -374,7 +375,8 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 	await expect(page.getByText('Администратор')).toHaveCount(0);
 	await expect(page.getByRole('status', { name: 'Уведомления' })).toHaveText('');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await page.waitForTimeout(1500);
+	await page.clock.fastForward(30_000);
+	await page.waitForTimeout(300);
 	expect(writes).toEqual([]);
 	const activeToken = await sessionToken(page);
 	expect(subscriptions.length).toBeGreaterThan(0);
@@ -456,6 +458,7 @@ test('signing out and in as another user in one tab sends the other tab to the l
 	context,
 	playwright
 }) => {
+	await page.clock.install();
 	const { token, o, other, writes, subscriptions, online } = await otherTabWithPendingEdit(
 		page,
 		context,
@@ -488,7 +491,8 @@ test('signing out and in as another user in one tab sends the other tab to the l
 
 	// The connection is back: nothing of the first user goes out under the second one.
 	await online();
-	await other.waitForTimeout(1500);
+	await other.clock.fastForward(30_000);
+	await other.waitForTimeout(300);
 	expect(writes.filter((w) => w.auth === `Bearer ${secondToken}`)).toEqual([]);
 	expect(subscriptions.at(-1)).toBe(`Bearer ${secondToken}`);
 	const { order, history } = await readOrder(playwright, secondToken, o.id);

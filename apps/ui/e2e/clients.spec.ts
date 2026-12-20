@@ -271,6 +271,7 @@ test('a number erased with Backspace is not saved in pieces; a new whole number 
 	page,
 	request
 }) => {
+	await page.clock.install();
 	const name = clientName();
 	const first = uniqPhone();
 	const second = uniqPhone();
@@ -298,7 +299,8 @@ test('a number erased with Backspace is not saved in pieces; a new whole number 
 	for (let i = 0; i < 20; i++) await page.keyboard.press('Backspace');
 	await expect(number).toHaveValue('');
 	// Longer than a save waits: nothing of the erased number reaches the server.
-	await page.waitForTimeout(1000);
+	await page.clock.fastForward(30_000);
+	await page.waitForTimeout(300);
 	expect((await fetchClient(request, c.id)).phones.map((p) => p.phone)).toEqual(
 		[first, second].map((p) => p.replace(/\D/g, ''))
 	);
@@ -471,6 +473,7 @@ test('строка заказа раскрывает работы и суммы 
 	page,
 	request
 }) => {
+	await page.clock.install();
 	const name = clientName();
 	const done = uniq('Замена разъёма');
 	const o = await createOrder(request, {
@@ -498,7 +501,8 @@ test('строка заказа раскрывает работы и суммы 
 	await expect(list.getByText('2 300 ₽', { exact: true })).toBeVisible();
 	await expect(list.getByRole('button', { name: 'Открыть заказ' })).toBeInViewport();
 	// После быстрого нажатия не должна всплыть подсказка, у которой ещё шла задержка.
-	await page.waitForTimeout(600);
+	await page.clock.fastForward(30_000);
+	await page.waitForTimeout(300);
 	await expect(page.getByRole('group', { name: `Сводка заказа № ${o.id}` })).toBeHidden();
 	await expect(page).toHaveURL(new RegExp(`/clients\\?client=${o.client_id}$`));
 	await row.click();
