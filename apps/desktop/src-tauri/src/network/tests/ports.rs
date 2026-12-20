@@ -1,13 +1,30 @@
 use super::*;
 use crate::network::ports::{PortRequest, find_free};
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+// Сокет в этих тестах нужно отпустить и привязать заново. Не берём для него
+// временный порт ОС, который параллельный клиент может занять между вызовами.
+async fn spare_listener() -> TcpListener {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    for _ in 0..10_000 {
+        let n = u64::from(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port = 10_000 + ((u64::from(std::process::id()) * 97 + n) % 10_000) as u16;
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Ok(listener) => return listener,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => panic!("Не удалось занять порт {port}: {e}"),
+        }
+    }
+    panic!("Нет свободного порта в диапазоне 10000–19999");
+}
 
 #[cfg(unix)]
 #[tokio::test]
 async fn immediately_restarting_a_listener_after_a_connection_keeps_its_port() {
     use tokio::io::AsyncReadExt;
     let local = Ipv4Addr::LOCALHOST;
-    let listener = TcpListener::bind((local, 0)).await.unwrap();
+    let listener = spare_listener().await;
     let address = listener.local_addr().unwrap();
     let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
     drop(listener.accept().await.unwrap());
@@ -24,9 +41,9 @@ async fn immediately_restarting_a_listener_after_a_connection_keeps_its_port() {
 #[tokio::test]
 async fn busy_port_suggests_only_an_available_distinct_alternative_and_releases_it() {
     let local = Ipv4Addr::LOCALHOST;
-    let used = TcpListener::bind((local, 0)).await.unwrap();
+    let used = spare_listener().await;
     let occupied = used.local_addr().unwrap().port();
-    let extra = TcpListener::bind((local, 0)).await.unwrap();
+    let extra = spare_listener().await;
     let fallback = extra.local_addr().unwrap().port();
     drop(extra);
     assert_eq!(

@@ -29,6 +29,21 @@ test('ни одно задание GitHub не требует Mac, включа�
 	}
 });
 
+test('CI проверяет сценарии развёртывания вместе с сервером', () => {
+	const { deploy, rust } = workflow('ci.yml').jobs;
+	assert.ok(deploy, 'нет задания deploy');
+	assert.equal(deploy.needs, 'tested');
+	assert.equal(deploy.if, rust.if);
+	const commands = deploy.steps.map(step => step.run?.trim());
+	for (const command of [
+		'python3 -I -B deploy/tests/vps.py',
+		'python3 deploy/tests/windows.py',
+		'sh deploy/tests/config.sh',
+		'sh deploy/tests/backup.sh',
+		'sh deploy/tests/context.sh'
+	]) assert.ok(commands.includes(command), command);
+});
+
 test('матрица CI и обе сборки сохраняют Windows и Linux', () => {
 	const ci = workflow('ci.yml').jobs;
 	for (const name of ['rust', 'desktop', 'ui']) {

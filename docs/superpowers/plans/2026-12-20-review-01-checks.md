@@ -74,16 +74,16 @@
 
 **Не менять:** `find_free` и `port_check` в `apps/desktop/src-tauri/src/network/ports.rs`.
 
-- [ ] Тест: `apps/desktop/scripts/release-workflows.test.mjs`, «CI проверяет сценарии развёртывания» — в шагах задания `deploy` есть все пять команд, условие пропуска совпадает с заданием `rust`. До исправления падает.
-- [ ] Исправление: задание CI и документация.
-- [ ] Исправление: `spare_listener` и оба теста портов.
-- [ ] Проверки: пять команд `deploy/tests` локально; из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/desktop/src-tauri` — `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` и двадцать раз подряд `cargo test network::tests`.
-- [ ] Коммит: `Проверять установщик VPS в CI и убрать случайные сбои тестов портов`
+- [x] Тест: `apps/desktop/scripts/release-workflows.test.mjs`, «CI проверяет сценарии развёртывания» — в шагах задания `deploy` есть все пять команд, условие пропуска совпадает с заданием `rust`. До исправления падает.
+- [x] Исправление: задание CI и документация.
+- [x] Исправление: `spare_listener` и оба теста портов.
+- [x] Проверки: пять команд `deploy/tests` локально; из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/desktop/src-tauri` — `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` и двадцать раз подряд `cargo test network::tests`.
+- [x] Коммит: `Проверять установщик VPS в CI и убрать случайные сбои тестов портов`
 
 **Готово, когда** задание `deploy` проходит в CI, а двадцать параллельных прогонов `network::tests` не дают ни одного сбоя из-за занятого порта.
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком: из `apps/ui` — `npm run verify && npm run test:e2e`; из `apps/desktop` — `npm ci --ignore-scripts && node --test scripts/*.test.mjs`; из `apps/desktop/src-tauri` — `cargo test --workspace`; пять команд `deploy/tests`.
+- [x] Проверки этапа целиком: из `apps/ui` — `npm run verify && npm run test:e2e`; из `apps/desktop` — `npm ci --ignore-scripts && node --test scripts/*.test.mjs`; из `apps/desktop/src-tauri` — `cargo test --workspace`; пять команд `deploy/tests`.
 - [ ] Прогон CI на ветке: задания `deploy` и `ui-e2e` зелёные, длительность `ui-e2e` в обоих браузерах записана в журнал рядом с прежней.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным.

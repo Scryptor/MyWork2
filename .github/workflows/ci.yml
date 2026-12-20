@@ -58,6 +58,20 @@ jobs:
           fi
           echo "skip=$skip" | tee -a "$GITHUB_OUTPUT"
 
+  deploy:
+    name: deploy (ubuntu-24.04)
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -I -B deploy/tests/vps.py
+      - run: python3 deploy/tests/windows.py
+      - run: sh deploy/tests/config.sh
+      - run: sh deploy/tests/backup.sh
+      - run: sh deploy/tests/context.sh
+
   rust:
     name: rust (${{ matrix.os }})
     needs: tested

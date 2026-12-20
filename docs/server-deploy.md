@@ -155,6 +155,7 @@ sudo env MW_PORT=8081 docker compose -p mywork-restore -f deploy/compose.yaml up
 Из корня репозитория запустите проверки конфигурации и обработки ошибок остановки и повторного запуска службы. Для проверки конфигурации нужен Compose v2. Шаблон Windows проверяется по XML и тексту скрипта, живую службу проверяйте на Windows.
 
 ```sh
+python3 -I -B deploy/tests/vps.py
 sh deploy/tests/config.sh
 sh deploy/tests/backup.sh
 python3 deploy/tests/windows.py
