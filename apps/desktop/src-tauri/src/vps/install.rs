@@ -156,6 +156,22 @@ impl Profile {
         Ok(())
     }
 
+    pub(super) async fn renumber(
+        &mut self,
+        remote: &Remote,
+        previous: Option<String>,
+    ) -> Result<(), String> {
+        let next = new_id()?;
+        remote.discard(&self.attempt, true).await;
+        if let Some(old) = self.reset_attempt.as_deref() {
+            remote.discard(old, true).await;
+        }
+        self.reset_attempt = previous;
+        self.attempt = next;
+        self.phase = Phase::Preparing;
+        Ok(())
+    }
+
     pub(super) async fn install_step(
         &mut self,
         remote: &Remote,
@@ -264,9 +280,7 @@ impl Installation<'_> {
                         return Err("wrong_server".into());
                     }
                 }
-                p.reset_attempt = current.operation_id.clone();
-                p.attempt = new_id()?;
-                p.phase = Phase::Preparing;
+                p.renumber(r, current.operation_id.clone()).await?;
                 self.stage(p, "preparing")?;
                 let (bundle, image) = release::download(|n, total| state.bytes(n, total)).await?;
                 state.check_cancel()?;

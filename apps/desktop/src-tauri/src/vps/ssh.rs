@@ -457,6 +457,40 @@ impl SshSession {
             .map_err(|_| SFTP_UNAVAILABLE.into())
     }
 
+    /// Убираем только одноразовую папку и обычные файлы в ней. Вложенные
+    /// данные удаляет установщик после проверки принадлежности этой попытке.
+    pub(super) async fn discard_inbox(
+        &self,
+        folder: &str,
+        cleanup: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        use russh_sftp::{client::error::Error, protocol::StatusCode};
+        let sftp = self.sftp().await?;
+        match sftp.symlink_metadata(folder).await {
+            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => {
+                return Ok(());
+            }
+            Ok(info) if info.file_type().is_dir() => {}
+            _ => return Err(FILE_FAILED.into()),
+        }
+        cleanup.await?;
+        let entries = sftp.read_dir(folder).await.map_err(|_| FILE_FAILED)?;
+        let mut files = Vec::new();
+        for item in entries {
+            let name = item.file_name();
+            if !safe_component(&name) || !item.file_type().is_file() {
+                return Err("В папке на VPS остались вложенные данные".into());
+            }
+            files.push(format!("{folder}/{name}"));
+        }
+        for path in files {
+            sftp.remove_file(path).await.map_err(|_| FILE_FAILED)?;
+        }
+        sftp.remove_dir(folder)
+            .await
+            .map_err(|_| FILE_FAILED.into())
+    }
+
     pub async fn mkdir(&self, remote: &str) -> Result<(), String> {
         let sftp = RawSftpSession::new(self.sftp_channel().await?);
         sftp.init()

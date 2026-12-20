@@ -277,6 +277,15 @@ impl Return {
         self.verify(data).await
     }
 
+    async fn cleanup(&self, remote: &Remote) {
+        match remote.run(&self.attempt, "cleanup").await {
+            Ok(_) => remote.discard(&self.attempt, false).await,
+            Err(code) => {
+                super::diagnostics::failure("Не удалось убрать временную копию на VPS", &code)
+            }
+        }
+    }
+
     async fn cancel(&self, data: &Path, remote: &Remote) -> Result<(), String> {
         let reply = remote.run(&self.attempt, "cancel_export").await?;
         if reply.install_id != self.installation || reply.state != "active" {
@@ -289,7 +298,7 @@ impl Return {
             );
         }
         fs::remove_file(data.join(PENDING)).map_err(|_| UNKNOWN)?;
-        let _ = remote.run(&self.attempt, "cleanup").await;
+        self.cleanup(remote).await;
         Ok(())
     }
 
@@ -321,7 +330,7 @@ impl Return {
             Err(_) => remote.inspect(true).await?,
         };
         self.accept_archive(data, &reply)?;
-        let _ = remote.run(&self.attempt, "cleanup").await;
+        self.cleanup(remote).await;
         Ok(())
     }
 }
@@ -368,7 +377,7 @@ pub(crate) async fn recover(data: &Path) -> Result<(), String> {
                     Recovery::Commit => {
                         pending.verify(data).await?;
                         pending.accept_archive(data, &reply)?;
-                        let _ = remote.run(&pending.attempt, "cleanup").await;
+                        pending.cleanup(&remote).await;
                         Ok(())
                     }
                 };

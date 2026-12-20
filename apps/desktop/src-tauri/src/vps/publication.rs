@@ -259,7 +259,7 @@ impl Publication<'_> {
         self.remote
             .stage(&id, &json!({"install_id":p.id,"operation_id":id}))
             .await?;
-        let reply = self.remote.call(&id, "diagnose").await?;
+        let reply = self.remote.temporary(&id, "diagnose").await?;
         if kind == Action::Diagnose {
             p.accept_diagnosis(reply)?;
         } else {
@@ -340,7 +340,7 @@ impl Publication<'_> {
             }));
         }
         p.save(self.net.vps_dir())?;
-        let reply = self.remote.call(&attempt, command).await?;
+        let reply = self.remote.temporary(&attempt, command).await?;
         let renewal = (kind == Action::Renew).then_some(attempt.as_str());
         p.accept_https_reply(reply, renewal)?;
         self.check_workstation(p).await;

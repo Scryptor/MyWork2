@@ -1378,8 +1378,36 @@ class Operation:
                 "backup")
         return path
 
+    def remove_abandoned_archives(self):
+        # Удаляем только архивы нашей установки у того же владельца. Соседние
+        # папки могут принадлежать другим приложениям или уже исчезнуть.
+        owner = self.inbox.stat().st_uid
+        with contextlib.suppress(OSError), contextlib.ExitStack() as stack:
+            home = os.open(self.inbox.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, home)
+            for name in os.listdir(home):
+                if name == self.inbox.name or not re.fullmatch(r"\.mw-[a-f0-9]{32}", name):
+                    continue
+                with contextlib.suppress(OSError, Failure), contextlib.ExitStack() as files:
+                    folder = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home)
+                    files.callback(os.close, folder)
+                    if os.fstat(folder).st_uid != owner:
+                        continue
+                    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                    with os.fdopen(os.open("request.json", flags, dir_fd=folder), "rb") as request:
+                        info = os.fstat(request.fileno())
+                        if not (stat.S_ISREG(info.st_mode) and info.st_uid == owner
+                                and info.st_nlink == 1 and info.st_size <= 65536):
+                            continue
+                        if parse(request.read(65536), "request").get("install_id") != self.state["install_id"]:
+                            continue
+                    info = os.stat("backup.tar", dir_fd=folder, follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1:
+                        os.unlink("backup.tar", dir_fd=folder)
+
     def export_backup(self):
         copy = self.last_copy()
+        self.remove_abandoned_archives()
         require(space(self.inbox) > self.state["last_backup"]["size"] + 128 * 1024**2, "disk")
 
         def regular(item):
@@ -1411,6 +1439,17 @@ class Operation:
         require(digest == self.state["ca"], "certificate")
         self.reply["ca_data"] = ca
 
+    def discard_pair(self, candidate):
+        path = candidate.data
+        match = re.fullmatch(r"pair-([a-f0-9]{32})", path.name)
+        previous = self.state.get("previous") or {}
+        require(candidate.root == path.parent == self.root and match and isinstance(previous, dict)
+                and candidate.project == "mywork-test-" + match[1]
+                and path.name not in (self.data.name, previous.get("slot"))
+                and stat.S_ISDIR(path.lstat().st_mode), "conflict")
+        candidate.compose("down", error="backup")
+        shutil.rmtree(path)
+
     def restore_pair(self, backup, operation_id, config, image):
         require(valid_id(operation_id), "request")
         size = int(run("du", "-sb", self.data, error="backup").split()[0])
@@ -1423,10 +1462,10 @@ class Operation:
         candidate.check_project(candidate.project, name, candidate.containers(), True)
         require(not os.path.lexists(candidate.data) and not candidate.release.is_symlink(), "conflict")
         candidate.data.mkdir(mode=0o700)
-        for folder in ("postgres", "files", "guard"):
-            (candidate.data / folder).mkdir(mode=0o700)
-        os.chown(candidate.data / "files", 10001, -1)
         try:
+            for folder in ("postgres", "files", "guard"):
+                (candidate.data / folder).mkdir(mode=0o700)
+            os.chown(candidate.data / "files", 10001, -1)
             candidate.database(persist=False)
             candidate.compose("run", "--rm", "-T", "--no-deps", "-v", f"{backup}:/backup:ro",
                               "server", "pg-restore", "/backup", timeout=7200, error="backup")
@@ -1444,8 +1483,10 @@ class Operation:
                 run("docker", "stop", "-t", "60", ident, error="verify")
                 run("docker", "rm", ident, error="verify")
         except Exception:
-            with contextlib.suppress(Failure):
-                candidate.compose("stop", "db", error="backup")
+            try:
+                self.discard_pair(candidate)
+            except (Failure, OSError):
+                record("Не удалось удалить временную базу после сбоя восстановления", True)
             raise
         return candidate
 
@@ -1800,6 +1841,9 @@ class Operation:
                 request = parse(read(self.inbox / "request.json"), "request")
                 require(valid_id(request.get("install_id")), "request")
             if self.state["state"] == "empty":
+                if action == "cleanup":
+                    self.cleanup()
+                    return
                 require(action in ("prepare", "install") and "previous_operation_id" not in request, "identity")
             else:
                 require(request["install_id"] == self.state["install_id"], "identity")
@@ -1869,7 +1913,7 @@ class Operation:
                     elif action == "verify_backup":
                         copy = self.last_copy()
                         pair = self.restore_pair(copy, request.get("operation_id"), self.config, self.state["image"])
-                        pair.compose("down", error="backup")
+                        self.discard_pair(pair)
                         self.save(last_verified_backup=copy.name)
                     elif action in ("start", "start_private"):
                         self.start_server(resume_https=action == "start")

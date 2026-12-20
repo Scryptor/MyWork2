@@ -24,6 +24,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
+mod tree;
+use tree::Tree;
+
 #[derive(Default)]
 struct Renewal {
     reply: serde_json::Value,
@@ -49,6 +52,7 @@ struct Server {
     reject_sftp: Arc<std::sync::atomic::AtomicBool>,
     passwordless_sudo: Arc<std::sync::atomic::AtomicBool>,
     sftp: Files,
+    tree: Arc<Mutex<Option<Tree>>>,
 }
 
 impl server::Handler for Server {
@@ -150,6 +154,7 @@ impl server::Handler for Server {
         let close_only_channel = self.close_only_channel.clone();
         let diagnosis = self.diagnosis.clone();
         let renewal = self.renewal.clone();
+        let tree = self.tree.lock().await.clone();
         session.channel_success(id)?;
         let channel = self.channels.lock().await.remove(&id).unwrap();
         let handle = session.handle();
@@ -228,6 +233,25 @@ impl server::Handler for Server {
                 return;
             }
             let (code, stdout, stderr) = match command.as_slice() {
+                cmd if sudo
+                    && tree.is_some()
+                    && cmd.starts_with(b"sudo -k -S -p '' -- /usr/bin/python3 -I -B ")
+                    && [
+                        b"cleanup".as_slice(),
+                        b"export_backup",
+                        b"upgrade",
+                        b"restart",
+                    ]
+                    .iter()
+                    .any(|label| cmd.ends_with(label)) =>
+                {
+                    let reply = tree.unwrap().script(cmd).await;
+                    if close_only_channel.load(Ordering::SeqCst) {
+                        handle.close(id).await.unwrap();
+                        return;
+                    }
+                    (0, reply, "")
+                }
                 cmd if sudo
                     && cmd.starts_with(
                         b"sudo -k -S -p '' -- /usr/bin/python3 -I -B -X mywork_journal=",
@@ -383,6 +407,13 @@ impl server::Handler for Server {
         }
         session.channel_success(id)?;
         let channel = self.channels.lock().await.remove(&id).unwrap();
+        if let Some(tree) = self.tree.lock().await.clone() {
+            tokio::spawn(russh_sftp::server::run(
+                channel.into_stream(),
+                tree.session(session.handle()),
+            ));
+            return Ok(());
+        }
         tokio::spawn(russh_sftp::server::run(
             channel.into_stream(),
             self.sftp.clone(),
@@ -571,6 +602,136 @@ async fn grants(server: &Server, profile: &Profile, times: usize) {
     for _ in 0..times {
         api.extend([server_info(&profile.id), "204 No Content\r\n\r\n".into()]);
     }
+}
+
+#[tokio::test]
+async fn finished_command_removes_its_remote_folder() {
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    r.manage(&p.id, "restart").await.unwrap();
+    assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 0);
+    server.close_only_channel.store(true, Ordering::SeqCst);
+    assert_eq!(
+        r.manage(&p.id, "restart").await.err().as_deref(),
+        Some("retry")
+    );
+    assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn vps_refresh_cleans_the_previous_attempt() {
+    use serde_json::json;
+    for denied in [false, true] {
+        let (mut p, r, server) = active_server().await;
+        let tree = Tree::serve(&server).await;
+        tree.fail_cleanup.store(denied, Ordering::SeqCst);
+        p.transfer = true;
+        p.phase = Phase::Staging;
+        let old = p.attempt.clone();
+        let previous = "bc".repeat(16);
+        p.reset_attempt = Some(previous.clone());
+        for attempt in [&old, &previous] {
+            r.stage(attempt, &json!({"install_id":p.id,"operation_id":attempt}))
+                .await
+                .unwrap();
+        }
+        p.renumber(&r, Some(old.clone())).await.unwrap();
+        assert_ne!(p.attempt, old);
+        assert!(p.phase == Phase::Preparing);
+        assert_eq!(p.reset_attempt.as_ref(), Some(&old));
+        let calls = tree.commands.lock().await;
+        assert_eq!(calls.len(), 2);
+        for id in [old, previous] {
+            assert_eq!(tree.home.path().join(format!(".mw-{id}")).exists(), denied);
+            assert!(calls.contains(&(id, "cleanup".into())));
+        }
+    }
+}
+
+#[tokio::test]
+async fn discard_leaves_unknown_subdirectories_intact() {
+    use std::fs;
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    r.stage(&p.attempt, &serde_json::json!({})).await.unwrap();
+    let folder = tree.home.path().join(format!(".mw-{}", p.attempt));
+    fs::create_dir(folder.join("other")).unwrap();
+    fs::write(folder.join("other/data"), b"keep").unwrap();
+    r.discard(&p.attempt, false).await;
+    assert_eq!(fs::read(folder.join("other/data")).unwrap(), b"keep");
+    assert!(folder.join("vps.py").exists());
+}
+
+#[tokio::test]
+async fn vps_backup_download_cleans_up_after_a_lost_connection() {
+    use keyring::{Entry, mock::MockCredential};
+    let (mut p, r, server) = active_server().await;
+    p.remembered = true;
+    let tree = Tree::serve(&server).await;
+    tree.disconnect_read.store(true, Ordering::SeqCst);
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    p.save(data).unwrap();
+    let net = Network::start(data, data, None, crate::network::Settings::default()).await;
+    net.route_vps(p.private_peer(&r), false).await.unwrap();
+    grants(&server, &p, 1).await;
+    let state = Controller::default();
+    *locked(&state.active) = Some(r);
+    let dest = data.join("copy.tar");
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    let account = secrets::account(&p.id, &p.proof);
+    let result = secrets::TEST_ENTRY
+        .scope((account, entry), async {
+            secrets::save(
+                &p.id,
+                &p.proof,
+                &Credential::Password("valid-example".into()),
+                Some("example-sudo"),
+            )
+            .await
+            .unwrap();
+            state.fetch_backup(&net, Some("sample"), &p, &dest).await
+        })
+        .await;
+    assert_eq!(result, Err("backup_failed".into()));
+    assert!(!dest.exists());
+    let calls = tree.commands.lock().await;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1, "export_backup");
+    assert_eq!(calls[1], (calls[0].0.clone(), "cleanup".into()));
+    assert_eq!(server.passwords.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn failed_upgrade_removes_uploaded_image() {
+    use serde_json::json;
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    p.save(data).unwrap();
+    let net = Network::start(data, data, None, crate::network::Settings::default()).await;
+    net.route_vps(p.private_peer(&r), false).await.unwrap();
+    grants(&server, &p, 1).await;
+    let state = Controller::default();
+    let bundle =
+        serde_json::from_value(json!({"format":1,"api":1,"platform":"linux","tag":"0.2.6",
+        "name":"image.tar.gz","size":5,"sha256":"aa".repeat(32),"postgres":"example"}))
+        .unwrap();
+    let image = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(image.path(), b"image").unwrap();
+    let result = state
+        .apply_upgrade(&net, Some("sample"), &p, &r, (bundle, image))
+        .await;
+    assert_eq!(result.err().as_deref(), Some("bundle_invalid"));
+    let calls = tree.commands.lock().await;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1, "upgrade");
+    assert_eq!(calls[1], (calls[0].0.clone(), "cleanup".into()));
+    assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]

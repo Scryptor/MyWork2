@@ -601,7 +601,18 @@ impl Remote {
     }
 
     pub(super) async fn run(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
+        self.call(attempt, step).await?.success()
+    }
+
+    /// При потере ответа установщик может ещё работать с файлами этой попытки.
+    pub(super) async fn temporary(
+        &self,
+        attempt: &str,
+        step: &'static str,
+    ) -> Result<Reply, String> {
         let reply = self.call(attempt, step).await?;
+        self.discard(attempt, step == "upgrade" && (!reply.ok || reply.busy))
+            .await;
         if !reply.ok
             && !reply.busy
             && matches!(step, "start" | "start_private")
@@ -609,7 +620,7 @@ impl Remote {
         {
             return Err("occupied".into());
         }
-        reply.success()
+        Ok(reply)
     }
 
     pub(super) async fn call(&self, attempt: &str, step: &'static str) -> Result<Reply, String> {
@@ -678,6 +689,27 @@ impl Remote {
         result
     }
 
+    pub(super) async fn discard(&self, attempt: &str, cleanup: bool) {
+        let result = async {
+            let folder = directory(attempt)?;
+            self.session
+                .discard_inbox(&folder, async {
+                    if cleanup {
+                        self.run(attempt, "cleanup").await?;
+                    }
+                    Ok(())
+                })
+                .await
+        }
+        .await;
+        if let Err(code) = result {
+            diagnostics::failure(
+                &format!("Не удалось убрать папку попытки {attempt} на VPS"),
+                &code,
+            );
+        }
+    }
+
     pub(super) async fn manage(&self, id: &str, action: &'static str) -> Result<Reply, String> {
         let attempt = new_id()?;
         self.stage(
@@ -685,7 +717,7 @@ impl Remote {
             &serde_json::json!({"install_id":id,"operation_id":attempt}),
         )
         .await?;
-        let result = self.run(&attempt, action).await?;
+        let result = self.temporary(&attempt, action).await?.success()?;
         if result.install_id != id || result.state != "active" {
             return Err("wrong_server".into());
         }

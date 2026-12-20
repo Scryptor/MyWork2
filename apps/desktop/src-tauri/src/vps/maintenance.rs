@@ -73,20 +73,9 @@ impl Controller {
         *locked(&self.review) = None;
         let reply = if step == "upgrade" {
             let current = p.version.as_deref().ok_or("outdated")?;
-            let version = update(current, mw_domain::product_version()).ok_or("outdated")?;
-            let (bundle, image) = release::download(|_, _| {}).await?;
-            let attempt = new_id()?;
-            r.stage(&attempt,&serde_json::json!({"install_id":id,"operation_id":attempt,
-                    "previous_version":current,"version":version,"sha256":bundle.sha256,"postgres":bundle.postgres})).await?;
-            r.session
-                .upload_file(
-                    &format!("{}/image.tar.gz", remote::directory(&attempt)?),
-                    image.path(),
-                )
-                .await
-                .map_err(|_| "retry")?;
-            self.job(net, token, id).await?;
-            r.run(&attempt, "upgrade").await?
+            update(current, mw_domain::product_version()).ok_or("outdated")?;
+            self.apply_upgrade(net, token, &p, &r, release::download(|_, _| {}).await?)
+                .await?
         } else {
             let attempt = new_id()?;
             r.stage(
@@ -95,7 +84,7 @@ impl Controller {
             )
             .await?;
             self.job(net, token, id).await?;
-            r.run(&attempt, step).await?
+            r.temporary(&attempt, step).await?.success()?
         };
         if reply.state != "active" {
             return Err("wrong_server".into());
@@ -103,6 +92,32 @@ impl Controller {
         p.update(&reply)?;
         p.save(net.vps_dir())?;
         Ok(self.set(token, &p, "ready"))
+    }
+    pub(super) async fn apply_upgrade(
+        &self,
+        net: &Network,
+        token: Option<&str>,
+        p: &Profile,
+        r: &Remote,
+        (bundle, image): (release::Bundle, tempfile::NamedTempFile),
+    ) -> Result<remote::Reply, String> {
+        let attempt = new_id()?;
+        r.stage(
+            &attempt,
+            &serde_json::json!({"install_id":p.id,"operation_id":attempt,
+                "previous_version":p.version,"version":mw_domain::product_version(),
+                "sha256":bundle.sha256,"postgres":bundle.postgres}),
+        )
+        .await?;
+        r.session
+            .upload_file(
+                &format!("{}/image.tar.gz", remote::directory(&attempt)?),
+                image.path(),
+            )
+            .await
+            .map_err(|_| "retry")?;
+        self.job(net, token, &p.id).await?;
+        r.temporary(&attempt, "upgrade").await?.success()
     }
 }
 macro_rules! maintenance {
@@ -181,17 +196,32 @@ pub(crate) async fn vps_download_backup(
     let Some(dest) = destination(app, "MyWork-VPS.tar").await? else {
         return Ok(false);
     };
-    diagnostics::attempt(&operation_id, "Скачивание копии", async {
-        let r = state.remote(&p).await?;
-        state.job(&net, token.as_deref(), &operation_id).await?;
+    diagnostics::attempt(
+        &operation_id,
+        "Скачивание копии",
+        state.fetch_backup(&net, token.as_deref(), &p, &dest),
+    )
+    .await
+}
+
+impl Controller {
+    pub(super) async fn fetch_backup(
+        &self,
+        net: &Network,
+        token: Option<&str>,
+        p: &Profile,
+        dest: &Path,
+    ) -> Result<bool, String> {
+        let r = self.remote(p).await?;
+        self.job(net, token, &p.id).await?;
         let attempt = new_id()?;
         r.stage(
             &attempt,
             &serde_json::json!({"install_id":p.id,"operation_id":attempt}),
         )
         .await?;
-        let reply = r.run(&attempt, "export_backup").await?;
         let result = async {
+            let reply = r.run(&attempt, "export_backup").await?;
             if reply.install_id != p.id {
                 return Err("wrong_server".into());
             }
@@ -209,15 +239,25 @@ pub(crate) async fn vps_download_backup(
             tokio::task::spawn_blocking(move || verify_archive(&path, size, &digest))
                 .await
                 .map_err(|_| "backup_failed")??;
-            state.job(&net, token.as_deref(), &operation_id).await?;
+            self.job(net, token, &p.id).await?;
             std::fs::hard_link(&tmp, dest).map_err(|_| "backup_failed")?;
             Ok(true)
         }
         .await;
-        let _ = r.run(&attempt, "cleanup").await;
+        if !r.session.closed() {
+            r.discard(&attempt, true).await;
+        }
+        if r.session.closed() {
+            match self.remote(p).await {
+                Ok(fresh) => fresh.discard(&attempt, true).await,
+                Err(code) => diagnostics::failure(
+                    "Не удалось подключиться для удаления архива на VPS",
+                    &code,
+                ),
+            }
+        }
         result
-    })
-    .await
+    }
 }
 
 impl Profile {

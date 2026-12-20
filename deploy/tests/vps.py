@@ -765,6 +765,17 @@ class Install(Fixture):
         self.assertEqual(self.op.status()["api_port"], 8080)
         self.assertEqual(self.op.status()["state"], "active")
 
+    def test_cleanup_on_an_empty_server_touches_only_its_inbox(self):
+        other = self.inbox.with_name(".mw-" + "e" * 32)
+        other.mkdir(mode=0o700)
+        (other / "image.tar.gz").write_bytes(IMAGE)
+        self.op.execute("cleanup")
+        self.assertFalse((self.inbox / "image.tar.gz").exists())
+        self.assertFalse((self.inbox / "admin.password").exists())
+        self.assertFalse(self.root.exists())
+        self.assertEqual((other / "image.tar.gz").read_bytes(), IMAGE)
+        self.run.assert_not_called()
+
     def test_cleanup_only_removes_owned_warm_files(self):
         self.op.execute("install")
         warm = self.inbox / "warm"
@@ -3505,6 +3516,88 @@ class Backup(Fixture):
         with self.assertRaisesRegex(vps.Failure, "backup"):
             self.op.execute("verify_backup")
         self.op.compose.assert_not_called()
+
+    def prepare_verification(self):
+        self.op.compose.side_effect = lambda *a, **k: b"" if "start" in a else self.compose(*a, **k)
+        self.op.execute("backup")
+        self.run.side_effect = lambda *a, **k: b"1024 data" if a[0] == "du" else b"127.0.0.1:18080"
+        mocks = {}
+        for name in ("containers", "check_project", "database", "check_container", "compose", "api"):
+            method = patch.object(vps.Operation, name)
+            mocks[name] = method.start()
+            self.addCleanup(method.stop)
+        mocks["compose"].return_value = b"temporary-server"
+        return mocks
+
+    def test_verified_backup_removes_its_temporary_pair(self):
+        mocks = self.prepare_verification()
+        self.op.execute("verify_backup")
+        mocks["api"].assert_called_once_with(18080)
+        mocks["compose"].assert_called_with("down", error="backup")
+        self.assertFalse((self.root / ("pair-" + REQUEST["operation_id"])).exists())
+        self.assertTrue(self.op.data.is_dir())
+        self.assertEqual(self.op.state["last_verified_backup"], self.op.state["last_backup"]["name"])
+
+    def test_failed_restore_removes_only_its_pair(self):
+        mocks = self.prepare_verification()
+        previous = self.root / ("pair-" + "b" * 32)
+        previous.mkdir(mode=0o700)
+        self.op.save(previous={"slot": previous.name})
+        mocks["api"].side_effect = vps.Failure("verify")
+        with self.assertRaisesRegex(vps.Failure, "verify"):
+            self.op.execute("verify_backup")
+        self.assertFalse((self.root / ("pair-" + REQUEST["operation_id"])).exists())
+        self.assertTrue(self.op.data.is_dir())
+        self.assertTrue(previous.is_dir())
+
+    def test_discard_pair_never_stops_current_or_previous_database(self):
+        ids = ["a" * 32, "b" * 32]
+        self.op.state.update(slot="pair-" + ids[0], previous={"slot": "pair-" + ids[1]})
+        for operation in ids:
+            candidate = vps.Operation(self.root, self.inbox)
+            candidate.state.update(slot="pair-" + operation, project="mywork-test-" + operation)
+            candidate.data.mkdir()
+            candidate.compose = Mock()
+            with self.assertRaisesRegex(vps.Failure, "conflict"):
+                self.op.discard_pair(candidate)
+            candidate.compose.assert_not_called()
+            self.assertTrue(candidate.data.is_dir())
+
+    def test_cleanup_failure_keeps_the_restore_error(self):
+        mocks = self.prepare_verification()
+        mocks["api"].side_effect = vps.Failure("verify")
+        def compose(*args, **kwargs):
+            if "down" in args:
+                raise vps.Failure("backup")
+            return b"temporary-server"
+        mocks["compose"].side_effect = compose
+        with self.assertRaisesRegex(vps.Failure, "verify"):
+            self.op.execute("verify_backup")
+        self.assertTrue((self.root / ("pair-" + REQUEST["operation_id"])).is_dir())
+
+    def test_export_removes_an_abandoned_archive(self):
+        self.op.compose.side_effect = lambda *a, **k: b"" if "start" in a else self.compose(*a, **k)
+        self.op.execute("backup")
+        def archive(name, install_id=REQUEST["install_id"]):
+            folder = self.inbox.with_name(".mw-" + name * 32)
+            folder.mkdir(mode=0o700)
+            (folder / "request.json").write_text(json.dumps({"install_id": install_id}))
+            (folder / "backup.tar").write_bytes(b"synthetic archive")
+            return folder / "backup.tar"
+
+        abandoned = archive("a")
+        foreign = archive("b", "0" * 32)
+        link = archive("c")
+        link.unlink()
+        link.symlink_to(foreign)
+        shared = archive("d")
+        shared.with_name("shared").hardlink_to(shared)
+        self.op.execute("export_backup")
+        self.assertFalse(abandoned.exists())
+        self.assertTrue((self.inbox / "backup.tar").exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(foreign.read_bytes(), b"synthetic archive")
+        self.assertEqual(shared.read_bytes(), b"synthetic archive")
 
     def test_backup_archive_is_private_and_removable(self):
         self.op.compose.side_effect = lambda *a, **k: b"" if "start" in a else self.compose(*a, **k)
