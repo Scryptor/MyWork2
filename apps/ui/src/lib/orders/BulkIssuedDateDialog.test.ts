@@ -23,6 +23,8 @@ it.each(['10000', '12р'])('«Принять остаток» исправляе
 	await userEvent.click(screen.getByRole('button', { name: 'Принять остаток' }));
 	expect(amount).toHaveValue('1\u202f000');
 	expect(amount).not.toHaveAttribute('aria-invalid');
+	expect(screen.queryByText('Введите сумму не больше остатка по заказу')).toBeNull();
+	expect(screen.getByRole('button', { name: /^Сейчас/ })).toBeEnabled();
 	expect(send).toBeEnabled();
 	await userEvent.click(send);
 	expect(onchoose.mock.calls[0]?.[1].get(1)).toMatchObject({ payment: 100000, expected_paid: 0 });

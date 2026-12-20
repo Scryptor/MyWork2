@@ -321,3 +321,73 @@ test('группа пропускает строку без решения и п
 	expect((await fetchPayments(request, first.id)).payments).toHaveLength(1);
 	expect((await fetchOrder(request, second.id)).settlement?.kind).toBe('collectible');
 });
+
+test('после частичной неудачи выделены только неизменённые заказы', async ({ page, request }) => {
+	const marker = uniq('Пакет');
+	const a = await createOrder(request, { model: marker });
+	const b = await createOrder(request, { model: marker });
+	await selectAll(page, marker, [a.id, b.id]);
+	let rejected = false;
+	await page.route(
+		(url) => url.pathname === '/api/v1/orders/' + b.id,
+		(route) => {
+			if (!rejected && route.request().method() === 'PATCH') {
+				rejected = true;
+				return route.fulfill({
+					status: 500,
+					json: { code: 'internal', message: 'Не удалось сохранить заказ' }
+				});
+			}
+			return route.continue();
+		}
+	);
+	const mark = async () => {
+		await barOf(page).getByRole('button', { name: 'Отметки' }).click();
+		await page.getByRole('menuitem', { name: 'Позвонить: поставить' }).click();
+	};
+	await mark();
+	await expect(barOf(page)).toContainText('Выбрано 1');
+	await expect(rowOf(page, a.id)).toHaveAttribute('aria-selected', 'false');
+	await expect(rowOf(page, b.id)).toHaveAttribute('aria-selected', 'true');
+	expect((await fetchOrder(request, a.id)).need_call).toBe(true);
+	expect((await fetchOrder(request, b.id)).need_call).toBe(false);
+	await mark();
+	await expect(barOf(page)).toBeHidden();
+	expect((await fetchOrder(request, b.id)).need_call).toBe(true);
+});
+
+test('ошибка пакета после смены фильтра не возвращает выделение старого списка', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('M');
+	const next = uniq('F');
+	const order = await createOrder(request, { model: marker });
+	await selectAll(page, marker, [order.id]);
+	const pending = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.pathname === '/api/v1/orders/' + order.id,
+		async (route) => {
+			if (route.request().method() !== 'PATCH') return route.continue();
+			started.resolve();
+			await pending.promise;
+			return route.fulfill({
+				status: 500,
+				json: { code: 'internal', message: 'Не удалось сохранить заказ' }
+			});
+		}
+	);
+	try {
+		await barOf(page).getByRole('button', { name: 'Отметки' }).click();
+		await page.getByRole('menuitem', { name: 'Позвонить: поставить' }).click();
+		await started.promise;
+		await page.getByRole('searchbox', { name: 'Фильтр списка' }).fill(next);
+		await expect(page).toHaveURL(new RegExp('q=' + next));
+		await expect(barOf(page)).toBeHidden();
+	} finally {
+		pending.resolve();
+	}
+	await expect(toastsOf(page)).toContainText('Ничего не изменено');
+	await expect(barOf(page)).toBeHidden();
+});

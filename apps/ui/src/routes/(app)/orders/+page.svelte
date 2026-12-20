@@ -276,6 +276,7 @@
 	});
 	async function bulk(change: BulkChange, items = selectedOrders) {
 		if (selectionLocked || items.length === 0) return;
+		const selection = selected;
 		bulkBusy = true;
 		try {
 			const r = await performBulk(items, change, {
@@ -283,11 +284,10 @@
 				canClearIssuedAt: app.can('order_dates_edit'),
 				isIssued: (id) => app.statusById(id)?.kind === 'issued'
 			});
-			// После частичной выдачи повторяем только невыданные строки, чтобы не принять платёж дважды.
-			if (change.kind === 'status' && change.requests) {
-				selected = new Set(r.failed.map((f) => f.id));
-				if (r.failed.length) list.refresh();
-			} else if (r.done.length > 0) selected = new Set();
+			// Смена фильтра за время записи уже сняла выделение в новой выборке.
+			if (selected !== selection) return;
+			selected = new Set(r.failed.map((f) => f.id));
+			if (change.kind === 'status' && change.requests && r.failed.length) list.refresh();
 		} finally {
 			bulkBusy = false;
 		}

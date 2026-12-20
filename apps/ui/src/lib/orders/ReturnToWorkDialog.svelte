@@ -36,6 +36,7 @@
 	let touched = false;
 	let failure = $state<string | null>(null);
 	let busy = $state(false);
+	let loading = $state(false);
 
 	$effect(() => {
 		if (!open) return;
@@ -44,11 +45,17 @@
 			failure = null;
 			busy = false;
 			touched = false;
-			chosen = statuses[0]?.id ?? null;
+			chosen = null;
+			loading = !!order;
 			return order;
 		});
 		if (!o) return;
 		let current = true;
+		function chooseDefault(before: number | null) {
+			if (!current) return;
+			loading = false;
+			if (!touched) chosen = before ?? statuses[0]?.id ?? null;
+		}
 		orderHistory(o.id, { limit: HISTORY_LIMIT }).then(
 			(page) => {
 				const before = statusBeforeIssue(
@@ -56,11 +63,9 @@
 					o.status_id,
 					statuses.map((s) => s.id)
 				);
-				if (current && !touched && before !== null) chosen = before;
+				chooseDefault(before);
 			},
-			() => {
-				// Without the history the first status stays chosen.
-			}
+			() => chooseDefault(null)
 		);
 		return () => {
 			current = false;
@@ -85,12 +90,13 @@
 	});
 </script>
 
-<Dialog bind:open title={t.returnTitle} size="sm">
+<Dialog bind:open title={t.returnTitle} size="sm" dismissible={!busy}>
 	<div class="body">
 		{#if failure}<Callout tone="danger">{failure}</Callout>{/if}
 		<Select
 			label={ru.status.label}
-			hint={t.returnHint}
+			hint={loading ? ru.common.loading : t.returnHint}
+			disabled={busy}
 			{items}
 			bind:value={
 				() => chosen,
@@ -102,7 +108,7 @@
 		/>
 	</div>
 	{#snippet footer()}
-		<Button onclick={() => (open = false)}>{ru.common.cancel}</Button>
+		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
 		<Button
 			variant="primary"
 			shortcut="Mod+Enter"
