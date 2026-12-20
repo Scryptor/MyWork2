@@ -15,6 +15,8 @@ import ChecklistWizard from './ChecklistWizard.svelte';
 import { blank, mark } from './inspection.js';
 import { builtins } from './catalog.js';
 
+const beforeNavigate = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ beforeNavigate }));
 vi.mock('#lib/api/checklists.js', () => ({
 	loadTemplates: vi.fn(),
 	loadTemplateUsage: vi.fn(),
@@ -50,6 +52,38 @@ function show(draft?: Checklist) {
 	);
 	return ondraft;
 }
+
+it('переход со страницы с несохранённым осмотром удерживается', async () => {
+	show(blank(basePort));
+	await click('Чек-лист');
+	const result = await screen.findByRole('button', { name: 'Исправно' });
+	const cancel = vi.fn();
+	async function back(path: string, willUnload = false) {
+		for (const [guard] of beforeNavigate.mock.calls) {
+			guard({
+				cancel,
+				type: 'popstate',
+				delta: -1,
+				willUnload,
+				to: { url: new URL(path, location.origin) }
+			});
+		}
+		await tick();
+	}
+	await back('/orders');
+	expect(cancel).not.toHaveBeenCalled();
+	await fireEvent.click(result);
+	await back('/login');
+	expect(cancel).not.toHaveBeenCalled();
+	await back('/orders', true);
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	await back('/orders');
+	expect(cancel).toHaveBeenCalledTimes(2);
+	expect(
+		await screen.findByRole('alertdialog', { name: 'Оставить изменения без сохранения?' })
+	).toBeVisible();
+});
 
 it('только при открытии подбирает форму по истории модели и даёт одно объяснение', async () => {
 	vi.mocked(loadTemplateUsage).mockResolvedValue([{ id: 'my', count: 4 }]);

@@ -4,6 +4,7 @@
 	import type { ChecklistTemplates } from '$api/ChecklistTemplates';
 	import type { ChecklistTemplateUsage } from '$api/ChecklistTemplateUsage';
 	import { app } from '#lib/app/context.svelte.js';
+	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { loadTemplates, loadTemplateUsage, saveTemplates } from '#lib/api/checklists.js';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
@@ -264,6 +265,15 @@
 		else if (editor?.hasChanges()) discard = true;
 		else cancelEdit();
 	}
+
+	leaveGuard({
+		editor: () => (editing ? (editor ?? null) : null),
+		unsaved: (ed) => ed.hasChanges(),
+		saved: async () => {
+			if (!busy) discard = true;
+			return false;
+		}
+	});
 </script>
 
 {#snippet cards(entries: ChecklistTemplate[])}

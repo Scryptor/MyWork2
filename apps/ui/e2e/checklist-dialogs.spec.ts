@@ -34,6 +34,23 @@ test('при приёме отказ от сохранения закрывае�
 	await expect(power.getByRole('textbox')).toHaveCount(0);
 });
 
+test('«Назад» в настройках спрашивает о правке названия шаблона', async ({ page }) => {
+	await page.goto('/settings/general');
+	await page.getByRole('link', { name: 'Чек-листы', exact: true }).click();
+	await page.getByRole('button', { name: 'Редактировать Ноутбук', exact: true }).click();
+	const address = page.url();
+	const name = page.getByRole('textbox', { name: 'Название шаблона' });
+	const changed = uniq('Проверка').slice(0, 48);
+	await name.fill(changed);
+	await page.goBack();
+	await page
+		.getByRole('alertdialog', { name: 'Закрыть редактор шаблона?' })
+		.getByRole('button', { name: 'Отмена' })
+		.click();
+	await expect(page).toHaveURL(address);
+	await expect(name).toHaveValue(changed);
+});
+
 test('в настройках подтверждение закрытия доступно поверх редактора шаблона', async ({ page }) => {
 	await page.goto('/settings/checklists');
 	const original = page.getByRole('button', { name: 'Редактировать Ноутбук', exact: true });

@@ -12,6 +12,7 @@
 	import type { Media } from '#lib/orders/photos.svelte.js';
 	import { loadTemplates, loadTemplateUsage } from '#lib/api/checklists.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { sameValue } from '#lib/orders/merge.js';
 	import {
 		hasTemplateChanges,
@@ -356,6 +357,15 @@
 			};
 		else run();
 	}
+	leaveGuard({
+		editor: () => (dirty ? true : null),
+		unsaved: () => true,
+		saved: async () => {
+			leave(onclose);
+			return false;
+		}
+	});
+
 	function switchStage(next: Stage) {
 		if (next !== stage)
 			leave(() => {

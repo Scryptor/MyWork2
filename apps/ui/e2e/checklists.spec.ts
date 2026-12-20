@@ -19,6 +19,33 @@ const item = (page: Page, name: string) => wizard(page).getByRole('group', { nam
 const progress = (page: Page) => wizard(page).getByRole('status', { name: 'Сводка проверок' });
 const skipDialog = (page: Page) => page.getByRole('dialog', { name: 'Причина пропуска' });
 
+test('«Назад» из карточки сохраняет отметки при отмене выхода из осмотра', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Ноутбук'), device_type: 'Ноутбук' });
+	await page.goto('/orders?client=' + order.client_id);
+	await page
+		.getByRole('row')
+		.filter({ has: page.getByRole('gridcell', { name: String(order.id), exact: true }) })
+		.getByRole('gridcell')
+		.nth(3)
+		.click();
+	await page.getByRole('button', { name: 'Открыть карточку' }).click();
+	await expect(page).toHaveURL(new RegExp('/orders/' + order.id + '$'));
+	const address = page.url();
+	await inspect(page);
+	const checked = item(page, 'Включение').getByRole('button', { name: 'Исправно' });
+	await checked.click();
+	await page.goBack();
+	await page
+		.getByRole('alertdialog', { name: 'Оставить изменения без сохранения?' })
+		.getByRole('button', { name: 'Отмена' })
+		.click();
+	await expect(page).toHaveURL(address);
+	await expect(checked).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('при повторном приёме выдача начинается по новому набору и не получает старые ответы', async ({
 	page,
 	request

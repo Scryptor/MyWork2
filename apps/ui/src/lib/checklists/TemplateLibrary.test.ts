@@ -14,6 +14,8 @@ import { combineTemplates } from './suggestions.js';
 import TemplateLibrary from './TemplateLibrary.svelte';
 
 const can = vi.hoisted(() => vi.fn());
+const beforeNavigate = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ beforeNavigate }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can } }));
 vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn(async () => []) }));
 vi.mock('#lib/api/checklists.js', () => ({
@@ -74,6 +76,33 @@ async function rename() {
 }
 const submit = async () =>
 	fireEvent.click(await screen.findByRole('button', { name: 'Сохранить шаблон' }));
+
+it('переход назад с несохранёнными правками запрашивает подтверждение', async () => {
+	show();
+	await fireEvent.click(await screen.findByLabelText('Редактировать Киоск'));
+	const name = await screen.findByLabelText('Название шаблона');
+	const cancel = vi.fn();
+	function back() {
+		for (const [guard] of beforeNavigate.mock.calls) {
+			guard({
+				cancel,
+				type: 'popstate',
+				delta: -1,
+				willUnload: false,
+				to: { url: new URL('/settings', location.origin) }
+			});
+		}
+	}
+	back();
+	expect(cancel).not.toHaveBeenCalled();
+	await fireEvent.input(name, { target: { value: 'Киоск новый' } });
+	back();
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(
+		await screen.findByRole('alertdialog', { name: 'Закрыть редактор шаблона?' })
+	).toBeVisible();
+	expect(name).toHaveValue('Киоск новый');
+});
 
 it('в настройках подтверждение крестика появляется поверх редактора и даёт отменить закрытие', async () => {
 	await rename();
