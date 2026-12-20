@@ -5,7 +5,6 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import X from '@lucide/svelte/icons/x';
 	import { tick } from 'svelte';
-	import type { Order } from '$api/Order';
 	import { errorReason } from '#lib/api/client.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
@@ -23,7 +22,7 @@
 	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import type { OrderEditor } from './editor.svelte.js';
 	import type { StatusItem } from './history.js';
-	import { saveOrderDates } from './order-dates.js';
+	import { datesBase, saveOrderDates, type DatesBase } from './order-dates.js';
 
 	let {
 		items,
@@ -46,7 +45,7 @@
 		return status ? statusHue(status.color) : 'gray';
 	}
 
-	let active = $state.raw<{ item: StatusItem; base: Order; trigger: HTMLElement } | null>(null);
+	let active = $state.raw<{ item: StatusItem; base: DatesBase; trigger: HTMLElement } | null>(null);
 	let form = $state<HTMLDivElement>();
 	let value = $state('');
 	let invalid = $state(false);
@@ -74,7 +73,7 @@
 		error = '';
 		invalid = false;
 		value = localDateTimeValue(time);
-		active = { item, base: editor.order, trigger };
+		active = { item, base: datesBase(editor), trigger };
 		await tick();
 		form?.querySelector('input')?.focus();
 	}

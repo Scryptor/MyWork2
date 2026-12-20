@@ -23,6 +23,53 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it.each([true, false])(
+	'своё автосохранение не мешает исправить дату, ввод до открытия — %s',
+	async (before) => {
+		const old = order(7);
+		const update = vi
+			.spyOn(orders, 'updateOrder')
+			.mockResolvedValueOnce({ ...old, version: 2, work_done: 'Ремонт' })
+			.mockResolvedValueOnce({ ...old, version: 3 });
+		const editor = createOrderEditor(old, { api: orders });
+		render(OrderDates, { editor, issued: false, editable: true });
+		if (before) editor.autosave.edit('work_done', 'Ремонт');
+		await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+		if (!before) editor.autosave.edit('work_done', 'Ремонт');
+		await fireEvent.input(screen.getByRole('textbox', { name: /Дата приёма/ }), {
+			target: { value: '01.11.2026' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(update).toHaveBeenNthCalledWith(1, 7, 1, { work_done: 'Ремонт' });
+		expect(update).toHaveBeenNthCalledWith(2, 7, 2, { received_at: '2026-11-01T10:24:00' });
+		expect(screen.queryByText(/Заказ изменился/)).toBeNull();
+		expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed');
+	}
+);
+
+it.each([
+	{ received_at: '2026-11-12T10:24:00' },
+	{ issued_at: '2026-11-15T21:24:00' },
+	{ status_dates: [{ audit_id: 2, at: '2026-11-16T10:24:00' }] }
+])('своё сохранение с изменившимися датами не разрешает затереть их — %j', async (change) => {
+	const old = order(7);
+	const update = vi
+		.spyOn(orders, 'updateOrder')
+		.mockResolvedValue({ ...old, version: 2, work_done: 'Ремонт', ...change });
+	const editor = createOrderEditor(old, { api: orders });
+	render(OrderDates, { editor, issued: false, editable: true });
+	editor.autosave.edit('work_done', 'Ремонт');
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+	await fireEvent.input(screen.getByRole('textbox', { name: /Дата приёма/ }), {
+		target: { value: '01.11.2026' }
+	});
+	await fireEvent.click(screen.getByRole('button', { name: /Сохранить/ }));
+	await vi.advanceTimersByTimeAsync(1);
+	expect(update).toHaveBeenCalledExactlyOnceWith(7, 1, { work_done: 'Ремонт' });
+	expect(screen.getByText(/Заказ изменился/)).toBeVisible();
+});
+
 it('после обновления версии в открытом диалоге просит повторить выбор даты', async () => {
 	const old = order(7);
 	const editor = createOrderEditor(old);
@@ -79,6 +126,13 @@ it('очистка даты выдачи отправляет только issue
 	expect(save).toHaveBeenCalledExactlyOnceWith(7, 1, { issued_at: null });
 	expect(screen.queryByText(/выдан 10\.12\.2026/)).toBeNull();
 	expect(editor.order.status_dates).toEqual([{ audit_id: 19, at }]);
+});
+
+it('показывает сохранённую дату выдачи, если статус изменён', async () => {
+	const editor = createOrderEditor(order(7, { issued_at: '2026-12-10T12:15:36' }));
+	render(OrderDates, { editor, issued: false, editable: true });
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить даты' }));
+	expect(screen.getByRole('textbox', { name: /Дата выдачи/ })).toHaveValue('10.12.2026');
 });
 
 it('выкуп не показывается как передача клиенту', () => {

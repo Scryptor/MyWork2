@@ -912,6 +912,13 @@
 		canEdit={app.can('cash')}
 		canEditOrder={!readonly && app.can('orders_edit')}
 		{onresolve}
+		onprepare={async () => {
+			const current = editor;
+			const id = order.id;
+			// Ошибка сохранения текста видна в карточке и не мешает принять деньги.
+			await current?.flush();
+			return current === editor && order.id === id && payments?.orderId === id;
+		}}
 		pending={autosave.state === 'saving' || autosave.state === 'error' || conflicts.size > 0}
 		prepayment={statusKind !== 'issued'}
 	>

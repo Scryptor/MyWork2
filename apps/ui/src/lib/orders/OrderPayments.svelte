@@ -39,6 +39,7 @@
 		canEdit,
 		canEditOrder = false,
 		onresolve,
+		onprepare,
 		pending = false,
 		prepayment,
 		total: gross,
@@ -50,6 +51,7 @@
 		canEdit: boolean;
 		canEditOrder?: boolean;
 		onresolve?: ResolveSettlement;
+		onprepare?: () => Promise<boolean>;
 		pending?: boolean;
 		prepayment: boolean;
 		total: number | null;
@@ -118,6 +120,19 @@
 		};
 	}
 	let accepting = $state(false);
+	let preparing = $state(false);
+	async function accept() {
+		if (preparing) return;
+		if (prepayment && onprepare) {
+			preparing = true;
+			try {
+				if (!(await onprepare()) || !prepayment || !editable || paid === null) return;
+			} finally {
+				preparing = false;
+			}
+		}
+		accepting = true;
+	}
 	let selected = $state<OrderPayment | null>(null);
 	const dateText = (day: string) =>
 		parseLocalDateTime(day)?.year === serverClock.now().year
@@ -140,8 +155,9 @@
 			<Button
 				size="sm"
 				icon={Plus}
-				disabled={paid === null || (!prepayment && pending)}
-				onclick={() => (accepting = true)}>{prepayment ? t.addPrepayment : t.add}</Button
+				busy={preparing}
+				disabled={preparing || paid === null || (!prepayment && pending)}
+				onclick={() => void accept()}>{prepayment ? t.addPrepayment : t.add}</Button
 			>
 		{/if}
 	{/snippet}

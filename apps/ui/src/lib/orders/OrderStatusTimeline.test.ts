@@ -51,6 +51,34 @@ function show(editable = true) {
 	return { editor, update };
 }
 
+it.each([true, false])(
+	'своё автосохранение не мешает исправить дату статуса, ввод до открытия — %s',
+	async (before) => {
+		const old = order(7);
+		const update = vi
+			.spyOn(orders, 'updateOrder')
+			.mockResolvedValueOnce({ ...old, version: 2, work_done: 'Ремонт' })
+			.mockResolvedValueOnce({ ...old, version: 3 });
+		const editor = createOrderEditor(old, { api: orders });
+		render(
+			OrderStatusTimeline,
+			{ editor, editable: true, items: statusTimeline(entries, old) },
+			{ wrapper: Tooltip.Provider }
+		);
+		if (before) editor.autosave.edit('work_done', 'Ремонт');
+		await userEvent.click(button(/Изменить дату и время.*Диагностика/));
+		if (!before) editor.autosave.edit('work_done', 'Ремонт');
+		await userEvent.click(button('Сегодня'));
+		await userEvent.click(save());
+		expect(update).toHaveBeenNthCalledWith(1, 7, 1, { work_done: 'Ремонт' });
+		expect(update).toHaveBeenNthCalledWith(2, 7, 2, {
+			status_date: { audit_id: 4, at: '2026-11-18T10:24:01' }
+		});
+		expect(screen.queryByText(/Заказ изменился/)).toBeNull();
+		expect(screen.queryByRole('textbox')).toBeNull();
+	}
+);
+
 it('не прячет третью строку, когда коллега добавил новый статус', async () => {
 	const old = order(7);
 	const editor = createOrderEditor(old);

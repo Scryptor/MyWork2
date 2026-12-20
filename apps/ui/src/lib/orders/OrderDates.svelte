@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { Order } from '$api/Order';
 	import type { OrderPatch } from '$api/OrderPatch';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import { errorReason } from '#lib/api/client.js';
@@ -25,7 +24,7 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import type { OrderEditor } from './editor.svelte.js';
-	import { saveOrderDates } from './order-dates.js';
+	import { datesBase, saveOrderDates, type DatesBase } from './order-dates.js';
 	import { handoffLabel } from './view.js';
 
 	let {
@@ -45,7 +44,7 @@
 	const elapsed = $derived(issuedAt ? dayNumber(now) - dayNumber(issuedAt) : null);
 	let busy = $state(false);
 	let error = $state('');
-	let base = $state.raw<Order | null>(null);
+	let base = $state.raw<DatesBase | null>(null);
 	let received = $state<string | null>(null);
 	let handed = $state<string | null>(null);
 	let issuedTime = $state('');
@@ -62,11 +61,11 @@
 		return value ? isoDay(value) : null;
 	};
 	function begin() {
-		base = editor.order;
-		received = dayOf(base.received_at);
-		handed = dayOf(base.issued_at);
+		base = datesBase(editor);
+		received = dayOf(base.order.received_at);
+		handed = dayOf(base.order.issued_at);
 		// Для выдачи без даты полночь могла бы оказаться раньше приёма в этот день.
-		issuedTime = base.issued_at ?? localDateTimeValue({ ...serverClock.now(), second: 0 });
+		issuedTime = base.order.issued_at ?? localDateTimeValue({ ...serverClock.now(), second: 0 });
 		badReceived = badHanded = badTime = false;
 		error = '';
 		open = true;
@@ -78,9 +77,9 @@
 	async function save() {
 		if (!editable || !canSave || !received || !base || busy) return;
 		const patch: OrderPatch = {};
-		if (received !== dayOf(base.received_at))
-			patch.received_at = replaceDay(base.received_at, received);
-		if (issuedValue !== base.issued_at) patch.issued_at = issuedValue;
+		if (received !== dayOf(base.order.received_at))
+			patch.received_at = replaceDay(base.order.received_at, received);
+		if (issuedValue !== base.order.issued_at) patch.issued_at = issuedValue;
 		if (!Object.keys(patch).length) {
 			open = false;
 			return;
@@ -136,7 +135,7 @@
 				max={today}
 				disabled={busy}
 			/>
-			{#if issued || base?.issued_at}
+			{#if issued || base?.order.issued_at}
 				<DateInput
 					label={t.issued}
 					bind:value={handed}

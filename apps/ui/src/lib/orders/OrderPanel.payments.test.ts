@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
@@ -69,6 +69,46 @@ function mockPanelReads(
 		return [];
 	});
 }
+
+it.each([true, false])('предоплата ждёт собственное автосохранение, успех — %s', async (ok) => {
+	const saving = Promise.withResolvers<Order>();
+	mockPanelReads(sums());
+	const reads = request.getMockImplementation()!;
+	request.mockImplementation((method, path, options) => {
+		if (method === 'PATCH' && path === '/orders/7') return saving.promise;
+		if (method === 'POST' && path === '/orders/7/payments')
+			return Promise.resolve({ ...sums(payment), order_version: 2 });
+		return reads(method, path, options);
+	});
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	const add = await screen.findByRole('button', { name: 'Внести предоплату…' });
+	const dialog = { name: 'Предоплата по заказу № 7' };
+	await fireEvent.input(screen.getByRole('textbox', { name: 'Неисправность' }), {
+		target: { value: 'Греется' }
+	});
+	await userEvent.click(add);
+	expect(screen.queryByRole('dialog', dialog)).toBeNull();
+	expect(add).toBeDisabled();
+	expect(request).toHaveBeenCalledWith('PATCH', '/orders/7', {
+		query: { version: 1 },
+		body: { malfunction: 'Греется' }
+	});
+	if (ok) saving.resolve(order(7, { version: 2, malfunction: 'Греется' }));
+	else saving.reject(new Error('Нет связи'));
+	const form = within(await screen.findByRole('dialog', dialog));
+	await userEvent.type(form.getByRole('textbox', { name: /Сумма/ }), '1500');
+	await userEvent.click(form.getByRole('button', { name: /^Принять/ }));
+	await waitFor(() =>
+		expect(request).toHaveBeenCalledWith('POST', '/orders/7/payments', {
+			body: expect.objectContaining({
+				expected_version: ok ? 2 : 1,
+				expected_paid: 0,
+				amount: 150000
+			})
+		})
+	);
+});
 
 it.each([
 	['Внести предоплату…', 'dialog', 'Предоплата по заказу № 7'],

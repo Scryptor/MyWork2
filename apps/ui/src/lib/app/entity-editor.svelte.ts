@@ -59,6 +59,8 @@ export interface SaveStatus {
 export interface EntityEditor<T extends Versioned, F extends keyof T> extends SaveStatus {
 	/** The record as the server last gave it. */
 	readonly record: T;
+	/** Изменения, принятые извне. Ответы на собственные записи сюда не входят. */
+	readonly foreignRevision: number;
 	/** What fields show and change: own unsaved values first, the disputed ones as own until decided. */
 	readonly autosave: Autosave<Pick<T, F>>;
 	readonly conflicts: ReadonlyMap<F, Conflict<T[F]>>;
@@ -110,6 +112,7 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 	const lostText = opts.lostText ?? noRight;
 	const prepare = opts.prepare ?? ((p: Partial<Values>) => p);
 	let record = $state.raw(opts.initial);
+	let foreignRevision = 0;
 	let conflicts = $state.raw<ReadonlyMap<F, Conflict<T[F]>>>(new Map());
 	let flashed = $state.raw<ReadonlySet<F>>(new Set());
 	let lost = $state<string | null>(null);
@@ -170,6 +173,7 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 
 	/** The record as it is on the server now, against own unsaved changes. */
 	function mergeIn(remote: T) {
+		foreignRevision++;
 		const mine = Object.fromEntries([...conflicts].map(([f, c]) => [f, c.mine]));
 		const local = prepare({ ...mine, ...inner.pending } as Partial<Values>);
 		const r = mergeRemote(valuesOf(record), local, valuesOf(remote));
@@ -240,6 +244,9 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 	};
 
 	const editor: EntityEditor<T, F> = {
+		get foreignRevision() {
+			return foreignRevision;
+		},
 		get record() {
 			return record;
 		},
@@ -294,8 +301,10 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 				r.version > record.version &&
 				!this.unsaved &&
 				inner.state !== 'saving'
-			)
+			) {
+				foreignRevision++;
 				record = r;
+			}
 		},
 		async flush() {
 			try {
