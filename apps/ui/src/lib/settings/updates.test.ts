@@ -280,3 +280,25 @@ it('перепроверяет при непрерывной работе раз
 	await vi.advanceTimersByTimeAsync(172800000);
 	expect(api.check_update).toHaveBeenCalledTimes(2);
 });
+
+it('после неудачной фоновой проверки повторяет через час, после успеха ждёт сутки', async () => {
+	vi.useFakeTimers();
+	const api = desktop();
+	api.check_update.mockRejectedValueOnce('Нет сети').mockResolvedValue(null);
+	const updates = createUpdates();
+	await updates.start();
+	const stop = updates.watch(() => false);
+	try {
+		await vi.advanceTimersByTimeAsync(0);
+		await vi.advanceTimersByTimeAsync(3_599_999);
+		expect(api.check_update).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(api.check_update).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(86_399_999);
+		expect(api.check_update).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(api.check_update).toHaveBeenCalledTimes(3);
+	} finally {
+		stop();
+	}
+});

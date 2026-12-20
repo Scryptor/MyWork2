@@ -15,7 +15,8 @@ import {
 
 const t = ru.updates;
 const KEY = 'mw.updates';
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 interface Preferences {
 	automatic: boolean;
@@ -122,7 +123,14 @@ export function createUpdates() {
 		prefs.current = status?.current;
 		delete prefs.release;
 		persist();
-		release = await checkUpdate(preview);
+		try {
+			release = await checkUpdate(preview);
+		} catch (error) {
+			// После сбоя следующая фоновая попытка нужна через час, в том числе после перезапуска.
+			prefs.at = Date.now() - DAY + HOUR;
+			persist();
+			throw error;
+		}
 		cached = false;
 		checked = true;
 		prefs.release = release;
