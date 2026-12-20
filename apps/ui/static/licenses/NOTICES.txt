@@ -402,6 +402,7 @@ objc2-exception-helper@0.1.1 — стандартные условия MIT
 objc2-foundation@0.3.2 — стандартные условия MIT
 objc2-osa-kit@0.3.2 — стандартные условия MIT
 objc2-quartz-core@0.3.2 — стандартные условия MIT
+objc2-system-configuration@0.3.2 — стандартные условия MIT
 objc2-web-kit@0.3.2 — стандартные условия MIT
 objc2@0.6.5 — стандартные условия MIT
 pdf-writer@0.15.0 — LICENSE-MIT
@@ -868,7 +869,7 @@ linebender_resource_handle@0.1.1 — LICENSE-APACHE
 miniz_oxide@0.8.9 — LICENSE-APACHE.md
 miniz_oxide@0.9.1 — LICENSE-APACHE.md
 num-conv@0.2.2 — LICENSE-Apache
-pin-project-lite@0.2.17 — LICENSE-APACHE
+pin-project-lite@0.2.19 — LICENSE-APACHE
 portable-atomic@1.15.0 — LICENSE-APACHE
 raw-window-handle@0.6.2 — LICENSE-APACHE.md
 resvg@0.47.0 — LICENSE-APACHE
@@ -2006,18 +2007,18 @@ linux-raw-sys@0.12.1 — LICENSE-MIT
 minimal-lexical@0.2.1 — LICENSE-MIT
 once_cell@1.21.4 — LICENSE-MIT
 parking@2.2.1 — LICENSE-MIT
-pin-project-lite@0.2.17 — LICENSE-MIT
+pin-project-lite@0.2.19 — LICENSE-MIT
 portable-atomic@1.15.0 — LICENSE-MIT
 rsa@0.10.0 — LICENSE-MIT
 rustc-hash@2.1.3 — LICENSE-MIT
 rustix@1.1.6 — LICENSE-MIT
 semver@1.0.28 — LICENSE-MIT
 serde-untagged@0.1.9 — LICENSE-MIT
-serde@1.0.229 — LICENSE-MIT
+serde@1.0.230 — LICENSE-MIT
 serde_bytes@0.11.19 — LICENSE-MIT
-serde_core@1.0.229 — LICENSE-MIT
+serde_core@1.0.230 — LICENSE-MIT
 serde_html_form@0.2.8 — LICENSE
-serde_json@1.0.154 — LICENSE-MIT
+serde_json@1.0.157 — LICENSE-MIT
 serde_path_to_error@0.1.20 — LICENSE-MIT
 serde_yaml@0.9.34+deprecated — LICENSE-MIT
 thin-vec@0.2.21 — LICENSE-MIT
@@ -2223,6 +2224,7 @@ objc2-core-foundation@0.3.2 — стандартные условия Apache-2.0
 objc2-exception-helper@0.1.1 — стандартные условия Apache-2.0
 objc2-osa-kit@0.3.2 — стандартные условия Apache-2.0
 objc2-quartz-core@0.3.2 — стандартные условия Apache-2.0
+objc2-system-configuration@0.3.2 — стандартные условия Apache-2.0
 objc2-web-kit@0.3.2 — стандартные условия Apache-2.0
 osakit@0.3.1 — LICENSE-APACHE
 pageant@0.2.5 — стандартные условия Apache-2.0
@@ -2235,10 +2237,10 @@ rustc-hash@2.1.3 — LICENSE-APACHE
 ryu@1.0.23 — LICENSE-APACHE
 semver@1.0.28 — LICENSE-APACHE
 serde-untagged@0.1.9 — LICENSE-APACHE
-serde@1.0.229 — LICENSE-APACHE
+serde@1.0.230 — LICENSE-APACHE
 serde_bytes@0.11.19 — LICENSE-APACHE
-serde_core@1.0.229 — LICENSE-APACHE
-serde_json@1.0.154 — LICENSE-APACHE
+serde_core@1.0.230 — LICENSE-APACHE
+serde_json@1.0.157 — LICENSE-APACHE
 serde_path_to_error@0.1.20 — LICENSE-APACHE
 serde_urlencoded@0.7.1 — LICENSE-APACHE
 serde_yaml@0.9.34+deprecated — LICENSE-APACHE
@@ -3567,7 +3569,7 @@ ff@0.14.0 — LICENSE-APACHE
 filetime@0.2.30 — LICENSE-APACHE
 flate2@1.1.11 — LICENSE-APACHE
 fnv@1.0.7 — LICENSE-APACHE
-form_urlencoded@1.2.2 — LICENSE-APACHE
+form_urlencoded@1.2.3 — LICENSE-APACHE
 gif@0.14.2 — LICENSE-APACHE
 glob@0.3.4 — LICENSE-APACHE
 group@0.14.0 — LICENSE-APACHE
@@ -3653,7 +3655,7 @@ unicode-normalization@0.1.26 — LICENSE-APACHE
 unicode-properties@0.1.5 — LICENSE-APACHE
 unicode-segmentation@1.13.3 — LICENSE-APACHE
 unicode-vo@0.1.0 — LICENSE-APACHE
-url@2.5.8 — LICENSE-APACHE
+url@2.5.9 — LICENSE-APACHE
 uuid@1.29.2 — LICENSE-APACHE
 weezl@0.1.12 — LICENSE-APACHE
 window-vibrancy@0.8.1 — LICENSE-APACHE
@@ -6549,7 +6551,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ============================================================================
 [T103]
-cookie@0.18.2 — LICENSE-APACHE
+cookie@0.18.4 — LICENSE-APACHE
 ----------------------------------------------------------------------------
 
                               Apache License
@@ -6757,7 +6759,7 @@ limitations under the License.
 
 ============================================================================
 [T104]
-cookie@0.18.2 — LICENSE-MIT
+cookie@0.18.4 — LICENSE-MIT
 ----------------------------------------------------------------------------
 
 Copyright (c) 2017 Sergio Benitez
@@ -8467,7 +8469,7 @@ SOFTWARE.
 data-url@0.3.2 — LICENSE-MIT
 idna@1.1.0 — LICENSE-MIT
 percent-encoding@2.3.2 — LICENSE-MIT
-url@2.5.8 — LICENSE-MIT
+url@2.5.9 — LICENSE-MIT
 ----------------------------------------------------------------------------
 
 Copyright (c) 2013-2025 The rust-url developers
@@ -9344,6 +9346,7 @@ objc2-core-foundation@0.3.2 — стандартные условия Zlib
 objc2-exception-helper@0.1.1 — стандартные условия Zlib
 objc2-osa-kit@0.3.2 — стандартные условия Zlib
 objc2-quartz-core@0.3.2 — стандартные условия Zlib
+objc2-system-configuration@0.3.2 — стандартные условия Zlib
 objc2-web-kit@0.3.2 — стандартные условия Zlib
 ----------------------------------------------------------------------------
 
@@ -10716,7 +10719,7 @@ SOFTWARE.
 
 ============================================================================
 [T182]
-form_urlencoded@1.2.2 — LICENSE-MIT
+form_urlencoded@1.2.3 — LICENSE-MIT
 ----------------------------------------------------------------------------
 
 Copyright (c) 2013-2016 The rust-url developers
@@ -10747,7 +10750,7 @@ DEALINGS IN THE SOFTWARE.
 
 ============================================================================
 [T183]
-form_urlencoded@1.2.2 — уведомления из исходных файлов
+form_urlencoded@1.2.3 — уведомления из исходных файлов
 percent-encoding@2.3.2 — уведомления из исходных файлов
 ----------------------------------------------------------------------------
 
@@ -14393,7 +14396,7 @@ Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
 
 ============================================================================
 [T252]
-libsqlite3-sys@0.37.0 — LICENSE
+libsqlite3-sys@0.40.0 — LICENSE
 ----------------------------------------------------------------------------
 
 Copyright (c) 2014 The rusqlite developers
@@ -14418,7 +14421,7 @@ THE SOFTWARE.
 
 ============================================================================
 [T253]
-libsqlite3-sys@0.37.0 — SQLite 3.51.3 — sqlite3/sqlite3.c
+libsqlite3-sys@0.40.0 — SQLite 3.54.1 — sqlite3/sqlite3.c
 ----------------------------------------------------------------------------
 
 2001 September 15
@@ -21011,10 +21014,10 @@ SOFTWARE.
 
 ============================================================================
 [T403]
-sqlx-core@0.9.0 — условия из sqlx@0.9.0 / LICENSE-APACHE
-sqlx-postgres@0.9.0 — условия из sqlx@0.9.0 / LICENSE-APACHE
-sqlx-sqlite@0.9.0 — условия из sqlx@0.9.0 / LICENSE-APACHE
-sqlx@0.9.0 — LICENSE-APACHE
+sqlx-core@0.9.1 — LICENSE-APACHE
+sqlx-postgres@0.9.1 — LICENSE-APACHE
+sqlx-sqlite@0.9.1 — LICENSE-APACHE
+sqlx@0.9.1 — LICENSE-APACHE
 ----------------------------------------------------------------------------
 
 Apache License
@@ -21222,10 +21225,10 @@ limitations under the License.
 
 ============================================================================
 [T404]
-sqlx-core@0.9.0 — условия из sqlx@0.9.0 / LICENSE-MIT
-sqlx-postgres@0.9.0 — условия из sqlx@0.9.0 / LICENSE-MIT
-sqlx-sqlite@0.9.0 — условия из sqlx@0.9.0 / LICENSE-MIT
-sqlx@0.9.0 — LICENSE-MIT
+sqlx-core@0.9.1 — LICENSE-MIT
+sqlx-postgres@0.9.1 — LICENSE-MIT
+sqlx-sqlite@0.9.1 — LICENSE-MIT
+sqlx@0.9.1 — LICENSE-MIT
 ----------------------------------------------------------------------------
 
 Copyright (C) SQLx Contributors
@@ -25619,7 +25622,7 @@ Copyright 2015-2021 Brian Smith.
 
 ============================================================================
 [T476]
-url@2.5.8 — уведомления из исходных файлов
+url@2.5.9 — уведомления из исходных файлов
 ----------------------------------------------------------------------------
 
 Copyright 2013-2015 The rust-url developers.

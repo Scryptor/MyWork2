@@ -105,7 +105,7 @@ compression-codecs@0.4.49 | MIT OR Apache-2.0 | все | все | T046, T580
 compression-core@0.4.34 | MIT OR Apache-2.0 | все | все | T046, T580
 const-oid@0.10.3 | Apache-2.0 OR MIT | все | все | T042, T100
 constant_time_eq@0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | все | все | T037, T101, T102
-cookie@0.18.2 | MIT OR Apache-2.0 | все | — | T103, T104
+cookie@0.18.4 | MIT OR Apache-2.0 | все | — | T103, T104
 core-foundation@0.10.1 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T106, T108
 core-foundation-sys@0.8.7 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T106, T107
 core-graphics@0.25.0 | MIT OR Apache-2.0 | M64 MA64 | — | T110, T046, T106, T111
@@ -189,7 +189,7 @@ fontconfig-parser@0.5.8 | MIT | L64 LA64 | L64 LA64 | T179
 fontdb@0.23.0 | MIT | все | все | T180
 foreign-types@0.5.0 | MIT/Apache-2.0 | M64 MA64 | — | T038, T181
 foreign-types-shared@0.3.1 | MIT/Apache-2.0 | M64 MA64 | — | T038, T181
-form_urlencoded@1.2.2 | MIT OR Apache-2.0 | все | все | T046, T182, T183
+form_urlencoded@1.2.3 | MIT OR Apache-2.0 | все | все | T046, T182, T183
 futures@0.3.34 | MIT OR Apache-2.0 | все | — | T186, T187
 futures-channel@0.3.34 | MIT OR Apache-2.0 | все | все | T186, T187, T188
 futures-core@0.3.34 | MIT OR Apache-2.0 | все | все | T186, T187
@@ -316,7 +316,7 @@ lazy_static@1.5.1 | MIT OR Apache-2.0 | все | все | T046, T031, T248
 libc@0.2.191 | MIT OR Apache-2.0 | все | все | T037, T249
 libdbus-sys@0.2.7 | Apache-2.0/MIT | L64 LA64 | — | T129, T130
 libm@0.2.16 | MIT | все | все | T250, T251
-libsqlite3-sys@0.37.0 | MIT | все | все | T252, T253
+libsqlite3-sys@0.40.0 | MIT | все | все | T252, T253
 linebender_resource_handle@0.1.1 | Apache-2.0 OR MIT | все | все | T254, T018, T008, T255
 linked-hash-map@0.5.6 | MIT/Apache-2.0 | все | все | T066, T256, T171
 linux-raw-sys@0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | L64 LA64 | L64 LA64 | T257, T046, T258, T031
@@ -365,7 +365,7 @@ objc2@0.6.5 | MIT | M64 MA64 | — | T008
   Проект — https://github.com/madsmtm/objc2
 objc2-app-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
-objc2-core-foundation@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
+objc2-core-foundation@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | M64 MA64 | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
 objc2-encode@4.1.0 | MIT | M64 MA64 | — | T008
   Авторы по данным пакета — Mads Marquart
@@ -378,6 +378,8 @@ objc2-foundation@0.3.2 | MIT | M64 MA64 | — | T008
 objc2-osa-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
 objc2-quartz-core@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
+  Проект — https://github.com/madsmtm/objc2
+objc2-system-configuration@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | M64 MA64 | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
 objc2-web-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT | M64 MA64 | — | T008, T142, T037
   Проект — https://github.com/madsmtm/objc2
@@ -416,7 +418,7 @@ phf_shared@0.12.1 | MIT | все | все | T306
 phf_shared@0.13.1 | MIT | все | все | T306
 pic-scale@0.7.14 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283, T307
 pico-args@0.5.0 | MIT | все | все | T308
-pin-project-lite@0.2.17 | Apache-2.0 OR MIT | все | все | T018, T031
+pin-project-lite@0.2.19 | Apache-2.0 OR MIT | все | все | T018, T031
 pixglyph@0.6.1 | Apache-2.0 | все | все | T037, T311
 pkcs1@0.8.0 | Apache-2.0 OR MIT | все | — | T042, T043
 pkcs5@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
@@ -508,12 +510,12 @@ sec1@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
 security-framework@3.7.0 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T381, T382
 security-framework-sys@2.17.0 | MIT OR Apache-2.0 | M64 MA64 | M64 MA64 | T046, T381
 semver@1.0.28 | MIT OR Apache-2.0 | все | все | T037, T031
-serde@1.0.229 | MIT OR Apache-2.0 | все | все | T037, T031
+serde@1.0.230 | MIT OR Apache-2.0 | все | все | T037, T031
 serde-untagged@0.1.9 | MIT OR Apache-2.0 | все | — | T037, T031
 serde_bytes@0.11.19 | MIT OR Apache-2.0 | все | — | T037, T031
-serde_core@1.0.229 | MIT OR Apache-2.0 | все | все | T037, T031
+serde_core@1.0.230 | MIT OR Apache-2.0 | все | все | T037, T031
 serde_html_form@0.2.8 | MIT | все | все | T031
-serde_json@1.0.154 | MIT OR Apache-2.0 | все | все | T037, T031
+serde_json@1.0.157 | MIT OR Apache-2.0 | все | все | T037, T031
 serde_path_to_error@0.1.20 | MIT OR Apache-2.0 | все | все | T037, T031
 serde_spanned@0.6.9 | MIT OR Apache-2.0 | все | все | T038, T039
 serde_spanned@1.1.3 | MIT OR Apache-2.0 | все | — | T094, T039
@@ -523,7 +525,7 @@ serde_yaml@0.9.34+deprecated | MIT OR Apache-2.0 | все | все | T037, T031
 serialize-to-javascript@0.1.2 | MIT OR Apache-2.0 | все | — | T040, T384
 sha1@0.10.7 | MIT OR Apache-2.0 | все | все | T042, T385
 sha1@0.11.0 | MIT OR Apache-2.0 | все | все | T042, T269
-sha2@0.10.9 | MIT OR Apache-2.0 | все | все | T042, T385
+sha2@0.10.9 | MIT OR Apache-2.0 | все | — | T042, T385
 sha2@0.11.1 | MIT OR Apache-2.0 | все | все | T042, T269
 sharded-slab@0.1.7 | MIT | все | все | T386
 signal-hook-registry@1.4.8 | MIT OR Apache-2.0 | M64 MA64 L64 LA64 | M64 MA64 L64 LA64 | T046, T387
@@ -543,14 +545,14 @@ soup3-sys@0.5.0 | MIT | L64 LA64 | — | T239
 spake2@0.4.0 | MIT OR Apache-2.0 | все | — | T042, T578
 spin@0.9.9 | MIT | все | все | T402, T071
 spki@0.8.1 | Apache-2.0 OR MIT | все | — | T042, T043
-sqlx@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
-sqlx-core@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
+sqlx@0.9.1 | MIT OR Apache-2.0 | все | все | T403, T404
+sqlx-core@0.9.1 | MIT OR Apache-2.0 | все | все | T403, T404
   Авторы по данным пакета — Ryan Leckey, Austin Bonander, Chloe Ross, Daniel Akhterov
   Проект — https://github.com/launchbadge/sqlx
-sqlx-postgres@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
+sqlx-postgres@0.9.1 | MIT OR Apache-2.0 | все | все | T403, T404
   Авторы по данным пакета — Ryan Leckey, Austin Bonander, Chloe Ross, Daniel Akhterov
   Проект — https://github.com/launchbadge/sqlx
-sqlx-sqlite@0.9.0 | MIT OR Apache-2.0 | все | все | T403, T404
+sqlx-sqlite@0.9.1 | MIT OR Apache-2.0 | все | все | T403, T404
   Авторы по данным пакета — Ryan Leckey, Austin Bonander, Chloe Ross, Daniel Akhterov
   Проект — https://github.com/launchbadge/sqlx
 ssh-cipher@0.4.0-rc.0 | Apache-2.0 OR MIT | все | — | T042, T536
@@ -681,7 +683,7 @@ universal-hash@0.6.1 | MIT OR Apache-2.0 | все | — | T042, T574
 unsafe-libyaml@0.2.11 | MIT | все | все | T031
 unscanny@0.1.0 | MIT OR Apache-2.0 | все | все | T037, T008
 untrusted@0.9.0 | ISC | все | все | T474, T475
-url@2.5.8 | MIT OR Apache-2.0 | все | все | T046, T128, T476
+url@2.5.9 | MIT OR Apache-2.0 | все | все | T046, T128, T476
 urlpattern@0.6.0 | MIT | все | — | T477, T478
 usvg@0.47.0 | Apache-2.0 OR MIT | все | все | T018, T345, T479
 utf16_iter@1.1.0 | Apache-2.0 OR MIT | все | все | T480, T040, T152

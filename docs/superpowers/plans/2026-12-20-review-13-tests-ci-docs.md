@@ -202,17 +202,17 @@
 - Предположительно (не подтверждено): кэш Rust пишется только из `main`, а проверки `main` пропускаются, если коммит уже прошёл CI в ветке. После смены `Cargo.lock` ветки могут подолгу собирать зависимости заново.
 
 **Решение.**
-- `.github/workflows/advisories.yml` (новый): раз в неделю и `workflow_dispatch`, `ubuntu-24.04`, `permissions: contents: read`, сторонние действия закреплены по SHA. Команды: `cargo deny check advisories`; `cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check --config deny.toml advisories`; в `apps/ui` — `npm ci --ignore-scripts` и `npm audit --omit=dev --audit-level=high`. Отдельный запуск не блокирует несвязанные правки. Один упавший шаг не должен скрывать остальные: `if: ${{ !cancelled() }}`.
+- `.github/workflows/advisories.yml` (новый): раз в неделю и `workflow_dispatch`, `ubuntu-24.04`, `permissions: contents: read`, сторонние действия закреплены по SHA. Команды: `cargo deny check advisories`; `cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --config deny.toml check advisories`; в `apps/ui` — `npm ci --ignore-scripts` и `npm audit --omit=dev --audit-level=high`. Отдельный запуск не блокирует несвязанные правки. Один упавший шаг не должен скрывать остальные: `if: ${{ !cancelled() }}`.
 - В `deny.toml` раздел `[advisories]` с `unmaintained = "workspace"`: заброшенные пакеты глубоко в дереве Tauri обновить нельзя, а уязвимости проверяются у всех. Если текущие файлы блокировки уже дают записи, сначала обновить пакет в пределах совместимой версии. Не получается — `ignore` с номером и причиной.
 - В «Подготовку выпуска» добавить сверку последнего запуска `advisories`, пункт в `TODO.md:679` отметить выполненным.
 - В `desktop` после `Format` добавить на обеих ОС `cargo check --workspace --locked`. Ограничение шага в задании `rust` не снимать: настольная программа подключает крейты сервера обычными зависимостями, поэтому их код для Windows проверит этот же шаг, а у `rust` на Windows мало запаса времени.
 
-- [ ] x-ci-docs-05, сначала подтвердить: `gh cache list --repo Scryptor/MyWork2` и даты правок обоих `Cargo.lock`, в журнале последнего запуска ветки — полное или частичное совпадение ключа и время сборки зависимостей. Если свежая запись появлялась, записать это в журнал и код не менять. Если нет — в задании `tested` для `refs/heads/main` не пропускать проверки, когда между прежним и новым `main` изменился один из `Cargo.lock` или `rust-toolchain.toml`: этот прогон и обновит кэш.
-- [ ] Тесты в `release-workflows.test.mjs`: «зависимости проверяются на известные уязвимости» — обе команды `cargo deny` и `npm audit` в `advisories.yml`, есть `schedule`; «настольная программа проверяется без dev-зависимостей» — шаг `cargo check` в `desktop` без `--all-targets` и без условия по ОС. До исправления падают.
-- [ ] Исправление: `advisories.yml`, `deny.toml`, документы.
-- [ ] Исправление: шаг в `desktop`.
-- [ ] Проверки: обе команды `cargo deny` и `npm audit` локально; из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/desktop/src-tauri` — `cargo check --workspace --locked`. Разово: с версией пакета, для которой есть запись RustSec, во временной копии `Cargo.lock` проверка завершается ошибкой.
-- [ ] Коммит: `Проверять зависимости на уязвимости и сборку программы без dev-зависимостей`
+- [x] x-ci-docs-05, сначала подтвердить: `gh cache list --repo Scryptor/MyWork2` и даты правок обоих `Cargo.lock`, в журнале последнего запуска ветки — полное или частичное совпадение ключа и время сборки зависимостей. Если свежая запись появлялась, записать это в журнал и код не менять. Если нет — в задании `tested` для `refs/heads/main` не пропускать проверки, когда между прежним и новым `main` изменился один из `Cargo.lock` или `rust-toolchain.toml`: этот прогон и обновит кэш.
+- [x] Тесты в `release-workflows.test.mjs`: «зависимости проверяются на известные уязвимости» — обе команды `cargo deny` и `npm audit` в `advisories.yml`, есть `schedule`; «настольная программа проверяется без dev-зависимостей» — шаг `cargo check` в `desktop` без `--all-targets` и без условия по ОС. До исправления падают.
+- [x] Исправление: `advisories.yml`, `deny.toml`, документы.
+- [x] Исправление: шаг в `desktop`.
+- [x] Проверки: обе команды `cargo deny` и `npm audit` локально; из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/desktop/src-tauri` — `cargo check --workspace --locked`. Разово: с версией пакета, для которой есть запись RustSec, во временной копии `Cargo.lock` проверка завершается ошибкой.
+- [x] Коммит: `Проверять зависимости на уязвимости и сборку программы без dev-зависимостей`
 
 **Готово, когда** ручной запуск `advisories` проходит, а для кэша в журнале есть вывод с датами.
 

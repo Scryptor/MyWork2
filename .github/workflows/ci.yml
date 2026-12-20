@@ -231,6 +231,8 @@ jobs:
         run: npm run build
       - name: Format
         run: cargo fmt --all --check
+      - name: Проверить рабочую сборку без тестовых зависимостей
+        run: cargo check --workspace --locked
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test

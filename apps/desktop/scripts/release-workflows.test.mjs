@@ -31,6 +31,36 @@ test('ни одно задание GitHub не требует Mac, включа�
 	}
 });
 
+test('зависимости проверяются на известные уязвимости', () => {
+	const config = workflow('advisories.yml');
+	const events = config.on ?? config.true;
+	assert.ok(events.schedule?.some(event => event.cron));
+	assert.ok(Object.hasOwn(events, 'workflow_dispatch'));
+	assert.deepEqual(config.permissions, { contents: 'read' });
+	const job = config.jobs.advisories;
+	assert.equal(job['runs-on'], 'ubuntu-24.04');
+	for (const command of [
+		'cargo deny check advisories',
+		'cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --config deny.toml check advisories',
+		'npm ci --ignore-scripts',
+		'npm audit --omit=dev --audit-level=high'
+	]) {
+		const step = job.steps.find(item => item.run === command);
+		assert.ok(step, command);
+		assert.match(step.if, /!cancelled\(\)/);
+		if (command.startsWith('npm ')) assert.equal(step['working-directory'], 'apps/ui');
+	}
+});
+
+test('настольная программа проверяется без dev-зависимостей', () => {
+	const steps = workflow('ci.yml').jobs.desktop.steps;
+	const format = steps.findIndex(step => step.name === 'Format');
+	assert.ok(format >= 0);
+	const check = steps[format + 1];
+	assert.equal(check.run, 'cargo check --workspace --locked');
+	assert.equal(check.if, undefined);
+});
+
 test('инструкция сервера запускает CI', () => {
 	const ci = workflow('ci.yml');
 	const events = ci.on ?? ci.true; // YAML 1.1 читает on как true.
