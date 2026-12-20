@@ -1,20 +1,25 @@
 //! Единственный дом построителей `search_text` и переиндексации.
 //!
 //! Любая правка построителей или `mw_domain::search::normalize_search` обязана увеличить
-//! `SEARCH_INDEX_VERSION`: при открытии `Core` устаревший индекс пересчитывается сам.
+//! `SEARCH_INDEX_VERSION`: совместимый индекс пересчитывается в фоне, остальные при открытии.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{client, client_phone, order, setting, stock_compatibility, stock_item};
 use mw_domain::permission::Permission;
+use mw_domain::phone::phone_key;
 use mw_domain::search::{index_text, normalize_search, partner_number_key};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
 };
 use serde_json::{Value, json};
 
-use crate::core::begin_write_on;
+use tokio_util::sync::CancellationToken;
+
+use crate::core::begin_write_checked;
+use crate::health::RestartCheck;
 use crate::settings::put;
 use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_audit};
 
@@ -27,11 +32,15 @@ use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_
 /// 10 — ограничение длины ключа сортировки наименования склада.
 pub const SEARCH_INDEX_VERSION: i64 = 10;
 
+/// Начиная с этой версии есть все ключи отбора, сортировки и подбора записей.
+pub const SEARCH_INDEX_COMPATIBLE: i64 = 9;
+const REINDEX_CHUNK: usize = 200;
+
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
 
 /// Сколько строк пришлось переписать при переиндексации.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReindexStats {
     pub clients: u64,
     pub orders: u64,
@@ -121,9 +130,11 @@ struct CompatibleDevices {
 
 async fn reindex_devices(
     conn: &impl ConnectionTrait,
+    items: &[stock_item::Model],
 ) -> Result<HashMap<i64, CompatibleDevices>, CoreError> {
     let mut devices = HashMap::<i64, CompatibleDevices>::new();
     let rows = stock_compatibility::Entity::find()
+        .filter(stock_compatibility::Column::StockItemId.is_in(items.iter().map(|item| item.id)))
         .order_by_asc(stock_compatibility::Column::StockItemId)
         .order_by_asc(stock_compatibility::Column::Ordinal)
         .all(conn)
@@ -152,16 +163,44 @@ async fn reindex_devices(
     Ok(devices)
 }
 
-/// Пересчитывает `search_text` всех клиентов, заказов и позиций склада, пишет только отличающиеся
-/// строки.
-pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexStats, CoreError> {
-    let mut phones: HashMap<i64, Vec<crate::ClientPhone>> = HashMap::new();
+/// Клиенты и их номера читаются в одной транзакции. Клиента учитываем один раз,
+/// даже если восстановлено несколько ключей его телефонов.
+async fn reindex_clients(
+    conn: &impl ConnectionTrait,
+    after: Option<i64>,
+    stats: &mut ReindexStats,
+) -> Result<Option<i64>, CoreError> {
+    let mut query = client::Entity::find();
+    if let Some(id) = after {
+        query = query.filter(client::Column::Id.gt(id));
+    }
+    let clients = query
+        .order_by_asc(client::Column::Id)
+        .limit(REINDEX_CHUNK as u64)
+        .all(conn)
+        .await?;
+    if clients.is_empty() {
+        return Ok(None);
+    }
+    let next = clients.get(REINDEX_CHUNK - 1).map(|c| c.id);
+    let mut phones = HashMap::<i64, Vec<crate::ClientPhone>>::new();
+    let mut corrected = HashSet::new();
     let rows = client_phone::Entity::find()
+        .filter(client_phone::Column::ClientId.is_in(clients.iter().map(|c| c.id)))
         .order_by_asc(client_phone::Column::ClientId)
         .order_by_asc(client_phone::Column::Position)
         .all(conn)
         .await?;
     for r in rows {
+        let key = phone_key(&r.phone);
+        if r.phone_key != key {
+            client_phone::Entity::update_many()
+                .col_expr(client_phone::Column::PhoneKey, Expr::value(key))
+                .filter(client_phone::Column::Id.eq(r.id))
+                .exec(conn)
+                .await?;
+            corrected.insert(r.client_id);
+        }
         phones
             .entry(r.client_id)
             .or_default()
@@ -170,29 +209,52 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
                 note: r.note,
             });
     }
-
-    let mut stats = ReindexStats {
-        clients: 0,
-        orders: 0,
-        stock_items: 0,
-    };
-    for c in client::Entity::find().all(conn).await? {
-        let list = phones.get(&c.id).map(Vec::as_slice).unwrap_or(&[]);
+    for c in clients {
+        let list = phones.get(&c.id).map(Vec::as_slice).unwrap_or_default();
+        let main = list
+            .first()
+            .map(|p| phone_key(&p.phone))
+            .unwrap_or_default();
         let text = crate::clients::search_text(&c.full_name, list);
         let directory = client_directory_text(&c.address, &c.note, &c.source, list, c.blacklisted);
         let name_key = normalize_search(&c.full_name);
-        if text != c.search_text || directory != c.directory_text || name_key != c.name_key {
+        let changed = text != c.search_text
+            || directory != c.directory_text
+            || name_key != c.name_key
+            || c.phone_key != main;
+        if changed {
             client::Entity::update_many()
                 .col_expr(client::Column::SearchText, Expr::value(text))
                 .col_expr(client::Column::DirectoryText, Expr::value(directory))
                 .col_expr(client::Column::NameKey, Expr::value(name_key))
+                .col_expr(client::Column::PhoneKey, Expr::value(main))
                 .filter(client::Column::Id.eq(c.id))
                 .exec(conn)
                 .await?;
+        }
+        if changed || corrected.contains(&c.id) {
             stats.clients += 1;
         }
     }
-    for o in order::Entity::find().all(conn).await? {
+    Ok(next)
+}
+
+async fn reindex_orders(
+    conn: &impl ConnectionTrait,
+    after: Option<i64>,
+    stats: &mut ReindexStats,
+) -> Result<Option<i64>, CoreError> {
+    let mut query = order::Entity::find();
+    if let Some(id) = after {
+        query = query.filter(order::Column::Id.gt(id));
+    }
+    let orders = query
+        .order_by_asc(order::Column::Id)
+        .limit(REINDEX_CHUNK as u64)
+        .all(conn)
+        .await?;
+    let next = orders.get(REINDEX_CHUNK - 1).map(|o| o.id);
+    for o in orders {
         let mut fresh = o.clone();
         fresh.search_text = order_search_text(&o);
         set_order_keys(&mut fresh);
@@ -216,8 +278,29 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
             stats.orders += 1;
         }
     }
-    let mut devices = reindex_devices(conn).await?;
-    for item in stock_item::Entity::find().all(conn).await? {
+    Ok(next)
+}
+
+async fn reindex_stock(
+    conn: &impl ConnectionTrait,
+    after: Option<i64>,
+    stats: &mut ReindexStats,
+) -> Result<Option<i64>, CoreError> {
+    let mut query = stock_item::Entity::find();
+    if let Some(id) = after {
+        query = query.filter(stock_item::Column::Id.gt(id));
+    }
+    let items = query
+        .order_by_asc(stock_item::Column::Id)
+        .limit(REINDEX_CHUNK as u64)
+        .all(conn)
+        .await?;
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let next = items.get(REINDEX_CHUNK - 1).map(|item| item.id);
+    let mut devices = reindex_devices(conn, &items).await?;
+    for item in items {
         let extra = devices.remove(&item.id).unwrap_or_default();
         let mut fresh = item.clone();
         set_stock_keys(&mut fresh, &extra.pairs);
@@ -239,32 +322,107 @@ pub(crate) async fn reindex_all(conn: &impl ConnectionTrait) -> Result<ReindexSt
             stats.stock_items += 1;
         }
     }
+    Ok(next)
+}
+
+enum Part {
+    Clients,
+    Orders,
+    Stock,
+}
+
+/// Каждую порцию читаем уже под блокировкой писателя. Правка сотрудника между
+/// порциями запишет актуальный индекс сама, независимо от положения курсора.
+/// При остановке оставляем старую версию. При следующем запуске уже обновлённые
+/// строки не придётся переписывать.
+async fn reindex_all(
+    db: &DatabaseConnection,
+    restart_check: Option<&RestartCheck>,
+    shutdown: Option<&CancellationToken>,
+) -> Result<ReindexStats, CoreError> {
+    let mut stats = ReindexStats::default();
+    let mut first = true;
+    for part in [Part::Clients, Part::Orders, Part::Stock] {
+        let mut after = None;
+        loop {
+            if let Some(stop) = shutdown {
+                if !first {
+                    tokio::select! {
+                        () = stop.cancelled() => return Ok(stats),
+                        () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                    }
+                }
+                if stop.is_cancelled() {
+                    return Ok(stats);
+                }
+            }
+            first = false;
+            let tx = begin_write_checked(db, restart_check).await?;
+            after = match part {
+                Part::Clients => reindex_clients(&tx, after, &mut stats).await?,
+                Part::Orders => reindex_orders(&tx, after, &mut stats).await?,
+                Part::Stock => reindex_stock(&tx, after, &mut stats).await?,
+            };
+            tx.commit().await?;
+            if after.is_none() {
+                break;
+            }
+        }
+    }
     Ok(stats)
 }
 
-/// Вызывается из `Core::open`: если версия индекса в базе другая, пересчитывает его и
-/// записывает версию в одной транзакции. Журнал не пишется.
-pub(crate) async fn ensure_index(db: &sea_orm::DatabaseConnection) -> Result<(), CoreError> {
-    let tx = begin_write_on(db).await?;
-    let stored = setting::Entity::find_by_id(VERSION_KEY)
-        .one(&tx)
+async fn stored_version(db: &DatabaseConnection) -> Result<Option<i64>, CoreError> {
+    Ok(setting::Entity::find_by_id(VERSION_KEY)
+        .one(db)
         .await?
         .and_then(|r| serde_json::from_str::<Value>(&r.value).ok())
-        .and_then(|v| v.as_i64());
-    if stored != Some(SEARCH_INDEX_VERSION) {
-        reindex_all(&tx).await?;
+        .and_then(|v| v.as_i64()))
+}
+
+/// Старым базам для фильтров и подбора нужны ключи до первого запроса.
+pub(crate) async fn ensure_index(db: &DatabaseConnection) -> Result<(), CoreError> {
+    if !matches!(
+        stored_version(db).await?,
+        Some(SEARCH_INDEX_COMPATIBLE..=SEARCH_INDEX_VERSION)
+    ) {
+        reindex_all(db, None, None).await?;
+        let tx = begin_write_checked(db, None).await?;
         put(&tx, VERSION_KEY, &json!(SEARCH_INDEX_VERSION)).await?;
+        tx.commit().await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
 impl Core {
+    /// Фоновое обновление совместимого индекса. Текущий индекс и остановка
+    /// сервера не требуют записи новой версии.
+    pub async fn refresh_search_index(&self) -> Result<Option<ReindexStats>, CoreError> {
+        if self.shutdown.is_cancelled()
+            || stored_version(&self.db).await? == Some(SEARCH_INDEX_VERSION)
+        {
+            return Ok(None);
+        }
+        let stats = reindex_all(
+            &self.db,
+            self.restart_check.as_deref(),
+            Some(&self.shutdown),
+        )
+        .await?;
+        if self.shutdown.is_cancelled() {
+            return Ok(None);
+        }
+        let tx = self.begin_write().await?;
+        put(&tx, VERSION_KEY, &json!(SEARCH_INDEX_VERSION)).await?;
+        tx.commit().await?;
+        Ok(Some(stats))
+    }
+
     /// Ручная переиндексация поиска.
     pub async fn reindex_search(&self, actor: &Actor) -> Result<ReindexStats, CoreError> {
         actor.require(Permission::SettingsManage)?;
+        let stats = reindex_all(&self.db, self.restart_check.as_deref(), None).await?;
         let tx = self.begin_write().await?;
-        let stats = reindex_all(&tx).await?;
         put(&tx, VERSION_KEY, &json!(SEARCH_INDEX_VERSION)).await?;
         write_audit(
             &tx,

@@ -295,7 +295,7 @@ pub(crate) async fn read_snapshot(
     Ok(tx)
 }
 
-async fn begin_write_checked(
+pub(crate) async fn begin_write_checked(
     db: &DatabaseConnection,
     restart_check: Option<&crate::health::RestartCheck>,
 ) -> Result<DatabaseTransaction, CoreError> {

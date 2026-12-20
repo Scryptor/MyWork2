@@ -66,6 +66,8 @@ pub(crate) async fn from_sqlite(
         let source = Core::open(db.clone(), Arc::new(SystemClock), &system_timezone(config))
             .await?
             .with_attachments_dir(source.to_owned());
+        // Пакет с прежним индексом может содержать слишком длинные ключи для PostgreSQL.
+        source.refresh_search_index().await?;
         let target = connect(url).await?;
         let result = source
             .transfer_verified_workshop(

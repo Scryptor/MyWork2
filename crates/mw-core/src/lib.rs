@@ -121,7 +121,7 @@ pub use reports::{
     ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
     ReviewOrder, StockReport, StockReportFilter, StockReportRow, StockReportTotals,
 };
-pub use search_index::{ReindexStats, SEARCH_INDEX_VERSION};
+pub use search_index::{ReindexStats, SEARCH_INDEX_COMPATIBLE, SEARCH_INDEX_VERSION};
 pub use service_points::{ServicePoint, ServicePointPatch};
 pub use settings::{AppSettings, SettingsPatch};
 pub use setup::SetupRequest;

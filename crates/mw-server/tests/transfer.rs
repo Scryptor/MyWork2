@@ -114,6 +114,19 @@ async fn commands_move_more_than_a_page_and_the_files_to_an_isolated_workshop() 
         run(command(&data, "import-legacy", &fixture))
             .await
             .unwrap();
+        // Индекс версии 9 в передаваемой SQLite ещё не ограничивал длину ключа склада.
+        let local = mw_db::connect(&mw_db::sqlite_url(&data.join("mywork.db")))
+            .await
+            .unwrap();
+        local
+            .execute_unprepared("UPDATE settings SET value='9' WHERE key='search_index_version'")
+            .await
+            .unwrap();
+        local
+            .execute_unprepared("UPDATE stock_items SET name_key=lower(hex(randomblob(6000)))")
+            .await
+            .unwrap();
+        local.close().await.unwrap();
         run(command(&data, "export-sqlite", &package))
             .await
             .unwrap();
@@ -152,6 +165,12 @@ async fn commands_move_more_than_a_page_and_the_files_to_an_isolated_workshop() 
                 .await
                 .unwrap();
             assert_eq!(order::Entity::find().count(&target).await.unwrap(), 166);
+            let version = mw_db::entity::setting::Entity::find_by_id("search_index_version")
+                .one(&target)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(version.value, mw_core::SEARCH_INDEX_VERSION.to_string());
             let back = root.path().join("back");
             let mut export = command(&dir, "export-sqlite", &back);
             export.database_url = Some(url.to_string());

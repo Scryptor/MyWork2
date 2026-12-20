@@ -42,17 +42,17 @@
 
 **Не менять:** ожидание ответа в `deploy/vps/vps.py`. После обновления с 0.2.3 и новее запуск не ждёт пересчёта, увеличивать срок незачем.
 
-- [ ] Помощники в `crates/mw-core/tests/common/mod.rs`: `logged_core(t: &TestCore) -> (Core, QueryLog)` на `set_metric_callback` (образец — `crates/mw-core/tests/stock_compatibility.rs:216`), `QueryLog::take() -> Vec<Statement>`, `QueryLog::rows(db) -> usize` (повторяет записанные SELECT и складывает число строк), `copy_orders(t, sample, count) -> Vec<i64>` (копии строк `orders` и `order_devices` пачками, уникальные поля — `None`).
-- [ ] Замер: 1 200 заказов и 1 200 клиентов, старая версия индекса. Сколько строк (`QueryLog::rows`) читает `Core::open` и какие SELECT из `orders`, `clients`, `client_phones`, `stock_items` идут без `LIMIT` и `IN`. Если таких нет, часть о порциях закрыть.
-- [ ] Тесты в `crates/mw-core/tests/search_index.rs` через `cores()`, сохранённая версия 9:
+- [x] Помощники в `crates/mw-core/tests/common/mod.rs`: `logged_core(t: &TestCore) -> (Core, QueryLog)` на `set_metric_callback` (образец — `crates/mw-core/tests/stock_compatibility.rs:216`), `QueryLog::take() -> Vec<Statement>`, `QueryLog::rows(db) -> usize` (повторяет записанные SELECT и складывает число строк), `copy_orders(t, sample, count) -> Vec<i64>` (копии строк `orders` и `order_devices` пачками, уникальные поля — `None`).
+- [x] Замер: 1 200 заказов и 1 200 клиентов, старая версия индекса. Сколько строк (`QueryLog::rows`) читает `Core::open` и какие SELECT из `orders`, `clients`, `client_phones`, `stock_items` идут без `LIMIT` и `IN`. Если таких нет, часть о порциях закрыть.
+- [x] Тесты в `crates/mw-core/tests/search_index.rs` через `cores()`, сохранённая версия 9:
   - `open_does_not_reindex`: после `Core::open` версия и испорченный `search_text` прежние;
   - `refresh_reads_in_chunks`: после `refresh_search_index` все ключи верны, версия записана, среди SELECT из `orders`, `clients`, `client_phones`, `stock_items` и `stock_compatibility` нет запросов без `LIMIT` и `IN`;
   - `refresh_restores_phone_keys`: испорченные ключи восстановлены, `find_clients_by_phone` находит клиента;
   - `refresh_keeps_a_concurrent_edit`: 450 клиентов с испорченным индексом, `tokio::join!` пересчёта и `update_client` с новым именем у последнего; он находится по новому имени и не находится по прежнему;
   - `refresh_stops_on_shutdown`: после `wait_background` возвращает `None`, версия прежняя; новый `Core` на той же базе доводит пересчёт до конца.
-- [ ] Тест в `crates/mw-server/tests/server.rs`: `serve_refreshes_a_stale_search_index`.
-- [ ] Порции и фоновый запуск. Существующие тесты с версиями 1, 2, 4, 6 и 8 проходят без изменений. В разделе «Поиск» в `docs/development/backend.md` описать фоновый пересчёт и правило: если правка меняет ключ, по которому фильтруют, сортируют или сопоставляют записи, поднять и `SEARCH_INDEX_COMPATIBLE`.
-- [ ] Коммит: `Пересчитывать поисковый индекс порциями после запуска сервера`
+- [x] Тест в `crates/mw-server/tests/server.rs`: `serve_refreshes_a_stale_search_index`.
+- [x] Порции и фоновый запуск. Существующие тесты с версиями 1, 2, 4, 6 и 8 проходят без изменений. В разделе «Поиск» в `docs/development/backend.md` описать фоновый пересчёт и правило: если правка меняет ключ, по которому фильтруют, сортируют или сопоставляют записи, поднять и `SEARCH_INDEX_COMPATIBLE`.
+- [x] Коммит: `Пересчитывать поисковый индекс порциями после запуска сервера`
 - [ ] Тесты: в `search.rs` расширить `every_query_token_is_found_in_index_of_same_text` проверкой поля `"SN {q} конец"` и значением `12.34.56`; `phone_query_drops_country_code_before_mobile_code`: «8 921 123» и «+7 921 123» → `921123`, «8 812 123» → `8812123`, «89123» → `89123`. В `crates/mw-core/tests/orders_list.rs`: `search_finds_spaced_number_inside_field`. В `crates/mw-core/tests/clients.rs`: `list_search_matches_partial_phone_with_other_country_code` в обе стороны.
 - [ ] Правка нормализации и новая версия с пояснением в описании константы. `SEARCH_INDEX_COMPATIBLE` остаётся 9.
 - [ ] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --lib search_index`, `cargo test -p mw-core --test search_index --test clients --test orders_list --test stock_compatibility --test transfer`, `cargo test -p mw-server --test server`.

@@ -18,6 +18,81 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
 };
 
+/// Запоминаем запросы для замеров. На другой копии подключения нет обработчика метрик.
+#[derive(Clone, Default)]
+pub struct QueryLog(Arc<std::sync::Mutex<Vec<sea_orm::Statement>>>);
+
+impl QueryLog {
+    pub fn take(&self) -> Vec<sea_orm::Statement> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+
+    /// Повторяем только чтение на той же фикстуре. Для замера нужен исходный `t.core.db()`.
+    pub async fn rows(&self, db: &sea_orm::DatabaseConnection) -> usize {
+        use sea_orm::ConnectionTrait;
+        let mut rows = 0;
+        let statements = self.0.lock().unwrap().clone();
+        for statement in statements {
+            if statement.sql.trim_start().starts_with("SELECT")
+                && !statement.sql.contains("pg_advisory_xact_lock")
+            {
+                rows += db.query_all_raw(statement).await.unwrap().len();
+            }
+        }
+        rows
+    }
+}
+
+pub async fn logged_core(t: &TestCore) -> (Core, QueryLog) {
+    let log = QueryLog::default();
+    let mut db = t.core.db().clone();
+    let sink = log.clone();
+    db.set_metric_callback(move |info| {
+        sink.0.lock().unwrap().push(info.statement.clone());
+    });
+    let core = Core::open(db, t.clock.clone(), "UTC").await.unwrap();
+    (core, log)
+}
+
+/// Готовим выборку без истории и платежей. Возвращаем номера только новых заказов.
+pub async fn copy_orders(t: &TestCore, sample: i64, count: usize) -> Vec<i64> {
+    use mw_db::entity::order_device;
+    use sea_orm::{IntoActiveModel, NotSet};
+    let db = t.core.db();
+    let mut order = order::Entity::find_by_id(sample)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    let link = order_device::Entity::find_by_id(sample)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    order.id = NotSet;
+    order.request_key = Set(None);
+    order.status_token = Set(None);
+    let mut ids = Vec::with_capacity(count);
+    while ids.len() < count {
+        let n = (count - ids.len()).min(100);
+        let batch = order::Entity::insert_many(std::iter::repeat_n(order.clone(), n))
+            .exec_with_returning_keys(db)
+            .await
+            .unwrap();
+        order_device::Entity::insert_many(batch.iter().map(|&id| order_device::ActiveModel {
+            order_id: Set(id),
+            ..link.clone()
+        }))
+        .exec(db)
+        .await
+        .unwrap();
+        ids.extend(batch);
+    }
+    ids
+}
+
 pub struct TestCore {
     pub label: &'static str,
     pub core: Core,

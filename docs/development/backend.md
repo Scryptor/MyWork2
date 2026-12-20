@@ -15,7 +15,9 @@
 
 ## Поиск
 
-Увеличивайте `SEARCH_INDEX_VERSION` при любой правке построителей `search_text` в [search_index.rs](../../crates/mw-core/src/search_index.rs), функций [`normalize_search` и `index_text`](../../crates/mw-domain/src/search.rs) или нормализации телефонов в [`mw_domain::phone`](../../crates/mw-domain/src/phone.rs). При следующем открытии базы `Core::open` пересчитает индекс.
+Увеличивайте `SEARCH_INDEX_VERSION` при любой правке построителей `search_text` в [search_index.rs](../../crates/mw-core/src/search_index.rs), функций [`normalize_search` и `index_text`](../../crates/mw-domain/src/search.rs) или нормализации телефонов в [`mw_domain::phone`](../../crates/mw-domain/src/phone.rs). Если меняются ключи фильтров, сортировки или сопоставления записей, поднимите и `SEARCH_INDEX_COMPATIBLE` до новой версии.
+
+При отсутствии версии, несовместимом или более новом индексе `Core::open` ждёт пересчёта. Для совместимого индекса сервер открывается сразу и вызывает `Core::refresh_search_index` в фоне. Каждая порция до 200 записей обрабатывается в отдельной транзакции записи. После остановки или сбоя проверка начнётся сначала, без перезаписи уже готовых строк. При переносе копии SQLite в PostgreSQL дождитесь пересчёта перед копированием.
 
 ## Типы и маршруты API
 

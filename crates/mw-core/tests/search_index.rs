@@ -305,3 +305,242 @@ async fn long_legacy_stock_model_stays_searchable_after_import_and_transfer()
     }
     Ok(())
 }
+
+/// Копии с одинаковым ФИО и телефоном. Последняя запись нужна для параллельной правки.
+async fn sample_clients(t: &common::TestCore, count: usize) -> i64 {
+    use mw_db::entity::{client, client_phone};
+    use sea_orm::{IntoActiveModel, NotSet, Set};
+    let db = t.core.db();
+    let first = common::make_client(t, "Первое имя", &["8 921 765 43 21"]).await;
+    let mut sample = client::Entity::find_by_id(first.id)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    sample.id = NotSet;
+    sample.search_text = Set("мусор".into());
+    let mut phone = client_phone::Entity::find()
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    phone.id = NotSet;
+    let mut last = first.id;
+    for start in (1..count).step_by(200) {
+        let n = (count - start).min(200);
+        let ids = client::Entity::insert_many(std::iter::repeat_n(sample.clone(), n))
+            .exec_with_returning_keys(db)
+            .await
+            .unwrap();
+        client_phone::Entity::insert_many(ids.iter().map(|&id| client_phone::ActiveModel {
+            client_id: Set(id),
+            ..phone.clone()
+        }))
+        .exec(db)
+        .await
+        .unwrap();
+        last = *ids.last().unwrap();
+    }
+    last
+}
+
+fn full_scans(log: &common::QueryLog) -> Vec<String> {
+    let tables = [
+        "orders",
+        "clients",
+        "client_phones",
+        "stock_items",
+        "stock_compatibility",
+    ];
+    log.take()
+        .iter()
+        .filter_map(|s| {
+            let sql = &s.sql;
+            if !sql.starts_with("SELECT") || sql.contains(" LIMIT ") || sql.contains(" IN (") {
+                return None;
+            }
+            tables
+                .iter()
+                .find(|table| sql.contains(&format!("FROM \"{table}\"")))
+                .map(|name| name.to_string())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn open_does_not_reindex() -> Result<(), CoreError> {
+    let mut scans = Vec::new();
+    for t in cores().await {
+        let id = sample_clients(&t, 1200).await;
+        let sample = common::make_order_for(&t, id).await;
+        common::copy_orders(&t, sample.id, 1199).await;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        let (opened, log) = common::logged_core(&t).await;
+        let rows = log.rows(t.core.db()).await;
+        let all = full_scans(&log);
+        eprintln!("{} open: {rows} rows, scans: {all:?}", t.label);
+        if !all.is_empty() || rows >= 100 {
+            scans.push((t.label, rows, all));
+            continue;
+        }
+        assert_eq!(
+            setting_value(&opened, "search_index_version").await,
+            json!(9)
+        );
+        let client = mw_db::entity::client::Entity::find_by_id(id)
+            .one(opened.db())
+            .await?
+            .unwrap();
+        assert_eq!(client.search_text, "мусор");
+    }
+    assert!(scans.is_empty(), "{scans:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_restores_phone_keys() -> Result<(), CoreError> {
+    use mw_db::entity::{client, client_phone};
+    use sea_orm::{ActiveModelTrait, Set, sea_query::Expr};
+    for t in cores().await {
+        let c = common::make_client(&t, "Телефоны", &["8 921 765 43 21", "+7 925 2345678"]).await;
+        client::ActiveModel {
+            id: Set(c.id),
+            phone_key: Set("старый".into()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        client_phone::Entity::update_many()
+            .col_expr(client_phone::Column::PhoneKey, Expr::value("старый"))
+            .exec(t.core.db())
+            .await?;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        let stats = t.core.refresh_search_index().await?.unwrap();
+        let row = client::Entity::find_by_id(c.id)
+            .one(t.core.db())
+            .await?
+            .unwrap();
+        assert_eq!(row.phone_key, "9217654321", "{}", t.label);
+        assert_eq!((row.version, row.updated_at), (c.version, c.updated_at));
+        assert_eq!(stats.clients, 1);
+        for query in ["+79217654321", "89252345678"] {
+            assert_eq!(
+                ids(t.core.find_clients_by_phone(&admin(), query).await?),
+                vec![c.id]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_reads_in_chunks() -> Result<(), CoreError> {
+    for t in cores().await {
+        let id = sample_clients(&t, 450).await;
+        let sample = common::make_order_for(&t, id).await;
+        common::copy_orders(&t, sample.id, 449).await;
+        let stock = t
+            .core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    brand: "Samsung".into(),
+                    model: "A505".into(),
+                    compatibility: vec![mw_core::StockCompatibleDevice {
+                        brand: "Honor".into(),
+                        model: "X9".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        spoil_stock_index(&t.core, stock.id).await;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        let (opened, log) = common::logged_core(&t).await;
+        log.take();
+        let stats = opened.refresh_search_index().await?.unwrap();
+        let all = full_scans(&log);
+        assert!(all.is_empty(), "{} {all:?}", t.label);
+        assert_eq!(
+            (stats.clients, stats.orders, stats.stock_items),
+            (449, 449, 1),
+            "{}",
+            t.label
+        );
+        assert_eq!(
+            setting_value(&opened, "search_index_version").await,
+            json!(SEARCH_INDEX_VERSION)
+        );
+        assert_eq!(opened.refresh_search_index().await?, None);
+        let fresh = opened.reindex_search(&admin()).await?;
+        assert_eq!((fresh.clients, fresh.orders, fresh.stock_items), (0, 0, 0));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_keeps_a_concurrent_edit() -> Result<(), CoreError> {
+    use sea_orm::{ActiveModelTrait, Set};
+    for t in cores().await {
+        let id = sample_clients(&t, 450).await;
+        mw_db::entity::client::ActiveModel {
+            id: Set(id),
+            full_name: Set("Прежняя фамилия".into()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        let a = admin();
+        let patch = mw_core::ClientPatch {
+            full_name: Some("Новая фамилия".into()),
+            ..Default::default()
+        };
+        let (refreshed, edited) = tokio::join!(
+            biased;
+            t.core.refresh_search_index(),
+            t.core.update_client(&a,id,1,patch)
+        );
+        assert!(refreshed?.is_some());
+        assert_eq!(edited?.version, 2);
+        assert_eq!(
+            ids(t.core.find_clients(&a, "новая", 50, 0).await?.items),
+            vec![id]
+        );
+        assert!(
+            t.core
+                .find_clients(&a, "прежняя", 50, 0)
+                .await?
+                .items
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_stops_on_shutdown() -> Result<(), CoreError> {
+    for t in cores().await {
+        sample_clients(&t, 2).await;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        assert!(
+            t.core
+                .wait_background(std::time::Duration::from_secs(2))
+                .await
+        );
+        assert_eq!(t.core.refresh_search_index().await?, None);
+        assert_eq!(
+            setting_value(&t.core, "search_index_version").await,
+            json!(9)
+        );
+        let opened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(opened.refresh_search_index().await?.unwrap().clients, 1);
+        assert_eq!(
+            setting_value(&opened, "search_index_version").await,
+            json!(SEARCH_INDEX_VERSION)
+        );
+    }
+    Ok(())
+}

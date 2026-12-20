@@ -278,6 +278,7 @@ impl Server {
             grace,
         } = self;
         let cleanup = spawn_draft_cleanup(core.clone());
+        spawn_search_refresh(&core);
         let auto_backup = spawn_auto_backup(core.clone());
         let (signalled, on_signal) = tokio::sync::oneshot::channel::<()>();
         let serving = axum::serve(
@@ -419,6 +420,38 @@ async fn finish_interrupted_imports(core: &Core, config: &Config) -> Option<(i64
 /// Сколько ждать фоновые задачи при остановке, прежде чем закрыть базу.
 /// Сроки остановки в deploy/ должны превышать сумму REQUEST_TIMEOUT и BACKGROUND_WAIT.
 const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Перед повторной попыткой освобождаем сервер от нагрузки. Остановка прерывает
+/// и паузу после ошибки, и сам проход на границе порций.
+fn spawn_search_refresh(core: &Core) {
+    let worker = core.clone();
+    core.spawn_background(async move {
+        let shutdown = worker.shutdown_token();
+        loop {
+            tracing::debug!("проверка версии поискового индекса");
+            match worker.refresh_search_index().await {
+                Ok(None) => break,
+                Ok(Some(stats)) => {
+                    tracing::info!(
+                        clients = stats.clients,
+                        orders = stats.orders,
+                        stock_items = stats.stock_items,
+                        "поисковый индекс обновлён"
+                    );
+                    break;
+                }
+                Err(error) => tracing::warn!(
+                    "не удалось обновить поисковый индекс, повтор через минуту: {}",
+                    core_message(&error)
+                ),
+            }
+            tokio::select! {
+                () = shutdown.cancelled() => break,
+                () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+            }
+        }
+    });
+}
 
 /// Срок жизни черновика приёма с вложениями.
 const DRAFT_TTL_HOURS: i64 = 24;

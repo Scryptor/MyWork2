@@ -566,3 +566,46 @@ async fn backups_are_off_for_a_database_given_by_address() {
     );
     server.serve(async {}).await.unwrap();
 }
+
+#[tokio::test]
+async fn serve_refreshes_a_stale_search_index() {
+    use mw_db::entity::setting;
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+
+    for (label, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Server::start_with_db(&config(dir.path().to_owned()), db.clone())
+            .await
+            .unwrap();
+        let key = "search_index_version";
+        setting::ActiveModel {
+            key: Set(key.to_owned()),
+            value: Set("9".to_owned()),
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        let addr = server.local_addr();
+        let (tx, stopped) = tokio::sync::oneshot::channel::<()>();
+        let running = tokio::spawn(server.serve(async {
+            stopped.await.ok();
+        }));
+        let (status, _) = http(addr, "GET", "/api/v1/server-info", None).await;
+        assert_eq!(status, 200, "{label}");
+        let updated = tokio::time::timeout(Duration::from_secs(5), async {
+            while setting::Entity::find_by_id(key)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .value
+                != mw_core::SEARCH_INDEX_VERSION.to_string()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        stop(tx, running, addr, label).await;
+        assert!(updated.is_ok(), "{label}");
+    }
+}
