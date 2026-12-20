@@ -280,3 +280,127 @@ async fn failed_login_never_stores_typed_text() {
         assert!(!row.user_name.contains("секрет123"), "{}", t.label);
     }
 }
+
+async fn seed_legacy_login(t: &TestCore) {
+    insert_legacy_user(
+        &t.core,
+        "старый",
+        "139f69c93c042496a8e958ec5930662c6cccafbf",
+        role_id_by_name(&t.core, "Администратор").await,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_first_login_with_legacy_password_succeeds() {
+    for t in cores().await {
+        seed_legacy_login(&t).await;
+        let (one, two) = tokio::join!(
+            t.core.login("старый", "1234", "Касса"),
+            t.core.login("старый", "1234", "Телефон")
+        );
+        assert!(one.is_ok() && two.is_ok(), "{}", t.label);
+        assert_eq!(count_audit(&t.core, "user.login_failed").await, 0);
+        assert_eq!(count_audit(&t.core, "user.login").await, 2);
+        assert_eq!(user_scheme(&t.core, "старый").await, "argon2");
+        assert_eq!(stored_token_hashes(&t.core).await.len(), 2);
+        assert!(matches!(
+            t.core.login("старый", "ошибка", "Телефон").await,
+            Err(CoreError::InvalidCredentials)
+        ));
+        assert_eq!(count_audit(&t.core, "user.login_failed").await, 1);
+    }
+}
+
+async fn session_row(t: &TestCore) -> Result<mw_db::entity::session::Model, CoreError> {
+    use sea_orm::EntityTrait;
+    mw_db::entity::session::Entity::find()
+        .one(t.core.db())
+        .await?
+        .ok_or(CoreError::Unauthenticated)
+}
+
+async fn set_session_times(t: &TestCore, at: chrono::NaiveDateTime) -> Result<(), CoreError> {
+    use sea_orm::{ActiveModelTrait, Set};
+    mw_db::entity::session::ActiveModel {
+        id: Set(session_row(t).await?.id),
+        created_at: Set(at),
+        last_seen_at: Set(at),
+        ..Default::default()
+    }
+    .update(t.core.db())
+    .await?;
+    Ok(())
+}
+
+async fn set_timezone(t: &TestCore, zone: &str) -> Result<(), CoreError> {
+    t.core
+        .update_settings(
+            &admin(),
+            mw_core::SettingsPatch {
+                timezone: Some(zone.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_activity_ignores_timezone_change() -> Result<(), CoreError> {
+    for t in cores().await {
+        seed_legacy_login(&t).await;
+        let session = t.core.login("старый", "1234", "Касса").await.unwrap();
+        set_timezone(&t, "America/Phoenix").await?;
+        t.clock.advance(Duration::minutes(2));
+        let now = t.core.now_utc().naive_utc();
+        t.core.authenticate(&session.token).await.unwrap();
+        assert_eq!(session_row(&t).await?.last_seen_at, now, "{}", t.label);
+        set_session_times(&t, now + Duration::hours(12)).await?;
+        t.core.authenticate(&session.token).await.unwrap();
+        assert_eq!(session_row(&t).await?.last_seen_at, now);
+        t.clock.advance(Duration::days(30) + Duration::seconds(1));
+        assert!(matches!(
+            t.core.authenticate(&session.token).await,
+            Err(CoreError::Unauthenticated)
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_session_marks_survive_the_switch_to_utc() -> Result<(), CoreError> {
+    use mw_db::entity::audit_log;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+    for t in cores().await {
+        seed_legacy_login(&t).await;
+        for zone in ["Asia/Kamchatka", "Pacific/Honolulu"] {
+            set_timezone(&t, zone).await?;
+            let session = t.core.login("старый", "1234", "Касса").await.unwrap();
+            let utc = t.core.now_utc().naive_utc();
+            assert_eq!(
+                session_row(&t).await?.created_at,
+                utc,
+                "{}: {zone}",
+                t.label
+            );
+            let event = audit_log::Entity::find()
+                .filter(audit_log::Column::Action.eq("user.login"))
+                .order_by_desc(audit_log::Column::Id)
+                .one(t.core.db())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(event.at, t.core.now());
+            set_session_times(&t, t.core.now() - Duration::hours(1)).await?;
+            t.core.authenticate(&session.token).await.unwrap();
+            assert_eq!(session_row(&t).await?.last_seen_at, utc);
+            set_session_times(&t, t.core.now() - Duration::days(31)).await?;
+            assert!(matches!(
+                t.core.authenticate(&session.token).await,
+                Err(CoreError::Unauthenticated)
+            ));
+        }
+    }
+    Ok(())
+}

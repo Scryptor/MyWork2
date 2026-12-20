@@ -265,13 +265,13 @@
 
 **Не менять:** `SESSION_IDLE_DAYS`, `LAST_SEEN_THROTTLE_SECS`, ограничитель попыток в `mw-api`.
 
-- [ ] Тесты в `crates/mw-core/tests/sessions.rs` через `cores()`:
+- [x] Тесты в `crates/mw-core/tests/sessions.rs` через `cores()`:
   - `concurrent_first_login_with_legacy_password_succeeds`: два входа через `tokio::join!` успешны, записей `user.login_failed` нет, схема `argon2`, сеансов два. Неверный пароль по-прежнему отклоняется;
   - `session_activity_ignores_timezone_change`: вход, пояс на 7 часов западнее, часы вперёд на 2 минуты — `authenticate` обновил отметку. Сеанс истекает через 30 суток после неё, а не на 7 часов позже. Отметка из будущего исправляется первым запросом;
   - `local_session_marks_survive_the_switch_to_utc`: отметки в местном времени записаны прямо в базу, пояса `Asia/Kamchatka` и `Pacific/Honolulu`. Сеанс, которым пользовались час назад, принят, отметка стала равна текущему времени UTC. Сеанс без обращений 31 сутки отклонён.
-- [ ] Исправление. В `login_commit_rejects_user_changed_after_verification` ожидать `Upgraded` для пользователя со сменённым паролем и `Stale` для отключённого.
-- [ ] Проверки: `cargo test -p mw-core --lib auth`, `cargo test -p mw-core --test sessions --test mobile --test users`, `cargo test -p mw-api --test auth`.
-- [ ] Коммит: `Принимать одновременный первый вход и считать простой сеанса по UTC`
+- [x] Исправление. В `login_commit_rejects_user_changed_after_verification` ожидать `Upgraded` для пользователя со сменённым паролем и `Stale` для отключённого.
+- [x] Проверки: `cargo test -p mw-core --lib auth`, `cargo test -p mw-core --test sessions --test mobile --test users`, `cargo test -p mw-api --test auth`.
+- [x] Коммит: `Принимать одновременный первый вход и считать простой сеанса по UTC`
 
 **Готово, когда** оба одновременных входа с верным паролем проходят, а смена пояса не влияет на срок сеанса.
 

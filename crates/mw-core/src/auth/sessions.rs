@@ -35,6 +35,13 @@ pub struct Session {
     pub permissions: PermissionSet,
 }
 
+enum CommitOutcome {
+    Session(Session),
+    Stale,
+    /// Другое устройство уже заменило старый хэш или сотрудник сменил пароль.
+    Upgraded(user::Model),
+}
+
 impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
@@ -130,25 +137,38 @@ impl Core {
             None
         };
         match self.commit_login(u, upgraded, device_label).await? {
-            Some(session) => Ok(session),
-            None => {
-                self.record_failed_login(login).await?;
-                Err(CoreError::InvalidCredentials)
+            CommitOutcome::Session(session) => return Ok(session),
+            CommitOutcome::Upgraded(fresh) => {
+                // Проверяем новый хэш один раз вне транзакции. Это продолжение той же попытки.
+                let hash = fresh.password_hash.clone();
+                let plain = password.to_owned();
+                if self
+                    .hash_gate
+                    .run(move || verify_password(PasswordScheme::Argon2, &hash, &plain))
+                    .await?
+                    && let CommitOutcome::Session(session) =
+                        self.commit_login(fresh, None, device_label).await?
+                {
+                    return Ok(session);
+                }
             }
+            CommitOutcome::Stale => {}
         }
+        self.record_failed_login(login).await?;
+        Err(CoreError::InvalidCredentials)
     }
 
     /// Создаёт сессию в одной транзакции, заново проверив пользователя: пароль не менялся
     /// (`u.password_hash` тот же, что проверен), он всё ещё активен и может входить.
-    /// `None` — проверка не прошла.
     /// `upgraded` — новый хэш Argon2 для пользователя со старой схемой.
-    pub(crate) async fn commit_login(
+    async fn commit_login(
         &self,
         u: user::Model,
         upgraded: Option<String>,
         device_label: &str,
-    ) -> Result<Option<Session>, CoreError> {
+    ) -> Result<CommitOutcome, CoreError> {
         let tx = self.begin_write().await?;
+        let upgrading = upgraded.is_some();
         let still_valid = match upgraded {
             Some(hash) => {
                 let res = user::Entity::update_many()
@@ -170,12 +190,23 @@ impl Core {
                 .is_some_and(|cur| user_signs_in(&cur) && cur.password_hash == u.password_hash),
         };
         if !still_valid {
+            let fresh = if upgrading {
+                user::Entity::find_by_id(u.id)
+                    .one(&tx)
+                    .await?
+                    .filter(|current| {
+                        user_signs_in(current)
+                            && current.password_scheme == PasswordScheme::Argon2.as_str()
+                    })
+            } else {
+                None
+            };
             tx.rollback().await?;
-            return Ok(None);
+            return Ok(fresh.map_or(CommitOutcome::Stale, CommitOutcome::Upgraded));
         }
         let session = self.insert_session(&tx, u, device_label).await?;
         tx.commit().await?;
-        Ok(Some(session))
+        Ok(CommitOutcome::Session(session))
     }
 
     /// Проверка сеанса, выдавшего приглашение, идёт внутри транзакции операции телефона.
@@ -189,7 +220,9 @@ impl Core {
             .filter(session::Column::TokenHash.eq(hash))
             .one(db)
             .await?
-            .filter(|s| s.last_seen_at >= self.now() - Duration::days(SESSION_IDLE_DAYS))
+            .filter(|s| {
+                s.last_seen_at >= self.now_utc().naive_utc() - Duration::days(SESSION_IDLE_DAYS)
+            })
             .ok_or(CoreError::Unauthenticated)?;
         user::Entity::find_by_id(session.user_id)
             .one(db)
@@ -205,7 +238,7 @@ impl Core {
         device_label: &str,
     ) -> Result<Session, CoreError> {
         let token = new_token()?;
-        let now = self.now();
+        let now = self.now_utc().naive_utc();
         session::ActiveModel {
             id: NotSet,
             user_id: Set(u.id),
@@ -220,7 +253,7 @@ impl Core {
         let actor = actor_for(&u, permissions.clone());
         write_audit(
             tx,
-            now,
+            self.now(),
             &actor,
             NewAuditEntry {
                 action: "user.login",
@@ -283,7 +316,7 @@ impl Core {
         else {
             return Err(CoreError::Unauthenticated);
         };
-        let now = self.now();
+        let now = self.now_utc().naive_utc();
         if s.last_seen_at < now - Duration::days(SESSION_IDLE_DAYS) {
             self.delete_session(s.id).await?;
             return Err(CoreError::Unauthenticated);
@@ -294,7 +327,8 @@ impl Core {
             .filter(user_signs_in)
             .ok_or(CoreError::Unauthenticated)?;
         let permissions = current_permissions(&self.db, u.role_id).await?;
-        if now - s.last_seen_at > Duration::seconds(LAST_SEEN_THROTTLE_SECS)
+        // До перехода на UTC отметки хранились по часам предприятия, в том числе «из будущего».
+        if (now - s.last_seen_at).abs() > Duration::seconds(LAST_SEEN_THROTTLE_SECS)
             && let Err(error) = self.touch_session(s.id, now).await
         {
             // Сеанс и права уже проверены. Если база занята импортом,
@@ -448,9 +482,12 @@ mod tests {
                 .commit_login(legacy.clone(), Some("новый-хэш".into()), "x")
                 .await
                 .unwrap();
-            assert!(res.is_none(), "{label}");
+            assert!(
+                matches!(res,CommitOutcome::Upgraded(fresh) if fresh.password_hash=="cccc"),
+                "{label}"
+            );
             let res = core.commit_login(modern.clone(), None, "x").await.unwrap();
-            assert!(res.is_none(), "{label}");
+            assert!(matches!(res, CommitOutcome::Stale), "{label}");
             let kept = u::Entity::find_by_id(legacy.id)
                 .one(core.db())
                 .await
@@ -468,7 +505,10 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(
-                core.commit_login(fresh, None, "x").await.unwrap().is_some(),
+                matches!(
+                    core.commit_login(fresh, None, "x").await.unwrap(),
+                    CommitOutcome::Session(_)
+                ),
                 "{label}"
             );
         }
