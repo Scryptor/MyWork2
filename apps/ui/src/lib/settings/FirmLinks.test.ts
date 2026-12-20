@@ -43,6 +43,41 @@ afterEach(() => {
 });
 
 describe('FirmLinks', () => {
+	it('пробел в названии ссылки остаётся перед следующим словом после автосохранения', async () => {
+		setup();
+		save.mockImplementation(async (patch) => {
+			app.settings.firm_links = patch.firm_links!.map((l) => ({
+				...l,
+				name: l.name.trim(),
+				url: l.url.trim()
+			}));
+			return app.settings as AppSettings;
+		});
+		const field = within(screen.getByRole('group', { name: 'Сайт' })).getByRole('textbox', {
+			name: 'Название'
+		});
+		await userEvent.clear(field);
+		await userEvent.type(field, 'Наша ');
+		await editor.flush();
+		expect(app.settings.firm_links[1]?.name).toBe('Наша');
+		await waitFor(() => expect(field).toHaveValue('Наша '));
+		await userEvent.type(field, 'группа');
+		await editor.flush();
+		expect(field).toHaveValue('Наша группа');
+		expect(save.mock.calls.at(-1)?.[0].firm_links?.[1]?.name).toBe('Наша группа');
+	});
+
+	it('показывает другой список, полученный с сервера', async () => {
+		setup();
+		save.mockImplementationOnce(async () => {
+			app.settings.firm_links = [{ ...LINKS[1]!, name: 'Изменено в другом окне' }];
+			return app.settings as AppSettings;
+		});
+		editor.edit('firm_links', LINKS);
+		await editor.flush();
+		await waitFor(() => expect(names()).toEqual(['Изменено в другом окне']));
+	});
+
 	it('сохраняет сайт статуса только после выхода из поля', async () => {
 		setup();
 		const field = screen.getByRole('textbox', { name: 'Сайт для проверки статуса заказа' });

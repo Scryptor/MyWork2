@@ -2485,6 +2485,9 @@ export const ru = {
 	},
 	settings: {
 		title: 'Настройки',
+		unsaved: (reason: string) => `Настройки не сохранены: ${reason}`,
+		sampleUnsaved: (reason: string) =>
+			`В образце — сохранённые настройки: последние изменения не сохранены (${reason})`,
 		sections: 'Разделы настроек',
 		appearance: 'Внешний вид',
 		thisComputer: 'Только на этом компьютере',

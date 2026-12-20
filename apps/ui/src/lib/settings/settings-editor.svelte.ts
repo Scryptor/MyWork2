@@ -3,10 +3,13 @@
 // version, so the plain `createAutosave` is enough.
 import type { AppSettings } from '$api/AppSettings';
 import type { SettingsPatch } from '$api/SettingsPatch';
-import { ApiError } from '#lib/api/client.js';
+import { ApiError, errorReason } from '#lib/api/client.js';
 import { trackQueue } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
-import { createAutosave, type SaveState } from '#lib/orders/autosave.js';
+import { createAutosave, trimmedOnly, type SaveState } from '#lib/orders/autosave.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { keptLinks } from './firm-links.js';
+import { saveWithoutRejected } from './partial-save.js';
 
 const t = ru.settings;
 
@@ -52,6 +55,8 @@ export interface SettingsEditor {
 	readonly state: SaveState;
 	/** The failed save as a whole (no answer, no right), not a field's mistake. */
 	readonly error: ApiError | null;
+	/** Последний отказ, включая ошибки полей, пока не сохранён весь запрос. */
+	readonly lastError: ApiError | null;
 	/** The value a field shows: own unsaved one first, then the server's. */
 	value<K extends SettingsField>(
 		field: K,
@@ -76,9 +81,18 @@ export interface SettingsEditor {
 	/** Some fields have a mistake (of the server or of what was typed), and it is not a failure of the whole save. */
 	readonly fieldsFailed: boolean;
 	pendingFields(): string[];
-	flush(): Promise<void>;
+	flush(): Promise<boolean>;
 	retry(): void;
 	dispose(): void;
+}
+
+export function closeSettingsEditor(editor: SettingsEditor): void {
+	void editor
+		.flush()
+		.then((ok) => {
+			if (!ok) toast.show({ message: t.unsaved(errorReason(editor.lastError)), tone: 'danger' });
+		})
+		.finally(() => editor.dispose());
 }
 
 export function createSettingsEditor(opts: {
@@ -119,24 +133,26 @@ export function createSettingsEditor(opts: {
 		}
 	}
 
+	let lastError = $state.raw<ApiError | null>(null);
 	const inner = createAutosave<SettingsPatch>({
 		delayMs: opts.delayMs ?? 600,
+		keeps: (field, typed, server) =>
+			field === 'firm_links' ? keptLinks(typed, server) : trimmedOnly(field, typed, server),
 		save: async (patch) => {
 			try {
-				await send(patch);
+				await saveWithoutRejected<SettingsPatch>(patch, {
+					queue: inner,
+					send,
+					dropRejected: false,
+					rejected(e) {
+						const fields = e.body?.fields ?? [];
+						for (const f of fields) setError(f.field, fieldMessage(f.field, f.code, f.message));
+						return fields.map((f) => fieldOfPath(f.field) as SettingsField);
+					}
+				});
+				lastError = null;
 			} catch (e) {
-				if (!(e instanceof ApiError) || e.code !== 'validation' || !e.body) throw e;
-				const bad = e.body.fields.map((f) => fieldOfPath(f.field));
-				for (const f of e.body.fields) setError(f.field, fieldMessage(f.field, f.code, f.message));
-				// The server takes a patch whole or not at all: what is right goes again without the wrong.
-				const rest = Object.fromEntries(
-					Object.entries(patch).filter(([f]) => !bad.includes(f))
-				) as SettingsPatch;
-				const restFields = Object.keys(rest) as SettingsField[];
-				if (restFields.length > 0) {
-					await send(rest);
-					inner.discard(...restFields);
-				}
+				lastError = e instanceof ApiError ? e : new ApiError(0, 'internal', ru.api.failed, null);
 				throw e;
 			}
 		}
@@ -159,18 +175,20 @@ export function createSettingsEditor(opts: {
 		for (const [field, value] of all) inner.commit(field, value as never);
 	}
 
-	// Signing out sends what waits (an edit in its pause) under this user's token, or asks about it.
+	const unsaved = () => Object.keys(inner.pending).length > 0 || Object.keys(typed).length > 0;
+	async function flush(): Promise<boolean> {
+		commitAllTyped();
+		try {
+			await inner.flush();
+		} catch {
+			return false;
+		}
+		return !unsaved();
+	}
+
 	const untrack = trackQueue({
-		unsaved: () => Object.keys(inner.pending).length > 0 || Object.keys(typed).length > 0,
-		flush: async () => {
-			commitAllTyped();
-			try {
-				await inner.flush();
-			} catch {
-				return false;
-			}
-			return Object.keys(inner.pending).length === 0;
-		},
+		unsaved,
+		flush,
 		discard: () => {
 			typed = {};
 			inner.discard(...(Object.keys(inner.pending) as SettingsField[]));
@@ -183,6 +201,9 @@ export function createSettingsEditor(opts: {
 		},
 		get state() {
 			return inner.state;
+		},
+		get lastError() {
+			return lastError;
 		},
 		get error() {
 			const e = inner.error;
@@ -248,7 +269,7 @@ export function createSettingsEditor(opts: {
 		},
 		fieldError: (field) => errors[field],
 		pendingFields: () => Object.keys(inner.pending),
-		flush: () => inner.flush().catch(() => {}),
+		flush,
 		retry: () => inner.retry(),
 		dispose: () => {
 			untrack();

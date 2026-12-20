@@ -6,7 +6,10 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
-	import { createSettingsEditor } from '#lib/settings/settings-editor.svelte.js';
+	import {
+		closeSettingsEditor,
+		createSettingsEditor
+	} from '#lib/settings/settings-editor.svelte.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -78,9 +81,7 @@
 		];
 	});
 
-	onDestroy(() => {
-		void editor.flush().finally(() => editor.dispose());
-	});
+	onDestroy(() => closeSettingsEditor(editor));
 </script>
 
 <h1 class="title">{t.ordersTitle}</h1>

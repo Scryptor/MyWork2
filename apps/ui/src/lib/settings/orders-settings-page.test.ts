@@ -1,6 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/client.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
 
 // «Настройки → Заказы»: «Гарантия по умолчанию» is a list of the dictionary of warranties, with «Не задана» first;
@@ -37,6 +39,55 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 import Page from './OrdersSettingsHarness.test-helper.svelte';
 
 const partnerSetting = { name: /Показывать поле «Номер заказа партнёра»/ };
+
+const daysError = new ApiError(422, 'validation', 'Проверьте поля', {
+	code: 'validation',
+	message: 'Проверьте поля',
+	fields: [{ field: 'diagnostics_overdue_days', code: 'out_of_range', message: 'До 365 дней' }],
+	current_version: null,
+	permission: null,
+	retry_after_secs: null,
+	diagnostics: []
+});
+
+afterEach(() => toast.clear());
+
+it.each([
+	{ error: daysError, reason: 'До 365 дней' },
+	{ error: new ApiError(0, 'network', 'Нет связи', null), reason: 'Нет связи' }
+])('отказ после ухода со страницы виден в уведомлении — $reason', async ({ error, reason }) => {
+	const sending = Promise.withResolvers<never>();
+	api.updateSettings.mockReturnValueOnce(sending.promise);
+	const page = render(Page);
+	const field = screen.getByRole('textbox', { name: ru.settings.diagnosticsDays });
+	await fireEvent.input(field, { target: { value: '500' } });
+	page.unmount();
+	expect(api.updateSettings).toHaveBeenLastCalledWith({ diagnostics_overdue_days: 500 });
+	sending.reject(error);
+	await waitFor(() =>
+		expect(toast.items.map((t) => t.message)).toContain(`Настройки не сохранены: ${reason}`)
+	);
+});
+
+it('после ухода сохраняет вторую правку и показывает причину отказа первой', async () => {
+	const sending = Promise.withResolvers<never>();
+	api.updateSettings.mockReturnValueOnce(sending.promise).mockRejectedValueOnce(daysError);
+	const page = render(Page);
+	const field = screen.getByRole('textbox', { name: ru.settings.diagnosticsDays });
+	await fireEvent.input(field, { target: { value: '500' } });
+	await fireEvent.blur(field);
+	await fireEvent.input(screen.getByRole('textbox', { name: ru.settings.readyDays }), {
+		target: { value: '14' }
+	});
+	page.unmount();
+	sending.reject(daysError);
+	await waitFor(() =>
+		expect(toast.items.map((t) => t.message)).toContain('Настройки не сохранены: До 365 дней')
+	);
+	await waitFor(() =>
+		expect(api.updateSettings).toHaveBeenLastCalledWith({ ready_stale_days: 14 })
+	);
+});
 
 it('можно скрыть поле приёма без изменения других настроек заказов', async () => {
 	api.updateSettings.mockImplementationOnce(async (patch) => Object.assign(state.settings, patch));

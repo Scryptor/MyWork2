@@ -6,6 +6,8 @@
 	import { onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { DocumentKind } from '$api/DocumentKind';
+	import { errorReason } from '#lib/api/client.js';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { updateSettings } from '#lib/api/catalogs.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -13,6 +15,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
 	import {
+		closeSettingsEditor,
 		createSettingsEditor,
 		type SettingsField
 	} from '#lib/settings/settings-editor.svelte.js';
@@ -65,13 +68,12 @@
 
 	/** The sample is drawn with what is typed: the save of it (in its pause or on its way) comes first. */
 	async function sample(kind: DocumentKind) {
-		await editor.flush();
+		if (!(await editor.flush()))
+			toast.show({ message: t.sampleUnsaved(errorReason(editor.lastError)) });
 		openPreview(kind, {});
 	}
 
-	onDestroy(() => {
-		void editor.flush().finally(() => editor.dispose());
-	});
+	onDestroy(() => closeSettingsEditor(editor));
 </script>
 
 <h1 class="title">{t.documents}</h1>

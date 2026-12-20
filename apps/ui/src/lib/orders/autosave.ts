@@ -48,7 +48,7 @@ function asApiError(e: unknown): ApiError {
 }
 
 /** By default the server only trims text: «Замена » comes back as «Замена». */
-function trimmedOnly(_field: unknown, typed: unknown, server: unknown): boolean {
+export function trimmedOnly(_field: unknown, typed: unknown, server: unknown): boolean {
 	return typeof typed === 'string' && typeof server === 'string' && typed.trim() === server;
 }
 
@@ -143,6 +143,9 @@ export function createAutosave<T extends object>(opts: {
 					if (failure) w.reject(failure);
 					else w.resolve();
 				}
+				// Следующая правка могла исправить отказанное поле. Сетевой сбой и конфликт
+				// требуют решения пользователя. pump снимает due перед отправкой.
+				if (due && failure?.code === 'validation') pump();
 			}
 		);
 	}
@@ -191,6 +194,7 @@ export function createAutosave<T extends object>(opts: {
 		},
 		flush() {
 			if (disposed || (sending === null && isEmpty(waiting))) return Promise.resolve();
+			if (sending !== null && !isEmpty(waiting)) due = true;
 			return new Promise<void>((resolve, reject) => {
 				waiters.push({ resolve, reject });
 				pump();

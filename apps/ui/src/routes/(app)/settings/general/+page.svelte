@@ -7,7 +7,10 @@
 	import MasterRates from '#lib/settings/MasterRates.svelte';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
 	import { createNextOrder } from '#lib/settings/next-order.svelte.js';
-	import { createSettingsEditor } from '#lib/settings/settings-editor.svelte.js';
+	import {
+		closeSettingsEditor,
+		createSettingsEditor
+	} from '#lib/settings/settings-editor.svelte.js';
 	import { canListTimezones, timezoneOptions } from '#lib/settings/timezones.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -42,9 +45,7 @@
 		if (editor.canEdit) void nextOrder.load();
 	});
 
-	onDestroy(() => {
-		void editor.flush().finally(() => editor.dispose());
-	});
+	onDestroy(() => closeSettingsEditor(editor));
 </script>
 
 <h1 class="title">{t.general}</h1>

@@ -19,6 +19,7 @@ import { trackQueue } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { createAutosave, type SaveState } from '#lib/orders/autosave.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { saveWithoutRejected } from './partial-save.js';
 
 const t = ru.backups;
 
@@ -143,21 +144,18 @@ export function createBackupsScreen(opts: {
 		delayMs: opts.delayMs ?? 600,
 		save: async (patch) => {
 			try {
-				await send(patch);
+				await saveWithoutRejected<BackupSettingsPatch>(patch, {
+					queue: inner,
+					send,
+					dropRejected: true,
+					rejected(e) {
+						const fields = e.body?.fields ?? [];
+						for (const f of fields) setError(f.field, f.field === 'keep' ? t.keepRange : f.message);
+						return fields.map((f) => f.field as Field);
+					}
+				});
 			} catch (e) {
-				if (!(e instanceof ApiError) || e.code !== 'validation' || !e.body) throw e;
-				const bad = e.body.fields.map((f) => f.field as Field);
-				for (const f of e.body.fields)
-					setError(f.field, f.field === 'keep' ? t.keepRange : f.message);
-				// The server takes a patch whole or not at all: what is right goes again without the wrong.
-				const rest = Object.fromEntries(
-					Object.entries(patch).filter(([f]) => !bad.includes(f as Field))
-				) as BackupSettingsPatch;
-				if (Object.keys(rest).length > 0) {
-					await send(rest);
-					inner.discard(...(Object.keys(rest) as Field[]));
-				}
-				inner.discard(...bad);
+				if (disposed) toast.show({ message: ru.settings.unsaved(errorReason(e)), tone: 'danger' });
 				throw e;
 			}
 		}
@@ -317,8 +315,14 @@ export function createBackupsScreen(opts: {
 		dispose() {
 			disposed = true;
 			clearTimeout(timer);
-			untrackQueue();
-			untrack(() => inner.dispose());
+			void untrack(() => inner.flush())
+				.catch(() => {
+					// Ошибку уже показал save, даже если отказанное поле сразу убрали.
+				})
+				.finally(() => {
+					untrackQueue();
+					inner.dispose();
+				});
 		}
 	};
 }

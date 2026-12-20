@@ -44,6 +44,38 @@ afterEach(() => {
 });
 
 describe('createSettingsEditor', () => {
+	it('правка во время повтора без ошибочного поля не теряется', async () => {
+		make();
+		const retry = Promise.withResolvers<AppSettings>();
+		const error = validation('master_percent', 'out_of_range');
+		save.mockRejectedValueOnce(error).mockReturnValueOnce(retry.promise);
+		editor.edit('master_percent', 120);
+		editor.edit('firm_name', 'Ремонт');
+		const first = editor.flush();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(save).toHaveBeenLastCalledWith({ firm_name: 'Ремонт' });
+		editor.edit('firm_name', 'Ремонт телефонов');
+		retry.resolve(SERVER);
+		await first;
+		expect(editor.value('firm_name', SERVER.firm_name)).toBe('Ремонт телефонов');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(save).toHaveBeenLastCalledWith({ firm_name: 'Ремонт телефонов', master_percent: 120 });
+	});
+
+	it('flush возвращает false при отказе и true после успеха, включая ввод без потери фокуса', async () => {
+		make();
+		const error = validation('timezone', 'invalid');
+		save.mockRejectedValueOnce(error);
+		editor.type('timezone', 'Mars/Olympus');
+		expect(await editor.flush()).toBe(false);
+		expect(editor.lastError).toBe(error);
+		expect(editor.error).toBeNull();
+		editor.type('timezone', 'Europe/Moscow');
+		expect(await editor.flush()).toBe(true);
+		expect(editor.lastError).toBeNull();
+		expect(save).toHaveBeenLastCalledWith({ timezone: 'Europe/Moscow' });
+	});
+
 	it('sends nothing without the right to manage settings', async () => {
 		make(false);
 		editor.edit('firm_name', 'Новое');
@@ -189,6 +221,20 @@ describe('createSettingsEditor: a typed time zone and the state of the screen', 
 });
 
 describe('signing out', () => {
+	it('не повторяет запрос без ошибочного поля после явного отказа от сохранения', async () => {
+		make();
+		const first = Promise.withResolvers<AppSettings>();
+		save.mockReturnValueOnce(first.promise);
+		editor.edit('firm_name', 'Старый сеанс');
+		editor.commit('master_percent', 120);
+		const settling = editor.flush();
+		discardQueues();
+		first.reject(validation('master_percent', 'out_of_range'));
+		await settling;
+		expect(save).toHaveBeenCalledOnce();
+		expect(hasUnsaved()).toBe(false);
+	});
+
 	it('a settings edit in its pause goes before the token does', async () => {
 		make();
 		editor.edit('firm_name', 'Новое');

@@ -48,6 +48,37 @@ afterEach(() => {
 });
 
 describe('createAutosave', () => {
+	it.each(['validation', 'network'] as const)(
+		'commit во время запроса с отказом %s повторяется только для 422 и один раз',
+		async (code) => {
+			a.commit('malfunction', 'Первое');
+			a.commit('malfunction', 'Второе');
+			const error = new ApiError(code === 'validation' ? 422 : 0, code, 'Ошибка', null);
+			calls[0]!.reject(error);
+			await settle();
+			expect(calls).toHaveLength(code === 'validation' ? 2 : 1);
+			if (code === 'validation') {
+				expect(calls[1]!.patch).toEqual({ malfunction: 'Второе' });
+				calls[1]!.reject(error);
+				await vi.advanceTimersByTimeAsync(2000);
+				expect(calls).toHaveLength(2);
+			}
+		}
+	);
+
+	it('flush отправляет отложенное поле за запросом с ошибкой проверки', async () => {
+		a.commit('malfunction', 'Первое');
+		a.edit('work_done', 'Второе');
+		const flushing = a.flush();
+		const error = new ApiError(422, 'validation', 'Ошибка', null);
+		calls[0]!.reject(error);
+		await expect(flushing).rejects.toBe(error);
+		expect(calls[1]?.patch).toEqual({ malfunction: 'Первое', work_done: 'Второе' });
+		calls[1]!.resolve();
+		await settle();
+		expect(a.pending).toEqual({});
+	});
+
 	it('связывает имена несохранённых полей с исходным отказом API', async () => {
 		const operation = 'f'.repeat(32);
 		a.edit('malfunction', 'Не включается');

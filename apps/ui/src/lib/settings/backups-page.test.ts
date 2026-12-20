@@ -1,5 +1,5 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
@@ -473,6 +473,43 @@ describe('the settings of the copies', () => {
 		await user.type(field, '500');
 		expect(await screen.findByText('От 1 до 100')).toBeInTheDocument();
 		expect(api.updateBackupSettings).not.toHaveBeenCalled();
+	});
+
+	async function pendingFolder() {
+		const first = Promise.withResolvers<typeof settings>();
+		api.getBackups.mockResolvedValue(
+			overview({ settings: { ...settings, folder: '/mine' }, folder: '/mine' })
+		);
+		api.updateBackupSettings.mockReturnValueOnce(first.promise).mockResolvedValue(settings);
+		const page = render(Page);
+		const field = await screen.findByRole('textbox', { name: 'Папка копий' });
+		await fireEvent.input(field, { target: { value: '/missing' } });
+		await fireEvent.blur(field);
+		expect(api.updateBackupSettings).toHaveBeenCalledWith({ folder: '/missing' });
+		return {
+			page,
+			reject: () => first.reject(validation('folder', 'folder_missing', 'Папки нет'))
+		};
+	}
+
+	it('«По умолчанию» во время проверки неверной папки отправляет новый путь', async () => {
+		const { reject } = await pendingFolder();
+		await userEvent.click(screen.getByRole('button', { name: 'По умолчанию' }));
+		reject();
+		await waitFor(() =>
+			expect(api.updateBackupSettings).toHaveBeenLastCalledWith({ folder: null })
+		);
+	});
+
+	it('после ухода сохраняет число копий и сообщает об отказе папки', async () => {
+		const { page, reject } = await pendingFolder();
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Хранить автокопий' }), {
+			target: { value: '12' }
+		});
+		page.unmount();
+		reject();
+		await waitFor(() => expect(toastTexts()).toContain('Настройки не сохранены: Папки нет'));
+		expect(api.updateBackupSettings).toHaveBeenLastCalledWith({ keep: 12 });
 	});
 
 	it('shows the text of the server under the folder', async () => {
