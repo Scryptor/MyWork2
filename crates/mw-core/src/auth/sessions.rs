@@ -197,43 +197,47 @@ impl Core {
         device_label: &str,
     ) -> Result<CommitOutcome, CoreError> {
         let tx = self.begin_write().await?;
-        let upgrading = upgraded.is_some();
-        let still_valid = match upgraded {
-            Some(hash) => {
-                let res = user::Entity::update_many()
-                    .col_expr(user::Column::PasswordHash, Expr::value(hash))
-                    .col_expr(
-                        user::Column::PasswordScheme,
-                        Expr::value(PasswordScheme::Argon2.as_str()),
-                    )
-                    .filter(user::Column::Id.eq(u.id))
-                    .filter(user::Column::PasswordHash.eq(u.password_hash.clone()))
-                    .filter(signs_in_condition())
-                    .exec(&tx)
-                    .await?;
-                res.rows_affected == 1
-            }
-            None => user::Entity::find_by_id(u.id)
-                .one(&tx)
-                .await?
-                .is_some_and(|cur| user_signs_in(&cur) && cur.password_hash == u.password_hash),
+        let upgrade_applied = if let Some(hash) = upgraded {
+            let res = user::Entity::update_many()
+                .col_expr(user::Column::PasswordHash, Expr::value(hash))
+                .col_expr(
+                    user::Column::PasswordScheme,
+                    Expr::value(PasswordScheme::Argon2.as_str()),
+                )
+                .filter(user::Column::Id.eq(u.id))
+                .filter(user::Column::PasswordHash.eq(u.password_hash.clone()))
+                .filter(signs_in_condition())
+                .exec(&tx)
+                .await?;
+            Some(res.rows_affected == 1)
+        } else {
+            None
         };
-        if !still_valid {
-            let fresh = if upgrading {
-                user::Entity::find_by_id(u.id)
-                    .one(&tx)
-                    .await?
-                    .filter(|current| {
-                        user_signs_in(current)
-                            && current.password_scheme == PasswordScheme::Argon2.as_str()
-                    })
-            } else {
-                None
-            };
+        // За время проверки пароля могли поменять имя или роль. В ответ, права
+        // и журнал должна попасть одна и та же актуальная запись.
+        let Some(current) = user::Entity::find_by_id(u.id)
+            .one(&tx)
+            .await?
+            .filter(user_signs_in)
+        else {
             tx.rollback().await?;
-            return Ok(fresh.map_or(CommitOutcome::Stale, CommitOutcome::Upgraded));
+            return Ok(CommitOutcome::Stale);
+        };
+        let still_valid =
+            upgrade_applied.unwrap_or_else(|| current.password_hash == u.password_hash);
+        if !still_valid {
+            tx.rollback().await?;
+            return Ok(
+                if upgrade_applied == Some(false)
+                    && current.password_scheme == PasswordScheme::Argon2.as_str()
+                {
+                    CommitOutcome::Upgraded(current)
+                } else {
+                    CommitOutcome::Stale
+                },
+            );
         }
-        let session = self.insert_session(&tx, u, device_label).await?;
+        let session = self.insert_session(&tx, current, device_label).await?;
         tx.commit().await?;
         Ok(CommitOutcome::Session(session))
     }
@@ -540,6 +544,50 @@ mod tests {
                 ),
                 "{label}"
             );
+
+            // Смена роли, в отличие от отключения, сохраняет возможность входа.
+            // Первый ответ должен совпасть с последующим чтением сеанса.
+            let role = role::Entity::find()
+                .filter(role::Column::Name.eq(mw_db::roles::RECEPTIONIST_ROLE))
+                .one(core.db())
+                .await
+                .unwrap()
+                .unwrap();
+            for (login, scheme, upgraded) in [
+                ("modern", "argon2", None),
+                ("legacy", "legacy_sha1", Some("другой-хэш".into())),
+            ] {
+                let tx = core.begin_write().await.unwrap();
+                let before = mk(login, "aaaa", scheme).insert(&tx).await.unwrap();
+                tx.commit().await.unwrap();
+                let updated = core
+                    .update_user(
+                        &Actor::unrestricted("Администратор"),
+                        before.id,
+                        before.version,
+                        crate::UserPatch {
+                            display_name: Some("Приёмщик".into()),
+                            role_id: Some(role.id),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let CommitOutcome::Session(session) =
+                    core.commit_login(before, upgraded, "x").await.unwrap()
+                else {
+                    panic!("{label} {scheme}: смена роли не отменяет вход")
+                };
+                let actor = core.authenticate(&session.token).await.unwrap();
+                assert_eq!(
+                    &session.permissions,
+                    actor.permissions(),
+                    "{label} {scheme}"
+                );
+                assert_eq!(session.user.role_id, updated.role_id);
+                assert_eq!(session.user.display_name, updated.display_name);
+                assert_eq!(session.user.version, updated.version);
+            }
         }
     }
 
