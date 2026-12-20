@@ -464,10 +464,20 @@ impl Styles {
 fn custom_format(code: &str) -> Format {
     let mut symbol = String::new();
     let mut literal = String::new();
+    let mut has_digit = false;
+    let mut pending_comma = false;
     let mut chars = code.chars().chain([';']).peekable();
     while let Some(ch) = chars.next() {
         match ch {
+            '0' | '#' | '?' => {
+                has_digit = true;
+                pending_comma = false;
+            }
+            // Без следующего разряда до точки или конца секции Excel делит число на 1000.
+            ',' if has_digit => pending_comma = true,
+            '.' | ';' if pending_comma => return Format::Unsupported,
             ';' => {
+                has_digit = false;
                 let value = literal.trim();
                 if !value.is_empty() && value != "-" {
                     if !symbol.is_empty() && symbol != value {

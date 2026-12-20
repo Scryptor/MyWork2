@@ -281,10 +281,10 @@
 
 - [ ] Тесты в `apps/ui/src/lib/stock/load/review.svelte.test.ts`: «после частичной записи остаток сохраняет подтверждённое добавление предложения» (во втором запросе `{ offer: 'insert', stock: 'auto', category: 'auto' }`; при прежнем `stock: 'skip'` он сохраняется); «переход к ошибке минует исправленные и пропущенные строки» (ошибки в 2 и 5: после `correct(2, …)` и отдельно после пропуска строки 2 — 5, в том числе после повторной проверки; строка с `changed` остаётся первой); «общее подтверждение числовых артикулов сохраняет пропуски и фильтр» (205 строк, одна пропущена: признак в 204; вне фильтра признака нет).
 - [x] Тест: `crates/mw-core/tests/stock_load_preview.rs`, в `changing_a_code_requires_comparison_in_both_directions` добавить проверку с `Item::Auto`: `insert_offers == 2`. Закрепляет существующее поведение сервера.
-- [ ] Тест: `crates/mw-core/tests/stock_source.rs`, `scaled_number_formats_need_review`: маски `#,##0,`, `0.0,,` и `0,.0` дают `Unsupported`, `#,##0.00` и `#,##0 ;(#,##0)` — `Number`.
+- [x] Тест: `crates/mw-core/tests/stock_source.rs`, `scaled_number_formats_need_review`: маски `#,##0,`, `0.0,,` и `0,.0` дают `Unsupported`, `#,##0.00` и `#,##0 ;(#,##0)` — `Number`.
 - [x] Тесты: `apps/ui/src/lib/stock/load/StockLoadSheet.test.ts` — «отметка заголовков сохраняет назначенные вручную столбцы» (A — «Наименование», C — «Цена», B распознан по подписи «Код»; снятие отметки не меняет A и C) и Ctrl+Enter в правке строки; `apps/ui/src/lib/stock/catalog/StockCatalogSheet.test.ts` — Ctrl+Enter один раз вызывает `updateStockOffer`, поверх подтверждения отмены — ни разу.
 - [x] Исправить сохранение решений, переход к ошибке, столбцы и сочетание клавиш (пункты 1, 2, 5, 6).
-- [ ] Исправить `custom_format` (пункт 3).
+- [x] Исправить `custom_format` (пункт 3).
 - [ ] Добавить общее подтверждение артикулов (пункт 4).
 - [ ] Проверки: `npx vitest run src/lib/stock/load src/lib/stock/catalog`, `cargo test -p mw-core --test stock_source --test stock_load_preview`, `npm run test:e2e -- e2e/stock-load.spec.ts`.
 - [ ] Коммиты: `Сохранять выбор строк и столбцов при повторной проверке прайса`, `Не принимать за цену число с масштабирующей маской Excel`, `Подтверждать числовые артикулы прайса одной кнопкой`

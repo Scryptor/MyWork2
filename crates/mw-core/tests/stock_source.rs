@@ -417,6 +417,36 @@ async fn xlsx_formula_ranges_reject_bad_or_unknown_references() {
 }
 
 #[tokio::test]
+async fn scaled_number_formats_need_review() -> Result<(), CoreError> {
+    let masks = [
+        ("#,##0,", Kind::Unsupported),
+        ("0.0,,", Kind::Unsupported),
+        ("0,\" тыс\"", Kind::Unsupported),
+        ("0,.0", Kind::Unsupported),
+        ("#,##0.00", Kind::Number),
+        ("#,##0 ;(#,##0)", Kind::Number),
+    ];
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    for (column, (mask, _)) in masks.iter().enumerate() {
+        let style = rust_xlsxwriter::Format::new().set_num_format(*mask);
+        sheet
+            .write_number_with_format(0, column as u16, 1_500_000, &style)
+            .unwrap();
+    }
+    let bytes = workbook.save_to_buffer().unwrap();
+    for t in cores().await {
+        let table = read(&t.core, Format::Xlsx, bytes.clone()).await?;
+        let cells = &table.rows[0].cells;
+        assert_eq!(cells.len(), masks.len());
+        for (cell, (mask, expected)) in cells.iter().zip(&masks) {
+            assert_eq!(cell.kind, *expected, "маска {mask}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn typed_cells_keep_exact_text() -> Result<(), CoreError> {
     let styles = r##"<styleSheet><numFmts>
         <numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>
