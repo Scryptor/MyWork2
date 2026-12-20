@@ -753,3 +753,55 @@ async fn document_fields_depend_on_the_kind() {
         assert_eq!(none, keys(Some(DocumentKind::IntakeAct)));
     }
 }
+
+#[tokio::test]
+async fn successful_custom_print_recovers_from_a_missing_renderer() -> Result<(), CoreError> {
+    use mw_domain::document_template::{Block, CopyFilter};
+    for t in cores().await {
+        let kind = DocumentKind::IntakeAct;
+        let mut template = standard_template(kind);
+        template.blocks.push(Block {
+            copies: CopyFilter::Both,
+            body: BlockBody::TypstCode {
+                code: "#text[Пример]".into(),
+            },
+        });
+        t.core
+            .save_document_template(
+                &admin(),
+                kind,
+                TemplateSave {
+                    template,
+                    version: 0,
+                },
+            )
+            .await?;
+        let first = t
+            .core
+            .export_document(&admin(), sample(kind, None), DocumentOutput::Pdf)
+            .await?;
+        assert!(first.standard_fallback);
+        assert!(
+            t.core
+                .get_document_template(&admin(), kind)
+                .await?
+                .print_warning
+                .is_some()
+        );
+        let recovered = t.core.clone().with_code_in_process();
+        let second = recovered
+            .export_document(&admin(), sample(kind, None), DocumentOutput::Pdf)
+            .await?;
+        assert!(!second.standard_fallback);
+        assert!(
+            recovered
+                .get_document_template(&admin(), kind)
+                .await?
+                .print_warning
+                .is_none(),
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}

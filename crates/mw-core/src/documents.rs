@@ -182,6 +182,18 @@ impl JobFailure {
         )
     }
 
+    fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::NoCodeRenderer
+                | Self::Docs(
+                    DocsError::CodeTimeout
+                        | DocsError::WorkerCrashed
+                        | DocsError::WorkerUnavailable(_)
+                )
+        )
+    }
+
     /// Своему коду негде строиться: процесс-рендерер не настроен или не запустился. На пути печати
     /// это `error!`, как и у превью: иначе печать стандартным шаблоном прошла бы незамеченной.
     fn renderer_missing(&self) -> bool {
@@ -727,7 +739,10 @@ impl Core {
         };
         let layout = job.options.layout(&job.template);
         match self.build(job).await {
-            Ok(result) => Ok(DocumentFile::from_job(result, layout)),
+            Ok(result) => {
+                self.print_warnings.clear_transient(kind, version);
+                Ok(DocumentFile::from_job(result, layout))
+            }
             Err(e) if e.is_code_refusal() => {
                 let (kind_name, summary) = (kind.as_str(), refusal_summary(&e));
                 crate::support::render_failure(kind_name, &summary);
@@ -742,7 +757,8 @@ impl Core {
                 }
                 let mut file = self.render_job(standard, kind).await?;
                 file.standard_fallback = true;
-                self.print_warnings.record(kind, version, summary);
+                self.print_warnings
+                    .record(kind, version, summary, e.is_transient());
                 Ok(file)
             }
             Err(e) => Err(e.into_core(kind)),

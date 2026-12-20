@@ -33,13 +33,38 @@ pub(crate) enum PrintSource {
 
 /// Не более одной причины на вид. Позднее завершение старого задания не портит новую версию.
 #[derive(Default)]
-pub(crate) struct PrintWarnings(Mutex<HashMap<DocumentKind, (i64, String)>>);
+pub(crate) struct PrintWarnings(Mutex<HashMap<DocumentKind, PrintFailure>>);
+struct PrintFailure {
+    version: i64,
+    reason: String,
+    transient: bool,
+}
 
 impl PrintWarnings {
-    pub(crate) fn record(&self, kind: DocumentKind, version: i64, reason: String) {
+    pub(crate) fn record(&self, kind: DocumentKind, version: i64, reason: String, transient: bool) {
         let mut warnings = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if warnings.get(&kind).is_none_or(|(v, _)| *v <= version) {
-            warnings.insert(kind, (version, reason));
+        // Разовый отказ рендерера не должен затереть ошибку кода на этой же версии.
+        if warnings.get(&kind).is_none_or(|old| {
+            old.version < version || (old.version == version && (old.transient || !transient))
+        }) {
+            warnings.insert(
+                kind,
+                PrintFailure {
+                    version,
+                    reason,
+                    transient,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn clear_transient(&self, kind: DocumentKind, version: i64) {
+        let mut warnings = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if warnings
+            .get(&kind)
+            .is_some_and(|w| w.version == version && w.transient)
+        {
+            warnings.remove(&kind);
         }
     }
 
@@ -48,8 +73,8 @@ impl PrintWarnings {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&kind)
-            .filter(|(v, _)| *v == version)
-            .map(|(_, reason)| reason.clone())
+            .filter(|w| w.version == version)
+            .map(|w| w.reason.clone())
     }
 }
 
@@ -398,6 +423,21 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_print_warning_clears_after_success() {
+        let warnings = PrintWarnings::default();
+        let kind = DocumentKind::IntakeAct;
+        warnings.record(kind, 3, "Временный отказ".into(), true);
+        warnings.clear_transient(kind, 2);
+        assert!(warnings.reason(kind, 3).is_some());
+        warnings.clear_transient(kind, 3);
+        assert!(warnings.reason(kind, 3).is_none());
+        warnings.record(kind, 3, "Ошибка шаблона".into(), false);
+        warnings.record(kind, 3, "Временный отказ".into(), true);
+        warnings.clear_transient(kind, 3);
+        assert_eq!(warnings.reason(kind, 3).as_deref(), Some("Ошибка шаблона"));
+    }
 
     #[test]
     fn a_broken_template_is_warned_about_once_per_kind_and_version() {
