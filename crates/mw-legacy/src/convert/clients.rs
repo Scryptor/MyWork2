@@ -316,13 +316,13 @@ pub(crate) fn convert_clients(db: &LegacyDb, now: NaiveDateTime, w: &mut Warning
                     id: next,
                     full_name: NOT_GIVEN.to_owned(),
                     phones: Vec::new(),
-                    address: String::new(),
+                    address: table.text(row, "Adress").trim().to_owned(),
                     note: if split.text_without_number.is_empty() {
                         String::new()
                     } else {
                         format!("Телефон: {}", split.text_without_number)
                     },
-                    source: String::new(),
+                    source: table.text(row, "AboutUs").trim().to_owned(),
                     blacklisted: false,
                     created_at: now,
                 });

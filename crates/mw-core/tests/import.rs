@@ -687,6 +687,41 @@ async fn import_refuses_non_empty_database_and_changes_nothing() {
 }
 
 #[tokio::test]
+async fn import_rejects_unsupported_settings() {
+    for t in cores().await {
+        for field in [
+            "ready_stale_days",
+            "show_partner_order_number",
+            "firm_links",
+            "status_url",
+            "client_part_warranty",
+            "issue_required",
+        ] {
+            let mut bundle = sample_bundle();
+            let patch = &mut bundle.settings.values;
+            match field {
+                "ready_stale_days" => patch.ready_stale_days = Some(30),
+                "show_partner_order_number" => patch.show_partner_order_number = Some(false),
+                "firm_links" => patch.firm_links = Some(vec![]),
+                "status_url" => patch.status_url = Some(String::new()),
+                "client_part_warranty" => patch.client_part_warranty = Some(String::new()),
+                "issue_required" => patch.issue_required = Some(vec![]),
+                _ => unreachable!(),
+            }
+            let result = t
+                .core
+                .import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+                .await;
+            assert!(
+                matches!(result, Err(CoreError::Internal(message)) if message.contains(field)),
+                "{field}"
+            );
+            assert!(t.core.import_target_state().await.unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
 async fn broken_bundle_rolls_back_everything() {
     for t in cores().await {
         let broken = [

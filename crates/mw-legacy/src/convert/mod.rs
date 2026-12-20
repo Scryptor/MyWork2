@@ -158,6 +158,14 @@ fn known_columns(table: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+fn kept_in(table: &str) -> &'static str {
+    if table.eq_ignore_ascii_case("StatesMap") || table.eq_ignore_ascii_case("HistoryBD") {
+        "в подробностях записи журнала (details.legacy)"
+    } else {
+        "в исходной строке (legacy_rows)"
+    }
+}
+
 fn warn_unknown_columns(db: &LegacyDb, w: &mut Warnings) {
     for table in &db.tables {
         warn_table_unknown_columns(table, w);
@@ -186,7 +194,10 @@ pub(crate) fn warn_table_unknown_columns(table: &LegacyTable, w: &mut Warnings) 
             column,
             column,
             &filled.to_string(),
-            "Неизвестная колонка: значения сохранены только в исходной строке (legacy_rows).",
+            &format!(
+                "Неизвестная колонка. Значения сохранены {}.",
+                kept_in(&table.name)
+            ),
         );
     }
 }
@@ -238,22 +249,30 @@ pub(crate) fn warn_table_text_cells(table: &LegacyTable, w: &mut Warnings) {
     for (n, row) in table.rows.iter().enumerate() {
         let key = row_key(table, row, n);
         for (column, value) in table.columns.iter().zip(row) {
-            let message = match value {
+            let mut message = match value {
                 LegacyValue::InvalidText(_) | LegacyValue::Blob(_) => {
-                    "Текст не является корректным UTF-8: нечитаемые символы заменены, исходные байты сохранены в legacy_rows."
+                    "Текст не является корректным UTF-8. Нечитаемые символы заменены.".to_owned()
                 }
                 LegacyValue::Text(s) if s.contains('\0') => {
-                    "В тексте есть символ NUL: он удалён, исходное значение сохранено в legacy_rows."
+                    "В тексте есть символ NUL. Он удалён.".to_owned()
                 }
                 _ => continue,
             };
+            if table.name.eq_ignore_ascii_case("Users") && column.eq_ignore_ascii_case("user_pwd") {
+                message = "Значение повреждено и в исходном виде не сохраняется.".to_owned();
+            } else {
+                message.push_str(&format!(
+                    " Исходное значение сохранено {}.",
+                    kept_in(&table.name)
+                ));
+            }
             w.push(
                 WarningCode::TextInvalidUtf8,
                 &table.name,
                 &key,
                 column,
                 "",
-                message,
+                &message,
             );
         }
     }
@@ -728,6 +747,8 @@ mod tests {
         assert_eq!(order(b, 6).issued_at, Some(dt("2015-03-13 00:00:00")));
         assert_eq!(order(b, 8).deleted_at, Some(dt("2015-03-16 12:00:00")));
         assert_eq!(order(b, 8).status, "Без статуса");
+        assert_eq!(client(b, 13).address, "Мира, 1");
+        assert_eq!(client(b, 13).source, "Интернет");
         assert_eq!(
             (order(b, 9).client_id, client(b, 13).full_name.as_str()),
             (13, "Клиент не указан")
@@ -799,6 +820,52 @@ mod tests {
         );
         // Файлы клиентов, два фото позиции 1 (одного нет в папке) и три фото позиции 3, одно фото без позиции.
         assert_eq!(c.files.len(), 11);
+    }
+
+    #[tokio::test]
+    async fn damaged_cell_messages_name_the_real_storage() {
+        let c = crate::test_support::conversion_with_sql(
+            V32,
+            &[
+                "UPDATE HistoryBD SET FULLWHAT = CAST(X'C0' AS TEXT) WHERE id = 1",
+                "UPDATE Users SET user_pwd = CAST(X'C0' AS TEXT) WHERE id = 1",
+                "UPDATE Catalog SET model = CAST(X'C0' AS TEXT) WHERE id = 1",
+                "ALTER TABLE StatesMap ADD COLUMN extra",
+                "UPDATE StatesMap SET extra = 'слева' || char(0) || 'справа' WHERE id = 1",
+            ],
+        )
+        .await;
+        let message = |table: &str, field: &str, code| {
+            &c.warnings
+                .list()
+                .iter()
+                .find(|w| w.source == table && w.field == field && w.code == code)
+                .unwrap()
+                .message
+        };
+        for text in [
+            message("HistoryBD", "FULLWHAT", WarningCode::TextInvalidUtf8),
+            message("StatesMap", "extra", WarningCode::TextInvalidUtf8),
+            message("StatesMap", "extra", WarningCode::UnknownColumn),
+        ] {
+            assert!(
+                text.contains("details.legacy") && !text.contains("legacy_rows"),
+                "{text}"
+            );
+        }
+        let password = message("Users", "user_pwd", WarningCode::TextInvalidUtf8);
+        assert!(
+            password.contains("не сохраняется") && !password.contains("legacy_rows"),
+            "{password}"
+        );
+        let row = c
+            .bundle
+            .legacy_rows
+            .iter()
+            .find(|row| row.source == "Users" && row.source_key == "1")
+            .unwrap();
+        assert_eq!(row.raw["user_pwd"], "***");
+        assert!(message("Catalog", "model", WarningCode::TextInvalidUtf8).contains("legacy_rows"));
     }
 
     #[tokio::test]

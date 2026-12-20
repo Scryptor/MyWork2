@@ -164,6 +164,15 @@ describe('explanations', () => {
 		}
 	});
 
+	it('адрес заказчика сохранён, место хранения повреждённого поля указано в его строке', () => {
+		const text = ru.importReport.explain;
+		expect(text.order_without_client.join(' ')).toContain('адрес');
+		expect(text.order_without_client.join(' ')).toContain('Откуда узнали');
+		for (const item of [text.text_invalid_utf8, text.unknown_column]) {
+			expect(item.join(' ')).toContain('пояснении строки');
+		}
+	});
+
 	it('the dictionaries: a final dot joins values only in list fields; counted are the values left out', () => {
 		const text = ru.importReport.explain.dictionary_from_orders.join(' ');
 		expect(text).not.toMatch(/регистром или точкой в конце/);

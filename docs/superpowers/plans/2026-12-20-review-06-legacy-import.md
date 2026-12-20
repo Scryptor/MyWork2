@@ -155,12 +155,12 @@
 
 **Не менять:** замену пароля на «***».
 
-- [ ] Фикстура: у заказа 9 `Adress` — «Мира, 1», `AboutUs` — «Интернет». В `v32_bundle_matches_the_fixture` проверить адрес и источник клиента 13.
-- [ ] Тест `damaged_cell_messages_name_the_real_storage` в `convert/mod.rs` через `conversion_with_sql`: испорченные `HistoryBD.FULLWHAT`, `Users.user_pwd`, `Catalog.model` и новая колонка `StatesMap.extra`. Сообщения журнала содержат `details.legacy` и не содержат `legacy_rows`, сообщение `user_pwd` не содержит ни `legacy_rows`, ни «сохранены», сообщение `Catalog` содержит `legacy_rows`.
-- [ ] Тест `import_rejects_unsupported_settings` в `crates/mw-core/tests/import.rs`, `all_backends()`: `sample_bundle()` с `ready_stale_days = Some(30)` даёт `Err(CoreError::Internal(_))`, база остаётся пустой.
-- [ ] Исправление по пунктам 1–4.
-- [ ] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-core --test import`, из `apps/ui` — `npx vitest run src/lib/import`.
-- [ ] Коммит: `Называть в отчёте импорта настоящее место исходных значений`
+- [x] Фикстура: у заказа 9 `Adress` — «Мира, 1», `AboutUs` — «Интернет». В `v32_bundle_matches_the_fixture` проверить адрес и источник клиента 13.
+- [x] Тест `damaged_cell_messages_name_the_real_storage` в `convert/mod.rs` через `conversion_with_sql`: испорченные `HistoryBD.FULLWHAT`, `Users.user_pwd`, `Catalog.model` и новая колонка `StatesMap.extra`. Сообщения журнала содержат `details.legacy` и не содержат `legacy_rows`, сообщение `user_pwd` не содержит ни `legacy_rows`, ни «сохранены», сообщение `Catalog` содержит `legacy_rows`.
+- [x] Тест `import_rejects_unsupported_settings` в `crates/mw-core/tests/import.rs`, `all_backends()`: `sample_bundle()` с `ready_stale_days = Some(30)` даёт `Err(CoreError::Internal(_))`, база остаётся пустой.
+- [x] Исправление по пунктам 1–4.
+- [x] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-core --test import`, из `apps/ui` — `npx vitest run src/lib/import`.
+- [x] Коммит: `Называть в отчёте импорта настоящее место исходных значений`
 
 **Готово, когда** адрес и источник такого заказа видны у клиента, отчёт указывает верное место каждого исходного значения, а лишняя настройка в пакете останавливает импорт до записи.
 

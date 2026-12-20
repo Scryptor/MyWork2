@@ -35,7 +35,7 @@ use crate::search_index::{
     SEARCH_INDEX_VERSION, client_directory_text, client_search_text, order_search_text,
     set_order_keys, set_stock_keys,
 };
-use crate::settings::{self, AppSettings, put};
+use crate::settings::{self, AppSettings, SettingsPatch, put};
 use crate::{Actor, Core, CoreError};
 
 /// Больше параметров на один запрос не отправляем (предел PostgreSQL — 65 535).
@@ -197,6 +197,26 @@ fn validate_bundle(b: &ImportBundle) -> Result<(), CoreError> {
         return Err(bad(
             "часовой пояс, точка и мастер по умолчанию в пакете не задаются номером",
         ));
+    }
+    for (field, present) in [
+        ("ready_stale_days", values.ready_stale_days.is_some()),
+        (
+            "show_partner_order_number",
+            values.show_partner_order_number.is_some(),
+        ),
+        ("firm_links", values.firm_links.is_some()),
+        ("status_url", values.status_url.is_some()),
+        (
+            "client_part_warranty",
+            values.client_part_warranty.is_some(),
+        ),
+        ("issue_required", values.issue_required.is_some()),
+    ] {
+        if present {
+            return Err(bad(format!(
+                "пакет импорта не поддерживает настройку {field}"
+            )));
+        }
     }
     if b.settings
         .default_service_point
@@ -685,7 +705,32 @@ async fn write_settings(
     default_master_user_id: Option<i64>,
     timezone: String,
 ) -> Result<(), CoreError> {
-    let mut s = AppSettings {
+    // Полный разбор полей обязателен. Новая настройка должна получить явное
+    // правило переноса или отказ в validate_bundle.
+    let SettingsPatch {
+        currency_symbol,
+        master_percent,
+        diagnostics_overdue_days,
+        default_warranty,
+        intake_required_fields,
+        firm_name,
+        firm_phone,
+        firm_details,
+        firm_legal_details,
+        intake_terms,
+        issue_terms,
+        timezone: _,
+        default_service_point_id: _,
+        default_master_user_id: _,
+        ready_stale_days: _,
+        show_partner_order_number: _,
+        firm_links: _,
+        status_url: _,
+        client_part_warranty: _,
+        issue_required: _,
+    } = b.settings.values.clone();
+    let defaults = AppSettings::default();
+    let s = AppSettings {
         timezone,
         default_service_point_id: b
             .settings
@@ -693,42 +738,20 @@ async fn write_settings(
             .as_ref()
             .map(|p| point_ids[p]),
         default_master_user_id,
-        ..AppSettings::default()
+        currency_symbol: currency_symbol.unwrap_or(defaults.currency_symbol),
+        master_percent: master_percent.unwrap_or(defaults.master_percent),
+        diagnostics_overdue_days: diagnostics_overdue_days
+            .unwrap_or(defaults.diagnostics_overdue_days),
+        default_warranty: default_warranty.unwrap_or(defaults.default_warranty),
+        intake_required_fields: intake_required_fields.unwrap_or(defaults.intake_required_fields),
+        firm_name: firm_name.unwrap_or(defaults.firm_name),
+        firm_phone: firm_phone.unwrap_or(defaults.firm_phone),
+        firm_details: firm_details.unwrap_or(defaults.firm_details),
+        firm_legal_details: firm_legal_details.unwrap_or(defaults.firm_legal_details),
+        intake_terms: intake_terms.unwrap_or(defaults.intake_terms),
+        issue_terms: issue_terms.unwrap_or(defaults.issue_terms),
+        ..defaults
     };
-    let p = &b.settings.values;
-    if let Some(v) = &p.currency_symbol {
-        s.currency_symbol = v.clone();
-    }
-    if let Some(v) = p.master_percent {
-        s.master_percent = v;
-    }
-    if let Some(v) = p.diagnostics_overdue_days {
-        s.diagnostics_overdue_days = v;
-    }
-    if let Some(v) = &p.default_warranty {
-        s.default_warranty = v.clone();
-    }
-    if let Some(v) = p.intake_required_fields {
-        s.intake_required_fields = v;
-    }
-    if let Some(v) = &p.firm_name {
-        s.firm_name = v.clone();
-    }
-    if let Some(v) = &p.firm_phone {
-        s.firm_phone = v.clone();
-    }
-    if let Some(v) = &p.firm_details {
-        s.firm_details = v.clone();
-    }
-    if let Some(v) = &p.firm_legal_details {
-        s.firm_legal_details = v.clone();
-    }
-    if let Some(v) = &p.intake_terms {
-        s.intake_terms = v.clone();
-    }
-    if let Some(v) = &p.issue_terms {
-        s.issue_terms = v.clone();
-    }
     let Value::Object(map) =
         serde_json::to_value(&s).map_err(|e| bad(format!("настройки: {e}")))?
     else {
