@@ -33,6 +33,8 @@ export function createLoadSource(
 	let options = $state.raw<StockSourceOptions>({ format: 'paste' });
 	let sheets = $state.raw<string[]>([]);
 	let mapping = $state.raw<ColumnMapping>({ header: false, columns: [] });
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- учитывается только в обработчике смены заголовка
+	const assigned = new Set<number>();
 	let supplier = $state('');
 	let catalog = $state(true);
 	let stock = $state(false);
@@ -62,6 +64,7 @@ export function createLoadSource(
 		request?.abort();
 		reading = undefined;
 		table = undefined;
+		assigned.clear();
 		mapping = { header: false, columns: [] };
 		error = '';
 		usePrice = false;
@@ -304,10 +307,20 @@ export function createLoadSource(
 			reread(options);
 		},
 		setHeader(header: boolean) {
-			if (table) remap(defaultMapping(table, header));
+			if (!table) return;
+			const next = defaultMapping(table, header);
+			for (const index of assigned) {
+				const value = mapping.columns[index] ?? null;
+				const other = value ? next.columns.indexOf(value) : -1;
+				if (other >= 0) next.columns[other] = null;
+				next.columns[index] = value;
+			}
+			remap(next);
 		},
 		assign(index: number, field: StockLoadField | null) {
-			remap(assignColumn(mapping, index, field));
+			const next = assignColumn(mapping, index, field);
+			if (next !== mapping) assigned.add(index);
+			remap(next);
 		},
 		dispose() {
 			clear();

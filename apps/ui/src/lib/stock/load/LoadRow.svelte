@@ -11,7 +11,14 @@
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
-	import { canToggle, selected, type LoadTarget, type ReviewLine } from './decisions.js';
+	import {
+		canToggle,
+		explicitlySkipped,
+		selected,
+		unresolved,
+		type LoadTarget,
+		type ReviewLine
+	} from './decisions.js';
 	import type { LoadReview } from './review.svelte.js';
 	import LoadDetails from './LoadDetails.svelte';
 
@@ -39,9 +46,7 @@
 	const number = $derived(line.row.source_row);
 	const r = $derived(line.review);
 	const sku = $derived(targets.includes('offer') ? line.row.sku : undefined);
-	const bad = $derived(
-		!line.corrected && (line.changed || r.status === 'invalid' || r.status === 'conflict')
-	);
+	const bad = $derived(unresolved(line, review.input!.options));
 	const currency = $derived(review.preview?.currency);
 	const price = $derived(
 		line.corrected || r.price === undefined
@@ -51,6 +56,8 @@
 	const action = $derived.by(() => {
 		if (line.corrected) return { label: t.needsReview, icon: RefreshCw, tone: 'info' };
 		if (line.changed) return { label: 'Предложение изменилось', icon: CircleAlert, tone: 'error' };
+		if (explicitlySkipped(line, review.input!.options))
+			return { label: 'Пропуск', icon: BookOpen, tone: 'neutral' };
 		const choice = line.choice;
 		if (typeof choice?.stock === 'object')
 			return { label: t.link(choice.stock.link.id), icon: Link2, tone: 'link' };

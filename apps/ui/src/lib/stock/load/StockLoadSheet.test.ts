@@ -990,3 +990,64 @@ it('Смена назначения сохраняет правки, скрыв�
 	expect(check('Подтверждаю числовой артикул 31')).not.toBeChecked();
 	expect(api.applyStockLoad).not.toHaveBeenCalled();
 });
+
+it('отметка заголовков сохраняет назначенные вручную столбцы и явный пропуск', async () => {
+	show();
+	api.readStockSource.mockResolvedValue(
+		table(
+			[
+				['Моя деталь', 'Код', 'Сумма', 'Цена'],
+				['Дисплей', 'D-031', '1250', '10']
+			],
+			{ format: 'xlsx', sheet: 0 }
+		)
+	);
+	await file();
+	await screen.findByText('Дисплей');
+	await choose(/Столбец A/, 'Наименование');
+	await choose(/Столбец C/, 'Цена');
+	await userEvent.click(check('Первая строка — заголовки'));
+	expect(combo(/Столбец A/)).toHaveTextContent('Наименование');
+	expect(combo(/Столбец C/)).toHaveTextContent('Цена');
+	expect(combo(/Столбец B/)).toHaveTextContent('Артикул поставщика');
+	expect(combo(/Столбец D/)).toHaveTextContent('Пропустить');
+	await choose(/Столбец B/, 'Пропустить');
+	await userEvent.click(check('Первая строка — заголовки'));
+	expect(combo(/Столбец A/)).toHaveTextContent('Наименование');
+	expect(combo(/Столбец C/)).toHaveTextContent('Цена');
+	await userEvent.click(check('Первая строка — заголовки'));
+	expect(combo(/Столбец B/)).toHaveTextContent('Пропустить');
+});
+
+it('правка строки по Ctrl+Enter ждёт закрытия подтверждения отмены', async () => {
+	await reviewFile(preview(ready(2)));
+	await press(/Строка 2, Дисплей/);
+	await press('Исправить строку');
+	const edit = within(await screen.findByRole('dialog', { name: 'Строка 2' }));
+	const field = edit.getByRole('textbox', { name: 'Наименование' });
+	await fireEvent.input(field, { target: { value: 'Замена' } });
+	await userEvent.click(edit.getByRole('button', { name: 'Отмена' }));
+	const confirm = within(await screen.findByRole('alertdialog'));
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(field).toBeInTheDocument();
+	await userEvent.click(confirm.getByRole('button', { name: 'Отмена' }));
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(field).not.toBeInTheDocument();
+	await press('Проверить снова');
+	expect(api.previewStockLoad.mock.calls[1]![0].rows[0].name).toBe('Замена');
+});
+
+it('пропуск ошибки отмечен в строке и после повторной проверки', async () => {
+	await reviewFile(
+		preview({
+			source_row: 2,
+			status: 'invalid',
+			errors: [{ field: 'price', code: 'invalid', message: 'Проверьте цену' }]
+		})
+	);
+	await press('К первой ошибке');
+	await press('Пропустить строку');
+	await press('Проверить снова');
+	expect(await screen.findByRole('button', { name: /Строка 2, Дисплей, Пропуск/ })).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'К первой ошибке' })).toBeNull();
+});

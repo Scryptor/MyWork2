@@ -5,6 +5,7 @@
 	import { updateStockOffer } from '#lib/api/stock-catalog.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -79,6 +80,7 @@
 		}
 	}
 
+	$effect(() => submitShortcut(() => void save()));
 	async function save() {
 		if (busy || discard || matched) return;
 		changes = null;

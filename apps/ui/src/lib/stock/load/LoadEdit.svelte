@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import type { StockLoadField } from '$api/StockLoadField';
 	import type { StockLoadRow } from '$api/StockLoadRow';
+	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatMoney, parseMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -61,7 +62,9 @@
 				root?.querySelector<HTMLInputElement>('[data-field="' + first + '"] input')?.focus()
 			);
 	});
+	$effect(() => submitShortcut(() => void apply()));
 	async function apply() {
+		if (dismiss || !dirty) return;
 		attempted = true;
 		if (texts.some((field) => problem(field)) || (replacePrice && invalid)) {
 			await tick();

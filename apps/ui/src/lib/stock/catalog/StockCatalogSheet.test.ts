@@ -315,3 +315,18 @@ it('при сохранении в карточке без подписки пе
 	expect(search()).toHaveValue('A52');
 	expect(api.listStockOffers.mock.lastCall![0]).toMatchObject({ supplier: 'Вектор', query: 'A52' });
 });
+
+it('Ctrl+Enter сохраняет правку предложения один раз и ждёт закрытия подтверждения отмены', async () => {
+	api.updateStockOffer.mockResolvedValue(offer({ name: 'Другое имя' }));
+	show(offer());
+	await menu('Изменить');
+	const field = await screen.findByRole('textbox', { name: 'Наименование' });
+	await fireEvent.input(field, { target: { value: 'Другое имя' } });
+	await userEvent.click(button('Отмена'));
+	const confirm = await alert();
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(api.updateStockOffer).not.toHaveBeenCalled();
+	await userEvent.click(confirm.getByRole('button', { name: 'Отмена' }));
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	expect(api.updateStockOffer).toHaveBeenCalledExactlyOnceWith(40, 7, { name: 'Другое имя' });
+});

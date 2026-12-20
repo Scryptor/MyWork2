@@ -1074,10 +1074,12 @@ async fn changing_a_code_requires_comparison_in_both_directions() {
                 .iter()
                 .all(|r| r.status == Status::Compare && r.similar.is_some() && r.offer.is_none())
         );
-        for row in &mut q.rows {
-            row.choice = Some(choice(Offer::Insert, Item::Skip));
+        for stock in [Item::Skip, Item::Auto] {
+            for row in &mut q.rows {
+                row.choice = Some(choice(Offer::Insert, stock));
+            }
+            assert_eq!(preview(c, &q).await.summary.insert_offers, 2);
         }
-        assert_eq!(preview(c, &q).await.summary.insert_offers, 2);
     }
 }
 

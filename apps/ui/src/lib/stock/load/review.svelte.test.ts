@@ -515,3 +515,64 @@ it('Смена поставщика сохраняет правки и проп�
 	]);
 	expect(review.visible[0]?.changed).toBe(false);
 });
+
+it.each(['auto', 'skip'] as const)(
+	'после частичной записи сохраняет добавление предложения при выборе склада %s',
+	async (stock) => {
+		const review = createLoadReview();
+		const remaining = {
+			source_row: 3,
+			name: 'Модуль',
+			sku: 'N-22',
+			...(stock === 'skip'
+				? { choice: { offer: 'auto' as const, stock, category: 'auto' as const } }
+				: {})
+		};
+		send
+			.mockResolvedValueOnce(preview(two, ready(3, { choice: stock === 'skip' ? insert : create })))
+			.mockResolvedValueOnce(preview(ready(3)));
+		await review.check({ ...input, rows: [...input.rows, remaining] });
+		review.keepRemaining(new Set([3]));
+		await review.check();
+		expect(send.mock.calls[1]![0].rows[0]!.choice).toEqual({
+			offer: 'insert',
+			stock,
+			category: 'auto'
+		});
+		expect(review.visible[0]!.manualOffer).toBeFalsy();
+		expect(review.visible[0]!.manualStock).toBeFalsy();
+	}
+);
+
+it('переход к ошибке минует исправленные и пропущенные строки даже после проверки', async () => {
+	const review = createLoadReview();
+	const bad = {
+		source_row: 2,
+		status: 'invalid' as const,
+		errors: [{ field: 'price', code: 'invalid', message: 'Проверьте цену' }]
+	};
+	const request = { ...input, rows: [...input.rows, { source_row: 5, name: 'Хвост' }] };
+	send.mockResolvedValue(preview(bad, { source_row: 5, status: 'invalid' }));
+	await review.check(request);
+	expect(review.firstError).toBe(2);
+	review.correct(2, { ...input.rows[0]!, price: '12' });
+	expect(review.firstError).toBe(5);
+	await review.check(request);
+	review.choose(2, { offer: 'skip', stock: 'skip', category: 'auto' });
+	expect(review.firstError).toBe(5);
+	await review.check();
+	expect(review.firstError).toBe(5);
+});
+
+it('изменение версии требует проверки даже при вынужденном пропуске', async () => {
+	const review = createLoadReview();
+	const line = ready(2, { offer: free, choice: { ...insert, offer: { update: ['price'] } } });
+	send
+		.mockResolvedValueOnce(preview(line))
+		.mockResolvedValueOnce(preview({ ...line, offer: { ...free, version: 21 } }));
+	await review.check(input);
+	review.choose(2, line.choice!);
+	await review.check();
+	expect(review.visible[0]!.changed).toBe(true);
+	expect(review.firstError).toBe(2);
+});

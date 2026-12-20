@@ -10,12 +10,14 @@ import { normalizeSearch } from '#lib/format/search.js';
 import { ru } from '#lib/i18n/ru.js';
 import { replaceCell } from './mapping.js';
 import {
+	automatic,
 	canSelectTogether,
 	included,
 	selected,
 	skip,
 	summaryOf,
 	toggleChoice,
+	unresolved,
 	withChoice,
 	type LoadTarget,
 	type ReviewLine
@@ -109,8 +111,7 @@ export function createLoadReview() {
 
 	const summary = $derived(summaryOf(lines, emptyRows));
 	const firstError = $derived(
-		lines.find((l) => l.changed || l.review.errors?.length || l.review.status === 'conflict')?.row
-			.source_row
+		lines.find((line) => unresolved(line, input!.options))?.row.source_row
 	);
 	const filtered = $derived.by(() => {
 		const terms = normalizeSearch(search).split(' ').filter(Boolean);
@@ -352,7 +353,20 @@ export function createLoadReview() {
 		 * Сверка новой версии предложения по-прежнему идёт с предыдущей проверкой. */
 		keepRemaining(numbers: ReadonlySet<number>) {
 			if (!input) return;
-			changed(lines.filter(({ row }) => numbers.has(row.source_row)));
+			// После первой части записанное предложение становится похожим для оставшихся.
+			// Сохраняем согласованное добавление, совпадения склада проверяем заново.
+			changed(
+				lines
+					.filter(({ row }) => numbers.has(row.source_row))
+					.map((line): ReviewLine => {
+						if (
+							line.review.choice?.offer !== 'insert' ||
+							(line.requested && line.requested.offer !== 'auto')
+						)
+							return line;
+						return { ...line, requested: { ...(line.requested ?? automatic), offer: 'insert' } };
+					})
+			);
 			input = { ...input, rows: input.rows.filter((row) => numbers.has(row.source_row)) };
 			positions.clear();
 			lines.forEach((line, i) => positions.set(line.row.source_row, i));

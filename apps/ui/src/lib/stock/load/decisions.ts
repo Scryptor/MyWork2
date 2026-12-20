@@ -1,4 +1,5 @@
 import type { StockLoadChoice } from '$api/StockLoadChoice';
+import type { StockLoadOptions } from '$api/StockLoadOptions';
 import type { StockLoadReview } from '$api/StockLoadReview';
 import type { StockLoadRow } from '$api/StockLoadRow';
 import type { StockLoadSummary } from '$api/StockLoadSummary';
@@ -27,6 +28,26 @@ export function selected(line: ReviewLine, target: LoadTarget): boolean {
 	return !!action && action !== 'auto' && action !== 'skip';
 }
 export const included = (line: ReviewLine) => selected(line, 'offer') || selected(line, 'stock');
+
+export function explicitlySkipped(line: ReviewLine, options: StockLoadOptions): boolean {
+	const choice = line.requested;
+	return (
+		!!choice &&
+		(!options.catalog || choice.offer === 'skip') &&
+		(!options.stock || choice.stock === 'skip')
+	);
+}
+
+export function unresolved(line: ReviewLine, options: StockLoadOptions): boolean {
+	if (line.changed) return true;
+	const { review } = line;
+	return (
+		(!!review.errors?.length || review.status === 'invalid' || review.status === 'conflict') &&
+		!line.corrected &&
+		line.choice === review.choice &&
+		!explicitlySkipped(line, options)
+	);
+}
 
 export function editable(line: ReviewLine): StockLoadChoice {
 	return {
