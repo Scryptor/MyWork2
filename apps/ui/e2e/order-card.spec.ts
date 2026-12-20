@@ -13,22 +13,16 @@ import {
 	statusId,
 	uniq
 } from './support/api';
+import { mod, orderPanel as panelOf } from './support/ui';
 
 // The full order card on the server of 4173 (open mode: every permission). Each test makes its own
 // orders with a unique model.
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 const gridOf = (page: Page) => page.getByRole('grid', { name: 'Заказы' });
 const rowOf = (page: Page, id: number) =>
 	gridOf(page)
 		.getByRole('row')
 		.filter({ has: page.getByRole('gridcell', { name: String(id), exact: true }) });
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const cardOf = (page: Page) => page.getByRole('main');
 const regionOf = (page: Page, name: string) => cardOf(page).getByRole('region', { name });
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { StockItem } from '$api/StockItem';
 import type { StockRack } from '$api/StockRack';
 import { createOrder, uniq } from './support/api';
+import { orderPanel } from './support/ui';
 
 test.use({ viewport: { width: 360, height: 720 }, hasTouch: true });
 
@@ -82,9 +83,7 @@ test('Заказ по штрихкоду на телефоне, при отсу�
 			.fill('0' + order.barcode);
 		await scanner.getByRole('button', { name: 'Найти' }).tap();
 	}
-	await expect(
-		page.getByRole('dialog', { name: new RegExp('^№ ' + order.id + '(?![0-9])') })
-	).toBeVisible();
+	await expect(orderPanel(page, order.id)).toBeVisible();
 	await expect(scanner).toBeHidden();
 });
 

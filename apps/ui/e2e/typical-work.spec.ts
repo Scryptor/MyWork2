@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createOrder, fetchOrder, statusId, uniq } from './support/api';
+import { orderPanel } from './support/ui';
 
 test('типовые работы сохраняются в ремонте, дополняются в панели и попадают в выдачу', async ({
 	page,
@@ -28,7 +29,7 @@ test('типовые работы сохраняются в ремонте, до
 
 	await page.goto(`/orders?q=${encodeURIComponent(model)}&chips=all`);
 	await page.getByRole('gridcell', { name: String(id), exact: true }).click();
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
+	const panel = orderPanel(page, id);
 	await expect(panel.getByRole('textbox', { name: 'Выполненные работы' })).toHaveValue(completed);
 	await panel.getByRole('button', { name: 'Типовые работы' }).click();
 	await expect(choices.getByRole('button', { name: 'Диагностика', exact: true })).toBeDisabled();

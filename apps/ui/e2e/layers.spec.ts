@@ -1,10 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-
-/** The modifier the app reads as Mod: ⌘ where navigator.platform says Mac, Ctrl elsewhere. */
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
+import { mod } from './support/ui';
 
 const panelOf = (page: Page) => page.getByRole('dialog', { name: /^Запись №/ });
 

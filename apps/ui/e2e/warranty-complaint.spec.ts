@@ -10,9 +10,8 @@ import {
 	uniq,
 	warrantyIntake
 } from './support/api';
+import { orderPanel as panelOf } from './support/ui';
 
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const complaintOf = (scope: Locator) =>
 	scope.getByRole('region', { name: 'Жалоба по гарантии', exact: true });
 const casesOf = (page: Page) =>

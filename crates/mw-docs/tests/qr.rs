@@ -2,6 +2,9 @@
 //! markup.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::decode_all;
 use mw_docs::model::{
     Align, Block, BlockBody, CopyFilter, Layout, Margins, PageSetup, PageSize, Template,
 };
@@ -63,25 +66,6 @@ fn pages(t: &Template, data: &DocumentData, opts: &RenderOptions, dpi: u32) -> V
         .expect("renders")
         .png_pages(dpi)
         .expect("png")
-}
-
-/// Every code found on a PNG page, decoded and sorted.
-fn decode_all(png: &[u8]) -> Vec<String> {
-    let page = image::load_from_memory(png).expect("png").to_luma_alpha8();
-    let (w, h) = (page.width() as usize, page.height() as usize);
-    let mut image = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
-        let [luma, alpha] = page.get_pixel(x as u32, y as u32).0;
-        // On white paper.
-        let ink = (255 - u16::from(luma)) * u16::from(alpha) / 255;
-        (255 - ink) as u8
-    });
-    let mut found: Vec<String> = image
-        .detect_grids()
-        .iter()
-        .map(|grid| grid.decode().expect("decodes").1)
-        .collect();
-    found.sort();
-    found
 }
 
 fn with_value(kind: DocumentKind, key: &str, value: &str) -> DocumentData {

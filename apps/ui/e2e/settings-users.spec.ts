@@ -3,14 +3,8 @@ import type { LoginResponse } from '$api/LoginResponse';
 import type { MasterUser } from '$api/MasterUser';
 import type { Role } from '$api/Role';
 import type { User } from '$api/User';
-import {
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	createOrder,
-	fetchOrder,
-	sessionToken,
-	uniq
-} from './support/api';
+import { E2E_ADMIN_LOGIN, createOrder, fetchOrder, sessionToken, uniq } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 // «Настройки → Пользователи» on the server with an administrator (4174): a master without sign-in is a
 // master of orders; a user with sign-in signs in; the last administrator cannot lose «Пользователи и права»
@@ -26,20 +20,10 @@ test.use({
 /** Test password of the user made here (fictional). */
 const USER_PASSWORD = 'e2e-user-password';
 
-async function signInAdmin(page: Page) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
-
 /** A role with order rights only, made through the API with the administrator's token of the page. */
 async function makeRole(page: Page): Promise<string> {
-	const token = await page.evaluate(() => {
-		const raw = sessionStorage.getItem('mw.session') ?? localStorage.getItem('mw.session');
-		return (JSON.parse(raw ?? '{}') as { token?: string }).token ?? '';
-	});
+	const token = await sessionToken(page);
+	expect(token).toBeTruthy();
 	const name = uniq('Роль');
 	const response = await page.request.post('/api/v1/roles', {
 		headers: { Authorization: `Bearer ${token}` },
@@ -56,10 +40,8 @@ async function pickRole(page: Page, name: string) {
 }
 
 async function mastersOf(page: Page): Promise<MasterUser[]> {
-	const token = await page.evaluate(() => {
-		const raw = sessionStorage.getItem('mw.session') ?? localStorage.getItem('mw.session');
-		return (JSON.parse(raw ?? '{}') as { token?: string }).token ?? '';
-	});
+	const token = await sessionToken(page);
+	expect(token).toBeTruthy();
 	const response = await page.request.get('/api/v1/masters', {
 		headers: { Authorization: `Bearer ${token}` }
 	});
@@ -117,11 +99,7 @@ async function signInAs(browser: Browser, login: string, password = USER_PASSWOR
 	const context = await browser.newContext({ baseURL: ORIGIN });
 	try {
 		const page = await context.newPage();
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(login);
-		await page.getByLabel('Пароль').fill(password);
-		await page.getByRole('button', { name: 'Войти' }).click();
-		await expect(page).toHaveURL(/\/orders/);
+		await signIn(page, login, password);
 	} finally {
 		await context.close();
 	}

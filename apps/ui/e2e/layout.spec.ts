@@ -21,6 +21,7 @@ import {
 	scrollBodiesToEnd,
 	type ScreenCase
 } from './support/layout';
+import { mod, orderPanel } from './support/ui';
 
 // Every screen case (spec 5.3) goes through the main scenes on one page and checks the geometry; each
 // scene leaves a screenshot `layout-<case>-<scene>.png` for a person to look at (not compared with a
@@ -38,11 +39,6 @@ test.beforeEach(async ({ page }) => {
 		})
 	);
 });
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 /**
  * The data of the scenes: a list longer than any window, an order with every field, one to issue. The
@@ -254,8 +250,6 @@ const dialogBars = (dialog: Locator) => [
 	dialog.locator(':scope > .mw-dialog-head'),
 	dialog.locator(':scope > .mw-dialog-foot')
 ];
-const orderPanel = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const orderRow = (page: Page, id: number) =>
 	page
 		.getByRole('grid', { name: 'Заказы' })

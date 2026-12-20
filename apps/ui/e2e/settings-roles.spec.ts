@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken, uniq } from './support/api';
+import { sessionToken, uniq } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 // «Настройки → Роли» on the server with an administrator (4174): a role with two rights is made with
 // checkboxes, given to a user, who then sees only what it allows; an empty role is deleted; the last
@@ -15,14 +16,6 @@ test.use({
 /** Test password of the user made here (fictional). */
 const USER_PASSWORD = 'e2e-roles-password';
 
-async function signInAdmin(page: Page) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
-
 async function addRole(page: Page, name: string, rights: string[]) {
 	await page.goto('/settings/roles');
 	await page.getByRole('button', { name: 'Добавить роль' }).click();
@@ -37,11 +30,7 @@ async function addRole(page: Page, name: string, rights: string[]) {
 async function signInAs(browser: Browser, login: string) {
 	const context = await browser.newContext({ baseURL: ORIGIN });
 	const page = await context.newPage();
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(USER_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
+	await signIn(page, login, USER_PASSWORD);
 	return { page, context };
 }
 

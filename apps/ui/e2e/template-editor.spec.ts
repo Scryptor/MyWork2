@@ -16,6 +16,7 @@ import type { Template } from '$api/Template';
 import type { User } from '$api/User';
 import { ownOrigin } from './support/fresh';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, createOrder, uniq } from './support/api';
+import { signIn } from './support/ui';
 
 // The template editor (plan 7.1): opened from «Документы и реквизиты», blocks added and typed into are
 // saved by themselves, Ctrl/⌘Z outside the fields undoes the template's edit, «Сбросить к стандартному»
@@ -779,11 +780,7 @@ test.describe('without the right', () => {
 	test('no_editor_without_permission', async ({ page, playwright }, info) => {
 		const { kind, name } = documentOf(info);
 		const login = await makeClerk(playwright.request);
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(login);
-		await page.getByLabel('Пароль').fill(CLERK_PASSWORD);
-		await page.getByRole('button', { name: 'Войти' }).click();
-		await expect(page).toHaveURL(/\/orders/);
+		await signIn(page, login, CLERK_PASSWORD);
 
 		await page.goto('/settings/documents');
 		await expect(page.getByRole('button', { name: `Образец: ${name}`, exact: true })).toBeVisible();

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
 import type { ServerInfo } from '$api/ServerInfo';
 import { fetchOrder, fetchPayments, uniq, uniqPhone } from './support/api';
+import { mod } from './support/ui';
 
 async function openIntake(page: Page) {
 	await page.keyboard.press('n');
@@ -42,10 +43,8 @@ test('вчерашний приём сохраняет время кассира
 	await sheet.getByRole('textbox', { name: 'Часы' }).fill('19');
 	const minutes = sheet.getByRole('textbox', { name: 'Минуты' });
 	await minutes.fill('50');
-	const mod = await page.evaluate(() =>
-		/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'
-	);
-	await minutes.press(`${mod}+Enter`);
+	const modifier = await mod(page);
+	await minutes.press(`${modifier}+Enter`);
 	await expect(trigger).toContainText(`${dotted} 19:50`);
 	const paidAt = sheet.getByRole('textbox', { name: 'Время оплаты' });
 	await expect(paidAt).toHaveValue('19:50');

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { CurrentUser } from '$api/CurrentUser';
 import type { Attachment } from '$api/Attachment';
 import { createOrder, TINY_PDF, tinyPng, uniq, uploadPhoto } from './support/api';
+import { orderPanel as panelOf } from './support/ui';
 
 // Photos and files of an order, in the panel and the full card, on the server of 4173 (open mode).
 
@@ -10,8 +11,6 @@ const rowOf = (page: Page, id: number) =>
 	gridOf(page)
 		.getByRole('row')
 		.filter({ has: page.getByRole('gridcell', { name: String(id), exact: true }) });
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const cardOf = (page: Page) => page.getByRole('main');
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 const photosOf = (scope: ReturnType<Page['getByRole']>) =>

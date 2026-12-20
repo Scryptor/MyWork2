@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
 import { createOrder, fetchOrder, patchOrder, uniq, issueOnCredit } from './support/api';
+import { mod } from './support/ui';
 
 const history = (p: Page) => p.getByRole('dialog', { name: 'История устройства' });
 const intake = (p: Page) => p.getByRole('dialog', { name: 'Новый заказ' });
@@ -92,9 +93,7 @@ test('прежний номер, заметка об аппарате, объе�
 	await expect(dialog).toBeHidden();
 	await page.goto('/orders');
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
-	await page.keyboard.press(
-		(await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? 'Meta+f' : 'Control+f'
-	);
+	await page.keyboard.press((await mod(page)) + '+f');
 	await page
 		.getByRole('dialog', { name: 'Найти или выполнить' })
 		.getByRole('combobox')

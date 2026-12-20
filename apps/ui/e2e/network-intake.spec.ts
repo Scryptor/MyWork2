@@ -1,4 +1,4 @@
-import { expect, test, type APIRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequest, type APIRequestContext } from '@playwright/test';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { OrderPage } from '$api/OrderPage';
 import type { StockItem } from '$api/StockItem';
@@ -14,17 +14,10 @@ import {
 	createClient,
 	warrantyIntake
 } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 const origin = 'http://127.0.0.1:4174';
 test.use({ baseURL: origin });
-
-async function signIn(page: Page, login: string) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
 
 test('мастер видит принятый на другом рабочем месте заказ в открытом списке', async ({
 	page,
@@ -58,11 +51,11 @@ test('мастер видит принятый на другом рабочем 
 		await expect(response).toBeOK();
 	}
 
-	await signIn(page, receiver);
+	await signIn(page, receiver, E2E_ADMIN_PASSWORD);
 	const workplace = await browser.newContext({ baseURL: origin });
 	try {
 		const master = await workplace.newPage();
-		await signIn(master, technician);
+		await signIn(master, technician, E2E_ADMIN_PASSWORD);
 		const model = uniq('Модель');
 		const filter = master.getByRole('searchbox', { name: 'Фильтр списка' });
 		await filter.fill(model);
@@ -104,7 +97,7 @@ test('список склада показывает изменение оста
 	page,
 	request
 }) => {
-	await signIn(page, E2E_ADMIN_LOGIN);
+	await signInAdmin(page);
 	await page.goto('/stock');
 	const name = uniq('Плата');
 	const auth = await request.post('/api/v1/auth/login', {
@@ -169,7 +162,7 @@ test('Открытая карточка видит связанную гаран
 			await patchOrder(other, parent.id, { work_done: 'Дисплей', final_price: 500000 })
 		);
 		const client = await createClient(other);
-		await signIn(page, E2E_ADMIN_LOGIN);
+		await signInAdmin(page);
 		await page.goto(`/orders/${parent.id}`);
 		const history = page.getByRole('region', { name: 'Гарантийные случаи', exact: true });
 		await expect(history).toContainText('Гарантийных случаев не было');
@@ -199,7 +192,7 @@ test('комментарий с другого рабочего места по�
 	const other = await otherWorkplace(request, playwright.request);
 	try {
 		const order = await createOrder(other, { model: uniq('Комментарий') });
-		await signIn(page, E2E_ADMIN_LOGIN);
+		await signInAdmin(page);
 		await page.goto('/orders/' + order.id);
 		const feed = page
 			.getByRole('main')

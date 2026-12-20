@@ -7,16 +7,10 @@ import {
 } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
 import type { Order } from '$api/Order';
-import {
-	createOrder,
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	sessionToken,
-	statusId,
-	uniq
-} from './support/api';
+import { createOrder, sessionToken, statusId, uniq } from './support/api';
 
 import { adminOrigin } from './support/fresh';
+import { orderPanel, signInAdmin } from './support/ui';
 
 // Обязательные поля действуют на весь сервер, поэтому у каждого браузера своя база.
 const test = base.extend({
@@ -32,10 +26,7 @@ async function withSetting(
 ) {
 	let api: APIRequestContext | undefined;
 	try {
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-		await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-		await page.getByRole('button', { name: 'Войти' }).click();
+		await signInAdmin(page);
 		await expect(page).toHaveURL(/\/orders$/);
 		const token = await sessionToken(page);
 		api = await playwright.request.newContext({
@@ -102,7 +93,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		// The dialog follows the same set: no master asked for, the warranty is.
 		await page.goto(`/orders?q=${encodeURIComponent(marker)}&chips=all`);
 		await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
-		const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
+		const panel = orderPanel(page, o.id);
 		await expect(panel).toBeVisible();
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });

@@ -2,6 +2,7 @@ import { expect, test as base, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
 import { createOrder, deleteOrder, fetchOrder, uniq } from './support/api';
 import { ownOrigin } from './support/fresh';
+import { mod, orderPanel } from './support/ui';
 
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(ownOrigin('partnerOrder', browserName))
@@ -30,8 +31,8 @@ async function intake(page: Page) {
 }
 
 async function search(page: Page, query: string) {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	await page.keyboard.press(`${mac ? 'Meta' : 'Control'}+KeyF`);
+	const modifier = await mod(page);
+	await page.keyboard.press(`${modifier}+KeyF`);
 	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 	await palette.getByRole('combobox').fill(query);
 	return palette.getByRole('option');
@@ -92,7 +93,7 @@ test('номер партнёра при приёмке, совпадение н
 	await page.keyboard.press('ArrowDown');
 	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${orbit.id}\\b`) });
+	const panel = orderPanel(page, orbit.id);
 	await expect(panel.getByText(`Заказ партнёра № ${number}`)).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(panel).toBeHidden();
@@ -184,7 +185,7 @@ test('удалённый заказ не мешает выбору по Enter, �
 	await expect(options.first()).toContainText(`№ ${service.id}`);
 	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${service.id}\\b`) });
+	const panel = orderPanel(page, service.id);
 	await panel.getByRole('button', editPartner).click();
 	const field = panel.getByRole('textbox', partner);
 	await field.fill('А-0052');

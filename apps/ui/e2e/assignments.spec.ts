@@ -1,27 +1,20 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import type { ServerInfo } from '$api/ServerInfo';
 import type { Role } from '$api/Role';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken, uniq } from './support/api';
+import { E2E_ADMIN_PASSWORD, sessionToken, uniq } from './support/api';
 import { adminOrigin } from './support/fresh';
+import { signIn, signInAdmin } from './support/ui';
 
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('assignments', browserName))
 });
-
-async function signIn(page: Page, login: string) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
 
 test('two employees share one checklist across desktop and phone', async ({
 	page,
 	browser,
 	baseURL
 }) => {
-	await signIn(page, E2E_ADMIN_LOGIN);
+	await signInAdmin(page);
 	const nav = page.getByRole('navigation', { name: 'Разделы' });
 	const board = nav.getByRole('link', { name: 'Поручения' });
 	await expect(board).toBeVisible();
@@ -61,7 +54,7 @@ test('two employees share one checklist across desktop and phone', async ({
 	const phone = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
 	try {
 		const employee = await phone.newPage();
-		await signIn(employee, logins[0]!);
+		await signIn(employee, logins[0]!, E2E_ADMIN_PASSWORD);
 		await employee.getByRole('button', { name: 'Ещё', exact: true }).click();
 		await employee
 			.getByRole('dialog', { name: 'Ещё' })
@@ -80,7 +73,7 @@ test('two employees share one checklist across desktop and phone', async ({
 	const colleague = await browser.newContext({ baseURL });
 	try {
 		const employee = await colleague.newPage();
-		await signIn(employee, logins[1]!);
+		await signIn(employee, logins[1]!, E2E_ADMIN_PASSWORD);
 		await employee.goto('/assignments');
 		await employee.getByRole('button', { name: title, exact: true }).click();
 		await expect(employee.getByRole('checkbox', { name: 'Собрать коробки' })).toBeChecked();
@@ -102,7 +95,7 @@ test('two employees share one checklist across desktop and phone', async ({
 });
 
 test('a pinned notice and a whole-shift assignment are visible together', async ({ page }) => {
-	await signIn(page, E2E_ADMIN_LOGIN);
+	await signInAdmin(page);
 	await page.goto('/assignments');
 	const title = uniq('Сдать кассу');
 	const notice = uniq('Курьер приедет после обеда');
@@ -129,7 +122,7 @@ test('a pinned notice and a whole-shift assignment are visible together', async 
 });
 
 test('компактный календарь выбирает крайний срок и сохраняет время', async ({ page }) => {
-	await signIn(page, E2E_ADMIN_LOGIN);
+	await signInAdmin(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/assignments');
 	await page.getByRole('button', { name: 'Дать поручение' }).click();
@@ -191,7 +184,7 @@ test('компактный календарь выбирает крайний с
 });
 
 test('deadline filters compose with urgency and survive a reload', async ({ page }) => {
-	await signIn(page, E2E_ADMIN_LOGIN);
+	await signInAdmin(page);
 	const headers = { Authorization: `Bearer ${await sessionToken(page)}` };
 	const info: ServerInfo = await (await page.request.get('/api/v1/server-info')).json();
 	const day = info.server_time.slice(0, 10);

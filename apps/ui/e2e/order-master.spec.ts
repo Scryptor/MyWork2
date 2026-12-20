@@ -11,6 +11,7 @@ import {
 	sessionToken,
 	uniq
 } from './support/api';
+import { signIn, orderPanel as panelOf } from './support/ui';
 
 // The master of an order is a user marked «Мастер» (plan 5.8): the card, the filter, a disabled master.
 // The server of 4173 runs in open mode (every permission). Each test makes its own masters and orders.
@@ -20,8 +21,6 @@ const rowOf = (page: Page, id: number) =>
 	gridOf(page)
 		.getByRole('row')
 		.filter({ has: page.getByRole('gridcell', { name: String(id), exact: true }) });
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 
 async function openPanel(page: Page, marker: string, id: number) {
 	await page.goto(`/orders?q=${encodeURIComponent(marker)}&chips=all`);
@@ -165,10 +164,7 @@ test.describe('Назначение мастера с проверкой пра�
 			const other = await masterId(admin, otherName);
 			const order = await createOrder(admin, { model: uniq('Модель') });
 
-			await page.goto('/login');
-			await page.getByLabel('Логин').fill(master.login);
-			await page.getByLabel('Пароль').fill(password);
-			await page.getByRole('button', { name: 'Войти' }).click();
+			await signIn(page, master.login, password);
 			await expect(gridOf(page)).toBeVisible();
 			const mine = { Authorization: `Bearer ${await sessionToken(page)}` };
 			const choices = page.getByRole('listbox').getByRole('option');

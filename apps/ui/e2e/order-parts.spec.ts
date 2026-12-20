@@ -8,15 +8,8 @@ import {
 } from '@playwright/test';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { StockItem } from '$api/StockItem';
-import {
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	createOrder,
-	fetchOrder,
-	patchOrder,
-	sessionToken,
-	uniq
-} from './support/api';
+import { createOrder, fetchOrder, patchOrder, sessionToken, uniq } from './support/api';
+import { orderPanel, signIn, signInAdmin } from './support/ui';
 
 // «Запчасти» of an order on the server with an administrator (4174): written off from the stock in the panel
 // and given back, the last unit taken meanwhile, the full card, a user who may edit orders but not see the
@@ -30,14 +23,6 @@ test.use({
 });
 
 const USER_PASSWORD = 'e2e-parts-password';
-
-async function signInAdmin(page: Page) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
 
 /** An API context that acts as the signed-in administrator of the page. */
 async function api(page: Page): Promise<APIRequestContext> {
@@ -82,7 +67,7 @@ async function writeOff(request: APIRequestContext, orderId: number, itemId: num
 async function openPanel(page: Page, model: string, id: number) {
 	await page.goto(`/orders?q=${encodeURIComponent(model)}&chips=all`);
 	await page.getByRole('gridcell', { name: String(id), exact: true }).click();
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
+	const panel = orderPanel(page, id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 	return panel;
 }
@@ -377,11 +362,7 @@ test('an unsaved edit of the card is saved without a dispute after a write-off, 
 async function signInAs(browser: Browser, login: string) {
 	const context = await browser.newContext({ baseURL: ORIGIN });
 	const page = await context.newPage();
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(USER_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
+	await signIn(page, login, USER_PASSWORD);
 	return { page, context };
 }
 

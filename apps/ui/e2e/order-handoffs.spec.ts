@@ -5,7 +5,6 @@ import type { Role } from '$api/Role';
 import type { User } from '$api/User';
 import {
 	createOrder,
-	E2E_ADMIN_LOGIN,
 	E2E_ADMIN_PASSWORD,
 	fetchOrder,
 	issueOnCredit,
@@ -16,6 +15,7 @@ import {
 	uniq,
 	uniqPhone
 } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 test.use({ viewport: { width: 1280, height: 720 }, screen: { width: 1280, height: 720 } });
 
@@ -162,14 +162,6 @@ test('на телефоне гарантийное обращение входи
 });
 
 const origin = 'http://127.0.0.1:4174';
-async function signIn(page: Page, login: string) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
-
 test.describe('Рабочие места с входом', () => {
 	test.use({ baseURL: origin });
 	test('приёмщик, выдача администратором и мастером без кассы, отмена массовой выдачи', async ({
@@ -178,7 +170,7 @@ test.describe('Рабочие места с входом', () => {
 		playwright,
 		request
 	}) => {
-		await signIn(page, E2E_ADMIN_LOGIN);
+		await signInAdmin(page);
 		const session = (token: string) =>
 			playwright.request.newContext({
 				baseURL: origin,
@@ -249,7 +241,7 @@ test.describe('Рабочие места с входом', () => {
 			await expect(counts('Администратор')).toHaveText(['0', '1']);
 			await expect(actions(page).getByRole('button')).toHaveCount(3);
 			const technician = await other.newPage();
-			await signIn(technician, master.login);
+			await signIn(technician, master.login, E2E_ADMIN_PASSWORD);
 			await technician.goto('/reports?tab=handoffs');
 			await expect(
 				technician.getByText('Отчёты может смотреть пользователь с правом «Отчёты»')

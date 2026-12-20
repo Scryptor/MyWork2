@@ -1,19 +1,13 @@
 import { expect, test as base, type Page, type APIRequestContext } from '@playwright/test';
 import { adminOrigin } from './support/fresh';
-import {
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	sessionToken,
-	createOrder,
-	fetchPayments,
-	uniq
-} from './support/api';
+import { sessionToken, createOrder, fetchPayments, uniq } from './support/api';
 import type { CashBook } from '$api/CashBook';
+import { signIn, signInAdmin } from './support/ui';
 
 const test = base.extend<{ api: APIRequestContext }>({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('cash', browserName)),
 	api: async ({ page, playwright, baseURL }, use) => {
-		await login(page);
+		await signInAdmin(page);
 		const token = await sessionToken(page);
 		const api = await playwright.request.newContext({
 			baseURL,
@@ -27,14 +21,6 @@ const test = base.extend<{ api: APIRequestContext }>({
 	}
 });
 test.use({ viewport: { width: 1280, height: 800 }, screen: { width: 1280, height: 800 } });
-
-async function login(page: Page, name = E2E_ADMIN_LOGIN, password = E2E_ADMIN_PASSWORD) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(name);
-	await page.getByLabel('Пароль').fill(password);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
 
 async function makePoint(api: APIRequestContext, name: string) {
 	const made = await api.post('/api/v1/service-points', { data: { name } });
@@ -302,7 +288,7 @@ test('Сотрудник с одним правом просмотра види�
 	});
 	const viewer = await browser.newPage({ baseURL, viewport: { width: 1280, height: 800 } });
 	try {
-		await login(viewer, user, password);
+		await signIn(viewer, user, password);
 		await viewer.goto('/cash?p=' + id);
 		await expect(viewer.getByText(clientName, { exact: true })).toBeVisible();
 		await expect(
@@ -530,7 +516,7 @@ test('обрыв дозагрузки сохраняет журнал и сво�
 });
 
 test('Смена вкладки не перечитывает кассу', async ({ page }) => {
-	await login(page);
+	await signInAdmin(page);
 	// В ответ на ready касса обновляется независимо от вкладки. Здесь считаем только запросы навигации.
 	await page.routeWebSocket('**/api/v1/orders/events*', () => {});
 	await page.goto('/cash?p=all');

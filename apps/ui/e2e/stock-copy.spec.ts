@@ -1,21 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { StockItem } from '$api/StockItem';
 import type { StockPage } from '$api/StockPage';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken, uniq } from './support/api';
+import { sessionToken, uniq } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 const origin = 'http://127.0.0.1:4174';
 test.use({ baseURL: origin, viewport: { width: 1366, height: 768 } });
 
-async function signIn(page: Page, login: string, password: string) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(password);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
-
 async function fixture(page: Page) {
-	await signIn(page, E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD);
+	await signInAdmin(page);
 	const headers = { Authorization: 'Bearer ' + (await sessionToken(page)) };
 	const model = uniq('M');
 	const compatibility = [{ brand: 'Кит', model: 'М2' }];

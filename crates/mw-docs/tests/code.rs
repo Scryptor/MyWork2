@@ -1,5 +1,8 @@
 //! The author's own Typst code: what it prints and where its errors point.
 
+mod common;
+
+use common::decode_all;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -322,25 +325,6 @@ fn template_without_code_is_unchanged() {
         assert!(!source.contains("/mw.typ"), "{kind:?}");
         assert!(!source.contains("include"), "{kind:?}");
     }
-}
-
-/// Every code found on a PNG page, decoded and sorted.
-#[allow(clippy::expect_used)]
-fn decode_all(png: &[u8]) -> Vec<String> {
-    let page = image::load_from_memory(png).expect("png").to_luma_alpha8();
-    let (w, h) = (page.width() as usize, page.height() as usize);
-    let mut image = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
-        let [luma, alpha] = page.get_pixel(x as u32, y as u32).0;
-        let ink = (255 - u16::from(luma)) * u16::from(alpha) / 255;
-        (255 - ink) as u8
-    });
-    let mut found: Vec<String> = image
-        .detect_grids()
-        .iter()
-        .map(|grid| grid.decode().expect("decodes").1)
-        .collect();
-    found.sort();
-    found
 }
 
 #[test]

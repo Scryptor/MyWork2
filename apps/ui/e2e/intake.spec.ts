@@ -15,16 +15,11 @@ import {
 	uniq,
 	uniqPhone
 } from './support/api';
+import { mod, orderPanel as panelOf } from './support/ui';
 
 // The server on 4173 runs without sign-in: every right, so a value added in a field («Добавить «…»», or
 // Enter) also fills its dictionary. Its settings keep «intake_required_fields» on: the brand and the
 // model are required too.
-
-/** The modifier the app reads as Mod: ⌘ where navigator.platform says Mac, Ctrl elsewhere. */
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Новый заказ' });
 const phoneOf = (page: Page) =>
@@ -69,8 +64,6 @@ async function pastePicture(page: Page, seed: number) {
 		[...tinyPng(seed)]
 	);
 }
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const rowOf = (page: Page, id: number) =>
 	page
 		.getByRole('row')

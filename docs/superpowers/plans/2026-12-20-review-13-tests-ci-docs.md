@@ -128,10 +128,10 @@
 - Миграции: сначала замер. Если порог превышен, ускорить только SQLite: в `sqlite_memory_steps(None)` один раз на процесс подготовить мигрированный файл и открывать его копию с теми же прагмами и одним соединением. `all_backends_up_to` и PostgreSQL оставить с настоящими миграциями.
 
 - [x] Замер для x-tests-rust-10: время одного `all_backends()` с PostgreSQL и без него × число вызовов в тестах ÷ число потоков, рядом — длительность `cargo test --workspace`. Если доля миграций меньше 20 %, записать цифры в журнал и больше ничего не менять. Если больше — сделать образец SQLite и тест в `crates/mw-db/tests/testing.rs`: копия проходит `mw_db::transfer::check_schema`, содержит те же начальные строки, изменения одной копии не видны в другой.
-- [ ] Помощники сквозных тестов.
-- [ ] Помощники `mw-docs` и `mw-api`.
-- [ ] Проверки: из `apps/ui` — `npm run check`, `npm run lint`, затронутые сценарии в двух браузерах, `rg -l "getByLabel\('Пароль'\)\.fill" e2e` (остаются `support/ui.ts`, `login.spec.ts`, `import.spec.ts` и намеренно явные входы, например с другим контекстом телефона); `cargo test -p mw-docs --test code --test block_code --test qr`, `cargo test -p mw-api --test attachments --test stock`, `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Коммит: `Собрать повторяющиеся помощники тестов в общие модули`
+- [x] Помощники сквозных тестов.
+- [x] Помощники `mw-docs` и `mw-api`.
+- [x] Проверки: из `apps/ui` — `npm run check`, `npm run lint`, затронутые сценарии в двух браузерах, `rg -l "getByLabel\('Пароль'\)\.fill" e2e` (остаются `support/ui.ts`, `login.spec.ts`, `import.spec.ts` и намеренно явные входы, например с другим контекстом телефона); `cargo test -p mw-docs --test code --test block_code --test qr`, `cargo test -p mw-api --test attachments --test stock`, `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Коммит: `Собрать повторяющиеся помощники тестов в общие модули`
 
 **Готово, когда** вход и поиск панели описаны в одном файле, а решение о миграциях подтверждено цифрами в журнале.
 

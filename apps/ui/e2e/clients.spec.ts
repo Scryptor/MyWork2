@@ -10,14 +10,10 @@ import {
 	uniq,
 	uniqPhone
 } from './support/api';
+import { mod, orderPanel as orderPanelOf } from './support/ui';
 
 // «Клиенты» on the server of 4173 (open mode: every right). The database is shared by every test and
 // both browsers: each test names its clients with a unique marker and narrows the list to it.
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 const gridOf = (page: Page) => page.getByRole('grid', { name: 'Клиенты' });
 const rowsOf = (page: Page, text: string) =>
@@ -26,8 +22,6 @@ const filterOf = (page: Page) => page.getByRole('searchbox', { name: 'Фильт
 const chip = (page: Page, name: string) =>
 	page.getByRole('group', { name: 'Быстрые фильтры' }).getByRole('button', { name });
 const panelOf = (page: Page, name: string) => page.getByRole('dialog', { name });
-const orderPanelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Новый заказ' });
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 

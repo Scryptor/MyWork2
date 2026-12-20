@@ -1,16 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
 import type { Order } from '$api/Order';
-import {
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	sessionToken,
-	tinyPng,
-	uniq,
-	uniqPhone
-} from './support/api';
+import { sessionToken, tinyPng, uniq, uniqPhone } from './support/api';
 import { adminOrigin } from './support/fresh';
 import { emulateHost, readLink, withLanPhone, type LanOptions } from './support/mobile';
+import { signInAdmin } from './support/ui';
 
 const test = base.extend<{ phoneWindow: BrowserContext }>({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('mobile', browserName)),
@@ -26,10 +20,7 @@ const connection = (pc: Page) => pc.getByRole('dialog', { name: 'Снять те
 const tiles = (pc: Page) => pc.getByRole('button', { name: /^Открыть фото/ });
 
 test.beforeEach(async ({ page }) => {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
+	await signInAdmin(page);
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
 	const form = intake(page);

@@ -4,13 +4,8 @@ import type { StockPage } from '$api/StockPage';
 import type { StockLoadPreview } from '$api/StockLoadPreview';
 import type { StockOfferPage } from '$api/StockOfferPage';
 import type { ServicePoint } from '$api/ServicePoint';
-import {
-	createOrder,
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	sessionToken,
-	uniq
-} from './support/api';
+import { createOrder, sessionToken, uniq } from './support/api';
+import { signIn, signInAdmin } from './support/ui';
 
 const stock = '/api/v1/stock';
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Импорт наименований' });
@@ -241,18 +236,11 @@ test('Архивирование точки до подтверждения от
 test.describe('Сеансы склада', () => {
 	const origin = 'http://127.0.0.1:4174';
 	test.use({ baseURL: origin });
-	async function login(page: Page, user: string, password: string) {
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(user);
-		await page.getByLabel('Пароль').fill(password);
-		await page.getByRole('button', { name: 'Войти' }).click();
-		await expect(page).toHaveURL(/\/orders/);
-	}
 	test('Привязка с другого рабочего места сохраняет историю, спорная партия сотрудника не создаёт лишнее', async ({
 		page,
 		browser
 	}) => {
-		await login(page, E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD);
+		await signInAdmin(page);
 		const headers = { Authorization: 'Bearer ' + (await sessionToken(page)) };
 		const role = await page.request.post('/api/v1/roles', {
 			headers,
@@ -300,7 +288,7 @@ test.describe('Сеансы склада', () => {
 			viewport: { width: 1366, height: 768 }
 		});
 		try {
-			await login(employee, user, password);
+			await signIn(employee, user, password);
 			await employee.goto('/stock');
 			await open(employee, price(name) + '\n' + name + ' запасной\t0002\t2400', supplier);
 			await expect(button(employee, 'Импортировать 2 строки')).toBeEnabled();

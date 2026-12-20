@@ -14,6 +14,7 @@ import {
 	uniq,
 	uniqPhone
 } from './support/api';
+import { mod, orderPanel as panelOf } from './support/ui';
 
 // Printing from a browser (server of 4173: open mode, every right). A browser prints no document by
 // itself: every one opens in the preview, its pages and «Сохранить PDF» with the server's file name. The
@@ -21,13 +22,6 @@ import {
 // Печать при приёме включена, как на новом компьютере. При выдаче действие выбирают каждый раз.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
-
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const previewOf = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 const rowOf = (page: Page, id: number) =>
 	page

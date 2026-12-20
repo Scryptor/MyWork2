@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::Method;
-use common::{Listen, apis, ids};
+use common::{Listen, apis, ids, png};
 use mw_domain::permission::Permission;
 use serde_json::json;
 
@@ -533,13 +533,6 @@ async fn stock_rights_and_item_journal() {
             t.label
         );
     }
-}
-
-fn png() -> Vec<u8> {
-    let img = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 30, 30]));
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
-    out.into_inner()
 }
 
 #[tokio::test]

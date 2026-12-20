@@ -11,6 +11,7 @@ import {
 	uniq,
 	uniqPhone
 } from './support/api';
+import { orderPanel } from './support/ui';
 
 const screen = { width: 360, height: 720 };
 test.use({ viewport: screen, screen, hasTouch: true });
@@ -73,7 +74,7 @@ test('Из списка доступны звонок, смена статуса
 	await expect(orderRow(page, order.id)).toContainText(model);
 	await fitsScreen(page);
 	await orderRow(page, order.id).tap();
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${order.id}(?!\\d)`) });
+	const panel = orderPanel(page, order.id);
 	const call = panel.getByRole('link', { name: /Позвонить/ });
 	await expect(call).toBeInViewport();
 	await expect(call).toHaveAttribute('href', `tel:${phone}`);

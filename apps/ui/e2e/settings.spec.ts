@@ -11,16 +11,12 @@ import {
 	sessionToken,
 	uniq
 } from './support/api';
+import { mod, orderPanel, signInAdmin } from './support/ui';
 
 // «Настройки»: «Внешний вид» is kept on this computer and applies at once; «Общие», «Заказы» and «О программе»
 // are the server's and are saved as they are edited.
 
 test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 const html = (page: Page) => page.locator('html');
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
@@ -410,7 +406,7 @@ test.describe('server settings', () => {
 			.filter({ has: page.getByRole('gridcell', { name: String(o.id), exact: true }) });
 		await expect(row).toContainText(/3\s500\s\$/);
 		await row.getByRole('gridcell').nth(3).click();
-		const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${o.id}(?!\\d)`) });
+		const panel = orderPanel(page, o.id);
 		const money = panel.getByRole('region', { name: 'Деньги', exact: true });
 		await expect(money).toContainText(/Предоплата\s*500\s*\$/);
 		await expect(money).toContainText(/К оплате\s*3\s000\s*\$/);
@@ -552,11 +548,7 @@ test.describe('signed in as the administrator', () => {
 	test.use({ baseURL: 'http://127.0.0.1:4174' });
 
 	test('the administrator may change the settings: the fields are enabled', async ({ page }) => {
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-		await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-		await page.getByRole('button', { name: 'Войти' }).click();
-		await expect(page).toHaveURL(/\/orders/);
+		await signInAdmin(page);
 		await page.goto('/settings/general');
 		await expect(page.getByRole('textbox', { name: 'Название сервиса' })).toBeEnabled();
 		await expect(page.getByText('Изменять настройки может администратор')).toHaveCount(0);

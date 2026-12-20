@@ -9,6 +9,7 @@ import {
 	statusId,
 	uniq
 } from './support/api';
+import { orderPanel as panelOf } from './support/ui';
 
 // «Что это?» on every screen where a field or an action needs words (plan 5.7, task 5): on each screen one
 // hint opens, says its point and closes with Esc; inside a sheet, a panel or a dialog Esc closes only the
@@ -27,9 +28,6 @@ async function expectHint(page: Page, scope: Locator | Page, name: string, words
 	await expect(hint).toBeHidden();
 	await expect(icon).toBeFocused();
 }
-
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 
 test('the intake explains the IMEI lookup, the chips and the money', async ({ page }) => {
 	await page.goto('/orders');

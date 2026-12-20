@@ -1,13 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createOrder, statusId, uniq } from './support/api';
+import { mod, orderPanel as panelOf } from './support/ui';
 
 // The orders screen on the server of 4173 (open mode). The database is shared by every test and both
 // browsers: each test marks its orders with a unique model and narrows the list with «/» to it.
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 const gridOf = (page: Page) => page.getByRole('grid', { name: 'Заказы' });
 const rowsOf = (page: Page, marker: string) =>
@@ -20,8 +16,6 @@ const chipsOf = (page: Page) => page.getByRole('group', { name: 'Быстрые 
 const chip = (page: Page, name: string) =>
 	chipsOf(page).getByRole('button', { name: new RegExp(`^${name}`) });
 const navOf = (page: Page) => page.getByRole('navigation', { name: 'Разделы' });
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 
 async function openOrders(page: Page, search = '') {
 	await page.goto(`/orders${search}`);

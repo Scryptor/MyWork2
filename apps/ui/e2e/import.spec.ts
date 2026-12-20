@@ -12,6 +12,7 @@ import {
 	MW2_ADMIN_PASSWORD,
 	type LegacyFolder
 } from './support/legacy';
+import { orderPanel } from './support/ui';
 
 // The transfer from MyWork 2 (spec 6.9) on a new base of its own (`--fresh`, one per engine). The folder is
 // synthetic (`make_fixture`); its base has users, so once the transfer is written the program asks to sign in.
@@ -139,7 +140,7 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 		/^История · 4/
 	]);
 	await first.click();
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${number}(?!\\d)`) });
+	const panel = orderPanel(page, number);
 	await expect(panel).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(panel).toBeHidden();

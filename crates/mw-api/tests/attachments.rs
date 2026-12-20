@@ -5,16 +5,9 @@ mod common;
 
 use axum::body::Body;
 use axum::http::Request;
-use common::{Listen, TestApi, TestResponse, apis, create_order, new_order};
+use common::{Listen, TestApi, TestResponse, apis, create_order, new_order, png};
 use mw_domain::permission::Permission;
 use serde_json::json;
-
-fn png() -> Vec<u8> {
-    let img = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 30, 30]));
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
-    out.into_inner()
-}
 
 async fn upload(
     t: &TestApi,

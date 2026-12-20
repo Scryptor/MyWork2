@@ -7,8 +7,6 @@ import {
 	type Page
 } from '@playwright/test';
 import {
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
 	createOrder,
 	fetchOrder,
 	fetchPayments,
@@ -17,15 +15,12 @@ import {
 	statusId,
 	uniq
 } from './support/api';
+import { signInAdmin, orderPanel as panelOf } from './support/ui';
 
 const adminOrigin = 'http://127.0.0.1:4174';
 const test = base.extend<{ admin: APIRequestContext }>({
 	admin: async ({ page, playwright }, use) => {
-		await page.goto('/login');
-		await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-		await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-		await page.getByRole('button', { name: 'Войти' }).click();
-		await expect(page).toHaveURL(/\/orders/);
+		await signInAdmin(page);
 		const token = await sessionToken(page);
 		expect(token).toBeTruthy();
 		const api = await playwright.request.newContext({
@@ -42,8 +37,6 @@ const test = base.extend<{ admin: APIRequestContext }>({
 
 test.use({ viewport: { width: 1280, height: 720 }, screen: { width: 1280, height: 720 } });
 
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const moneyOf = (scope: Locator) => scope.getByRole('region', { name: 'Деньги', exact: true });
 const paymentRows = (money: Locator) =>
 	money.getByRole('list', { name: 'Платежи', exact: true }).getByRole('listitem');

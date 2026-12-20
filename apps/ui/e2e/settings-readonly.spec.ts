@@ -15,6 +15,7 @@ import {
 	E2E_ADMIN_PASSWORD,
 	uniq
 } from './support/api';
+import { signIn } from './support/ui';
 
 // «Настройки» for a user without «settings_manage» (an imported user of MyWork 2, or a role of plan 8). The
 // server of 4174 has an administrator: through the API it makes a role without the right and a user with
@@ -84,14 +85,6 @@ async function makeClerk(playwright: PlaywrightWorkerArgs['playwright']['request
 	}
 }
 
-async function signIn(page: Page, login: string) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(CLERK_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
-
 const callout = (page: Page) => page.getByText('Изменять настройки может администратор');
 const toasts = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 /** «в 3 заказах», «в 0 заказах», «у 1 клиента»: a count of usage. */
@@ -102,7 +95,7 @@ test('without «settings_manage» every section opens read-only, without failure
 	playwright
 }) => {
 	const { login, brand } = await makeClerk(playwright.request);
-	await signIn(page, login);
+	await signIn(page, login, CLERK_PASSWORD);
 	const quiet = () => expect(toasts(page)).toHaveText('');
 
 	await page.goto('/settings/general');
@@ -183,7 +176,7 @@ test('приёмщик без управления настройками доб
 	playwright
 }) => {
 	const { login, brand } = await makeClerk(playwright.request);
-	await signIn(page, login);
+	await signIn(page, login, CLERK_PASSWORD);
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
 	const intake = page.getByRole('dialog', { name: 'Новый заказ' });

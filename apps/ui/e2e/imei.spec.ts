@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createOrder, fetchOrder, uniq, uniqPhone } from './support/api';
+import { mod } from './support/ui';
 
 async function intake(page: Page) {
 	await page.goto('/orders');
@@ -170,20 +171,20 @@ test('Ctrl или ⌘ с Enter в подтверждении меняет тол
 	await sheet.getByRole('button', { name: 'Данные не совпадают с IMEI' }).click();
 	await card.getByRole('button', { name: 'Заменить по IMEI' }).click();
 	const confirm = card.getByRole('button', { name: 'Подтвердить замену' });
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	const accept = mac ? 'Meta+Enter' : 'Control+Enter';
+	const modifier = await mod(page);
+	const accept = modifier + '+Enter';
 	let submissions = 0;
 	page.on('request', (r) => {
 		if (r.method() === 'POST' && r.url().endsWith('/api/v1/orders')) submissions++;
 	});
 	await confirm.focus();
-	await page.keyboard.down(mac ? 'Meta' : 'Control');
+	await page.keyboard.down(modifier);
 	await page.keyboard.down('Enter');
 	await expect(card).toBeHidden();
 	await expect(serial).toBeFocused();
 	await page.keyboard.down('Enter');
 	await page.keyboard.up('Enter');
-	await page.keyboard.up(mac ? 'Meta' : 'Control');
+	await page.keyboard.up(modifier);
 	await expect(model).toHaveValue('Galaxy A56 5G');
 	await expect(sheet).toBeVisible();
 	expect(submissions).toBe(0);

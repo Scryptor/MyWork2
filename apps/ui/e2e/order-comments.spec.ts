@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { OrderCommentPage } from '$api/OrderCommentPage';
 import { createOrder, patchOrder, uniq } from './support/api';
+import { orderPanel } from './support/ui';
 
 test('a note from the panel and a reply from the card keep their authors, times and the plain comment', async ({
 	page,
@@ -11,7 +12,7 @@ test('a note from the panel and a reply from the card keep their authors, times 
 	await patchOrder(request, order.id, { internal_comment: 'Оставить в приёмке' });
 	await page.goto(`/orders?q=${encodeURIComponent(model)}&chips=all`);
 	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
-	const panel = page.getByRole('dialog', { name: new RegExp(`^№ ${order.id}(?!\\d)`) });
+	const panel = orderPanel(page, order.id);
 	const section = { name: 'Комментарии мастеров', exact: true };
 	const notes = panel.getByRole('region', section);
 	const partUrl = 'https://parts.example.test/catalog/razem';

@@ -2,14 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import type { OrderPage } from '$api/OrderPage';
 import type { ServicePoint } from '$api/ServicePoint';
 import { createOrder, uniq } from './support/api';
+import { mod, orderPanel as panelOf } from './support/ui';
 
 // The server on 4173 runs without sign-in: the shell opens straight away.
-
-/** The modifier the app reads as Mod: ⌘ where navigator.platform says Mac, Ctrl elsewhere. */
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
 
 /**
  * A barcode scanner: its keys and the final Enter as one burst of keydowns to the focused element (or
@@ -39,8 +34,6 @@ async function scan(page: Page, code: string): Promise<number> {
 
 const number = (id: number) => new RegExp(`№ ${id}(?!\\d)`);
 const paletteOf = (page: Page) => page.getByRole('dialog', { name: 'Найти или выполнить' });
-const panelOf = (page: Page, id: number) =>
-	page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 const toastsOf = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 const navOf = (page: Page) => page.getByRole('navigation', { name: 'Разделы' });
 

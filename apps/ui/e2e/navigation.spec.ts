@@ -1,9 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
+import { mod } from './support/ui';
 
 test.describe('navigation', () => {
 	test.beforeEach(async ({ page }) => {

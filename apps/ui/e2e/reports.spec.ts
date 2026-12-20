@@ -7,17 +7,10 @@ import {
 	type PlaywrightWorkerArgs
 } from '@playwright/test';
 import type { OrderReport } from '$api/OrderReport';
-import {
-	createOrder,
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	patchOrder,
-	sessionToken,
-	statusId,
-	uniq
-} from './support/api';
+import { createOrder, patchOrder, sessionToken, statusId, uniq } from './support/api';
 import { downloadName } from './support/download';
 import { adminOrigin } from './support/fresh';
+import { mod, orderPanel, signInAdmin } from './support/ui';
 
 // «Отчёты»: the orders A, Б, В of `report_sums_issued_orders` (crates/mw-core/tests/reports.rs) made through
 // the API under a brand of their own, then the screen: the tiles, the table, the grouping, the address and
@@ -27,14 +20,6 @@ const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('reports', browserName))
 });
 test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
-
-async function signIn(page: Page) {
-	await page.goto('/login');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
-	await expect(page).toHaveURL(/\/orders/);
-}
 
 function periodButton(page: Page) {
 	return page.getByRole('button', { name: /^Период/ });
@@ -127,7 +112,7 @@ async function withOrders(
 		orders: { a: number; b: number }
 	) => Promise<void>
 ) {
-	await signIn(page);
+	await signInAdmin(page);
 	const token = await sessionToken(page);
 	const api = await playwright.request.newContext({
 		baseURL: adminOrigin('reports', test.info().project.name),
@@ -244,7 +229,7 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 test('выбор дат между двумя месяцами применяется одним действием и переживает перезагрузку', async ({
 	page
 }) => {
-	await signIn(page);
+	await signInAdmin(page);
 	const original = '/reports?period=custom&from=2026-11-29&to=2026-12-05';
 	await page.goto(original);
 	const dialog = await openPeriod(page);
@@ -279,7 +264,7 @@ test('выбор дат между двумя месяцами применяе�
 test('на узком экране можно исправить дату вручную, отменить правку и применить готовый период', async ({
 	page
 }) => {
-	await signIn(page);
+	await signInAdmin(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/reports?period=custom&from=2026-02-01');
 	const dialog = await openPeriod(page);
@@ -394,7 +379,7 @@ test('the transfers tab counts a move between two points and opens the order', a
 	page,
 	playwright
 }) => {
-	await signIn(page);
+	await signInAdmin(page);
 	const token = await sessionToken(page);
 	const api = await playwright.request.newContext({
 		baseURL: adminOrigin('reports', test.info().project.name),
@@ -433,9 +418,7 @@ test('the transfers tab counts a move between two points and opens the order', a
 
 		const list = page.getByRole('table', { name: 'Перемещения' });
 		await list.getByRole('button', { name: `№ ${order.id}` }).click();
-		await expect(
-			page.getByRole('dialog', { name: new RegExp(`^№ ${order.id}(?!\\d)`) })
-		).toBeVisible();
+		await expect(orderPanel(page, order.id)).toBeVisible();
 
 		// The tab stays in the address while the panel is open.
 		await expect(page).toHaveURL(/tab=moves/);
@@ -450,7 +433,7 @@ test('the transfers tab counts a move between two points and opens the order', a
 });
 
 test('поступления обновляются после закрытия заказа', async ({ page, playwright }) => {
-	await signIn(page);
+	await signInAdmin(page);
 	const token = await sessionToken(page);
 	const api = await playwright.request.newContext({
 		baseURL: adminOrigin('reports', test.info().project.name),
@@ -472,8 +455,8 @@ test('поступления обновляются после закрытия 
 			.getByRole('cell')
 			.last();
 		await expect(total).toHaveText(money(10_000));
-		const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-		await page.keyboard.press((mac ? 'Meta' : 'Control') + '+KeyF');
+		const modifier = await mod(page);
+		await page.keyboard.press(modifier + '+KeyF');
 		const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
 		await palette.getByRole('combobox').fill(String(order.id));
 		await palette

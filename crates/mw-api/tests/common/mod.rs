@@ -19,6 +19,14 @@ use mw_domain::permission::{Permission, PermissionSet};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use tower::ServiceExt;
 
+/// Небольшое изображение 40 × 30 для тестов загрузки.
+pub fn png() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 30, 30]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
 /// Пароль всех тестовых пользователей.
 pub const TEST_PASSWORD: &str = "пароль-1234";
 
