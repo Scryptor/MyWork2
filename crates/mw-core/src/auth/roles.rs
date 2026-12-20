@@ -156,7 +156,9 @@ impl Core {
         patch: RolePatch,
     ) -> Result<Role, CoreError> {
         actor.require(Permission::UsersManage)?;
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        actor.require(Permission::UsersManage)?;
         let rows = all_roles(&tx).await?;
         let current = rows
             .iter()

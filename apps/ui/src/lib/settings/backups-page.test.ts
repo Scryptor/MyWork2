@@ -459,6 +459,15 @@ describe('what replaces the screen', () => {
 });
 
 describe('the settings of the copies', () => {
+	it('без управления пользователями показывает срок хранения без возможности изменить', async () => {
+		rights.granted = ['settings_manage'];
+		render(Page);
+		const field = await screen.findByRole('textbox', { name: 'Хранить автокопий' });
+		expect(field).toBeDisabled();
+		expect(field).toHaveValue('7');
+		expect(screen.getByRole('switch', { name: 'Делать копию каждый день' })).toBeEnabled();
+	});
+
 	it('saves the switch', async () => {
 		const user = userEvent.setup();
 		api.updateBackupSettings.mockResolvedValue({ ...settings, auto: false });

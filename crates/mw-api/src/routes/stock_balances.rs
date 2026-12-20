@@ -8,7 +8,7 @@ use crate::{
 use axum::{extract::State, http::StatusCode};
 use mw_core::{StockBalanceUpdate, StockItem, StockPointAssignment, StockTransfer};
 
-/// Установить фактический остаток и порог на одной точке.
+/// Установить фактический остаток и порог на одной точке (права `stock_edit` и `stock_view`).
 #[utoipa::path(put,path="/api/v1/stock/{id}/balance",tag="Склад",security(("bearer"=[])),
  params(("id"=i64,Path,description="Номер позиции")),request_body=StockBalanceUpdate,
  responses((status=200,description="Позиция после изменения",body=StockItem)))]
@@ -21,7 +21,7 @@ pub(super) async fn save_stock_balance(
     Ok(Json(s.core.save_stock_balance(&actor, id, cmd).await?))
 }
 
-/// Переместить количество между точками, включая остаток без точки.
+/// Переместить количество между точками, включая остаток без точки (права `stock_edit` и `stock_view`).
 #[utoipa::path(post,path="/api/v1/stock/{id}/transfer",tag="Склад",security(("bearer"=[])),
  params(("id"=i64,Path,description="Номер позиции")),request_body=StockTransfer,
  responses((status=200,description="Позиция после перемещения",body=StockItem)))]

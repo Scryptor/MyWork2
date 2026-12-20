@@ -301,12 +301,12 @@
 
 **Не менять:** остальные команды записи. Перевод всех на `begin_write_as` в эту задачу не входит.
 
-- [ ] Тесты через `cores()`: `part_type_rewrite_requires_stock_rights` в `crates/mw-core/tests/dictionary_rewrite.rs` (переименование и объединение: без прав склада — `Forbidden(StockView)`, с одним просмотром — `Forbidden(StockEdit)`, позиция не изменилась, с `in_orders = false` проходит); `stock_writes_need_stock_view` в `crates/mw-core/tests/stock_balances.rs` (пустая правка, остаток, перемещение с `from == to`); `reducing_keep_needs_users_manage` в `crates/mw-core/tests/backups.rs` (10 → 1 отказ и прежнее значение, 10 → 20 проходит, с обоими правами проходит); `revoked_cash_permission_is_rechecked_under_the_write_lock` в `crates/mw-core/tests/cash.rs` по образцу `crates/mw-core/tests/stock_entry.rs:245`.
-- [ ] Исправление. В тесте `compatibility_is_versioned_audited_and_preserved_on_restore` (`crates/mw-core/tests/stock_compatibility.rs:118`) дать `editor` ещё `StockView`.
-- [ ] Интерфейс и случаи без прав в `apps/ui/src/lib/settings/dictionaries-page.test.ts` и `apps/ui/src/lib/settings/backups-page.test.ts`.
-- [ ] Контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
-- [ ] Проверки: `cargo test -p mw-core --test dictionary_rewrite --test stock --test stock_balances --test stock_compatibility --test stock_entry --test stock_catalog --test stock_load_apply --test stock_operations --test backups --test cash --test users --test users_merge`, `cargo test -p mw-api --test stock --test stock_balances --test users --test backups`; из `apps/ui` — `npx vitest run src/lib/settings`.
-- [ ] Коммит: `Проверять права смежных действий и перечитывать их перед записью`
+- [x] Тесты через `cores()`: `part_type_rewrite_requires_stock_rights` в `crates/mw-core/tests/dictionary_rewrite.rs` (переименование и объединение: без прав склада — `Forbidden(StockView)`, с одним просмотром — `Forbidden(StockEdit)`, позиция не изменилась, с `in_orders = false` проходит); `stock_writes_need_stock_view` в `crates/mw-core/tests/stock_balances.rs` (пустая правка, остаток, перемещение с `from == to`); `reducing_keep_needs_users_manage` в `crates/mw-core/tests/backups.rs` (10 → 1 отказ и прежнее значение, 10 → 20 проходит, с обоими правами проходит); `revoked_cash_permission_is_rechecked_under_the_write_lock` в `crates/mw-core/tests/cash.rs` по образцу `crates/mw-core/tests/stock_entry.rs:245`.
+- [x] Исправление. В тесте `compatibility_is_versioned_audited_and_preserved_on_restore` (`crates/mw-core/tests/stock_compatibility.rs:118`) дать `editor` ещё `StockView`.
+- [x] Интерфейс и случаи без прав в `apps/ui/src/lib/settings/dictionaries-page.test.ts` и `apps/ui/src/lib/settings/backups-page.test.ts`.
+- [x] Контракт: `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract -- --test-threads=1`.
+- [x] Проверки: `cargo test -p mw-core --test dictionary_rewrite --test stock --test stock_balances --test stock_compatibility --test stock_entry --test stock_catalog --test stock_load_apply --test stock_operations --test backups --test cash --test users --test users_merge`, `cargo test -p mw-api --test stock --test stock_balances --test users --test backups`; из `apps/ui` — `npx vitest run src/lib/settings`.
+- [x] Коммит: `Проверять права смежных действий и перечитывать их перед записью`
 
 **Готово, когда** одинаковые по последствиям действия требуют одинаковых прав, а снятое право действует и на уже ожидающую запись.
 

@@ -89,25 +89,13 @@ impl Core {
             ),
             None => None,
         };
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        actor.require(Permission::UsersManage)?;
         let users = all_users(&tx).await?;
         let by_id: HashMap<_, _> = users.iter().map(|u| (u.id, u)).collect();
         let roles = all_roles(&tx).await?;
         let perms = role_permissions(&roles);
-        // Пока считался хэш, самого администратора могли отключить или лишить права.
-        if let Some(id) = actor.user_id() {
-            let current = by_id
-                .get(&id)
-                .filter(|u| user_signs_in(u))
-                .ok_or(CoreError::Unauthenticated)?;
-            if !perms
-                .get(&current.role_id)
-                .is_some_and(|p| p.contains(Permission::UsersManage))
-            {
-                return Err(CoreError::Forbidden(Permission::UsersManage));
-            }
-        }
-
         let checked = |id, version| {
             let u = *by_id
                 .get(&id)

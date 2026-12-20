@@ -73,7 +73,36 @@ fn needs_dummy_verify(scheme: Option<PasswordScheme>) -> bool {
     scheme != Some(PasswordScheme::Argon2)
 }
 
+/// За время ожидания писателя сотрудник мог потерять доступ или сменить роль.
+/// Новых прав поверх тех, с которыми пришёл запрос, не выдаём.
+async fn current_actor(tx: &DatabaseTransaction, actor: &Actor) -> Result<Actor, CoreError> {
+    let Some(id) = actor.user_id() else {
+        return Ok(actor.clone());
+    };
+    let user = user::Entity::find_by_id(id)
+        .filter(signs_in_condition())
+        .one(tx)
+        .await?
+        .ok_or(CoreError::Unauthenticated)?;
+    let current = current_permissions(tx, user.role_id).await?;
+    let mut permissions = PermissionSet::empty();
+    for p in actor.permissions().iter().filter(|&p| current.contains(p)) {
+        permissions.insert(p);
+    }
+    Ok(actor_for(&user, permissions))
+}
+
 impl Core {
+    /// Получает блокировку записи и перечитывает доступ сотрудника перед командой.
+    pub(crate) async fn begin_write_as(
+        &self,
+        actor: &Actor,
+    ) -> Result<(DatabaseTransaction, Actor), CoreError> {
+        let tx = self.begin_write().await?;
+        let current = current_actor(&tx, actor).await?;
+        Ok((tx, current))
+    }
+
     pub async fn login(
         &self,
         login: &str,

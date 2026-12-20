@@ -532,7 +532,7 @@ impl Core {
         Ok(item)
     }
 
-    /// Частичная правка позиции (право `stock_edit`) с проверкой версии и журналом различий.
+    /// Частичная правка позиции (права `stock_edit` и `stock_view`) с проверкой версии и журналом различий.
     pub async fn update_stock_item(
         &self,
         actor: &Actor,
@@ -541,6 +541,7 @@ impl Core {
         patch: StockItemPatch,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
+        actor.require(Permission::StockView)?;
         let tx = self.begin_write().await?;
         let (updated, changed) = self
             .update_stock_item_in(&tx, actor, id, expected_version, patch, None)

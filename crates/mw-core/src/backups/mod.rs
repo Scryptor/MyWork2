@@ -588,6 +588,9 @@ impl Core {
         let _guard = self.backup_settings_gate.lock().await;
         let data = data_dir.clone();
         let (old, new, repair) = on_disk(move || Self::apply_backup_patch(&data, patch)).await?;
+        if new.keep < old.keep {
+            actor.require(Permission::UsersManage)?;
+        }
         if repair || old != new {
             self.store_backup_settings(actor, &data_dir, &old, &new)
                 .await?;

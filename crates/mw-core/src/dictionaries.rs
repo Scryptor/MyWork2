@@ -184,6 +184,18 @@ pub(crate) fn refuse_closed(kind: DictionaryKind) -> Result<(), CoreError> {
     }
 }
 
+fn require_rewrite_access(
+    actor: &Actor,
+    kind: DictionaryKind,
+    in_orders: bool,
+) -> Result<(), CoreError> {
+    if in_orders && kind == DictionaryKind::PartType {
+        actor.require(Permission::StockView)?;
+        actor.require(Permission::StockEdit)?;
+    }
+    Ok(())
+}
+
 /// Значение должно быть заполнено, уникально и не содержать разделителей пунктов своего поля.
 fn check_value(
     kind: DictionaryKind,
@@ -418,6 +430,7 @@ impl Core {
         let tx = self.begin_write().await?;
         let (current, kind) = load_item(&tx, id).await?;
         refuse_closed(kind)?;
+        require_rewrite_access(actor, kind, req.in_orders)?;
         let rows = kind_rows(&tx, kind).await?;
         let value = check_value(kind, &req.value, &rows, Some(id))?;
         let old = current.value.clone();
@@ -523,6 +536,7 @@ impl Core {
     ) -> Result<RewriteResult, CoreError> {
         actor.require(Permission::SettingsManage)?;
         refuse_closed(kind)?;
+        require_rewrite_access(actor, kind, req.in_orders)?;
         let tx = self.begin_write().await?;
         let rows = kind_rows(&tx, kind).await?;
         let mut source_ids = req.source_ids.clone();

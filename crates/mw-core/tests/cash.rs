@@ -1243,3 +1243,47 @@ async fn cash_book_sql_totals_match_full_scan() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn revoked_cash_permission_is_rechecked_under_the_write_lock() -> Result<(), CoreError> {
+    use mw_core::{Actor, NewRole, RolePatch};
+    use mw_domain::permission::PermissionSet;
+    for t in cores().await {
+        let c = &t.core;
+        let role = c
+            .create_role(
+                &admin(),
+                NewRole {
+                    name: "Кассир".into(),
+                    permissions: PermissionSet::from_codes(["cash_view", "cash_manage"]),
+                },
+            )
+            .await?;
+        let id = common::insert_user_row(c, "operator", role.id, true).await;
+        let stale = Actor::for_tests(Some(id), "Кассир", role.permissions.clone());
+        let expense = movement("existing", 0, 200, true);
+        c.post_cash(&stale, expense.clone()).await?;
+        c.update_role(
+            &admin(),
+            role.id,
+            role.version,
+            RolePatch {
+                permissions: Some(PermissionSet::from_codes(["cash_view"])),
+                ..Default::default()
+            },
+        )
+        .await?;
+        for cmd in [expense, movement("new", 0, 100, true)] {
+            assert!(
+                matches!(
+                    c.post_cash(&stale, cmd).await,
+                    Err(CoreError::Forbidden(Permission::CashManage))
+                ),
+                "{}",
+                t.label
+            );
+        }
+        assert_eq!(c.cash_book(&admin(), &at(0)).await?.items.len(), 1);
+    }
+    Ok(())
+}

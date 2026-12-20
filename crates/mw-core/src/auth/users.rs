@@ -471,7 +471,9 @@ impl Core {
             Some(password) => Some(self.checked_hash(password).await?),
             None => None,
         };
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        actor.require(Permission::UsersManage)?;
         let users = all_users(&tx).await?;
         let current = users
             .iter()
@@ -669,7 +671,9 @@ impl Core {
         }
         let plain = password.to_owned();
         let password_hash = self.hash_gate.run(move || hash_password(&plain)).await??;
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        actor.require(Permission::UsersManage)?;
         let users = all_users(&tx).await?;
         let current =
             users

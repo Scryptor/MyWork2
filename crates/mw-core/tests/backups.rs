@@ -1464,3 +1464,32 @@ async fn a_copy_is_ready_even_if_the_audit_entry_fails() {
         assert!(before_update.join("mywork.db").is_file());
     }
 }
+
+#[tokio::test]
+async fn reducing_keep_needs_users_manage() -> Result<(), CoreError> {
+    for t in cores().await {
+        if !t.sqlite() {
+            check_refusal(&t).await;
+            continue;
+        }
+        let c = &t.core;
+        let operator = actor_with(&[Permission::SettingsManage]);
+        let patch = |keep| BackupSettingsPatch {
+            keep: Some(keep),
+            ..Default::default()
+        };
+        assert!(matches!(
+            c.update_backup_settings(&operator, patch(1)).await,
+            Err(CoreError::Forbidden(Permission::UsersManage))
+        ));
+        assert_eq!(c.backup_overview(&operator).await?.settings.keep, 10);
+        assert_eq!(count_audit(c, "backup.settings").await, 0);
+        assert_eq!(
+            c.update_backup_settings(&operator, patch(20)).await?.keep,
+            20
+        );
+        let manager = actor_with(&[Permission::SettingsManage, Permission::UsersManage]);
+        assert_eq!(c.update_backup_settings(&manager, patch(1)).await?.keep, 1);
+    }
+    Ok(())
+}

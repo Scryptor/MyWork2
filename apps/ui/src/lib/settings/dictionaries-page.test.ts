@@ -367,6 +367,51 @@ describe('shared dictionaries and stock', () => {
 			})
 		);
 	});
+	it.each(['stockEdit', 'stockView'] as const)(
+		'без %s переименовывает тип только в справочнике',
+		async (right) => {
+			rights[right] = false;
+			nav.kind = 'part_type';
+			api.dictionaryUsage.mockResolvedValue([{ id: 1, count: 3 }]);
+			const dialog = await openRename();
+			expect(dialog.queryByRole('checkbox')).toBeNull();
+			await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+			await waitFor(() =>
+				expect(api.renameDictionaryItem).toHaveBeenCalledWith(1, {
+					value: 'AlphaX',
+					in_orders: false
+				})
+			);
+			expect(screen.queryByRole('button', { name: 'Привести написание на складе' })).toBeNull();
+		}
+	);
+
+	it('без права менять позиции склада объединяет типы только в справочнике', async () => {
+		rights.stockEdit = false;
+		nav.kind = 'part_type';
+		api.listDictionary.mockResolvedValue([item(1, 'Дисплей'), item(2, 'Экран')]);
+		api.dictionaryUsage.mockResolvedValue([{ id: 1, count: 2 }]);
+		api.mergeDictionary.mockResolvedValue({ item: item(1, 'Дисплей'), records_changed: 0 });
+		render(Page);
+		await screen.findByText('в 2 позициях склада');
+		expect(screen.queryByRole('button', { name: 'Привести написание на складе' })).toBeNull();
+		for (const name of ['Дисплей', 'Экран']) {
+			await userEvent.click(screen.getByRole('checkbox', { name: `Выбрать „${name}“` }));
+		}
+		await userEvent.click(screen.getByRole('button', { name: 'Объединить выбранные' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Объединить значения' }));
+		expect(dialog.queryByRole('checkbox')).toBeNull();
+		await userEvent.click(dialog.getByRole('radio', { name: /Дисплей/ }));
+		await userEvent.click(dialog.getByRole('button', { name: 'Объединить' }));
+		await waitFor(() =>
+			expect(api.mergeDictionary).toHaveBeenCalledWith('part_type', {
+				target_id: 1,
+				source_ids: [2],
+				in_orders: false
+			})
+		);
+	});
+
 	it('without stock_edit shows the preview but cannot rewrite those positions', async () => {
 		rights.stockEdit = false;
 		const dialog = await openRename();

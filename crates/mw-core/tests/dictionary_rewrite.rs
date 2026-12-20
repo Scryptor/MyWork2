@@ -1608,3 +1608,52 @@ async fn batch_rename_preserves_validation_and_device_versions() -> Result<(), C
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn part_type_rewrite_requires_stock_rights() -> Result<(), CoreError> {
+    use Permission::{SettingsManage, StockEdit, StockView};
+    for t in cores().await {
+        let core = &t.core;
+        let kind = DictionaryKind::PartType;
+        let source = item_id(core, kind, "Дисплей").await;
+        let target = item_id(core, kind, "Аккумулятор").await;
+        let item = core
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    part_type: "Дисплей".into(),
+                    model: "А1".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for (permissions, missing) in [
+            (&[SettingsManage][..], StockView),
+            (&[SettingsManage, StockView], StockEdit),
+        ] {
+            let who = actor_with(permissions);
+            assert!(
+                matches!(core.rename_dictionary_item_everywhere(&who,source,rename("Экран",true)).await,Err(CoreError::Forbidden(p)) if p==missing)
+            );
+            assert!(
+                matches!(core.merge_dictionary_items(&who,kind,merge(target,&[source])).await,Err(CoreError::Forbidden(p)) if p==missing)
+            );
+        }
+        let editor = actor_with(&[SettingsManage]);
+        core.rename_dictionary_item_everywhere(&editor, source, rename("Экран", false))
+            .await?;
+        core.merge_dictionary_items(
+            &editor,
+            kind,
+            DictionaryMerge {
+                in_orders: false,
+                ..merge(target, &[source])
+            },
+        )
+        .await?;
+        let kept = core.get_stock_item(&admin(), item.id).await?;
+        assert_eq!(kept.part_type, "Дисплей");
+        assert_eq!(kept.version, item.version);
+    }
+    Ok(())
+}

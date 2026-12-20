@@ -163,6 +163,7 @@
 				/>
 				<TextInput
 					label={t.keep}
+					disabled={!mayChange}
 					inputmode="numeric"
 					error={screen.fieldError('keep')}
 					bind:value={() => screen.keepText(), (v) => screen.typeKeep(v)}

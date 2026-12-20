@@ -9,7 +9,6 @@ use super::{
     ENTITY, StockOffer, StockOfferLink, StockOfferPatch, read, set_offer_keys, validate_offer,
 };
 use crate::audit::{STOCK_OFFER_LINKED, STOCK_OFFER_UNLINKED};
-use crate::stock::entry::current_actor;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 async fn load(tx: &DatabaseTransaction, id: i64) -> Result<stock_offer::Model, CoreError> {
@@ -127,8 +126,7 @@ impl Core {
         actor: &Actor,
     ) -> Result<(DatabaseTransaction, Actor), CoreError> {
         require_edit(actor)?;
-        let tx = self.begin_write().await?;
-        let actor = current_actor(&tx, actor).await?;
+        let (tx, actor) = self.begin_write_as(actor).await?;
         require_edit(&actor)?;
         Ok((tx, actor))
     }

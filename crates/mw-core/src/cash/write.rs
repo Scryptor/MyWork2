@@ -339,7 +339,9 @@ impl Core {
             serde_json::to_vec(&command.operation)
                 .map_err(|e| CoreError::Internal(e.to_string()))?,
         ));
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        command.operation.authorize(actor)?;
         if let Some(old) = entry::Entity::find()
             .filter(entry::Column::RequestKey.eq(&command.request_key))
             .one(&tx)

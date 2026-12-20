@@ -115,7 +115,7 @@ async fn compatibility_is_versioned_audited_and_preserved_on_restore() -> Result
     for t in cores().await {
         let c = &t.core;
         let reader = actor_with(&[Permission::StockView]);
-        let editor = actor_with(&[Permission::StockEdit]);
+        let editor = actor_with(&[Permission::StockEdit, Permission::StockView]);
         let creator = actor_with(&[Permission::StockCreate]);
         let new = item(vec![pair("Honor", "X9")]);
         assert!(matches!(

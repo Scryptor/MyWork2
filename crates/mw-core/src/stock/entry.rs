@@ -1,11 +1,8 @@
 //! Одиночная запись и защита от повторной отправки команд склада.
 //! Проверка прежнего результата и запись нового идут под одной блокировкой.
 use chrono::NaiveDateTime;
-use mw_db::entity::{stock_entry_request as request, stock_offer, user};
-use mw_domain::permission::{
-    Permission::{StockCreate, StockView},
-    PermissionSet,
-};
+use mw_db::entity::{stock_entry_request as request, stock_offer};
+use mw_domain::permission::Permission::{StockCreate, StockView};
 use mw_domain::validation::FieldError;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, SelectExt, Set};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -14,10 +11,6 @@ use ts_rs::TS;
 use utoipa::ToSchema;
 
 use super::{NewStockItem, StockItemRef, StockOfferLink, items::insert_item};
-use crate::auth::{
-    sessions::{actor_for, current_permissions},
-    signs_in_condition,
-};
 use crate::{Actor, Core, CoreError, attachments::valid_key, import::legacy_stock_state_in};
 
 /// Версия предложения, выбранного при создании позиции.
@@ -56,28 +49,6 @@ pub struct StockEntryCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
 pub struct StockEntryResult {
     pub id: i64,
-}
-
-/// За время ожидания писателя сотрудник мог потерять доступ или сменить роль.
-/// Новых прав поверх тех, с которыми пришёл запрос, не выдаём.
-pub(super) async fn current_actor(
-    tx: &DatabaseTransaction,
-    actor: &Actor,
-) -> Result<Actor, CoreError> {
-    let Some(id) = actor.user_id() else {
-        return Ok(actor.clone());
-    };
-    let user = user::Entity::find_by_id(id)
-        .filter(signs_in_condition())
-        .one(tx)
-        .await?
-        .ok_or(CoreError::Unauthenticated)?;
-    let current = current_permissions(tx, user.role_id).await?;
-    let mut permissions = PermissionSet::empty();
-    for p in actor.permissions().iter().filter(|&p| current.contains(p)) {
-        permissions.insert(p);
-    }
-    Ok(actor_for(&user, permissions))
 }
 
 pub(super) fn check_import(
@@ -214,8 +185,9 @@ impl Core {
             request_key,
             acknowledged_import_id,
         } = cmd;
-        let tx = self.begin_write().await?;
-        let actor = current_actor(&tx, actor).await?;
+        actor.require(StockView)?;
+        actor.require(StockCreate)?;
+        let (tx, actor) = self.begin_write_as(actor).await?;
         actor.require(StockView)?;
         actor.require(StockCreate)?;
         let request = Request::new(

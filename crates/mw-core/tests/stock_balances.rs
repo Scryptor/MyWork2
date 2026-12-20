@@ -497,3 +497,54 @@ async fn empty_and_restock_belong_to_the_selected_branch_even_when_it_has_no_ite
         assert_eq!(c.search_stock(a, &filter, 10, 0).await.unwrap().total, 1);
     }
 }
+
+#[tokio::test]
+async fn stock_writes_need_stock_view() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let i = c
+            .create_stock_item(
+                &admin(),
+                NewStockItem {
+                    name: "Плата".into(),
+                    quantity: 1,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let actor = &actor_with(&[Permission::StockEdit]);
+        for result in [
+            c.update_stock_item(actor, i.id, i.version, StockItemPatch::default())
+                .await,
+            c.save_stock_balance(
+                actor,
+                i.id,
+                StockBalanceUpdate {
+                    service_point_id: 0,
+                    version: i.version,
+                    quantity: 1,
+                    restock_threshold: None,
+                },
+            )
+            .await,
+            c.transfer_stock(
+                actor,
+                i.id,
+                StockTransfer {
+                    version: i.version,
+                    from: 0,
+                    to: 0,
+                    quantity: 1,
+                },
+            )
+            .await,
+        ] {
+            assert!(
+                matches!(result, Err(CoreError::Forbidden(Permission::StockView))),
+                "{}",
+                t.label
+            );
+        }
+    }
+    Ok(())
+}

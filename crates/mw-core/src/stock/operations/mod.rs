@@ -206,7 +206,9 @@ impl Core {
         let fingerprint = hex::encode(Sha256::digest(
             serde_json::to_vec(&(id, &cmd)).map_err(|e| CoreError::Internal(e.to_string()))?,
         ));
-        let tx = self.begin_write().await?;
+        let (tx, current_actor) = self.begin_write_as(actor).await?;
+        let actor = &current_actor;
+        cmd.operation.authorize(actor)?;
         if let Some(old) = op::Entity::find()
             .filter(op::Column::RequestKey.eq(&cmd.request_key))
             .one(&tx)

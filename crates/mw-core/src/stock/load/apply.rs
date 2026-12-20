@@ -23,7 +23,7 @@ use super::{
 };
 use crate::attachments::valid_key;
 use crate::audit::{STOCK_OFFER_LINKED, write_audit_batch};
-use crate::stock::entry::{Request, check_import, current_actor};
+use crate::stock::entry::{Request, check_import};
 use crate::stock::{NewStockItem, StockOfferPatch, balances, catalog, items};
 use crate::{Actor, Core, CoreError, NewAuditEntry};
 
@@ -95,8 +95,9 @@ impl Core {
             acknowledged_import_id,
             rows,
         } = cmd;
-        let tx = self.begin_write().await?;
-        let actor = current_actor(&tx, actor).await?;
+        actor.require(StockView)?;
+        actor.require_any(&[StockCreate, StockEdit])?;
+        let (tx, actor) = self.begin_write_as(actor).await?;
         actor.require(StockView)?;
         actor.require_any(&[StockCreate, StockEdit])?;
         for choice in rows.iter().filter_map(|r| r.row.choice.as_ref()) {

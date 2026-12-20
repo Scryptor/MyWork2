@@ -419,6 +419,7 @@ impl Core {
         cmd: StockBalanceUpdate,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
+        actor.require(Permission::StockView)?;
         let p = point(cmd.service_point_id)?;
         let range = 0..=MAX_STOCK_QUANTITY;
         if !range.contains(&cmd.quantity) {
@@ -516,6 +517,7 @@ impl Core {
         cmd: StockTransfer,
     ) -> Result<StockItem, CoreError> {
         actor.require(Permission::StockEdit)?;
+        actor.require(Permission::StockView)?;
         let from = point(cmd.from)?;
         let to = point(cmd.to)?;
         if !(1..=MAX_STOCK_QUANTITY).contains(&cmd.quantity) {

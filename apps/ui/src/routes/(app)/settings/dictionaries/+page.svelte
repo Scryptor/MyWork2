@@ -46,6 +46,9 @@
 	});
 	// У статьи кассы нет ссылок на заказы. В операции остаётся её название на момент записи.
 	const cashArticle = $derived(kind === 'cash_income' || kind === 'cash_expense');
+	const canRewrite = $derived(
+		!cashArticle && (kind !== 'part_type' || (app.can('stock_view') && app.can('stock_edit')))
+	);
 	const counted = $derived<'clients' | 'stock' | 'orders'>(
 		kind === 'client_source' ? 'clients' : kind === 'part_type' ? 'stock' : 'orders'
 	);
@@ -318,7 +321,7 @@
 					{readonly}
 					onrename={(id, label) => void rename(id, label)}
 					onarchive={(id, a) => void archive(id, a)}
-					onalign={cashArticle ? undefined : (id) => void align(id)}
+					onalign={canRewrite ? (id) => void align(id) : undefined}
 					alignLabel={t.align(where)}
 					ondelete={(id) => {
 						removing = id;
@@ -344,7 +347,7 @@
 		bind:open={() => renaming !== null, (v) => !v && (renaming = null)}
 		from={renaming.from}
 		to={renaming.to}
-		where={renaming.where}
+		where={canRewrite ? renaming.where : ''}
 		stock={renaming.stock}
 		canEditStock={app.can('stock_edit')}
 		warranty={kind === 'warranty'}
@@ -356,7 +359,7 @@
 	bind:open={mergeOpen}
 	rows={picked}
 	{countLabel}
-	where={cashArticle ? null : where}
+	where={canRewrite ? where : null}
 	warranty={kind === 'warranty'}
 	onconfirm={merge}
 />
