@@ -9,8 +9,10 @@ pub(crate) struct PhoneSplit {
     pub phones: Vec<ClientPhone>,
     /// Текст без цифр (например «нет телефона»).
     pub text_without_number: String,
-    /// Номера необычной длины (они всё равно в `phones`).
+    /// Необычные группы цифр для отчёта, включая попавшие в заметку.
     pub unusual: Vec<String>,
+    /// Группы, чей ключ занят другим номером. Они попадут в заметку клиента.
+    pub clashing: Vec<String>,
     /// Из поля получилось не ровно один номер или есть пометка.
     pub reshaped: bool,
 }
@@ -28,6 +30,7 @@ pub(crate) fn split_phones(raw: &str) -> PhoneSplit {
         phones: Vec::new(),
         text_without_number: String::new(),
         unusual: Vec::new(),
+        clashing: Vec::new(),
         reshaped: false,
     };
     let mut last: Option<usize> = None;
@@ -36,7 +39,7 @@ pub(crate) fn split_phones(raw: &str) -> PhoneSplit {
         match token {
             Token::Digits(digits) => {
                 for number in classify(&digits, &mut out.unusual) {
-                    last = Some(add_phone(&mut out.phones, number));
+                    last = Some(add_phone(&mut out, number));
                 }
             }
             Token::Word(word) => {
@@ -71,17 +74,32 @@ fn append_note(note: &mut String, word: &str) {
     note.push_str(word);
 }
 
-/// Добавляет номер; дубль по `phone_key` не добавляется. Возвращает индекс номера.
-fn add_phone(phones: &mut Vec<ClientPhone>, number: String) -> usize {
+/// Один номер на ключ. Если последние десять цифр совпали, оставляем
+/// распознанный номер с пометкой, а лишние цифры сохраняем для заметки.
+fn add_phone(out: &mut PhoneSplit, number: String) -> usize {
     let key = phone_key(&number);
-    if let Some(i) = phones.iter().position(|p| phone_key(&p.phone) == key) {
+    if let Some(i) = out.phones.iter().position(|p| phone_key(&p.phone) == key) {
+        let current = &mut out.phones[i].phone;
+        if *current == number {
+            return i;
+        }
+        let extra = if out.unusual.contains(&number) {
+            number
+        } else if out.unusual.contains(current) {
+            std::mem::replace(current, number)
+        } else {
+            return i;
+        };
+        if !out.clashing.contains(&extra) {
+            out.clashing.push(extra);
+        }
         return i;
     }
-    phones.push(ClientPhone {
+    out.phones.push(ClientPhone {
         phone: number,
         note: String::new(),
     });
-    phones.len() - 1
+    out.phones.len() - 1
 }
 
 /// Делит строку на группы цифр и слова. Разделители и прочие знаки закрывают группу.
@@ -124,8 +142,31 @@ fn starts_7_or_8(digits: &str) -> bool {
     digits.starts_with('7') || digits.starts_with('8')
 }
 
+/// Пробелы между номерами в MyWork 2 могли исчезнуть. Разделяем только
+/// целую цепочку полных номеров с подходящими начальными цифрами.
+fn full_numbers(mut digits: &str) -> Option<Vec<String>> {
+    if digits.len() < 20 {
+        return None;
+    }
+    let mut numbers = Vec::new();
+    while !digits.is_empty() {
+        let len = match digits.as_bytes() {
+            [b'7' | b'8', b'3' | b'4' | b'7' | b'8' | b'9', ..] => 11,
+            [b'9', ..] => 10,
+            _ => return None,
+        };
+        let (number, rest) = digits.split_at_checked(len)?;
+        numbers.push(number.to_owned());
+        digits = rest;
+    }
+    Some(numbers)
+}
+
 /// Делит группу цифр на номера по их числу.
 fn classify(digits: &str, unusual: &mut Vec<String>) -> Vec<String> {
+    if let Some(numbers) = full_numbers(digits) {
+        return numbers;
+    }
     let numbers: Vec<String> = match digits.len() {
         11 if starts_7_or_8(digits) => vec![digits.to_owned()],
         10 | 5..=7 => vec![digits.to_owned()],
@@ -137,7 +178,9 @@ fn classify(digits: &str, unusual: &mut Vec<String>) -> Vec<String> {
         }
         17 if starts_7_or_8(&digits[6..]) => vec![digits[..6].to_owned(), digits[6..].to_owned()],
         _ => {
-            unusual.push(digits.to_owned());
+            if !unusual.iter().any(|value| value == digits) {
+                unusual.push(digits.to_owned());
+            }
             vec![digits.to_owned()]
         }
     };
@@ -169,6 +212,40 @@ mod tests {
         );
         assert_eq!(nums(&split_phones("9211234567")), [("9211234567", "")]);
         assert!(split_phones("89211234567").unusual.is_empty());
+    }
+
+    #[test]
+    fn full_numbers_glued_without_separator() {
+        for (raw, expected) in [
+            ("92112345679117654321", vec!["9211234567", "9117654321"]),
+            ("921123456789117654321", vec!["9211234567", "89117654321"]),
+            ("891176543219211234567", vec!["89117654321", "9211234567"]),
+            (
+                "891176543217921123456784951234567",
+                vec!["89117654321", "79211234567", "84951234567"],
+            ),
+            (
+                "89211234567,891176543219211234567",
+                vec!["89211234567", "89117654321"],
+            ),
+        ] {
+            let split = split_phones(raw);
+            assert_eq!(
+                split
+                    .phones
+                    .iter()
+                    .map(|p| p.phone.as_str())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{raw}"
+            );
+            assert!(split.unusual.is_empty() && split.reshaped, "{raw}");
+        }
+        for raw in ["37529123456789", "812123456789211234567"] {
+            let split = split_phones(raw);
+            assert_eq!(nums(&split), [(raw, "")]);
+            assert_eq!(split.unusual, [raw]);
+        }
     }
 
     #[test]

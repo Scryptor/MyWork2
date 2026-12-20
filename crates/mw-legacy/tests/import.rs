@@ -250,6 +250,15 @@ async fn v32_files_and_warnings_round_trip() -> Res {
             ),
             (1, 2)
         );
+        for phone in ["+7 921 123-45-67", "8 911 765-43-21"] {
+            assert!(
+                t.core
+                    .find_clients_by_phone(&admin(), phone)
+                    .await?
+                    .iter()
+                    .any(|client| client.id == 2)
+            );
+        }
         assert_eq!(
             legacy_target(&t.core, "ClientFiles", "1/1/photo.jpg").await,
             Some(("orders".to_owned(), 1))

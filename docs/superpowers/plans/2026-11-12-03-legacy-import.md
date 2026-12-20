@@ -1030,9 +1030,10 @@ fn scan_finds_files_case_insensitively() {
     - `true`: «1», «true», «да», «yes», «checked», «заказать»;
     - `false`: «», «0», «-1», «false», «нет», «no», «unchecked»;
     - иначе `None`.
-  - `pub(crate) struct PhoneSplit { pub phones: Vec<ClientPhone>, pub text_without_number: String, pub unusual: Vec<String>, pub reshaped: bool }` и `pub(crate) fn split_phones(raw: &str) -> PhoneSplit`.
+  - `pub(crate) struct PhoneSplit { pub phones: Vec<ClientPhone>, pub text_without_number: String, pub unusual: Vec<String>, pub clashing: Vec<String>, pub reshaped: bool }` и `pub(crate) fn split_phones(raw: &str) -> PhoneSplit`.
     - Группы цифр: последовательности из цифр, пробелов и `+-().`. Слова — буквы. Разделители — `, ; / \ |` и перевод строки.
-    - Классификация группы по числу цифр:
+    - Сначала проверяется вся группа слева направо. Номер с 9 занимает 10 цифр, с 7 или 8 — 11, если следующая цифра 3, 4, 7, 8 или 9. Принимается цепочка из двух и более номеров без остатка.
+    - Если цепочки нет, действуют прежние правила по числу цифр.
       - 11, начинается с 7 или 8 — один номер;
       - 10 и 5–7 — один номер;
       - 22, обе половины начинаются с 7 или 8 — два номера по 11;
@@ -1040,7 +1041,7 @@ fn scan_finds_files_case_insensitively() {
       - иначе — один номер в `unusual`.
     - Слова «или», «и», «либо», «тел», «т» связывают номера и отбрасываются. Остальные слова — пометка ближайшего номера слева, а если слева нет номера — справа. Скобки вокруг пометки убираются.
     - «-», «?» и пустая строка — нет номеров. Текст без цифр → `text_without_number`.
-    - Дубли по `phone_key` отбрасываются.
+    - Дубли по `phone_key` отбрасываются. Если неразобранная группа цифр совпала по ключу с другим номером, в списке остаётся распознанный номер с пометкой. Группа попадает в `clashing`, в заметку «Ещё телефоны» и в отчёт. При восстановлении клиентов из заказов объединение учитывает и эти группы.
     - `reshaped` — номеров не один или есть пометка.
   - `pub(crate) enum StateEvent { Status(String), Master(String), FlagSet(String), FlagCleared(String), Message(String), Other(String) }`, `pub(crate) struct StatesRow { pub at: DateValue, pub event: StateEvent }` и `pub(crate) fn read_states_row(state: &str, date: &str) -> StatesRow`. Ориентация строки:
     - `state` разбирается как дата → дата из `state`, текст из `date`;

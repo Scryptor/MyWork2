@@ -45,7 +45,7 @@ fn build_client(w: &mut Warnings, id: i64, raw: &Raw, created_at: NaiveDateTime)
     let push = |w: &mut Warnings, code, value: &str, message: &str| {
         w.push(code, raw.source, raw.key, "Phone", value, message);
     };
-    let mut unusual = split.unusual.clone();
+    let mut unusual = split.unusual;
     let mut phones = split.phones;
     let mut notes: Vec<String> = Vec::new();
     if !raw.note.trim().is_empty() {
@@ -60,13 +60,18 @@ fn build_client(w: &mut Warnings, id: i64, raw: &Raw, created_at: NaiveDateTime)
         );
         notes.push(format!("Телефон: {}", split.text_without_number));
     }
+    let mut extra = split.clashing;
     if phones.len() > MAX_CLIENT_PHONES {
-        let extra: Vec<String> = phones
-            .drain(MAX_CLIENT_PHONES..)
-            .map(|p| normalize_phone(&p.phone))
-            .collect();
+        for phone in phones.drain(MAX_CLIENT_PHONES..) {
+            let number = normalize_phone(&phone.phone);
+            if !unusual.contains(&number) {
+                unusual.push(number.clone());
+            }
+            extra.push(number);
+        }
+    }
+    if !extra.is_empty() {
         notes.push(format!("Ещё телефоны: {}", extra.join(", ")));
-        unusual.extend(extra);
     }
     if !unusual.is_empty() {
         push(
@@ -124,10 +129,11 @@ fn phone_keys(phones: &[ClientPhone]) -> String {
 fn merge_key(fio: &str, phone_field: &str) -> String {
     let split = split_phones(phone_field);
     format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         normalize_search(fio.trim()),
         phone_keys(&split.phones),
-        normalize_search(&split.text_without_number)
+        normalize_search(&split.text_without_number),
+        split.clashing.join(",")
     )
 }
 

@@ -642,6 +642,38 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
+    async fn a_glued_group_with_a_taken_key_goes_to_the_note() {
+        let c = crate::test_support::conversion_with_sql(V32, &[
+            "UPDATE ClientsMap SET Phone = '89211234567,10009211234567' WHERE id = 1",
+            "UPDATE ClientsMap SET Phone = '10009211234567,89211234567жена' WHERE id = 2",
+            "UPDATE Catalog SET ClientId = '', surname = 'КЛИЕНТ', phone = '89211234567' WHERE id = 3",
+            "UPDATE Catalog SET ClientId = '', surname = 'КЛИЕНТ', phone = '89211234567,10009211234567' WHERE id = 4",
+        ]).await;
+        for id in [1, 2] {
+            let value = client(&c.bundle, id);
+            assert_eq!(value.phones.len(), 1);
+            assert_eq!(value.phones[0].phone, "89211234567");
+            assert!(value.note.contains("Ещё телефоны: 10009211234567"));
+            let warnings: Vec<_> = c
+                .warnings
+                .list()
+                .iter()
+                .filter(|w| {
+                    w.source == "ClientsMap"
+                        && w.key == id.to_string()
+                        && w.code == WarningCode::PhoneUnusual
+                })
+                .collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].value, "10009211234567");
+        }
+        assert_eq!(client(&c.bundle, 2).phones[0].note, "жена");
+        let (one, two) = (order(&c.bundle, 3).client_id, order(&c.bundle, 4).client_id);
+        assert_ne!(one, two);
+        assert!(client(&c.bundle, two).note.contains("10009211234567"));
+    }
+
+    #[tokio::test]
     async fn v32_bundle_matches_the_fixture() {
         let c = conversion_of(V32).await;
         let b = &c.bundle;
@@ -718,6 +750,13 @@ mod tests {
             [
                 ("89211234567".into(), String::new()),
                 ("89117654321".into(), String::new())
+            ]
+        );
+        assert_eq!(
+            ph(2),
+            [
+                ("89211234567".into(), String::new()),
+                ("9117654321".into(), String::new())
             ]
         );
         assert_eq!(ph(3), [("89211234567".into(), "жена".to_owned())]);
