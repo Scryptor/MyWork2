@@ -25,8 +25,8 @@ pub fn create_import_admin(login: &str) -> Result<String, String> {
 }
 
 fn check_local(data: &Path) -> Result<(), String> {
-    if !crate::recovery::local_only(data) {
-        return Err("Проверьте настройки сети и завершите восстановление из копии. Команда доступна только в локальном режиме, без хоста и подключения к мастерской.".into());
+    if !crate::recovery::own_database(data) {
+        return Err("Команда доступна на компьютере с базой мастерской. Проверьте настройки сети и завершите восстановление из копии.".into());
     }
     Ok(())
 }
@@ -86,4 +86,38 @@ async fn create_in(data: &Path, path: &Path, login: &str) -> Result<String, Stri
         .await
         .map_err(|_| "Не удалось закрыть базу. Проверьте результат при входе в MyWork")?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mw_core::backups::{RESTORE_MARKER, RESTORE_STAGING};
+    use std::fs;
+
+    #[test]
+    fn recovery_allows_host_but_not_client_or_pending_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let settings = data.join("network.json");
+        check_local(data).unwrap();
+        fs::write(&settings, r#"{"host":8443}"#).unwrap();
+        check_local(data).unwrap();
+        assert!(!crate::recovery::local_only(data));
+        let pin = "A".repeat(64);
+        let client = serde_json::json!({
+            "peer": {"address":"192.168.10.2:8443","pin":pin},
+            "pins": {"192.168.10.2:8443":pin}
+        });
+        fs::write(&settings, client.to_string()).unwrap();
+        assert!(crate::network::Settings::read(data).unwrap().peer.is_some());
+        assert!(check_local(data).is_err());
+        fs::write(&settings, "{").unwrap();
+        assert!(check_local(data).is_err());
+        fs::write(&settings, r#"{"host":8443}"#).unwrap();
+        for marker in [RESTORE_MARKER, RESTORE_STAGING] {
+            fs::write(data.join(marker), []).unwrap();
+            assert!(check_local(data).is_err());
+            fs::remove_file(data.join(marker)).unwrap();
+        }
+    }
 }

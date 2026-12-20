@@ -202,10 +202,10 @@
 
 **Не менять:** `local_only` и выбор копии при запуске, их закрепляет тест `recovery_is_only_offered_for_a_local_database_startup_failure`.
 
-- [ ] Тест: `admin.rs`, новый модуль тестов, `recovery_allows_host_but_not_client_or_pending_restore` — `network.json` с `{"host":8443}` и пустая папка проходят `check_local`; корректный `peer` с записью в `pins`, повреждённый `network.json` и `RESTORE_MARKER` — нет. До исправления первый случай — ошибка.
-- [ ] Исправление кода, README и подсказки.
-- [ ] Проверки: из `apps/desktop/src-tauri` — `cargo test admin`, `cargo test recovery`; из `apps/ui` — `npm run check`.
-- [ ] Коммит: `Разрешить восстановление администратора при включённом режиме хоста`
+- [x] Тест: `admin.rs`, новый модуль тестов, `recovery_allows_host_but_not_client_or_pending_restore` — `network.json` с `{"host":8443}` и пустая папка проходят `check_local`; корректный `peer` с записью в `pins`, повреждённый `network.json` и `RESTORE_MARKER` — нет. До исправления первый случай — ошибка.
+- [x] Исправление кода, README и подсказки.
+- [x] Проверки: из `apps/desktop/src-tauri` — `cargo test admin`, `cargo test recovery`; из `apps/ui` — `npm run check`.
+- [x] Коммит: `Разрешить восстановление администратора при включённом режиме хоста`
 
 **Готово, когда** на закрытой программе с включённым хостом команда доходит до запроса пароля, а на рабочем месте отказывает.
 

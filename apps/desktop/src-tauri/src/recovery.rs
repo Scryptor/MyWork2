@@ -15,11 +15,19 @@ pub(super) fn can_offer(data: &Path, error: &ServerError) -> bool {
 }
 
 pub(super) fn local_only(data: &Path) -> bool {
-    Settings::read(data).is_ok_and(|settings| settings.is_local())
-        && [RESTORE_MARKER, RESTORE_STAGING].iter().all(|name| {
-            std::fs::symlink_metadata(data.join(name))
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        })
+    Settings::read(data).is_ok_and(|settings| settings.is_local()) && no_restore_pending(data)
+}
+
+/// Команда администратора работает под замком папки, без запуска сетевого хоста.
+pub(super) fn own_database(data: &Path) -> bool {
+    Settings::read(data).is_ok_and(|settings| settings.peer.is_none()) && no_restore_pending(data)
+}
+
+fn no_restore_pending(data: &Path) -> bool {
+    [RESTORE_MARKER, RESTORE_STAGING].iter().all(|name| {
+        std::fs::symlink_metadata(data.join(name))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 /// В этот момент приложение уже держит замок папки данных. У команды нет входа из WebView.
