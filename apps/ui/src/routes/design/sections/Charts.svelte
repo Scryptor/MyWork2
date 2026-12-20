@@ -1,24 +1,13 @@
 <script lang="ts">
 	import { formatMoney } from '#lib/format/money.js';
-	import { Chart, DateRangePicker, PeriodPicker } from '#lib/ui/index.js';
-	import { periodRange, type PeriodKind } from '#lib/ui/period.js';
+	import { Chart, DateRangePicker } from '#lib/ui/index.js';
+	import type { PeriodKind } from '#lib/ui/period.js';
 
 	let reportPeriod = $state<{ kind: PeriodKind; from: string | null; to: string | null }>({
 		kind: 'month',
 		from: null,
 		to: null
 	});
-
-	let kind = $state<PeriodKind>('month');
-	let from = $state<string | null>(null);
-	let to = $state<string | null>(null);
-	const range = $derived(kind === 'custom' ? [from, to] : periodRange(kind, '2026-11-25'));
-
-	function change(k: PeriodKind, f: string | null, t: string | null) {
-		kind = k;
-		from = f;
-		to = t;
-	}
 </script>
 
 <h3>Столбики и линия</h3>
@@ -63,21 +52,9 @@
 	horizontal
 	height={220}
 />
-<h3>Выбор периода</h3>
-<PeriodPicker {kind} {from} {to} onchange={change} />
-<p class="range" data-testid="period-range">
-	{range[0] ?? '…'} — {range[1] ?? '…'}
-</p>
-
 <h3>Выбор диапазона дат</h3>
 <DateRangePicker
 	{...reportPeriod}
 	today="2026-11-25"
 	onchange={(kind, from, to) => (reportPeriod = { kind, from, to })}
 />
-
-<style>
-	.range {
-		color: var(--text-2);
-	}
-</style>

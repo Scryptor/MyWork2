@@ -17,8 +17,6 @@ export interface OrderSearch {
 	/** «Пример» and what was found. */
 	readonly items: { value: string; hint?: string }[];
 	setText(text: string): void;
-	/** Every label offered so far, each once; the sample first. */
-	readonly offered: readonly string[];
 	/** An item chosen by its label. */
 	pick(label: string): void;
 	/** Left with a search that picked nothing: the field shows the order chosen again. */
@@ -82,9 +80,6 @@ export function createOrderSearch(o: {
 				{ value: o.sample, hint: o.sampleHint },
 				...found.map((c) => ({ value: c.label, hint: c.hint }))
 			];
-		},
-		get offered() {
-			return known.map(([label]) => label);
 		},
 		setText,
 		pick(label) {

@@ -25,7 +25,7 @@
 	import SortableList from '#lib/ui/SortableList.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { BLOCK_TYPES, newBlock } from './defaults.js';
-	import { blockLabel, type Selection, type TemplateEditor } from './editor.svelte.js';
+	import { blockLabel, type TemplateEditor } from './editor.svelte.js';
 	import { createBlockKeys } from './keys.js';
 	import {
 		blockAt,
@@ -42,7 +42,8 @@
 		selectionAfterDuplicate,
 		selectionAfterRemove,
 		type BlockPath,
-		type Container
+		type Container,
+		type Selection
 	} from './ops.js';
 
 	let { editor }: { editor: TemplateEditor } = $props();

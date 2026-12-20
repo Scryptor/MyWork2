@@ -132,10 +132,10 @@ export function flatten(
 }
 
 /** What is chosen in the list of blocks: the page or a block. */
-export type Choice = BlockPath | 'page';
+export type Selection = BlockPath | 'page';
 
 /** The chosen item after the block at `at` is gone: the neighbours after it move up. */
-export function selectionAfterRemove(sel: Choice, at: BlockPath): Choice {
+export function selectionAfterRemove(sel: Selection, at: BlockPath): Selection {
 	if (sel === 'page') return sel;
 	const depth = at.length - 1;
 	const container = (p: BlockPath) => p.slice(0, depth).join('.');
@@ -151,7 +151,7 @@ export const selectionAfterDuplicate = (path: BlockPath): BlockPath =>
 	path.map((n, k) => (k === path.length - 1 ? n + 1 : n));
 
 /** Where a new block goes: after the chosen one, in its column unless it is columns itself. */
-export function placeForNew(t: Template, sel: Choice, type: Block['body']['type']): BlockPath {
+export function placeForNew(t: Template, sel: Selection, type: Block['body']['type']): BlockPath {
 	if (sel === 'page') return [t.blocks.length];
 	if (sel.length === 3 && type !== 'columns') return [sel[0]!, sel[1]!, sel[2]! + 1];
 	return [sel[0]! + 1];
@@ -182,7 +182,7 @@ export function intoColumnTargets(
  */
 export function insertTextBlock(
 	t: Template,
-	sel: Choice,
+	sel: Selection,
 	text: string
 ): { template: Template; at: BlockPath } {
 	const block = newBlock('text');

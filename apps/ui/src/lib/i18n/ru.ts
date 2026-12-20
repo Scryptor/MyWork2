@@ -562,7 +562,6 @@ export const ru = {
 				? 'Допустимое количество — ' + min
 				: 'Введите целое число от ' + min + ' до ' + max,
 		moneyError: 'Введите сумму, например 6 500',
-		custom: '+ своё',
 		select: 'Выберите',
 		openCalendar: 'Открыть календарь',
 		time: 'Время',
@@ -1007,7 +1006,6 @@ export const ru = {
 			item: 'Позиция',
 			itemPlaceholder: 'Найти позицию',
 			itemUnplaced: (n: number) => `не разложено ${n}`,
-			itemNone: 'Нечего класть: у всех найденных позиций всё разложено',
 			quantity: 'Количество',
 			putTitle: 'Положить в ячейку',
 			moveTitle: 'Переложить в другую ячейку',
@@ -1025,7 +1023,6 @@ export const ru = {
 			failed: (message: string) => `Не удалось изменить места: ${message}`,
 			searchFailed: 'Не удалось найти позиции',
 			label: (action: string, code: string) => `${action} (${code})`,
-			searchLabel: 'Место',
 			textSearch: 'Искать как текст',
 			placeLine: (code: string) => `Место ${code}`
 		},
@@ -1680,7 +1677,6 @@ export const ru = {
 		pastTotal: (orders: string) => `Всего ${orders}`,
 		seenSerial: 'Этот IMEI уже был',
 		received: (date: string) => `принят ${date}`,
-		inService: 'ещё в сервисе',
 		issued: (date: string) => `выдан ${date}`,
 		warrantyUntil: (date: string) => `на гарантии до ${date}`,
 		cancel: 'Отмена',
@@ -1731,7 +1727,6 @@ export const ru = {
 		noItem: 'позиции на складе нет',
 		add: 'Добавить со склада',
 		giveBack: 'Вернуть на склад',
-		giveBackLabel: (name: string) => `Вернуть на склад: ${name}`,
 		giveBackTitle: 'Вернуть на склад?',
 		giveBackText: (name: string, quantity: number) => `Вернуть «${name}» × ${quantity} на склад?`,
 		giveBackNoItem: (name: string, quantity: number) =>
@@ -2033,11 +2028,6 @@ export const ru = {
 		source: 'Источник',
 		anySource: 'Любой',
 		groupBy: 'Группировать',
-		groupByMaster: 'По мастерам',
-		groupByPoint: 'По точкам',
-		groupByType: 'По типам',
-		groupByBrand: 'По брендам',
-		groupBySource: 'По источникам',
 		toExcel: 'В Excel',
 		exporting: 'Готовим файл…',
 		exportFailed: 'Не удалось выгрузить отчёт',
@@ -3935,7 +3925,6 @@ export const ru = {
 		photoZone: 'Область для фото',
 		uploading: 'Загружаю…',
 		takeWithCamera: 'Снять камерой',
-		addFile: 'Добавить файл',
 		/** Over the limit of one adding. */
 		tooManyPhotos: 'Можно добавить не больше 10 фото за раз',
 		uploadOffline: (name: string) => `Не удалось загрузить ${name}: нет связи с сервером`,
@@ -4366,7 +4355,6 @@ export const ru = {
 				addressFailed: 'Не удалось проверить адрес компьютера',
 				connectFailed: 'Не удалось подключиться к мастерской',
 				leaveFailed: 'Не удалось отключиться от мастерской',
-				requestFailed: 'Ошибка запроса к серверу',
 				serverInfo: 'Запрос сведений о сервере'
 			},
 			phone: {

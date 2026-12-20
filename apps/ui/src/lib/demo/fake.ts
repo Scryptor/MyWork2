@@ -232,49 +232,6 @@ const DEVICES: readonly DeviceKind[] = [
 	}
 ];
 
-/** Dictionaries of a demo service: the defaults of a new database plus the demo masters. */
-export function makeDictionaries(): Record<
-	| 'device_type'
-	| 'brand'
-	| 'malfunction'
-	| 'completeness'
-	| 'condition'
-	| 'master'
-	| 'warranty'
-	| 'source',
-	string[]
-> {
-	return {
-		device_type: DEVICES.map((d) => d.type),
-		brand: [
-			'Apple',
-			'Samsung',
-			'Xiaomi',
-			'Huawei',
-			'Honor',
-			'Realme',
-			'Lenovo',
-			'Asus',
-			'HP',
-			'Sony'
-		],
-		malfunction: [...MALFUNCTIONS],
-		completeness: [
-			'Устройство',
-			'Чехол',
-			'Зарядка',
-			'Кабель',
-			'Сим-карта',
-			'Карта памяти',
-			'Коробка'
-		],
-		condition: ['Без видимых повреждений', 'Царапины', 'Сколы', 'Трещина экрана', 'Следы влаги'],
-		master: [...MASTERS],
-		warranty: ['Без гарантии', '14 дней', '30 дней', '90 дней', '6 месяцев', '1 год'],
-		source: ['Интернет', 'Рекомендация', 'Вывеска', 'Повторно', 'Объявление']
-	};
-}
-
 type Rng = () => number;
 
 /** mulberry32: small, fast and the same on every machine. */

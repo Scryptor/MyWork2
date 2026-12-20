@@ -21,7 +21,7 @@ import { formatMm } from '#lib/print/settings.svelte.js';
 import { sameValue } from '#lib/orders/merge.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createHistory } from './history.svelte.js';
-import { blockAt, type BlockPath } from './ops.js';
+import { blockAt, type BlockPath, type Selection } from './ops.js';
 import { linkName, qrSource } from './qr.js';
 
 const t = ru.templates;
@@ -39,9 +39,6 @@ export interface TemplateEditorOptions {
 	api?: TemplateEditorApi;
 	delayMs?: number;
 }
-
-/** What is chosen in the list of blocks: the page or a block. */
-export type Selection = BlockPath | 'page';
 
 export interface TemplateEditor {
 	readonly kind: DocumentKind;

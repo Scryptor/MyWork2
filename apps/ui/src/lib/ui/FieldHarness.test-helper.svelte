@@ -19,7 +19,6 @@
 		selected = [],
 		options = [],
 		checked = false,
-		oncreate,
 		onwrite
 	}: {
 		kind: 'money' | 'phone' | 'date' | 'chips' | 'switch' | 'quantity';
@@ -34,7 +33,6 @@
 		selected?: string[];
 		options?: string[];
 		checked?: boolean;
-		oncreate?: (v: string) => void;
 		/** Every write of the field into its bound value. */
 		onwrite?: (v: unknown) => void;
 	} = $props();
@@ -110,7 +108,7 @@
 	<output data-testid="out">{JSON.stringify(d)}</output>
 	<output data-testid="invalid">{invalid}</output>
 {:else if kind === 'chips'}
-	<ChipGroup bind:selected={s} {options} label="Комплектность" allowCustom {oncreate} />
+	<ChipGroup bind:selected={s} {options} label="Комплектность" />
 	<output data-testid="out">{JSON.stringify(s)}</output>
 {:else}
 	<Switch bind:checked={c} label="Включено" />

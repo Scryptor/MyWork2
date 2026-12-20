@@ -333,7 +333,6 @@
 	bind:selected={kitReception}
 	options={KIT}
 	label="Комплектность"
-	allowCustom
 	help="У ряда кнопок нет видимого заголовка: значок подсказки стоит в конце ряда."
 />
 <p class="muted">Выбрано: {kit.join(', ') || 'ничего'}</p>

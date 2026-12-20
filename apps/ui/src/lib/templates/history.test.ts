@@ -71,14 +71,6 @@ describe('createHistory', () => {
 		expect(h.undo()).toBe(0);
 	});
 
-	it('reset starts over', () => {
-		const h = createHistory(0);
-		h.push(1);
-		h.reset(5);
-		expect(h.current).toBe(5);
-		expect([h.canUndo, h.canRedo]).toEqual([false, false]);
-	});
-
 	it('a push exactly mergeMs after the last one still merges, one millisecond later it does not', () => {
 		const at = (gap: number) => {
 			const h = createHistory<number>(0, { mergeMs: 1000 });

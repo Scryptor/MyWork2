@@ -433,7 +433,7 @@ createOpenOrder(opts: {
 **Решение.** Удалить:
 
 1. В `ChipGroup` — `allowCustom`, `customLabel`, `oncreate`, поле ввода, `extra`, `commit` и их стили. Свои значения добавляет `MultiCombobox`. Убрать эти параметры из витрины и `FieldHarness.test-helper.svelte`, два теста из `ChipGroup.test.ts`, строку `ru.fields.custom`.
-2. `PeriodPicker.svelte`, `PeriodPicker.test.ts`, `Divider.svelte`, их экспорт и примеры, строки `ru.period.from` и `ru.period.to`. Рабочий выбор периода — `DateRangePicker`. Модуль `period.ts` и остальные строки `ru.period` оставить. В таблице компонентов `docs/superpowers/specs/2026-11-15-ui-design-system-design.md` убрать `Divider` и «+ своё» у `ChipGroup`.
+2. `PeriodPicker.svelte`, `PeriodPicker.test.ts`, `Divider.svelte`, их экспорт и примеры. Модуль `period.ts` и строки `ru.period` оставить. Проверка показала, что `DateRangePicker` использует и подписи полей `from` и `to`. В таблице компонентов `docs/superpowers/specs/2026-11-15-ui-design-system-design.md` убрать `Divider` и «+ своё» у `ChipGroup`.
 3. Регистрацию отмены в `(app)/+layout.svelte` и метод `undo.run`. Остаётся `toast.undoLast` в `Toaster`: он работает и на `/design`. `undo.push`, список `entries` и сообщение об ошибке отмены сохранить. Регистрацию в `TemplateEditor.svelte` не менять.
 4. В `intake/draft.ts` — `serialHits`, `warrantyUntil`, `underWarranty`, `asMillis`, `daysIn`, их тесты и лишние импорты. У `readText`, `readList`, `readMoney` убрать `export`. В `docs/superpowers/plans/TODO.md` пункт о `warrantyUntil` направить на расчёт сервера в `crates/mw-core/src/orders/devices/read.rs`.
 5. `makeDictionaries` с тестом. `DEVICES`, `MALFUNCTIONS` и `MASTERS` нужны `makeOrders`.
@@ -443,7 +443,7 @@ createOpenOrder(opts: {
 - [x] Тест в `apps/ui/src/lib/app/undo.test.ts`: после `undo.push` вызов `toast.undoLast()` выполняет действие один раз, повторный возвращает `false`, при отказе видна ошибка. В `undo.test.ts` и `orders/actions.test.ts` заменить `undo.run()` на `toast.undoLast()` и дождаться результата через `vi.waitFor`.
 - [x] Тест в `apps/ui/src/lib/ui/toast/Toaster.test.ts`: Ctrl/⌘+Z вне поля отменяет последнее действие один раз.
 - [x] Пункты 3 и 4. Коммит: `Оставить одну отмену последнего действия и убрать старый расчёт гарантии`
-- [ ] Пункты 1, 2, 5–7. Коммит: `Удалить неиспользуемые компоненты и тексты интерфейса`
+- [x] Пункты 1, 2, 5–7. Коммит: `Удалить неиспользуемые компоненты и тексты интерфейса`
 - [ ] Проверки: `npm run check`, `npx vitest run src/lib/app src/lib/ui src/lib/intake src/lib/orders src/lib/templates src/lib/demo`, `npx playwright test basics fields layers template-editor`.
 
 **Готово, когда** поиск удалённых имён по `apps/ui/src` ничего не находит, а проверка типов проходит.

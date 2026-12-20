@@ -47,11 +47,6 @@ export function createHistory<T>(initial: T, opts: { limit?: number; mergeMs?: n
 			lastKey = undefined;
 			index += 1;
 			return entries[index];
-		},
-		reset(to: T): void {
-			entries = [to];
-			index = 0;
-			lastKey = undefined;
 		}
 	};
 }

@@ -13,7 +13,6 @@
 		Callout,
 		Card,
 		Disclosure,
-		Divider,
 		EmptyState,
 		FieldDispute,
 		FlagIcons,
@@ -78,7 +77,6 @@
 	<Kbd shortcut={workspaceKeys.value.find} />
 	<Spinner />
 	<Skeleton width="8rem" />
-	<Divider vertical />
 </div>
 
 <h3>InsertChip</h3>

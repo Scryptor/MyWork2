@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatRelative } from '#lib/format/date.js';
-import {
-	DEMO_NOW,
-	DEMO_POINTS,
-	DEMO_STATUSES,
-	makeDictionaries,
-	makeOrders,
-	sortOrders
-} from './fake.js';
+import { DEMO_NOW, DEMO_POINTS, DEMO_STATUSES, makeOrders, sortOrders } from './fake.js';
 import type { OrderListItem } from '$api/OrderListItem';
 import { item } from '#lib/app/fixtures.test-helper.js';
 
@@ -118,28 +111,9 @@ describe('DEMO_STATUSES', () => {
 	});
 });
 
-describe('DEMO_POINTS and makeDictionaries', () => {
+describe('DEMO_POINTS', () => {
 	it('lists the three demo points', () => {
 		expect(DEMO_POINTS.map((p) => p.name)).toEqual(['Центр', 'Северная', 'Южная']);
-	});
-
-	it('gives every dictionary and the three masters', () => {
-		const d = makeDictionaries();
-		for (const kind of [
-			'device_type',
-			'brand',
-			'malfunction',
-			'completeness',
-			'condition',
-			'master',
-			'warranty',
-			'source'
-		] as const) {
-			expect(d[kind].length, kind).toBeGreaterThan(0);
-		}
-		expect(d.master).toEqual(['АНТОН', 'СЕРГЕЙ', 'ИРИНА']);
-		expect(d.completeness).toContain('Чехол');
-		expect(d.warranty).toContain('30 дней');
 	});
 });
 
