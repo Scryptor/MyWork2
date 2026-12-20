@@ -286,6 +286,7 @@ pub(super) fn sub(a: Money, b: Money) -> Result<Money, CoreError> {
 }
 
 pub(crate) struct IssuedAmounts {
+    pub discount: Money,
     pub revenue: Money,
     pub profit: Money,
     pub master_percent: Option<u8>,
@@ -302,10 +303,8 @@ pub(crate) fn issued_amounts(
 ) -> Result<IssuedAmounts, CoreError> {
     // Фиксированная надбавка входит в выручку и до указания цены.
     input.price = Some(input.price.unwrap_or_default());
-    let revenue = calculate_settlement(input)
-        .map_err(|_| overflow())?
-        .service_revenue
-        .unwrap_or_default();
+    let totals = calculate_settlement(input).map_err(|_| overflow())?;
+    let revenue = totals.service_revenue.unwrap_or_default();
     let profit = sub(revenue, costs)?;
     let master_percent = rate.filter(|_| buyout == Money::ZERO || revenue > Money::ZERO);
     let covered = matches!(
@@ -318,6 +317,7 @@ pub(crate) fn issued_amounts(
         profit
     };
     Ok(IssuedAmounts {
+        discount: totals.discount,
         revenue,
         profit,
         master_percent,
@@ -557,6 +557,7 @@ impl Core {
             )?;
             let rate_key: Option<String> = r.try_get("", "rate_key")?;
             let IssuedAmounts {
+                discount,
                 revenue,
                 profit,
                 master_percent,

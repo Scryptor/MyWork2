@@ -1453,3 +1453,195 @@ async fn pickup_is_independent_and_storage_keeps_the_rack_until_issue() -> Resul
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn discount_amount_cannot_exceed_price() -> Result<(), CoreError> {
+    use mw_domain::money::PriceAdjustment::Amount;
+    let rub = Money::from_rubles;
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = c.create_order(&a, sample_new_order()).await?;
+        let priced = c
+            .update_order(
+                &a,
+                o.id,
+                o.version,
+                OrderPatch {
+                    final_price: Some(Some(rub(3000))),
+                    discount_rule: Some(Amount(rub(500))),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let reprice = |price| OrderPatch {
+            final_price: Some(Some(rub(price))),
+            ..Default::default()
+        };
+        assert_validation(
+            c.update_order(&a, o.id, priced.version, reprice(300)).await,
+            &[("final_price", "out_of_range")],
+        );
+        assert_eq!(c.get_order(&a, o.id).await?.version, priced.version);
+        let reduced = c
+            .update_order(
+                &a,
+                o.id,
+                priced.version,
+                OrderPatch {
+                    discount_rule: Some(Amount(Money::ZERO)),
+                    ..reprice(300)
+                },
+            )
+            .await?;
+        let change = |discount| OrderPatch {
+            discount_rule: Some(Amount(rub(discount))),
+            ..Default::default()
+        };
+        assert_validation(
+            c.update_order(&a, o.id, reduced.version, change(301)).await,
+            &[("discount_rule", "out_of_range")],
+        );
+        assert_validation(
+            c.update_order(
+                &a,
+                o.id,
+                reduced.version,
+                OrderPatch {
+                    discount: Some(rub(301)),
+                    ..Default::default()
+                },
+            )
+            .await,
+            &[("discount", "out_of_range")],
+        );
+        let free = c
+            .update_order(&a, o.id, reduced.version, change(300))
+            .await?;
+        assert_eq!(free.discount, rub(300));
+
+        c.update_client(
+            &a,
+            o.client_id,
+            1,
+            mw_core::ClientPatch {
+                discount_rule: Some(Amount(rub(500))),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let next = make_order_for(&t, o.client_id).await;
+        assert_eq!(next.discount, rub(500));
+        assert_validation(
+            c.update_order(&a, next.id, next.version, reprice(300))
+                .await,
+            &[("final_price", "out_of_range")],
+        );
+        let priced = c
+            .update_order(&a, next.id, next.version, reprice(500))
+            .await?;
+        assert_eq!(priced.final_price, Some(rub(500)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn update_rejects_money_above_limit() -> Result<(), CoreError> {
+    use mw_domain::money::PriceAdjustment::{Amount, PercentBps};
+    use mw_domain::payment::MAX_PAYMENT;
+    let high = Money::from_kopecks(MAX_PAYMENT.kopecks() + 1);
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = c.create_order(&a, sample_new_order()).await?;
+        let update = |patch| c.update_order(&a, o.id, o.version, patch);
+        assert_validation(
+            update(OrderPatch {
+                final_price: Some(Some(high)),
+                extra_costs: Some(high),
+                estimate_to: Some(Some(high)),
+                discount_rule: Some(PercentBps(10_000)),
+                ..Default::default()
+            })
+            .await,
+            &[
+                ("estimate_to", "out_of_range"),
+                ("extra_costs", "out_of_range"),
+                ("final_price", "out_of_range"),
+            ],
+        );
+        assert_validation(
+            update(OrderPatch {
+                discount_rule: Some(Amount(high)),
+                ..Default::default()
+            })
+            .await,
+            &[("discount_rule", "out_of_range")],
+        );
+        assert_validation(
+            update(OrderPatch {
+                urgency_rule: Some(Amount(high)),
+                ..Default::default()
+            })
+            .await,
+            &[("urgency_rule", "out_of_range")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_discount_above_price_counts_as_full_discount() -> Result<(), CoreError> {
+    use mw_db::entity::order;
+    use sea_orm::{ActiveModelTrait, Set};
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let o = order_with(&t, true, true, false, true).await?;
+        order::ActiveModel {
+            id: Set(o.id),
+            discount: Set(70_000),
+            ..Default::default()
+        }
+        .update(c.db())
+        .await?;
+        let saved = c.get_order(&a, o.id).await?;
+        assert_eq!(saved.discount, Money::from_rubles(700));
+        let totals = mw_core::OrderSettlement::default().totals(
+            saved.final_price,
+            saved.urgency_fee,
+            saved.discount,
+            saved.paid,
+        )?;
+        assert_eq!(totals.balance, Some(Money::ZERO));
+        let edited = c
+            .update_order(
+                &a,
+                o.id,
+                o.version,
+                OrderPatch {
+                    work_done: Some("Диагностика".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let issued = c.issue_order(&a, o.id, edited.version).await?;
+        assert_eq!(issued.discount, Money::from_rubles(700));
+        let day = issued.issued_at.map(|at| at.date());
+        let report = c
+            .order_report_details(
+                &a,
+                &mw_core::ReportFilter {
+                    from: day,
+                    to: day,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(report.totals.orders, 1);
+        assert_eq!(report.totals.revenue, Money::ZERO);
+        assert_eq!(report.rows[0].discount, Money::from_rubles(500));
+        assert_eq!(report.totals.discounts, Money::from_rubles(500));
+    }
+    Ok(())
+}

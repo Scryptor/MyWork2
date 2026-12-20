@@ -893,3 +893,15 @@ it('уступка уменьшает выручку, при пересмотр�
 	expect(orderTotal(o)).toBe(140_000);
 	expect(remaining(o, 50_000)).toBe(90_000);
 });
+
+it('ограничивает старую скидку ценой со срочностью в списке и карточке', () => {
+	expect(remaining({ final_price: 300, discount: 500 }, 0)).toBe(0);
+	const draft = {
+		final_price: 300,
+		discount_rule: { amount: 500 },
+		urgency_rule: { amount: 100 }
+	};
+	expect(remaining(draft, 0)).toBe(0);
+	expect(remaining({ ...draft, urgency_rule: { amount: 500 } }, 300)).toBe(0);
+	expect(remaining(draft, 100)).toBe(-100);
+});

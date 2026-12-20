@@ -1,5 +1,6 @@
 //! Денежный тип проекта: сумма в копейках (`i64`), без чисел с плавающей точкой.
 
+use crate::payment::money_in_range;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -55,13 +56,14 @@ impl PriceAdjustment {
         kind: AdjustmentKind,
     ) -> Option<(Money, Option<i32>)> {
         match self {
-            Self::Amount(v) if v >= Money::ZERO => Some((v, None)),
+            Self::Amount(v) if money_in_range(v) => Some((v, None)),
             Self::PercentBps(bps)
                 if bps >= 0 && (kind == AdjustmentKind::Urgency || bps <= 10_000) =>
             {
                 let base = price.unwrap_or_default().kopecks().max(0);
                 let rounded = (i128::from(base) * i128::from(bps) + 5_000) / 10_000;
-                Some((Money::from_kopecks(i64::try_from(rounded).ok()?), Some(bps)))
+                let amount = Money::from_kopecks(i64::try_from(rounded).ok()?);
+                money_in_range(amount).then_some((amount, Some(bps)))
             }
             _ => None,
         }
@@ -259,6 +261,29 @@ impl fmt::Display for Money {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjustment_respects_the_amount_limit_even_for_percentages() {
+        use crate::payment::MAX_PAYMENT;
+        use AdjustmentKind::{Discount, Urgency};
+        use PriceAdjustment::{Amount, PercentBps};
+
+        let too_much = Money::from_kopecks(MAX_PAYMENT.kopecks() + 1);
+        assert_eq!(Amount(too_much).resolve(None, Discount), None);
+        assert_eq!(
+            PercentBps(i32::MAX).resolve(Some(MAX_PAYMENT), Urgency),
+            None
+        );
+        let discount = Money::from_rubles(500);
+        assert_eq!(
+            Amount(discount).resolve(None, Discount),
+            Some((discount, None))
+        );
+        assert_eq!(
+            Amount(MAX_PAYMENT).resolve(None, Urgency),
+            Some((MAX_PAYMENT, None))
+        );
+    }
 
     #[test]
     fn parse_accepts_russian_formats() {

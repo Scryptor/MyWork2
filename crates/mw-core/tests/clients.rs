@@ -862,3 +862,52 @@ async fn client_history_hides_directory_fields() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn old_client_discount_above_limit_does_not_block_other_edits() -> Result<(), CoreError> {
+    use mw_db::entity::client;
+    use mw_domain::money::{Money, PriceAdjustment};
+    use mw_domain::payment::MAX_PAYMENT;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let high = Money::from_kopecks(MAX_PAYMENT.kopecks() + 1);
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let original = common::make_client(&t, "Клиент", &[]).await;
+        client::ActiveModel {
+            id: Set(original.id),
+            discount: Set(high.kopecks()),
+            ..Default::default()
+        }
+        .update(c.db())
+        .await?;
+        let edited = c
+            .update_client(
+                &a,
+                original.id,
+                original.version,
+                ClientPatch {
+                    full_name: Some("Новое имя".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(edited.full_name, "Новое имя");
+        assert_eq!(edited.discount_rule, PriceAdjustment::Amount(high));
+        assert_validation(
+            c.update_client(
+                &a,
+                edited.id,
+                edited.version,
+                ClientPatch {
+                    discount_rule: Some(PriceAdjustment::Amount(high)),
+                    ..Default::default()
+                },
+            )
+            .await,
+            &[("discount_rule", "out_of_range")],
+        );
+    }
+    Ok(())
+}

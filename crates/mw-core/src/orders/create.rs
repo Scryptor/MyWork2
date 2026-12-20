@@ -3,7 +3,7 @@ use mw_db::entity::{attachment, order, service_point, status};
 use mw_domain::barcode::order_barcode;
 use mw_domain::money::Money;
 use mw_domain::pattern::validate_pattern;
-use mw_domain::payment::{MAX_PAYMENT, PaymentStage};
+use mw_domain::payment::{PaymentStage, money_in_range};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
@@ -170,13 +170,11 @@ impl Core {
             }
         }
         for (field, value) in [
-            ("estimate_from", new.estimate_from.map(|m| m.kopecks())),
-            ("estimate_to", new.estimate_to.map(|m| m.kopecks())),
-            ("prepayment", Some(new.prepayment.kopecks())),
+            ("estimate_from", new.estimate_from),
+            ("estimate_to", new.estimate_to),
+            ("prepayment", Some(new.prepayment)),
         ] {
-            if value.is_some_and(|v| v < 0)
-                || (field == "prepayment" && new.prepayment > MAX_PAYMENT)
-            {
+            if value.is_some_and(|v| !money_in_range(v)) {
                 errors.push(FieldError::new(field, "out_of_range"));
             }
         }
@@ -263,6 +261,13 @@ impl Core {
                 },
             }
         };
+        if !money_in_range(discount) {
+            errors.push(FieldError::with_message(
+                "discount_rule",
+                "out_of_range",
+                "Проверьте размер скидки в карточке клиента",
+            ));
+        }
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
         }

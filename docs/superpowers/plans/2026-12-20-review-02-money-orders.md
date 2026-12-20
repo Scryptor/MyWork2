@@ -39,17 +39,17 @@
 
 **Не менять:** проверку переполнения `final_price + urgency_fee` (она нужна для старых значений), `convertAdjustment`, формулу `balance`. Суммы выше предела, уже записанные прямым запросом, не исправлять: карточка открывается, и допустимое значение сохраняется. Общая арифметика `Money` — задача 12.1, дубль расчёта в интерфейсе — 12.8.
 
-- [ ] Тесты `mw-domain`: `money.rs` — `Amount(MAX_PAYMENT + 1)` и `PercentBps(i32::MAX)` от `MAX_PAYMENT` дают `None`, `Amount(500 ₽)` без цены — `Some`. `settlement.rs` — цена 300 ₽, скидка 500 ₽: выручка, остаток и `refund` равны 0; то же со срочностью 100 ₽; со срочностью 500 ₽ выручка прежняя, 300 ₽, и при оплате 300 ₽ `Settled` не требует сверки.
-- [ ] Тесты `crates/mw-core/tests/orders_update.rs`, `cores()`:
+- [x] Тесты `mw-domain`: `money.rs` — `Amount(MAX_PAYMENT + 1)` и `PercentBps(i32::MAX)` от `MAX_PAYMENT` дают `None`, `Amount(500 ₽)` без цены — `Some`. `settlement.rs` — цена 300 ₽, скидка 500 ₽: выручка, остаток и `refund` равны 0; то же со срочностью 100 ₽; со срочностью 500 ₽ выручка прежняя, 300 ₽, и при оплате 300 ₽ `Settled` не требует сверки.
+- [x] Тесты `crates/mw-core/tests/orders_update.rs`, `cores()`:
   - `discount_amount_cannot_exceed_price`: цена 3 000 ₽ и скидка 500 ₽, правка цены на 300 ₽ → ошибка `final_price`, версия прежняя; при цене 300 ₽ `Amount(301 ₽)` → ошибка `discount_rule`, `Amount(300 ₽)` сохраняется; заказ клиента со скидкой 500 ₽: цена 300 ₽ отклонена, 500 ₽ принята;
   - `update_rejects_money_above_limit`: `MAX_PAYMENT + 1` в `final_price`, `extra_costs`, `estimate_to`, `discount_rule`, `urgency_rule` → `out_of_range` у своего поля;
   - `saved_discount_above_price_counts_as_full_discount`: скидку больше цены записать в БД напрямую; остаток 0, правка `work_done` проходит, после выдачи выручка в отчёте 0.
-- [ ] Тест `crates/mw-core/tests/clients.rs`, `old_client_discount_above_limit_does_not_block_other_edits`, `cores()`: скидку `MAX_PAYMENT + 1` записать в БД напрямую; правка имени проходит, та же скидка в `discount_rule` → `out_of_range`.
-- [ ] Тесты интерфейса: `apps/ui/src/lib/orders/view.test.ts` — `remaining({ final_price: 300, discount: 500 }, 0)` равно 0. `apps/ui/src/lib/ui/AdjustmentInput.test.ts` (новый) — ошибка видна при цене 30000 и сумме 50000, исчезает при цене 50000, для срочности её нет.
-- [ ] Исправление сервера (пункты 1–4).
-- [ ] Исправление интерфейса (пункты 3 и 5) и уточнение формулы в `docs/superpowers/specs/2026-12-14-order-debts-design.md`, «Сценарии второго этапа».
-- [ ] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --test orders_update --test orders_create --test clients --test reports --test exports --test order_settlements --test device_warranty --test documents`, `npx vitest run src/lib/orders src/lib/ui/AdjustmentInput.test.ts src/lib/format/money.test.ts`.
-- [ ] Коммит: `Ограничить скидку ценой заказа и задать пределы денежных полей`
+- [x] Тест `crates/mw-core/tests/clients.rs`, `old_client_discount_above_limit_does_not_block_other_edits`, `cores()`: скидку `MAX_PAYMENT + 1` записать в БД напрямую; правка имени проходит, та же скидка в `discount_rule` → `out_of_range`.
+- [x] Тесты интерфейса: `apps/ui/src/lib/orders/view.test.ts` — `remaining({ final_price: 300, discount: 500 }, 0)` равно 0. `apps/ui/src/lib/ui/AdjustmentInput.test.ts` (новый) — ошибка видна при цене 30000 и сумме 50000, исчезает при цене 50000, для срочности её нет.
+- [x] Исправление сервера (пункты 1–4).
+- [x] Исправление интерфейса (пункты 3 и 5) и уточнение формулы в `docs/superpowers/specs/2026-12-14-order-debts-design.md`, «Сценарии второго этапа».
+- [x] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --test orders_update --test orders_create --test clients --test reports --test exports --test order_settlements --test device_warranty --test documents`, `npx vitest run src/lib/orders src/lib/ui/AdjustmentInput.test.ts src/lib/format/money.test.ts`.
+- [x] Коммит: `Ограничить скидку ценой заказа и задать пределы денежных полей`
 
 **Готово, когда** ни правкой, ни чтением старого заказа нельзя получить отрицательную сумму за услуги, а сумма выше 999 999 999,99 ₽ отклоняется с указанием поля.
 

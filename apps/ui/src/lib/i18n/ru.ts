@@ -1393,6 +1393,7 @@ export const ru = {
 		roundedAdjustment: (rate: string, amount: string) =>
 			`Если выбрать ${rate}, сумма составит ${amount}.`,
 		percentRange: 'Укажите от 0 до 100 %',
+		discountAbovePrice: 'Скидка больше базовой цены. Уменьшите скидку или измените цену',
 		percentUnit: (label: string) => label + ' в процентах',
 		moneyUnit: (label: string) => label + ' суммой',
 		extraCosts: 'Расходы сервиса',

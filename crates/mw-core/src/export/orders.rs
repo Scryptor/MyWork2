@@ -157,7 +157,7 @@ fn order_row(
         optional(item.estimate_from),
         optional(item.estimate_to),
         optional(item.final_price),
-        Cell::Money(item.discount),
+        Cell::Money(totals.discount),
         Cell::Money(item.urgency_fee),
         Cell::Money(item.prepayment),
         Cell::Money(m.extra_costs),

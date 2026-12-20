@@ -514,3 +514,48 @@ fn intake_without_client_part_remains_compatible() {
     let new = serde_json::from_value::<NewOrder>(body).unwrap();
     assert_eq!(new.client_part, None);
 }
+
+#[tokio::test]
+async fn intake_rejects_estimates_above_the_limit() {
+    for t in cores().await {
+        let high = Money::from_kopecks(MAX_PAYMENT.kopecks() + 1);
+        let order = NewOrder {
+            estimate_from: Some(high),
+            estimate_to: Some(high),
+            ..sample_new_order()
+        };
+        assert_validation(
+            t.core.create_order(&admin(), order).await,
+            &[
+                ("estimate_from", "out_of_range"),
+                ("estimate_to", "out_of_range"),
+            ],
+        );
+    }
+}
+
+#[tokio::test]
+async fn intake_does_not_copy_an_oversized_saved_discount() -> Result<(), CoreError> {
+    use mw_db::entity::client;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    for t in cores().await {
+        let c = make_client(&t, "Клиент", &[]).await;
+        client::ActiveModel {
+            id: Set(c.id),
+            discount: Set(MAX_PAYMENT.kopecks() + 1),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        let order = NewOrder {
+            client: ClientRef::Existing(c.id),
+            ..sample_new_order()
+        };
+        assert_validation(
+            t.core.create_order(&admin(), order).await,
+            &[("discount_rule", "out_of_range")],
+        );
+    }
+    Ok(())
+}

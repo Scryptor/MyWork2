@@ -26,9 +26,14 @@ pub const MAX_PAYMENT: Money = Money::from_kopecks(99_999_999_999);
 /// Наибольшая длина поля «Принял».
 pub const MAX_RECEIVED_BY_CHARS: usize = 100;
 
+/// Допустимая сумма в полях заказа, в том числе нулевая.
+pub fn money_in_range(m: Money) -> bool {
+    (Money::ZERO..=MAX_PAYMENT).contains(&m)
+}
+
 /// Сумма платежа — от одной копейки до [`MAX_PAYMENT`].
 pub fn amount_in_range(m: Money) -> bool {
-    Money::ZERO < m && m <= MAX_PAYMENT
+    m != Money::ZERO && money_in_range(m)
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use mw_db::entity::{audit_log, order, order_part, service_point, status};
 use mw_domain::issue::{IssueRequirement, NoRepairOutcome};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::pattern::validate_pattern;
-use mw_domain::payment::{MAX_PAYMENT, PaymentStage, amount_in_range};
+use mw_domain::payment::{PaymentStage, amount_in_range, money_in_range};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use mw_domain::validation::FieldError;
@@ -107,26 +107,27 @@ fn apply_price_rules(
         )]));
     }
     let price = m.final_price.map(Money::from_kopecks);
+    let repriced = d.changes.contains_key("final_price");
+    // Ошибку цены собираем вместе с ошибками остальных сумм в update_order_in.
+    if repriced && price.is_some_and(|p| !money_in_range(p)) {
+        return Ok(());
+    }
     let resolve = |rule: PriceAdjustment, kind, field| {
         rule.resolve(price, kind)
             .ok_or_else(|| CoreError::Validation(vec![FieldError::new(field, "out_of_range")]))
     };
-    let repriced = d.changes.contains_key("final_price");
+    let discount_field = if legacy.is_some() {
+        "discount"
+    } else {
+        "discount_rule"
+    };
     let discount = discount.or(legacy.map(PriceAdjustment::Amount));
     if let Some(rule) = discount.or_else(|| {
         m.discount_bps
             .filter(|_| repriced)
             .map(PriceAdjustment::PercentBps)
     }) {
-        let (amount, bps) = resolve(
-            rule,
-            AdjustmentKind::Discount,
-            if legacy.is_some() {
-                "discount"
-            } else {
-                "discount_rule"
-            },
-        )?;
+        let (amount, bps) = resolve(rule, AdjustmentKind::Discount, discount_field)?;
         apply!(d, m, discount_bps, "скидка", Some(bps));
         apply!(d, m, discount, "скидка", Some(amount.kopecks()));
     }
@@ -146,6 +147,21 @@ fn apply_price_rules(
         return Err(CoreError::Validation(vec![FieldError::new(
             "urgency_rule",
             "out_of_range",
+        )]));
+    }
+    let changed_discount =
+        d.changes.contains_key("discount") || d.changes.contains_key("discount_bps");
+    if (repriced || changed_discount)
+        && price.is_some_and(|p| Money::from_kopecks(m.discount) > p.max(Money::ZERO))
+    {
+        return Err(CoreError::Validation(vec![FieldError::with_message(
+            if changed_discount {
+                discount_field
+            } else {
+                "final_price"
+            },
+            "out_of_range",
+            "Скидка больше базовой цены. Уменьшите скидку или измените цену",
         )]));
     }
     Ok(())
@@ -178,7 +194,7 @@ fn no_repair_patch(
             "Выберите мастера",
         ));
     }
-    if !(Money::ZERO..=MAX_PAYMENT).contains(&price) {
+    if !money_in_range(price) {
         errors.push(FieldError::new("diagnostic_price", "out_of_range"));
     } else if payment.is_some_and(|p| p.kopecks() > price.kopecks().saturating_sub(paid.kopecks()))
     {
@@ -624,7 +640,9 @@ impl Core {
             ("discount", Some(m.discount)),
             ("final_price", m.final_price),
         ] {
-            if d.changes.contains_key(field) && value.is_some_and(|v| v < 0) {
+            if d.changes.contains_key(field)
+                && value.is_some_and(|v| !money_in_range(Money::from_kopecks(v)))
+            {
                 errors.push(FieldError::new(field, "out_of_range"));
             }
         }
@@ -1344,7 +1362,7 @@ impl Core {
             if !to_issued || request.without_repair.is_some() || request.settlement.is_some() {
                 return Err(settlement::invalid("Выберите только один результат выдачи"));
             }
-            if !(Money::ZERO..=MAX_PAYMENT).contains(&b.diagnostic_price)
+            if !money_in_range(b.diagnostic_price)
                 || (b.diagnostic_price > Money::ZERO && b.master_user_id.is_none())
             {
                 return Err(settlement::invalid(

@@ -37,6 +37,9 @@
 	let held = $state.raw<PriceAdjustment | null>(null);
 	const shown = $derived(invalid && held ? held : value);
 	const percent = $derived('percent_bps' in shown);
+	const abovePrice = $derived(
+		!urgency && !invalid && price != null && 'amount' in shown && shown.amount > price
+	);
 	function validate(bad: boolean) {
 		if (bad) {
 			held = value;
@@ -71,7 +74,7 @@
 		{label}
 		{disabled}
 		{hint}
-		{error}
+		error={error ?? (abovePrice ? t.discountAbovePrice : undefined)}
 		nullable={false}
 		bind:invalid={() => invalid, validate}
 		help={price === undefined ? [t.clientDiscountHint, t.clearToSwitch] : t.percentHint}

@@ -33,6 +33,8 @@ pub struct SettlementInput {
 
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct SettlementTotals {
+    /// Применённая скидка. Пока цены нет, в акте и выгрузке показываем заданную сумму.
+    pub discount: Money,
     pub service_revenue: Option<Money>,
     pub balance: Option<Money>,
     pub debt: Money,
@@ -59,10 +61,17 @@ impl SettlementTotals {
     }
 }
 
+/// В старых заказах скидка может превышать цену. Если срочность покрывает
+/// разницу, сохраняем прежний итог, чтобы у оплаченного заказа не возник долг.
+pub fn applied_discount(gross: Money, discount: Money) -> Money {
+    discount.min(gross.max(Money::ZERO))
+}
+
 pub fn calculate_settlement(input: SettlementInput) -> Result<SettlementTotals, SettlementError> {
     use SettlementKind::*;
     let Some(price) = input.price else {
         return Ok(SettlementTotals {
+            discount: input.discount,
             needs_review: !matches!(input.kind, Open | Historical),
             ..Default::default()
         });
@@ -79,12 +88,12 @@ pub fn calculate_settlement(input: SettlementInput) -> Result<SettlementTotals, 
             .map(Money::from_kopecks)
             .ok_or(SettlementError)
     };
-    let revenue = sub(
-        sub(add(price, input.urgency_fee)?, input.discount)?,
-        input.waiver,
-    )?;
+    let gross = add(price, input.urgency_fee)?;
+    let discount = applied_discount(gross, input.discount);
+    let revenue = sub(sub(gross, discount)?, input.waiver)?;
     let paid = add(input.paid, input.payment)?;
     let mut totals = SettlementTotals {
+        discount,
         service_revenue: Some(revenue),
         ..Default::default()
     };
@@ -113,6 +122,34 @@ mod tests {
 
     fn rub(n: i64) -> M {
         M::from_rubles(n)
+    }
+
+    #[test]
+    fn old_discount_is_limited_to_price_with_urgency() -> Result<(), SettlementError> {
+        let input = SettlementInput {
+            price: Some(rub(300)),
+            discount: rub(500),
+            ..Default::default()
+        };
+        for urgency_fee in [M::ZERO, rub(100)] {
+            let totals = calculate_settlement(SettlementInput {
+                urgency_fee,
+                ..input
+            })?;
+            assert_eq!(totals.service_revenue, Some(M::ZERO));
+            assert_eq!(totals.balance, Some(M::ZERO));
+            assert_eq!(totals.refund, M::ZERO);
+        }
+        let paid = calculate_settlement(SettlementInput {
+            kind: Settled,
+            urgency_fee: rub(500),
+            paid: rub(300),
+            ..input
+        })?;
+        assert_eq!(paid.service_revenue, Some(rub(300)));
+        assert_eq!(paid.balance, Some(M::ZERO));
+        assert!(!paid.needs_review);
+        Ok(())
     }
 
     #[test]

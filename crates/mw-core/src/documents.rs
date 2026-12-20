@@ -1149,7 +1149,7 @@ fn order_data(
                 estimate_text(order.estimate_from, order.estimate_to, symbol),
             ),
             ("order.prepayment", positive(sums.prepayment)),
-            ("order.discount", positive(order.discount)),
+            ("order.discount", positive(totals.discount)),
             ("order.waiver", positive(settlement.waiver)),
             ("order.urgency_fee", positive(order.urgency_fee)),
             (

@@ -730,10 +730,9 @@ export function orderTotal(o: OrderPrice): number | null {
 	const price = o.final_price;
 	if (price === null) return null;
 	const gross =
-		'discount_rule' in o
-			? price + adjustmentAmount(o.urgency_rule, price) - adjustmentAmount(o.discount_rule, price)
-			: price + (o.urgency_fee ?? 0) - o.discount;
-	return gross - (o.settlement?.waiver ?? 0);
+		price + ('urgency_rule' in o ? adjustmentAmount(o.urgency_rule, price) : (o.urgency_fee ?? 0));
+	const discount = 'discount_rule' in o ? adjustmentAmount(o.discount_rule, price) : o.discount;
+	return gross - Math.min(discount, Math.max(gross, 0)) - (o.settlement?.waiver ?? 0);
 }
 
 /** Остаток по заказу в копейках. Отрицательная сумма означает переплату. */

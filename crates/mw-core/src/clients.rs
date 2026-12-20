@@ -639,11 +639,15 @@ impl Core {
             current.discount_bps,
         );
         let rule = patch.discount_rule.unwrap_or(previous);
-        let (discount, discount_bps) =
-            rule.resolve(None, AdjustmentKind::Discount)
+        let (discount, discount_bps) = if let Some(new_rule) = patch.discount_rule {
+            new_rule
+                .resolve(None, AdjustmentKind::Discount)
                 .ok_or_else(|| {
                     CoreError::Validation(vec![FieldError::new("discount_rule", "out_of_range")])
-                })?;
+                })?
+        } else {
+            (Money::from_kopecks(current.discount), current.discount_bps)
+        };
 
         let validated = validate_client(&full_name, &raw_phones);
         let phones = validated
