@@ -411,10 +411,13 @@ test('repeat intake uses only the device from the chosen past order', async ({ p
 	await expect(history.getByRole('listitem')).toHaveCount(6);
 	await expect(more).toHaveCount(0);
 	await entry.getByRole('button', { name: new RegExp(past.model) }).hover();
-	await expect(page.getByText('Итог: 600 ₽', { exact: true })).toBeVisible();
-	await expect(page.getByText('Предоплата: 100 ₽', { exact: true })).toBeVisible();
+	const preview = page.getByRole('group', { name: `Сводка заказа № ${past.id}` });
+	await expect(preview.getByText('Итого за заказ')).toBeVisible();
+	await expect(preview.getByText('600 ₽', { exact: true })).toBeVisible();
+	await expect(preview.getByText('Предоплата', { exact: true })).toBeVisible();
+	await expect(preview.getByText('100 ₽', { exact: true })).toBeVisible();
 	await page.mouse.move(0, 0);
-	await expect(page.getByText('Итог: 600 ₽', { exact: true })).toBeHidden();
+	await expect(preview).toBeHidden();
 	const reuse = entry.getByRole('button', { name: 'Скопировать модель', exact: true });
 	await expect(reuse).toBeVisible();
 	await malfunctionOf(page).fill('Не работает камера');

@@ -16,7 +16,8 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { deviceOf } from '#lib/orders/view.js';
-	import { orderBrief, phoneLine } from '#lib/clients/brief.js';
+	import OrderPreview from '#lib/clients/OrderPreview.svelte';
+	import { phoneLine } from '#lib/clients/brief.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import HoverCard from '#lib/ui/HoverCard.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -136,11 +137,7 @@
 								{:else}
 									<HoverCard side="left">
 										{#snippet trigger(props)}{@render entry(props)}{/snippet}
-										{@const brief = orderBrief(o, status)}
-										<div class="brief">
-											<strong class="num">{brief.title}</strong>
-											{#each brief.lines as line, i (i)}<span>{line}</span>{/each}
-										</div>
+										<OrderPreview {o} {status} />
 									</HoverCard>
 								{/if}
 								{#if status}<StatusBadge name={status.name} color={status.color} size="sm" />{/if}
@@ -176,11 +173,6 @@
 </aside>
 
 <style>
-	.brief {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-0-5);
-	}
 	.aside {
 		position: sticky;
 		top: 0;

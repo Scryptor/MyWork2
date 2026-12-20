@@ -1161,15 +1161,9 @@ export const ru = {
 		allOrders: 'все',
 		/** The brief of an earlier order: a card on hover, a second line of the row without hover. */
 		brief: {
-			title: (id: number, received: string) => `№ ${id} · ${received}`,
-			total: (sum: string) => `Итог: ${sum}`,
 			noTotal: 'Итог не указан',
-			prepayment: (sum: string) => `Предоплата: ${sum}`,
-			discount: (sum: string) => `Скидка: ${sum}`,
-			issued: (date: string) => `Выдан ${date}`,
 			issuedShort: (date: string) => `выдан ${date}`,
 			/** Issued once and back in work since (a warranty return). */
-			issuedBefore: (date: string) => `Выдавался ${date}`,
 			issuedBeforeShort: (date: string) => `выдавался ${date}`
 		},
 		backToClient: '← к клиенту',

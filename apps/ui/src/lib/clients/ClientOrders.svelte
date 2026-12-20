@@ -13,17 +13,11 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
-	import {
-		formatDate,
-		formatFull,
-		formatMoney,
-		formatRelative,
-		groupDigits
-	} from '#lib/format/index.js';
+	import { formatFull, formatRelative, groupDigits } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import { withOrder, withPaid } from '#lib/orders/list.svelte.js';
-	import { deviceOf, isNoWarranty, orderTotal, settlementLabel } from '#lib/orders/view.js';
+	import { deviceOf } from '#lib/orders/view.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import HoverCard from '#lib/ui/HoverCard.svelte';
@@ -31,6 +25,8 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import StatusBadge from '#lib/ui/StatusBadge.svelte';
 	import { phoneLine } from './brief.js';
+	import OrderFacts from './OrderFacts.svelte';
+	import OrderPreview from './OrderPreview.svelte';
 
 	const LIMIT = 50;
 	const PREVIEW = 3;
@@ -179,22 +175,7 @@
 			{@render trigger({})}
 		{:else}
 			<HoverCard side="left" disabled={active} {trigger}>
-				<div class="preview" role="group" aria-label={t.orderPreview(o.id)}>
-					<div class="headline">
-						<span class="number num">№ {o.id}</span>
-						<span class="muted num">{formatDate(o.received_at)}</span>
-						{#if s}<StatusBadge name={s.name} color={s.color} size="sm" />{/if}
-					</div>
-					<strong class="model">{deviceOf(o)}</strong>
-					{#if o.malfunction.trim()}
-						<div class="description">
-							<span class="muted">{ru.order.malfunction}</span>
-							<span class="fault">{o.malfunction.trim()}</span>
-						</div>
-					{/if}
-					{@render facts(o, s?.kind === 'issued', false)}
-					<div class="bottom">{@render totalLine(o)}</div>
-				</div>
+				<OrderPreview {o} status={s} />
 			</HoverCard>
 		{/if}
 		<div id={detailId(o.id)} hidden={!active}>
@@ -226,102 +207,12 @@
 		{:else if !repair}
 			<Skeleton height="1rem" width="70%" />
 		{/if}
-		{@render facts(o, issued, true)}
-		<div class="bottom">
-			{@render totalLine(o)}
+		<OrderFacts {o} {issued} extended {repair}>
 			<Button size="sm" iconEnd={ArrowUpRight} onclick={() => onopen(o.id)}
 				>{ru.shortcuts.openOrder}</Button
 			>
-		</div>
+		</OrderFacts>
 	</div>
-{/snippet}
-
-{#snippet facts(o: OrderListItem, issued: boolean, extended: boolean)}
-	<dl>
-		{#if o.issued_at && o.settlement?.kind !== 'buyout'}
-			<div>
-				<dt>{issued ? ru.orders.issuedAt : t.issuedBefore}</dt>
-				<dd>{formatFull(o.issued_at)}</dd>
-			</div>
-		{/if}
-		{#if o.master.trim()}
-			<div>
-				<dt>{ru.order.master}</dt>
-				<dd>{o.master}</dd>
-			</div>
-		{/if}
-		{#if extended && o.service_point_id !== null}
-			<div>
-				<dt>{ru.order.point}</dt>
-				<dd>
-					{app.points.find((p) => p.id === o.service_point_id)?.name ??
-						ru.order.pointNumber(o.service_point_id)}
-				</dd>
-			</div>
-		{/if}
-		{#if extended && o.serial.trim() && o.serial.trim() !== '-'}
-			<div>
-				<dt>{ru.order.serial}</dt>
-				<dd>{o.serial}</dd>
-			</div>
-		{/if}
-		{#if extended && repair && (repair.warranty.trim() || isNoWarranty(repair))}
-			<div>
-				<dt>{ru.order.warranty}</dt>
-				<dd>{isNoWarranty(repair) ? ru.order.noWarranty : repair.warranty}</dd>
-			</div>
-		{/if}
-		{#if o.urgency_fee > 0}
-			<div>
-				<dt>{ru.order.urgency}</dt>
-				<dd>{formatMoney(o.urgency_fee)}</dd>
-			</div>
-		{/if}
-		{#if o.discount > 0}
-			<div>
-				<dt>{ru.order.discount}</dt>
-				<dd>{formatMoney(o.discount)}</dd>
-			</div>
-		{/if}
-		{#if o.settlement?.waiver}
-			<div>
-				<dt>{ru.settlement.waiver}</dt>
-				<dd>{formatMoney(o.settlement.waiver)}</dd>
-			</div>
-		{/if}
-		{#if o.settlement?.kind === 'buyout'}
-			<div>
-				<dt>{ru.settlement.payout}</dt>
-				<dd>{formatMoney(o.settlement.buyout)}</dd>
-			</div>
-		{/if}
-		{#if o.prepayment > 0}
-			<div>
-				<dt>{ru.intake.prepayment}</dt>
-				<dd>{formatMoney(o.prepayment)}</dd>
-			</div>
-		{/if}
-		{#if o.paid > o.prepayment}
-			<div>
-				<dt>{ru.order.payments.paid}</dt>
-				<dd>{formatMoney(o.paid)}</dd>
-			</div>
-		{/if}
-	</dl>
-{/snippet}
-
-{#snippet totalLine(o: OrderListItem)}
-	{@const total = orderTotal(o)}
-	{@const label = settlementLabel(o)}
-	{#if total === null}
-		<span class="muted">{t.brief.noTotal}</span>
-	{:else}
-		<span class="total">
-			<span class="muted">{ru.order.orderTotal}</span>
-			<strong class="num">{formatMoney(total)}</strong>
-		</span>
-	{/if}
-	{#if label}<span class="num">{label}</span>{/if}
 {/snippet}
 
 <Card padding="sm">
@@ -429,14 +320,12 @@
 	.details {
 		justify-content: space-between;
 	}
-	.headline :global(.badge),
 	.details :global(.badge) {
 		min-width: 0;
 		height: auto;
 		min-height: var(--space-5);
 		white-space: normal;
 	}
-	.headline :global(.dot),
 	.details :global(.dot) {
 		flex: none;
 	}
@@ -475,93 +364,30 @@
 		border-radius: var(--radius-md);
 		scroll-margin-block: var(--space-2);
 	}
-	.brief,
-	.preview {
+	.brief {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		overflow-wrap: anywhere;
-	}
-	.brief {
 		padding: 0 var(--space-2) var(--space-2);
 	}
-	.preview {
-		width: 17rem;
-		max-width: 100%;
-	}
-	.preview .headline,
-	.bottom,
-	.retry,
-	.total,
-	dl > div {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		gap: var(--space-1) var(--space-2);
-	}
-	.preview .headline {
-		justify-content: flex-start;
-	}
-	.preview .headline :global(.badge) {
-		margin-inline-start: auto;
-	}
-	.model {
-		font-size: var(--text-lg);
-		font-weight: 600;
-	}
+
 	.description {
 		display: grid;
 		gap: var(--space-0-5);
 		white-space: pre-line;
 	}
-	.model,
-	.fault {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
-		overflow: hidden;
-	}
-	dl {
-		display: grid;
-		gap: var(--space-1);
-		margin: 0;
-		font-size: var(--text-sm);
-	}
-	dl:empty {
-		display: none;
-	}
-	dt {
-		color: var(--text-3);
-	}
-	dd {
-		margin: 0;
-		color: var(--text);
-		font-variant-numeric: tabular-nums;
-	}
+
 	.retry {
+		display: flex;
 		color: var(--danger-text);
 		font-size: var(--text-sm);
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: var(--space-1) var(--space-2);
 	}
-	.bottom {
-		border-top: 1px solid var(--border);
-		padding-top: var(--space-2);
-		gap: var(--space-2);
-	}
-	.total {
-		flex: 1 1 auto;
-	}
-	.brief .total {
-		flex-direction: column;
-		align-items: start;
-		gap: 0;
-	}
-	.total strong {
-		color: var(--accent-text);
-		font-size: var(--text-lg);
-		font-weight: 600;
-	}
+
 	a {
 		color: var(--accent);
 	}
