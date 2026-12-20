@@ -63,6 +63,7 @@
 		"allow-vps-download-backup",
 		"allow-vps-upgrade",
 		"allow-vps-unlock",
+		"allow-vps-reopen",
 		"allow-vps-return-local",
 		"allow-vps-maintain"
 	]

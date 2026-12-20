@@ -33,6 +33,7 @@ test('до настройки местной базы настольный ма�
 						}
 					) {
 						if (name === 'vps_status') return null;
+						if (name === 'network_status') return { mode: 'local' };
 						if (
 							name === 'vps_probe' &&
 							args?.token === null &&

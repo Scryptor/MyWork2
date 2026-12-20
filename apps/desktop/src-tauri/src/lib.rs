@@ -206,6 +206,7 @@ pub fn run() {
             vps::vps_download_backup,
             vps::vps_upgrade,
             vps::vps_unlock,
+            vps::vps_reopen,
             vps::vps_return_local,
             vps::vps_maintain
         ])
@@ -672,6 +673,7 @@ mod tests {
                 "allow-vps-download-backup",
                 "allow-vps-upgrade",
                 "allow-vps-unlock",
+                "allow-vps-reopen",
                 "allow-vps-return-local",
                 "allow-vps-maintain"
             ])

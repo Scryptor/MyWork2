@@ -41,7 +41,7 @@
 		type NetworkStatus
 	} from '#lib/platform/network.js';
 	import { isTauri } from '#lib/platform/tauri.js';
-	import { vps, type VpsStatus } from '#lib/platform/vps.js';
+	import { reopenVps, vps, type VpsStatus } from '#lib/platform/vps.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -79,8 +79,10 @@
 	let direct = $state(false);
 	let compare = $state(false);
 	let confirmStop = $state(false);
+	let confirmReplace = $state(false);
 	let step = $state<HTMLDivElement>();
 	let connection = $state.raw<NetworkStatus>();
+	const savedVps = $derived(connection?.mode === 'local' ? connection.saved_vps : undefined);
 	const guided = $derived(settings && desktop);
 	const currentPhone = $derived(
 		connection?.mode === 'host' && (connection.phone || connection.http || connection.phone_problem)
@@ -206,6 +208,7 @@
 	});
 
 	function closeVps() {
+		confirmReplace = false;
 		wizard = false;
 		server = null;
 	}
@@ -241,12 +244,19 @@
 		});
 	}
 
-	function goLocal() {
-		void run('leave', async () => {
+	function switchWorkshop(action: 'reopen' | 'leave') {
+		void run(action, async () => {
 			const epoch = sessionEpoch();
 			const token = getToken();
 			if (!(await settleQueues())) throw new Error(t.unsaved);
-			if (epoch === sessionEpoch() && token === getToken()) await leaveWorkshop(forget);
+			if (epoch !== sessionEpoch() || token !== getToken()) return;
+			if (action === 'reopen') {
+				try {
+					await reopenVps();
+				} catch (reason) {
+					throw new Error(vpsError(reason), { cause: reason });
+				}
+			} else await leaveWorkshop(forget);
 		});
 	}
 </script>
@@ -261,6 +271,14 @@
 {#if !desktop}
 	<Callout tone="info">{t.browser}</Callout>
 {:else if connection}
+	{#if savedVps && stage === 'home' && !busy}
+		<OptionCard
+			title={ru.vps.reopen}
+			description={ru.vps.reopenHint(savedVps)}
+			icon={Server}
+			onclick={() => switchWorkshop('reopen')}
+		/>
+	{/if}
 	{#if guided}
 		<div class="step" bind:this={step} tabindex="-1">
 			{#if stage === 'home'}
@@ -357,7 +375,8 @@
 						onclick={() => {
 							if (!busy) {
 								error = '';
-								wizard = true;
+								if (savedVps) confirmReplace = true;
+								else wizard = true;
 							}
 						}}
 					/>
@@ -500,9 +519,12 @@
 							error = '';
 						}}
 					>
+						{#if connection.vps_private}<p>{ru.vps.privateLeave}</p>{/if}
 						<Checkbox label={t.forget} bind:checked={forget} disabled={!!busy} />
-						{#snippet actions()}<Button variant="primary" disabled={!!busy} onclick={goLocal}
-								>{t.local}</Button
+						{#snippet actions()}<Button
+								variant="primary"
+								disabled={!!busy}
+								onclick={() => switchWorkshop('leave')}>{t.local}</Button
 							>{/snippet}
 					</WizardStep>
 				{:else}
@@ -633,6 +655,17 @@
 	<div>
 		<SupportJournal {version} section={stage === 'server' ? 'vps' : 'all'} label={t.help} />
 	</div>
+{/if}
+{#if savedVps && stage === 'server' && vpsOwner}
+	<ConfirmDialog
+		bind:open={confirmReplace}
+		title={ru.vps.replaceTitle}
+		description={ru.vps.replaceHint(savedVps)}
+		confirmLabel={ru.vps.proceed}
+		onconfirm={() => {
+			wizard = true;
+		}}
+	/>
 {/if}
 <ConfirmDialog
 	bind:open={confirmStop}

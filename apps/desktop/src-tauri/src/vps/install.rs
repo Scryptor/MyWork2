@@ -69,6 +69,14 @@ impl Profile {
 
     pub(super) fn private_route(&self, session: Arc<ssh::SshSession>) -> Peer {
         let tunnel = transport::Tunnel::with_session(self.proof.clone(), self.api_port, session);
+        self.tunnel_peer(tunnel)
+    }
+
+    pub(super) fn saved_route(&self) -> Peer {
+        self.tunnel_peer(transport::Tunnel::new(self.proof.clone(), self.api_port))
+    }
+
+    fn tunnel_peer(&self, tunnel: transport::Tunnel) -> Peer {
         Peer {
             address: self.address(),
             pin: crate::network::fingerprint(self.proof.fingerprint.as_bytes()),

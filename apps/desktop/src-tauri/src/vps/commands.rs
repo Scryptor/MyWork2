@@ -873,6 +873,44 @@ pub(crate) async fn vps_resume(
         .begin(net.inner().clone(), p, token, None, guard)
 }
 
+fn saved_workshop(net: &Network) -> Option<Profile> {
+    net.vps_core().ok()?;
+    Profile::read(net.vps_dir())
+        .ok()?
+        .filter(|p| p.phase == Phase::Active && !p.transfer)
+}
+
+pub(crate) fn saved_address(net: &Network) -> Option<String> {
+    saved_workshop(net).map(|p| p.proof.target.ip.to_string())
+}
+
+impl Controller {
+    pub(super) async fn reopen(&self, net: &Network) -> Result<(), String> {
+        use crate::network::UpdateMode;
+        match net.update_mode().await {
+            UpdateMode::Host => return Err("busy".into()),
+            UpdateMode::Client => return Err("denied".into()),
+            UpdateMode::Local => {}
+        }
+        let profile = saved_workshop(net).ok_or("denied")?;
+        // Меняется только адрес рабочего места. Вход в MyWork выполняется заново.
+        net.route_vps(profile.saved_route(), false).await
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn vps_reopen(
+    app: AppHandle,
+    net: Net<'_>,
+    state: Manager<'_>,
+) -> Result<(), String> {
+    let _task = state.task.try_lock().map_err(|_| "busy")?;
+    let _mode = net.change_mode().map_err(|_| "busy")?;
+    state.reopen(&net).await?;
+    crate::system::restart_app(app);
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn vps_unlock(
     app: AppHandle,

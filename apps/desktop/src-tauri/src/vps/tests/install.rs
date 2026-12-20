@@ -54,6 +54,67 @@ pub(super) fn pending() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn vps_owner_can_return_to_active_private_workshop_after_leaving() {
+    use tauri::Manager;
+    for (_, db) in mw_db::testing::all_backends().await {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let core = mw_core::Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let net = Network::start(data, data, Some(core), crate::network::Settings::default()).await;
+        let app = tauri::test::mock_app();
+        app.manage(net.clone());
+        let state = Controller::default();
+        let path = data.join("network.json");
+        assert_eq!(state.reopen(&net).await, Err("denied".into()));
+        let mut p = active();
+        for (phase, transfer) in [
+            (Phase::Pending, false),
+            (Phase::Staging, false),
+            (Phase::Active, true),
+        ] {
+            p.phase = phase;
+            p.transfer = transfer;
+            p.save(data).unwrap();
+            let status = crate::network::network_status(app.state()).await.unwrap();
+            assert!(serde_json::to_value(status).unwrap()["saved_vps"].is_null());
+            assert_eq!(state.reopen(&net).await, Err("denied".into()));
+            assert!(!path.exists());
+        }
+        p.transfer = false;
+        p.route = Some(Route::Ssh);
+        p.api_port = 18088;
+        p.save(data).unwrap();
+        let status = crate::network::network_status(app.state()).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(status).unwrap()["saved_vps"],
+            "192.0.2.44"
+        );
+        state.reopen(&net).await.unwrap();
+        let settings = crate::network::Settings::read(data).unwrap();
+        let peer = settings.peer.as_ref().unwrap();
+        assert!(owner(data, peer));
+        let Some(Transport::Private { install_id, tunnel }) = &peer.vps else {
+            panic!("Ожидался частный маршрут")
+        };
+        assert_eq!(install_id, &p.id);
+        assert_eq!(tunnel.proof, p.proof);
+        assert_eq!(tunnel.port, 18088);
+        assert!(
+            serde_json::to_value(&settings)
+                .unwrap()
+                .get("archived")
+                .is_none()
+        );
+        let saved = std::fs::read(&path).unwrap();
+        assert_eq!(state.reopen(&net).await, Err("denied".into()));
+        assert_eq!(std::fs::read(path).unwrap(), saved);
+        assert!(!local_setup_allowed(data, &p.id).unwrap());
+    }
+}
+
+#[tokio::test]
 async fn vps_cancel_never_overwrites_a_finished_installation() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

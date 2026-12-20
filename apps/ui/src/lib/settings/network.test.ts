@@ -580,6 +580,48 @@ it('не даёт отключить не запустившийся хост б
 	expect(screen.queryByRole('button', { name: 'Отключить режим хоста' })).toBeNull();
 });
 
+it.each([true, false])(
+	'возвращает сохранённый маршрут на VPS в настройках и до входа, настройки %s',
+	async (settings) => {
+		const ipc = vi.fn().mockResolvedValue(null);
+		mockIPC(ipc);
+		try {
+			bridge.status.mockResolvedValue({ mode: 'local', saved_vps: '203.0.113.44' });
+			render(Network, { settings });
+			const action = await screen.findByRole('button', { name: 'Вернуться к мастерской на VPS' });
+			expect(action).toHaveAccessibleDescription(/203\.0\.113\.44/);
+			await userEvent.click(action);
+			await waitFor(() => expect(ipc.mock.calls.map(([name]) => name)).toContain('vps_reopen'));
+		} finally {
+			leaveDesktop();
+		}
+	}
+);
+
+it('не предлагает возврат без сохранённого маршрута', async () => {
+	render(Network);
+	await screen.findByRole('button', { name: 'Найти в сети' });
+	expect(screen.queryByRole('button', { name: 'Вернуться к мастерской на VPS' })).toBeNull();
+});
+
+it('требует подтвердить замену сохранённого доступа перед переносом', async () => {
+	bridge.status.mockResolvedValue({ mode: 'local', saved_vps: '203.0.113.44' });
+	render(Network, { manage: true, settings: true });
+	await choose('Свой сервер (VPS)');
+	await choose('Перенести на свой сервер');
+	expect(await screen.findByRole('alertdialog')).toHaveTextContent('203.0.113.44');
+	expect(screen.queryByLabelText('IP сервера')).toBeNull();
+	await choose('Отмена');
+	await waitFor(() => {
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(getComputedStyle(document.body).pointerEvents).not.toBe('none');
+	});
+	expect(screen.queryByLabelText('IP сервера')).toBeNull();
+	await choose('Перенести на свой сервер');
+	await choose('Продолжить');
+	expect(await screen.findByLabelText('IP сервера')).toBeVisible();
+});
+
 it.each(['host', 'local'])(
 	'в %s администратор открывает перенос текущей мастерской без выбора файлов',
 	async (mode) => {

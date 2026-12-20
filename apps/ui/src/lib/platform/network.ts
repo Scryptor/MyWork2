@@ -61,7 +61,7 @@ export interface PhoneStatus extends PhoneAddress {
 }
 
 export type NetworkStatus =
-	| { mode: 'local'; problem: string | null; addresses?: string[] }
+	| { mode: 'local'; problem: string | null; addresses?: string[]; saved_vps?: string | null }
 	| {
 			mode: 'host';
 			port: number;

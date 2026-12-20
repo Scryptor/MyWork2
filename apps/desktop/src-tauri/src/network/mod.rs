@@ -462,6 +462,7 @@ pub(crate) enum Status {
     Local {
         addresses: Vec<String>,
         problem: Option<String>,
+        saved_vps: Option<String>,
     },
     Host {
         port: u16,
@@ -507,6 +508,7 @@ impl Session {
             }
         } else {
             Status::Local {
+                saved_vps: None,
                 addresses: discovery::addresses()
                     .iter()
                     .map(|nic| format!("{}:8443", nic.ip))
@@ -515,18 +517,26 @@ impl Session {
             }
         }
     }
+
+    fn workshop_status(&self, net: &Network) -> Status {
+        let mut status = self.status();
+        if let Status::Client { vps_owner, .. } = &mut status
+            && let Some(peer) = &self.settings.peer
+        {
+            *vps_owner = crate::vps::owner(net.vps_dir(), peer);
+        }
+        if let Status::Local { saved_vps, .. } = &mut status
+            && self.settings.is_local()
+        {
+            *saved_vps = crate::vps::saved_address(net);
+        }
+        status
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn network_status(net: State<'_, Arc<Network>>) -> Result<Status, String> {
-    let session = net.state.lock().await;
-    let mut status = session.status();
-    if let Status::Client { vps_owner, .. } = &mut status
-        && let Some(peer) = &session.settings.peer
-    {
-        *vps_owner = crate::vps::owner(net.vps_dir(), peer);
-    }
-    Ok(status)
+    Ok(net.state.lock().await.workshop_status(&net))
 }
 
 impl Network {
@@ -605,7 +615,7 @@ impl Network {
         }
         state.settings = settings;
         state.problem = None;
-        Ok(state.status())
+        Ok(state.workshop_status(self))
     }
 
     async fn configure_http(&self, token: &str, config: Option<LanHttp>) -> Result<Status, String> {

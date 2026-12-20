@@ -143,6 +143,9 @@ export interface VpsStatus extends Assessment {
 	backup_at?: string | null;
 }
 
+// Только выбор мастерской. После перезапуска всё равно нужен вход в MyWork.
+export const reopenVps = () => desktopCommand('vps_reopen');
+
 // Сеанс первой установки выбирается явно. Выход из MyWork не переводит перенос в этот режим.
 export function vps(firstRun = false) {
 	function session() {

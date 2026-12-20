@@ -54,6 +54,7 @@ const COMMANDS: &[&str] = &[
     "vps_download_backup",
     "vps_upgrade",
     "vps_unlock",
+    "vps_reopen",
     "vps_return_local",
     "vps_maintain",
 ];

@@ -16,6 +16,14 @@ pub(crate) struct Tunnel {
 }
 
 impl Tunnel {
+    pub(super) fn new(proof: ssh::HostProof, port: u16) -> Self {
+        Self {
+            proof,
+            port,
+            client: Arc::default(),
+        }
+    }
+
     pub(super) fn with_session(
         proof: ssh::HostProof,
         port: u16,

@@ -48,6 +48,7 @@ const networkFailures = new Map<string, SupportEvent>([
 const independentAttempts = new Set([
 	'check_network_ports',
 	'vps_unlock',
+	'vps_reopen',
 	'vps_probe',
 	'vps_check',
 	'vps_https',

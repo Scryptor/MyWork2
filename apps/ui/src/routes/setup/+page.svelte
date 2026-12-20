@@ -6,6 +6,8 @@
 	import Server from '@lucide/svelte/icons/server';
 	import { isTauri } from '#lib/platform/tauri.js';
 	import { vps, type VpsStatus } from '#lib/platform/vps.js';
+	import { status } from '#lib/platform/network.js';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import { onMount } from 'svelte';
@@ -28,6 +30,26 @@
 	let step = $state<'choose' | 'empty' | 'import' | 'vps'>('choose');
 	let resume = $state.raw<ImportJob | null>(null);
 	let server = $state.raw<VpsStatus | null>(null);
+	let savedVps = $state('');
+	let confirmReplace = $state(false);
+	let checking = false;
+
+	async function startVps() {
+		if (checking) return;
+		checking = true;
+		try {
+			const network = await status();
+			if (step !== 'choose') return;
+			if (network.mode === 'local' && network.saved_vps) {
+				savedVps = network.saved_vps;
+				confirmReplace = true;
+			} else step = 'vps';
+		} catch {
+			toast.show({ message: ru.vps.checkSavedFailed, tone: 'danger' });
+		} finally {
+			checking = false;
+		}
+	}
 
 	function closeVps() {
 		server = null;
@@ -101,7 +123,7 @@
 							icon={Server}
 							title={ru.vps.start}
 							description={ru.vps.startHint}
-							onclick={() => (step = 'vps')}
+							onclick={() => void startVps()}
 						/>
 					{/if}
 					<OptionCard
@@ -132,6 +154,17 @@
 		{/if}
 	</div>
 </main>
+{#if step === 'choose' && savedVps}
+	<ConfirmDialog
+		bind:open={confirmReplace}
+		title={ru.vps.replaceTitle}
+		description={ru.vps.replaceHint(savedVps)}
+		confirmLabel={ru.vps.proceed}
+		onconfirm={() => {
+			step = 'vps';
+		}}
+	/>
+{/if}
 
 <style>
 	/* The window itself never scrolls: a card taller than it scrolls inside. */
