@@ -371,11 +371,11 @@
 
 ## Завершение этапа
 
-- [ ] Совместимость с настоящими копиями прежней версии. Собрать `mw-server` из `6f271e71` в отдельном `git worktree` с временной папкой сборки. На синтетической базе сделать им копии `backup`, `backup --include-workfiles` (с `Thumbs.db` в папке заказа) и копию `import-legacy --replace`. Восстановить каждую новой командой `restore`. Если доступен PostgreSQL — то же для пары `pg-backup` и `pg-restore`.
-- [ ] Проверки этапа целиком:
+- [x] Совместимость с настоящими копиями прежней версии. Собрать `mw-server` из `6f271e71` в отдельном `git worktree` с временной папкой сборки. На синтетической базе сделать им копии `backup`, `backup --include-workfiles` (с `Thumbs.db` в папке заказа) и копию `import-legacy --replace`. Восстановить каждую новой командой `restore`. Если доступен PostgreSQL — то же для пары `pg-backup` и `pg-restore`.
+- [x] Проверки этапа целиком:
   - из корня, с `MW_TEST_PG_URL`: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`;
   - из `apps/desktop/src-tauri`: те же четыре команды;
   - из `apps/ui`: `npm run verify`, затем `npm run test:e2e -- e2e/backups.spec.ts e2e/settings.spec.ts e2e/import.spec.ts` на свежей сборке сервера;
   - `sh deploy/tests/config.sh && sh deploy/tests/backup.sh && python3 deploy/tests/windows.py`, при наличии Docker и утилит PostgreSQL — `sh deploy/tests/postgres.sh`.
-- [ ] Временный `git worktree` и папки сборки удалены.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно отметить `Thumbs.db` от настоящего Проводника, недоступный сетевой диск, остановку службы Windows и обрыв SSH на Ubuntu.
+- [x] Временный `git worktree` и папки сборки удалены.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно отметить `Thumbs.db` от настоящего Проводника, недоступный сетевой диск, остановку службы Windows и обрыв SSH на Ubuntu.

@@ -35,7 +35,7 @@
 - [x] Тест: `apps/ui/e2e/cash.spec.ts`, «Обрыв дозагрузки сохраняет журнал и сводку»: 101 приход в отдельной точке, первый запрос с `offset=100` оборван. Видны сводка и 100 строк, «Повторить» снова запрашивает `offset=100`, строк становится 101. Ответ 403 на тот же запрос скрывает сводку и журнал.
 - [x] Тест: `apps/ui/e2e/reports.spec.ts`, «после ошибки отчёт можно запросить повторно»: первый запрос отчёта по заказам оборван, после «Повторить» отчёт виден, адрес прежний.
 - [x] Исправить поручения, кассу и отчёты.
-- [ ] Проверки: `npx vitest run src/lib/assignments "src/routes/(app)/assignments"`, `npm run test:e2e -- e2e/assignments.spec.ts e2e/cash.spec.ts e2e/reports.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/assignments "src/routes/(app)/assignments"`, `npm run test:e2e -- e2e/assignments.spec.ts e2e/cash.spec.ts e2e/reports.spec.ts`.
 - [x] Коммит: `Сохранять поручения и журнал кассы при обрыве связи, добавить повтор в отчёты`
 
 **Готово, когда** обрыв фонового запроса или подгрузки не убирает ни одной показанной строки, а каждое сообщение об ошибке на этих экранах имеет рабочую кнопку «Повторить».
@@ -55,7 +55,7 @@
 - [x] Тест: новый `apps/ui/src/lib/app/sections.test.ts`: с правом `reports_view` пункт `reports` есть, без него — нет; `cash` требует и права `cash_view`, и поддержки сервером.
 - [x] Тест: `apps/ui/e2e/navigation.spec.ts` рядом с тестом «390: «Склад» is in «Ещё»…»: «390: «Отчёты» открываются из «Ещё»» (адрес `/reports`); «390: сохранённый вид открывается из «Ещё»» (вид сохранён через «Фильтры», адрес содержит его параметры).
 - [x] Вынести разделы и дополнить «Ещё».
-- [ ] Проверки: `npx vitest run src/lib/app/sections.test.ts`, `npm run test:e2e -- e2e/navigation.spec.ts e2e/sidebar.spec.ts e2e/orders.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/app/sections.test.ts`, `npm run test:e2e -- e2e/navigation.spec.ts e2e/sidebar.spec.ts e2e/orders.spec.ts`.
 - [x] Коммит: `Открывать отчёты и сохранённые виды из меню телефона`
 
 **Готово, когда** при ширине 390 px каждый раздел, доступный в боковом меню компьютера, открывается из нижней панели или «Ещё».
@@ -79,7 +79,7 @@
 - [x] Тесты в `apps/ui/src/lib/ui/table/DataTable.test.ts`: «новая выборка начинается сверху» (`scrollTop` 700 сохраняется после смены `viewKey` и становится 0 после нового `rows`; при смене только `rows` остаётся 700); «ширина в сохранённом виде не меняет обычный набор колонок» (`hidden` в `localStorage` прежний, ширина новая); «после исчезновения активной строки курсор остаётся на её месте» (из пяти строк убрана 3: ↓ выбирает 4, в отдельном рендере ↑ выбирает 2; если `activeId` никогда не было в списке, ↓ выбирает первую).
 - [x] Тест: `apps/ui/e2e/orders.spec.ts`, «сортировка возвращает список к началу»: прокрутить, щёлкнуть заголовок, `scrollTop` равен 0.
 - [x] Исправить `DataTable` и передать `viewKey` с трёх страниц.
-- [ ] Проверки: `npx vitest run src/lib/ui/table`, `npm run test:e2e -- e2e/orders.spec.ts e2e/table.spec.ts e2e/order-columns.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui/table`, `npm run test:e2e -- e2e/orders.spec.ts e2e/table.spec.ts e2e/order-columns.spec.ts`.
 - [x] Коммит: `Начинать новую выборку сверху и сохранять место курсора и набор колонок`
 
 **Готово, когда** новая сортировка открывается с первой строки, а ширина колонки в сохранённом виде не меняет обычный список.
@@ -107,7 +107,7 @@
 - [x] Тест: `apps/ui/e2e/warranty-complaint.spec.ts`, по образцу «старая жалоба до обновления…»: список → панель → карточка → «Все гарантийные случаи», раздел виден, одно «Назад» возвращает адрес `/orders?q=…`.
 - [x] Тесты: `apps/ui/src/lib/orders/OrderComments.test.ts`, «показывает комментарий коллеги в открытом заказе» и «обновление не сворачивает раскрытую ленту» (шесть записей остаются шестью); `crates/mw-core/tests/orders_update.rs`, `order_comment_notifies_subscribers` через `all_backends()`: после записи `has_changed()` истинно, после `borrow_and_update()` и повтора с тем же ключом — ложно.
 - [x] Исправить четыре места.
-- [ ] Проверки: `npx vitest run src/lib/orders src/lib/ui/FieldDispute.test.ts`, `cargo test -p mw-core --test orders_update order_comment_notifies_subscribers`, `npm run test:e2e -- e2e/order-card.spec.ts e2e/warranty-complaint.spec.ts e2e/order-comments.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders src/lib/ui/FieldDispute.test.ts`, `cargo test -p mw-core --test orders_update order_comment_notifies_subscribers`, `npm run test:e2e -- e2e/order-card.spec.ts e2e/warranty-complaint.spec.ts e2e/order-comments.spec.ts`.
 - [x] Коммит: `Показывать новые комментарии и повторять загрузку истории в открытом заказе`
 
 **Готово, когда** комментарий с другого компьютера появляется в открытой карточке без перезагрузки, историю можно запросить повторно, пароль коллеги — показать, а «Назад» уводит с карточки с первого нажатия.
@@ -134,7 +134,7 @@
 - [x] Тест: `apps/ui/src/lib/orders/BulkIssuedDateDialog.test.ts`, дополнить тест 4.16 «Принять остаток исправляет лишнюю цифру»: после кнопки ошибки нет, обе кнопки выдачи доступны. Новый код для него не нужен.
 - [x] Тест: `apps/ui/e2e/bulk.spec.ts`, «после частичной неудачи выделены только неизменённые заказы»: один из двух PATCH отвечает 500, выделена одна строка, повтор меняет её.
 - [x] Исправить `ReturnToWorkDialog` и `bulk()`.
-- [ ] Проверки: `npx vitest run src/lib/orders/ReturnToWorkDialog.test.ts src/lib/orders/BulkIssuedDateDialog.test.ts src/lib/orders/bulk.test.ts`, `npm run test:e2e -- e2e/bulk.spec.ts e2e/order-card.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders/ReturnToWorkDialog.test.ts src/lib/orders/BulkIssuedDateDialog.test.ts src/lib/orders/bulk.test.ts`, `npm run test:e2e -- e2e/bulk.spec.ts e2e/order-card.spec.ts`.
 - [x] Коммит: `Возвращать заказ в прежний статус и оставлять выделенными неудавшиеся строки`
 
 **Готово, когда** возврат в работу не отправляется раньше, чем известен прежний статус, а после частичной неудачи действие можно повторить теми же кнопками.
@@ -156,7 +156,7 @@
 - [x] Тесты в `apps/ui/src/lib/orders/photos.test.ts` через `createStockMedia`: «замена фото у предела сначала удаляет старое» (три снимка, `remove(1)`, `add([photo])`: `api.remove` раньше `api.upload`, оба по разу); «отказ удаления не отправляет замену» (`upload` не вызван, показан предел); «при свободном месте удаление ждёт уведомления» (два снимка, `api.remove` ещё не вызван).
 - [x] Тест: новый `apps/ui/src/lib/orders/warranty-cases.svelte.test.ts`, вызов внутри `$effect.root`. При событии `order` и незавершённом втором запросе `items` прежние, `failed` ложно; после его отказа — то же; при смене id заказа `items` сразу `undefined`.
 - [x] Исправить оба модуля.
-- [ ] Проверки: `npx vitest run src/lib/orders/photos.test.ts src/lib/orders/warranty-cases.svelte.test.ts src/lib/intake`, `npm run test:e2e -- e2e/order-photos.spec.ts e2e/warranty-complaint.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders/photos.test.ts src/lib/orders/warranty-cases.svelte.test.ts src/lib/intake`, `npm run test:e2e -- e2e/order-photos.spec.ts e2e/warranty-complaint.spec.ts`.
 - [x] Коммит: `Освобождать место для нового фото и не стирать обращения по гарантии при обновлении`
 
 **Готово, когда** замена третьего фото загружается сразу, а список обращений не исчезает при чужих записях.
@@ -175,7 +175,7 @@
 
 - [x] Тесты в `apps/ui/src/lib/stock/StockPickDialog.test.ts`: «модель, похожая на код шкафа, ищется как текст» (после ввода «A12» запрос содержит `as_text: true`); «сбой следующей страницы виден и повторяется» (одна строка при `total: 2`, второй вызов отклонён: строка на месте, есть сообщение, «Повторить» запрашивает `offset: 1`).
 - [x] Исправить окно. Если существующие тесты сверяют запрос целиком, добавить в ожидание `as_text: true`.
-- [ ] Проверки: `npx vitest run src/lib/stock/StockPickDialog.test.ts`, `npm run test:e2e -- e2e/order-parts.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/stock/StockPickDialog.test.ts`, `npm run test:e2e -- e2e/order-parts.spec.ts`.
 - [x] Коммит: `Искать запчасть для заказа по модели, даже если есть шкаф с таким кодом`
 
 **Готово, когда** запрос «A12» в заказе находит детали этой модели при существующем шкафе A12.
@@ -215,7 +215,7 @@
 - [x] Тесты: `apps/ui/src/lib/stock/StockAddDialog.test.ts` (повтор шкафов сохраняет введённую модель; подсказка о нулевом количестве исчезает при количестве 3), новый `apps/ui/src/lib/stock/StockHistory.test.ts` (повтор показывает запись).
 - [x] Исправить пункты 1–4.
 - [x] Исправить пункты 5–7.
-- [ ] Проверки: `npx vitest run src/lib/stock`, `npm run test:e2e -- e2e/stock-operations.spec.ts e2e/stock-compatibility.spec.ts e2e/stock-points.spec.ts e2e/stock-balance-card.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/stock`, `npm run test:e2e -- e2e/stock-operations.spec.ts e2e/stock-compatibility.spec.ts e2e/stock-points.spec.ts e2e/stock-balance-card.spec.ts`.
 - [x] Коммиты: `Сохранять партию, отметки и незаконченный ввод при конфликте и обрыве` и `Показывать сбой загрузки шкафов и истории позиции`
 
 **Готово, когда** после конфликта форма закупки содержит ровно то, что ввёл сотрудник, закрытие карточки не теряет набранные модели, а каждый сбой загрузки на этих экранах назван и повторяется кнопкой.
@@ -245,7 +245,7 @@
 - [x] Тест: `apps/ui/e2e/stock-catalog.spec.ts`, «закрытие другой позиции не открывает покинутый справочник».
 - [x] Исправить `CellPanel` и `StockMap`.
 - [x] Исправить возврат в справочник на странице склада.
-- [ ] Проверки: `npx vitest run src/lib/stock/map src/lib/stock/catalog`, `npm run test:e2e -- e2e/stock-map.spec.ts e2e/stock-catalog.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/stock/map src/lib/stock/catalog`, `npm run test:e2e -- e2e/stock-map.spec.ts e2e/stock-catalog.spec.ts`.
 - [x] Коммиты: `Обновлять карту и ячейку без потери содержимого, показывать все позиции` и `Возвращать в справочник только из открытой из него позиции`
 
 **Готово, когда** чужие записи не меняют вид открытой ячейки, в ней доступны все позиции, а каждое принятое нажатие «Ниже» сдвигает шкаф ровно на одно место.
@@ -286,7 +286,7 @@
 - [x] Исправить сохранение решений, переход к ошибке, столбцы и сочетание клавиш (пункты 1, 2, 5, 6).
 - [x] Исправить `custom_format` (пункт 3).
 - [x] Добавить общее подтверждение артикулов (пункт 4).
-- [ ] Проверки: `npx vitest run src/lib/stock/load src/lib/stock/catalog`, `cargo test -p mw-core --test stock_source --test stock_load_preview`, `npm run test:e2e -- e2e/stock-load.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/stock/load src/lib/stock/catalog`, `cargo test -p mw-core --test stock_source --test stock_load_preview`, `npm run test:e2e -- e2e/stock-load.spec.ts`.
 - [x] Коммиты: `Сохранять выбор строк и столбцов при повторной проверке прайса`, `Не принимать за цену число с масштабирующей маской Excel`, `Подтверждать числовые артикулы прайса одной кнопкой`
 
 **Готово, когда** остановка и продолжение записывают те же строки, что загрузка без остановки, а прайс с числовыми кодами проходит проверку за одно подтверждение.
@@ -319,7 +319,7 @@
 - [x] Тест: `apps/ui/e2e/cash.spec.ts`, «Смена вкладки не перечитывает кассу»: «По способам» → «По точкам» → «Журнал» без новых запросов `GET /api/v1/cash`, затем выбор способа оплаты даёт ровно один.
 - [x] Исправить сеанс и точки (пункты 1, 4).
 - [x] Исправить поиск и загрузку (пункты 2, 3, 5).
-- [ ] Проверки: `npx vitest run src/lib/cash src/lib/orders src/lib/stock/entry-write.svelte.test.ts src/lib/stock/StockPlaces.test.ts src/lib/stock/load`, `npm run test:e2e -- e2e/cash.spec.ts e2e/stock-operations.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/cash src/lib/orders src/lib/stock/entry-write.svelte.test.ts src/lib/stock/StockPlaces.test.ts src/lib/stock/load`, `npm run test:e2e -- e2e/cash.spec.ts e2e/stock-operations.spec.ts`.
 - [x] Коммиты: `Продолжать запись в кассе после повторного входа того же сотрудника` и `Не терять поиск и не перечитывать кассу при смене вкладок`
 
 **Готово, когда** заполненное окно кассы записывает операцию после повторного входа, набранный поиск переживает смену любого фильтра, а переключение вкладок без фильтров не обращается к серверу.
@@ -344,14 +344,14 @@
 - [x] Тест: `apps/ui/e2e/reports.spec.ts`. В сценарии «the transfers tab counts a move between two points and opens the order» при открытой панели вернуть заказ на первую точку через API, закрыть панель и увидеть обратный маршрут. Новый «поступления обновляются после закрытия заказа»: платёж в панели, после закрытия сумма выросла.
 - [x] Тест: новый `apps/ui/src/routes/(app)/reports/page.test.ts`: при разном `buyout` и отдельно при разном `warranty_rejected` отчёт запрашивается второй раз, при полном совпадении — один.
 - [x] Исправить фильтр, обновление и сверку.
-- [ ] Проверки: `npx vitest run src/lib/reports "src/routes/(app)/reports"`, `npm run test:e2e -- e2e/reports.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/reports "src/routes/(app)/reports"`, `npm run test:e2e -- e2e/reports.spec.ts`.
 - [x] Коммит: `Обновлять отчёты после закрытия заказа и сохранять пробелы в фильтрах`
 
 **Готово, когда** после закрытия заказа любой отчёт показывает его новые данные, а фильтр «Western Digital» набирается с паузой между словами.
 
 ## Завершение этапа
 
-- [ ] `npm run verify` и `npm run test:e2e` из `apps/ui`: все сценарии в Chromium и WebKit на свежих сборках сервера и интерфейса.
-- [ ] Сервер менялся в 9.4 и 9.10: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test -p mw-core` с `MW_TEST_PG_URL` для SQLite и PostgreSQL. Контракт API в этом этапе не меняется.
-- [ ] Вручную на ширине 390 px: «Ещё» со всеми разделами и длинным списком видов, панель ячейки, загрузка прайса.
+- [x] `npm run verify` и `npm run test:e2e` из `apps/ui`: все сценарии в Chromium и WebKit на свежих сборках сервера и интерфейса.
+- [x] Сервер менялся в 9.4 и 9.10: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo test -p mw-core` с `MW_TEST_PG_URL` для SQLite и PostgreSQL. Контракт API в этом этапе не меняется.
+- [x] Вручную на ширине 390 px: «Ещё» со всеми разделами и длинным списком видов, панель ячейки, загрузка прайса.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным.

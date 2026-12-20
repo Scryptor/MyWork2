@@ -220,6 +220,6 @@
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p mw-legacy -p mw-domain -p mw-core -p mw-api -p mw-server` на SQLite и с `MW_TEST_PG_URL`, из `apps/ui` — `npm run verify` и сквозной сценарий `apps/ui/e2e/import.spec.ts` в Chromium и WebKit.
+- [x] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p mw-legacy -p mw-domain -p mw-core -p mw-api -p mw-server` на SQLite и с `MW_TEST_PG_URL`, из `apps/ui` — `npm run verify` и сквозной сценарий `apps/ui/e2e/import.spec.ts` в Chromium и WebKit.
 - [x] Поведение занятого файла (задача 6.1) и точки соединения `mklink /J` (задача 6.2) проверено на Windows или отмечено как непроверенное.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какой вариант выбран в задаче 6.4

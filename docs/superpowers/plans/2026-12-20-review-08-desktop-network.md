@@ -305,7 +305,7 @@
 - [x] Исправление уведомлений и строки `docs/updates.md:14`. Коммит: `Сообщать об обновлении в браузере и не терять уведомление при переходах`
 - [x] Исправление роли. Коммит: `Перечитывать роль после конфликта при удалении`
 - [x] Из `apps/desktop/src-tauri` выполнены тесты `updates::`, из `apps/ui` прошли `npx vitest run src/lib/settings src/lib/api/order-events.test.ts` и `npm run check`.
-- [ ] Из `apps/ui` выполнить `npx playwright test updates` после сборки.
+- [x] Из `apps/ui` выполнить `npx playwright test updates` после сборки.
 
 **Готово, когда** скачанный пакет остаётся готовым к установке до закрытия программы, открытая в браузере страница предлагает перезагрузку после обновления сервера, а роль после конфликта удаляется со второго подтверждения.
 
@@ -366,7 +366,7 @@
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком. Из корня и отдельно из `apps/desktop/src-tauri`, с `MW_TEST_PG_URL` для PostgreSQL: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`. Из `apps/ui`: `npm run verify && npm run test:e2e`. Лицензии: `cargo deny check licenses` из корня и `npm run licenses` из `apps/desktop`.
+- [x] Проверки этапа целиком. Из корня и отдельно из `apps/desktop/src-tauri`, с `MW_TEST_PG_URL` для PostgreSQL: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo check --workspace && cargo test --workspace`. Из `apps/ui`: `npm run verify && npm run test:e2e`. Лицензии: `cargo deny check licenses` из корня и `npm run licenses` из `apps/desktop`.
 - [ ] CI на Windows и Linux прошёл для последнего коммита этапа, в том числе тесты поиска в сети (8.1) и замены файла (8.12).
 - [ ] Ручная проверка двух копий программы на Mac, хост и рабочее место с отдельными папками данных: вход, список, фото, скачивание файла, закрытие во время загрузки.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно перечислить Windows и Linux: окно состояния (8.9), кэш фото (8.6), отказ системной программы (8.11), порты (8.8).
