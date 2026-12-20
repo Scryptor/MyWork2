@@ -184,3 +184,17 @@ test('при быстрой сборке Mac Rust подменяет пути е
 	assert.ok(build.includes('CARGO_TARGET_DIR="$CARGO_TARGET_DIR/aarch64-apple-darwin"'));
 	assert.ok(verify.includes('check_build_paths('));
 });
+
+test('каждый workflow ограничивает токен и закрепляет сторонние действия', () => {
+	for (const file of readdirSync(root).filter(name => /\.ya?ml$/.test(name))) {
+		const { jobs, permissions } = workflow(file);
+		assert.ok(permissions, file);
+		if (file === 'ci.yml') assert.deepEqual(permissions, { contents: 'read' });
+		for (const job of Object.values(jobs)) {
+			for (const { uses } of [job, ...(job.steps ?? [])]) {
+				if (!uses || uses.startsWith('actions/') || uses.startsWith('./')) continue;
+				assert.match(uses, /@[a-f0-9]{40}$/, file + ' / ' + uses);
+			}
+		}
+	}
+});
