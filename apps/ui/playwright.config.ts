@@ -7,7 +7,8 @@ import { ADMIN_PORTS, FRESH_PORTS, OWN_PORTS } from './e2e/support/fresh';
 const server = (port: number, extra = '') => ({
 	command: `node e2e/support/server.mjs --port ${port}${extra}`,
 	url: `http://127.0.0.1:${port}/api/v1/server-info`,
-	reuseExistingServer: !process.env.CI,
+	// Чужой процесс на этом порту может обслуживать другую сборку или уже заполненную базу.
+	reuseExistingServer: false,
 	// The first start includes a cold `cargo build`.
 	timeout: 300_000,
 	// SIGTERM lets server.mjs stop mw-server and remove its temporary data folder.
@@ -42,17 +43,21 @@ const storageState = {
 
 export default defineConfig({
 	testDir: 'e2e',
+	forbidOnly: !!process.env.CI,
 	// Builds `make_fixture` once, before the tests (the import tests run it).
 	globalSetup: './e2e/support/global-setup.ts',
-	use: { baseURL: 'http://127.0.0.1:4173', storageState },
+	use: {
+		baseURL: 'http://127.0.0.1:4173',
+		storageState,
+		trace: 'retain-on-failure',
+		screenshot: 'only-on-failure'
+	},
 	webServer: [
 		server(4173),
 		server(4174, ' --admin'),
-		// Never one left from an earlier run: its base would be set up already.
-		...freshPorts.map((port) => ({
-			...server(port, freshWithAdmin.includes(port) ? ' --fresh --admin' : ' --fresh'),
-			reuseExistingServer: false
-		})),
+		...freshPorts.map((port) =>
+			server(port, freshWithAdmin.includes(port) ? ' --fresh --admin' : ' --fresh')
+		),
 		...ownPorts.map((port) => server(port)),
 		...adminPorts.map((port) => server(port, ' --admin'))
 	],

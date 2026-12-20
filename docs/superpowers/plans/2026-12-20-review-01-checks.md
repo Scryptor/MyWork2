@@ -24,11 +24,11 @@
 
 Запись трасс замедляет каждый тест. Если в CI задание `ui-e2e` для WebKit приблизится к пределу 45 минут (больше 40), заменить значение на `{ mode: 'retain-on-failure', screenshots: false }`.
 
-- [ ] Тест: `apps/desktop/scripts/release-workflows.test.mjs`, «сквозные тесты запрещают test.only, берут свой сервер и сохраняют трассу» — читает `apps/ui/playwright.config.ts` и требует `forbidOnly: !!process.env.CI`, `trace: 'retain-on-failure'` (или объект с этим режимом), `reuseExistingServer: false` и отсутствие `reuseExistingServer: !process.env.CI`. До исправления падает.
-- [ ] Исправление в `apps/ui/playwright.config.ts` и `docs/development/frontend.md`.
-- [ ] Проверки: из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/ui` — `npm run check && npx eslint playwright.config.ts && npx prettier --check playwright.config.ts`.
-- [ ] Ручная проверка из `apps/ui` после `npm run build`, временные правки не коммитить: с `test.only` в `e2e/app.spec.ts` команда `CI=1 npx playwright test app.spec --project=chromium` завершается ошибкой; при запущенном на 4173 сервере (`node e2e/support/server.mjs --port 4173`) прогон сообщает о занятом порте; у намеренно сломанного теста в `test-results` есть `trace.zip`.
-- [ ] Коммит: `Запретить test.only и чужой сервер в сквозных тестах и сохранять трассы сбоев`
+- [x] Тест: `apps/ui/scripts/playwright-config.test.ts` загружает конфигурацию в CI и локально, требует запрета `test.only` в CI, `trace: 'retain-on-failure'`, снимка при сбое и `reuseExistingServer: false` у каждого сервера. До исправления падает.
+- [x] Исправление в `apps/ui/playwright.config.ts` и `docs/development/frontend.md`.
+- [x] Проверки: из `apps/desktop` — `node --test scripts/release-workflows.test.mjs`; из `apps/ui` — `npm run check && npx eslint playwright.config.ts && npx prettier --check playwright.config.ts`.
+- [x] Ручная проверка из `apps/ui` после `npm run build`, временные правки не коммитить: с `test.only` во временном сценарии команда `CI=1 npx playwright test <сценарий> --project=chromium` завершается ошибкой; при запущенном на 4173 сервере (`node e2e/support/server.mjs --port 4173`) прогон сообщает о занятом порте; у намеренно сломанного теста в `test-results` есть `trace.zip`.
+- [x] Коммит: `Запретить test.only и чужой сервер в сквозных тестах и сохранять трассы сбоев`
 
 **Готово, когда** прогон с `test.only` в CI и прогон при занятом порте завершаются ошибкой, а после сбоя остаётся трасса.
 
