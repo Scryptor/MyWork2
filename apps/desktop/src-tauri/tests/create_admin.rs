@@ -1,23 +1,16 @@
 //! Запуск отдельного процесса с собственной переносной папкой и паролем из канала.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::portable;
 use mw_core::{Actor, Core, SystemClock};
 use mw_domain::permission::Permission;
 use mw_legacy::fixture::{FixtureOptions, FixtureVersion, write_fixture};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
-
-fn portable(root: &Path) -> PathBuf {
-    let exe = Path::new(env!("CARGO_BIN_EXE_mw-desktop"));
-    let program = root.join(exe.file_name().unwrap());
-    if std::fs::hard_link(exe, &program).is_err() {
-        std::fs::copy(exe, &program).unwrap();
-    }
-    std::fs::write(root.join(mw_server::PORTABLE_FILE), b"").unwrap();
-    program
-}
 
 fn run(program: &Path, login: &str, input: &str) -> Output {
     let profile = program.with_file_name("profile");

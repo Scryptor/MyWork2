@@ -178,8 +178,12 @@ fn config(data_dir: &Path, ui_dir: &Path, port: u16) -> Config {
         database_url: None,
         timezone: None,
         ui_dir: Some(ui_dir.to_path_buf()),
-        // Процесс-рендерер своего Typst-кода — эта же программа с аргументом `RENDER_WORKER_ARG`.
+        // Рендерер — сама программа с аргументом RENDER_WORKER_ARG. В модульных
+        // тестах current_exe указывает на libtest, который этот аргумент не понимает.
+        #[cfg(not(test))]
         render_worker: std::env::current_exe().ok(),
+        #[cfg(test)]
+        render_worker: None,
     }
 }
 
@@ -400,6 +404,12 @@ mod tests {
             local,
             serde_json::json!({"port": 50946, "printer": "Принтер"})
         );
+    }
+
+    #[test]
+    fn unit_tests_do_not_start_the_test_harness_as_a_render_worker() {
+        let dir = Path::new(".");
+        assert!(config(dir, dir, 0).render_worker.is_none());
     }
 
     #[test]
