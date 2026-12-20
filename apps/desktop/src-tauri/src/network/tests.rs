@@ -407,6 +407,49 @@ fn accepts_workshop_addresses_not_urls_with_credentials_or_arbitrary_paths() {
     }
 }
 
+async fn receive_query(socket: &tokio::net::UdpSocket) {
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let mut buffer = [0; 128];
+        loop {
+            let (n, _) = discovery::receive(socket, &mut buffer).await;
+            if &buffer[..n] == discovery::QUERY {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn discovery_keeps_listening_after_an_oversized_datagram() {
+    use tokio::net::UdpSocket;
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = receiver.local_addr().unwrap();
+    sender.send_to(&[1; 1024], address).await.unwrap();
+    sender.send_to(discovery::QUERY, address).await.unwrap();
+    receive_query(&receiver).await;
+}
+
+#[tokio::test]
+async fn discovery_keeps_listening_after_a_receive_error() {
+    use tokio::net::UdpSocket;
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = sender.local_addr().unwrap();
+    receiver.connect(address).await.unwrap();
+    drop(sender);
+    receiver.send(&[1]).await.unwrap();
+    let sender = UdpSocket::bind(address).await.unwrap();
+    let target = receiver.local_addr().unwrap();
+    let send = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        sender.send_to(discovery::QUERY, target).await.unwrap();
+    };
+    tokio::join!(receive_query(&receiver), send);
+}
+
 #[test]
 fn discovery_uses_the_datagram_source_and_only_private_lan_addresses() {
     let packet = discovery::announcement("Мастерская", 8443);

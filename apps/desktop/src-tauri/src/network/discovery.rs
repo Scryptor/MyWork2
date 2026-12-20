@@ -1,12 +1,12 @@
 //! Ответ UDP — только подсказка для выбора адреса. Сертификат проверяем отдельно.
 use if_addrs::{IfAddr, Ifv4Addr};
 use serde::Serialize;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
 const PORT: u16 = 37409;
-const QUERY: &[u8] = b"MyWork/1 discover";
+pub(super) const QUERY: &[u8] = b"MyWork/1 discover";
 const PREFIX: &str = "MyWork/1 ";
 
 pub(super) fn local(ip: Ipv4Addr) -> bool {
@@ -50,9 +50,26 @@ pub(super) fn parse(data: &[u8], source: Ipv4Addr) -> Option<Workshop> {
     })
 }
 
+// На Windows ошибка может относиться к одной датаграмме или прошлой отправке.
+pub(super) async fn receive(socket: &UdpSocket, buffer: &mut [u8]) -> (usize, SocketAddr) {
+    let mut warned = false;
+    loop {
+        match socket.recv_from(buffer).await {
+            Ok(packet) => return packet,
+            Err(error) if !warned => {
+                tracing::warn!(%error, "Ошибка приёма UDP при поиске мастерской");
+                warned = true;
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 pub(super) async fn respond(socket: UdpSocket, core: mw_core::Core, port: u16) {
     let mut buffer = [0; 128];
-    while let Ok((n, source)) = socket.recv_from(&mut buffer).await {
+    loop {
+        let (n, source) = receive(&socket, &mut buffer).await;
         if &buffer[..n] == QUERY && matches!(source.ip(), IpAddr::V4(ip) if local(ip)) {
             let response = announcement(&core.settings().firm_name, port);
             let _ = socket.send_to(&response, source).await;
@@ -76,8 +93,8 @@ pub(super) async fn discover() -> std::io::Result<Vec<Workshop>> {
     let mut buffer = [0; 512];
     let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
     while found.len() < 64 && tokio::time::Instant::now() < deadline {
-        let Ok(Ok((n, source))) =
-            tokio::time::timeout_at(deadline, socket.recv_from(&mut buffer)).await
+        let Ok((n, source)) =
+            tokio::time::timeout_at(deadline, receive(&socket, &mut buffer)).await
         else {
             break;
         };

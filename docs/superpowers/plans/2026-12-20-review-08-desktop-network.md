@@ -21,11 +21,11 @@
 
 **На Mac / вне Mac.** На macOS лишняя часть датаграммы отбрасывается без ошибки, поэтому ошибку приёма на Mac создаёт второй тест. Случай с длинной датаграммой по-настоящему проверит задание `desktop` в CI на Windows.
 
-- [ ] Тест: `apps/desktop/src-tauri/src/network/tests.rs`, `discovery_keeps_listening_after_an_oversized_datagram` — на 127.0.0.1 отправить 1024 байта, затем `QUERY`; повторные вызовы `receive` с буфером 128 байт под общим сроком 3 с доходят до датаграммы, равной `QUERY`.
-- [ ] Тест там же: `discovery_keeps_listening_after_a_receive_error` — сокет через `connect` привязан к только что освобождённому порту и отправляет байт, чтобы получить `ConnectionRefused`. Затем порт занят снова, с него приходит `QUERY`. `receive` возвращает `QUERY` за 3 с.
-- [ ] Исправление.
-- [ ] Проверки из `apps/desktop/src-tauri`: `cargo test discovery`, `cargo clippy --all-targets -- -D warnings`.
-- [ ] Коммит: `Продолжать поиск мастерской в сети после ошибки приёма`
+- [x] Тест: `apps/desktop/src-tauri/src/network/tests.rs`, `discovery_keeps_listening_after_an_oversized_datagram` — на 127.0.0.1 отправить 1024 байта, затем `QUERY`; повторные вызовы `receive` с буфером 128 байт под общим сроком 3 с доходят до датаграммы, равной `QUERY`.
+- [x] Тест там же: `discovery_keeps_listening_after_a_receive_error` — сокет через `connect` привязан к только что освобождённому порту и отправляет байт, чтобы получить `ConnectionRefused`. Затем порт занят снова, с него приходит `QUERY`. `receive` возвращает `QUERY` за 3 с.
+- [x] Исправление.
+- [x] Проверки из `apps/desktop/src-tauri`: `cargo test discovery`, `cargo clippy --all-targets -- -D warnings`.
+- [x] Коммит: `Продолжать поиск мастерской в сети после ошибки приёма`
 
 **Готово, когда** после ошибочной датаграммы хост отвечает на следующий запрос поиска без перезапуска.
 
