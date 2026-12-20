@@ -99,8 +99,24 @@ pub(crate) fn system_timezone(config: &Config) -> String {
         .unwrap_or_else(|| "UTC".to_string())
 }
 
+async fn listen(config: &Config) -> Result<TcpListener, ServerError> {
+    if let Some(dir) = &config.ui_dir {
+        validate_ui_dir(dir)?;
+    }
+    if let Some(name) = &config.timezone {
+        validate_timezone(name)?;
+    }
+    // Занятый порт не должен прервать проверку базы или поглотить результат восстановления.
+    TcpListener::bind(config.listen)
+        .await
+        .map_err(|source| ServerError::Listen {
+            address: config.listen,
+            source,
+        })
+}
+
 impl Server {
-    /// Создаёт папку данных, подключает базу, применяет миграции и занимает порт.
+    /// Занимает порт, создаёт папку данных, подключает базу и применяет миграции.
     pub async fn start(config: &Config) -> Result<Server, ServerError> {
         Self::start_with_proxies(config, vec![]).await
     }
@@ -110,12 +126,7 @@ impl Server {
         config: &Config,
         proxies: Vec<std::net::IpAddr>,
     ) -> Result<Server, ServerError> {
-        if let Some(dir) = &config.ui_dir {
-            validate_ui_dir(dir)?;
-        }
-        if let Some(name) = &config.timezone {
-            validate_timezone(name)?;
-        }
+        let listener = listen(config).await?;
         // Ждущее восстановление идёт до подключения базы: подключение создало бы пустую базу.
         let restored = apply_restore_on_start(config).await?;
         let health = crate::health::Run::begin(config, false).await?;
@@ -132,7 +143,8 @@ impl Server {
             dirs: vec![config.data_dir.join("fonts")],
             system: true,
         });
-        let server = Server::start_with_restore(config, db, restored, proxies, health).await?;
+        let server =
+            Server::start_with_restore(config, listener, db, restored, proxies, health).await?;
         // Книга шрифтов собирается в фоне, чтобы первый документ не ждал её.
         tokio::task::spawn_blocking(mw_docs::warm_fonts);
         Ok(server)
@@ -143,23 +155,19 @@ impl Server {
         config: &Config,
         db: DatabaseConnection,
     ) -> Result<Server, ServerError> {
+        let listener = listen(config).await?;
         let health = crate::health::Run::begin(config, true).await?;
-        Server::start_with_restore(config, db, None, vec![], health).await
+        Server::start_with_restore(config, listener, db, None, vec![], health).await
     }
 
     async fn start_with_restore(
         config: &Config,
+        listener: TcpListener,
         db: DatabaseConnection,
         restored: Option<BackupRestoreResult>,
         proxies: Vec<std::net::IpAddr>,
         health: crate::health::Run,
     ) -> Result<Server, ServerError> {
-        if let Some(name) = &config.timezone {
-            validate_timezone(name)?;
-        }
-        if let Some(dir) = &config.ui_dir {
-            validate_ui_dir(dir)?;
-        }
         health.schema(&db, false).await?;
         migrate(&db).await?;
         health.schema(&db, true).await?;
@@ -198,13 +206,6 @@ impl Server {
             core = core.with_render_pool(pool.clone());
         }
         log_timezone(&core, config.timezone.as_deref());
-        let listener =
-            TcpListener::bind(config.listen)
-                .await
-                .map_err(|source| ServerError::Io {
-                    context: format!("не удалось занять адрес {}", config.listen),
-                    source,
-                })?;
         let local_addr = listener.local_addr().map_err(|source| ServerError::Io {
             context: "не удалось узнать адрес сервера".into(),
             source,

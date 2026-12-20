@@ -111,7 +111,7 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
     let port = choose_port(remembered, random_number, port_is_free);
     let server = match Server::start(&config(data_dir, ui_dir, port)).await {
         // Порт заняли между проверкой и привязкой.
-        Err(ServerError::Io { source, .. }) if port != 0 && port_taken(source.kind()) => {
+        Err(ServerError::Listen { source, .. }) if port != 0 && port_taken(source.kind()) => {
             tracing::info!("порт {port} занят, сервер возьмёт любой свободный");
             Server::start(&config(data_dir, ui_dir, 0)).await?
         }
@@ -137,7 +137,7 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
 
 /// Порт для сервера: прежний, если свободен; иначе первый свободный из `RANDOM_TRIES` случайных в
 /// `FIRST_PORTS`; иначе `0` (любой свободный, его назовёт ОС).
-fn choose_port(
+pub(crate) fn choose_port(
     remembered: Option<u16>,
     mut random: impl FnMut() -> u64,
     mut free: impl FnMut(u16) -> bool,
@@ -159,12 +159,12 @@ fn choose_port(
 }
 
 /// Свободен ли порт на 127.0.0.1: пробная привязка тут же отпускается.
-fn port_is_free(port: u16) -> bool {
+pub(crate) fn port_is_free(port: u16) -> bool {
     std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
 /// Случайное число без отдельной библиотеки: у каждого `RandomState` свои случайные ключи.
-fn random_number() -> u64 {
+pub(crate) fn random_number() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new()
         .build_hasher()
@@ -185,7 +185,7 @@ fn config(data_dir: &Path, ui_dir: &Path, port: u16) -> Config {
 
 /// Порт занят другой программой (`AddrInUse`) или закрыт для программ системой (Windows резервирует
 /// диапазоны портов, там привязка даёт `PermissionDenied`).
-fn port_taken(kind: std::io::ErrorKind) -> bool {
+pub(crate) fn port_taken(kind: std::io::ErrorKind) -> bool {
     matches!(
         kind,
         std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied

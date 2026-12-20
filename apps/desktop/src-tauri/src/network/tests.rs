@@ -939,12 +939,16 @@ async fn workstation_persists_its_own_origin_and_serves_the_installed_ui_offline
     assert_ne!(peer.profile(), other.profile());
     let mut settings = Settings::default();
     settings.pins.insert(peer.address.clone(), peer.pin.clone());
+    let key = hex::encode(peer.profile());
+    settings.ports.insert("reserved".into(), 20667);
     settings.peer = Some(peer);
     settings.save(&data).unwrap();
     let client = crate::launch::start(&data, &ui).await.unwrap();
     let url = client.url.clone();
     let addr = url.strip_prefix("http://").unwrap().trim_end_matches('/');
-    assert_ne!(addr, "127.0.0.1:20666");
+    let port = addr.parse::<std::net::SocketAddr>().unwrap().port();
+    assert!((20000..=29999).contains(&port), "{port}");
+    assert!(![20666, 20667].contains(&port));
     let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
     socket
         .write_all(b"GET /connection HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
@@ -958,6 +962,15 @@ async fn workstation_persists_its_own_origin_and_serves_the_installed_ui_offline
     let again = crate::launch::start(&data, &ui).await.unwrap();
     assert_eq!(again.url, url);
     again.shutdown().await.unwrap();
+    // Старое рабочее место сохраняет свой адрес и данные окна.
+    let outside = (30000..32768)
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .unwrap();
+    settings.ports.insert(key, outside);
+    settings.save(&data).unwrap();
+    let previous = crate::launch::start(&data, &ui).await.unwrap();
+    assert_eq!(previous.url, format!("http://127.0.0.1:{outside}/"));
+    previous.shutdown().await.unwrap();
     settings.peer = Some(other);
     settings.save(&data).unwrap();
     assert!(Settings::read(&data).is_err());

@@ -70,6 +70,12 @@ pub fn validate_ui_dir(dir: &std::path::Path) -> Result<(), ServerError> {
 pub enum ServerError {
     #[error("{0}")]
     Config(String),
+    #[error("не удалось занять адрес {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("{context}: {source}")]
     Io {
         context: String,

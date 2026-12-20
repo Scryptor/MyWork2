@@ -177,10 +177,12 @@ impl Settings {
         peer: &Peer,
         local_port: Option<u16>,
     ) -> Result<tokio::net::TcpListener, mw_server::ServerError> {
+        use crate::launch::{choose_port, port_is_free, port_taken, random_number};
         use std::net::Ipv4Addr;
         use tokio::net::TcpListener;
         let key = hex::encode(peer.profile());
         if let Some(&port) = self.ports.get(&key)
+            && port != 0
             && Some(port) != local_port
             && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
         {
@@ -188,13 +190,21 @@ impl Settings {
         }
         // Собственный источник на каждую пару «адрес + сертификат», даже на системах
         // без поддержки отдельного хранилища WebView. Старые порты не переиспользуем.
+        let unused = |port| Some(port) != local_port && !self.ports.values().any(|&p| p == port);
         for _ in 0..32 {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-                .await
-                .map_err(|source| mw_server::ServerError::Io {
-                    context: "Не удалось запустить рабочее место".into(),
-                    source,
-                })?;
+            let port = choose_port(None, random_number, |port| {
+                unused(port) && port_is_free(port)
+            });
+            let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                Ok(listener) => listener,
+                Err(e) if port != 0 && port_taken(e.kind()) => continue,
+                Err(source) => {
+                    return Err(mw_server::ServerError::Io {
+                        context: "Не удалось запустить рабочее место".into(),
+                        source,
+                    });
+                }
+            };
             let port = listener
                 .local_addr()
                 .map_err(|source| mw_server::ServerError::Io {
@@ -202,7 +212,7 @@ impl Settings {
                     source,
                 })?
                 .port();
-            if Some(port) != local_port && !self.ports.values().any(|&p| p == port) {
+            if unused(port) {
                 if let Some(old) = self.ports.insert(key, port) {
                     self.ports.insert(format!("reserved-{old}"), old);
                 }

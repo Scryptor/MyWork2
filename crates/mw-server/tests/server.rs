@@ -71,6 +71,29 @@ async fn stop(
 }
 
 #[tokio::test]
+async fn a_busy_port_stops_the_start_before_the_data_folder_is_touched() {
+    for (backend, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut cfg = config(dir.path().to_owned());
+        cfg.listen = listener.local_addr().unwrap();
+        if backend == "sqlite" {
+            let error = Server::start(&cfg).await.err().unwrap();
+            assert!(error.to_string().contains("не удалось занять адрес"));
+            assert!(
+                matches!(error,mw_server::ServerError::Listen {address,..} if address==cfg.listen)
+            );
+            assert!(!dir.path().join("mywork-health.json").exists());
+            assert!(!dir.path().join("mywork.db").exists());
+        }
+        let error = Server::start_with_db(&cfg, db).await.err().unwrap();
+        assert!(matches!(error,mw_server::ServerError::Listen {address,..} if address==cfg.listen));
+        assert!(!dir.path().join("mywork-health.json").exists());
+        assert!(!dir.path().join("mywork.db").exists());
+    }
+}
+
+#[tokio::test]
 async fn serves_api_and_stops_gracefully_on_every_backend() {
     for (label, db) in mw_db::testing::all_backends().await {
         let server = Server::start_with_db(&config(temp_dir(label)), db)

@@ -226,12 +226,12 @@
 
 Порт теперь открыт раньше готовности базы, ранние запросы ждут в очереди. Установщик VPS к этому готов: `api()` в `deploy/vps/vps.py` ждёт ответа HTTP со сроком 3 с и повторяет 30 раз.
 
-- [ ] Тест: `network/tests.rs`, дополнить `workstation_persists_its_own_origin_and_serves_the_installed_ui_offline` — новый порт в 20000–29999 и отличается от `local_port` и сохранённых; записанный ранее свободный порт вне диапазона сохраняется.
-- [ ] Тест: `crates/mw-server/tests/server.rs`, `a_busy_port_stops_the_start_before_the_data_folder_is_touched` — порт занят `std::net::TcpListener`: `Server::start` возвращает `ServerError::Listen`, файлов `mywork-health.json` и `mywork.db` нет. До исправления оба созданы. База здесь всегда файловая SQLite.
-- [ ] Исправление порта рабочего места.
-- [ ] Исправление привязки сервера; в `docs/development.md` дописать, что тот же диапазон у рабочего места.
-- [ ] Проверки: из корня — `cargo test -p mw-server --test server`; из `apps/desktop/src-tauri` — `cargo test launch::`, `cargo test network::tests`.
-- [ ] Коммит: `Занимать порт до работы с базой и выбирать устойчивый порт рабочего места`
+- [x] Тест: `network/tests.rs`, дополнить `workstation_persists_its_own_origin_and_serves_the_installed_ui_offline` — новый порт в 20000–29999 и отличается от `local_port` и сохранённых; записанный ранее свободный порт вне диапазона сохраняется.
+- [x] Тест: `crates/mw-server/tests/server.rs`, `a_busy_port_stops_the_start_before_the_data_folder_is_touched` — порт занят `std::net::TcpListener`: `Server::start` возвращает `ServerError::Listen`, файлов `mywork-health.json` и `mywork.db` нет. До исправления оба созданы. База здесь всегда файловая SQLite.
+- [x] Исправление порта рабочего места.
+- [x] Исправление привязки сервера; в `docs/development.md` дописать, что тот же диапазон у рабочего места.
+- [x] Проверки: из корня — `cargo test -p mw-server --test server`; из `apps/desktop/src-tauri` — `cargo test launch::`, `cargo test network::tests`.
+- [x] Коммит: `Занимать порт до работы с базой и выбирать устойчивый порт рабочего места`
 
 **На Mac / вне Mac.** Выбор порта и порядок запуска проверяют тесты. Резервирование диапазонов самой Windows (`PermissionDenied`) можно увидеть только на Windows.
 
