@@ -1,6 +1,7 @@
 import type { Attachment } from '$api/Attachment';
 import type { OrderFile } from '$api/OrderFile';
 import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
+import { downloadBlob } from '#lib/platform/download.js';
 import { apiUrl, request, requestBlob, requestPreview, upload } from './client.js';
 
 export const listOrderAttachments = (orderId: number) =>
@@ -165,14 +166,7 @@ export function attachmentUrl(
 /** Saves the original file through a temporary `<a download>`. */
 export async function downloadAttachment(a: Attachment): Promise<void> {
 	const blob = await requestBlob(`/attachments/${a.id}/file`);
-	const url = URL.createObjectURL(blob);
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = a.name;
-	document.body.append(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 0);
+	downloadBlob(a.name, blob);
 }
 
 /** Drops every cached picture of the user who signed out (and in tests). */

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BLOB_LIFETIME_MS } from '#lib/platform/download.js';
 import {
 	clearAttachmentCache,
 	addOrderFile,
 	createOrderFolder,
 	deleteOrderFile,
 	downloadOrderFile,
+	downloadAttachment,
 	attachmentUrl,
 	MAX_ORIGINAL_BYTES,
 	uploadMobilePhoto,
@@ -190,6 +192,44 @@ it('отправляет оригинал в папку заказа без пр
 	expect(init.method).toBe('POST');
 	expect((init.headers as Headers).get('Content-Type')).toBe('application/octet-stream');
 	expect(init.body).toBe(file);
+});
+
+it('адрес скачиваемого вложения живёт столько же, сколько у других файлов', async () => {
+	vi.useFakeTimers();
+	const fetch = stubFetch(() => new Response('Данные'));
+	const clicked: string[][] = [];
+	const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		clicked.push([this.href, this.download]);
+	});
+	try {
+		await downloadAttachment({
+			id: 9,
+			order_id: null,
+			client_id: 7,
+			stock_item_id: null,
+			kind: 'file',
+			name: 'акт.txt',
+			caption: '',
+			content_type: 'text/plain',
+			size: 12,
+			width: null,
+			height: null,
+			legacy: false,
+			missing: false,
+			created_at: '2026-12-10T10:00:00'
+		});
+		expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/attachments/9/file');
+		expect(clicked).toEqual([['blob:test/1', 'акт.txt']]);
+		vi.advanceTimersByTime(1000);
+		expect(revoked).toEqual([]);
+		vi.advanceTimersByTime(BLOB_LIFETIME_MS - 1000);
+		expect(revoked).toEqual(['blob:test/1']);
+	} finally {
+		click.mockRestore();
+		vi.useRealTimers();
+	}
 });
 
 it('скачивает по одноразовой ссылке, в URL нет токена сотрудника или имени файла', async () => {
