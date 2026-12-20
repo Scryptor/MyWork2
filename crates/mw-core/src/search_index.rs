@@ -23,8 +23,9 @@ use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_
 /// 4 — ключ имени клиента (`name_key`), 5 — позиции склада, 6 — поля справочника клиентов,
 /// 7 — номер заказа партнёра или совместимые устройства в отдельных ветках,
 /// 8 — оба изменения вместе с ключами подбора запчастей,
-/// 9 — выполненные работы и внутренний комментарий заказа.
-pub const SEARCH_INDEX_VERSION: i64 = 9;
+/// 9 — выполненные работы и внутренний комментарий заказа,
+/// 10 — ограничение длины ключа сортировки наименования склада.
+pub const SEARCH_INDEX_VERSION: i64 = 10;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
 const VERSION_KEY: &str = "search_index_version";
@@ -105,7 +106,9 @@ pub(crate) fn set_stock_keys(m: &mut stock_item::Model, devices: &[StockCompatib
         fields.extend([pair.brand.as_str(), pair.model.as_str()]);
     }
     m.search_text = index_text(&fields);
-    m.name_key = normalize_search(&display);
+    // В старой базе модель может занимать тысячи знаков, больше строки индекса
+    // PostgreSQL. Отбор по полному тексту выше и ключи подбора не сокращаем.
+    m.name_key = normalize_search(&display).chars().take(256).collect();
     m.brand_key = normalize_search(&m.brand);
     m.model_key = normalize_search(&m.model);
 }

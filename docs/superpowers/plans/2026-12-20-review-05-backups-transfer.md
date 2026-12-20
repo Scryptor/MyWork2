@@ -344,10 +344,10 @@
 
 **Не менять:** ключи клиентов и заказов.
 
-- [ ] Тест: `crates/mw-core/tests/search_index.rs`, `long_legacy_stock_name_key_fits_the_index` через `cores()`. Сырым SQL вставить позицию с `name = ''` и моделью из 1500 фрагментов, как в `crates/mw-db/tests/stock_compatibility_migration.rs`; поставить `search_index_version` 4 и открыть `Core`. Открытие проходит в обеих СУБД, в `name_key` не больше 256 знаков, `search_text` содержит модель целиком. До исправления PostgreSQL отвечает ошибкой размера индекса.
-- [ ] Исправление.
-- [ ] Проверки: `cargo test -p mw-core --test search_index --test transfer`, `cargo test -p mw-core stock` — с `MW_TEST_PG_URL`.
-- [ ] Коммит: `Ограничить ключ наименования склада, чтобы длинные записи MyWork 2 переносились в PostgreSQL`
+- [x] Тест: `crates/mw-core/tests/search_index.rs`, `long_legacy_stock_name_key_fits_the_index` через `cores()`. Сырым SQL вставить позицию с `name = ''` и моделью из 1500 фрагментов, как в `crates/mw-db/tests/stock_compatibility_migration.rs`; поставить `search_index_version` 4 и открыть `Core`. Открытие проходит в обеих СУБД, в `name_key` не больше 256 знаков, `search_text` содержит модель целиком. До исправления PostgreSQL отвечает ошибкой размера индекса.
+- [x] Исправление.
+- [x] Проверки: `cargo test -p mw-core --test search_index --test transfer`, `cargo test -p mw-core stock` — с `MW_TEST_PG_URL`.
+- [x] Коммит: `Ограничить ключ наименования склада, чтобы длинные записи MyWork 2 переносились в PostgreSQL`
 
 **Готово, когда** позиция с моделью в 12 000 знаков импортируется и переносится в PostgreSQL и находится поиском по модели.
 

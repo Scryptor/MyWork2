@@ -236,3 +236,72 @@ async fn reindex_counts_stock_items() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn long_legacy_stock_name_key_fits_the_index() -> Result<(), CoreError> {
+    use mw_db::entity::stock_item;
+    use sea_orm::ConnectionTrait;
+
+    let model = long_model();
+    for t in cores().await.into_iter().rev() {
+        t.core
+            .db()
+            .execute_unprepared(&format!(
+                "INSERT INTO stock_items (id, name, brand, model, created_at, updated_at)
+             VALUES (9, '', 'Экран', '{model}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ))
+            .await?;
+        set_setting_directly(&t.core, "search_index_version", json!(4)).await;
+        let core = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        let row = stock_item::Entity::find_by_id(9)
+            .one(core.db())
+            .await?
+            .unwrap();
+        assert_eq!(row.name_key.chars().count(), 256, "{}", t.label);
+        assert!(row.name.is_empty());
+        assert_eq!(row.model, model);
+        assert_eq!(row.model_key, model);
+        assert!(row.search_text.contains(&model));
+        let found = core
+            .list_stock(&admin(), &stock_query(&model[11984..]), 50, 0)
+            .await?;
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].id, row.id);
+    }
+    Ok(())
+}
+
+// Повторяющаяся строка сожмётся и скроет ограничение индекса PostgreSQL.
+fn long_model() -> String {
+    (0u32..1500)
+        .map(|i| format!("{:08x}", i.wrapping_mul(2654435761)))
+        .collect()
+}
+
+#[tokio::test]
+async fn long_legacy_stock_model_stays_searchable_after_import_and_transfer()
+-> Result<(), CoreError> {
+    use sea_orm::TransactionTrait;
+
+    let model = long_model();
+    for t in cores().await {
+        let mut bundle = common::sample_bundle();
+        bundle.stock.items[0].name.clear();
+        bundle.stock.items[0].model.clone_from(&model);
+        t.core
+            .import_bundle(&admin(), bundle, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        for (target, db) in mw_db::testing::all_backends_up_to(0).await {
+            let tx = db.begin().await?;
+            mw_db::transfer::copy_records(t.core.db(), &tx).await?;
+            tx.commit().await?;
+            let transferred = Core::open(db, t.clock.clone(), "UTC").await?;
+            let found = transferred
+                .list_stock(&admin(), &stock_query(&model[11984..]), 50, 0)
+                .await?;
+            assert_eq!(found.items.len(), 1, "{} → {target}", t.label);
+            assert_eq!(found.items[0].model, model);
+        }
+    }
+    Ok(())
+}
