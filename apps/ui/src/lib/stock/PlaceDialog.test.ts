@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
-import { stockItem } from './places.test-helper.js';
+import { deletedItem, stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({ listStock: vi.fn() }));
 vi.mock('#lib/api/stock.js', () => api);
@@ -16,6 +16,17 @@ import Harness from './PlaceDialogHarness.test-helper.svelte';
 beforeEach(() => vi.clearAllMocks());
 
 describe('PlaceDialog of a cell', () => {
+	it('показывает причину отказа, когда позицию уже удалили', async () => {
+		const ui = userEvent.setup();
+		api.listStock.mockResolvedValue({ items: [stockItem()], total: 1, place: null });
+		render(Harness, { onsubmit: vi.fn().mockRejectedValue(deletedItem()), reload: vi.fn() });
+		await ui.type(screen.getByRole('combobox', { name: 'Позиция' }), 'диспл');
+		await ui.click(await screen.findByText(/Дисплей iPhone/));
+		await ui.click(screen.getByRole('button', { name: 'Положить' }));
+		expect(await screen.findByText(/Запись удалена/)).toBeVisible();
+		expect(screen.queryByText(/Проверьте введённые данные/)).toBeNull();
+	});
+
 	it('при обрыве связи перечитывает позицию без автоматического повтора', async () => {
 		const ui = userEvent.setup();
 		const item = stockItem();

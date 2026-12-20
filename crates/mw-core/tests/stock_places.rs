@@ -725,3 +725,29 @@ async fn restore_preserves_stock_but_never_refills_a_vacated_cell() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn deleted_item_refuses_places() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let r = rack(&t, "A", 1, 2).await;
+        let i = item(&t, 2).await;
+        let i = c.put_stock(a, i.id, put(i.version, r, 1, 1, 1)).await?;
+        c.delete_stock_item(a, i.id, i.version).await?;
+        let expected = &[("id", "deleted")];
+        assert_validation(
+            c.put_stock(a, i.id, put(i.version, r, 1, 2, 1)).await,
+            expected,
+        );
+        let mv = StockMove {
+            version: i.version,
+            from: at(r, 1, 1),
+            to: at(r, 1, 2),
+            quantity: 1,
+        };
+        assert_validation(c.move_stock(a, i.id, mv).await, expected);
+        assert_validation(c.unplace_stock(a, i.id, at(r, 1, 1)).await, expected);
+    }
+    Ok(())
+}

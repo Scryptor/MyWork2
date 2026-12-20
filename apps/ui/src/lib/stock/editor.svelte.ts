@@ -59,7 +59,12 @@ const DEFAULT_API: StockEditorApi = { getStockItem, updateStockItem };
 
 /** A save no retry can help: the position is deleted, or editing is not allowed. */
 function lostText(e: ApiError | null): string | null {
-	if (e?.code === 'not_found') return t.lostDeleted;
+	if (
+		e?.code === 'not_found' ||
+		(e?.code === 'validation' &&
+			e.body?.fields?.some((f) => f.field === 'id' && f.code === 'deleted'))
+	)
+		return t.lostDeleted;
 	if (e?.code === 'forbidden') return e.message;
 	return null;
 }

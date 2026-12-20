@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{stock_item, stock_place, stock_rack};
 use mw_domain::permission::Permission;
-use mw_domain::stock_place::{Grid, cell_code, compare_places};
+use mw_domain::stock_place::{cell_code, compare_places};
 use mw_domain::validation::FieldError;
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
@@ -17,7 +17,10 @@ use sea_orm::{
 };
 use serde_json::json;
 
-use super::{ENTITY, StockCellRef, StockItem, StockMove, StockPlace, StockPut, balances};
+use super::{
+    ENTITY, StockCellRef, StockItem, StockMove, StockPlace, StockPut, balances, live_item,
+    racks::grid,
+};
 use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
@@ -73,13 +76,6 @@ pub(crate) async fn load_places(
         out.entry(item_id).or_default().push(place);
     }
     Ok(out)
-}
-
-fn grid(m: &stock_rack::Model) -> Grid {
-    Grid {
-        shelves: m.shelves,
-        cells_per_shelf: m.cells_per_shelf,
-    }
 }
 
 /// При удалении позиции освобождает ячейки, сохраняя количество на исходных точках.
@@ -225,18 +221,6 @@ pub(crate) async fn add_to_cell(
         }
     }
     Ok(())
-}
-
-/// Живая позиция; удалённой и несуществующей нет.
-pub(super) async fn live_item(
-    conn: &impl ConnectionTrait,
-    id: i64,
-) -> Result<stock_item::Model, CoreError> {
-    stock_item::Entity::find_by_id(id)
-        .one(conn)
-        .await?
-        .filter(|m| m.deleted_at.is_none())
-        .ok_or(CoreError::NotFound { entity: ENTITY, id })
 }
 
 /// Позиция вместе с местами.

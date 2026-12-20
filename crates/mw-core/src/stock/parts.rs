@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use chrono::NaiveDateTime;
-use mw_db::entity::{order, order_part, returned_part_request, stock_item};
+use mw_db::entity::{order_part, returned_part_request, stock_item};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::stock::{MAX_STOCK_QUANTITY, part_sum};
@@ -24,13 +24,12 @@ use serde_json::json;
 
 use super::balances::{consume, credit, point_label};
 use super::places::{load_places, reduced_json, reduced_tail};
-use super::{ENTITY, deleted_error, display_name};
+use super::{ENTITY, display_name};
 use crate::attachments::valid_key;
 use crate::money_text::MoneyText;
+use crate::orders::{live_order, load_order};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
-/// Название заказа в ошибке «не найдено» (как в `orders`).
-const ORDER_ENTITY: &str = "заказ";
 /// Название строки запчасти в ошибке «не найдено».
 const PART_ENTITY: &str = "запчасть заказа";
 
@@ -110,25 +109,6 @@ fn validation(field: &str, code: &str) -> CoreError {
 /// Сумма не помещается в копейки `i64`: при пределах позиции склада недостижимо.
 fn overflow() -> CoreError {
     CoreError::Internal("сумма запчастей заказа не помещается в число".into())
-}
-
-async fn load_order(conn: &impl ConnectionTrait, id: i64) -> Result<order::Model, CoreError> {
-    order::Entity::find_by_id(id)
-        .one(conn)
-        .await?
-        .ok_or(CoreError::NotFound {
-            entity: ORDER_ENTITY,
-            id,
-        })
-}
-
-/// Заказ есть и не удалён: у удалённого запчасти только читаются.
-async fn live_order(conn: &impl ConnectionTrait, id: i64) -> Result<order::Model, CoreError> {
-    let order = load_order(conn, id).await?;
-    if order.deleted_at.is_some() {
-        return Err(deleted_error());
-    }
-    Ok(order)
 }
 
 /// Запчасти заказа по времени списания и номеру, с признаком «позиция есть на складе» и суммой.

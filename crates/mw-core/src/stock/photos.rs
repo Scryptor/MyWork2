@@ -1,15 +1,14 @@
 //! Фото позиций склада: до `MAX_STOCK_PHOTOS` штук, права `stock_view` / `stock_edit`.
 
-use mw_db::entity::{attachment, stock_item};
+use mw_db::entity::attachment;
 use mw_domain::permission::Permission;
 use mw_domain::stock::MAX_STOCK_PHOTOS;
 use mw_domain::validation::FieldError;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder,
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
 };
 
-use super::{ENTITY, deleted_error};
+use super::live_item;
 use crate::attachments::{Attachment, prepare_and_write, remove_files, to_api};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
@@ -35,21 +34,6 @@ fn max_photos() -> u64 {
 
 fn photos_of(id: i64) -> sea_orm::Select<attachment::Entity> {
     attachment::Entity::find().filter(attachment::Column::StockItemId.eq(id))
-}
-
-/// Позиция есть и не удалена: иначе «не найдена» или `id` `deleted`.
-async fn require_live(
-    conn: &impl ConnectionTrait,
-    id: i64,
-) -> Result<stock_item::Model, CoreError> {
-    let m = stock_item::Entity::find_by_id(id)
-        .one(conn)
-        .await?
-        .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-    if m.deleted_at.is_some() {
-        return Err(deleted_error());
-    }
-    Ok(m)
 }
 
 impl Core {
@@ -103,7 +87,7 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Attachment, CoreError> {
         let data_dir = self.data_dir()?.to_path_buf();
-        require_live(&self.db, id).await?;
+        live_item(&self.db, id).await?;
         if photos_of(id).count(&self.db).await? >= max_photos() {
             return Err(too_many());
         }
@@ -121,7 +105,7 @@ impl Core {
                 return Err(not_a_photo());
             }
             let tx = self.begin_write().await?;
-            require_live(&tx, id).await?;
+            live_item(&tx, id).await?;
             if photos_of(id).count(&tx).await? >= max_photos() {
                 return Err(too_many());
             }

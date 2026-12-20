@@ -15,7 +15,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect,
 };
-use serde_json::{Map, Value, json};
+use serde_json::json;
 
 use super::handoff_write::{cancel, issue_to_undo, record};
 use super::handoffs::with_handoffs;
@@ -27,6 +27,7 @@ use super::types::{IssueRequest, OrderPatch, warranty_columns};
 use super::{OrderSettlement, dates, settlement};
 use crate::audit::write_audit_id;
 use crate::clients::find_live;
+use crate::diff::{Diff, apply, trimmed};
 use crate::error::check_version;
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
@@ -59,14 +60,14 @@ fn require_dates_permission(actor: &Actor, patch: &OrderPatch) -> Result<(), Cor
     Ok(())
 }
 
-pub(super) async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<order::Model, CoreError> {
+pub(crate) async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<order::Model, CoreError> {
     order::Entity::find_by_id(id)
         .one(conn)
         .await?
         .ok_or(CoreError::NotFound { entity: ENTITY, id })
 }
 
-/// Вложения и рабочая папка удалённого заказа доступны только для чтения.
+/// Запчасти, платежи, вложения и рабочая папка удалённого заказа доступны только для чтения.
 pub(crate) async fn live_order(
     conn: &impl ConnectionTrait,
     id: i64,
@@ -76,34 +77,6 @@ pub(crate) async fn live_order(
         return Err(deleted_error());
     }
     Ok(order)
-}
-
-/// Накопитель различий: поле, русское название, было, стало.
-#[derive(Default)]
-struct Diff {
-    changes: Map<String, Value>,
-    labels: Vec<&'static str>,
-}
-
-impl Diff {
-    fn note(&mut self, field: &str, label: &'static str, old: Value, new: Value) {
-        self.changes.insert(field.to_owned(), json!([old, new]));
-        if !self.labels.contains(&label) {
-            self.labels.push(label);
-        }
-    }
-}
-
-/// Применяет значение патча к полю и записывает различие.
-macro_rules! apply {
-    ($diff:ident, $m:ident, $field:ident, $label:expr, $new:expr) => {
-        if let Some(new) = $new {
-            if new != $m.$field {
-                $diff.note(stringify!($field), $label, json!($m.$field), json!(new));
-                $m.$field = new;
-            }
-        }
-    };
 }
 
 fn apply_price_rules(
@@ -188,10 +161,6 @@ pub(super) fn estimate_range_error(m: &order::Model) -> Option<FieldError> {
     } else {
         None
     }
-}
-
-fn trimmed(v: Option<String>) -> Option<String> {
-    v.map(|s| s.trim().to_owned())
 }
 
 fn no_repair_patch(

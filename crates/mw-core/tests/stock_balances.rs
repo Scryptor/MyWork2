@@ -686,3 +686,48 @@ async fn stock_writes_need_stock_view() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn deleted_item_refuses_balance_changes() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let to = c.create_service_point(a, "Центр").await?.id;
+        let i = c
+            .create_stock_item(
+                a,
+                NewStockItem {
+                    name: "Дисплей".into(),
+                    quantity: 2,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let version = i.version;
+        c.delete_stock_item(a, i.id, version).await?;
+        assert!(
+            matches!(c.stock_returns(a, i.id).await, Err(CoreError::NotFound { id, .. }) if id == i.id)
+        );
+        let expected = &[("id", "deleted")];
+        let update = StockBalanceUpdate {
+            version,
+            service_point_id: 0,
+            quantity: 3,
+            restock_threshold: None,
+        };
+        assert_validation(c.save_stock_balance(a, i.id, update).await, expected);
+        let transfer = StockTransfer {
+            version,
+            from: 0,
+            to,
+            quantity: 1,
+        };
+        assert_validation(c.transfer_stock(a, i.id, transfer).await, expected);
+        let assign = StockPointAssignment {
+            service_point_id: to,
+            items: vec![VersionedId { id: i.id, version }],
+        };
+        assert_validation(c.assign_stock_point(a, assign).await, expected);
+    }
+    Ok(())
+}

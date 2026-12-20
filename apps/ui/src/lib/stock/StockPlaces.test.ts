@@ -7,7 +7,7 @@ import { clearToken, followStorage, setToken } from '#lib/api/session.js';
 import { resetSession } from '#lib/app/session-reset.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createStockEditor } from './editor.svelte.js';
-import { place, rack, stockItem } from './places.test-helper.js';
+import { deletedItem, place, rack, stockItem } from './places.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	watchListChanges: vi.fn(),
@@ -1065,6 +1065,15 @@ describe('StockPlaces', () => {
 		await waitFor(() => expect(screen.getByTestId('unplaced')).toHaveTextContent('3'));
 		expect(screen.getByText('B-2-4 · 2 шт.')).toBeInTheDocument();
 		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+	});
+
+	it('при снятии с ячейки объясняет, что позицию удалили', async () => {
+		const ui = userEvent.setup();
+		const item = stockItem({ quantity: 3, places: [place('B-2-4', 3)], unplaced: 0 });
+		api.unplaceStock.mockRejectedValue(deletedItem());
+		render(Harness, { editor: editorOf(item), racks });
+		await ui.click(screen.getByRole('button', { name: /^Убрать из ячейки/ }));
+		await waitFor(() => expect(toast.items[0]?.message).toContain('Запись удалена'));
 	});
 
 	it('moves and unplaces', async () => {

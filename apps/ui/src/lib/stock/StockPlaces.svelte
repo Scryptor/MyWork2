@@ -9,7 +9,7 @@
 	import type { StockOpenReturn } from '$api/StockOpenReturn';
 	import type { StockPlace } from '$api/StockPlace';
 	import type { StockRack } from '$api/StockRack';
-	import { ApiError, errorMessage, errorReason } from '#lib/api/client.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { getStockItem, moveStock, putStock, stockReturns, unplaceStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -172,7 +172,7 @@
 		try {
 			await editor.run(() => unplaceStock(item.id, cellOf(p)));
 		} catch (e) {
-			toast.show({ message: t.failed(errorMessage(e)), tone: 'danger' });
+			toast.show({ message: t.failed(errorReason(e)), tone: 'danger' });
 		}
 	}
 </script>

@@ -2,6 +2,18 @@
 import type { StockItem } from '$api/StockItem';
 import type { StockPlace } from '$api/StockPlace';
 import type { StockRack } from '$api/StockRack';
+import { ApiError } from '#lib/api/client.js';
+
+export const deletedItem = () =>
+	new ApiError(422, 'validation', 'Проверьте введённые данные', {
+		code: 'validation',
+		message: 'Проверьте введённые данные',
+		fields: [{ field: 'id', code: 'deleted', message: 'Запись удалена' }],
+		current_version: null,
+		permission: null,
+		retry_after_secs: null,
+		diagnostics: []
+	});
 
 export const rack = (id: number, code: string, shelves: number, perShelf: number): StockRack => ({
 	id,

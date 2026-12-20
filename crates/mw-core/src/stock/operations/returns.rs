@@ -1,6 +1,7 @@
 //! У отмены одна исходная операция. После отмены решения партия вновь становится открытой.
 use super::{Change, Kind, StockLot, StockOpenReturn, issue};
 use crate::{Actor, Core, CoreError};
+use mw_db::entity::stock_item;
 use mw_db::entity::stock_operation::{self as op, Column as C};
 use mw_domain::{money::Money, permission::Permission};
 use sea_orm::{
@@ -90,7 +91,14 @@ impl Core {
         id: i64,
     ) -> Result<Vec<StockOpenReturn>, CoreError> {
         actor.require(Permission::StockView)?;
-        super::live_item(&self.db, id).await?;
+        stock_item::Entity::find_by_id(id)
+            .filter(stock_item::Column::DeletedAt.is_null())
+            .one(&self.db)
+            .await?
+            .ok_or(CoreError::NotFound {
+                entity: super::super::ENTITY,
+                id,
+            })?;
         open_returns(&self.db, Some(id), None).await
     }
 }

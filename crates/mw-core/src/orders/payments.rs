@@ -21,7 +21,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::update::{deleted_error, load};
+use super::{live_order, load_order};
 use crate::attachments::valid_key;
 use crate::export::dmy;
 use crate::money_text::MoneyText;
@@ -438,7 +438,7 @@ pub(crate) async fn order_payments(
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
-    let m = load(conn, order_id).await?;
+    let m = load_order(conn, order_id).await?;
     Ok(OrderPayments {
         order_version: m.version,
         settlement: (m.settlement_kind != "open").then(|| super::OrderSettlement::read(&m)),
@@ -446,14 +446,6 @@ pub(crate) async fn order_payments(
         paid,
         prepayment,
     })
-}
-
-async fn live_order(tx: &DatabaseTransaction, id: i64) -> Result<order::Model, CoreError> {
-    let order = load(tx, id).await?;
-    if order.deleted_at.is_some() {
-        return Err(deleted_error());
-    }
-    Ok(order)
 }
 
 impl Core {
@@ -468,7 +460,7 @@ impl Core {
         if !valid_key(&request.request_key) {
             return Err(validation("request_key", "invalid"));
         }
-        load(&self.db, order_id).await?;
+        load_order(&self.db, order_id).await?;
         let attempt = payment_request::Entity::find_by_id((order_id, request.request_key))
             .one(&self.db)
             .await?;

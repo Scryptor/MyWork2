@@ -11,7 +11,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, NotSet,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, SelectExt, Set,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::categories::{branch_ids, check_category};
 use super::places::{
@@ -21,10 +21,11 @@ use super::places::{
 use super::{
     ENTITY, MAX_NOTE_CHARS, MAX_TEXT_CHARS, NewStockItem, StockFilter, StockItem, StockItemPatch,
     StockListing, StockOriginalText, StockSortField, StockSummary, deleted_error, display_name,
-    stock_item as to_item, validate,
+    live_item, stock_item as to_item, validate,
 };
 use super::{StockCompatibleDevice, balances, compatibility};
 use crate::core::read_snapshot;
+use crate::diff::{Diff, apply, trimmed};
 use crate::error::check_version;
 use crate::page::validate_page;
 use crate::search_index::set_stock_keys;
@@ -50,7 +51,10 @@ fn original_field(raw: &Value, column: &str, max: usize) -> Option<String> {
     (text.trim().chars().count() > max).then_some(text)
 }
 
-async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model, CoreError> {
+pub(super) async fn load(
+    conn: &impl ConnectionTrait,
+    id: i64,
+) -> Result<stock_item::Model, CoreError> {
     stock_item::Entity::find_by_id(id)
         .one(conn)
         .await?
@@ -218,38 +222,6 @@ pub(super) fn filter_condition(filter: &StockFilter, scope: Option<&PlaceScope>)
     }
     cond.add(super::balance_filter::condition(filter))
         .add(compatibility::condition(filter))
-}
-
-/// Накопитель различий: поле, русское название, было, стало.
-#[derive(Default)]
-struct Diff {
-    changes: Map<String, Value>,
-    labels: Vec<&'static str>,
-}
-
-impl Diff {
-    fn note(&mut self, field: &str, label: &'static str, old: Value, new: Value) {
-        self.changes.insert(field.to_owned(), json!([old, new]));
-        if !self.labels.contains(&label) {
-            self.labels.push(label);
-        }
-    }
-}
-
-/// Применяет значение правки к полю и записывает различие.
-macro_rules! apply {
-    ($diff:ident, $m:ident, $field:ident, $label:expr, $new:expr) => {
-        if let Some(new) = $new {
-            if new != $m.$field {
-                $diff.note(stringify!($field), $label, json!($m.$field), json!(new));
-                $m.$field = new;
-            }
-        }
-    };
-}
-
-fn trimmed(v: Option<String>) -> Option<String> {
-    v.map(|s| s.trim().to_owned())
 }
 
 /// Единая проверка, очистка полей и поисковые ключи при любом создании.
@@ -580,10 +552,7 @@ impl Core {
         make_patch: impl FnOnce(&stock_item::Model, &[StockCompatibleDevice]) -> StockItemPatch,
         via: Option<EditVia>,
     ) -> Result<(StockItem, bool), CoreError> {
-        let current = load(tx, id).await?;
-        if current.deleted_at.is_some() {
-            return Err(deleted_error());
-        }
+        let current = live_item(tx, id).await?;
         let previous = compatibility::read(tx, id).await?;
         let patch = make_patch(&current, &previous);
         let mut m = current.clone();
@@ -725,10 +694,7 @@ impl Core {
     ) -> Result<(), CoreError> {
         actor.require(Permission::StockDelete)?;
         let tx = self.begin_write().await?;
-        let current = load(&tx, id).await?;
-        if current.deleted_at.is_some() {
-            return Err(deleted_error());
-        }
+        let current = live_item(&tx, id).await?;
         check_version(ENTITY, id, current.version, expected_version)?;
         super::operations::check_no_open_returns(&tx, id).await?;
         let now = self.now();

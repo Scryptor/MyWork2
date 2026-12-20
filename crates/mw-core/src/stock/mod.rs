@@ -49,6 +49,7 @@ use mw_db::entity::stock_item;
 use mw_domain::money::Money;
 use mw_domain::stock::{MAX_STOCK_PRICE, MAX_STOCK_QUANTITY, StockNameParts, needs_restock};
 use mw_domain::validation::FieldError;
+use sea_orm::ConnectionTrait;
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
@@ -460,6 +461,20 @@ pub(crate) fn display_name(m: &stock_item::Model) -> String {
         color: &m.color,
     };
     mw_domain::stock::display_name(&m.name, &parts, m.id)
+}
+
+/// При записи отличаем удалённую позицию от номера, которого нет на складе.
+async fn live_item(conn: &impl ConnectionTrait, id: i64) -> Result<stock_item::Model, CoreError> {
+    let item = items::load(conn, id).await?;
+    require_live(&item)?;
+    Ok(item)
+}
+
+fn require_live(item: &stock_item::Model) -> Result<(), CoreError> {
+    if item.deleted_at.is_some() {
+        return Err(deleted_error());
+    }
+    Ok(())
 }
 
 fn deleted_error() -> CoreError {

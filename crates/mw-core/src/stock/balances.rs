@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ENTITY, StockItem, StockPlace,
-    places::{invalid, item_with_places, live_item, load_places, reduced_json, reduced_tail},
+    ENTITY, StockItem, StockPlace, live_item,
+    places::{invalid, item_with_places, load_places, reduced_json, reduced_tail},
+    require_live,
 };
 use crate::audit::write_audit_batch;
 use crate::error::check_version;
@@ -579,7 +580,6 @@ impl Core {
             let ids: Vec<_> = batch.iter().map(|entry| entry.id).collect();
             let mut items: HashMap<_, _> = stock_item::Entity::find()
                 .filter(C::Id.is_in(ids.iter().copied()))
-                .filter(C::DeletedAt.is_null())
                 .all(&tx)
                 .await?
                 .into_iter()
@@ -594,6 +594,7 @@ impl Core {
                 let item = items
                     .remove(&id)
                     .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
+                require_live(&item)?;
                 check_version(ENTITY, item.id, item.version, entry.version)?;
                 let before = super::stock_item(
                     item,

@@ -6,8 +6,8 @@ pub(crate) use returns::{open_returns, reversible};
 pub use types::*;
 
 use super::{
-    StockItem, balances, display_name,
-    places::{invalid, item_with_places, live_item, reduced_json, reduced_tail},
+    StockItem, balances, display_name, live_item,
+    places::{invalid, item_with_places, reduced_json, reduced_tail},
 };
 use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, cash, write_audit};

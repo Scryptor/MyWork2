@@ -15,6 +15,7 @@ mod core;
 mod dictionaries;
 mod dictionaries_rewrite;
 mod dictionaries_stock;
+mod diff;
 mod document_templates;
 pub mod documents;
 mod error;

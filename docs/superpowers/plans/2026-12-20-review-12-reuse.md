@@ -187,12 +187,12 @@ createOpenOrder(opts: {
 
 **Не менять:** проверки `deleted_at` после `load` в остальных файлах `orders`. Клиентов на `Diff` не переводить.
 
-- [ ] Тест `deleted_item_refuses_places` в `crates/mw-core/tests/stock_places.rs` через `cores()`: после удаления позиции `put_stock`, `move_stock` и `unplace_stock` возвращают `("id", "deleted")`. Такая же проверка `save_stock_balance` и `transfer_stock` в `crates/mw-core/tests/stock_balances.rs`. До исправления приходит `NotFound`. `stock_returns` для той же позиции отвечает `NotFound` до и после правки.
-- [ ] Тест в `apps/ui/src/lib/stock/PlaceDialog.test.ts`: на 422 с `id`/`deleted` окно показывает сообщение поля, а не общую строку.
-- [ ] Тест в `diff.rs`: повторная подпись не дублируется, неизменённое поле не попадает в `changes`.
-- [ ] Исправление: сначала `diff.rs` и `live_order`, затем `live_item` вместе с интерфейсом.
-- [ ] Проверки: `cargo test -p mw-core --lib diff`, `cargo test -p mw-core --test orders_update --test order_parts --test order_payments --test stock --test stock_places --test stock_balances --test stock_photos --test stock_operations`, `npx vitest run src/lib/stock`.
-- [ ] Коммит: `Одинаково проверять удалённые заказы и позиции склада`
+- [x] Тест `deleted_item_refuses_places` в `crates/mw-core/tests/stock_places.rs` через `cores()`: после удаления позиции `put_stock`, `move_stock` и `unplace_stock` возвращают `("id", "deleted")`. Такая же проверка `save_stock_balance` и `transfer_stock` в `crates/mw-core/tests/stock_balances.rs`. До исправления приходит `NotFound`. `stock_returns` для той же позиции отвечает `NotFound` до и после правки.
+- [x] Тест в `apps/ui/src/lib/stock/PlaceDialog.test.ts`: на 422 с `id`/`deleted` окно показывает сообщение поля, а не общую строку.
+- [x] Тест в `diff.rs`: повторная подпись не дублируется, неизменённое поле не попадает в `changes`.
+- [x] Исправление: сначала `diff.rs` и `live_order`, затем `live_item` вместе с интерфейсом.
+- [x] Проверки: `cargo test -p mw-core --lib diff`, `cargo test -p mw-core --test orders_update --test order_parts --test order_payments --test stock --test stock_places --test stock_balances --test stock_photos --test stock_operations`, `npx vitest run src/lib/stock`.
+- [x] Коммит: `Одинаково проверять удалённые заказы и позиции склада`
 
 **Готово, когда** все команды записи склада отвечают на удалённую позицию одинаково, а история заказов и склада строится одним `Diff`.
 

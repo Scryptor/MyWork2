@@ -952,3 +952,19 @@ async fn stock_report_reads_totals_in_large_chunks() -> Result<(), CoreError> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn deleted_item_refuses_new_operations() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let i = part(c, 1).await?;
+        c.delete_stock_item(a, i.id, i.version).await?;
+        let command = cmd("new-refund", i.version, refund(0));
+        common::assert_validation(
+            c.post_stock_operation(a, i.id, command).await,
+            &[("id", "deleted")],
+        );
+    }
+    Ok(())
+}

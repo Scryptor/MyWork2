@@ -8,7 +8,7 @@
 	import type { StockItem } from '$api/StockItem';
 	import type { StockPlace } from '$api/StockPlace';
 	import type { StockRack } from '$api/StockRack';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { listStock } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { isConflict } from '#lib/app/entity-editor.svelte.js';
@@ -235,7 +235,7 @@
 				invalidQuantity = false;
 				quantity = Math.max(1, Math.min(quantity, now ? now.quantity : unplaced));
 			} catch (again) {
-				problem = t.failed(errorMessage(again));
+				problem = t.failed(errorReason(again));
 			}
 			return;
 		}
@@ -244,7 +244,7 @@
 			cellError = lost.message || t.noSuchPlace;
 			return;
 		}
-		problem = t.failed(errorMessage(e));
+		problem = t.failed(errorReason(e));
 	}
 </script>
 

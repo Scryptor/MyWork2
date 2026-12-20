@@ -6,6 +6,7 @@ import { normalizeSearch } from '#lib/format/search.js';
 import { sameValue } from '#lib/orders/merge.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createStockEditor, type StockEditorApi } from './editor.svelte.js';
+import { deletedItem } from './places.test-helper.js';
 
 const conflict = () =>
 	new ApiError(409, 'conflict', 'Запись изменена', {
@@ -329,15 +330,28 @@ describe('createStockEditor', () => {
 		ed.dispose();
 	});
 
-	it('a position deleted meanwhile is not offered again', async () => {
+	it.each([new ApiError(404, 'not_found', 'Позиция не найдена', null), deletedItem()])(
+		'не предлагает повторно сохранять удалённую позицию при $code',
+		async (error) => {
+			const server = fakeServer(item());
+			const ed = createStockEditor(server.current, { api: server.api });
+			server.api.updateStockItem.mockRejectedValue(error);
+			ed.autosave.edit('note', 'x');
+			await expect(ed.flush()).resolves.toBe(false);
+			expect(ed.lost).toBe('позиция удалена');
+			ed.dispose();
+		}
+	);
+
+	it('позволяет исправить данные, если у отказа нет сведений об удалении', async () => {
 		const server = fakeServer(item());
 		const ed = createStockEditor(server.current, { api: server.api });
-		server.api.updateStockItem.mockRejectedValue(
-			new ApiError(404, 'not_found', 'Позиция не найдена', null)
-		);
+		const error = deletedItem();
+		Reflect.deleteProperty(error.body!, 'fields');
+		server.api.updateStockItem.mockRejectedValue(error);
 		ed.autosave.edit('note', 'x');
 		await expect(ed.flush()).resolves.toBe(false);
-		expect(ed.lost).toBe('позиция удалена');
+		expect(ed.lost).toBeNull();
 		ed.dispose();
 	});
 
