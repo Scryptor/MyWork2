@@ -10,7 +10,11 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { checkPasswordForm, passwordErrorsFromServer, type PasswordErrors } from './password.js';
 
-	let { open = $bindable(false), onchanged }: { open: boolean; onchanged: () => void } = $props();
+	let {
+		open = $bindable(false),
+		onbeforechange,
+		onchanged
+	}: { open: boolean; onbeforechange: () => Promise<boolean>; onchanged: () => void } = $props();
 
 	const formId = $props.id();
 	let current = $state('');
@@ -39,6 +43,7 @@
 		if (Object.keys(errors).length > 0) return;
 		busy = true;
 		try {
+			if (!(await onbeforechange())) return;
 			await changePassword({ current_password: current, new_password: next });
 			open = false;
 			onchanged();
@@ -50,7 +55,7 @@
 	}
 </script>
 
-<Dialog bind:open title={ru.password.title} size="sm">
+<Dialog bind:open title={ru.password.title} size="sm" dismissible={!busy}>
 	<form
 		id={formId}
 		class="form"
@@ -87,7 +92,7 @@
 		{#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
 	</form>
 	{#snippet footer()}
-		<Button onclick={() => (open = false)}>{ru.common.cancel}</Button>
+		<Button disabled={busy} onclick={() => (open = false)}>{ru.common.cancel}</Button>
 		<Button variant="primary" type="submit" form={formId} {busy} shortcut="Mod+Enter"
 			>{ru.password.submit}</Button
 		>

@@ -105,15 +105,7 @@ test('a link to another site in next is not followed', async ({ page }) => {
 	await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/orders$/);
 });
 
-/**
- * Signs in, makes an order through the API with the same session and opens its card; PATCH of the order
- * fails, so an edit stays unsaved.
- */
-async function cardWithUnsavedEdit(
-	page: Page,
-	playwright: PlaywrightWorkerArgs['playwright'],
-	answer: 'abort' | 401
-) {
+async function openOrderCard(page: Page, playwright: PlaywrightWorkerArgs['playwright']) {
 	await page.goto('/orders');
 	await signIn(page);
 	await expect(page).toHaveURL(/\/orders$/);
@@ -125,6 +117,48 @@ async function cardWithUnsavedEdit(
 	const o = await createOrder(api, { model: uniq('M') });
 	await api.dispose();
 	await page.goto(`/orders/${o.id}`);
+	return o;
+}
+
+test('смена пароля спрашивает о неотправленном примечании', async ({ page, playwright }) => {
+	await openOrderCard(page, playwright);
+	const note = page.getByRole('textbox', { name: 'Новая запись' });
+	const text = uniq('Проверить экран');
+	await note.fill(text);
+	let sent = 0;
+	await page.route('**/api/v1/auth/password', (route) => {
+		sent++;
+		return route.fulfill({ status: 204 });
+	});
+	const form = page.getByRole('dialog', { name: 'Смена пароля' });
+	const question = page.getByRole('dialog', { name: 'Есть несохранённые правки' });
+	async function ask() {
+		await page.getByRole('button', { name: /Администратор/ }).click();
+		await page.getByRole('menuitem', { name: 'Сменить пароль' }).click();
+		await form.getByLabel('Текущий пароль').fill(E2E_ADMIN_PASSWORD);
+		await form.getByLabel(/^Новый пароль/).fill('новый-пароль');
+		await form.getByLabel('Повторите новый пароль').fill('новый-пароль');
+		await form.getByRole('button', { name: /^Сменить пароль/ }).click();
+		await expect(question).toBeVisible();
+		expect(sent).toBe(0);
+	}
+	await ask();
+	await question.getByRole('button', { name: 'Закрыть' }).click();
+	await form.getByRole('button', { name: 'Отмена' }).click();
+	await expect(note).toHaveValue(text);
+	await ask();
+	await question.getByRole('button', { name: 'Сменить без сохранения' }).click();
+	await expect(page).toHaveURL(/\/login\?next=/);
+	expect(sent).toBe(1);
+});
+
+/** PATCH of the order fails, so an edit stays unsaved. */
+async function cardWithUnsavedEdit(
+	page: Page,
+	playwright: PlaywrightWorkerArgs['playwright'],
+	answer: 'abort' | 401
+) {
+	const o = await openOrderCard(page, playwright);
 	const card = page.getByRole('main');
 	const work = card.getByRole('textbox', { name: 'Выполненные работы' });
 	await expect(work).toBeVisible();

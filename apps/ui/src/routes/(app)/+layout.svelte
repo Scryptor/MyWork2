@@ -22,7 +22,7 @@
 	import Warehouse from '@lucide/svelte/icons/warehouse';
 	import Wallet from '@lucide/svelte/icons/wallet';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -47,7 +47,12 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { loginPath } from '#lib/app/login.js';
 	import { clearLoginNotices, queueLoginNotice, queueExpiryNotice } from '#lib/app/login-notice.js';
-	import { discardQueues, resetSession, settleQueues } from '#lib/app/session-reset.js';
+	import {
+		discardQueues,
+		resetSession,
+		sessionEpoch,
+		settleQueues
+	} from '#lib/app/session-reset.js';
 	import UnsavedLogoutDialog from '#lib/app/UnsavedLogoutDialog.svelte';
 	import {
 		createPaletteSearch,
@@ -148,19 +153,47 @@
 	// Signing out (spec 6.11): the edits still on their way go first, under this user's token; what cannot
 	// be sent in 5 s is asked about. Then the token goes, the login page opens, and everything the user
 	// left in memory is reset (the screens are gone by then, so none reads a reset singleton).
-	let unsavedOpen = $state(false);
+	type Decision = 'settled' | 'discard' | 'stay';
+	type Reason = 'logout' | 'password';
+	let question = $state.raw<{ reason: Reason; resolve: (choice: Decision) => void } | null>(null);
 	let unsavedBusy = $state(false);
 	let unsavedFailed = $state(false);
 	let leaving = false;
+	async function settleOrAsk(reason: Reason): Promise<Decision> {
+		const epoch = sessionEpoch();
+		const saved = await settleQueues();
+		if (epoch !== sessionEpoch() || question) return 'stay';
+		if (saved) return 'settled';
+		unsavedFailed = false;
+		return new Promise((resolve) => (question = { reason, resolve }));
+	}
+	function decide(choice: Decision) {
+		question?.resolve(choice);
+		question = null;
+	}
+	onDestroy(() => decide('stay'));
+	async function retrySave() {
+		if (!question || unsavedBusy) return;
+		const pending = question;
+		unsavedBusy = true;
+		unsavedFailed = false;
+		try {
+			const saved = await settleQueues();
+			if (pending !== question) return;
+			if (saved) decide('settled');
+			else unsavedFailed = true;
+		} finally {
+			unsavedBusy = false;
+		}
+	}
 	async function signOut() {
 		if (leaving) return;
 		leaving = true;
 		try {
-			if (await settleQueues()) await finishSignOut();
-			else {
-				unsavedFailed = false;
-				unsavedOpen = true;
-			}
+			const choice = await settleOrAsk('logout');
+			if (choice === 'stay') return;
+			if (choice === 'discard') discardQueues();
+			await finishSignOut();
 		} finally {
 			leaving = false;
 		}
@@ -180,27 +213,12 @@
 		// Only signing out takes the draft of the intake away; an expired session keeps it.
 		forgetDraft();
 	}
-	async function saveAndSignOut() {
-		unsavedBusy = true;
-		unsavedFailed = false;
-		try {
-			if (await settleQueues()) {
-				unsavedOpen = false;
-				await finishSignOut();
-			} else unsavedFailed = true;
-		} finally {
-			unsavedBusy = false;
-		}
-	}
-	async function leaveUnsaved() {
-		discardQueues();
-		unsavedOpen = false;
-		await finishSignOut();
-	}
 
 	let passwordOpen = $state(false);
 	/** The server closed every session of the user: sign in with the new password. */
 	async function passwordChanged() {
+		// Только успешная смена пароля завершает сеанс и разрешает отбросить остаток.
+		discardQueues();
 		clearToken();
 		const to = resolve(loginPath(here()));
 		// The login page resets the session (and its toasts): it shows the notice after that.
@@ -523,16 +541,23 @@
 	orders={choice.orders}
 	onchoose={(id) => void orderPanel.open(id)}
 />
-<UnsavedLogoutDialog
-	bind:open={unsavedOpen}
-	busy={unsavedBusy}
-	failed={unsavedFailed}
-	onsave={() => void saveAndSignOut()}
-	onleave={() => void leaveUnsaved()}
-/>
 <ShortcutsHelp bind:open={helpOpen} groups={SHORTCUTS} />
 {#if !app.me.open_mode}
-	<ChangePasswordDialog bind:open={passwordOpen} onchanged={() => void passwordChanged()} />
+	<ChangePasswordDialog
+		bind:open={passwordOpen}
+		onbeforechange={async () => (await settleOrAsk('password')) !== 'stay'}
+		onchanged={() => void passwordChanged()}
+	/>
+{/if}
+{#if question}
+	<UnsavedLogoutDialog
+		bind:open={() => true, (v) => !v && decide('stay')}
+		reason={question.reason}
+		busy={unsavedBusy}
+		failed={unsavedFailed}
+		onsave={() => void retrySave()}
+		onleave={() => decide('discard')}
+	/>
 {/if}
 <Dialog bind:open={moreOpen} title={ru.common.more} position="bottom">
 	<div class="more">

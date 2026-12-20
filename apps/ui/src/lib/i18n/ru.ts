@@ -688,6 +688,8 @@ export const ru = {
 		unsavedSave: 'Сохранить',
 		unsavedFailed: 'Не удалось сохранить — проверьте связь',
 		unsavedLeave: 'Выйти без сохранения',
+		unsavedPassword: 'После смены пароля нужно войти заново, и неотправленные правки пропадут.',
+		passwordDiscard: 'Сменить без сохранения',
 		attention: 'Требуют внимания',
 		diagnosticsLimit,
 		attentionItems: {

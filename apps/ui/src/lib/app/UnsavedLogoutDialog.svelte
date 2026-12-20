@@ -7,12 +7,14 @@
 
 	let {
 		open = $bindable(false),
+		reason,
 		busy = false,
 		failed = false,
 		onsave,
 		onleave
 	}: {
 		open: boolean;
+		reason: 'logout' | 'password';
 		/** «Сохранить» is trying again. */
 		busy?: boolean;
 		/** The last «Сохранить» did not succeed. */
@@ -23,10 +25,12 @@
 </script>
 
 <Dialog bind:open title={ru.app.unsavedTitle} size="sm" dismissible={!busy}>
-	<p class="text">{ru.app.unsavedText}</p>
+	<p class="text">{reason === 'password' ? ru.app.unsavedPassword : ru.app.unsavedText}</p>
 	{#if failed && !busy}<p class="failed" role="alert">{ru.app.unsavedFailed}</p>{/if}
 	{#snippet footer()}
-		<Button variant="danger" disabled={busy} onclick={onleave}>{ru.app.unsavedLeave}</Button>
+		<Button variant="danger" disabled={busy} onclick={onleave}
+			>{reason === 'password' ? ru.app.passwordDiscard : ru.app.unsavedLeave}</Button
+		>
 		<Button variant="primary" {busy} onclick={onsave}>{ru.app.unsavedSave}</Button>
 	{/snippet}
 </Dialog>
