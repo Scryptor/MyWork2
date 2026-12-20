@@ -643,11 +643,12 @@ async fn seed_many_clients(t: &common::TestCore, n: usize) -> u64 {
     u64::try_from(similar).unwrap()
 }
 
-/// Фильтр «Похожие» на базе в 20 000 клиентов отвечает быстрее секунды (был квадратичным).
+/// На 20 000 клиентов трёх секунд с запасом хватает и в CI, но не для квадратичного запроса.
 #[tokio::test]
 #[ignore = "объёмная проверка: cargo test -p mw-core --test clients -- --ignored"]
 async fn duplicates_filter_is_fast_on_many_clients() -> Result<(), CoreError> {
     use mw_core::ClientFilter;
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
     for t in cores().await {
         let expected = seed_many_clients(&t, 20_000).await;
         assert!(expected > 400, "{expected}");
@@ -656,21 +657,14 @@ async fn duplicates_filter_is_fast_on_many_clients() -> Result<(), CoreError> {
             ..Default::default()
         };
         let started = std::time::Instant::now();
-        let page = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            t.core.list_clients(&admin(), &filter, 50, 0),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("{}: страница «Похожие» дольше секунды", t.label))?;
+        let page = tokio::time::timeout(LIMIT, t.core.list_clients(&admin(), &filter, 50, 0))
+            .await
+            .unwrap_or_else(|_| panic!("{}: страница «Похожие» дольше {LIMIT:?}", t.label))?;
         let elapsed = started.elapsed();
         eprintln!("{}: {elapsed:?}", t.label);
         assert_eq!(page.total, expected, "{}", t.label);
         assert_eq!(page.items.len(), 50, "{}", t.label);
-        assert!(
-            elapsed < std::time::Duration::from_secs(1),
-            "{}: {elapsed:?}",
-            t.label
-        );
+        assert!(elapsed < LIMIT, "{}: {elapsed:?}", t.label);
     }
     Ok(())
 }

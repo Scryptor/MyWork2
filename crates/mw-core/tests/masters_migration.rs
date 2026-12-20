@@ -96,6 +96,34 @@ async fn open(db: DatabaseConnection) -> Core {
     Core::open(db, clock, "UTC").await.unwrap()
 }
 
+#[tokio::test]
+async fn more_than_a_thousand_orders_of_one_master_are_linked() {
+    for (label, db) in all_backends_up_to(BEFORE_MASTERS).await {
+        prepare(&db).await;
+        exec(
+            &db,
+            &format!(
+                "INSERT INTO orders (client_id, status_id, received_at, created_at, updated_at, master) \
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1001) \
+                 SELECT 1, (SELECT MIN(id) FROM statuses), {AT}, {AT}, {AT}, 'Кузнецов' FROM n"
+            ),
+        ).await;
+
+        mw_db::migrate(&db).await.unwrap();
+        let master = one_id(
+            &db,
+            "SELECT id FROM users WHERE display_name='Кузнецов' AND is_master",
+        )
+        .await;
+        let linked = one_id(
+            &db,
+            &format!("SELECT COUNT(*) FROM orders WHERE master_user_id={master}"),
+        )
+        .await;
+        assert_eq!(linked, 1001, "{label}");
+    }
+}
+
 /// (номер, логин, имя, роль, хэш, может входить, мастер, активен, версия, ключ логина).
 type UserRow = (
     i64,

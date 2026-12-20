@@ -2,7 +2,34 @@
 #![allow(clippy::unwrap_used)]
 use chrono::NaiveDateTime;
 use mw_db::entity::{client, order, status};
-use sea_orm::{EntityTrait, Set};
+use sea_orm::{ConnectionTrait, EntityTrait, Set};
+
+#[tokio::test]
+async fn tokens_cover_every_page() {
+    for (label, db) in mw_db::testing::all_backends_up_to(31).await {
+        const AT: &str = "'2026-11-01 10:00:00'";
+        db.execute_unprepared(&format!(
+            "INSERT INTO clients (id, full_name, created_at, updated_at) VALUES (1, 'Клиент', {AT}, {AT})"
+        )).await.unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO orders (client_id, status_id, received_at, created_at, updated_at) \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<257) \
+             SELECT 1, (SELECT MIN(id) FROM statuses), {AT}, {AT}, {AT} FROM n"
+        ))
+        .await
+        .unwrap();
+        mw_db::migrate(&db).await.unwrap();
+
+        let rows = order::Entity::find().all(&db).await.unwrap();
+        assert_eq!(rows.len(), 257, "{label}");
+        let mut tokens = std::collections::HashSet::new();
+        for row in rows {
+            let token = row.status_token.unwrap();
+            assert_eq!(token.len(), 32, "{label}, заказ {}", row.id);
+            assert!(tokens.insert(token), "{label}, заказ {}", row.id);
+        }
+    }
+}
 
 #[tokio::test]
 async fn old_orders_receive_distinct_stable_status_tokens() {

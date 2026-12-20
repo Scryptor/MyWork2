@@ -64,15 +64,15 @@
 
 **Не менять:** выпущенные миграции и код ядра.
 
-- [ ] Тест `sqlite_file_concurrency.rs`, `last_unit_on_file_sqlite_goes_to_one_writer` (`multi_thread`, 8 задач `tokio::spawn`, восемь заказов, одна деталь): успешна ровно одна, остальные получают `Validation [("quantity", "not_enough_stock")]`, остаток 0, одна строка `order_parts`, одна запись `order.part_added`.
-- [ ] Тест там же, `payment_retries_on_file_sqlite_write_once`: 8 одновременных `add_order_payment` с одним `request_key` и одним сотрудником дают одну строку `order_payments`, ни одна задача не получает ошибку БД.
-- [ ] Тест `stock_balances.rs`, `assignment_over_one_batch_is_atomic`: 101 позиция без точки с остатком 1. С устаревшей версией последней — `Conflict`, остатки и версии прежние, записей `stock.transferred` нет. С верными версиями — 101 запись и весь остаток на точке.
-- [ ] Тест там же, `assignment_list_limits`: пустой список, 501 номер и повтор номера дают `Validation [("items", "invalid")]`.
-- [ ] Тест `masters_migration.rs`, `more_than_a_thousand_orders_of_one_master_are_linked`: база до `BEFORE_MASTERS`, 1001 заказ одного мастера, после `migrate` у всех один и тот же непустой `master_user_id`.
-- [ ] Тест `status_tokens.rs`, `tokens_cover_every_page`: `all_backends_up_to(31)`, 257 заказов, после `migrate` все `status_token` заполнены и различны.
-- [ ] Шаг CI, команда в `testing.md`, предел 3 секунды. В `apps/desktop/scripts/release-workflows.test.mjs` — тест «PostgreSQL проверяет скорость фильтра „Похожие“».
-- [ ] Проверки: `cargo test -p mw-core --test sqlite_file_concurrency --test stock_balances --test masters_migration --test import`, `cargo test -p mw-db --test status_tokens`, сама проверка с `--ignored` на обеих СУБД, `node --test scripts/release-workflows.test.mjs` из `apps/desktop`.
-- [ ] Коммит: `Проверить одновременные записи, вторую пачку и скорость поиска похожих клиентов`
+- [x] Тест `sqlite_file_concurrency.rs`, `last_unit_on_file_sqlite_goes_to_one_writer` (`multi_thread`, 8 задач `tokio::spawn`, восемь заказов, одна деталь): успешна ровно одна, остальные получают `Validation [("quantity", "not_enough_stock")]`, остаток 0, одна строка `order_parts`, одна запись `order.part_added`.
+- [x] Тест там же, `payment_retries_on_file_sqlite_write_once`: 8 одновременных `add_order_payment` с одним `request_key` и одним сотрудником дают одну строку `order_payments`, ни одна задача не получает ошибку БД.
+- [x] Тест `stock_balances.rs`, `assignment_over_one_batch_is_atomic`: 101 позиция без точки с остатком 1. С устаревшей версией последней — `Conflict`, остатки и версии прежние, записей `stock.transferred` нет. С верными версиями — 101 запись и весь остаток на точке.
+- [x] Тест там же, `assignment_list_limits`: пустой список, 501 номер и повтор номера дают `Validation [("items", "invalid")]`.
+- [x] Тест `masters_migration.rs`, `more_than_a_thousand_orders_of_one_master_are_linked`: база до `BEFORE_MASTERS`, 1001 заказ одного мастера, после `migrate` у всех один и тот же непустой `master_user_id`.
+- [x] Тест `status_tokens.rs`, `tokens_cover_every_page`: `all_backends_up_to(31)`, 257 заказов, после `migrate` все `status_token` заполнены и различны.
+- [x] Шаг CI, команда в `testing.md`, предел 3 секунды. В `apps/desktop/scripts/release-workflows.test.mjs` — тест «PostgreSQL проверяет скорость фильтра „Похожие“».
+- [x] Проверки: `cargo test -p mw-core --test sqlite_file_concurrency --test stock_balances --test masters_migration --test import`, `cargo test -p mw-db --test status_tokens`, сама проверка с `--ignored` на обеих СУБД, `node --test scripts/release-workflows.test.mjs` из `apps/desktop`.
+- [x] Коммит: `Проверить одновременные записи, вторую пачку и скорость поиска похожих клиентов`
 
 **Готово, когда** новые тесты проходят на SQLite и PostgreSQL, а задание `postgres` выполняет проверку фильтра.
 

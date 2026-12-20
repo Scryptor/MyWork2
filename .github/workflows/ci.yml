@@ -139,6 +139,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
         run: cargo test --workspace
+      - name: Скорость фильтра «Похожие» на 20 000 клиентов
+        run: cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored
 
   # Licences of the Rust dependencies (deny.toml): no MPL and no copyleft in the program.
   deny:

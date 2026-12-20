@@ -2,13 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
 
-use std::sync::Arc;
-
-use chrono::{TimeZone, Utc};
 use common::*;
-use mw_core::{
-    AuditFilter, ClientPhone, Core, CoreError, FixedClock, ImportMode, LegacyTarget, NewClient,
-};
+use mw_core::{AuditFilter, ClientPhone, Core, CoreError, ImportMode, LegacyTarget, NewClient};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
 use mw_domain::permission::PermissionSet;
@@ -925,15 +920,6 @@ async fn past_imports_are_listed_and_read_with_the_summary_in_the_report() {
             Err(CoreError::Forbidden(Permission::UsersManage))
         ));
     }
-}
-
-async fn file_sqlite_core(path: &std::path::Path) -> Core {
-    let db = mw_db::connect(&mw_db::sqlite_url(path)).await.unwrap();
-    mw_db::migrate(&db).await.unwrap();
-    let clock = Arc::new(FixedClock::new(
-        Utc.with_ymd_and_hms(2026, 11, 11, 9, 0, 0).unwrap(),
-    ));
-    Core::open(db, clock, "UTC").await.unwrap()
 }
 
 #[tokio::test]

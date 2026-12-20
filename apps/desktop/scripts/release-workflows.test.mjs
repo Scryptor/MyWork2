@@ -29,6 +29,15 @@ test('ни одно задание GitHub не требует Mac, включа�
 	}
 });
 
+test('PostgreSQL проверяет скорость фильтра «Похожие»', () => {
+	const { postgres } = workflow('ci.yml').jobs;
+	assert.ok(postgres.env.MW_TEST_PG_URL);
+	const commands = postgres.steps.map(step => step.run?.trim());
+	const all = commands.findIndex(command => command?.startsWith('cargo test --workspace'));
+	const speed = commands.indexOf('cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored');
+	assert.ok(all >= 0 && speed > all);
+});
+
 test('CI проверяет сценарии развёртывания вместе с сервером', () => {
 	const { deploy, rust } = workflow('ci.yml').jobs;
 	assert.ok(deploy, 'нет задания deploy');

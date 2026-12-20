@@ -112,6 +112,16 @@ pub async fn cores() -> Vec<TestCore> {
     out
 }
 
+/// SQLite с тем же пулом соединений и журналом WAL, что на компьютере мастерской.
+pub async fn file_sqlite_core(path: &std::path::Path) -> Core {
+    let db = mw_db::connect(&mw_db::sqlite_url(path)).await.unwrap();
+    mw_db::migrate(&db).await.unwrap();
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 11, 9, 0, 0).unwrap(),
+    ));
+    Core::open(db, clock, "UTC").await.unwrap()
+}
+
 /// То же, что [`cores`], но свой Typst-код строится в процессе теста (`Core::with_code_in_process`);
 /// у [`cores`] рендерера своего кода нет.
 pub async fn code_cores() -> Vec<TestCore> {

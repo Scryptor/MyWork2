@@ -34,6 +34,12 @@ docker run -d --name mw-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432
 export MW_TEST_PG_URL=postgres://postgres:postgres@localhost:55432/postgres
 ```
 
+После общих тестов Rust из корня проекта отдельно проверьте фильтр «Похожие» на 20 000 клиентов. В обеих СУБД страница должна открываться быстрее трёх секунд.
+
+```sh
+cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored
+```
+
 ### Rust и Tauri
 
 Для полного набора выполните эту последовательность из корня проекта и отдельно из `apps/desktop/src-tauri`. Команда `cargo check` проверяет рабочий код без dev-зависимостей.

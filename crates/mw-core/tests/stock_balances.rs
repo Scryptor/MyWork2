@@ -367,6 +367,92 @@ async fn unknown_remainder_assignment_is_atomic_and_ignores_cells() {
 }
 
 #[tokio::test]
+async fn assignment_over_one_batch_is_atomic() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let point = c.create_service_point(a, "Центр").await?.id;
+        for i in 1..=101 {
+            c.create_stock_item(
+                a,
+                NewStockItem {
+                    name: format!("Деталь {i:03}"),
+                    quantity: 1,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+
+        let filter = StockFilter::default();
+        let before = c.list_stock(a, &filter, 101, 0).await?;
+        assert_eq!(before.items.len(), 101);
+        let cmd = StockPointAssignment {
+            service_point_id: point,
+            items: before
+                .items
+                .iter()
+                .map(|item| VersionedId {
+                    id: item.id,
+                    version: item.version,
+                })
+                .collect(),
+        };
+        let mut stale = cmd.clone();
+        stale.items[100].version -= 1;
+        assert!(matches!(
+            c.assign_stock_point(a, stale).await,
+            Err(CoreError::Conflict { id, .. }) if id == cmd.items[100].id
+        ));
+        assert_eq!(
+            c.list_stock(a, &filter, 101, 0).await?,
+            before,
+            "{}",
+            t.label
+        );
+        assert_eq!(count_audit(c, "stock.transferred").await, 0);
+
+        c.assign_stock_point(a, cmd).await?;
+        let after = c.list_stock(a, &filter, 101, 0).await?;
+        assert_eq!(after.items.len(), 101);
+        for (old, new) in before.items.iter().zip(&after.items) {
+            assert_eq!((new.id, new.version), (old.id, old.version + 1));
+            assert_eq!(counts(new, None), (0, 0));
+            assert_eq!(counts(new, Some(point)), (1, 1));
+        }
+        assert_eq!(count_audit(c, "stock.transferred").await, 101);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn assignment_list_limits() {
+    for t in cores().await {
+        let point = t
+            .core
+            .create_service_point(&admin(), "Центр")
+            .await
+            .unwrap()
+            .id;
+        let item = |id| VersionedId { id, version: 1 };
+        for items in [
+            vec![],
+            (1..=501).map(item).collect(),
+            vec![item(1), item(1)],
+        ] {
+            let cmd = StockPointAssignment {
+                service_point_id: point,
+                items,
+            };
+            assert_validation(
+                t.core.assign_stock_point(&admin(), cmd).await,
+                &[("items", "invalid")],
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn changing_a_nonempty_racks_point_requires_confirmation_and_changes_only_its_cells() {
     for t in cores().await {
         let c = &t.core;
