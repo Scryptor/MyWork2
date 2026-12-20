@@ -18,6 +18,8 @@ pub(crate) async fn request_log(
     next: Next,
 ) -> Response {
     let scope = core.support_scope();
+    let participant = crate::support::Participant::default();
+    req.extensions_mut().insert(participant.clone());
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     let started = Instant::now();
@@ -37,7 +39,15 @@ pub(crate) async fn request_log(
             response.status().as_u16(),
             started.elapsed().as_millis()
         );
-        crate::support::append(&core, archive, &id, &scope, message).await;
+        crate::support::append(
+            &core,
+            archive,
+            &id,
+            &scope,
+            message,
+            participant.anonymous(),
+        )
+        .await;
     }
     // Отказ защитных слоёв или тайм-аут до получения ответа обработчика.
     if !response.headers().contains_key(crate::support::SCOPE) {
@@ -67,7 +77,7 @@ struct Interrupted(String);
 pub(crate) async fn guard_database_access(
     axum::extract::State((core, archive)): axum::extract::State<(
         mw_core::Core,
-        Option<std::sync::Arc<crate::support_store::Archive>>,
+        Option<std::sync::Arc<crate::support::Journal>>,
     )>,
     req: Request,
     next: Next,

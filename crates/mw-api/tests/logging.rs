@@ -12,6 +12,7 @@ use serde_json::json;
 #[tokio::test]
 async fn logs_never_contain_passwords_tokens_or_search_text() {
     server_diagnostics_require_current_permissions_and_selected_requests().await;
+    refusals_before_sign_in_are_kept_apart().await;
     invalid_request_id_is_replaced_and_local_owner_can_export().await;
     let logs = capture_logs();
     let mut secrets = vec![
@@ -169,6 +170,54 @@ async fn server_diagnostics_require_current_permissions_and_selected_requests() 
             report(&t, Some(&manager), vec![ID]).await.status,
             401 | 403
         ));
+    }
+}
+
+async fn refusals_before_sign_in_are_kept_apart() {
+    use sea_orm::ConnectionTrait;
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        t.core
+            .db()
+            .execute_unprepared("ALTER TABLE clients RENAME TO lost_clients")
+            .await
+            .unwrap();
+        let failure = t.get("/api/v1/server-info", None).await;
+        t.core
+            .db()
+            .execute_unprepared("ALTER TABLE lost_clients RENAME TO clients")
+            .await
+            .unwrap();
+        assert_eq!(failure.status, 500);
+        let failure_id = failure.headers[REQUEST_ID].to_str().unwrap();
+        let first = t.get("/api/v1/orders", None).await;
+        let first_id = first.headers[REQUEST_ID].to_str().unwrap();
+        assert_eq!(first.status, 401);
+        for _ in 1..400 {
+            assert_eq!(t.get("/api/v1/orders", None).await.status, 401);
+        }
+        let dir = t.core.data_dir_path().unwrap().join("support-server");
+        let events = std::fs::read_to_string(dir.join("events-00.jsonl")).unwrap();
+        assert!(events.contains(failure_id));
+        assert!(!events.contains("HTTP 401"));
+        let refusals = std::fs::read_to_string(dir.join("refusals/events-00.jsonl")).unwrap();
+        assert_eq!(
+            refusals.lines().filter(|s| !s.trim().is_empty()).count(),
+            300
+        );
+        t.clock.advance(chrono::Duration::minutes(1));
+        let next = t.get("/api/v1/orders", None).await;
+        let next_id = next.headers[REQUEST_ID].to_str().unwrap();
+        let r = report(&t, Some(&admin), vec![failure_id, first_id, next_id]).await;
+        let entries = r.body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        for (row, expected) in
+            entries
+                .iter()
+                .zip(["HTTP 500", "HTTP 401", "пропущено отказов без входа: 100"])
+        {
+            assert!(row["message"].as_str().unwrap().contains(expected), "{row}");
+        }
     }
 }
 

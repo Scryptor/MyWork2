@@ -92,7 +92,7 @@ impl ApiConfig {
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) core: Core,
-    pub(crate) support: Option<Arc<crate::support_store::Archive>>,
+    pub(crate) support: Option<Arc<crate::support::Journal>>,
     pub(crate) config: ApiConfig,
     /// Готовый документ OpenAPI (JSON), чтобы не собирать его на каждый запрос.
     pub(crate) openapi_json: Bytes,

@@ -17,6 +17,7 @@ const LIMIT: u64 = 1024 * 1024;
 /// Один владелец на папку. Чтение и запись вызываются из блокирующего потока.
 pub struct Archive {
     dir: PathBuf,
+    parts: usize,
     lock: Mutex<Option<i64>>,
     incomplete: AtomicBool,
 }
@@ -32,8 +33,14 @@ fn size(path: &Path) -> io::Result<u64> {
 
 impl Archive {
     pub fn new(dir: PathBuf) -> Self {
+        Self::with_parts(dir, PARTS)
+    }
+
+    pub(crate) fn with_parts(dir: PathBuf, parts: usize) -> Self {
+        assert!(parts > 0);
         Self {
             dir,
+            parts,
             lock: Mutex::new(None),
             incomplete: AtomicBool::new(false),
         }
@@ -54,12 +61,12 @@ impl Archive {
     }
 
     fn rotate(&self, now: i64) -> io::Result<()> {
-        for n in (0..PARTS).rev() {
+        for n in (0..self.parts).rev() {
             let from = self.file(n);
             if size(&from)? == 0 {
                 continue;
             }
-            if n == PARTS - 1 {
+            if n == self.parts - 1 {
                 self.incomplete.store(true, Ordering::Relaxed);
                 // Сохраняем дату до удаления. Обрыв между этими действиями
                 // может дать лишнее предупреждение, но не скроет потерю.
@@ -103,7 +110,7 @@ impl Archive {
                 }
             }
             // Сегмент может содержать и свежие, и устаревшие записи.
-            for n in 0..PARTS {
+            for n in 0..self.parts {
                 let path = self.file(n);
                 if size(&path)? > 0 {
                     Self::expire(&path, now)?;
@@ -221,7 +228,7 @@ impl Archive {
     pub fn read(&self, now: i64) -> io::Result<Vec<Value>> {
         let _lock = self.prepare(now)?;
         let mut entries = Vec::new();
-        for n in (0..PARTS).rev() {
+        for n in (0..self.parts).rev() {
             let path = self.file(n);
             if size(&path)? > 0 {
                 entries.extend(self.load_part(&path, now)?);
@@ -236,6 +243,21 @@ impl Archive {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn parts_limit_the_archive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = Archive::with_parts(tmp.path().to_owned(), 2);
+        for i in 1..=10 {
+            archive
+                .append(&[json!({"at":i,"message":"a".repeat(512 * 1024)})], i)
+                .unwrap();
+        }
+        let entries = archive.read(10).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["at"], 10);
+        assert!(!archive.file(2).exists());
+    }
 
     #[test]
     fn a_mixed_segment_drops_expired_records_on_disk() {

@@ -69,12 +69,12 @@
 
 **Не менять:** формат строк, срок 7 суток, права на `POST /api/v1/support/diagnostics`, журнал настольной программы (`apps/desktop/src-tauri/src/support.rs` остаётся на `Archive::new`).
 
-- [ ] Тест: `crates/mw-api/tests/logging.rs`, функция `refusals_before_sign_in_are_kept_apart`, вызвать из единственного `#[tokio::test]` файла. Получить ошибку 500 с известным номером, как в `server_diagnostics_require_current_permissions_and_selected_requests`. Отправить 400 запросов `GET /api/v1/orders` без токена при неподвижных часах. В `support-server/events-*.jsonl` нет строк с «HTTP 401», в `support-server/refusals` ровно 300 записей. Сдвинуть часы на минуту, отправить ещё один: в его записи «пропущено отказов без входа: 100». `diagnostics` находит и ошибку 500, и первый отказ.
-- [ ] Тест: `crates/mw-api/src/support_store.rs`, `parts_limit_the_archive` — `with_parts(dir, 2)` после записи 5 МиБ занимает не больше 2 МиБ, последняя запись на месте.
-- [ ] Исправление: `Archive::with_parts`, `Journal`, выбор кольца, предел за минуту.
-- [ ] `docs/mobile.md`: отказы до входа хранятся отдельно и занимают на сервере до 2 МиБ сверх 20 МиБ.
-- [ ] Проверки: `cargo test -p mw-api --lib support_store`, `cargo test -p mw-api --lib middleware` (тест `journal_includes_handler_deadline_and_early_database_refusal` читает через `Journal::read`), `cargo test -p mw-api --test logging`.
-- [ ] Коммит: `Хранить записи о неудачных входах отдельно от сбоев сервера`
+- [x] Тест: `crates/mw-api/tests/logging.rs`, функция `refusals_before_sign_in_are_kept_apart`, вызвать из единственного `#[tokio::test]` файла. Получить ошибку 500 с известным номером, как в `server_diagnostics_require_current_permissions_and_selected_requests`. Отправить 400 запросов `GET /api/v1/orders` без токена при неподвижных часах. В `support-server/events-*.jsonl` нет строк с «HTTP 401», в `support-server/refusals` ровно 300 записей. Сдвинуть часы на минуту, отправить ещё один: в его записи «пропущено отказов без входа: 100». `diagnostics` находит и ошибку 500, и первый отказ.
+- [x] Тест: `crates/mw-api/src/support_store.rs`, `parts_limit_the_archive` — `with_parts(dir, 2)` после записи 5 МиБ занимает не больше 2 МиБ, последняя запись на месте.
+- [x] Исправление: `Archive::with_parts`, `Journal`, выбор кольца, предел за минуту.
+- [x] `docs/mobile.md`: отказы до входа хранятся отдельно и занимают на сервере до 2 МиБ сверх 20 МиБ.
+- [x] Проверки: `cargo test -p mw-api --lib support_store`, `cargo test -p mw-api --lib middleware` (тест `journal_includes_handler_deadline_and_early_database_refusal` читает через `Journal::read`), `cargo test -p mw-api --test logging`.
+- [x] Коммит: `Хранить записи о неудачных входах отдельно от сбоев сервера`
 
 **Готово, когда** любое число отказов до входа не удаляет из журнала ни одной записи о сбое обработчика или запросе, для которого определён сотрудник.
 

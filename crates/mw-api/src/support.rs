@@ -40,14 +40,66 @@ pub(crate) struct Detail(pub String);
 pub(crate) struct Participant(Arc<OnceLock<(Option<i64>, String)>>);
 
 impl Participant {
+    pub(crate) fn anonymous(&self) -> bool {
+        self.0.get().is_none()
+    }
+
     pub(crate) fn authenticated(&self, actor: &mw_core::Actor) {
         let _ = self.0.set((actor.user_id(), actor.name().to_owned()));
     }
 }
 
+const REFUSALS_PER_MINUTE: u32 = 300;
+
+#[derive(Default)]
+struct RefusalRate {
+    minute: i64,
+    written: u32,
+    skipped: u64,
+}
+
+pub(crate) struct Journal {
+    events: Archive,
+    refusals: Archive,
+    rate: Mutex<RefusalRate>,
+}
+
+impl Journal {
+    // Не вытесняем сбои обработчиков и записи сотрудников отказами до входа.
+    fn admit_refusal(&self, now: i64, message: &mut String) -> bool {
+        let minute = now.div_euclid(60_000);
+        let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+        if rate.minute != minute {
+            if rate.skipped > 0 {
+                message.push_str(&format!(
+                    "\nДо этой записи пропущено отказов без входа: {}",
+                    rate.skipped
+                ));
+            }
+            *rate = RefusalRate {
+                minute,
+                ..Default::default()
+            };
+        }
+        if rate.written >= REFUSALS_PER_MINUTE {
+            rate.skipped = rate.skipped.saturating_add(1);
+            return false;
+        }
+        rate.written += 1;
+        true
+    }
+
+    pub(crate) fn read(&self, now: i64) -> std::io::Result<Vec<serde_json::Value>> {
+        // При повторном номере запроса diagnostics отдаст последнюю запись.
+        let mut rows = self.refusals.read(now)?;
+        rows.extend(self.events.read(now)?);
+        Ok(rows)
+    }
+}
+
 /// Оба слушателя одного приложения используют одну блокировку файлов.
-pub(crate) fn archive(core: &Core) -> Option<Arc<Archive>> {
-    static ARCHIVES: LazyLock<Mutex<HashMap<PathBuf, Weak<Archive>>>> =
+pub(crate) fn archive(core: &Core) -> Option<Arc<Journal>> {
+    static ARCHIVES: LazyLock<Mutex<HashMap<PathBuf, Weak<Journal>>>> =
         LazyLock::new(Default::default);
     let path = core.data_dir_path()?.join("support-server");
     let mut archives = ARCHIVES.lock().ok()?;
@@ -55,7 +107,11 @@ pub(crate) fn archive(core: &Core) -> Option<Arc<Archive>> {
     if let Some(archive) = archives.get(&path).and_then(Weak::upgrade) {
         return Some(archive);
     }
-    let archive = Arc::new(Archive::new(path.clone()));
+    let archive = Arc::new(Journal {
+        events: Archive::new(path.clone()),
+        refusals: Archive::with_parts(path.join("refusals"), 2),
+        rate: Mutex::default(),
+    });
     archives.insert(path, Arc::downgrade(&archive));
     Some(archive)
 }
@@ -82,7 +138,7 @@ pub(crate) fn request_id(headers: &HeaderMap) -> String {
 /// а вход в систему, наоборот, ждёт окончания замены до вызова этого слоя.
 pub(crate) async fn record(
     core: &Core,
-    archive: Option<Arc<Archive>>,
+    archive: Option<Arc<Journal>>,
     mut req: Request,
     next: Next,
 ) -> Response {
@@ -95,8 +151,10 @@ pub(crate) async fn record(
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|addr| addr.0);
-    let participant = Participant::default();
-    req.extensions_mut().insert(participant.clone());
+    let participant = req
+        .extensions_mut()
+        .get_or_insert_default::<Participant>()
+        .clone();
     let started = Instant::now();
     let (mut response, render) = mw_core::support::with_render_detail(next.run(req)).await;
     set_scope(&mut response, &scope);
@@ -136,22 +194,42 @@ pub(crate) async fn record(
         for reason in [detail.map(|d| d.0), render].into_iter().flatten() {
             message.push_str(&format!("\n{reason}"));
         }
-        append(core, archive, &id, &scope, message).await;
+        append(
+            core,
+            archive,
+            &id,
+            &scope,
+            message,
+            status.is_client_error() && participant.anonymous(),
+        )
+        .await;
     }
     response
 }
 
 pub(crate) async fn append(
     core: &Core,
-    archive: Arc<Archive>,
+    archive: Arc<Journal>,
     id: &str,
     scope: &str,
-    message: String,
+    mut message: String,
+    refusal: bool,
 ) {
     let now = core.now_utc().timestamp_millis();
+    if refusal && !archive.admit_refusal(now, &mut message) {
+        return;
+    }
     let entry = json!({"at":now,"request_id":id,"scope":scope,"message":message});
     if !matches!(
-        tokio::task::spawn_blocking(move || archive.append(&[entry], now)).await,
+        tokio::task::spawn_blocking(move || {
+            let store = if refusal {
+                &archive.refusals
+            } else {
+                &archive.events
+            };
+            store.append(&[entry], now)
+        })
+        .await,
         Ok(Ok(()))
     ) {
         tracing::warn!("Не удалось записать диагностику сервера");
