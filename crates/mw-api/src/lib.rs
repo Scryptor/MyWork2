@@ -275,7 +275,7 @@ pub fn router(core: mw_core::Core, config: ApiConfig) -> Router {
     if config.loopback() {
         app = app.layer(from_fn(require_local_host));
     }
-    with_timeout(app, REQUEST_TIMEOUT)
+    with_timeout(app, REQUEST_TIMEOUT, config.loopback())
         .layer(axum::middleware::from_fn_with_state(
             core.clone(),
             request_log,

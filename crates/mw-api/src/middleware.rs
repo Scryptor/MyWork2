@@ -155,9 +155,11 @@ fn time_limit(method: &Method, path: &str, ordinary: Duration) -> Duration {
 pub(crate) fn with_timeout<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     limit: Duration,
+    loopback: bool,
 ) -> Router<S> {
     router.layer(from_fn(move |req: Request, next: Next| async move {
-        if req.method() == Method::POST
+        if loopback
+            && req.method() == Method::POST
             && matches!(
                 req.uri().path(),
                 UNTIMED_LEGACY_CHECK | UNTIMED_RESTORE_CHECK
@@ -339,7 +341,7 @@ mod tests {
                     (core.clone(), Some(archive.clone())),
                     guard_database_access,
                 ));
-            let app = with_timeout(routes, Duration::from_millis(20)).layer(
+            let app = with_timeout(routes, Duration::from_millis(20), false).layer(
                 axum::middleware::from_fn_with_state(core.clone(), request_log),
             );
             for (busy, detail) in [(false, "20 мс"), (true, "замена базы")] {
@@ -384,6 +386,7 @@ mod tests {
         let app = with_timeout(
             Router::new().route("/{*path}", axum::routing::post(slow).get(slow)),
             Duration::from_millis(20),
+            false,
         );
         for (method, path, status) in [
             (
@@ -450,6 +453,7 @@ mod tests {
                 }),
             ),
             Duration::from_millis(20),
+            false,
         );
         let resp = app
             .oneshot(Request::get("/").body(Body::empty()).unwrap())
@@ -461,6 +465,30 @@ mod tests {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["code"], "timeout");
+    }
+
+    #[tokio::test]
+    async fn a_network_server_limits_every_request() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            "готово"
+        };
+        let app = with_timeout(
+            Router::new().route("/{*path}", axum::routing::post(slow)),
+            Duration::from_millis(20),
+            false,
+        );
+        for path in [UNTIMED_LEGACY_CHECK, UNTIMED_RESTORE_CHECK] {
+            let response = app
+                .clone()
+                .oneshot(Request::post(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 503, "{path}");
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], "timeout");
+        }
     }
 
     #[tokio::test]
@@ -478,6 +506,7 @@ mod tests {
                 )
                 .route("/api/v1/legacy-import", axum::routing::post(slow)),
             Duration::from_millis(20),
+            true,
         );
         let status = |method: Method, path: &'static str| {
             let app = app.clone();

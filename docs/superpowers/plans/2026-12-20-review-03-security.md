@@ -123,10 +123,10 @@
 
 **Не менять:** 24 часа для `POST /api/v1/orders/{id}/files` — там срок стоит на каждый блок данных.
 
-- [ ] Тест: модуль `tests` в `crates/mw-api/src/middleware.rs`, `a_network_server_limits_every_request`: при `loopback = false` медленные `POST` на оба маршрута отвечают 503 `timeout`. До исправления — 200. Рядом `checking_a_legacy_folder_or_restore_is_not_limited_in_time` вызывает слой с `true` и проходит с прежними ожиданиями. Тест через весь роутер с остановленными часами не делать: пул БД сам использует таймеры Tokio.
-- [ ] Исправление, остальным вызовам в тестах передать `false`.
-- [ ] Проверки: `cargo test -p mw-api --lib middleware`, `cargo test -p mw-api --test backups --test legacy_import`.
-- [ ] Коммит: `Ограничить время всех запросов к сетевому серверу`
+- [x] Тест: модуль `tests` в `crates/mw-api/src/middleware.rs`, `a_network_server_limits_every_request`: при `loopback = false` медленные `POST` на оба маршрута отвечают 503 `timeout`. До исправления — 200. Рядом `checking_a_legacy_folder_or_restore_is_not_limited_in_time` вызывает слой с `true` и проходит с прежними ожиданиями. Тест через весь роутер с остановленными часами не делать: пул БД сам использует таймеры Tokio.
+- [x] Исправление, остальным вызовам в тестах передать `false`.
+- [x] Проверки: `cargo test -p mw-api --lib middleware`, `cargo test -p mw-api --test backups --test legacy_import`.
+- [x] Коммит: `Ограничить время всех запросов к сетевому серверу`
 
 **Готово, когда** на сетевом сервере нет запросов без срока, а долгая проверка папки и копии на своём компьютере по-прежнему не обрывается.
 
