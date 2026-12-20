@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use futures_util::TryStreamExt;
 use serde_json::{Map, Number, Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{AssertSqlSafe, Connection, Row};
@@ -350,11 +351,8 @@ async fn read_table(
         quote(name)
     );
     let mut rows = Vec::new();
-    for row in sqlx::query(AssertSqlSafe(sql))
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(sqlite_error)?
-    {
+    let mut stream = sqlx::query(AssertSqlSafe(sql)).fetch(&mut *conn);
+    while let Some(row) = stream.try_next().await.map_err(sqlite_error)? {
         let mut cells = Vec::with_capacity(columns.len());
         for i in 0..columns.len() {
             let class: String = row.try_get(i * 3).map_err(sqlite_error)?;

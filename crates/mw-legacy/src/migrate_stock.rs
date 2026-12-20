@@ -21,7 +21,9 @@ use crate::source::LegacyTable;
 /// `stock` `not_available`; склад или запчасти заказов уже есть — `stock` `not_empty`.
 pub async fn migrate_stock(core: &Core, actor: &Actor) -> Result<StockImportSummary, LegacyError> {
     let source = core.legacy_stock_source(actor, stock_map_order).await?;
-    let input = stock_import(source)?;
+    let input = tokio::task::spawn_blocking(move || stock_import(source))
+        .await
+        .map_err(crate::interrupted("Разбор склада прерван"))??;
     Ok(core.import_stock(actor, input).await?)
 }
 

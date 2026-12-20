@@ -210,16 +210,16 @@
 1. `stock_import(source)` выполнять в `tokio::task::spawn_blocking`, ошибку задачи переводить через `crate::interrupted("Разбор склада прерван")`, как в `import_folder_with`.
 2. В `read_table` строки данных читать потоком: `fetch` и `try_next` вместо `fetch_all`. Разбор ячеек прежний. Для `TryStreamExt` добавить в `mw-legacy` зависимость `futures-util = { version = "0.3", default-features = false }`: версия 0.3.34 уже есть в `Cargo.lock`, новых пакетов не появится. Связь `mw-legacy` с ним записать в оба файла блокировки: корневой `Cargo.lock` и `apps/desktop/src-tauri/Cargo.lock` (`cargo check` в каждом рабочем пространстве).
 
-- [ ] До правки собрать папку вне репозитория: `cargo run --release -p mw-legacy --features fixtures --example make_fixture -- <временная папка> v32 --extra-orders 30000`. Измерить пик памяти команды `mw-server import-legacy` в пустую временную папку данных (`/usr/bin/time -l` на macOS).
-- [ ] Исправление по пунктам 1 и 2. Нового теста нет: результат чтения и переноса закрепляют `cells_keep_their_storage_class`, `schema_is_detected_by_column_names_for_every_fixture_version` и `crates/mw-legacy/tests/migrate_stock.rs`.
-- [ ] Повторить замер, записать оба числа в журнал и удалить временные папки. Если пик не снизился, чтение потоком не коммитить, а причину записать.
-- [ ] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test legacy_import`, `cargo deny check licenses`, `cargo check --locked` из корня и из `apps/desktop/src-tauri`.
-- [ ] Коммит: `Читать старую базу построчно и разбирать склад вне потока запросов`
+- [x] До правки собрать папку вне репозитория: `cargo run --release -p mw-legacy --features fixtures --example make_fixture -- <временная папка> v32 --extra-orders 30000`. Измерить пик памяти команды `mw-server import-legacy` в пустую временную папку данных (`/usr/bin/time -l` на macOS).
+- [x] Исправление по пунктам 1 и 2. Нового теста нет: результат чтения и переноса закрепляют `cells_keep_their_storage_class`, `schema_is_detected_by_column_names_for_every_fixture_version` и `crates/mw-legacy/tests/migrate_stock.rs`.
+- [x] Повторить замер, записать оба числа в журнал и удалить временные папки. Если пик не снизился, чтение потоком не коммитить, а причину записать.
+- [x] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test legacy_import`, `cargo deny check licenses`, `cargo check --locked` из корня и из `apps/desktop/src-tauri`.
+- [x] Коммит: `Читать старую базу построчно и разбирать склад вне потока запросов`
 
 **Готово, когда** пик памяти импорта 30 000 заказов ниже прежнего, а данные после импорта совпадают с прежними.
 
 ## Завершение этапа
 
 - [ ] Проверки этапа целиком: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p mw-legacy -p mw-domain -p mw-core -p mw-api -p mw-server` на SQLite и с `MW_TEST_PG_URL`, из `apps/ui` — `npm run verify` и сквозной сценарий `apps/ui/e2e/import.spec.ts` в Chromium и WebKit.
-- [ ] Поведение занятого файла (задача 6.1) и точки соединения `mklink /J` (задача 6.2) проверено на Windows или отмечено как непроверенное.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какой вариант выбран в задаче 6.4
+- [x] Поведение занятого файла (задача 6.1) и точки соединения `mklink /J` (задача 6.2) проверено на Windows или отмечено как непроверенное.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным, какой вариант выбран в задаче 6.4

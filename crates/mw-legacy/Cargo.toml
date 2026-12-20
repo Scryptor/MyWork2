@@ -14,6 +14,7 @@ mw-domain = { path = "../mw-domain" }
 sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
 tokio = { workspace = true, features = ["fs", "rt"] }
 encoding_rs = { workspace = true }
+futures-util = { version = "0.3", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
