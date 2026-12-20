@@ -1,6 +1,6 @@
+use crate::statuses::check_name;
 use mw_db::entity::{role, user};
 use mw_domain::permission::{Permission, PermissionSet};
-use mw_domain::search::normalize_search;
 use mw_domain::validation::FieldError;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, NotSet, PaginatorTrait,
@@ -9,6 +9,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 use super::users;
@@ -85,28 +86,6 @@ fn another_role_manages_users(rows: &[role::Model], id: i64) -> bool {
         .any(|r| r.id != id && parse_permissions(&r.permissions).contains(Permission::UsersManage))
 }
 
-fn check_name(
-    name: &str,
-    others: &[role::Model],
-    own_id: Option<i64>,
-) -> Result<String, CoreError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(CoreError::Validation(vec![FieldError::required("name")]));
-    }
-    let key = normalize_search(name);
-    if others
-        .iter()
-        .any(|o| Some(o.id) != own_id && normalize_search(&o.name) == key)
-    {
-        return Err(CoreError::Validation(vec![FieldError::new(
-            "name",
-            "duplicate",
-        )]));
-    }
-    Ok(name.to_owned())
-}
-
 impl Core {
     pub async fn list_roles(&self, actor: &Actor) -> Result<Vec<Role>, CoreError> {
         actor.require(Permission::UsersManage)?;
@@ -121,7 +100,11 @@ impl Core {
         actor.require(Permission::UsersManage)?;
         let tx = self.begin_write().await?;
         let rows = all_roles(&tx).await?;
-        let name = check_name(&new.name, &rows, None)?;
+        let name = check_name(
+            &new.name,
+            rows.iter().map(|r| (r.id, r.name.as_str())),
+            None,
+        )?;
         let model = role::ActiveModel {
             id: NotSet,
             name: Set(name.clone()),
@@ -184,15 +167,11 @@ impl Core {
         if changed.is_empty() {
             return Ok(current.into());
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         let name = match &patch.name {
-            Some(n) if changed.contains_key("name") => check_name(n, &rows, Some(id))?,
+            Some(n) if changed.contains_key("name") => {
+                check_name(n, rows.iter().map(|r| (r.id, r.name.as_str())), Some(id))?
+            }
             _ => current.name.clone(),
         };
 
@@ -260,13 +239,7 @@ impl Core {
             .one(&tx)
             .await?
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         let members = user::Entity::find()
             .filter(user::Column::RoleId.eq(id))
             .count(&tx)

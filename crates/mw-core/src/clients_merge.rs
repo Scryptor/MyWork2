@@ -16,6 +16,7 @@ use crate::clients::{
     ClientFields, ClientListItem, ClientPhone, apply_client_fields, display_name, find_live,
     list_items, load_phones, validate_client, write_phones,
 };
+use crate::error::check_version;
 use crate::sql::text_sort;
 use crate::{Actor, Client, Core, CoreError, NewAuditEntry, write_audit};
 
@@ -161,13 +162,7 @@ impl Core {
                 entity: ENTITY,
                 id: m.target_id,
             })?;
-        if target.version != m.target_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id: target.id,
-                current_version: target.version,
-            });
-        }
+        check_version(ENTITY, target.id, target.version, m.target_version)?;
         let mut all_ids = vec![target.id];
         all_ids.extend(&source_ids);
         let mut phone_map = load_phones(&tx, &all_ids).await?;
@@ -178,13 +173,7 @@ impl Core {
                 entity: ENTITY,
                 id: s.id,
             })?;
-            if model.version != s.version {
-                return Err(CoreError::Conflict {
-                    entity: ENTITY,
-                    id: s.id,
-                    current_version: model.version,
-                });
-            }
+            check_version(ENTITY, s.id, model.version, s.version)?;
             let phones = phone_map.remove(&s.id).unwrap_or_default();
             snapshots.push(Client::from_parts(model, phones));
         }

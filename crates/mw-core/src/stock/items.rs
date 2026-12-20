@@ -25,6 +25,7 @@ use super::{
 };
 use super::{StockCompatibleDevice, balances, compatibility};
 use crate::core::read_snapshot;
+use crate::error::check_version;
 use crate::page::validate_page;
 use crate::search_index::set_stock_keys;
 use crate::sql::text_sort;
@@ -631,13 +632,7 @@ impl Core {
         if d.changes.is_empty() {
             return Ok((balances::read(tx, &current).await?, false));
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         // Пределы проверяются только у полей, которые правка меняет.
         validate(&m, Some(&current), |field| d.changes.contains_key(field))?;
         if m.category_id != current.category_id {
@@ -734,13 +729,7 @@ impl Core {
         if current.deleted_at.is_some() {
             return Err(deleted_error());
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         super::operations::check_no_open_returns(&tx, id).await?;
         let now = self.now();
         let res = stock_item::Entity::update_many()
@@ -791,13 +780,7 @@ impl Core {
         actor.require(Permission::StockDelete)?;
         let tx = self.begin_write().await?;
         let current = load(&tx, id).await?;
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         if current.deleted_at.is_none() {
             return Err(CoreError::Validation(vec![FieldError::with_message(
                 "id",

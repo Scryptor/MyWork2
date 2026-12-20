@@ -8,6 +8,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Пользовательские шаблоны и правки встроенных шаблонов. Начальная версия — 0.
@@ -535,13 +536,7 @@ impl Core {
             tx.commit().await?;
             return Ok(current);
         }
-        if current.version != data.version {
-            return Err(CoreError::Conflict {
-                entity: "шаблоны чек-листов",
-                id: 1,
-                current_version: current.version,
-            });
-        }
+        check_version("шаблоны чек-листов", 1, current.version, data.version)?;
         data.version += 1;
         crate::settings::put(&tx, TEMPLATES, &json!(data)).await?;
         write_audit(

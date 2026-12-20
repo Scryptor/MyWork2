@@ -92,9 +92,9 @@ fn is_live_issued(m: &status::Model) -> bool {
 }
 
 /// Имя без пробелов по краям; пустое — `required`, совпавшее с чужим — `duplicate`.
-fn check_name(
+pub(crate) fn check_name<'a>(
     name: &str,
-    others: &[status::Model],
+    others: impl IntoIterator<Item = (i64, &'a str)>,
     own_id: Option<i64>,
 ) -> Result<String, CoreError> {
     let name = name.trim();
@@ -103,8 +103,8 @@ fn check_name(
     }
     let key = normalize_search(name);
     if others
-        .iter()
-        .any(|o| Some(o.id) != own_id && normalize_search(&o.name) == key)
+        .into_iter()
+        .any(|(id, other)| Some(id) != own_id && normalize_search(other) == key)
     {
         return Err(CoreError::Validation(vec![FieldError::new(
             "name",
@@ -156,7 +156,11 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let tx = self.begin_write().await?;
         let rows = all_rows(&tx).await?;
-        let name = check_name(&new.name, &rows, None)?;
+        let name = check_name(
+            &new.name,
+            rows.iter().map(|r| (r.id, r.name.as_str())),
+            None,
+        )?;
         let color = check_color(&new.color)?;
         let sort_order = rows.iter().map(|r| r.sort_order).max().map_or(0, |m| m + 1);
         let model = status::ActiveModel {
@@ -235,7 +239,9 @@ impl Core {
             return to_status(current);
         }
         let name = match &patch.name {
-            Some(n) if n.trim() != current.name => check_name(n, &rows, Some(id))?,
+            Some(n) if n.trim() != current.name => {
+                check_name(n, rows.iter().map(|r| (r.id, r.name.as_str())), Some(id))?
+            }
             Some(_) => current.name.clone(),
             None => current.name.clone(),
         };
@@ -304,12 +310,9 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let tx = self.begin_write().await?;
         let rows = all_rows(&tx).await?;
-        check_permutation(ordered_ids, rows.iter().map(|r| r.id))?;
-        if rows.iter().map(|r| r.id).eq(ordered_ids.iter().copied()) {
+        let current: Vec<_> = rows.into_iter().map(|r| (r.id, r.sort_order)).collect();
+        if !order_changed(ordered_ids, seen_ids, &current)? {
             return Ok(());
-        }
-        if let Some(seen) = seen_ids {
-            check_seen_order(seen, rows.iter().map(|r| (r.id, r.sort_order)))?;
         }
         for (position, id) in (0_i32..).zip(ordered_ids) {
             status::ActiveModel {
@@ -339,10 +342,26 @@ impl Core {
     }
 }
 
+/// Совпавший порядок уже сохранён и не требует проверки `seen`.
+pub(crate) fn order_changed(
+    ordered: &[i64],
+    seen: Option<&[i64]>,
+    current: &[(i64, i32)],
+) -> Result<bool, CoreError> {
+    check_permutation(ordered, current.iter().map(|r| r.0))?;
+    if current.iter().map(|r| r.0).eq(ordered.iter().copied()) {
+        return Ok(false);
+    }
+    if let Some(seen) = seen {
+        check_seen_order(seen, current.iter().copied())?;
+    }
+    Ok(true)
+}
+
 /// Порядок, который видел экран (`seen`), всё ещё верен: тот же набор номеров, и `sort_order` вдоль него
 /// не убывает (равные — в любом порядке). Иначе порядок тем временем изменили с другого экрана —
 /// `ordered_ids: stale`: экран перечитает список и повторит своё перемещение, не затирая чужое.
-pub(crate) fn check_seen_order(
+fn check_seen_order(
     seen: &[i64],
     current: impl Iterator<Item = (i64, i32)>,
 ) -> Result<(), CoreError> {
@@ -365,7 +384,7 @@ pub(crate) fn check_seen_order(
 }
 
 /// `ordered_ids` должен содержать каждый существующий id ровно один раз.
-pub(crate) fn check_permutation(
+fn check_permutation(
     ordered_ids: &[i64],
     existing: impl Iterator<Item = i64>,
 ) -> Result<(), CoreError> {
@@ -380,5 +399,49 @@ pub(crate) fn check_permutation(
             "ordered_ids",
             "invalid",
         )]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_changed_checks_set_then_order_then_seen() {
+        let current = &[(1, 0), (2, 0), (3, 1)];
+        let stale = Some(&[3, 1, 2][..]);
+        assert!(matches!(
+            order_changed(&[1,2,2], stale, current),
+            Err(CoreError::Validation(fields)) if fields == [FieldError::new("ordered_ids","invalid")]
+        ));
+        assert!(matches!(
+            order_changed(&[1, 2, 3], stale, current),
+            Ok(false)
+        ));
+        assert!(matches!(
+            order_changed(&[2,3,1], stale, current),
+            Err(CoreError::Validation(fields)) if fields == [FieldError::new("ordered_ids","stale")]
+        ));
+        assert!(matches!(
+            order_changed(&[2, 3, 1], Some(&[2, 1, 3]), current),
+            Ok(true)
+        ));
+        assert!(matches!(order_changed(&[2, 3, 1], None, current), Ok(true)));
+    }
+
+    #[test]
+    fn check_name_trims_and_finds_duplicates() -> Result<(), CoreError> {
+        let others = [(1, "Ремонт"), (2, "Выдан")];
+        assert_eq!(check_name("   Готов  ", others, None)?, "Готов");
+        assert_eq!(check_name(" РЕМОНТ  ", others, Some(1))?, "РЕМОНТ");
+        assert!(matches!(
+            check_name(" РЕМОНТ ",others,Some(2)),
+            Err(CoreError::Validation(fields)) if fields == [FieldError::new("name","duplicate")]
+        ));
+        assert!(matches!(
+            check_name("   ",others,None),
+            Err(CoreError::Validation(fields)) if fields == [FieldError::required("name")]
+        ));
+        Ok(())
     }
 }

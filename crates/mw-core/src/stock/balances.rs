@@ -15,6 +15,7 @@ use super::{
     places::{invalid, item_with_places, live_item, load_places, reduced_json, reduced_tail},
 };
 use crate::audit::write_audit_batch;
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, VersionedId, write_audit};
 
 /// Остаток позиции на одной точке.
@@ -349,17 +350,6 @@ pub(super) async fn change_total(
     }
 }
 
-pub(super) fn check_version(item: &stock_item::Model, version: i64) -> Result<(), CoreError> {
-    if item.version != version {
-        return Err(CoreError::Conflict {
-            entity: ENTITY,
-            id: item.id,
-            current_version: item.version,
-        });
-    }
-    Ok(())
-}
-
 struct Change {
     action: &'static str,
     summary: String,
@@ -437,7 +427,7 @@ impl Core {
         if cmd.quantity == old.quantity && cmd.restock_threshold == old.restock_threshold {
             return Ok(before);
         }
-        check_version(&item, cmd.version)?;
+        check_version(ENTITY, item.id, item.version, cmd.version)?;
         let delta = cmd.quantity - old.quantity;
         let total = item.quantity + delta;
         if !range.contains(&total) {
@@ -528,7 +518,7 @@ impl Core {
         if from == to {
             return read(&tx, &item).await;
         }
-        check_version(&item, cmd.version)?;
+        check_version(ENTITY, item.id, item.version, cmd.version)?;
         check_target(&tx, to).await?;
         let taken = consume(&tx, &item, from, cmd.quantity).await?;
         credit(&tx, id, to, cmd.quantity).await?;
@@ -604,7 +594,7 @@ impl Core {
                 let item = items
                     .remove(&id)
                     .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-                check_version(&item, entry.version)?;
+                check_version(ENTITY, item.id, item.version, entry.version)?;
                 let before = super::stock_item(
                     item,
                     places.remove(&id).unwrap_or_default(),

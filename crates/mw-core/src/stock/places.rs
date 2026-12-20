@@ -18,6 +18,7 @@ use sea_orm::{
 use serde_json::json;
 
 use super::{ENTITY, StockCellRef, StockItem, StockMove, StockPlace, StockPut, balances};
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 pub(super) fn invalid(field: &str, code: &str) -> CoreError {
@@ -302,7 +303,7 @@ impl Core {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
         let current = live_item(&tx, id).await?;
-        balances::check_version(&current, put.version)?;
+        check_version(ENTITY, current.id, current.version, put.version)?;
         check_quantity(put.quantity)?;
         let code = resolve_cell(&tx, put.place)
             .await?
@@ -343,7 +344,7 @@ impl Core {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
         let current = live_item(&tx, id).await?;
-        balances::check_version(&current, mv.version)?;
+        check_version(ENTITY, current.id, current.version, mv.version)?;
         check_quantity(mv.quantity)?;
         let from = resolve_cell(&tx, mv.from)
             .await?

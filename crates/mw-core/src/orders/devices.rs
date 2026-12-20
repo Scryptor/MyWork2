@@ -11,6 +11,7 @@ pub use read::{
 };
 
 use crate::CoreError;
+use crate::error::check_version;
 use mw_db::entity::{device, device_serial, order, order_device as link, status};
 use mw_domain::{status::StatusKind, validation::FieldError, warranty::WarrantyState};
 use sea_orm::sea_query::{OnConflict, Query};
@@ -77,16 +78,7 @@ async fn get(db: &impl ConnectionTrait, id: &str) -> Result<device::Model, CoreE
         .ok_or_else(|| invalid("Карточка устройства недоступна. Выберите устройство ещё раз"))
 }
 
-fn check_version(device: &device::Model, expected: i64, order_id: i64) -> Result<(), CoreError> {
-    if device.version != expected {
-        return Err(CoreError::Conflict {
-            entity: "устройство заказа",
-            id: order_id,
-            current_version: device.version,
-        });
-    }
-    Ok(())
-}
+const DEVICE_ENTITY: &str = "устройство заказа";
 
 pub(crate) async fn reference(
     db: &impl ConnectionTrait,
@@ -185,7 +177,7 @@ pub(super) async fn attach(
 ) -> Result<(), CoreError> {
     let id = if let Some(s) = selection {
         let device = get(tx, &s.device_id).await?;
-        check_version(&device, s.device_version, model.id)?;
+        check_version(DEVICE_ENTITY, model.id, device.version, s.device_version)?;
         if members(&s.device_id).one(tx).await?.is_none() {
             return Err(invalid("У выбранного устройства нет доступных заказов"));
         }

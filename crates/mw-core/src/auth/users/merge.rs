@@ -21,6 +21,7 @@ use super::{
     ENTITY, PasswordScheme, User, accounts, all_roles, all_users, role_permissions, shown_name,
     signs_in, user_signs_in, would_lock_out,
 };
+use crate::error::check_version;
 use crate::{
     Actor, Core, CoreError, NewAuditEntry, VersionedId, settings, sql::ID_CHUNK, write_audit,
 };
@@ -96,17 +97,11 @@ impl Core {
         let by_id: HashMap<_, _> = users.iter().map(|u| (u.id, u)).collect();
         let roles = all_roles(&tx).await?;
         let perms = role_permissions(&roles);
-        let checked = |id, version| {
+        let checked = |id, version| -> Result<_, CoreError> {
             let u = *by_id
                 .get(&id)
                 .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
-            if u.version != version {
-                return Err(CoreError::Conflict {
-                    entity: ENTITY,
-                    id,
-                    current_version: u.version,
-                });
-            }
+            check_version(ENTITY, id, u.version, version)?;
             Ok(u)
         };
         let target = checked(m.target_id, m.target_version)?;
@@ -125,13 +120,7 @@ impl Core {
                     .find(|r| r.id == choice.id)
                     .ok_or_else(|| validation("role", "invalid"))?;
                 // Изменение прав роли не меняет версий пользователей.
-                if role.version != choice.version {
-                    return Err(CoreError::Conflict {
-                        entity: "роль",
-                        id: role.id,
-                        current_version: role.version,
-                    });
-                }
+                check_version("роль", role.id, role.version, choice.version)?;
                 role.id
             }
             None if sources.iter().all(|u| u.role_id == target.role_id) => target.role_id,

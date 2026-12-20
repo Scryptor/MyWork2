@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::dictionaries_rewrite::{records_word, replacement};
 use crate::dictionaries_stock::{self, DictionaryStockPreview};
 use crate::settings::follow_dictionary_value;
-use crate::statuses::{check_permutation, check_seen_order};
+use crate::statuses::order_changed;
 use crate::usage::{multiline, usage_target};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
@@ -670,13 +670,12 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let tx = self.begin_write().await?;
         let rows = kind_rows(&tx, kind).await?;
-        check_permutation(ordered_ids, rows.iter().map(|r| r.id))?;
-        let current = sorted_items(rows)?;
-        if current.iter().map(|i| i.id).eq(ordered_ids.iter().copied()) {
+        let current: Vec<_> = sorted_items(rows)?
+            .into_iter()
+            .map(|r| (r.id, r.sort_order))
+            .collect();
+        if !order_changed(ordered_ids, seen_ids, &current)? {
             return Ok(());
-        }
-        if let Some(seen) = seen_ids {
-            check_seen_order(seen, current.iter().map(|i| (i.id, i.sort_order)))?;
         }
         for (position, id) in (0_i32..).zip(ordered_ids) {
             dictionary_item::ActiveModel {

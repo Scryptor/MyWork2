@@ -1,5 +1,6 @@
 //! Исправление привязки не меняет ни описания, ни расчёты прошлых приёмов.
-use super::{check_version, get, invalid, members, new_device, save};
+use super::{DEVICE_ENTITY, get, invalid, members, new_device, save};
+use crate::error::check_version;
 use crate::orders::{handoffs::with_handoffs, update};
 use crate::{Actor, Core, CoreError, NewAuditEntry, Order};
 use mw_db::entity::{device, order, order_device as link};
@@ -117,7 +118,7 @@ async fn checked_target(
         return Err(invalid("Выберите другое устройство"));
     }
     let target = get(tx, id).await?;
-    check_version(&target, version, order)?;
+    check_version(DEVICE_ENTITY, order, target.version, version)?;
     if members(id).one(tx).await?.is_none() {
         return Err(invalid("У выбранного устройства нет доступных заказов"));
     }
@@ -206,7 +207,7 @@ impl Core {
                 current_version: order.version,
             });
         }
-        check_version(&source, change.device_version, id)?;
+        check_version(DEVICE_ENTITY, id, source.version, change.device_version)?;
         let mut affected = vec![(id, order.client_id)];
         let (action, summary, destination) = match change.action {
             DeviceAction::Note { text } => {

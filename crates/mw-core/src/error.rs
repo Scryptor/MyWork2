@@ -42,6 +42,22 @@ pub enum CoreError {
     Db(#[from] DbErr),
 }
 
+pub(crate) fn check_version(
+    entity: &'static str,
+    id: i64,
+    current: i64,
+    expected: i64,
+) -> Result<(), CoreError> {
+    if current != expected {
+        return Err(CoreError::Conflict {
+            entity,
+            id,
+            current_version: current,
+        });
+    }
+    Ok(())
+}
+
 /// Первая ошибка своего кода с местом и сколько их ещё: «unknown variable: nope (строка 1, знак 2;
 /// ещё 1)».
 fn code_summary(diagnostics: &[CodeDiagnostic]) -> String {
@@ -67,6 +83,19 @@ mod tests {
     use mw_domain::document_template::CodePlace;
 
     use super::*;
+
+    #[test]
+    fn check_version_reports_the_current_version() {
+        assert!(check_version("заказ", 139, 4, 4).is_ok());
+        assert!(matches!(
+            check_version("заказ", 139, 4, 3),
+            Err(CoreError::Conflict {
+                entity: "заказ",
+                id: 139,
+                current_version: 4
+            })
+        ));
+    }
 
     #[test]
     fn template_code_error_names_the_first_error_and_its_place() {

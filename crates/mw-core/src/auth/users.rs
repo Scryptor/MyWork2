@@ -18,6 +18,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 use super::password::{hash_password, verify_password};
@@ -520,13 +521,7 @@ impl Core {
         if changed.is_empty() {
             return Ok(current.into());
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         if !roles.iter().any(|r| r.id == role_id) {
             return Err(CoreError::Validation(vec![FieldError::new(
                 "role_id", "invalid",

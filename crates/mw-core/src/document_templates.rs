@@ -18,6 +18,7 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 const ENTITY: &str = "document_template";
@@ -297,13 +298,7 @@ impl Core {
         if row.as_ref().and_then(|r| r.model.as_ref()) == model.as_ref() {
             return Ok(self.template_for_editor(actor, kind, row.as_ref()));
         }
-        if save.version != current {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id: kind.ordinal(),
-                current_version: current,
-            });
-        }
+        check_version(ENTITY, kind.ordinal(), current, save.version)?;
         let now = self.now();
         let active = document_template::ActiveModel {
             kind: Set(kind.as_str().to_owned()),

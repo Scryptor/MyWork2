@@ -1,7 +1,5 @@
 use mw_db::entity::service_point;
 use mw_domain::permission::Permission;
-use mw_domain::search::normalize_search;
-use mw_domain::validation::FieldError;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, NotSet, QueryFilter, QueryOrder,
     Set,
@@ -9,7 +7,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::statuses::{check_permutation, check_seen_order};
+use crate::statuses::{check_name, order_changed};
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Точка обслуживания.
@@ -80,28 +78,6 @@ async fn all_rows(conn: &impl ConnectionTrait) -> Result<Vec<service_point::Mode
         .await?)
 }
 
-fn check_name(
-    name: &str,
-    others: &[service_point::Model],
-    own_id: Option<i64>,
-) -> Result<String, CoreError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(CoreError::Validation(vec![FieldError::required("name")]));
-    }
-    let key = normalize_search(name);
-    if others
-        .iter()
-        .any(|o| Some(o.id) != own_id && normalize_search(&o.name) == key)
-    {
-        return Err(CoreError::Validation(vec![FieldError::new(
-            "name",
-            "duplicate",
-        )]));
-    }
-    Ok(name.to_owned())
-}
-
 impl Core {
     pub async fn list_service_points(
         &self,
@@ -129,7 +105,7 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let tx = self.begin_write().await?;
         let rows = all_rows(&tx).await?;
-        let name = check_name(name, &rows, None)?;
+        let name = check_name(name, rows.iter().map(|r| (r.id, r.name.as_str())), None)?;
         let sort_order = rows.iter().map(|r| r.sort_order).max().map_or(0, |m| m + 1);
         let model = service_point::ActiveModel {
             id: NotSet,
@@ -208,7 +184,9 @@ impl Core {
             return Ok(current.into());
         }
         let new_name = match &patch.name {
-            Some(n) if n.trim() != current.name => check_name(n, &rows, Some(id))?,
+            Some(n) if n.trim() != current.name => {
+                check_name(n, rows.iter().map(|r| (r.id, r.name.as_str())), Some(id))?
+            }
             Some(_) => current.name.clone(),
             None => current.name.clone(),
         };
@@ -251,12 +229,9 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let tx = self.begin_write().await?;
         let rows = all_rows(&tx).await?;
-        check_permutation(ordered_ids, rows.iter().map(|r| r.id))?;
-        if rows.iter().map(|r| r.id).eq(ordered_ids.iter().copied()) {
+        let current: Vec<_> = rows.into_iter().map(|r| (r.id, r.sort_order)).collect();
+        if !order_changed(ordered_ids, seen_ids, &current)? {
             return Ok(());
-        }
-        if let Some(seen) = seen_ids {
-            check_seen_order(seen, rows.iter().map(|r| (r.id, r.sort_order)))?;
         }
         for (position, id) in (0_i32..).zip(ordered_ids) {
             service_point::ActiveModel {

@@ -9,6 +9,7 @@ use super::{
     StockItem, balances, display_name,
     places::{invalid, item_with_places, live_item, reduced_json, reduced_tail},
 };
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, cash, write_audit};
 use mw_db::entity::{stock_item, stock_operation as op};
 use mw_domain::{
@@ -225,7 +226,7 @@ impl Core {
             return Ok(latest);
         }
         let item = live_item(&tx, id).await?;
-        balances::check_version(&item, cmd.version)?;
+        check_version(super::ENTITY, item.id, item.version, cmd.version)?;
         let change = cmd.operation.prepare(&tx, actor, id).await?;
         let taken = change.apply_stock(&tx, &item).await?;
         let lot = change.lot;

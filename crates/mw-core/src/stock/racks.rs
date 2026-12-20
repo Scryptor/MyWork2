@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::StockFilter;
 use super::items::{filter_condition, place_rows, place_scope};
-use crate::statuses::{check_permutation, check_seen_order};
+use crate::statuses::order_changed;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 /// Название сущности в ошибках «не найдено».
@@ -697,12 +697,9 @@ impl Core {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
         let rows = all_rows(&tx).await?;
-        check_permutation(ordered_ids, rows.iter().map(|r| r.id))?;
-        if rows.iter().map(|r| r.id).eq(ordered_ids.iter().copied()) {
+        let current: Vec<_> = rows.into_iter().map(|r| (r.id, r.sort_order)).collect();
+        if !order_changed(ordered_ids, seen_ids, &current)? {
             return Ok(());
-        }
-        if let Some(seen) = seen_ids {
-            check_seen_order(seen, rows.iter().map(|r| (r.id, r.sort_order)))?;
         }
         for (position, id) in (0_i32..).zip(ordered_ids) {
             stock_rack::ActiveModel {

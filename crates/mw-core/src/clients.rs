@@ -16,6 +16,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::error::check_version;
 use crate::page::validate_page;
 use crate::search_index::{client_directory_text, client_search_text};
 use crate::sql::{ID_CHUNK, text_sort};
@@ -691,13 +692,7 @@ impl Core {
             }
             return Ok((Client::from_parts(current, current_phones), false));
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         let phones = validated.map_err(CoreError::Validation)?;
         let mut summary = format!(
             "Изменён клиент «{}»: {}",

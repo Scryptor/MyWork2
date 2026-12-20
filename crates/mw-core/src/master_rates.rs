@@ -14,6 +14,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::error::check_version;
 use crate::{
     Actor, AppSettings, Core, CoreError, NewAuditEntry, core::read_snapshot, settings, write_audit,
 };
@@ -155,13 +156,12 @@ impl Schedule {
         if previous == (!change.delete).then_some(change.percent) {
             return Ok(false);
         }
-        if change.version != self.version {
-            return Err(CoreError::Conflict {
-                entity: "ставка мастера",
-                id: id.unwrap_or(0),
-                current_version: self.version,
-            });
-        }
+        check_version(
+            "ставка мастера",
+            id.unwrap_or(0),
+            self.version,
+            change.version,
+        )?;
         if at < now && !change.confirm_past {
             return Err(CoreError::Validation(vec![FieldError::with_message(
                 "confirm_past",

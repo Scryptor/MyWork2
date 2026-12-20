@@ -27,6 +27,7 @@ use super::types::{IssueRequest, OrderPatch, warranty_columns};
 use super::{OrderSettlement, dates, settlement};
 use crate::audit::write_audit_id;
 use crate::clients::find_live;
+use crate::error::check_version;
 use crate::money_text::MoneyText;
 use crate::search_index::{order_search_text, set_order_keys};
 use crate::{Actor, Core, CoreError, EditVia, HandoffKind, NewAuditEntry, Order, write_audit};
@@ -591,13 +592,7 @@ impl Core {
         if d.changes.is_empty() && moved.is_none() {
             return Ok((current.into(), false));
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
 
         // Если заказ уже успел взять другой мастер, сначала сообщаем о конфликте версий.
         if m.master_user_id != current.master_user_id || m.master != current.master {
@@ -1314,13 +1309,7 @@ impl Core {
             }
             return Ok((current, false));
         }
-        if current.version != expected_version {
-            return Err(CoreError::Conflict {
-                entity: ENTITY,
-                id,
-                current_version: current.version,
-            });
-        }
+        check_version(ENTITY, id, current.version, expected_version)?;
         settlement::guard_buyout(&current)?;
         let to_issued = new_status.kind == StatusKind::Issued.as_str();
         let old_status = status::Entity::find_by_id(current.status_id)

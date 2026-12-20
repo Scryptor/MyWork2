@@ -7,6 +7,7 @@ use super::{
     Assignment, AssignmentMark, AssignmentNotice, AssignmentNoticeUpdate, MAX_NOTE, card,
     encode_steps, load, log_change, validate_text, validation,
 };
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError};
 
 const NOTICE_ID: i64 = 1;
@@ -124,13 +125,7 @@ impl Core {
             tx.commit().await?;
             return Ok(current);
         }
-        if current.version != new.version {
-            return Err(CoreError::Conflict {
-                entity: "объявление смены",
-                id: NOTICE_ID,
-                current_version: current.version,
-            });
-        }
+        check_version("объявление смены", NOTICE_ID, current.version, new.version)?;
         let row = assignment_notice::ActiveModel {
             id: Set(NOTICE_ID),
             text: Set(text.to_owned()),

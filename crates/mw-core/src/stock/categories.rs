@@ -17,6 +17,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 const ENTITY: &str = "категория склада";
@@ -125,17 +126,6 @@ async fn load(tx: &DatabaseTransaction, id: i64) -> Result<category::Model, Core
         .one(tx)
         .await?
         .ok_or(CoreError::NotFound { entity: ENTITY, id })
-}
-
-fn check_version(row: &category::Model, version: i64) -> Result<(), CoreError> {
-    if row.version != version {
-        return Err(CoreError::Conflict {
-            entity: ENTITY,
-            id: row.id,
-            current_version: row.version,
-        });
-    }
-    Ok(())
 }
 
 /// Общие правила для диалога категории и предварительного распределения.
@@ -325,7 +315,7 @@ impl Core {
         if name == current.name && parent == current.parent_id {
             return Ok(to_category(current, positions(&tx, id).await?));
         }
-        check_version(&current, version)?;
+        check_version(ENTITY, current.id, current.version, version)?;
         validate(&tx, name, parent, Some(id)).await?;
         let row = category::ActiveModel {
             id: Set(id),
@@ -371,7 +361,7 @@ impl Core {
         actor.require(Permission::StockEdit)?;
         let tx = self.begin_write().await?;
         let row = load(&tx, id).await?;
-        check_version(&row, version)?;
+        check_version(ENTITY, row.id, row.version, version)?;
         if category::Entity::find()
             .filter(category::Column::ParentId.eq(id))
             .exists(&tx)

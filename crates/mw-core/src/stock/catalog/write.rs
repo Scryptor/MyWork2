@@ -9,6 +9,7 @@ use super::{
     ENTITY, StockOffer, StockOfferLink, StockOfferPatch, read, set_offer_keys, validate_offer,
 };
 use crate::audit::{STOCK_OFFER_LINKED, STOCK_OFFER_UNLINKED};
+use crate::error::check_version;
 use crate::{Actor, Core, CoreError, NewAuditEntry, write_audit};
 
 async fn load(tx: &DatabaseTransaction, id: i64) -> Result<stock_offer::Model, CoreError> {
@@ -16,17 +17,6 @@ async fn load(tx: &DatabaseTransaction, id: i64) -> Result<stock_offer::Model, C
         .one(tx)
         .await?
         .ok_or(CoreError::NotFound { entity: ENTITY, id })
-}
-
-fn check_version(row: &stock_offer::Model, expected: i64) -> Result<(), CoreError> {
-    if row.version != expected {
-        return Err(CoreError::Conflict {
-            entity: ENTITY,
-            id: row.id,
-            current_version: row.version,
-        });
-    }
-    Ok(())
 }
 
 fn apply(row: &mut stock_offer::Model, patch: StockOfferPatch) -> Map<String, Value> {
@@ -74,7 +64,7 @@ impl StockOfferPatch {
     ) -> Result<Map<String, Value>, CoreError> {
         let changes = apply(row, self);
         if !changes.is_empty() {
-            check_version(row, version)?;
+            check_version(ENTITY, row.id, row.version, version)?;
             validate_offer(row)?;
             set_offer_keys(row);
         }
@@ -230,7 +220,7 @@ impl Core {
         if row.stock_item_id == requested {
             return Ok((read::offer(actor, row, Some(&item)), false));
         }
-        check_version(&row, cmd.version)?;
+        check_version(ENTITY, row.id, row.version, cmd.version)?;
         let (action, label) = if let Some(target) = cmd.target {
             if row.stock_item_id.is_some() {
                 return Err(target_error(
@@ -247,13 +237,7 @@ impl Core {
             if item.deleted_at.is_some() {
                 return Err(unavailable());
             }
-            if item.version != target.version {
-                return Err(CoreError::Conflict {
-                    entity: super::super::ENTITY,
-                    id: item.id,
-                    current_version: item.version,
-                });
-            }
+            check_version(super::super::ENTITY, item.id, item.version, target.version)?;
             (STOCK_OFFER_LINKED, "Привязано")
         } else {
             (STOCK_OFFER_UNLINKED, "Отвязано")
