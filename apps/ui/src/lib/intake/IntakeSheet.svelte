@@ -295,6 +295,7 @@
 		return choices;
 	});
 	let mediaKey = '';
+	let sendingKey: string | null = null;
 	/** Keys whose photos need no deletion: sent with an order, or deleted already. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, nothing renders it
 	const settled = new Set<string>();
@@ -432,6 +433,7 @@
 	 * done; no more are added to it. Without a connection the server removes them itself a day later.
 	 */
 	function release(key: string) {
+		if (key === sendingKey) return;
 		const photos = media !== null && mediaKey === key ? media : null;
 		photos?.retire();
 		if (settled.has(key)) return;
@@ -610,7 +612,7 @@
 	 */
 	function cancel() {
 		// Still waiting for its photos: the order is not sent.
-		intake.callOff();
+		if (draft.key === sendingKey && intake.callOff()) sendingKey = null;
 		if (photosMayBeOrders(draft)) settled.add(draft.key);
 		release(draft.key);
 		discard();
@@ -839,16 +841,22 @@
 		continuing = after === 'next';
 		// A deletion the server refused stops the order: its photo is back on the sheet, the user decides.
 		let deleteFailed = false;
-		const answer = await intake.submit((signal) => createOrder(request, signal), {
-			ready:
-				photos === null
-					? undefined
-					: async () => {
-							const deleted = await photos.prepareIntake();
-							deleteFailed = !deleted;
-							return deleted;
-						}
-		});
+		sendingKey = form.key;
+		let answer;
+		try {
+			answer = await intake.submit((signal) => createOrder(request, signal), {
+				ready:
+					photos === null
+						? undefined
+						: async () => {
+								const deleted = await photos.prepareIntake();
+								deleteFailed = !deleted;
+								return deleted;
+							}
+			});
+		} finally {
+			sendingKey = null;
+		}
 		void refocus(from);
 		if (answer === null) {
 			if (deleteFailed && intake.isOpen) showError(t.photoDeleteFailed);

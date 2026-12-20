@@ -1422,6 +1422,37 @@ const photosOnServer = async (request: APIRequestContext, key: string) =>
 	((await (await request.get(`/api/v1/intake-drafts/${key}/attachments`)).json()) as unknown[])
 		.length;
 
+test('приём другого клиента не удаляет снимки отправляемого заказа', async ({ page, request }) => {
+	const name = `Клиентова ${uniq('k')}`;
+	await createClient(request, { full_name: name });
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await fillByHand(page, uniq('Разбит экран'));
+	await photoZoneOf(page)
+		.locator('input[type=file]')
+		.setInputFiles([png('pending.png', 32)]);
+	await expect(photoTilesOf(page)).toHaveCount(1);
+	const held = await holdOrders(page);
+	try {
+		await acceptOrderOf(page).click();
+		await expect.poll(held.posts).toBe(1);
+		await page.keyboard.press('Escape');
+		await expect(sheetOf(page)).toBeHidden();
+		await page.keyboard.press(`${await mod(page)}+KeyF`);
+		const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+		await palette.getByRole('combobox').fill(name);
+		await palette.getByRole('option', { name: new RegExp(`^${name}`) }).click();
+		await page.getByRole('dialog', { name }).getByRole('button', { name: 'Новый заказ' }).click();
+		await expect(sheetOf(page).getByRole('region', { name: 'Клиент заказа' })).toContainText(name);
+		await expect(malfunctionOf(page)).toHaveValue('');
+	} finally {
+		held.letGo();
+	}
+	const { id } = await (await held.answered).json();
+	const photos = await request.get(`/api/v1/orders/${id}/attachments`);
+	expect(await photos.json()).toMatchObject([{ name: 'pending.png', kind: 'photo' }]);
+});
+
 test("a draft replaced by another client's intake loses its photos at once, after a reload too", async ({
 	page,
 	request

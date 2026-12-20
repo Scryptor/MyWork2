@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { Tooltip } from 'bits-ui';
+import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { ServerInfo } from '$api/ServerInfo';
@@ -26,7 +27,8 @@ async function openIntake(
 	editable = true,
 	ready = false,
 	showPartner = true,
-	partnerOrderNumber?: string
+	partnerOrderNumber?: string,
+	fields: Record<string, unknown> = {}
 ) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
@@ -54,7 +56,8 @@ async function openIntake(
 			receivedAt: '2026-12-14T19:50:00',
 			prepayment: 50000,
 			paymentTime: '19:50',
-			paymentTimeEdited: false
+			paymentTimeEdited: false,
+			...fields
 		})
 	);
 	render(IntakeSheet, {}, { wrapper: Tooltip.Provider });
@@ -458,3 +461,84 @@ it('в режиме «Сейчас» открывает выбор заново 
 	expect(screen.getByRole('textbox', { name: 'Часы' })).toHaveValue('00');
 	expect(screen.getByRole('textbox', { name: 'Минуты' })).toHaveValue('02');
 });
+
+async function sendingDraft(holdPhoto = false) {
+	const key = newDraftKey();
+	await openIntake(true, true, true, undefined, { key });
+	printSettings.set({ onIntake: { act: false } });
+	const sent = vi.fn();
+	const deleted: string[] = [];
+	const answer = Promise.withResolvers<Response>();
+	const photo = Promise.withResolvers<Response>();
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/v1/orders' && init?.method === 'POST') {
+			sent();
+			return answer.promise;
+		}
+		if (url.includes('/attachments?') && init?.method === 'POST') return photo.promise;
+		if (init?.method === 'DELETE') deleted.push(url);
+		if (url === '/api/v1/clients/2000')
+			return Response.json(client(2000, { full_name: 'Другой клиент' }));
+		if (url.startsWith('/api/v1/orders?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
+	if (holdPhoto) {
+		const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+		await fireEvent.change(input, {
+			target: { files: [new File(['image'], 'фото.png', { type: 'image/png' })] }
+		});
+	}
+	await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	if (holdPhoto) await screen.findByText('Загружаю фото…');
+	else await waitFor(() => expect(sent).toHaveBeenCalledOnce());
+	return {
+		deleted,
+		sent,
+		path: '/api/v1/intake-drafts/' + key,
+		uploaded: () => photo.resolve(Response.json({ id: 42, name: 'фото.png', kind: 'photo' })),
+		async finish() {
+			answer.resolve(Response.json(order(7)));
+			await waitFor(() => expect(intake.submitting).toBe(false));
+		}
+	};
+}
+
+async function startAnotherIntake() {
+	intake.close();
+	await tick();
+	intake.open({ clientId: 2000 });
+	expect(await screen.findByText('Другой клиент')).toBeVisible();
+	expect(screen.getByRole('textbox', { name: /^Неисправность/ })).toHaveValue('');
+}
+
+it('открытие приёма другого клиента во время отправки не удаляет фото отправляемого черновика', async () => {
+	const draft = await sendingDraft();
+	try {
+		await startAnotherIntake();
+		expect(draft.deleted).not.toContain(draft.path);
+	} finally {
+		await draft.finish();
+	}
+	expect(draft.deleted).not.toContain(draft.path);
+});
+
+it.each([false, true])(
+	'«Отмена» во время загрузки фото относится только к открытому приёму, другой клиент — %s',
+	async (another) => {
+		const draft = await sendingDraft(true);
+		try {
+			if (another) await startAnotherIntake();
+			await fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+		} finally {
+			draft.uploaded();
+			await draft.finish();
+		}
+		if (another) {
+			expect(draft.sent).toHaveBeenCalledOnce();
+			expect(draft.deleted).not.toContain(draft.path);
+		} else {
+			await waitFor(() => expect(draft.deleted).toEqual([draft.path]));
+			expect(draft.sent).not.toHaveBeenCalled();
+		}
+	}
+);
