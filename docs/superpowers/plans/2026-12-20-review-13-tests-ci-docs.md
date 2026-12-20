@@ -106,7 +106,7 @@
 - [x] Ожидания времени. Доказательство для `intake.spec.ts`: если временно не снимать отложенное удаление после приёма, тест падает.
 - [x] Примеры в `no-raw-colors.test.ts` и `no-width-media.test.ts`: `'#e11d48'` в `.ts`, `oklch(…)`, `color: white` в `<style>` и `import { MediaQuery as M }` — нарушения; `color: 'green'` в скрипте и `var(--st-red-bg)` — нет; строка `'image/*'` перед нарушением его не скрывает.
 - [x] Локаторы и `aria-labelledby` в `OrdersReport.svelte`.
-- [ ] Проверки из `apps/ui`: `npx vitest run src/lib/cash src/lib/design src/lib/reports`, `npm run check`, `npm run lint`, `npm run build && npx playwright test backups intake clients login order-panel reports orders issue-required`.
+- [x] Проверки из `apps/ui`: `npx vitest run src/lib/cash src/lib/design src/lib/reports`, `npm run check`, `npm run lint`, `npm run build && npx playwright test backups intake clients login order-panel reports orders issue-required`.
 - [x] Коммиты по одному на часть, например `Проверить окно операций кассы при отказе сервера` и `Проверить возврат данных из копии после перезапуска`.
 
 **Готово, когда** перечисленные тесты проходят в Chromium и WebKit, а сценарий приёма больше не ждёт 7 секунд.
@@ -260,6 +260,6 @@
 
 ## Завершение этапа
 
-- [ ] Проверки этапа целиком, с `MW_TEST_PG_URL`: из корня и из `apps/desktop/src-tauri` — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --locked`, `cargo test --workspace --locked`; из `apps/ui` — `npm run verify && npm run test:e2e`; из `apps/desktop` — `npm run licenses`, `node --test scripts/*.test.mjs`; из корня — `cargo deny check licenses advisories`.
+- [x] Проверки этапа целиком, с `MW_TEST_PG_URL`: из корня и из `apps/desktop/src-tauri` — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --locked`, `cargo test --workspace --locked`; из `apps/ui` — `npm run verify && npm run test:e2e`; из `apps/desktop` — `npm run licenses`, `node --test scripts/*.test.mjs`; из корня — `cargo deny check licenses advisories`.
 - [ ] Прогон CI на ветке и ручной запуск `advisories` зелёные.
-- [ ] Итог этапа записан в журнал: что проверено, что осталось непроверенным (в том числе настоящая сборка Mac), ответы или значения по умолчанию на два вопроса владельцу.
+- [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным (в том числе настоящая сборка Mac), ответы или значения по умолчанию на два вопроса владельцу.
