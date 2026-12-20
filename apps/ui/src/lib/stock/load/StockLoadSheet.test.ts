@@ -373,7 +373,7 @@ it('Числовой код подтверждается отдельно, не�
 		source
 	);
 	await press('К первой ошибке');
-	expect(screen.getByText(/Сверьте код/)).toBeVisible();
+	expect(screen.getByText(/Сверьте код$/)).toBeVisible();
 	expect(screen.getByText(/Исправьте валюту/)).toBeVisible();
 	await userEvent.click(check(/Подтверждаю.*12/));
 	await press('Исправить строку');
@@ -1050,4 +1050,37 @@ it('пропуск ошибки отмечен в строке и после п�
 	await press('Проверить снова');
 	expect(await screen.findByRole('button', { name: /Строка 2, Дисплей, Пропуск/ })).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'К первой ошибке' })).toBeNull();
+});
+
+it('над строками предлагает подтвердить все числовые артикулы после сверки примеров', async () => {
+	const codes = ['532', '323', '884', '232'];
+	const source = table([['Товар', 'Код'], ...codes.map((c) => ['Экран ' + c, c])], {
+		format: 'xlsx',
+		sheet: 0
+	});
+	for (const row of source.rows.slice(1)) row.cells[1]!.kind = 'number';
+	const result = preview(
+		...codes.map((_, i) => ({
+			source_row: i + 2,
+			status: 'invalid' as const,
+			errors: [{ field: 'sku', code: 'confirm_number', message: 'Сверьте код' }]
+		}))
+	);
+	await reviewFile(result, source);
+	expect(
+		await screen.findByText('Excel мог убрать начальные нули. Сверьте коды с прайсом')
+	).toBeVisible();
+	expect(screen.getByText(/4 строки.*532, 323, 884$/)).toBeVisible();
+	await press('Подтвердить все');
+	expect(screen.queryByRole('button', { name: 'Подтвердить все' })).toBeNull();
+	await press('Проверить снова');
+	expect(api.previewStockLoad.mock.calls[1]![0].rows).toEqual(
+		codes.map((sku, i) =>
+			expect.objectContaining({
+				source_row: i + 2,
+				sku,
+				choice: { offer: 'auto', stock: 'auto', category: 'auto', confirm_numeric_sku: true }
+			})
+		)
+	);
 });

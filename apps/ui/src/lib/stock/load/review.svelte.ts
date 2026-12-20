@@ -12,6 +12,7 @@ import { replaceCell } from './mapping.js';
 import {
 	automatic,
 	canSelectTogether,
+	explicitlySkipped,
 	included,
 	selected,
 	skip,
@@ -125,6 +126,21 @@ export function createLoadReview() {
 	const lastPage = $derived(Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
 	const current = $derived(Math.min(page, lastPage));
 	const visible = $derived(filtered.slice(current * pageSize, (current + 1) * pageSize));
+	const numericSkus = $derived.by(() => {
+		const options = input?.options;
+		if (!options?.catalog) return [];
+		return filtered.filter(
+			(line) =>
+				!line.corrected &&
+				!line.changed &&
+				!line.requested?.confirm_numeric_sku &&
+				!explicitlySkipped(line, options) &&
+				line.review.errors?.some(
+					(error) => error.field === 'sku' && error.code === 'confirm_number'
+				) &&
+				line.row.cells?.some((cell) => cell.field === 'sku' && cell.kind === 'number')
+		);
+	});
 
 	function cancel() {
 		request?.abort();
@@ -170,6 +186,17 @@ export function createLoadReview() {
 			return choice;
 		});
 		if (touched) changed(next);
+	}
+
+	function confirmNumericSkus() {
+		if (!numericSkus.length) return;
+		const next = lines.slice();
+		for (const line of numericSkus) {
+			// Подтверждение кода не является ручным выбором предложения или позиции.
+			const choice = { ...(line.requested ?? automatic), confirm_numeric_sku: true };
+			next[positions.get(line.row.source_row)!] = { ...line, requested: choice, choice };
+		}
+		changed(next);
 	}
 
 	function bulk(target: LoadTarget) {
@@ -295,6 +322,9 @@ export function createLoadReview() {
 		get filtered() {
 			return filtered;
 		},
+		get numericSkus() {
+			return numericSkus;
+		},
 		get summary() {
 			return summary;
 		},
@@ -387,6 +417,7 @@ export function createLoadReview() {
 		reset,
 		bulk,
 		selectFiltered,
+		confirmNumericSkus,
 		confirmedRows,
 		choose(sourceRow: number, choice: StockLoadChoice) {
 			changeOne(sourceRow, (line) => withChoice(line, choice));

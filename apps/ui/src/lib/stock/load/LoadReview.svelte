@@ -11,6 +11,7 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { categoryPath } from '../categories.js';
@@ -152,6 +153,21 @@
 			>{/if}
 	</div>
 {/if}
+{#if review.numericSkus.length}
+	<Callout tone="warning" title="Excel мог убрать начальные нули. Сверьте коды с прайсом">
+		<div class="sku-examples">
+			Числовые артикулы в фильтре · {countLabel(review.numericSkus.length, t.rows)} · {review.numericSkus
+				.slice(0, 3)
+				.map((line) => line.row.sku)
+				.join(', ')}
+		</div>
+		{#snippet actions()}
+			<Button size="sm" disabled={review.pending} onclick={review.confirmNumericSkus}
+				>Подтвердить все</Button
+			>
+		{/snippet}
+	</Callout>
+{/if}
 <div class="rows" class:narrow={display.narrow} bind:this={container} tabindex="-1">
 	<div class="stock-load-grid headings stock-load-muted">
 		{#if !display.narrow}
@@ -201,6 +217,9 @@
 </div>
 
 <style>
+	.sku-examples {
+		overflow-wrap: anywhere;
+	}
 	.rows {
 		--load-grid: var(--space-8) minmax(0, 1fr) minmax(0, 6rem) repeat(2, minmax(0, 8.5rem))
 			minmax(0, 15rem);

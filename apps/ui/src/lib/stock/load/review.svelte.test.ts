@@ -576,3 +576,73 @@ it('изменение версии требует проверки даже п�
 	expect(review.visible[0]!.changed).toBe(true);
 	expect(review.firstError).toBe(2);
 });
+
+it('общее подтверждение числовых артикулов сохраняет пропуски и фильтр', async () => {
+	const review = createLoadReview();
+	const rows = Array.from({ length: 206 }, (_, i) => ({
+		source_row: i + 2,
+		name: i === 100 ? 'Фонарь' : 'Шлейф ' + i,
+		sku: String(i + 200),
+		cells: [{ field: 'sku' as const, kind: 'number' as const }]
+	}));
+	const result = preview(
+		...rows.map(({ source_row }) => ({
+			source_row,
+			status: 'invalid' as const,
+			errors: [{ field: 'sku', code: 'confirm_number', message: 'Сверьте код' }]
+		}))
+	);
+	send.mockResolvedValue(result);
+	await review.check({ options: both, rows });
+	review.search = 'Шлейф';
+	review.choose(207, { offer: 'skip', stock: 'skip', category: 'auto' });
+	review.choose(3, { offer: 'auto', stock: 'skip', category: 'auto' });
+	review.confirmNumericSkus();
+	expect(review.needsCheck).toBe(true);
+	expect(review.filtered.filter((line) => line.choice?.confirm_numeric_sku)).toHaveLength(204);
+	expect(review.filtered[1]?.requested).toEqual({
+		offer: 'auto',
+		stock: 'skip',
+		category: 'auto',
+		confirm_numeric_sku: true
+	});
+	expect(review.filtered.some((line) => line.manualOffer || line.manualStock)).toBe(false);
+	await review.check();
+	const sent = send.mock.calls[1]![0].rows;
+	expect(sent.filter((row) => row.choice?.confirm_numeric_sku)).toHaveLength(204);
+	expect(sent[100]!.choice).toBeUndefined();
+	expect(sent.at(-1)?.choice).toEqual({ offer: 'skip', stock: 'skip', category: 'auto' });
+});
+
+it('общее подтверждение исключает исправленную строку, ошибку цены и текстовый код', async () => {
+	const review = createLoadReview();
+	const rows = [2, 3, 4, 5].map((source_row) => ({
+		source_row,
+		name: 'Шлейф',
+		sku: String(source_row),
+		...(source_row !== 5 ? { cells: [{ field: 'sku' as const, kind: 'number' as const }] } : {})
+	}));
+	send.mockResolvedValue(
+		preview(
+			...rows.map(({ source_row }) => ({
+				source_row,
+				status: 'invalid' as const,
+				errors: [
+					{
+						field: source_row === 4 ? 'price' : 'sku',
+						code: source_row === 4 ? 'invalid' : 'confirm_number',
+						message: 'Сверьте'
+					}
+				]
+			}))
+		)
+	);
+	await review.check({ options: both, rows });
+	review.correct(3, { ...rows[1]!, name: 'Замена' });
+	review.confirmNumericSkus();
+	expect(
+		review.filtered
+			.filter((line) => line.requested?.confirm_numeric_sku)
+			.map((line) => line.row.source_row)
+	).toEqual([2]);
+});
