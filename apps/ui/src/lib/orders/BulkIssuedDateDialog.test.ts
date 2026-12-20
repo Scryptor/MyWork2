@@ -5,6 +5,29 @@ import { item } from '#lib/app/fixtures.test-helper.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import BulkIssuedDateDialog from './BulkIssuedDateDialog.svelte';
 
+it.each(['10000', '12р'])('«Принять остаток» исправляет ошибочную сумму %s', async (text) => {
+	const onchoose = vi.fn();
+	render(BulkIssuedDateDialog, {
+		open: true,
+		status: 'Выдан',
+		items: [item(1, { final_price: 100000 })],
+		onchoose,
+		canCash: true
+	});
+	const amount = screen.getByRole('textbox', { name: 'Оплата по заказу № 1' });
+	await userEvent.type(amount, text);
+	await userEvent.tab();
+	const send = screen.getByRole('button', { name: 'Не ставить' });
+	expect(send).toBeDisabled();
+	expect(screen.getByText('Введите сумму не больше остатка по заказу')).toBeVisible();
+	await userEvent.click(screen.getByRole('button', { name: 'Принять остаток' }));
+	expect(amount).toHaveValue('1\u202f000');
+	expect(amount).not.toHaveAttribute('aria-invalid');
+	expect(send).toBeEnabled();
+	await userEvent.click(send);
+	expect(onchoose.mock.calls[0]?.[1].get(1)).toMatchObject({ payment: 100000, expected_paid: 0 });
+});
+
 it('без права на кассу показывает остаток и отправляет решение с проверкой платежей', async () => {
 	const onchoose = vi.fn();
 	const items = [item(1), item(2, { paid: 5000, final_price: 15000 }), item(3, { status_id: 4 })];

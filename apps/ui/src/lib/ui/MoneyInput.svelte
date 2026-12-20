@@ -69,8 +69,10 @@
 	// they leave it, then the field shows the value (see `leave`).
 	$effect.pre(() => {
 		const v = value;
+		const bad = invalid;
 		untrack(() => {
-			if (v === synced || (focused && dirty)) return;
+			// Кнопка формы может восстановить прежнюю сумму, изменив только invalid.
+			if ((v === synced && (bad || !showError)) || (focused && dirty)) return;
 			synced = v;
 			text = plain(v);
 			showError = false;

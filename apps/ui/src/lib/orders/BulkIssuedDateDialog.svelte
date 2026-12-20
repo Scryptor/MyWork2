@@ -142,7 +142,13 @@
 							placeholder="0"
 						/>
 						{#if row.due !== null && row.due > 0}
-							<Button size="sm" onclick={() => setAmount(row, row.due)}>{t.takeRest}</Button>
+							<Button
+								size="sm"
+								onclick={() => {
+									setAmount(row, row.due);
+									row.invalid = false;
+								}}>{t.takeRest}</Button
+							>
 						{/if}
 					{/if}
 					<p class="num">

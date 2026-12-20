@@ -363,6 +363,9 @@
 				bind:value={amount}
 				bind:invalid={invalidAmount}
 				max={kind === 'refund' ? source?.refundable : undefined}
+				rangeError={kind === 'refund' && source
+					? `Введите сумму до ${formatMoney(source.refundable)}`
+					: undefined}
 				required
 				disabled={locked}
 			/>

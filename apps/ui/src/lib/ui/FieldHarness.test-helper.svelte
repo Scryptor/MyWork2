@@ -59,9 +59,11 @@
 			}
 		}
 		bind:invalid
+		{max}
 		{nullable}
 		label="Сумма"
 	/>
+	<button onclick={() => (invalid = false)}>Сбросить ошибку</button>
 	<output data-testid="out">{JSON.stringify(m)}</output>
 	<output data-testid="invalid">{invalid}</output>
 {:else if kind === 'quantity'}

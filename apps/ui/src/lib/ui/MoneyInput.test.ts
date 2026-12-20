@@ -15,6 +15,21 @@ function selectAll(input: HTMLElement) {
 afterEach(() => setCurrencySymbol(null));
 
 describe('MoneyInput', () => {
+	it('внешний сброс ошибки возвращает прежнюю сумму', async () => {
+		render(Harness, { kind: 'money', money: 100000, max: 100000 });
+		const input = screen.getByLabelText('Сумма');
+		await userEvent.click(input);
+		selectAll(input);
+		await userEvent.keyboard('10000');
+		await userEvent.tab();
+		expect(input).toHaveValue('10000');
+		expect(input).toHaveAttribute('aria-invalid', 'true');
+		await userEvent.click(screen.getByRole('button', { name: 'Сбросить ошибку' }));
+		expect(input).toHaveValue(`1${NNBSP}000`);
+		expect(input).not.toHaveAttribute('aria-invalid');
+		expect(screen.getByTestId('out')).toHaveTextContent('100000');
+	});
+
 	it('shows the currency of the settings as the suffix', () => {
 		setCurrencySymbol('$');
 		render(Harness, { kind: 'money', money: 650000 });
