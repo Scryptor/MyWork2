@@ -118,6 +118,28 @@ describe('ReportFilters', () => {
 		expect(screen.getByRole('combobox', { name: 'Бренд' })).toHaveValue('Acme');
 	});
 
+	it('пробел между словами бренда не пропадает после паузы', async () => {
+		const onchange = vi.fn();
+		const { rerender } = render(ReportFilters, { view, today, onchange });
+		const ui = userEvent.setup();
+		await ui.click(screen.getByRole('button', { name: /Ещё фильтры/ }));
+		const field = screen.getByRole('combobox', { name: 'Бренд' });
+		await ui.type(field, 'Western ');
+		await waitFor(() => expect(onchange).toHaveBeenCalledOnce());
+		const first = onchange.mock.calls[0]![0](view);
+		expect(first.brand).toBe('Western');
+		await rerender({ view: first, today, onchange });
+		expect(field).toHaveValue('Western ');
+		await ui.type(field, 'Digital');
+		await ui.tab();
+		const next = onchange.mock.lastCall![0](first);
+		expect(next.brand).toBe('Western Digital');
+		await rerender({ view: next, today, onchange });
+		await ui.click(screen.getByRole('button', { name: 'Снять фильтр «Бренд»: Western Digital' }));
+		await rerender({ view: onchange.mock.lastCall![0](next), today, onchange });
+		expect(field).toHaveValue('');
+	});
+
 	it('applies a typed brand as a replacement of the history entry', async () => {
 		const onchange = vi.fn();
 		render(ReportFilters, { view, today, onchange });

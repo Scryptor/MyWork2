@@ -135,10 +135,14 @@
 		// Back or forward in the history changes the filter under the field; what was typed meanwhile and not
 		// yet applied stays unless the filter itself changed.
 		let seen = view[field];
+		let sent: string | undefined | null = null;
 		$effect(() => {
 			const next = view[field];
 			if (next === seen) return;
 			seen = next;
+			const own = next === sent;
+			sent = null;
+			if (own) return;
 			clearTimeout(timer);
 			untrack(() => (text = next ?? ''));
 		});
@@ -165,6 +169,7 @@
 			clearTimeout(timer);
 			const value = text.trim() || undefined;
 			if (value === view[field]) return;
+			sent = value;
 			onchange((v) => ({ ...v, [field]: value }), true);
 		}
 		return {

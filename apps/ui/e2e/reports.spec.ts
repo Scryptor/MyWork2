@@ -437,6 +437,56 @@ test('the transfers tab counts a move between two points and opens the order', a
 
 		// The tab stays in the address while the panel is open.
 		await expect(page).toHaveURL(/tab=moves/);
+		await patchOrder(api, order.id, { service_point_id: firstId });
+		await page.keyboard.press('Escape');
+		await expect(
+			routes.getByRole('row', { name: new RegExp(second + ' → ' + first) })
+		).toBeVisible();
+	} finally {
+		await api.dispose();
+	}
+});
+
+test('поступления обновляются после закрытия заказа', async ({ page, playwright }) => {
+	await signIn(page);
+	const token = await sessionToken(page);
+	const api = await playwright.request.newContext({
+		baseURL: adminOrigin('reports', test.info().project.name),
+		extraHTTPHeaders: token ? { Authorization: 'Bearer ' + token } : {}
+	});
+	try {
+		const point = await api.post('/api/v1/service-points', { data: { name: uniq('Касса') } });
+		await expect(point).toBeOK();
+		const id = (await point.json()).id;
+		const order = await createOrder(api, {
+			service_point_id: id,
+			prepayment: 10_000,
+			payment_method: 'cash'
+		});
+		await page.goto('/reports?tab=receipts&period=all&p=' + id);
+		const total = page
+			.getByRole('table', { name: 'Поступления за период' })
+			.getByRole('row', { name: /^Итого/ })
+			.getByRole('cell')
+			.last();
+		await expect(total).toHaveText(money(10_000));
+		const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+		await page.keyboard.press((mac ? 'Meta' : 'Control') + '+KeyF');
+		const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+		await palette.getByRole('combobox').fill(String(order.id));
+		await palette
+			.getByRole('option', { name: new RegExp('№ ' + order.id + '(?!\\d)') })
+			.first()
+			.click();
+		const panel = page.getByRole('dialog', { name: /^№/ });
+		await panel.getByRole('button', { name: 'Внести предоплату…' }).click();
+		const payment = page.getByRole('dialog', { name: 'Предоплата по заказу № ' + order.id });
+		await payment.getByRole('textbox', { name: /^Сумма/ }).fill('250');
+		await payment.getByRole('button', { name: /^Принять/ }).click();
+		await expect(payment).toBeHidden();
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+		await expect(total).toHaveText(money(35_000));
 	} finally {
 		await api.dispose();
 	}

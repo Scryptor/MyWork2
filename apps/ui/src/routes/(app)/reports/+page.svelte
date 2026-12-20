@@ -133,8 +133,7 @@
 
 	let revision = $state(0);
 	$effect(() => {
-		if (!canView || (!handoffs && !debts && !receipts) || reversed || orderPanel.id !== null)
-			return;
+		if (!canView || stock || reversed || orderPanel.id !== null) return;
 		// Объединяем местное изменение и его сетевое уведомление. Без входа доступны
 		// только местные события. Пока открыта панель, обновление ждёт её закрытия.
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -146,19 +145,20 @@
 			}, 150);
 		}
 		const stopLocal = onOrderChanged(refresh);
-		const stopPayments = handoffs ? undefined : onOrderPaid(refresh);
-		const stopRemote = watchListChanges('orders', refresh);
+		const stopPayments = debts || receipts ? onOrderPaid(refresh) : undefined;
+		const stopRemote =
+			handoffs || debts || receipts ? watchListChanges('orders', refresh) : undefined;
 		return () => {
 			clearTimeout(timer);
 			stopLocal();
 			stopPayments?.();
-			stopRemote();
+			stopRemote?.();
 		};
 	});
 	let wasViewingOrder = false;
 	$effect(() => {
 		const viewing = orderPanel.id !== null;
-		if (wasViewingOrder && !viewing && (details || debts || handoffs)) untrack(() => revision++);
+		if (wasViewingOrder && !viewing) untrack(() => revision++);
 		wasViewingOrder = viewing;
 	});
 
@@ -208,14 +208,8 @@
 	function syncTotals(totals: ReportTotals) {
 		const previous = report?.timeline[selected]?.totals;
 		if (!previous || loading) return;
-		if (
-			previous.orders !== totals.orders ||
-			previous.revenue !== totals.revenue ||
-			previous.costs !== totals.costs ||
-			previous.master_pay !== totals.master_pay ||
-			previous.discounts !== totals.discounts ||
-			previous.without_repair !== totals.without_repair
-		) {
+		const fields = Object.keys(totals) as (keyof ReportTotals)[];
+		if (fields.some((key) => previous[key] !== totals[key])) {
 			void load(view.tab, query, movesQuery(view, today));
 		}
 	}
