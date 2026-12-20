@@ -282,11 +282,7 @@ impl Publication<'_> {
             remote: &remote,
         };
         fresh.authorize(p, kind).await?;
-        if let Some(Transport::Private { tunnel, .. }) =
-            self.net.vps_peer().await.and_then(|peer| peer.vps)
-        {
-            tunnel.attach(remote.session.clone()).await;
-        }
+        Controller::attach_session(self.net, &remote).await;
         crate::support::transcript::reconnected(&remote, &p.id).await;
         fresh.diagnose(p, kind).await
     }

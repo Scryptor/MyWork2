@@ -57,6 +57,14 @@ async fn destination(app: AppHandle, name: &'static str) -> Result<Option<PathBu
 }
 
 impl Controller {
+    pub(super) async fn attach_session(net: &Network, remote: &Remote) {
+        if let Some(Transport::Private { tunnel, .. }) =
+            net.vps_peer().await.and_then(|peer| peer.vps)
+        {
+            tunnel.attach(remote.session.clone()).await;
+        }
+    }
+
     async fn maintenance(
         &self,
         net: &Network,
@@ -90,6 +98,7 @@ impl Controller {
             return Err("wrong_server".into());
         }
         p.update(&reply)?;
+        Self::attach_session(net, &r).await;
         p.save(net.vps_dir())?;
         Ok(self.set(token, &p, "ready"))
     }

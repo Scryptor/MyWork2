@@ -50,6 +50,7 @@ struct Server {
     renewal: Arc<Mutex<Renewal>>,
     channels: Arc<Mutex<std::collections::HashMap<ChannelId, Channel<server::Msg>>>>,
     reject_sftp: Arc<std::sync::atomic::AtomicBool>,
+    refuse_channel: Arc<std::sync::atomic::AtomicBool>,
     passwordless_sudo: Arc<std::sync::atomic::AtomicBool>,
     sftp: Files,
     tree: Arc<Mutex<Option<Tree>>>,
@@ -101,6 +102,10 @@ impl server::Handler for Server {
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
         if host == "127.0.0.1" && matches!(port, 8080 | 18080..=18089) {
+            if self.refuse_channel.swap(false, Ordering::SeqCst) {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                return Ok(());
+            }
             reply.accept().await;
             let response = self.api.lock().await.pop_front();
             tokio::spawn(async move {
@@ -741,6 +746,74 @@ async fn failed_upgrade_removes_uploaded_image() {
     assert_eq!(calls[0].1, "upgrade");
     assert_eq!(calls[1], (calls[0].0.clone(), "cleanup".into()));
     assert_eq!(std::fs::read_dir(tree.home.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn tunnel_keeps_live_session_after_refused_channel() {
+    use super::super::transport::Tunnel;
+    use keyring::{Entry, mock::MockCredential};
+    let (p, r, server) = active_server().await;
+    let tunnel = Tunnel::with_session(p.proof.clone(), p.api_port, r.session.clone());
+    server.refuse_channel.store(true, Ordering::SeqCst);
+    let account = secrets::account(&p.id, &p.proof);
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    secrets::TEST_ENTRY
+        .scope((account, entry), async {
+            assert!(tunnel.open(&p.id).await.is_err());
+            let mut channel = tunnel.open(&p.id).await.unwrap();
+            channel.write_all(b"ping").await.unwrap();
+            let mut echo = [0; 4];
+            channel.read_exact(&mut echo).await.unwrap();
+            assert_eq!(&echo, b"ping");
+            assert!(r.session.exec("disconnect-test", &[]).await.is_err());
+            assert!(tunnel.open(&p.id).await.is_err());
+            assert_eq!(server.passwords.load(Ordering::SeqCst), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn concurrent_tunnel_requests_share_one_failed_connection() {
+    use super::super::transport::Tunnel;
+    use keyring::{Entry, mock::MockCredential};
+    let endpoint = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let proof = ssh::HostProof {
+        target: SshTarget {
+            ip: Ipv4Addr::LOCALHOST,
+            port: endpoint.local_addr().unwrap().port(),
+            login: "owner".into(),
+        },
+        fingerprint: "unused".into(),
+    };
+    let id = "ab".repeat(16);
+    let account = secrets::account(&id, &proof);
+    let entry = Arc::new(Entry::new_with_credential(Box::new(
+        MockCredential::default(),
+    )));
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let count = accepted.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((socket, _)) = endpoint.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    secrets::TEST_ENTRY
+        .scope((account, entry), async {
+            secrets::save(&id, &proof, &Credential::Password("example".into()), None)
+                .await
+                .unwrap();
+            let tunnel = Tunnel::new(proof, 8080);
+            let (a, b, c) = tokio::join!(tunnel.open(&id), tunnel.open(&id), tunnel.open(&id));
+            assert!(a.is_err() && b.is_err() && c.is_err());
+            assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            assert!(tunnel.open(&id).await.is_err());
+            assert_eq!(accepted.load(Ordering::SeqCst), 2);
+        })
+        .await;
+    server.abort();
 }
 
 #[tokio::test]

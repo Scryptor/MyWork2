@@ -3,6 +3,7 @@
 use super::{secrets, ssh, valid_id};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Mutex;
 
@@ -12,7 +13,19 @@ pub(crate) struct Tunnel {
     pub proof: ssh::HostProof,
     pub port: u16,
     #[serde(skip)]
-    client: Arc<Mutex<Option<Arc<ssh::SshSession>>>>,
+    client: Arc<Client>,
+}
+
+#[derive(Default)]
+struct Client {
+    completed: AtomicU64,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    session: Option<Arc<ssh::SshSession>>,
+    failure: Option<(u64, String)>,
 }
 
 impl Tunnel {
@@ -29,32 +42,74 @@ impl Tunnel {
         port: u16,
         session: Arc<ssh::SshSession>,
     ) -> Self {
+        let mut client = Client::default();
+        client.slot.get_mut().session = Some(session);
         Self {
             proof,
             port,
-            client: Arc::new(Mutex::new(Some(session))),
+            client: Arc::new(client),
         }
     }
+
+    async fn session(&self, id: &str) -> Result<Arc<ssh::SshSession>, String> {
+        let observed = self.client.completed.load(Ordering::Acquire);
+        let mut slot = self.client.slot.lock().await;
+        if let Some(session) = slot.session.as_ref().filter(|s| !s.closed()) {
+            return Ok(session.clone());
+        }
+        // Запросы, ждавшие одну попытку подключения, получают её результат.
+        // Первый новый запрос после отказа вправе попробовать снова.
+        if let Some((number, error)) = &slot.failure
+            && *number > observed
+        {
+            return Err(error.clone());
+        }
+        slot.session = None;
+        let result = async {
+            let credential = secrets::load(id, &self.proof).await?;
+            ssh::connect(&self.proof, &credential).await.map(Arc::new)
+        }
+        .await;
+        let number = self.client.completed.fetch_add(1, Ordering::Release) + 1;
+        match &result {
+            Ok(session) => {
+                slot.session = Some(session.clone());
+                slot.failure = None;
+            }
+            Err(error) => slot.failure = Some((number, error.clone())),
+        }
+        result
+    }
+
     pub async fn open(
         &self,
         id: &str,
     ) -> Result<impl AsyncRead + AsyncWrite + Send + Unpin + 'static, String> {
-        let mut slot = self.client.lock().await;
-        if let Some(session) = slot.as_ref().filter(|s| !s.closed()) {
-            // Не подменяем только что введённый способ входа сохранённым
-            // при отказе открыть порт. Следующий запрос сможет подключиться заново.
-            let channel = session.direct_tcpip(self.port).await;
-            if channel.is_err() {
-                *slot = None;
+        let session = self.session(id).await?;
+        // Открытие канала может ждать тайм-аут. Остальные запросы при этом
+        // могут пользоваться тем же сеансом или уже получить новый.
+        match session.direct_tcpip(self.port).await {
+            Ok(channel) => Ok(channel),
+            Err(reason) => {
+                if matches!(reason, ssh::ChannelFailure::Broken) || session.closed() {
+                    self.client
+                        .slot
+                        .lock()
+                        .await
+                        .session
+                        .take_if(|s| Arc::ptr_eq(s, &session));
+                }
+                Err(ssh::TUNNEL_UNAVAILABLE.into())
             }
-            return channel;
         }
-        *slot = None;
-        let credential = secrets::load(id, &self.proof).await?;
-        let session = ssh::connect(&self.proof, &credential).await?;
-        let channel = session.direct_tcpip(self.port).await?;
-        *slot = Some(Arc::new(session));
-        Ok(channel)
+    }
+
+    pub(super) async fn attach(&self, session: Arc<ssh::SshSession>) {
+        if self.proof == session.proof && !session.closed() {
+            let mut slot = self.client.slot.lock().await;
+            slot.session = Some(session);
+            slot.failure = None;
+        }
     }
 }
 
@@ -85,10 +140,5 @@ impl Transport {
                 root.len() <= 8192 && crate::network::fingerprint(root) == pin
             }
         }
-    }
-}
-impl Tunnel {
-    pub(super) async fn attach(&self, session: Arc<ssh::SshSession>) {
-        *self.client.lock().await = Some(session);
     }
 }

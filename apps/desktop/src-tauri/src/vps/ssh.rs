@@ -39,7 +39,13 @@ const FILE_FAILED: &str =
     "Не удалось передать файл по SFTP. Проверьте права на папку, свободное место и подключение.";
 const SFTP_UNAVAILABLE: &str =
     "На VPS недоступен SFTP. Уточните у хостинга, как разрешить передачу файлов по SSH.";
-const TUNNEL_UNAVAILABLE: &str = "Сервер не разрешил открыть канал SSH к MyWork. Уточните у хостинга, разрешена ли переадресация на локальный порт MyWork.";
+pub(super) const TUNNEL_UNAVAILABLE: &str = "Сервер не разрешил открыть канал SSH к MyWork. Уточните у хостинга, разрешена ли переадресация на локальный порт MyWork.";
+
+#[derive(Debug)]
+pub(super) enum ChannelFailure {
+    Refused,
+    Broken,
+}
 
 pub fn error_code(message: &str) -> &'static str {
     match message {
@@ -401,12 +407,13 @@ impl SshSession {
             }
         }
     }
-    pub async fn direct_tcpip(
+    pub(super) async fn direct_tcpip(
         &self,
         port: u16,
-    ) -> Result<russh::ChannelStream<client::Msg>, String> {
+    ) -> Result<russh::ChannelStream<client::Msg>, ChannelFailure> {
         if !matches!(port, 8080 | 18080..=18089) {
-            return Err("Неизвестный порт MyWork. Проверьте настройки VPS.".into());
+            diagnostics::record(true, "Неизвестный порт MyWork. Проверьте настройки VPS.");
+            return Err(ChannelFailure::Broken);
         }
         timeout(
             CONNECT_TIMEOUT,
@@ -415,10 +422,13 @@ impl SshSession {
         )
         .await
         .inspect_err(|e| diagnostics::failure("Канал SSH", e))
-        .map_err(|_| TUNNEL_UNAVAILABLE)?
+        .map_err(|_| ChannelFailure::Broken)?
         .map(|channel| channel.into_stream())
         .inspect_err(|e| diagnostics::failure("Канал SSH", e))
-        .map_err(|_| TUNNEL_UNAVAILABLE.into())
+        .map_err(|error| match error {
+            russh::Error::ChannelOpenFailure(_) => ChannelFailure::Refused,
+            _ => ChannelFailure::Broken,
+        })
     }
 
     async fn sftp_channel(&self) -> Result<russh::ChannelStream<client::Msg>, String> {
