@@ -322,10 +322,10 @@
 - В `order_values` сортировать ключ через `crate::sql::text_sort(backend, Expr::col(key_col))`.
 - В `load_rows` заменить ветку с `COLLATE "C"` на `text_sort(db.get_database_backend(), serial_key())`. Поведение то же.
 
-- [ ] Тест `order_values_tie_break_is_binary_on_all_backends` в `crates/mw-core/tests/orders_summary.rs` через `cores()`: 25 моделей по одному заказу — кириллица, латиница, «a-1» и «a1». Запрос с пустой строкой возвращает первые 20 ключей в двоичном порядке. Сейчас может падать только на PostgreSQL с локалью, отличной от `C`. Если локаль тестовой базы `C`, запиши это в журнал.
-- [ ] Исправление обоих мест. Для истории устройства нового теста не нужно: порядок сверяет `crates/mw-core/tests/transfer.rs`.
-- [ ] Проверки: `cargo test -p mw-core --test orders_summary --test devices --test transfer` с `MW_TEST_PG_URL`.
-- [ ] Коммит: `Сортировать подсказки одинаково в SQLite и PostgreSQL`
+- [x] Тест `order_values_tie_break_is_binary_on_all_backends` в `crates/mw-core/tests/orders_summary.rs` через `cores()`: 25 моделей по одному заказу — кириллица, латиница, «a-1» и «a1». Запрос с пустой строкой возвращает первые 20 ключей в двоичном порядке. Сейчас может падать только на PostgreSQL с локалью, отличной от `C`. Если локаль тестовой базы `C`, запиши это в журнал.
+- [x] Исправление обоих мест. Для истории устройства нового теста не нужно: порядок сверяет `crates/mw-core/tests/transfer.rs`.
+- [x] Проверки: `cargo test -p mw-core --test orders_summary --test devices --test transfer` с `MW_TEST_PG_URL`.
+- [x] Коммит: `Сортировать подсказки одинаково в SQLite и PostgreSQL`
 
 **Готово, когда** одна и та же база даёт одинаковые подсказки на обеих СУБД.
 

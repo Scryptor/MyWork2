@@ -138,3 +138,32 @@ async fn values_are_limited_to_the_most_frequent_twenty() -> Result<(), CoreErro
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn order_values_tie_break_is_binary_on_all_backends() -> Result<(), CoreError> {
+    for t in cores().await {
+        let mut models = [
+            "x", "a-1", "а", "b", "c", "д", "e", "ж", "f", "g", "h", "i", "j", "k", "l", "m", "n",
+            "o", "p", "q", "r", "z", "a1", "ä", "ю",
+        ];
+        for model in models {
+            create_order_with(&t, |n| n.model = model.into()).await;
+        }
+        let (core, log) = logged_core(&t).await;
+        log.take();
+        let actual = core
+            .order_values(&admin(), OrderValueField::Model, "", None)
+            .await?;
+        models.sort_unstable();
+        assert_eq!(actual, &models[..20], "{}", t.label);
+        if t.label == "postgres" {
+            // На локали C ошибка не видна по данным. Проверяем порядок до отсечения по LIMIT.
+            assert!(
+                log.take()
+                    .iter()
+                    .any(|q| q.sql.contains("COLLATE \"C\"") && q.sql.contains("LIMIT"))
+            );
+        }
+    }
+    Ok(())
+}

@@ -297,11 +297,7 @@ async fn load_rows(
     .order_by_expr(o(O::Id), Sort::Desc)
     .order_by_expr(
         // Порядок прежних номеров должен сохраняться и после переноса с SQLite.
-        if db.get_database_backend() == sea_orm::DbBackend::Postgres {
-            Expr::cust(r#""device_serials"."serial_key" COLLATE "C""#)
-        } else {
-            serial_key()
-        },
+        crate::sql::text_sort(db.get_database_backend(), serial_key()),
         Sort::Asc,
     );
     for result in db.query_all(&q).await? {

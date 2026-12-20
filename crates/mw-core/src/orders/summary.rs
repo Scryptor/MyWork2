@@ -158,7 +158,10 @@ impl Core {
             .cond_where(cond.clone())
             .group_by_col(key_col)
             .order_by_expr(Expr::count(Expr::col(Asterisk)), Order::Desc)
-            .order_by(key_col, Order::Asc)
+            .order_by_expr(
+                crate::sql::text_sort(backend, Expr::col(key_col)),
+                Order::Asc,
+            )
             .limit(VALUES_LIMIT as u64);
         let mut wanted_keys: Vec<String> = Vec::new();
         for row in self
