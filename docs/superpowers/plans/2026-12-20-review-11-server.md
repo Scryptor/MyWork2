@@ -209,11 +209,11 @@
 
 **Не менять:** удаление через `Drop`. При отмене во время `commit` оно стёрло бы файл уже сохранённой записи.
 
-- [ ] Тест в `folders.rs`, `mod tests`, через `all_backends()` с `#[cfg(test)]`-крючком `FAIL_WORKFILE_AUDIT` (образец — `FAIL_PATH_UPDATE` в `drafts.rs`): `failed_audit_leaves_no_work_file` — `finish_order_file` возвращает ошибку, файла нет, повторная загрузка с тем же именем проходит; `create_order_directory` не оставляет папку; `delete_order_file` при сбое журнала не удаляет файл.
-- [ ] Тест `aborted_upload_leaves_no_orphan_files` в `crates/mw-core/tests/attachments_upload.rs`, для SQLite — база в файле. Занять запись отдельной транзакцией, запустить загрузку в `tokio::spawn`, дождаться файлов, вызвать `abort()`, отпустить транзакцию, дождаться фоновых задач. Число файлов соответствует строкам `attachment`. Заказ, черновик, клиент, склад.
-- [ ] Исправление: `run_detached` и загрузки; затем рабочие файлы.
-- [ ] Проверки: `cargo test -p mw-core --lib attachments`, `cargo test -p mw-core --test attachments_upload --test order_folders --test stock_photos --test logo --test mobile --test clients_merge`, `cargo test -p mw-api --test attachments`.
-- [ ] Коммит: `Завершать прерванные загрузки и согласовать рабочие файлы с журналом`
+- [x] Тест в `folders.rs`, `mod tests`, через `all_backends()` с `#[cfg(test)]`-крючком `FAIL_WORKFILE_AUDIT` (образец — `FAIL_PATH_UPDATE` в `drafts.rs`): `failed_audit_leaves_no_work_file` — `finish_order_file` возвращает ошибку, файла нет, повторная загрузка с тем же именем проходит; `create_order_directory` не оставляет папку; `delete_order_file` при сбое журнала не удаляет файл.
+- [x] Тест `aborted_upload_leaves_no_orphan_files` в `crates/mw-core/tests/attachments_upload.rs`, для SQLite — база в файле. Занять запись отдельной транзакцией, запустить загрузку в `tokio::spawn`, дождаться файлов, вызвать `abort()`, отпустить транзакцию, дождаться фоновых задач. Число файлов соответствует строкам `attachment`. Заказ, черновик, клиент, склад.
+- [x] Исправление: `run_detached` и загрузки; затем рабочие файлы.
+- [x] Проверки: `cargo test -p mw-core --lib attachments`, `cargo test -p mw-core --test attachments_upload --test order_folders --test stock_photos --test logo --test mobile --test clients_merge`, `cargo test -p mw-api --test attachments`.
+- [x] Коммит: `Завершать прерванные загрузки и согласовать рабочие файлы с журналом`
 
 **Готово, когда** ни сбой журнала, ни обрыв запроса не оставляют на диске файл, о котором программа не знает.
 

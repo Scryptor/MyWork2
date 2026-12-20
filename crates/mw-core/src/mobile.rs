@@ -439,15 +439,9 @@ impl Core {
         upload: MobileUpload,
         bytes: Vec<u8>,
     ) -> Result<(), CoreError> {
-        // После обрыва запроса заканчиваем запись или удаляем оба файла.
-        let access = self.try_hold_api_access()?;
         let core = self.clone();
-        self.spawn_background(async move {
-            let _guard = access;
-            core.save_mobile_photo_inner(upload, bytes).await
-        })
-        .await
-        .map_err(|_| CoreError::Internal("загрузка фото прервана".into()))?
+        self.run_detached(async move { core.save_mobile_photo_inner(upload, bytes).await })
+            .await
     }
 
     async fn save_mobile_photo_inner(

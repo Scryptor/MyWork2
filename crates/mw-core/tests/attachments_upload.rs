@@ -947,3 +947,106 @@ async fn client_files_keep_the_entire_valid_name_and_reject_invalid_names() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn aborted_upload_leaves_no_orphan_files() -> Result<(), CoreError> {
+    use mw_db::entity::attachment;
+    use sea_orm::{
+        ConnectionTrait, EntityTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    };
+    use std::time::Duration;
+    for (label, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let db = if label == "sqlite" {
+            let db = mw_db::connect(&mw_db::sqlite_url(&dir.path().join("test.db")))
+                .await
+                .unwrap();
+            mw_db::migrate(&db).await.unwrap();
+            db
+        } else {
+            db
+        };
+        let core = Core::open(db, std::sync::Arc::new(mw_core::SystemClock), "UTC")
+            .await?
+            .with_attachments_dir(dir.path().to_owned());
+        let order = core.create_order(&admin(), sample_new_order()).await?;
+        let item = core
+            .create_stock_item(
+                &admin(),
+                mw_core::NewStockItem {
+                    name: "Плата".into(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let disk = dir.path().join("attachments");
+        for (target, expected_files) in [("order", 2), ("draft", 4), ("client", 5), ("stock", 7)] {
+            // Отдельный писатель останавливает загрузку между записью файла и вставкой строки.
+            let lock = if label == "sqlite" {
+                core.db()
+                    .begin_with_options(TransactionOptions {
+                        sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                        ..Default::default()
+                    })
+                    .await?
+            } else {
+                let lock = core.db().begin().await?;
+                lock.execute_unprepared(&format!(
+                    "SELECT pg_advisory_xact_lock({})",
+                    0x6D77_0001_i64
+                ))
+                .await?;
+                lock
+            };
+            let uploader = core.clone();
+            let request = tokio::spawn(async move {
+                let bytes = jpeg_bytes(20, 20);
+                let actor = &admin();
+                match target {
+                    "order" => {
+                        uploader
+                            .add_order_attachment(actor, order.id, "test.jpg", bytes)
+                            .await
+                    }
+                    "draft" => {
+                        uploader
+                            .add_draft_attachment(actor, "draft", "test.jpg", bytes)
+                            .await
+                    }
+                    "client" => {
+                        uploader
+                            .add_client_attachment(actor, order.client_id, "test.jpg", bytes)
+                            .await
+                    }
+                    _ => {
+                        uploader
+                            .add_stock_photo(actor, item.id, "test.jpg", bytes)
+                            .await
+                    }
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(4), async {
+                while files_in(&disk) < expected_files {
+                    assert!(!request.is_finished(), "{label}: {target}");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+            lock.rollback().await?;
+            assert!(core.wait_background(Duration::from_secs(10)).await);
+            let rows = attachment::Entity::find().all(core.db()).await?;
+            let stored: Vec<_> = rows
+                .iter()
+                .flat_map(|row| [Some(&row.path), row.thumb_path.as_ref()])
+                .flatten()
+                .collect();
+            assert_eq!(stored.len(), files_in(&disk), "{label}: {target}");
+            assert_eq!(stored.len(), expected_files, "{label}: {target}");
+            assert!(stored.iter().all(|rel| dir.path().join(rel).is_file()));
+        }
+    }
+    Ok(())
+}

@@ -87,6 +87,21 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Attachment, CoreError> {
         actor.require(Permission::StockEdit)?;
+        let core = self.clone();
+        let actor = actor.clone();
+        let name = name.to_owned();
+
+        self.run_detached(async move { core.add_stock_photo_inner(&actor, id, name, bytes).await })
+            .await
+    }
+
+    async fn add_stock_photo_inner(
+        &self,
+        actor: &Actor,
+        id: i64,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<Attachment, CoreError> {
         let data_dir = self.data_dir()?.to_path_buf();
         require_live(&self.db, id).await?;
         if photos_of(id).count(&self.db).await? >= max_photos() {
@@ -96,7 +111,7 @@ impl Core {
             &self.photo_gate,
             data_dir,
             format!("attachments/stock/{id}"),
-            name.to_owned(),
+            name,
             bytes,
         )
         .await?;

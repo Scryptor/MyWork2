@@ -62,6 +62,22 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Attachment, CoreError> {
         actor.require(Permission::OrdersCreate)?;
+        let core = self.clone();
+        let name = name.to_owned();
+        let draft_key = draft_key.to_owned();
+        self.run_detached(async move {
+            core.add_draft_attachment_inner(&draft_key, name, bytes)
+                .await
+        })
+        .await
+    }
+
+    async fn add_draft_attachment_inner(
+        &self,
+        draft_key: &str,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<Attachment, CoreError> {
         checked_key("draft_key", draft_key)?;
         let data_dir = self.data_dir()?.to_path_buf();
         let count = attachment::Entity::find()
@@ -75,7 +91,7 @@ impl Core {
             &self.photo_gate,
             data_dir,
             format!("attachments/drafts/{draft_key}"),
-            name.to_owned(),
+            name,
             bytes,
         )
         .await?;

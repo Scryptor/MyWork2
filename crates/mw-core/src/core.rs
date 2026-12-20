@@ -224,6 +224,21 @@ impl Core {
         self.background.spawn(task)
     }
 
+    /// Не прерываем согласование файла и строки в БД вместе с отменой запроса.
+    /// До завершения операции нельзя менять базу или закрывать пул соединений.
+    pub(crate) async fn run_detached<T: Send + 'static>(
+        &self,
+        task: impl std::future::Future<Output = Result<T, CoreError>> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        let access = self.try_hold_api_access()?;
+        self.spawn_background(async move {
+            let _guard = access;
+            task.await
+        })
+        .await
+        .map_err(|_| CoreError::Internal("Фоновая запись прервана".into()))?
+    }
+
     /// Знак остановки: отменяется в начале `wait_background` и больше не снимается.
     pub fn shutdown_token(&self) -> CancellationToken {
         self.shutdown.child_token()

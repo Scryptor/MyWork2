@@ -191,6 +191,17 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<FirmLogo, CoreError> {
         actor.require(Permission::SettingsManage)?;
+        let core = self.clone();
+        let actor = actor.clone();
+        self.run_detached(async move { core.set_firm_logo_inner(&actor, bytes).await })
+            .await
+    }
+
+    async fn set_firm_logo_inner(
+        &self,
+        actor: &Actor,
+        bytes: Vec<u8>,
+    ) -> Result<FirmLogo, CoreError> {
         let data_dir = self.data_dir()?.to_path_buf();
         let processed = tokio::task::spawn_blocking(move || process(&bytes))
             .await

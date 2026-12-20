@@ -376,11 +376,15 @@ impl Core {
         if subfolder.is_empty() {
             return Ok(root);
         }
-        let path = checked_child(&root, subfolder, true)?;
-        if !directory(&path, false)? {
-            return Err(invalid());
-        }
-        Ok(path)
+        let subfolder = subfolder.to_owned();
+        blocking(move || {
+            let path = checked_child(&root, &subfolder, true)?;
+            if !directory(&path, false)? {
+                return Err(invalid());
+            }
+            Ok(path)
+        })
+        .await
     }
 
     pub async fn order_files(&self, actor: &Actor, id: i64) -> Result<Vec<OrderFile>, CoreError> {
@@ -396,22 +400,26 @@ impl Core {
         actor: &Actor,
         id: i64,
         name: &str,
-    ) -> Result<fs::File, CoreError> {
+    ) -> Result<(fs::File, u64), CoreError> {
         let order = self.get_order_model(actor, id).await?;
         let root = self
             .locate_order(&order, false)
             .await?
             .ok_or_else(invalid)?;
-        let path = checked_child(&root, name, true)?;
-        if !fs::symlink_metadata(&path).map_err(io_error)?.is_file() {
-            return Err(invalid());
-        }
-        let opened = fs::File::open(path).map_err(io_error)?;
-        let meta = opened.metadata().map_err(io_error)?;
-        if !ordinary(&meta) || !meta.is_file() {
-            return Err(invalid());
-        }
-        Ok(opened)
+        let name = name.to_owned();
+        blocking(move || {
+            let path = checked_child(&root, &name, true)?;
+            if !fs::symlink_metadata(&path).map_err(io_error)?.is_file() {
+                return Err(invalid());
+            }
+            let opened = fs::File::open(path).map_err(io_error)?;
+            let meta = opened.metadata().map_err(io_error)?;
+            if !ordinary(&meta) || !meta.is_file() {
+                return Err(invalid());
+            }
+            Ok((opened, meta.len()))
+        })
+        .await
     }
 
     pub async fn start_order_file(
@@ -422,20 +430,26 @@ impl Core {
     ) -> Result<OrderUpload, CoreError> {
         actor.require(Permission::OrdersEdit)?;
         validate(name)?;
-        checked_child(&self.order_folder(actor, id).await?, name, false)?;
-        let temp = base(self.data_dir()?, "drafts", true)?.ok_or_else(invalid)?;
-        let (file, temporary) = tempfile::Builder::new()
-            .prefix(".upload-")
-            .suffix(".part")
-            .tempfile_in(temp)
-            .map_err(io_error)?
-            .into_parts();
-        Ok(OrderUpload {
-            order_id: id,
-            name: name.to_owned(),
-            file: tokio::fs::File::from_std(file),
-            temporary,
+        let root = self.order_folder(actor, id).await?;
+        let name = name.to_owned();
+        let data = self.data_dir()?.to_owned();
+        blocking(move || {
+            checked_child(&root, &name, false)?;
+            let temp = base(&data, "drafts", true)?.ok_or_else(invalid)?;
+            let (file, temporary) = tempfile::Builder::new()
+                .prefix(".upload-")
+                .suffix(".part")
+                .tempfile_in(temp)
+                .map_err(io_error)?
+                .into_parts();
+            Ok(OrderUpload {
+                order_id: id,
+                name,
+                file: tokio::fs::File::from_std(file),
+                temporary,
+            })
         })
+        .await
     }
 
     pub async fn finish_order_file(
@@ -443,28 +457,24 @@ impl Core {
         actor: &Actor,
         mut upload: OrderUpload,
     ) -> Result<OrderFile, CoreError> {
-        upload.file.flush().await.map_err(io_error)?;
-        upload.file.sync_all().await.map_err(io_error)?;
-        let size = upload.file.metadata().await.map_err(io_error)?.len();
-        drop(upload.file);
-        let OrderUpload {
-            order_id: id,
-            name,
-            temporary,
-            ..
-        } = upload;
-        let root = self.order_folder(actor, id).await?;
-        let path = checked_child(&root, &name, false)?;
-        temporary
-            .persist_noclobber(&path)
-            .map_err(|e| io_error(e.error))?;
-        self.audit_work_file(actor, id, &name, "attachment.added", "Добавлен файл")
-            .await?;
-        Ok(OrderFile {
-            name,
-            size,
-            directory: false,
+        actor.require(Permission::OrdersEdit)?;
+        let actor = actor.clone();
+        let core = self.clone();
+        self.run_detached(async move {
+            upload.file.flush().await.map_err(io_error)?;
+            upload.file.sync_all().await.map_err(io_error)?;
+            let size = upload.file.metadata().await.map_err(io_error)?.len();
+            drop(upload.file);
+            let OrderUpload {
+                order_id: id,
+                name,
+                temporary,
+                ..
+            } = upload;
+            core.add_work_file(&actor, id, name, Some(temporary), size)
+                .await
         })
+        .await
     }
 
     pub async fn create_order_directory(
@@ -473,15 +483,71 @@ impl Core {
         id: i64,
         name: &str,
     ) -> Result<OrderFile, CoreError> {
+        actor.require(Permission::OrdersEdit)?;
+        let core = self.clone();
+        let actor = actor.clone();
+        let name = name.to_owned();
+        self.run_detached(async move { core.add_work_file(&actor, id, name, None, 0).await })
+            .await
+    }
+
+    /// Пустая папка и готовая загрузка одинаково согласуются с журналом.
+    async fn add_work_file(
+        &self,
+        actor: &Actor,
+        id: i64,
+        name: String,
+        temporary: Option<tempfile::TempPath>,
+        size: u64,
+    ) -> Result<OrderFile, CoreError> {
         let root = self.order_folder(actor, id).await?;
-        let path = checked_child(&root, name, false)?;
-        fs::create_dir(path).map_err(io_error)?;
-        self.audit_work_file(actor, id, name, "attachment.added", "Создана папка")
-            .await?;
+        let tx = self.begin_write().await?;
+        crate::orders::live_order(&tx, id).await?;
+        let directory = temporary.is_none();
+        let entry = name.clone();
+        let path = blocking(move || {
+            let path = checked_child(&root, &entry, false)?;
+            if let Some(temporary) = temporary {
+                temporary
+                    .persist_noclobber(&path)
+                    .map_err(|e| io_error(e.error))?;
+            } else {
+                fs::create_dir(&path).map_err(io_error)?;
+            }
+            Ok(path)
+        })
+        .await?;
+        let verb = if directory {
+            "Создана папка"
+        } else {
+            "Добавлен файл"
+        };
+        let recorded = async {
+            self.audit_work_file(&tx, actor, id, &name, "attachment.added", verb)
+                .await?;
+            tx.commit().await?;
+            Ok::<(), CoreError>(())
+        }
+        .await;
+        if let Err(error) = recorded {
+            if let Err(undo) = blocking(move || {
+                if directory {
+                    fs::remove_dir(path)
+                } else {
+                    fs::remove_file(path)
+                }
+                .map_err(io_error)
+            })
+            .await
+            {
+                tracing::warn!(order_id=id,%undo,"Не удалось убрать рабочий файл после сбоя записи журнала");
+            }
+            return Err(error);
+        }
         Ok(OrderFile {
-            name: name.into(),
-            size: 0,
-            directory: true,
+            name,
+            size,
+            directory,
         })
     }
 
@@ -492,35 +558,61 @@ impl Core {
         name: &str,
     ) -> Result<(), CoreError> {
         actor.require(Permission::OrdersEdit)?;
-        let order = crate::orders::live_order(&self.db, id).await?;
-        let root = self
-            .locate_order(&order, false)
-            .await?
-            .ok_or_else(invalid)?;
-        let path = checked_child(&root, name, true)?;
-        let is_dir = fs::symlink_metadata(&path).map_err(io_error)?.is_dir();
-        let verb = if is_dir {
-            fs::remove_dir(path).map_err(io_error)?;
-            "Удалена папка"
-        } else {
-            fs::remove_file(path).map_err(io_error)?;
-            "Удалён файл"
-        };
-        self.audit_work_file(actor, id, name, "attachment.deleted", verb)
-            .await
+        let core = self.clone();
+        let actor = actor.clone();
+        let name = name.to_owned();
+        self.run_detached(async move {
+            let order = crate::orders::live_order(&core.db, id).await?;
+            let root = core
+                .locate_order(&order, false)
+                .await?
+                .ok_or_else(invalid)?;
+            let tx = core.begin_write().await?;
+            crate::orders::live_order(&tx, id).await?;
+            let entry = name.clone();
+            let (path, is_dir) = blocking(move || {
+                let path = checked_child(&root, &entry, true)?;
+                let is_dir = fs::symlink_metadata(&path).map_err(io_error)?.is_dir();
+                Ok((path, is_dir))
+            })
+            .await?;
+            let verb = if is_dir {
+                "Удалена папка"
+            } else {
+                "Удалён файл"
+            };
+            core.audit_work_file(&tx, &actor, id, &name, "attachment.deleted", verb)
+                .await?;
+            blocking(move || {
+                if is_dir {
+                    fs::remove_dir(path)
+                } else {
+                    fs::remove_file(path)
+                }
+                .map_err(io_error)
+            })
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        })
+        .await
     }
 
     async fn audit_work_file(
         &self,
+        tx: &sea_orm::DatabaseTransaction,
         actor: &Actor,
         id: i64,
         name: &str,
         action: &'static str,
         verb: &str,
     ) -> Result<(), CoreError> {
-        let tx = self.begin_write().await?;
+        #[cfg(test)]
+        if tests::take_failure(name) {
+            return Err(CoreError::Internal("Тестовый сбой журнала".into()));
+        }
         write_audit(
-            &tx,
+            tx,
             self.now(),
             actor,
             NewAuditEntry {
@@ -532,8 +624,90 @@ impl Core {
                 details: Some(serde_json::json!({"name":name,"workfile":true})),
             },
         )
-        .await?;
-        tx.commit().await?;
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::{ClientRef, NewClient, NewOrder};
+    use std::sync::{Arc, Mutex};
+
+    static FAIL_WORKFILE_AUDIT: Mutex<Option<String>> = Mutex::new(None);
+    fn fail_once(name: &str) {
+        *FAIL_WORKFILE_AUDIT.lock().unwrap() = Some(name.into());
+    }
+    pub(super) fn take_failure(name: &str) -> bool {
+        let mut failure = FAIL_WORKFILE_AUDIT.lock().unwrap();
+        if failure.as_deref() == Some(name) {
+            *failure = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_audit_leaves_no_work_file() -> Result<(), CoreError> {
+        for (label, db) in mw_db::testing::all_backends().await {
+            let dir = tempfile::tempdir().unwrap();
+            let core = Core::open(db, Arc::new(crate::SystemClock), "UTC")
+                .await?
+                .with_attachments_dir(dir.path().to_owned());
+            let actor = &Actor::unrestricted("Мастер");
+            let id = core
+                .create_order(
+                    actor,
+                    NewOrder {
+                        client: ClientRef::New(NewClient {
+                            full_name: "Клиент".into(),
+                            ..Default::default()
+                        }),
+                        device_type: "Телефон".into(),
+                        brand: "Марка".into(),
+                        model: "Модель".into(),
+                        malfunction: "Нет звука".into(),
+                        ..Default::default()
+                    },
+                )
+                .await?
+                .id;
+            let root = core.order_folder(actor, id).await?;
+            let name = "схема.bin";
+            let mut first = core.start_order_file(actor, id, name).await?;
+            first.write(b"draft").await?;
+            fail_once(name);
+            assert!(matches!(
+                core.finish_order_file(actor, first).await,
+                Err(CoreError::Internal(_))
+            ));
+            assert!(!root.join(name).exists(), "{label}");
+            let mut retry = core.start_order_file(actor, id, name).await?;
+            retry.write(b"final").await?;
+            core.finish_order_file(actor, retry).await?;
+            fail_once("Схемы");
+            assert!(matches!(
+                core.create_order_directory(actor, id, "Схемы").await,
+                Err(CoreError::Internal(_))
+            ));
+            assert!(!root.join("Схемы").exists());
+            fail_once(name);
+            assert!(matches!(
+                core.delete_order_file(actor, id, name).await,
+                Err(CoreError::Internal(_))
+            ));
+            assert_eq!(fs::read(root.join(name)).unwrap(), b"final");
+            core.create_order_directory(actor, id, "Схемы").await?;
+            fs::write(root.join("Схемы/заполнено.bin"), b"file").unwrap();
+            assert!(core.delete_order_file(actor, id, "Схемы").await.is_err());
+            let deleted = mw_db::entity::audit_log::Entity::find()
+                .filter(mw_db::entity::audit_log::Column::Action.eq("attachment.deleted"))
+                .one(core.db())
+                .await?;
+            assert!(deleted.is_none(), "{label}");
+        }
         Ok(())
     }
 }

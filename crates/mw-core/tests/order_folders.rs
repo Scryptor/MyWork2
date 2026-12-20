@@ -37,10 +37,9 @@ async fn deleted_order_folder_is_read_only() -> Result<(), CoreError> {
         assert_eq!(files.len(), 1, "{}", t.label);
         assert_eq!(files[0].name, "плата.bin");
         let mut bytes = vec![];
-        core.read_order_file(a, order.id, &files[0].name)
-            .await?
-            .read_to_end(&mut bytes)
-            .unwrap();
+        let (mut file, len) = core.read_order_file(a, order.id, &files[0].name).await?;
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(len, bytes.len() as u64);
         assert_eq!(bytes, b"original");
     }
     Ok(())

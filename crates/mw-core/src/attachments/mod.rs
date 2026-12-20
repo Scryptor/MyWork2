@@ -512,13 +512,31 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Attachment, CoreError> {
         actor.require(Permission::OrdersEdit)?;
+        let core = self.clone();
+        let actor = actor.clone();
+        let name = name.to_owned();
+
+        self.run_detached(async move {
+            core.add_order_attachment_inner(&actor, order_id, name, bytes)
+                .await
+        })
+        .await
+    }
+
+    async fn add_order_attachment_inner(
+        &self,
+        actor: &Actor,
+        order_id: i64,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<Attachment, CoreError> {
         let data_dir = self.data_dir()?.to_path_buf();
         crate::orders::live_order(&self.db, order_id).await?;
         let written = prepare_and_write(
             &self.photo_gate,
             data_dir.clone(),
             format!("attachments/orders/{order_id}"),
-            name.to_owned(),
+            name,
             bytes,
         )
         .await?;

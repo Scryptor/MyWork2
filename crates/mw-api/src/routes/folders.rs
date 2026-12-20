@@ -154,11 +154,7 @@ pub(super) async fn download(
     if let Some(axum::Extension(participant)) = participant {
         participant.authenticated(&actor);
     }
-    let opened = s.core.read_order_file(&actor, id, &item.name).await?;
-    let len = opened
-        .metadata()
-        .map_err(|_| ApiError::file_missing())?
-        .len();
+    let (opened, len) = s.core.read_order_file(&actor, id, &item.name).await?;
     let mut response = Response::new(Body::from_stream(ReaderStream::with_capacity(
         tokio::fs::File::from_std(opened),
         128 * 1024,

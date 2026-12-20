@@ -52,9 +52,26 @@ impl Core {
         bytes: Vec<u8>,
     ) -> Result<Attachment, CoreError> {
         require_edit(actor)?;
+        let core = self.clone();
+        let actor = actor.clone();
+        let name = name.to_owned();
+
+        self.run_detached(async move {
+            core.add_client_attachment_inner(&actor, client_id, name, bytes)
+                .await
+        })
+        .await
+    }
+
+    async fn add_client_attachment_inner(
+        &self,
+        actor: &Actor,
+        client_id: i64,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<Attachment, CoreError> {
         let data_dir = self.data_dir()?.to_owned();
         require_live(&self.db, client_id).await?;
-        let name = name.to_owned();
         let written = write_upload(
             &self.photo_gate,
             data_dir,
