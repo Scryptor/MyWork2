@@ -527,6 +527,24 @@ test('«Новый клиент» keeps the typed phone for manual entry', async
 	await expect(phoneOf(page)).toHaveValue(new RegExp(`${phone.slice(-2)}$`));
 });
 
+test('Ctrl/⌘+Enter принимает видимую модель, даже если выделена более длинная подсказка', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Модель');
+	await createOrder(request, { model: model + ' Pro' });
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await nameOf(page).fill(uniq('Приём'));
+	await fillDevice(page, 'Смартфон');
+	await malfunctionOf(page).fill('Не заряжается');
+	const field = sheetOf(page).getByRole('combobox', { name: /^Модель/ });
+	await field.fill(model);
+	await expect(page.getByRole('option', { name: model + ' Pro', exact: true })).toBeVisible();
+	await field.press(`${await mod(page)}+Enter`);
+	expect((await fetchOrder(request, await acceptedNumber(page))).model).toBe(model);
+});
+
 test('a click opens device suggestions before typing, and the brand narrows models', async ({
 	page,
 	request

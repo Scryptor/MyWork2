@@ -9,7 +9,7 @@
 	import { Combobox } from 'bits-ui';
 	import { untrack } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
-	import { normalizeSearch } from '#lib/format/search.js';
+	import { exactFirst, normalizeSearch } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Field from './Field.svelte';
 	import './popup.css';
@@ -72,10 +72,7 @@
 			const key = normalizeSearch(o);
 			return !chosen.has(key) && key.includes(query);
 		});
-		// The very text typed comes first, whatever its place in the list.
-		const exact = found.findIndex((o) => normalizeSearch(o) === query);
-		if (exact > 0) found.unshift(...found.splice(exact, 1));
-		return found.slice(0, limit);
+		return exactFirst(found, pending, (item) => item).slice(0, limit);
 	});
 	/** The text typed as a value of its own: neither an option nor chosen already. */
 	const custom = $derived(

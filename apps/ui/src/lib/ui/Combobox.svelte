@@ -2,7 +2,7 @@
 	import { Combobox } from 'bits-ui';
 	import { untrack } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
-	import { normalizeSearch } from '#lib/format/search.js';
+	import { exactFirst, normalizeSearch } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Field from './Field.svelte';
 	import './popup.css';
@@ -53,17 +53,16 @@
 	const fid = $derived(id ?? uid);
 	let open = $state(false);
 	let text = $derived(value);
+	let moved = false;
 
 	$effect(() => {
 		if (open) return untrack(() => layers.open('popup', () => (open = false)));
 	});
 
 	const filtered = $derived.by(() => {
-		if (!filter) return items.slice(0, MAX_ITEMS);
 		const q = normalizeSearch(text);
-		return items
-			.filter((i) => q === '' || normalizeSearch(i.value).includes(q))
-			.slice(0, MAX_ITEMS);
+		const matches = filter && q ? items.filter((i) => normalizeSearch(i.value).includes(q)) : items;
+		return exactFirst(matches, text, (item) => item.value).slice(0, MAX_ITEMS);
 	});
 
 	function pick(v: string) {
@@ -74,21 +73,44 @@
 	}
 
 	function onInput(e: Event & { currentTarget: HTMLInputElement }) {
+		moved = false;
 		text = e.currentTarget.value;
 		open = true;
 		if (allowCustom) value = text;
 	}
 
-	function onKeydown(e: KeyboardEvent) {
+	function onKeydown(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+		if (e.isComposing) return;
+		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') moved = true;
 		if (e.key !== 'Enter') return;
+		const q = normalizeSearch(text);
+		const first = filtered[0];
+		const exact = q && first && normalizeSearch(first.value) === q ? first : null;
+		if (e.ctrlKey || e.metaKey) {
+			// submitShortcut на window отправит форму с тем значением, которое видно в поле.
+			e.preventDefault();
+			if (allowCustom || normalizeSearch(value) === q) return;
+			if (exact) pick(exact.value);
+			else {
+				e.stopPropagation();
+				open = true;
+			}
+			return;
+		}
 		if (!open) {
 			onenter?.();
 			return;
 		}
-		const highlighted = document.querySelector('[data-combobox-item][data-highlighted]');
+		const id = e.currentTarget.getAttribute('aria-activedescendant');
+		const highlighted = id ? document.getElementById(id) : null;
+		// После ответа сервера bits-ui может по-прежнему выделять прежнюю первую строку.
+		if (exact && (!moved || highlighted?.dataset.value === exact.value)) {
+			e.preventDefault();
+			pick(exact.value);
+			return;
+		}
 		if (highlighted) return;
-		const first = filtered[0];
-		if (first && normalizeSearch(text) !== '') {
+		if (first && q) {
 			e.preventDefault();
 			pick(first.value);
 		} else onenter?.();

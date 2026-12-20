@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { isMac, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 import Combobox from './Combobox.svelte';
 
 beforeAll(() => {
@@ -47,4 +48,83 @@ describe('Combobox: Enter and leaving the field', () => {
 		await userEvent.tab();
 		expect(onblur).toHaveBeenCalledTimes(1);
 	});
+});
+
+const models = [{ value: 'iPhone 13 Pro' }, { value: 'iPhone 13' }];
+
+it('точное совпадение выбирается раньше более частого длинного', async () => {
+	const onselect = vi.fn();
+	render(Combobox, { value: '', items: models, onselect });
+	const box = screen.getByRole('combobox');
+	await userEvent.type(box, 'iphone 13{Enter}');
+	expect(box).toHaveValue('iPhone 13');
+	expect(onselect).toHaveBeenCalledExactlyOnceWith('iPhone 13');
+});
+
+it('точная подсказка, пришедшая после ввода, выбирается раньше выделенной', async () => {
+	const onselect = vi.fn();
+	const { rerender } = render(Combobox, {
+		value: '',
+		items: models.slice(0, 1),
+		filter: false,
+		onselect
+	});
+	const box = screen.getByRole('combobox');
+	await userEvent.type(box, 'iPhone 13');
+	await rerender({ items: models, value: 'iPhone 13' });
+	expect(box).toHaveValue('iPhone 13');
+	expect(screen.getAllByRole('option', { hidden: true })[0]).toHaveTextContent(/^iPhone 13$/);
+	await userEvent.keyboard('{Enter}');
+	expect(onselect).toHaveBeenCalledExactlyOnceWith('iPhone 13');
+	await userEvent.click(box);
+	await userEvent.keyboard('{ArrowDown}{Enter}');
+	expect(onselect).toHaveBeenLastCalledWith('iPhone 13 Pro');
+});
+
+it.each(['Control', 'Meta'])('%s+Enter не выбирает подсказку', async (mod) => {
+	const onselect = vi.fn();
+	const onenter = vi.fn();
+	render(Combobox, { value: '', items: [{ value: 'A53' }], onselect, onenter });
+	const box = screen.getByRole('combobox');
+	await userEvent.type(box, 'A5');
+	await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+	expect(box).toHaveValue('A5');
+	expect(onselect).not.toHaveBeenCalled();
+	expect(onenter).not.toHaveBeenCalled();
+});
+
+it('без своего значения Ctrl/⌘+Enter не отправляет прежний выбор', async () => {
+	let selected = 'Б-2';
+	render(Combobox, {
+		value: selected,
+		items: [{ value: 'А-1' }, { value: 'Б-2' }],
+		allowCustom: false,
+		onselect: (value) => (selected = value)
+	});
+	const box = screen.getByRole('combobox');
+	const submit = () =>
+		userEvent.keyboard(isMac() ? '{Meta>}{Enter}{/Meta}' : '{Control>}{Enter}{/Control}');
+	const sent: string[] = [];
+	const stop = submitShortcut(() => sent.push(selected));
+	try {
+		await userEvent.clear(box);
+		await userEvent.type(box, 'А');
+		await submit();
+		expect(sent).toEqual([]);
+		await userEvent.clear(box);
+		await submit();
+		expect(sent).toEqual([]);
+		await userEvent.type(box, 'а-1');
+		await submit();
+		expect(sent).toEqual(['А-1']);
+	} finally {
+		stop();
+	}
+});
+
+it('неполный текст и Enter выбирают первую подсказку', async () => {
+	render(Combobox, { value: '', items: [{ value: 'Ноутбук' }] });
+	const box = screen.getByRole('combobox');
+	await userEvent.type(box, 'ноут{Enter}');
+	expect(box).toHaveValue('Ноутбук');
 });
