@@ -474,3 +474,20 @@ test('debts group issued orders by client and refresh after the order closes', a
 		await expect(details.getByRole('button')).toHaveCount(1);
 	});
 });
+
+test('после ошибки отчёт можно запросить повторно', async ({ page, playwright }) => {
+	await withOrders(page, playwright, async (_api, brand) => {
+		await page.route(
+			(url) => url.pathname === '/api/v1/reports/orders',
+			(route) => route.abort(),
+			{ times: 1 }
+		);
+		const address = '/reports?period=all&b=' + encodeURIComponent(brand);
+		await page.goto(address);
+		const error = page.getByRole('alert').filter({ hasText: 'Не удалось построить отчёт' });
+		await error.getByRole('button', { name: 'Повторить' }).click();
+		await expect(page.getByRole('group', { name: 'Итоги' })).toBeVisible();
+		await expect(error).toBeHidden();
+		await expect(page).toHaveURL(address);
+	});
+});

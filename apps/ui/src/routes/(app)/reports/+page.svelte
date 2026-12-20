@@ -45,6 +45,7 @@
 		type ReportView
 	} from '#lib/reports/view.js';
 	import Callout from '#lib/ui/Callout.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
@@ -290,7 +291,14 @@
 			/>
 		{/if}
 		{#if error}
-			<Callout tone="danger" title={t.loadFailed}>{error}</Callout>
+			<Callout tone="danger" title={t.loadFailed}>
+				{error}
+				{#snippet actions()}
+					<Button onclick={() => void load(view.tab, query, movesQuery(view, today))}
+						>{ru.common.retry}</Button
+					>
+				{/snippet}
+			</Callout>
 		{/if}
 		{#if stock}
 			{#if !canStock}

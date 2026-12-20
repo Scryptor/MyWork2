@@ -467,3 +467,64 @@ test('Объединение статей сохраняет историю ка
 	await expect(page.getByRole('button', { name: first, exact: true })).toHaveCount(0);
 	expect((await read(api, point)).items[0]?.category).toBe(first);
 });
+
+test('обрыв дозагрузки сохраняет журнал и сводку, отказ в доступе скрывает их', async ({
+	page,
+	api
+}) => {
+	const id = await makePoint(api, uniq('Приход'));
+	const day = (await (await api.get('/api/v1/server-info')).json()).server_time.slice(0, 10);
+	for (let i = 0; i < 101; i++) {
+		const response = await api.post('/api/v1/cash', {
+			data: {
+				request_key: uniq(),
+				operation: {
+					kind: 'income',
+					point_id: id,
+					day,
+					amount: 100,
+					method: 'cash',
+					category: 'Прочие поступления',
+					contact: '',
+					note: String(i)
+				}
+			}
+		});
+		expect(response.ok(), await response.text()).toBe(true);
+	}
+	// Исключаем фоновое чтение при открытии сокета, проверяем только страницы журнала.
+	await page.routeWebSocket('**/api/v1/orders/events*', () => {});
+	let attempts = 0;
+	await page.route(
+		(url) => url.pathname === '/api/v1/cash' && url.searchParams.get('offset') === '100',
+		(route) => {
+			attempts++;
+			if (attempts === 1) return route.abort();
+			if (attempts === 2) return route.continue();
+			return route.fulfill({
+				status: 403,
+				json: { code: 'forbidden', message: 'Нет доступа к кассе' }
+			});
+		}
+	);
+	await page.goto('/cash?p=' + id);
+	const summary = page.getByRole('region', { name: 'Остатки за период' });
+	const rows = page.getByRole('table', { name: 'Операции кассы' }).locator('tbody tr');
+	const more = page.getByRole('button', { name: /^Показать ещё/ });
+	await expect(rows).toHaveCount(100);
+	await more.click();
+	const retry = page.getByRole('alert').getByRole('button', { name: 'Повторить' });
+	await expect(retry).toBeVisible();
+	await expect(summary).toBeVisible();
+	await expect(rows).toHaveCount(100);
+	await expect(more).toHaveCount(0);
+	await retry.click();
+	await expect(rows).toHaveCount(101);
+	expect(attempts).toBe(2);
+
+	await page.reload();
+	await more.click();
+	await expect(retry).toBeVisible();
+	await expect(summary).toBeHidden();
+	await expect(rows).toHaveCount(0);
+});

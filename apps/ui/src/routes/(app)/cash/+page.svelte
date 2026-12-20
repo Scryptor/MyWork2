@@ -110,9 +110,9 @@
 		}
 		return result;
 	});
-	const book = $derived(
-		access.view && !reversed && loadedKey === key && !list.error ? loaded : null
-	);
+	const denied = $derived(list.error?.status === 401 || list.error?.status === 403);
+	const failed = $derived(!!list.error && (denied || list.rows.length === 0));
+	const book = $derived(access.view && !reversed && loadedKey === key && !failed ? loaded : null);
 	$effect(() => {
 		const request = query;
 		if (!access.view || reversed) return;
@@ -281,7 +281,7 @@
 						? () => (action = { kind: 'opening', point: defaultPoint })
 						: undefined}
 				/>
-			{:else if !list.error}
+			{:else if !failed}
 				<Skeleton height="7rem" radius="md" />
 			{/if}
 			<Tabs
@@ -291,7 +291,7 @@
 			{#if view.tab === 'journal'}
 				<Filters {view} {book} onchange={navigate} />
 			{/if}
-			{#if list.error}
+			{#if failed && list.error}
 				<Callout tone="danger" title="Не удалось обновить кассу"
 					>{errorReason(list.error)}
 					{#snippet actions()}<Button onclick={() => list.load(query)}>Повторить</Button>{/snippet}
@@ -304,10 +304,17 @@
 						{access}
 						scope={view.point}
 						loading={list.loading}
-						onmore={() => list.loadMore()}
+						onmore={list.error ? undefined : () => list.loadMore()}
 						onorder={openOrder}
 						onaction={(a) => (action = a)}
 					/>
+					{#if list.error}
+						<Callout tone="danger" title="Не удалось загрузить следующие операции">
+							{errorReason(list.error)}
+							{#snippet actions()}<Button onclick={() => list.loadMore()}>{ru.common.retry}</Button
+								>{/snippet}
+						</Callout>
+					{/if}
 				{:else}
 					{@const tab = view.tab}
 					<Breakdown {tab} rows={book[tab]} onselect={(v) => drill(tab, v)} />

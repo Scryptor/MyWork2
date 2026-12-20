@@ -26,7 +26,7 @@
 		scope: number | null;
 		access: ReturnType<typeof cashAccess>;
 		loading: boolean;
-		onmore: () => void;
+		onmore?: () => void;
 		onorder: (id: number) => void;
 		onaction: (a: Action) => void;
 	} = $props();
@@ -160,7 +160,7 @@
 		</table>
 	</div>
 {/if}
-{#if rows.length < total}
+{#if onmore && rows.length < total}
 	<div class="more">
 		<Button onclick={onmore} busy={loading}>Показать ещё · {rows.length} из {total}</Button>
 	</div>

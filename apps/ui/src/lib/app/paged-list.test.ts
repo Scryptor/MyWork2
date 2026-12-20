@@ -41,3 +41,26 @@ it('после обрыва чтения обновляет список чер�
 		list.dispose();
 	}
 });
+
+it('при сдвиге строки между страницами обновления показывает её один раз в последней версии', async () => {
+	const items = Array.from({ length: 600 }, (_, i) => ({ id: i + 1, version: 1 }));
+	const fetchPage = vi
+		.fn()
+		.mockResolvedValueOnce({ items, total: 600 })
+		.mockResolvedValueOnce({ items: items.slice(0, 500), total: 600 })
+		.mockResolvedValueOnce({
+			items: [{ id: 500, version: 2 }, ...items.slice(500, 599)],
+			total: 600
+		});
+	const list = createPagedList<{ id: number; version: number }, Paged>(fetchPage);
+	try {
+		list.load({});
+		await vi.waitFor(() => expect(list.rows).toHaveLength(600));
+		list.refresh();
+		await vi.waitFor(() => expect(list.rows).toHaveLength(599));
+		expect(fetchPage.mock.calls[2]?.[0]).toEqual({ offset: 500, limit: 100 });
+		expect(list.rows.filter((item) => item.id === 500)).toEqual([{ id: 500, version: 2 }]);
+	} finally {
+		list.dispose();
+	}
+});

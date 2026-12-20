@@ -14,12 +14,16 @@
 	import type { AssignmentNotice } from '$api/AssignmentNotice';
 	import type { AssignmentPeriod } from '$api/AssignmentPeriod';
 	import type { AssignmentScope } from '$api/AssignmentScope';
-	import { getAssignment, getAssignmentNotice, markAssignment } from '#lib/api/assignments.js';
+	import {
+		getAssignment,
+		getAssignmentNotice,
+		listAssignments,
+		markAssignment
+	} from '#lib/api/assignments.js';
 	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { createPagedList, PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
-	import { readAssignmentWindow } from '#lib/assignments/list.js';
+	import { createPagedList } from '#lib/app/paged-list.svelte.js';
 	import AssignmentCard from '#lib/assignments/AssignmentCard.svelte';
 	import AssignmentDialog from '#lib/assignments/AssignmentDialog.svelte';
 	import NoticeDialog from '#lib/assignments/NoticeDialog.svelte';
@@ -68,23 +72,15 @@
 
 	const query = $derived({ scope: view.scope, period: view.period, urgent: view.urgent });
 	const queryKey = $derived(JSON.stringify(query));
-	// При обновлении доски сохраняем уже раскрытые страницы.
-	let visibleCount = PAGE_SIZE;
-	const lifetime = new AbortController();
-	onDestroy(() => lifetime.abort());
-	const list = createPagedList<Assignment, AssignmentListQuery>((q, signal) =>
-		readAssignmentWindow(
-			{ ...q, limit: q.offset ? q.limit : visibleCount },
-			signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
-		)
-	);
+	let disposed = false;
+	const list = createPagedList<Assignment, AssignmentListQuery>(listAssignments);
+	onDestroy(() => {
+		disposed = true;
+		list.dispose();
+	});
 	$effect(() => {
 		void queryKey;
-		if (canUse)
-			untrack(() => {
-				visibleCount = PAGE_SIZE;
-				list.load(query);
-			});
+		if (canUse) untrack(() => list.load(query));
 	});
 
 	let selected = $state.raw<Assignment | null>(null);
@@ -100,9 +96,8 @@
 	const showList = $derived(!display.narrow || selectedId === null);
 
 	function refreshBoard() {
-		if (lifetime.signal.aborted || !canUse || document.hidden) return;
-		visibleCount = Math.max(list.rows.length, PAGE_SIZE);
-		list.load(query);
+		if (disposed || !canUse || document.hidden) return;
+		list.refresh();
 		refresh++;
 	}
 	onMount(() => {
@@ -172,7 +167,7 @@
 		}
 	}
 	function created(record: Assignment) {
-		if (lifetime.signal.aborted) return;
+		if (disposed) return;
 		selected = record;
 		refreshBoard();
 		navigate({ scope: 'given', period: 'any', urgent: false, assignment: record.id });
