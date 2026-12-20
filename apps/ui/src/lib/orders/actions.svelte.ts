@@ -269,9 +269,17 @@ export class OrderActions {
 			this.openIssue(id);
 			return;
 		}
+		const shown = ed.order.status_id;
 		this.#picked = { ed, id };
 		try {
-			const o = await ed.run((v) => changeStatus(ed.order.id, v, { status_id: id }));
+			const o = await ed.run((v) => {
+				// После конфликта редактор мог получить уже выданный заказ.
+				// При двух быстрых выборах первый мог как пройти, так и получить отказ.
+				const current = ed.order.status_id;
+				if (current !== shown && current !== previous && current !== id)
+					throw new ApiError(422, 'validation', t.statusMoved, null);
+				return changeStatus(ed.order.id, v, { status_id: id });
+			});
 			if (app.statusById(previous)?.kind === 'issued') void this.#reloadPayments(o.id);
 			if (ed === this.editor) this.#review = s.kind === 'ready' && previous !== id ? ed : null;
 			undo.push(t.statusChanged(o.id, s.name), () => this.#undoStatus(o.id, previous));

@@ -249,11 +249,18 @@ export async function performBulk(
 	// What each order had a moment before its own change: «Отменить» puts back this, not what the list
 	// showed when it was loaded (the order may have been changed since).
 	const before = new Map<number, Order>();
+	const issuedAtSelection =
+		change.kind === 'status' && !change.requests
+			? new Set(items.filter((item) => ctx.isIssued?.(item.status_id)).map((item) => item.id))
+			: null;
 	const apply = async (row: BulkRow): Promise<Order> => {
 		const current = await api.getOrder(row.id);
 		before.set(row.id, current);
 		if (change.kind === 'status' && current.settlement?.kind === 'buyout') {
 			throw new ApiError(422, 'validation', ru.bulk.individual, null);
+		}
+		if (issuedAtSelection && !issuedAtSelection.has(row.id) && ctx.isIssued?.(current.status_id)) {
+			throw new ApiError(422, 'validation', ru.order.statusMoved, null);
 		}
 		if (change.kind === 'status' && change.requests) {
 			if (current.version !== row.version)

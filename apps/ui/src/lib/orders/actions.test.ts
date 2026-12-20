@@ -458,6 +458,49 @@ describe('payments at issue', () => {
 		return { ed, actions, payments, load, switchOrder };
 	}
 
+	it('смена статуса не снимает выдачу, оформленную коллегой', async () => {
+		const { actions, ed } = setup();
+		orders.changeStatus.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null));
+		orders.getOrder.mockResolvedValueOnce(issued);
+		await actions.pickStatus(2, 3);
+		expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(7, 1, { status_id: 2 });
+		expect(ed.order).toMatchObject({ status_id: 4, version: 2 });
+		expect(toast.items).toContainEqual(
+			expect.objectContaining({
+				tone: 'danger',
+				message: 'Статус не изменён: Статус уже изменили на другом компьютере. Проверьте заказ'
+			})
+		);
+		expect(toast.items.some(({ action }) => action)).toBe(false);
+	});
+
+	it('повторяет смену статуса после чужой правки модели', async () => {
+		const { actions, ed } = setup();
+		const changed = { ...initial, model: 'Новая модель', version: 2 };
+		orders.changeStatus
+			.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null))
+			.mockResolvedValueOnce({ ...changed, status_id: 2, version: 3 });
+		orders.getOrder.mockResolvedValueOnce(changed);
+		await actions.pickStatus(2, 3);
+		expect(orders.changeStatus).toHaveBeenCalledTimes(2);
+		expect(orders.changeStatus).toHaveBeenLastCalledWith(7, 2, { status_id: 2 });
+		expect(ed.order).toMatchObject({ model: changed.model, status_id: 2 });
+		expect(toast.items.some(({ action }) => action)).toBe(true);
+	});
+
+	it('после отказа первого из двух быстрых выборов отправляет второй', async () => {
+		const { actions, ed } = setup();
+		orders.changeStatus
+			.mockRejectedValueOnce(new ApiError(422, 'validation', 'Не разрешено', null))
+			.mockResolvedValueOnce({ ...initial, status_id: 1, version: 2 });
+		await Promise.all([actions.pickStatus(2, 3), actions.pickStatus(1, 2)]);
+		expect(orders.changeStatus.mock.calls).toEqual([
+			[7, 1, { status_id: 2 }],
+			[7, 1, { status_id: 1 }]
+		]);
+		expect(ed.order.status_id).toBe(1);
+	});
+
 	it('opening the issue dialog refreshes the payment total, including payments from another workplace', () => {
 		const { actions, load } = setup();
 		actions.openIssue();

@@ -223,6 +223,26 @@ function harness() {
 const statusName = (id: number) => ({ 1: 'Принят', 3: 'Готов', 4: 'Выдан' })[id] ?? '';
 
 describe('performBulk', () => {
+	it('при массовой смене статуса оставляет в силе выдачу после загрузки списка', async () => {
+		const { api, db } = fakeServer([
+			order(1, { status_id: 4, version: 2 }),
+			order(2, { status_id: 3 })
+		]);
+		const h = harness();
+		const result = await performBulk(
+			[item(1, { status_id: 3 }), item(2, { status_id: 3 })],
+			{ kind: 'status', statusId: 1 },
+			{ statusName, canClearIssuedAt: true, isIssued: (id) => id === 4 },
+			{ api, ...h.deps }
+		);
+		expect(api.changeStatus).toHaveBeenCalledExactlyOnceWith(2, 1, { status_id: 1 });
+		expect(result.failed.map(({ id, error }) => [id, error.message])).toEqual([
+			[1, 'Статус уже изменили на другом компьютере. Проверьте заказ']
+		]);
+		expect(result.done.map((o) => o.id)).toEqual([2]);
+		expect(db.get(1)).toMatchObject({ status_id: 4, version: 2 });
+	});
+
 	it('после приёма платежа обновляет остаток и решение по версии выданного заказа', async () => {
 		const { api, issue } = fakeServer([order(1, { final_price: 10_000 })]);
 		const result = order(1, {

@@ -1299,6 +1299,7 @@ export const ru = {
 		returnToWork: 'Вернуть в работу…',
 		statusChanged: (id: number, status: string) => `№ ${id} → ${status}`,
 		statusFailed: (message: string) => `Статус не изменён: ${message}`,
+		statusMoved: 'Статус уже изменили на другом компьютере. Проверьте заказ',
 		unsaved: (id: number, message: string) => `Изменения № ${id} не сохранены: ${message}`,
 		client: 'Клиент',
 		clientNumber: (id: number) => `Клиент № ${id}`,
