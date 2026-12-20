@@ -58,4 +58,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "list":
         print(json.dumps(background(directory, sys.argv[2])))
     else:
-        copy(directory, sys.argv[2], int(sys.argv[3]), sys.stdout.buffer)
+        try:
+            copy(directory, sys.argv[2], int(sys.argv[3]), sys.stdout.buffer)
+        except FileNotFoundError:
+            sys.exit(44)

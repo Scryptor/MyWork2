@@ -557,7 +557,7 @@ impl Capture {
         self.finish_locally(&log, note).map_err(|e| e.to_string())
     }
 
-    pub(crate) async fn download(&self, remote: &Remote) -> Result<(), String> {
+    pub(crate) async fn download(&mut self, remote: &Remote) -> Result<(), String> {
         let Some(log) = journal() else {
             return Ok(());
         };
@@ -570,7 +570,22 @@ impl Capture {
         }
         let mut output = self.open_tail(&log.files).map_err(|e| e.to_string())?;
         let offset = output.metadata().map_err(|e| e.to_string())?.len();
-        remote.read_journal(&self.trace, offset, &mut output).await
+        if remote
+            .read_journal(&self.trace, offset, &mut output)
+            .await?
+        {
+            return Ok(());
+        }
+        // Пока служба запускается, файл может ещё появиться на сервере.
+        if now().saturating_sub(self.row.entry.at) <= 5 * 60_000 {
+            return Err("Файла журнала на VPS пока нет. Повторите проверку позже.".into());
+        }
+        let note = if offset == 0 {
+            "Файла журнала на VPS нет. Вероятно, команда не дошла до установщика"
+        } else {
+            "Файл журнала на VPS больше недоступен. Показана полученная часть"
+        };
+        self.finish_locally(&log, note).map_err(|e| e.to_string())
     }
 }
 
@@ -628,7 +643,7 @@ pub(crate) async fn resume(
     let pending = log
         .pending(&host, profile, Some(installation))
         .map_err(|e| e.to_string())?;
-    for capture in pending {
+    for mut capture in pending {
         if let Err(error) = capture.download(remote).await {
             errors.push(format!("{} · {error}", capture.id()));
         }

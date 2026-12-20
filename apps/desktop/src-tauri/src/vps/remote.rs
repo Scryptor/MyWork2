@@ -449,7 +449,7 @@ impl Remote {
         id: &str,
         offset: u64,
         file: Option<&mut std::fs::File>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Output, String> {
         if !valid_id(id) || !matches!(mode, "list" | "copy") {
             return Err("invalid".into());
         }
@@ -465,14 +465,14 @@ impl Remote {
         )
         .await
         .map_err(|_| "Истекло время чтения журнала VPS. Полученная часть сохранена.")??;
-        if out.status != 0 {
+        if out.status != 0 && !(mode == "copy" && out.status == 44) {
             return Err(format!(
                 "Чтение журнала VPS · код выхода {} · {}",
                 out.status,
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        Ok(out.stdout)
+        Ok(out)
     }
 
     pub(crate) async fn read_journal(
@@ -480,10 +480,10 @@ impl Remote {
         id: &str,
         offset: u64,
         file: &mut std::fs::File,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.journal_command("copy", id, offset, Some(file))
             .await
-            .map(|_| ())
+            .map(|out| out.status == 0)
     }
 
     pub(crate) async fn background_journals(
@@ -491,7 +491,7 @@ impl Remote {
         installation: &str,
     ) -> Result<std::collections::BTreeMap<String, (String, i64)>, String> {
         let data = self.journal_command("list", installation, 0, None).await?;
-        serde_json::from_slice(&data).map_err(|e| format!("Список журналов VPS · {e}"))
+        serde_json::from_slice(&data.stdout).map_err(|e| format!("Список журналов VPS · {e}"))
     }
 
     fn prefix(&self) -> &'static str {

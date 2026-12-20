@@ -198,6 +198,20 @@ impl server::Handler for Server {
             channel.into_stream().read_to_end(&mut input).await.unwrap();
             let sudo = input == b"example-sudo\n" || input == b"valid-example\n";
             if sudo
+                && let Some((_, tail)) =
+                    std::str::from_utf8(&command).unwrap().rsplit_once(" copy ")
+            {
+                if tail.starts_with("14141414141414141414141414141414 ") {
+                    handle.exit_status_request(id, 44).await.unwrap();
+                    handle.close(id).await.unwrap();
+                    return;
+                }
+                if tail.starts_with("15151515151515151515151515151515 ") {
+                    handle.close(id).await.unwrap();
+                    return;
+                }
+            }
+            if sudo
                 && command.starts_with(b"sudo -k -S -p '' -- /usr/bin/python3 -I -B -c ")
                 && command.ends_with(b" copy 13131313131313131313131313131313 0")
             {
@@ -4217,6 +4231,19 @@ async fn recover_cancelled_return(link: bool) {
 
 #[tokio::test]
 async fn returned_journal_contacts_only_a_verified_parent_with_unfinished_output() {
+    check_returned_journal("13", 0, false, Some("confirmed")).await;
+}
+
+#[tokio::test]
+async fn missing_remote_journal_is_closed_once() {
+    check_returned_journal("14", 11, false, Some("Файла журнала на VPS нет")).await;
+    check_returned_journal("14", 11, true, Some("Показана полученная часть")).await;
+    check_returned_journal("14", 1, false, None).await;
+    check_returned_journal("15", 11, false, None).await;
+    check_returned_journal("16", 11, false, None).await;
+}
+
+async fn check_returned_journal(trace: &str, minutes: i64, partial: bool, expected: Option<&str>) {
     use keyring::{Entry, mock::MockCredential};
     use serde_json::json;
     use std::fs;
@@ -4228,13 +4255,17 @@ async fn returned_journal_contacts_only_a_verified_parent_with_unfinished_output
     profile.save(data).unwrap();
     let attempt = "cd".repeat(16);
     let database = "de".repeat(16);
-    let trace = "13".repeat(16);
+    let trace = trace.repeat(16);
     let returned = data.join(format!("vps-return-{attempt}"));
     fs::create_dir(&returned).unwrap();
     fs::write(returned.join("mywork.db"), []).unwrap();
     let files = data.join("logs/support-desktop/commands");
     fs::create_dir_all(&files).unwrap();
-    let stamp = chrono::Utc::now().timestamp_millis();
+    let stamp = chrono::Utc::now().timestamp_millis() - minutes * 60_000;
+    let body = files.join(format!("{trace}.jsonl"));
+    if partial {
+        fs::write(&body, b"{}\n").unwrap();
+    }
     let meta = json!({
         "host":remote.journal_host(), "trace":trace,"action":"confirm_export",
         "row":{"profile":format!("vps-{}-{database}",profile.id),"native":true,"setup":null,
@@ -4264,14 +4295,30 @@ async fn returned_journal_contacts_only_a_verified_parent_with_unfinished_output
                 .await
                 .unwrap();
             assert_eq!(server.passwords.load(Ordering::SeqCst), initial);
-            Controller::sync_returned(&returned, &database)
-                .await
-                .unwrap();
-            assert!(
-                fs::read_to_string(files.join(format!("{trace}.jsonl")))
-                    .unwrap()
-                    .contains("confirmed")
-            );
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                Controller::sync_returned(&returned, &database),
+            )
+            .await
+            .unwrap();
+            let meta: serde_json::Value =
+                serde_json::from_slice(&fs::read(files.join(format!("{trace}.json"))).unwrap())
+                    .unwrap();
+            let Some(note) = expected else {
+                assert!(result.is_err());
+                assert!(meta["local_end"].is_null());
+                return;
+            };
+            result.unwrap();
+            if note == "confirmed" {
+                assert!(fs::read_to_string(&body).unwrap().contains(note));
+            } else {
+                assert!(meta["local_end"].as_str().unwrap().contains(note));
+                assert_eq!(
+                    fs::read_to_string(&body).unwrap(),
+                    if partial { "{}\n" } else { "" }
+                );
+            }
             Controller::sync_returned(&returned, &database)
                 .await
                 .unwrap();
@@ -4290,10 +4337,12 @@ async fn journal_read_resumes_the_same_ssh_stream_without_control_limit() {
     assert!(remote.read_journal(&id, 0, &mut output).await.is_err());
     let received = output.stream_position().unwrap();
     assert_eq!(received, 2);
-    remote
-        .read_journal(&id, received, &mut output)
-        .await
-        .unwrap();
+    assert!(
+        remote
+            .read_journal(&id, received, &mut output)
+            .await
+            .unwrap()
+    );
     output.rewind().unwrap();
     let mut text = String::new();
     output.read_to_string(&mut text).unwrap();

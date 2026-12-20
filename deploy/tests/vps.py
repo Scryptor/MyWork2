@@ -3794,6 +3794,20 @@ else:
         self.assertIn("closed", vps.steps[-1]["message"])
         self.assertEqual(len(self.rows()), 1)
 
+    def test_reader_reports_missing_journal_with_exit_code_44(self):
+        import runpy
+        import sys
+        helper = str(SCRIPT.with_name("read_journal.py"))
+        self.folder.mkdir(mode=0o700)
+        with patch("pathlib.Path", return_value=self.folder), patch.object(
+                sys, "argv", [helper, "copy", self.trace, "0"]):
+            with self.assertRaises(SystemExit) as error:
+                runpy.run_path(helper, run_name="__main__")
+            self.assertEqual(error.exception.code, 44)
+            self.folder.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                runpy.run_path(helper, run_name="__main__")
+
     def test_reader_reopens_from_exact_offset_and_lists_only_own_background_commands(self):
         import runpy
         helper = SCRIPT.with_name("read_journal.py")
