@@ -12,6 +12,9 @@ export const FRESH_PORTS = {
 
 export type FreshKind = keyof typeof FRESH_PORTS;
 
+/** Серверы восстановления из копии запускает и перезапускает сам тест. */
+export const RESTART_PORTS = { chromium: 4210, webkit: 4211 } as const;
+
 /** The origin of the new base of `kind` for this engine. */
 export function freshOrigin(kind: FreshKind, browserName: string): string {
 	const ports: Record<string, number> = FRESH_PORTS[kind];
