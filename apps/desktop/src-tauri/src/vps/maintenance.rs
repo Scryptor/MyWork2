@@ -324,12 +324,7 @@ impl Controller {
 }
 
 impl Profile {
-    async fn renew(
-        &mut self,
-        net: &Network,
-        state: &Controller,
-        token: &str,
-    ) -> Result<(), String> {
+    async fn renewal_remote(&self, state: &Controller) -> Result<Remote, String> {
         let remote = state.remote(self).await?;
         let current = remote.inspect(true).await?.success()?;
         if current.state != "active"
@@ -344,6 +339,26 @@ impl Profile {
             &stored.ca_data.ok_or("publish_failed")?,
             self.root.as_deref().ok_or("wrong_server")?,
         )?;
+        Ok(remote)
+    }
+
+    async fn renew(
+        &mut self,
+        net: &Network,
+        state: &Controller,
+        token: &str,
+    ) -> Result<(), String> {
+        let remote = self.renewal_remote(state).await;
+        // Недоступный SSH сам по себе ничего не говорит о действующем HTTPS.
+        if remote.is_ok()
+            || matches!(
+                remote.as_ref().err().map(String::as_str),
+                Some("wrong_server" | "host_changed")
+            )
+        {
+            state.begin_check(Some(token), self, net, Action::Renew)?;
+        }
+        let remote = remote?;
         let access = publication::Publication {
             state,
             net,
@@ -383,7 +398,6 @@ pub(crate) async fn vps_maintain(
     let request = new_id()?;
     let result = crate::support::maintenance(async {
         p = state.job(&net, Some(&token), &p.id).await?;
-        state.begin_check(Some(&token), &mut p, &net, Action::Renew)?;
         Ok::<_, String>(
             diagnostics::attempt(
                 &request,

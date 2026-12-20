@@ -423,6 +423,16 @@ it('при подключении после переноса ещё не пре
 	expect(screen.queryByRole('button', { name: 'Вернуться на этот компьютер' })).toBeNull();
 });
 
+it('при ошибке записи настроек предлагает проверить доступ к папке данных', () => {
+	render(Server, {
+		status: { ...status, stage: 'paused', problem: 'save_failed' },
+		oncancel,
+		connecting: true
+	});
+	expect(screen.getByRole('alert')).toHaveTextContent('Проверьте доступ к папке данных');
+	expect(screen.getByRole('alert')).not.toHaveTextContent('Недостаточно места');
+});
+
 it('приостановка скрывает необработанный текст SSH и не отправляет команды автоматически', async () => {
 	vi.useFakeTimers();
 	render(Server, {

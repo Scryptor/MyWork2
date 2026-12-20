@@ -153,22 +153,21 @@ impl Settings {
         Ok(settings)
     }
 
-    fn save(&self, data: &Path) -> Result<(), String> {
-        let raw =
-            serde_json::to_vec_pretty(self).map_err(|_| "Не удалось запомнить настройки сети")?;
+    fn save(&self, data: &Path) -> std::io::Result<()> {
         use std::io::Write;
-        let problem = |e: std::io::Error| format!("Не удалось сохранить настройки сети: {e}");
-        let mut temp = tempfile::NamedTempFile::new_in(data).map_err(problem)?;
-        temp.write_all(&raw)
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(problem)?;
-        temp.persist(data.join(FILE))
-            .map_err(|e| problem(e.error))?;
+        let raw = serde_json::to_vec_pretty(self)?;
+        let mut temp = tempfile::NamedTempFile::new_in(data)?;
+        temp.write_all(&raw)?;
+        temp.as_file().sync_all()?;
+        temp.persist(data.join(FILE)).map_err(|e| e.error)?;
         #[cfg(unix)]
-        std::fs::File::open(data)
-            .and_then(|f| f.sync_all())
-            .map_err(problem)?;
+        std::fs::File::open(data)?.sync_all()?;
         Ok(())
+    }
+
+    fn save_settings(&self, data: &Path) -> Result<(), String> {
+        self.save(data)
+            .map_err(|e| format!("Не удалось сохранить настройки сети: {e}"))
     }
 
     pub async fn client_listener(
@@ -206,7 +205,8 @@ impl Settings {
                 if let Some(old) = self.ports.insert(key, port) {
                     self.ports.insert(format!("reserved-{old}"), old);
                 }
-                self.save(data).map_err(mw_server::ServerError::Config)?;
+                self.save_settings(data)
+                    .map_err(mw_server::ServerError::Config)?;
                 return Ok(listener);
             }
         }
@@ -599,7 +599,7 @@ impl Network {
                 None
             };
             let mut host = Host::start(core, &self.data, &self.ui, port, false).await?;
-            if let Err(e) = settings.save(&self.data) {
+            if let Err(e) = settings.save_settings(&self.data) {
                 host.stop().await;
                 return Err(e);
             }
@@ -608,7 +608,7 @@ impl Network {
             }
             state.host = Some(host);
         } else {
-            settings.save(&self.data)?;
+            settings.save_settings(&self.data)?;
             if let Some(host) = state.host.take() {
                 host.stop().await;
             }
@@ -653,10 +653,10 @@ impl Network {
         if let Some(phone) = &settings.phone {
             host.ensure_free()?;
             let ready = PreparedPhone::https(host.port, core, &self.data, phone).await?;
-            settings.save(&self.data)?;
+            settings.save_settings(&self.data)?;
             host.attach(core, ready);
         } else {
-            settings.save(&self.data)?;
+            settings.save_settings(&self.data)?;
             host.stop_phone().await;
         }
         state.settings = settings;
@@ -845,7 +845,7 @@ impl Session {
         }
         let mut settings = self.settings.clone();
         settings.pins.remove(address);
-        settings.save(data)?;
+        settings.save_settings(data)?;
         self.settings = settings;
         self.pending = None;
         Ok(())
@@ -943,7 +943,7 @@ impl Network {
         settings.peer = Some(peer);
         settings.host = None;
         settings.phone = None;
-        settings.save(&self.data)?;
+        settings.save_settings(&self.data)?;
         state.settings = settings;
         state.pending = None;
         Ok(())
@@ -969,7 +969,7 @@ pub(crate) async fn leave_workshop(
     if forget {
         settings.pins.remove(&peer.address);
     }
-    settings.save(&net.data)?;
+    settings.save_settings(&net.data)?;
     state.settings = settings;
     drop(state);
     crate::system::restart_app(app);

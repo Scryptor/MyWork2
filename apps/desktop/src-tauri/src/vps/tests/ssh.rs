@@ -963,6 +963,52 @@ async fn vps_backup_download_keeps_verified_copy_after_remote_cleanup() {
 }
 
 #[tokio::test]
+async fn vps_background_renewal_without_ssh_keeps_the_confirmed_invitation() {
+    use super::super::{Workstation, vps_maintain};
+    use mw_core::Clock;
+    use tauri::Manager;
+    for (days, wrong_server) in [(20, false), (5, false), (20, true)] {
+        let (mut p, r, server) = active_server().await;
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let net = Network::start(data, data, None, crate::network::Settings::default()).await;
+        net.route_vps(p.private_peer(&r), false).await.unwrap();
+        p.root = Some(b"root".to_vec());
+        p.published = true;
+        p.workstation = Workstation::Ok;
+        p.expires = Some(mw_core::SystemClock.now_utc().timestamp() + days * 86400);
+        p.save(data).unwrap();
+        let state = Arc::new(Controller::default());
+        if wrong_server {
+            *locked(&state.active) = Some(r);
+            let mut other = super::install::pending();
+            other["install_id"] = serde_json::json!("bb".repeat(16));
+            *server.start_status.lock().await = Some(serde_json::to_vec(&other).unwrap());
+        }
+        let app = tauri::test::mock_app();
+        app.manage(net);
+        app.manage(state);
+        grants(&server, &p, 1).await;
+        let warn = vps_maintain(app.state(), app.state(), "sample".into())
+            .await
+            .unwrap();
+        let saved = Profile::read(data).unwrap().unwrap();
+        assert_eq!(warn, days <= 7);
+        assert!(saved.support_id.is_some());
+        assert_eq!(
+            saved.problem.as_deref(),
+            Some(if wrong_server {
+                "wrong_server"
+            } else {
+                "needs_connection"
+            })
+        );
+        assert_eq!(saved.published, !wrong_server);
+        assert_eq!(saved.workstation == Workstation::Ok, !wrong_server);
+    }
+}
+
+#[tokio::test]
 async fn vps_background_install_retry_has_its_own_durable_attempt() {
     let (mut p, remote, server) = active_server().await;
     p.phase = Phase::Pending;

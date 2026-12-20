@@ -6,6 +6,33 @@ use axum::http::{HeaderMap, StatusCode};
 use tokio::net::TcpListener;
 
 #[tokio::test]
+async fn route_vps_reports_why_settings_were_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let net = Network::start(data, data, None, Settings::default()).await;
+    std::fs::create_dir(data.join(FILE)).unwrap();
+    let root = b"synthetic-root".to_vec();
+    let peer = Peer {
+        address: "203.0.113.1:8443".into(),
+        pin: fingerprint(&root),
+        vps: Some(Transport::Public {
+            install_id: "ab".repeat(16),
+            root,
+        }),
+    };
+    let (result, events) = crate::support::capture(net.route_vps(peer, true)).await;
+    assert_eq!(result, Err("save_failed".into()));
+    assert!(
+        events.contains("настройки сети") && events.contains("os error"),
+        "{events}"
+    );
+    let state = net.state.lock().await;
+    assert!(state.settings.peer.is_none());
+    assert!(state.settings.archived.is_none());
+    assert!(data.join(FILE).is_dir());
+}
+
+#[tokio::test]
 async fn update_on_client_needs_no_server_and_cannot_switch_mode_while_installing() {
     let data = tempfile::tempdir().unwrap();
     let settings = Settings {

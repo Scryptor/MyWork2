@@ -273,11 +273,25 @@ impl Network {
         settings.host = None;
         settings.phone = None;
         settings.peer = Some(peer);
-        if settings.save(&self.data).is_err() {
+        if let Err(error) = settings.save(&self.data) {
+            crate::support::network(
+                true,
+                format!("Не удалось сохранить настройки сети · {error}"),
+            );
             // Ошибка синхронизации каталога возможна и после замены файла.
             // До отправки activate возвращаем прежний маршрут и доступ к базе.
-            let _ = state.settings.save(&self.data);
-            return Err("no_space".into());
+            if let Err(restore) = state.settings.save(&self.data) {
+                crate::support::network(
+                    true,
+                    format!("Не удалось восстановить прежние настройки сети · {restore}"),
+                );
+            }
+            return Err(if error.kind() == std::io::ErrorKind::StorageFull {
+                "no_space"
+            } else {
+                "save_failed"
+            }
+            .into());
         }
         state.settings = settings;
         Ok(())
