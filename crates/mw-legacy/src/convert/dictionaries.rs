@@ -3,8 +3,8 @@
 //! менялся — стандартные значения MyWork 3; `super::catalogs`).
 //!
 //! Поля — те же, что у счёта использования (`usage_target` в `mw-core/src/usage.rs`). Поля-списки
-//! заказа к этому моменту уже в виде MyWork 3 «пункт, пункт» (`crate::parse::lists`) и делятся так
-//! же, как там (`mw_domain::dictionary::list_items`). Удалённые заказы не считаются, как и там.
+//! заказа и строки файлов делятся по запятым, кроме запятой между цифрами. В справочнике
+//! десятичную запятую заменяем точкой (`dictionary_items`). Удалённые заказы не считаются.
 //! - Значение (пункт поля-списка) — хотя бы из двух заказов, у «Откуда узнали» — хотя бы у двух
 //!   клиентов: значения одного заказа — чаще опечатки или модель в поле бренда, в справочник не
 //!   идут (их число — в отчёте, без тех, что есть в списке). Значения файлов и стандартные значения
@@ -25,14 +25,14 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use mw_core::{ImportedClient, ImportedOrder};
-use mw_domain::dictionary::{DictionaryKind, list_items};
+use mw_domain::dictionary::DictionaryKind;
 use mw_domain::search::normalize_search;
 use mw_domain::spelling::{Spellings, has_letter, tidy};
 use mw_domain::warranty::parse_warranty_term;
 
 use super::catalogs::ListedValues;
 use super::orders::ListRewrites;
-use crate::parse::lists::dictionary_item;
+use crate::parse::lists::dictionary_items;
 use crate::report::{WarningCode, Warnings};
 
 /// Одно значение в заказах: ключ, написания, сколько заказов (клиентов).
@@ -142,7 +142,7 @@ fn merge(kind: DictionaryKind, texts: &[&str], listed: &ListedValues) -> Merged 
     let mut tally = Tally::default();
     for text in texts {
         let items: Vec<String> = if list {
-            list_items(text).map(dictionary_item).collect()
+            dictionary_items(text)
         } else {
             vec![tidy(text)]
         };
@@ -158,7 +158,16 @@ fn merge(kind: DictionaryKind, texts: &[&str], listed: &ListedValues) -> Merged 
     let listed_values: Vec<String> = listed
         .values
         .iter()
-        .map(|v| if list { dictionary_item(v) } else { v.clone() })
+        .flat_map(|v| {
+            if !list {
+                return vec![v.clone()];
+            }
+            let mut items = dictionary_items(v);
+            if items.len() > 1 {
+                items.retain(|item| is_value(kind, item));
+            }
+            items
+        })
         .filter(|v| !v.is_empty())
         .collect();
     let mut by_key: HashMap<String, &str> = HashMap::new();

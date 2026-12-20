@@ -284,6 +284,7 @@ const ORDERS: [(i64, &[(&str, &str)]); 11] = [
         6,
         &[
             ("Data_priema", "12.03.2015 15:04:05"),
+            ("vipolnenie_raboti", "Замена АКБ 3,7 В"),
             ("Data_vidachi", "13/03/2015"),
             ("Status_remonta", "Выдан"),
             ("ClientId", "3"),

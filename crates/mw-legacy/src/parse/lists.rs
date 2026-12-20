@@ -7,6 +7,7 @@
 //!
 //! В тексте заказа у пункта обрезаются только конечные разделители «/», «,», «;» (точка — часть
 //! текста: «1500 руб.»); пункт справочника — ещё и без конечной точки (`dictionary_item`).
+//! Запятая между цифрами остаётся в заказе, в справочнике её заменяет точка.
 
 use mw_domain::spelling::tidy;
 
@@ -47,9 +48,34 @@ pub(crate) fn dictionary_item(text: &str) -> String {
     trimmed(text, &['.', ';', '/', ','])
 }
 
-/// Разделитель пунктов в поле: запятая и перевод строки везде, «/» — у неисправности.
-fn is_separator(field: ListField, c: char) -> bool {
-    c == ',' || c == '\n' || c == '\r' || (field == ListField::Malfunction && c == '/')
+/// Запятая между двумя цифрами относится к числу.
+fn split_commas(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (i, _) in text.match_indices(',') {
+        if i > 0
+            && bytes[i - 1].is_ascii_digit()
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        parts.push(&text[start..i]);
+        start = i + 1;
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// В справочнике запятая недопустима даже внутри числа. Косая черта
+/// в строке файла уже часть пункта, например «USB/Type-C».
+pub(crate) fn dictionary_items(text: &str) -> Vec<String> {
+    split_commas(text)
+        .into_iter()
+        .map(dictionary_item)
+        .filter(|item| !item.is_empty())
+        .map(|item| item.replace(',', "."))
+        .collect()
 }
 
 /// Пункты поля по порядку (пустые пропущены, повторы остаются). Комплектность, склеенная из строк
@@ -57,7 +83,9 @@ fn is_separator(field: ListField, c: char) -> bool {
 /// бы из двух таких строк (без учёта регистра, пробелы между ними допускаются).
 pub(crate) fn split_list(field: ListField, text: &str, offered: &[String]) -> Vec<String> {
     let mut items = Vec::new();
-    for piece in text.split(|c| is_separator(field, c)) {
+    let rows =
+        text.split(|c| matches!(c, '\n' | '\r') || (field == ListField::Malfunction && c == '/'));
+    for piece in rows.flat_map(split_commas) {
         let piece = trim_item(piece);
         if piece.is_empty() {
             continue;
@@ -141,6 +169,31 @@ mod tests {
 
     fn items(field: ListField, text: &str) -> Vec<String> {
         split_list(field, text, &offered())
+    }
+
+    #[test]
+    fn a_decimal_comma_is_not_a_separator() {
+        assert_eq!(
+            dictionary_items("Плёнка 5,5, чехол."),
+            ["Плёнка 5.5", "чехол"]
+        );
+        assert_eq!(dictionary_items(", USB/Type-C,, "), ["USB/Type-C"]);
+        assert_eq!(
+            list_text(ListField::WorkDone, "Замена АКБ 3,7 В\r\nЧистка", &[]),
+            "Замена АКБ 3,7 В, Чистка"
+        );
+        assert_eq!(
+            items(ListField::Condition, "Трещина 1,5 см,скол"),
+            ["Трещина 1,5 см", "скол"]
+        );
+        assert_eq!(
+            items(ListField::Completeness, "Чехол,2 шт"),
+            ["Чехол", "2 шт"]
+        );
+        assert_eq!(
+            items(ListField::WorkDone, "Лоток 3,7 В — 1500,50 руб."),
+            ["Лоток 3,7 В — 1500,50 руб."]
+        );
     }
 
     #[test]

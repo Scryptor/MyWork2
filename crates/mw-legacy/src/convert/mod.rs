@@ -1368,6 +1368,54 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn decimal_commas_do_not_tear_dictionary_values() {
+        use mw_domain::dictionary::DictionaryKind::WorkDone;
+        let c = crate::test_support::conversion_with_sql(V32, &[
+            "UPDATE Catalog SET vipolnenie_raboti = 'Замена АКБ 3,7 В, Чистка' WHERE id IN (1, 2)",
+        ]).await;
+        let work = dictionary(&c, WorkDone);
+        assert!(
+            work.contains(&"Замена АКБ 3.7 В") && work.contains(&"Чистка"),
+            "{work:?}"
+        );
+        assert!(!work.contains(&"Замена АКБ 3") && !work.contains(&"7 В"));
+        assert_eq!(order(&c.bundle, 1).work_done, "Замена АКБ 3,7 В, Чистка");
+    }
+
+    #[tokio::test]
+    async fn list_file_lines_with_commas_become_separate_items() {
+        use crate::test_support::{conversion_with_files, cp1251};
+        use mw_domain::dictionary::DictionaryKind::{
+            Completeness, Condition, Malfunction, WorkDone,
+        };
+        let c = conversion_with_files(
+            V32,
+            &[
+                (
+                    "settings/sostoyaniePriema.txt",
+                    &cp1251("Не бит, не крашен\r\nСколы\r\n"),
+                ),
+                (
+                    "settings/komplektonst.txt",
+                    &cp1251("Чехол, 2\r\nПлёнка 5,5\r\n"),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(
+            dictionary(&c, Condition),
+            ["Царапины", "Не бит", "не крашен", "Сколы"]
+        );
+        assert_eq!(
+            dictionary(&c, Completeness),
+            ["Аппарат", "Чехол", "Плёнка 5.5"]
+        );
+        for kind in [Condition, Completeness, Malfunction, WorkDone] {
+            assert!(dictionary(&c, kind).iter().all(|v| !v.contains(',')));
+        }
+    }
+
     /// Поля-списки MyWork 2 («пункт/ », строки, «пункт, », пункты подряд) — в виде MyWork 3
     /// «пункт, пункт»; точка в конце текста остаётся; исходный текст — в исходной строке заказа.
     #[tokio::test]
@@ -1406,6 +1454,7 @@ mod tests {
             )
         );
         assert_eq!(order(b, 4).malfunction, "Течёт, течёт");
+        assert_eq!(order(b, 6).work_done, "Замена АКБ 3,7 В");
         let raw = b
             .legacy_rows
             .iter()
