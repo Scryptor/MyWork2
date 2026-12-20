@@ -116,7 +116,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		await expect(warranty).not.toHaveAttribute('aria-invalid', 'true');
 		await dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true }).click();
 		await expect(warranty).toHaveAttribute('aria-invalid', 'true');
-		await expect(dialog.locator('#issue-warranty-error')).toHaveText('Заполните перед выдачей');
+		await expect(warranty).toHaveAccessibleDescription(/Заполните перед выдачей/);
 		await expect(dialog).toBeVisible();
 		expect(((await (await api.get(`/api/v1/orders/${o.id}`)).json()) as Order).status_id).toBe(
 			ready

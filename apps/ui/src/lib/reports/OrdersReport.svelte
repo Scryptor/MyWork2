@@ -74,13 +74,14 @@
 				{@render metric(
 					t.masterPay,
 					formatMoney(totals.master_pay),
-					report.master_percents ? t.masterPayHint(report.master_percents) : ''
+					report.master_percents ? t.masterPayHint(report.master_percents) : '',
+					'master_pay'
 				)}
 				{@render metric(
 					t.ordersTile,
 					String(totals.orders),
 					t.withoutRepair(totals.without_repair),
-					undefined,
+					'orders',
 					t.ordersHint
 				)}
 			</dl>
@@ -89,12 +90,14 @@
 					{#if totals.waiver}{@render metric(
 							t.waivers,
 							formatMoney(totals.waiver),
-							t.waiversHint
+							t.waiversHint,
+							'waiver'
 						)}{/if}
 					{#if totals.buyout}{@render metric(
 							ru.settlement.payout,
 							formatMoney(totals.buyout),
-							t.buyoutHint
+							t.buyoutHint,
+							'buyout'
 						)}{/if}
 				</dl>
 			{/if}
@@ -108,23 +111,27 @@
 				{@render metric(
 					'Повтор неисправности',
 					String(totals.repeat_defects),
-					'без проверки гарантии'
+					'без проверки гарантии',
+					'repeat_defects'
 				)}
 				{#if totals.warranty_cases}
 					{@render metric(
 						'Проверок гарантии',
 						String(totals.warranty_cases),
-						`Подтверждено — ${totals.warranty_covered} · Отклонено — ${totals.warranty_rejected} · Дефект не выявлен — ${totals.warranty_no_fault}`
+						`Подтверждено — ${totals.warranty_covered} · Отклонено — ${totals.warranty_rejected} · Дефект не выявлен — ${totals.warranty_no_fault}`,
+						'warranty_cases'
 					)}
 					{@render metric(
 						'Затраты по гарантии',
 						formatMoney(totals.warranty_costs),
-						'уже включены в затраты'
+						'уже включены в затраты',
+						'warranty_costs'
 					)}
 					{@render metric(
 						'Платные допработы',
 						formatMoney(totals.warranty_extras),
-						'уже включены в выручку'
+						'уже включены в выручку',
+						'warranty_extras'
 					)}
 				{/if}
 			</dl>
@@ -186,23 +193,29 @@
 	{/if}
 </div>
 
-{#snippet metric(label: string, value: string, hint: string, tone?: string, help?: string)}
-	<div class="metric">
+{#snippet metric(
+	label: string,
+	value: string,
+	hint: string,
+	key: keyof ReportTotals,
+	help?: string
+)}
+	<div class="metric" role="group" aria-labelledby="{id}-metric-{key}">
 		<dt>
-			{label}
-			{#if tone === 'profit' && help}<HelpHint title={label} text={help} />{/if}
+			<span id="{id}-metric-{key}">{label}</span>
+			{#if key === 'profit' && help}<HelpHint title={label} text={help} />{/if}
 		</dt>
 		<dd
 			class="value num"
-			class:revenue={tone === 'revenue'}
-			class:costs={tone === 'costs'}
-			class:profit={tone === 'profit'}
+			class:revenue={key === 'revenue'}
+			class:costs={key === 'costs'}
+			class:profit={key === 'profit'}
 		>
 			{value}
 		</dd>
 		<dd class="hint">
 			{hint}
-			{#if tone !== 'profit' && help}<HelpHint title={label} text={help} />{/if}
+			{#if key !== 'profit' && help}<HelpHint title={label} text={help} />{/if}
 		</dd>
 	</div>
 {/snippet}

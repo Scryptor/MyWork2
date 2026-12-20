@@ -56,10 +56,9 @@ test('quick filters and counts follow the server', async ({ page, request }) => 
 	await expect(rowsOf(page, m)).toHaveCount(3);
 	await expect(page).toHaveURL(new RegExp(`chips=${ready}%2C${diag}|chips=${ready},${diag}`));
 
-	const count = Number(await chip(page, 'Готов').locator('.count').textContent());
-	expect(count).toBeGreaterThanOrEqual(1);
+	await expect(chip(page, 'Готов')).toHaveAccessibleName(/^Готов\s*[1-9]\d*$/);
 	// «Выданные» is a sum over the issued statuses and has a number like «В работе».
-	await expect(chip(page, 'Выданные').locator('.count')).toHaveText(/^\d+$/);
+	await expect(chip(page, 'Выданные')).toHaveAccessibleName(/^Выданные\s*\d+$/);
 });
 
 test('filters menu narrows by brand ignoring case', async ({ page, request }) => {

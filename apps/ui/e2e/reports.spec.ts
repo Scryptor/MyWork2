@@ -169,19 +169,21 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		expect(sums.totals.orders).toBe(2);
 
 		const tiles = page.getByRole('group', { name: 'Итоги' });
-		const tile = (name: string) => tiles.getByText(name, { exact: true }).locator('xpath=..');
-		await expect(tile('Выдано заказов')).toContainText('2');
-		await expect(tile('Выдано заказов')).toContainText('без ремонта: 1');
-		await expect(tile('Выручка').locator('.value')).toHaveText(money(140_000));
-		await expect(tile('Выручка')).toContainText('скидки: 100 ₽');
-		await expect(tile('Затраты').locator('.value')).toHaveText(money(30_000));
-		await expect(tile('Прибыль').locator('.value')).toHaveText(money(110_000));
-		await expect(tile('Оплата мастерам').locator('.value')).toHaveText(
-			money(sums.totals.master_pay)
-		);
-		await expect(tile('Оплата мастерам')).toContainText(
+		const metric = (name: string) => tiles.getByRole('group', { name, exact: true });
+		await expect(metric('Выдано заказов').getByRole('definition')).toHaveText([
+			'2',
+			'без ремонта: 1'
+		]);
+		await expect(metric('Выручка').getByRole('definition')).toHaveText([
+			money(140_000),
+			'скидки: 100 ₽'
+		]);
+		await expect(metric('Затраты').getByText(money(30_000), { exact: true })).toBeVisible();
+		await expect(metric('Прибыль').getByText(money(110_000), { exact: true })).toBeVisible();
+		await expect(metric('Оплата мастерам').getByRole('definition')).toHaveText([
+			money(sums.totals.master_pay),
 			`Ставка мастера · ${sums.master_percent} %`
-		);
+		]);
 
 		const table = page.getByRole('table', { name: 'Итоги по группам' });
 		await expect(table.getByRole('row')).toHaveCount(4);

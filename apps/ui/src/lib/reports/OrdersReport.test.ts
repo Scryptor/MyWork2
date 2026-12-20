@@ -72,14 +72,15 @@ describe('OrdersReport', () => {
 				.map((term) => term.textContent?.trim())
 		).toEqual(['Выручка', 'Затраты', 'Прибыль', 'Оплата мастерам', 'Выдано заказов']);
 		expect(within(tiles).getByText(`В среднем ${formatMoney(rub(550))} с заказа`)).toBeVisible();
-		expect(within(tiles).getByText(formatMoney(rub(1400)))).toBeInTheDocument();
-		expect(within(tiles).getByText(`скидки: ${formatMoney(rub(100))}`)).toBeInTheDocument();
-		expect(within(tiles).getByText(formatMoney(rub(300)))).toBeInTheDocument();
-		expect(within(tiles).getByText('расходы и запчасти')).toBeInTheDocument();
-		expect(within(tiles).getByText(formatMoney(rub(1100)))).toBeInTheDocument();
-		expect(within(tiles).getByText('без ремонта: 1')).toBeInTheDocument();
-		expect(within(tiles).getByText(formatMoney(rub(400)))).toBeVisible();
-		expect(within(tiles).getByText('Ставка мастера · 50 %')).toBeVisible();
+		const metric = (name: string) => within(within(tiles).getByRole('group', { name }));
+		expect(metric('Выручка').getByText(formatMoney(rub(1400)))).toBeVisible();
+		expect(metric('Выручка').getByText(`скидки: ${formatMoney(rub(100))}`)).toBeVisible();
+		expect(metric('Затраты').getByText(formatMoney(rub(300)))).toBeVisible();
+		expect(metric('Затраты').getByText('расходы и запчасти')).toBeVisible();
+		expect(metric('Прибыль').getByText(formatMoney(rub(1100)))).toBeVisible();
+		expect(metric('Выдано заказов').getByText('без ремонта: 1')).toBeVisible();
+		expect(metric('Оплата мастерам').getByText(formatMoney(rub(400)))).toBeVisible();
+		expect(metric('Оплата мастерам').getByText('Ставка мастера · 50 %')).toBeVisible();
 		await fireEvent.click(within(tiles).getByRole('button', { name: 'Что такое «Прибыль»' }));
 		expect(within(screen.getByRole('dialog')).getByText(/до оплаты мастерам/i)).toBeVisible();
 	});
