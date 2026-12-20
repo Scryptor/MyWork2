@@ -3,25 +3,6 @@
 use super::super::{keys, secrets};
 
 #[tokio::test]
-async fn revocation_requires_an_independent_login() {
-    let proof = super::super::ssh::HostProof {
-        target: super::super::ssh::SshTarget {
-            ip: std::net::Ipv4Addr::LOCALHOST,
-            port: 0,
-            login: "example".into(),
-        },
-        fingerprint: "SHA256:example".into(),
-    };
-    let key = keys::Credential::ManagedKey(keys::generate().unwrap().to_string());
-    assert!(
-        keys::revoke("example", &proof, &key)
-            .await
-            .unwrap_err()
-            .contains("другой способ")
-    );
-}
-
-#[tokio::test]
 async fn saved_login_uses_the_existing_password_unless_sudo_has_a_separate_one() {
     let original = r#"{"Password":"demo-login"}"#;
     let prior = secrets::decode(original, None).await.unwrap();
@@ -58,10 +39,10 @@ mod remote {
         process::{Command, Stdio},
     };
 
-    fn edit(home: &Path, line: &str, action: &str) -> bool {
+    fn add(home: &Path, line: &str) -> bool {
         let mut command = Command::new("sh")
             .arg("-c")
-            .arg(keys::EDIT_KEYS)
+            .arg(keys::ADD_KEY)
             .env("HOME", home)
             .current_dir(home)
             .stdin(Stdio::piped())
@@ -69,7 +50,7 @@ mod remote {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        writeln!(command.stdin.take().unwrap(), "{action} {line}").unwrap();
+        writeln!(command.stdin.take().unwrap(), "{line}").unwrap();
         command.wait().unwrap().success()
     }
 
@@ -92,14 +73,12 @@ mod remote {
         let initial = format!("# first\nrestrict {}\n", line());
         std::fs::write(&path, &initial).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(edit(temp.path(), &key, "add"));
-        assert!(edit(temp.path(), &key, "add"));
+        assert!(add(temp.path(), &key));
+        assert!(add(temp.path(), &key));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("{initial}{key}\n")
         );
-        assert!(edit(temp.path(), &key, "remove"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
     }
 
     #[test]
@@ -109,8 +88,7 @@ mod remote {
         let initial = format!("command=\"other program\",restrict {key}\n");
         std::fs::write(&path, &initial).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(!edit(temp.path(), &key, "add"));
-        assert!(!edit(temp.path(), &key, "remove"));
+        assert!(!add(temp.path(), &key));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
     }
 
@@ -120,7 +98,7 @@ mod remote {
         let other = temp.path().join("other");
         std::fs::write(&other, "initial").unwrap();
         std::os::unix::fs::symlink(&other, &path).unwrap();
-        assert!(!edit(temp.path(), &line(), "add"));
+        assert!(!add(temp.path(), &line()));
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "initial");
     }
 }

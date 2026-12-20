@@ -213,6 +213,9 @@ it('не позволяет забыть единственный вход по 
 	await click('Управление сервером');
 	await click(forget);
 	expect(await screen.findByRole('alertdialog')).toHaveTextContent(/по IP/);
+	expect(screen.getByRole('alertdialog')).toHaveTextContent(
+		/отдельный ключ MyWork.*~\/\.ssh\/authorized_keys/
+	);
 	await click('Отмена');
 	expect(commands).toEqual([]);
 });

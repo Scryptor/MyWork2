@@ -143,11 +143,6 @@ pub(super) fn public_line(text: &str) -> Result<String, String> {
     Ok(format!("{} MyWork", public.trim_end()))
 }
 
-#[cfg(test)]
-pub async fn managed_public_key(profile: &str, proof: &HostProof) -> Result<String, String> {
-    public_line(&secrets::managed_key(profile, proof, false).await?)
-}
-
 pub async fn enroll(
     profile: &str,
     proof: &HostProof,
@@ -157,8 +152,8 @@ pub async fn enroll(
         return Err("Для настройки нового ключа войдите на этот VPS по паролю.".into());
     }
     let private = secrets::managed_key(profile, proof, true).await?;
-    let request = format!("add {}\n", public_line(&private)?);
-    let output = session.exec(EDIT_KEYS, request.as_bytes()).await?;
+    let request = format!("{}\n", public_line(&private)?);
+    let output = session.exec(ADD_KEY, request.as_bytes()).await?;
     if output.status != 0 {
         return Err(PANEL.into());
     }
@@ -167,35 +162,16 @@ pub async fn enroll(
     Ok(credential)
 }
 
-#[cfg(test)]
-pub async fn revoke(
-    profile: &str,
-    proof: &HostProof,
-    alternative: &Credential,
-) -> Result<(), String> {
-    if alternative.method() == AuthMethod::ManagedKey {
-        return Err("До отзыва ключа подтвердите другой способ входа на VPS.".into());
-    }
-    let public = managed_public_key(profile, proof).await?;
-    let session = ssh::connect(proof, alternative).await?;
-    let request = format!("remove {public}\n");
-    if session.exec(EDIT_KEYS, request.as_bytes()).await?.status != 0 {
-        return Err("Не удалось отозвать ключ. Проверьте список ключей в панели хостинга.".into());
-    }
-    secrets::remove_key(profile, proof).await
-}
-
 // Выполняется только на VPS от имени владельца. Сериализуем параллельные операции на
 // каталоге, не идём по ссылкам и не обходим уже заданные для того же ключа ограничения.
-pub(super) const EDIT_KEYS: &str = r##"python3 -I -c '
-import fcntl, os, re, stat, sys, tempfile
-action, line = sys.stdin.buffer.readline(256).rstrip(b"\n").split(b" ", 1)
-if action not in (b"add", b"remove") or not re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/]{68} MyWork", line):
+pub(super) const ADD_KEY: &str = r##"python3 -I -c '
+import fcntl, os, re, stat, sys
+line = sys.stdin.buffer.readline(256).rstrip(b"\n")
+if not re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/]{68} MyWork", line):
     sys.exit(1)
 os.umask(0o077)
 os.chdir(os.environ["HOME"])
-if action == b"add":
-    os.makedirs(".ssh", mode=0o700, exist_ok=True)
+os.makedirs(".ssh", mode=0o700, exist_ok=True)
 directory = os.open(".ssh", os.O_DIRECTORY | os.O_NOFOLLOW)
 os.fchdir(directory)
 def safe(info):
@@ -205,7 +181,7 @@ if not safe(os.fstat(directory)):
 fcntl.flock(directory, fcntl.LOCK_EX)
 name = "authorized_keys"
 flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_APPEND
-fd = os.open(name, flags | (os.O_CREAT if action == b"add" else 0), 0o600)
+fd = os.open(name, flags | os.O_CREAT, 0o600)
 fcntl.flock(fd, fcntl.LOCK_EX)
 before = os.fstat(fd)
 if not safe(before) or not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > 4194304:
@@ -218,28 +194,13 @@ matching = [row for row in rows if line.split()[1] in row.split() and not row.ls
 def unchanged():
     now = os.lstat(name)
     return os.path.samestat(before, now) and now.st_ctime_ns == before.st_ctime_ns and now.st_size == before.st_size
-if action == b"add":
-    if matching:
-        sys.exit(0 if len(matching) == 1 and matching[0].rstrip(b"\r\n") == line else 1)
-    if not unchanged():
-        sys.exit(1)
-    entry = (b"\n" if data and not data.endswith(b"\n") else b"") + line + b"\n"
-    if os.write(fd, entry) != len(entry):
-        sys.exit(1)
-    os.fsync(fd)
-else:
-    if matching != [line + b"\n"]:
-        sys.exit(1)
-    with tempfile.NamedTemporaryFile(dir=".", delete=False) as tmp:
-        try:
-            tmp.writelines(row for row in rows if row != matching[0])
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            if not unchanged():
-                sys.exit(1)
-            os.replace(tmp.name, name)
-        finally:
-            if os.path.exists(tmp.name):
-                os.unlink(tmp.name)
+if matching:
+    sys.exit(0 if len(matching) == 1 and matching[0].rstrip(b"\r\n") == line else 1)
+if not unchanged():
+    sys.exit(1)
+entry = (b"\n" if data and not data.endswith(b"\n") else b"") + line + b"\n"
+if os.write(fd, entry) != len(entry):
+    sys.exit(1)
+os.fsync(fd)
 os.fsync(directory)
 '"##;
