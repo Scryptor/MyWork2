@@ -1241,6 +1241,7 @@ export const ru = {
 		title: (id: number) => `№ ${id}`,
 		received: (when: string) => `принят ${when}`,
 		loadFailed: 'Не удалось открыть заказ',
+		deletedReadOnly: 'Заказ удалён. Изменить его нельзя.',
 		openCard: 'Открыть карточку',
 		dates: {
 			title: 'Даты заказа',

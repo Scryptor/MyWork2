@@ -345,11 +345,10 @@ impl Core {
 
     async fn locate_order(
         &self,
-        actor: &Actor,
-        id: i64,
+        order: &order::Model,
         create: bool,
     ) -> Result<Option<PathBuf>, CoreError> {
-        let loc = Location::new(&self.get_order_model(actor, id).await?);
+        let loc = Location::new(order);
         let folders = self.work_folders.clone();
         let data = self.data_dir()?.to_owned();
         blocking(move || {
@@ -364,9 +363,8 @@ impl Core {
     /// Программный доступ к файловому менеджеру даёт и возможность записи.
     pub async fn order_folder(&self, actor: &Actor, id: i64) -> Result<PathBuf, CoreError> {
         actor.require(Permission::OrdersEdit)?;
-        self.locate_order(actor, id, true)
-            .await?
-            .ok_or_else(invalid)
+        let order = crate::orders::live_order(&self.db, id).await?;
+        self.locate_order(&order, true).await?.ok_or_else(invalid)
     }
 
     pub async fn order_subfolder(
@@ -387,7 +385,8 @@ impl Core {
     }
 
     pub async fn order_files(&self, actor: &Actor, id: i64) -> Result<Vec<OrderFile>, CoreError> {
-        let Some(root) = self.locate_order(actor, id, false).await? else {
+        let order = self.get_order_model(actor, id).await?;
+        let Some(root) = self.locate_order(&order, false).await? else {
             return Ok(vec![]);
         };
         blocking(move || listing(&root)).await
@@ -399,8 +398,9 @@ impl Core {
         id: i64,
         name: &str,
     ) -> Result<fs::File, CoreError> {
+        let order = self.get_order_model(actor, id).await?;
         let root = self
-            .locate_order(actor, id, false)
+            .locate_order(&order, false)
             .await?
             .ok_or_else(invalid)?;
         let path = checked_child(&root, name, true)?;
@@ -493,8 +493,9 @@ impl Core {
         name: &str,
     ) -> Result<(), CoreError> {
         actor.require(Permission::OrdersEdit)?;
+        let order = crate::orders::live_order(&self.db, id).await?;
         let root = self
-            .locate_order(actor, id, false)
+            .locate_order(&order, false)
             .await?
             .ok_or_else(invalid)?;
         let path = checked_child(&root, name, true)?;

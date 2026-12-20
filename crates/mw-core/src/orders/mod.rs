@@ -42,6 +42,7 @@ pub use summary::{OrderSummary, OrderValueField, StatusCount};
 #[cfg(feature = "testing")]
 pub use types::LegacyWarrantyCase;
 pub(crate) use types::warranty_columns;
+pub(crate) use update::live_order;
 
 pub use types::{
     ClientPartInfo, ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch,

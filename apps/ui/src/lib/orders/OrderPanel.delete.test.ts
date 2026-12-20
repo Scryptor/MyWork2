@@ -11,7 +11,7 @@ import { ApiError } from '#lib/api/client.js';
 import { app } from '#lib/app/context.svelte.js';
 import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
-import { onOrderChanged } from './events.js';
+import { emitOrderChanged, onOrderChanged } from './events.js';
 import { orderPanel } from './panel.svelte.js';
 import { payment, settlement, sums } from './payments.test-helper.js';
 import OrderPanel from './OrderPanel.svelte';
@@ -78,6 +78,39 @@ async function setup(permissions: Permission[] = ['orders_delete'], data: Partia
 	await screen.findByRole('textbox', { name: 'Неисправность' });
 	return server;
 }
+
+function expectReadOnly() {
+	expect(screen.getByRole('textbox', { name: 'Неисправность' })).toBeDisabled();
+	expect(screen.getByRole('radiogroup', { name: 'Статус' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+	expect(screen.getByRole('button', { name: /^Выдать(?: |$)/ })).toBeDisabled();
+	expect(screen.queryByRole('button', { name: 'Добавить фото' })).toBeNull();
+	expect(screen.queryByLabelText('Область для фото')).toBeNull();
+	expect(screen.getByText('Заказ удалён. Изменить его нельзя.')).toBeVisible();
+}
+
+it('удалённый заказ открывается только для чтения', async () => {
+	await setup(['orders_edit', 'orders_delete'], { deleted_at: '2026-12-01T10:00:00' });
+	await userEvent.click(screen.getByRole('button', { name: 'Фото' }));
+	expectReadOnly();
+});
+
+it('закрывает правку, когда заказ удалил коллега', async () => {
+	const server = await setup(['orders_edit', 'orders_delete']);
+	expect(screen.getByRole('textbox', { name: 'Неисправность' })).toBeEnabled();
+	expect(screen.getByRole('button', { name: /^Выдать(?: |$)/ })).toBeEnabled();
+	await userEvent.click(screen.getByRole('button', { name: 'Фото' }));
+	expect(screen.getByRole('button', { name: 'Добавить фото' })).toBeEnabled();
+	server.order = {
+		...server.order,
+		deleted_at: '2026-12-01T10:00:00',
+		version: server.order.version + 1
+	};
+	emitOrderChanged(server.order);
+	await waitFor(expectReadOnly);
+});
 
 async function openDelete() {
 	await userEvent.click(screen.getByRole('button', { name: 'Удалить' }));

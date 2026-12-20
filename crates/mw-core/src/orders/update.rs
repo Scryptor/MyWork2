@@ -65,6 +65,18 @@ pub(super) async fn load(conn: &impl ConnectionTrait, id: i64) -> Result<order::
         .ok_or(CoreError::NotFound { entity: ENTITY, id })
 }
 
+/// Вложения и рабочая папка удалённого заказа доступны только для чтения.
+pub(crate) async fn live_order(
+    conn: &impl ConnectionTrait,
+    id: i64,
+) -> Result<order::Model, CoreError> {
+    let order = load(conn, id).await?;
+    if order.deleted_at.is_some() {
+        return Err(deleted_error());
+    }
+    Ok(order)
+}
+
 /// Накопитель различий: поле, русское название, было, стало.
 #[derive(Default)]
 struct Diff {

@@ -123,7 +123,7 @@
 	const order = $derived(editor?.order ?? null);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
-	const canEditDates = $derived(canEdit && app.can('order_dates_edit') && !order?.deleted_at);
+	const canEditDates = $derived(canEdit && app.can('order_dates_edit'));
 	const menu = $derived([
 		...orderActions.menuItems,
 		...(display.narrow ? orderActions.deleteMenuItems : [])
@@ -450,17 +450,10 @@
 			onflashend={(f) => ed.endFlash(f)}
 		>
 			{#snippet checklist()}
-				{#if media}<ChecklistButton
-						editor={ed}
-						{media}
-						readonly={!canEdit || !!ed.order.deleted_at}
-					/>{/if}
+				{#if media}<ChecklistButton editor={ed} {media} readonly={!canEdit} />{/if}
 			{/snippet}
 			{#snippet comments()}
-				<OrderComments
-					orderId={ed.order.id}
-					canPost={canEdit && !ed.order.deleted_at && id === ed.order.id}
-				/>
+				<OrderComments orderId={ed.order.id} canPost={canEdit && id === ed.order.id} />
 			{/snippet}
 		</OrderFields>
 		{#if !display.cardColumns}{@render partsCard(ed)}{/if}
@@ -723,6 +716,9 @@
 		>
 			<div class="scroll" bind:this={scrollArea} onfocusin={revealTextArea}>
 				<div class="frame body">
+					{#if editor.order.deleted_at}
+						<div class="deleted-notice"><Callout tone="warning">{t.deletedReadOnly}</Callout></div>
+					{/if}
 					<div class="layout" class:columns={display.cardColumns}>
 						<TabPane value="order" bare={display.cardColumns}>
 							<div class="fields">
@@ -809,6 +805,9 @@
 	}
 	.body {
 		padding-block: var(--gutter) var(--space-8);
+	}
+	.deleted-notice {
+		margin-block-end: var(--gutter);
 	}
 	.head {
 		flex: none;

@@ -233,12 +233,12 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Не менять:** `MobileTarget::check` — он намеренно отвечает «не найден», чтобы телефон получил 401. Порядок записи файла и журнала — задача 11.7, копии проверки в других командах заказа и склада — 12.6.
 
-- [ ] Тесты сервера, `cores()`: `crates/mw-core/tests/attachments.rs`, `deleted_order_attachments_are_read_only` — добавление, удаление и подпись → `id`/`deleted`, строка и файл на месте, `list_order_attachments` работает. `crates/mw-core/tests/order_folders.rs`, `deleted_order_folder_is_read_only` — `start_order_file`, `create_order_directory`, `delete_order_file`, `order_folder` → `id`/`deleted`, `order_files` и `read_order_file` работают.
-- [ ] Тесты `apps/ui/src/lib/orders/OrderPanel.delete.test.ts`: «удалённый заказ открывается только для чтения» — «Неисправность», статус и «Выдать» недоступны, кнопок фото нет, пометка видна; «закрывает правку, когда заказ удалил коллега» — то же после `emitOrderChanged` с `deleted_at` и новой версией.
-- [ ] Исправление сервера.
-- [ ] Исправление интерфейса.
-- [ ] Проверки: `cargo test -p mw-core --test attachments --test attachments_upload --test order_folders --test mobile`, `cargo test -p mw-api --test attachments --test mobile`, `npx vitest run src/lib/orders`, `npm run check`.
-- [ ] Коммит: `Закрыть правку и вложения удалённого заказа`
+- [x] Тесты сервера, `cores()`: `crates/mw-core/tests/attachments.rs`, `deleted_order_attachments_are_read_only` — добавление, удаление и подпись → `id`/`deleted`, строка и файл на месте, `list_order_attachments` работает. `crates/mw-core/tests/order_folders.rs`, `deleted_order_folder_is_read_only` — `start_order_file`, `create_order_directory`, `delete_order_file`, `order_folder` → `id`/`deleted`, `order_files` и `read_order_file` работают.
+- [x] Тесты `apps/ui/src/lib/orders/OrderPanel.delete.test.ts`: «удалённый заказ открывается только для чтения» — «Неисправность», статус и «Выдать» недоступны, кнопок фото нет, пометка видна; «закрывает правку, когда заказ удалил коллега» — то же после `emitOrderChanged` с `deleted_at` и новой версией.
+- [x] Исправление сервера.
+- [x] Исправление интерфейса.
+- [x] Проверки: `cargo test -p mw-core --test attachments --test attachments_upload --test order_folders --test mobile`, `cargo test -p mw-api --test attachments --test mobile`, `npx vitest run src/lib/orders`, `npm run check`.
+- [x] Коммит: `Закрыть правку и вложения удалённого заказа`
 
 **Готово, когда** удалённый заказ можно прочитать и увидеть, что он удалён, но нельзя изменить ни в карточке, ни прямым запросом.
 

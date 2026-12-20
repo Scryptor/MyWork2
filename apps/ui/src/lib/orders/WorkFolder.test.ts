@@ -164,6 +164,36 @@ it('отмена активной передачи прерывает запро
 	expect(toast.items).toHaveLength(0);
 });
 
+it('оставляет файлы удалённого ремонта доступными для скачивания при переходах по папкам', async () => {
+	mockIPC(() => ({ mode: 'local' }));
+	const deleted = order(7, { client_id: 9, deleted_at: '2026-12-01T10:00:00' });
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url: string) => {
+			if (url === '/api/v1/clients/9/folders') return Response.json([8, 7, 6]);
+			if (url.endsWith('/files'))
+				return Response.json([{ name: 'ROM.bin', size: 3, directory: false }]);
+			if (url === '/api/v1/orders/8') return Response.json(order(8, { client_id: 9 }));
+			if (url === '/api/v1/orders/6') return Response.json({ ...deleted, id: 6 });
+			return Response.json([]);
+		})
+	);
+	render(WorkFolder, { kind: 'order', id: 7, order: deleted }, { wrapper: Tooltip.Provider });
+	await userEvent.click(screen.getByRole('button', { name: 'Открыть папку заказа' }));
+	const tree = within(await screen.findByRole('navigation', { name: 'Папки заказов' }));
+	const readOnly = async () => {
+		expect(await screen.findByRole('button', { name: 'Скачать: ROM.bin' })).toBeVisible();
+		expect(
+			screen.queryByRole('button', { name: /Добавить файл|^Удалить|Открыть в файловом менеджере/ })
+		).toBeNull();
+	};
+	await readOnly();
+	await userEvent.click(await tree.findByRole('button', { name: 'Заказ № 8' }));
+	expect(await screen.findByRole('button', { name: 'Открыть в файловом менеджере' })).toBeVisible();
+	await userEvent.click(await tree.findByRole('button', { name: 'Заказ № 6' }));
+	await readOnly();
+});
+
 it('отмечает исходный заказ даже после перехода к другому ремонту и его подпапке', async () => {
 	vi.stubGlobal(
 		'fetch',

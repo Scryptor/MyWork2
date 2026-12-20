@@ -388,6 +388,7 @@
 		{#if editor}
 			{@const ed = editor}
 			{#key ed}
+				{#if ed.order.deleted_at}<Callout tone="warning">{t.deletedReadOnly}</Callout>{/if}
 				{#if parts && orderActions.reviewParts}
 					<OrderParts
 						{parts}
@@ -420,16 +421,12 @@
 					onwarranty={(e) => void openCard(e, true)}
 				>
 					{#snippet checklist()}
-						{#if media}<ChecklistButton
-								editor={ed}
-								{media}
-								readonly={!canEdit || !!ed.order.deleted_at}
-							/>{/if}
+						{#if media}<ChecklistButton editor={ed} {media} readonly={!canEdit} />{/if}
 					{/snippet}
 					{#snippet comments()}
 						<OrderComments
 							orderId={ed.order.id}
-							canPost={canEdit && !ed.order.deleted_at && orderPanel.id === ed.order.id}
+							canPost={canEdit && orderPanel.id === ed.order.id}
 						/>
 					{/snippet}
 				</OrderFields>

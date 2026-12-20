@@ -104,7 +104,6 @@ export class OrderActions {
 			editor !== null &&
 			editor === this.#review &&
 			this.status?.kind === 'ready' &&
-			!editor.order.deleted_at &&
 			this.canEdit &&
 			app.can('stock_view')
 		);
@@ -152,16 +151,10 @@ export class OrderActions {
 		return this.editor?.order.settlement?.kind === 'buyout';
 	}
 	get canEdit(): boolean {
-		return app.can('orders_edit');
+		return app.can('orders_edit') && !this.editor?.order.deleted_at;
 	}
 	get canAcceptWarranty(): boolean {
-		return (
-			this.issued &&
-			!this.boughtOut &&
-			this.canEdit &&
-			app.can('orders_create') &&
-			!this.editor?.order.deleted_at
-		);
+		return this.issued && !this.boughtOut && this.canEdit && app.can('orders_create');
 	}
 	get pendingWarranty(): boolean {
 		return this.editor?.order.device?.warranty_state === 'pending';

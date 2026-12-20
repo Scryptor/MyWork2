@@ -48,15 +48,20 @@
 	const source = untrack(() => (kind === 'order' ? id : order?.id));
 	const customer = untrack(() => (kind === 'client' ? id : order?.client_id));
 	const canBrowse = $derived(customer !== undefined && app.can('clients_view'));
-	const editable = $derived(app.can('orders_edit'));
 	const customerName = $derived(client ? displayName(client.full_name) : '');
 	let local = $state(false);
 	let ids = $state.raw<number[]>([]);
 	let pending = $state(false);
 	let error = $state('');
-	let device = $state('');
 	let active = $state<number | null>(untrack(() => (kind === 'order' ? id : null)));
 	let folder = $state.raw<OrderFolder | null>(null);
+	let linked = $state.raw<Order | null>(null);
+	let loadingOrder = $state(false);
+	const selectedOrder = $derived(
+		order?.id === active ? order : linked?.id === active ? linked : null
+	);
+	const device = $derived(selectedOrder ? deviceOf(selectedOrder) : '');
+	const editable = $derived(app.can('orders_edit') && !loadingOrder && !selectedOrder?.deleted_at);
 	let path = $state('');
 	const title = $derived(active === null ? t.clientTitle(customer ?? id) : t.orderTitle(active));
 	const directories = $derived(
@@ -77,7 +82,7 @@
 
 	onMount(() => {
 		if (canBrowse) void loadOrders();
-		if (isTauri() && editable) {
+		if (isTauri() && app.can('orders_edit')) {
 			void status()
 				.then((net) => {
 					local = net.mode === 'local' || net.mode === 'host';
@@ -114,22 +119,26 @@
 	}
 	$effect(() => {
 		const selected = active;
+		linked = null;
+		loadingOrder = false;
 		if (selected === null) {
 			folder = null;
-			device = '';
 			return;
 		}
 		const current = untrack(() => openOrderFiles(selected));
 		folder = current;
 		const shown = untrack(() => order);
 		const controller = new AbortController();
-		device = shown?.id === selected ? deviceOf(shown) : '';
 		if (shown?.id !== selected) {
+			loadingOrder = true;
 			void getOrder(selected, controller.signal)
 				.then((result) => {
-					if (!controller.signal.aborted && result.id === selected) device = deviceOf(result);
+					if (!controller.signal.aborted && result.id === selected) linked = result;
 				})
-				.catch(() => {});
+				.catch(() => {})
+				.finally(() => {
+					if (!controller.signal.aborted) loadingOrder = false;
+				});
 		}
 		return () => {
 			controller.abort();

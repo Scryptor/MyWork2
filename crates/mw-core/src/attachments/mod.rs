@@ -299,6 +299,9 @@ impl Core {
             .filter(|m| m.kind != LOGO_KIND)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
         require_edit(actor, &current)?;
+        if let Some(order_id) = current.order_id {
+            crate::orders::live_order(&tx, order_id).await?;
+        }
         if caption.chars().count() > MAX_CAPTION_CHARS {
             return Err(CoreError::Validation(vec![FieldError::new(
                 "caption", "too_long",
@@ -350,6 +353,9 @@ impl Core {
             .filter(|m| m.kind != LOGO_KIND)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
         require_edit(actor, &current)?;
+        if let Some(order_id) = current.order_id {
+            crate::orders::live_order(&tx, order_id).await?;
+        }
         if let Some(order_id) = current.order_id
             && kind_of(&current) == AttachmentKind::Photo
         {
@@ -507,16 +513,7 @@ impl Core {
     ) -> Result<Attachment, CoreError> {
         actor.require(Permission::OrdersEdit)?;
         let data_dir = self.data_dir()?.to_path_buf();
-        if mw_db::entity::order::Entity::find_by_id(order_id)
-            .one(&self.db)
-            .await?
-            .is_none()
-        {
-            return Err(CoreError::NotFound {
-                entity: "заказ",
-                id: order_id,
-            });
-        }
+        crate::orders::live_order(&self.db, order_id).await?;
         let written = prepare_and_write(
             &self.photo_gate,
             data_dir.clone(),
@@ -551,6 +548,8 @@ impl Core {
         order_id: i64,
         written: Written,
     ) -> Result<attachment::Model, CoreError> {
+        // Пока файл записывался, заказ могли удалить на другом рабочем месте.
+        crate::orders::live_order(tx, order_id).await?;
         let active = written.into_active(Some(order_id), None, self.now());
         self.insert_attachment(tx, actor, active).await
     }

@@ -7,6 +7,46 @@ use mw_core::{CoreError, OrderPatch};
 use std::fs;
 
 #[tokio::test]
+async fn deleted_order_folder_is_read_only() -> Result<(), CoreError> {
+    use std::io::Read;
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = t.core.clone().with_attachments_dir(dir.path().into());
+        let a = &admin();
+        let order = core.create_order(a, sample_new_order()).await?;
+        let root = core.order_folder(a, order.id).await?;
+        fs::write(root.join("плата.bin"), b"original").unwrap();
+        core.delete_order(a, order.id, order.version).await?;
+        let deleted = &[("id", "deleted")];
+        assert_validation(
+            core.start_order_file(a, order.id, "новый.bin")
+                .await
+                .map(|_| ()),
+            deleted,
+        );
+        assert_validation(
+            core.create_order_directory(a, order.id, "Схемы").await,
+            deleted,
+        );
+        assert_validation(
+            core.delete_order_file(a, order.id, "плата.bin").await,
+            deleted,
+        );
+        assert_validation(core.order_folder(a, order.id).await, deleted);
+        let files = core.order_files(a, order.id).await?;
+        assert_eq!(files.len(), 1, "{}", t.label);
+        assert_eq!(files[0].name, "плата.bin");
+        let mut bytes = vec![];
+        core.read_order_file(a, order.id, &files[0].name)
+            .await?
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"original");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn working_folder_follows_the_order_and_keeps_large_originals() -> Result<(), CoreError> {
     for t in cores().await {
         let dir = tempfile::tempdir().unwrap();

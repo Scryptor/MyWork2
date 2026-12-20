@@ -66,6 +66,47 @@ async fn imported(core: Core, dir: &Path) -> Core {
 }
 
 #[tokio::test]
+async fn deleted_order_attachments_are_read_only() -> Result<(), CoreError> {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = t.core.clone().with_attachments_dir(dir.path().into());
+        let a = &admin();
+        let order = core.create_order(a, sample_new_order()).await?;
+        let photo = core
+            .add_order_attachment(a, order.id, "1.jpg", jpeg_bytes(30, 30))
+            .await?;
+        let original = core
+            .attachment_file(a, photo.id, AttachmentVariant::Full)
+            .await?;
+        let saved = std::fs::read(&original.path).unwrap();
+        core.delete_order(a, order.id, order.version).await?;
+        assert_validation(
+            core.add_order_attachment(a, order.id, "2.jpg", jpeg_bytes(20, 20))
+                .await,
+            &[("id", "deleted")],
+        );
+        assert_validation(
+            core.update_attachment_caption(a, photo.id, "Новая подпись".into())
+                .await,
+            &[("id", "deleted")],
+        );
+        assert_validation(
+            core.delete_attachment(a, photo.id).await,
+            &[("id", "deleted")],
+        );
+        let listed = core.list_order_attachments(a, order.id).await?;
+        assert_eq!(listed.len(), 1, "{}", t.label);
+        assert_eq!(listed[0].id, photo.id);
+        assert_eq!(listed[0].caption, photo.caption);
+        let full = core
+            .attachment_file(a, photo.id, AttachmentVariant::Full)
+            .await?;
+        assert_eq!(std::fs::read(full.path).unwrap(), saved);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn legacy_client_files_become_attachments() -> Result<(), CoreError> {
     for t in cores().await {
         let dir = tempfile::tempdir().unwrap();
