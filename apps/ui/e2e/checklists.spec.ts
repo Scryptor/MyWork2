@@ -716,8 +716,11 @@ test('новый разъём сохраняется как шаблон тол�
 });
 
 test('после «Изменить только в заказе» добавление разъёма не включает автосохранение', async ({
-	page
+	page,
+	browserName
 }) => {
+	// Три открытия осмотра в одном черновике. На CI WebKit может ждать стабильности кнопок больше секунды за клик.
+	if (browserName === 'webkit' && process.env.CI) test.setTimeout(60_000);
 	await page.goto('/orders');
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
