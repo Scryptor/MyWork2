@@ -242,12 +242,15 @@
 	async function save(t: ChecklistTemplate) {
 		if (busy || discard || !editing) return;
 		const value = copyId ? { ...t, ...copyTemplate(t, copyId) } : t;
+		if (local) {
+			onselect?.(value, 'local');
+			return;
+		}
 		const reset = settings && builtins.some((standard) => sameValue(standard, value));
-		if (local || (await store(value.id, reset ? null : value))) {
+		if (await store(value.id, reset ? null : value)) {
 			editing = null;
 			query = '';
-			if (local) onselect?.(value, 'local');
-			else if (!settings) onselect?.(value, 'published');
+			if (!settings) onselect?.(value, 'published');
 		}
 	}
 	async function confirmRemoval() {

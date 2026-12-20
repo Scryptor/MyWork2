@@ -32,6 +32,18 @@ function rows(items: ChecklistItem[], readonly = false) {
 	return { sheet, onchange, onposition, view };
 }
 const button = (name: string) => screen.getByRole('button', { name });
+it('поле примечания остаётся при стирании текста у исправного пункта', async () => {
+	const { view, sheet, onchange } = rows([item('power')]);
+	await view.rerender({ sheet: mark(sheet, 'power', 'ok', 'Кабель') });
+	const note = screen.getByRole('textbox');
+	const user = userEvent.setup();
+	await user.clear(note);
+	await view.rerender({ sheet: onchange.mock.calls[0]![0] });
+	expect(note).toBeInTheDocument();
+	expect(note).toHaveFocus();
+	await user.keyboard('Блок');
+	expect(onchange.mock.calls.at(-1)![0].results[0]?.note).toBe('Блок');
+});
 async function open(name = 'Добавить разъём') {
 	await fireEvent.click(button(name));
 	return within(await screen.findByRole('dialog'));

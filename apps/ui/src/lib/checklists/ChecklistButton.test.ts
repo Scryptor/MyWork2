@@ -12,7 +12,7 @@ import { isMac } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
 import ChecklistButton from './ChecklistButton.svelte';
 import ChecklistWizard from './ChecklistWizard.svelte';
-import { blank, mark } from './inspection.js';
+import { blank, mark, ChecklistConflict } from './inspection.js';
 import { builtins } from './catalog.js';
 
 const beforeNavigate = vi.hoisted(() => vi.fn());
@@ -236,7 +236,89 @@ it('удаление проверенного гнезда требует под
 	expect(dialog).toHaveTextContent('Дефект');
 	expect(dialog).toHaveTextContent('Люфт');
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
-	expect(screen.getByRole('textbox')).toHaveValue('Люфт');
+	const positions = screen.getByRole('dialog', { name: 'Расположение разъёмов' });
+	const ports = within(positions).getByRole('list', { name: 'Разъёмы в чек-листе' });
+	expect(within(ports).getAllByRole('button', { name: /USB-C · слева [12]/ })).toHaveLength(2);
+	await click('Применить');
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Изменить' })
+	);
+	expect(screen.queryByRole('dialog', { name: 'Расположение разъёмов' })).toBeNull();
+	expect(screen.queryByDisplayValue('Люфт')).toBeNull();
+	expect(screen.getByRole('group', { name: 'USB-C · слева 1' })).toHaveFocus();
+});
+
+it('отмена сброса отметок сохраняет изменение состава только в заказе', async () => {
+	show(
+		mark(
+			blank({ ...basePort, items: [port, { ...port, key: 'two', label: 'HDMI', icon: 'hdmi' }] }),
+			'one',
+			'ok',
+			'Тест'
+		)
+	);
+	await click('Чек-лист');
+	await click('Шаблоны');
+	await click('Изменить только в заказе');
+	await click('Убрать USB-C');
+	await click('Применить к заказу');
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отмена' })
+	);
+	expect(screen.getByRole('button', { name: 'Убрать HDMI' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Убрать USB-C' })).toBeNull();
+	await click('Применить к заказу');
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Заменить' })
+	);
+	expect(screen.getByRole('group', { name: 'HDMI' })).toBeVisible();
+});
+
+it.each([
+	{ present: true, slow: true },
+	{ present: true, slow: false },
+	{ present: false, slow: false }
+])('конфликт при удалении чек-листа %j', async ({ present, slow }) => {
+	const checklist = mark(blank(basePort), 'one', 'ok');
+	const current = order(7, {
+		version: 3,
+		checklist: present ? mark(checklist, 'one', 'defect', 'Люфт') : null
+	});
+	const pending = Promise.withResolvers<void>();
+	const conflict = new ChecklistConflict(current);
+	const onsave = vi.fn();
+	if (slow) onsave.mockReturnValueOnce(pending.promise);
+	else onsave.mockRejectedValueOnce(conflict);
+	const onclose = vi.fn();
+	render(
+		ChecklistWizard,
+		{
+			order: order(7, { checklist }),
+			media: mediaForTest(),
+			deviceType: 'Ноутбук',
+			brand: 'Тест',
+			model: 'А',
+			readonly: false,
+			onsave,
+			onclose
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await click('Итоги');
+	await click('Убрать чек-лист');
+	await fireEvent.click(
+		within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Убрать' })
+	);
+	if (slow) pending.reject(conflict);
+	if (present) {
+		const dialog = await screen.findByRole('alertdialog');
+		expect(dialog).toHaveTextContent('Если продолжить, эта проверка будет удалена.');
+		expect(within(dialog).queryByRole('button', { name: 'Заменить моими' })).toBeNull();
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Убрать' }));
+		expect(onsave).toHaveBeenNthCalledWith(2, 'intake', null, 3);
+	} else expect(onsave).toHaveBeenCalledOnce();
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(onclose).toHaveBeenCalledOnce();
 });
 
 it('сохранение как нового шаблона из заказа оставляет дефект на прежнем гнезде', async () => {

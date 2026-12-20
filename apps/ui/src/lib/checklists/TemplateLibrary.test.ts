@@ -18,6 +18,10 @@ const beforeNavigate = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ beforeNavigate }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { can } }));
 vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn(async () => []) }));
+vi.mock('#lib/api/catalogs.js', () => ({
+	listDictionary: vi.fn(async () => []),
+	dictionaryUsage: vi.fn()
+}));
 vi.mock('#lib/api/checklists.js', () => ({
 	loadTemplates: vi.fn(),
 	saveTemplates: vi.fn(),

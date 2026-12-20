@@ -4,12 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
 import type { ChecklistTemplate } from '$api/ChecklistTemplate';
 import { display } from '#lib/design/prefs.svelte.js';
+import { orderValues } from '#lib/api/orders.js';
 import { builtins, catalog } from './catalog.js';
 import { portPositions } from './positions.js';
 import TemplateEditor from './TemplateEditor.svelte';
 import CheckIcon from './CheckIcon.svelte';
 
 vi.mock('#lib/api/orders.js', () => ({ orderValues: vi.fn(async () => []) }));
+const listDictionary = vi.hoisted(() =>
+	vi.fn(async (kind: string) => [{ id: 1, value: kind === 'brand' ? 'Орион' : 'Смартфон' }])
+);
+vi.mock('#lib/api/catalogs.js', () => ({ listDictionary, dictionaryUsage: vi.fn() }));
 
 beforeAll(() => {
 	Element.prototype.scrollIntoView ??= () => {};
@@ -253,6 +258,72 @@ it('сохраняет встроенный шаблон без привязки
 
 const x550 = { device_type: 'Ноутбук', brand: 'Lenovo', model: 'X550' };
 const x560 = { ...x550, model: 'X560' };
+
+it('показывает справочники типов и брендов при пустой истории заказов', async () => {
+	listDictionary.mockClear();
+	linkedEditor();
+	const user = userEvent.setup();
+	for (const [name, value] of [
+		[/Тип устройства/, 'Смартфон'],
+		[/Бренд/, 'Орион']
+	] as const) {
+		const field = screen.getByRole('combobox', { name });
+		await user.clear(field);
+		await user.type(field, value.slice(0, 2));
+		const option = await screen.findByRole('option', { hidden: true });
+		expect(option).toHaveTextContent(value);
+		await user.click(option);
+		expect(field).toHaveValue(value);
+	}
+	expect(listDictionary).toHaveBeenCalledTimes(2);
+});
+
+it('при отказе справочника сохраняет свой текст', async () => {
+	listDictionary.mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error());
+	const save = linkedEditor();
+	await fireEvent.input(screen.getByRole('combobox', { name: /Бренд/ }), {
+		target: { value: 'Орион' }
+	});
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(save.mock.calls[0]![0].device?.brand).toBe('Орион');
+});
+
+it('прежние подсказки видны до следующего ответа на ввод', async () => {
+	vi.mocked(orderValues).mockImplementation(async (key, q) =>
+		key === 'brand' && q === 'Le' ? ['Lenovo'] : []
+	);
+	try {
+		linkedEditor();
+		const user = userEvent.setup();
+		const field = screen.getByRole('combobox', { name: /Бренд/ });
+		await user.clear(field);
+		await user.type(field, 'Le');
+		expect(await screen.findByRole('option', { hidden: true })).toHaveTextContent('Lenovo');
+		await user.keyboard('n');
+		expect(field).toHaveValue('Len');
+		expect(screen.getByRole('option', { hidden: true })).toHaveTextContent('Lenovo');
+	} finally {
+		vi.mocked(orderValues).mockResolvedValue([]);
+	}
+});
+
+it('объясняет недоступность добавления копии длинного разъёма', async () => {
+	const label = 'А'.repeat(31) + ' · слева';
+	editor({
+		id: 'mine',
+		name: 'Порты',
+		items: [{ key: 'one', label, icon: 'usb-c', group: 'Разъёмы' }]
+	});
+	await click('Копировать ' + label);
+	const dialog = within(await screen.findByRole('dialog'));
+	const add = dialog.getByRole('button', { name: 'Добавить' });
+	expect(add).toBeDisabled();
+	expect(dialog.getByText(/Сократите название пункта/)).toBeVisible();
+	await fireEvent.input(dialog.getByLabelText('Название пункта'), {
+		target: { value: 'А'.repeat(30) }
+	});
+	expect(add).toBeEnabled();
+});
 function linkedEditor(other_devices?: ChecklistTemplate['other_devices']) {
 	const onsave = vi.fn<(t: ChecklistTemplate) => void>();
 	render(

@@ -11,7 +11,7 @@
 	import { catalog, groupName } from './catalog.js';
 	import CheckIcon from './CheckIcon.svelte';
 	import CheckIconPalette, { iconLabel } from './CheckIconPalette.svelte';
-	import { duplicateCheck, hasPosition, portName, isPort } from './positions.js';
+	import { duplicateCheck, hasPosition, portName, isPort, positionError } from './positions.js';
 
 	let {
 		item,
@@ -77,7 +77,9 @@
 			maxlength={40 - suffix.length}
 			bind:value={label}
 			placeholder="Например, USB-C справа"
-			error={duplicate ? 'В разделе уже есть такой пункт' : undefined}
+			error={duplicate
+				? 'В разделе уже есть такой пункт'
+				: positionError([candidate], []) || undefined}
 			hint={suffix ? 'В чек-листе — ' + candidate.label : undefined}
 			onenter={apply}
 		/>

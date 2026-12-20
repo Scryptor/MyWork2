@@ -11,11 +11,13 @@
 	import type { ChecklistOutline } from '$api/ChecklistOutline';
 	import type { ChecklistDevice } from '$api/ChecklistDevice';
 	import { orderValues } from '#lib/api/orders.js';
+	import { dictionaryUsage, listDictionary } from '#lib/api/catalogs.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { normalizeSearch } from '#lib/format/search.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { newDraftKey } from '#lib/intake/draft.js';
+	import { mergeSuggestions, newDraftKey } from '#lib/intake/draft.js';
+	import { loadDictionaries } from '#lib/intake/ranking.js';
 	import { sameValue } from '#lib/orders/merge.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -122,18 +124,38 @@
 		);
 	}
 
+	let dictionaries = $state.raw<Partial<Record<keyof ChecklistDevice, string[]>>>({});
+	let requested = false;
+	$effect(() => {
+		if (!settings || !linked || standard || requested) return;
+		requested = true;
+		void loadDictionaries(
+			['device_type', 'brand'] as const,
+			[],
+			{ list: (kind) => listDictionary(kind), usage: dictionaryUsage },
+			(lists) => (dictionaries = lists)
+		);
+	});
+
 	function suggestions(key: keyof ChecklistDevice) {
-		let choices = $state.raw<{ value: string }[]>([]);
+		let history = $state.raw<string[]>([]);
+		let previousBrand: string | undefined;
+		const choices = $derived(
+			mergeSuggestions(dictionaries[key] ?? [], history).map((value) => ({ value }))
+		);
 		$effect(() => {
 			if (!settings || !linked || standard) return;
 			const query = device[key].trim();
 			const brand = key === 'model' ? device.brand.trim() || undefined : undefined;
 			const controller = new AbortController();
-			choices = [];
+			if (previousBrand !== brand) {
+				previousBrand = brand;
+				history = [];
+			}
 			const timer = setTimeout(() => {
 				orderValues(key, query, brand, controller.signal).then(
 					(values) => {
-						if (!controller.signal.aborted) choices = values.map((value) => ({ value }));
+						if (!controller.signal.aborted) history = values;
 					},
 					() => {}
 				);

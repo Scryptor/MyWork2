@@ -295,10 +295,10 @@
 		error = '';
 	}
 	function select(t: ChecklistTemplate, action: TemplateAction = 'library') {
+		if (confirm) return;
 		const positioning = action === 'position';
 		const opener = port;
-		port = null;
-		showTemplates = false;
+		if (action === 'library' || action === 'published') showTemplates = false;
 		// В черновике выдачи ещё нет. Новая форма сразу становится источником
 		// последующих правок и сохранения при приёме.
 		const next = changeTemplate(
@@ -307,6 +307,8 @@
 			action === 'published' && !order ? 'publishDraft' : action
 		);
 		function apply() {
+			port = null;
+			showTemplates = false;
 			update(next, action);
 			step = 0;
 			if (opener) {
@@ -418,6 +420,10 @@
 		} catch (e) {
 			if (e instanceof ChecklistConflict) {
 				const remote = stage === 'intake' ? e.current.checklist : e.current.outgoing_checklist;
+				if (remove && !remote) {
+					onclose();
+					return;
+				}
 				const details = remote
 					? 'Сейчас в заказе отмечено ' +
 						remote.results.length +
@@ -431,8 +437,12 @@
 					: 'Проверка удалена.';
 				confirm = {
 					title: e.message,
-					description: details + ' Если продолжить, ваши данные заменят эту проверку целиком.',
-					label: 'Заменить моими',
+					description:
+						details +
+						(remove
+							? ' Если продолжить, эта проверка будет удалена.'
+							: ' Если продолжить, ваши данные заменят эту проверку целиком.'),
+					label: remove ? 'Убрать' : 'Заменить моими',
 					run: () => void save(print, remove, e.current.version)
 				};
 				return;
@@ -826,6 +836,8 @@
 			const run = question.run;
 			confirm = null;
 			run();
+			// Закрыли сами. Отложенное закрытие диалога может скрыть следующий вопрос о конфликте.
+			return false;
 		}}
 	>
 		{#snippet details()}

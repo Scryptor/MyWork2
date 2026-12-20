@@ -301,7 +301,10 @@
 							placeholder={answer.status === 'defect'
 								? 'Опишите дефект и его расположение'
 								: 'Примечание для клиента'}
-							oninput={(text) => onchange(mark(sheet, item.key, answer.status, text))}
+							oninput={(text) => {
+								writing = item.key;
+								onchange(mark(sheet, item.key, answer.status, text));
+							}}
 						/>
 					</div>
 				{/if}
