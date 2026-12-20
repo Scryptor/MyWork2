@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequest, type APIRequestContext, type Page } from '@playwright/test';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { OrderPage } from '$api/OrderPage';
 import type { StockItem } from '$api/StockItem';
@@ -144,20 +144,24 @@ test('список склада показывает изменение оста
 	await expect(filter).toHaveValue(name);
 });
 
-test('Открытая карточка видит связанную гарантию и убирает жалобу после смены клиента на другом компьютере', async ({
-	page,
-	request,
-	playwright
-}) => {
+async function otherWorkplace(request: APIRequestContext, factory: APIRequest) {
 	const login = await request.post('/api/v1/auth/login', {
 		data: { login: E2E_ADMIN_LOGIN, password: E2E_ADMIN_PASSWORD, device_label: 'Приёмщик' }
 	});
 	await expect(login).toBeOK();
 	const { token }: LoginResponse = await login.json();
-	const other = await playwright.request.newContext({
+	return factory.newContext({
 		baseURL: origin,
 		extraHTTPHeaders: { Authorization: `Bearer ${token}` }
 	});
+}
+
+test('Открытая карточка видит связанную гарантию и убирает жалобу после смены клиента на другом компьютере', async ({
+	page,
+	request,
+	playwright
+}) => {
+	const other = await otherWorkplace(request, playwright.request);
 	try {
 		const parent = await createOrder(other, { model: uniq('Замена'), master: uniq('Сотрудник') });
 		const first = await issueOnCredit(
@@ -182,6 +186,34 @@ test('Открытая карточка видит связанную гаран
 		await expect(history).toContainText('Гарантийных случаев не было');
 		await expect(history).not.toContainText(message);
 		await expect(history.getByRole('link', { name: `№ ${child.id}` })).toHaveCount(0);
+	} finally {
+		await other.dispose();
+	}
+});
+
+test('комментарий с другого рабочего места появляется в карточке и сохраняет черновик', async ({
+	page,
+	request,
+	playwright
+}) => {
+	const other = await otherWorkplace(request, playwright.request);
+	try {
+		const order = await createOrder(other, { model: uniq('Комментарий') });
+		await signIn(page, E2E_ADMIN_LOGIN);
+		await page.goto('/orders/' + order.id);
+		const feed = page
+			.getByRole('main')
+			.getByRole('region', { name: 'Комментарии мастеров', exact: true });
+		await expect(feed.getByText('Записей пока нет')).toBeVisible();
+		const field = feed.getByRole('textbox', { name: 'Новая запись' });
+		await field.fill('Мой черновик');
+		const body = uniq('Плата готова');
+		const response = await other.post(`/api/v1/orders/${order.id}/comments`, {
+			data: { body, request_key: uniq() }
+		});
+		expect(response.ok(), await response.text()).toBe(true);
+		await expect(feed.getByRole('listitem')).toContainText(body);
+		await expect(field).toHaveValue('Мой черновик');
 	} finally {
 		await other.dispose();
 	}

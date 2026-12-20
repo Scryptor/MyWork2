@@ -53,23 +53,3 @@ test('a note from the panel and a reply from the card keep their authors, times 
 		await expect(row.locator('time')).toHaveAttribute('datetime', item.created_at);
 	}
 });
-
-test('комментарий с другого рабочего места появляется в карточке и сохраняет черновик', async ({
-	page,
-	request
-}) => {
-	const order = await createOrder(request, { model: uniq('Комментарий') });
-	await page.goto('/orders/' + order.id);
-	const feed = page
-		.getByRole('main')
-		.getByRole('region', { name: 'Комментарии мастеров', exact: true });
-	const field = feed.getByRole('textbox', { name: 'Новая запись' });
-	await field.fill('Мой черновик');
-	const body = uniq('Плата готова');
-	const response = await request.post(`/api/v1/orders/${order.id}/comments`, {
-		data: { body, request_key: uniq() }
-	});
-	expect(response.ok(), await response.text()).toBe(true);
-	await expect(feed.getByRole('listitem')).toContainText(body);
-	await expect(field).toHaveValue('Мой черновик');
-});
