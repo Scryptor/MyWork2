@@ -43,6 +43,17 @@ const open = async (ui: ReturnType<typeof userEvent.setup>, name: string) => {
 };
 
 describe('«Роли»', () => {
+	it('незнакомое право роли остаётся в отправляемом наборе', async () => {
+		api.listRoles.mockResolvedValue([role(2, 'Мастер', ['future_perm'])]);
+		api.updateRole.mockResolvedValue(role(2, 'Мастер', ['stock_view', 'future_perm'], 2));
+		const ui = userEvent.setup();
+		render(Page);
+		const dialog = await open(ui, 'Мастер');
+		await ui.click(within(dialog).getByRole('checkbox', { name: 'Просмотр склада' }));
+		expect(api.updateRole).toHaveBeenCalledWith(2, 1, {
+			permissions: ['stock_view', 'future_perm']
+		});
+	});
 	it('lists roles with the number of users', async () => {
 		render(Page);
 		const list = await screen.findByRole('list', { name: 'Роли' });

@@ -46,3 +46,18 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
 		permissions: ['settings_manage', 'users_manage', 'audit_view']
 	}
 ];
+
+const order = PERMISSION_GROUPS.flatMap((group) => group.permissions);
+
+/** Сервер заменяет весь набор, в том числе права из более новой версии. */
+export function withPermission(
+	current: readonly Permission[],
+	permission: Permission,
+	on: boolean
+): Permission[] {
+	const next = new Set(current);
+	if (on) next.add(permission);
+	else next.delete(permission);
+	const known = order.filter((item) => next.delete(item));
+	return [...known, ...next];
+}

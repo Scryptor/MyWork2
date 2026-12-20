@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Permission } from '$api/Permission';
 import { ru } from '#lib/i18n/ru.js';
-import { PERMISSION_GROUPS } from './permissions.js';
+import { PERMISSION_GROUPS, withPermission } from './permissions.js';
 
 // The names of the rights are the server's (`Permission::label_ru`), and each right is in exactly one group.
 const source = readFileSync(
@@ -19,6 +19,20 @@ const serverLabels = new Map(
 );
 
 describe('permissions', () => {
+	it('меняет одно право, упорядочивает известные и сохраняет незнакомые', () => {
+		const future = 'future_perm' as Permission;
+		expect(withPermission([future, 'orders_create'], 'stock_view', true)).toEqual([
+			'orders_create',
+			'stock_view',
+			future
+		]);
+		expect(withPermission([future, 'orders_create'], 'orders_create', false)).toEqual([future]);
+		expect(withPermission(['stock_view', future], 'orders_create', true)).toEqual([
+			'orders_create',
+			'stock_view',
+			future
+		]);
+	});
 	it('names every right as the server does', () => {
 		expect(serverLabels.has('assignments_use')).toBe(true);
 		for (const [code, label] of serverLabels) {

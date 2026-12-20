@@ -17,7 +17,7 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import PermissionChecks from './PermissionChecks.svelte';
-	import { PERMISSION_GROUPS } from './permissions.js';
+	import { withPermission } from './permissions.js';
 	import { userFailure, userFieldErrors } from './users.js';
 
 	let {
@@ -36,7 +36,6 @@
 	} = $props();
 
 	const t = ru.roles;
-	const ORDER = PERMISSION_GROUPS.flatMap((g) => g.permissions);
 	// Opened for one role: a dialog shows one record for its whole life.
 	// svelte-ignore state_referenced_locally
 	const initial = role;
@@ -82,10 +81,7 @@
 	}
 
 	function toggle(p: Permission, on: boolean) {
-		void act((current) => {
-			const next = on ? [...current.permissions, p] : current.permissions.filter((x) => x !== p);
-			return { permissions: ORDER.filter((x) => next.includes(x)) };
-		});
+		void act((current) => ({ permissions: withPermission(current.permissions, p, on) }));
 	}
 
 	async function remove() {
