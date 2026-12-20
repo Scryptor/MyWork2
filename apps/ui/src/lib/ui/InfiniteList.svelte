@@ -3,6 +3,8 @@
 	import type { Snippet } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import EmptyState from './EmptyState.svelte';
+	import Button from './Button.svelte';
+	import Callout from './Callout.svelte';
 	import Skeleton from './Skeleton.svelte';
 	import type { RowId } from './table/types.js';
 
@@ -11,6 +13,8 @@
 		key,
 		item,
 		onendreached,
+		loadError,
+		onretry,
 		loading = false,
 		empty
 	}: {
@@ -18,21 +22,34 @@
 		key: (t: T) => RowId;
 		item: Snippet<[T]>;
 		onendreached?: () => void;
+		loadError?: string;
+		onretry?: () => void;
 		loading?: boolean;
 		empty?: Snippet;
 	} = $props();
 
 	let list = $state<HTMLElement | null>(null);
+	let requestedFor: T[] | null = null;
 
 	// A new observer for every new last item and after loading: its first report tells whether the end
 	// is already in view (a short list asks again until it fills the screen).
 	$effect(() => {
-		const last = items.length > 0 ? list?.lastElementChild : null;
-		if (!last || loading || !onendreached || typeof IntersectionObserver === 'undefined') return;
+		const page = items;
+		const last = page.length > 0 ? list?.lastElementChild : null;
+		if (
+			!last ||
+			loading ||
+			loadError ||
+			requestedFor === page ||
+			!onendreached ||
+			typeof IntersectionObserver === 'undefined'
+		)
+			return;
 		const ask = onendreached;
 		const observer = new IntersectionObserver(
 			(entries) => {
-				if (entries.some((e) => e.isIntersecting)) {
+				if (items === page && requestedFor !== page && entries.some((e) => e.isIntersecting)) {
+					requestedFor = page;
 					observer.disconnect();
 					ask();
 				}
@@ -57,6 +74,12 @@
 	</div>
 {:else if items.length === 0}
 	{#if empty}{@render empty()}{:else}<EmptyState title={ru.table.empty} />{/if}
+{:else if loadError}
+	<Callout tone="danger">
+		{loadError}
+		{#snippet actions()}{#if onretry}<Button size="sm" onclick={onretry}>{ru.common.retry}</Button
+				>{/if}{/snippet}
+	</Callout>
 {/if}
 
 <style>

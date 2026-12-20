@@ -738,6 +738,8 @@
 						key={itemId}
 						loading={list.loading}
 						onendreached={() => list.loadMore()}
+						loadError={list.error?.message}
+						onretry={() => list.loadMore()}
 						{empty}
 					>
 						{#snippet item(s)}
@@ -771,6 +773,8 @@
 							onopen={selectItem}
 							loading={list.loading}
 							onendreached={() => list.loadMore()}
+							loadError={list.error?.message}
+							onretry={() => list.loadMore()}
 							{empty}
 						/>
 					</div>

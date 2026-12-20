@@ -8,6 +8,8 @@
 	import { ROW_REM } from './sizes.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import EmptyState from '../EmptyState.svelte';
+	import Button from '../Button.svelte';
+	import Callout from '../Callout.svelte';
 	import Skeleton from '../Skeleton.svelte';
 	import ColumnsMenu from './ColumnsMenu.svelte';
 	import RowCheck from './RowCheck.svelte';
@@ -37,6 +39,8 @@
 		activeId = $bindable(null),
 		onopen,
 		loading = false,
+		loadError,
+		onretry,
 		empty,
 		rowClass,
 		onendreached,
@@ -66,6 +70,8 @@
 		activeId?: RowId | null;
 		onopen?: (r: Row) => void;
 		loading?: boolean;
+		loadError?: string;
+		onretry?: () => void;
 		empty?: Snippet;
 		rowClass?: (r: Row) => string | undefined;
 		/** Asked when the last visible row is within 20 of the end of `rows`, once per `rows` array. */
@@ -211,10 +217,11 @@
 
 	// Once per `rows` array: a page more or a list sorted anew may ask again, scrolling may not.
 	let requestedFor: Row[] | null = null;
+	const failed = $derived(rows.length > 0 && !loading && !!loadError);
 	$effect(() => {
 		const v = $virtualizer;
 		const list = rows;
-		if (loading || list.length === 0 || !onendreached || requestedFor === list) return;
+		if (loading || loadError || list.length === 0 || !onendreached || requestedFor === list) return;
 		v.getVirtualItems();
 		const last = v.range?.endIndex ?? -1;
 		if (last >= 0 && last >= list.length - 20) {
@@ -445,7 +452,7 @@
 		tabindex="0"
 		aria-label={ariaLabel}
 		aria-multiselectable={selectable ? 'true' : undefined}
-		aria-rowcount={rows.length + 1}
+		aria-rowcount={rows.length + 1 + Number(failed)}
 		aria-busy={loading ? 'true' : undefined}
 		aria-activedescendant={activeRendered ? rowDomId(activeIndex) : undefined}
 		onkeydown={onKeydown}
@@ -566,6 +573,22 @@
 				{/each}
 			{/if}
 		</div>
+		{#if failed}
+			<div class="empty" role="row" aria-rowindex={rows.length + 2}>
+				<div
+					class="empty-cell"
+					role="gridcell"
+					style:width={viewWidth ? `${viewWidth}px` : undefined}
+				>
+					<Callout tone="danger">
+						{loadError}
+						{#snippet actions()}{#if onretry}<Button size="sm" onclick={onretry}
+									>{ru.common.retry}</Button
+								>{/if}{/snippet}
+					</Callout>
+				</div>
+			</div>
+		{/if}
 	</div>
 </div>
 

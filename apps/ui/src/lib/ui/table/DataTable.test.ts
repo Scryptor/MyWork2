@@ -396,6 +396,30 @@ describe('DataTable asks for more once per rows array', () => {
 		id: i + 1,
 		name: `Строка ${i + 1}`
 	}));
+	it('ошибка следующей страницы оставляет кнопку повтора', async () => {
+		const onendreached = vi.fn();
+		const onretry = vi.fn();
+		const props = {
+			rows: MANY,
+			columns: COLUMNS,
+			rowId: (r: unknown) => (r as Item).id,
+			storageKey: 'test-end',
+			ariaLabel: 'Тест',
+			onendreached,
+			onretry
+		};
+		const view = render(DataTable, { props });
+		await bodyRows();
+		const loadError = 'Не удалось загрузить заказы';
+		await view.rerender({ loading: true, loadError });
+		expect(screen.queryByRole('alert')).toBeNull();
+		await view.rerender({ loading: false });
+		expect(onendreached).toHaveBeenCalledOnce();
+		expect(screen.getByRole('alert')).toHaveTextContent(loadError);
+		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		expect(onretry).toHaveBeenCalledOnce();
+	});
+
 	it('scrolling does not ask again; a new array may', async () => {
 		const onendreached = vi.fn();
 		const view = render(DataTable, {

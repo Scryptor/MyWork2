@@ -670,6 +670,8 @@
 			key={orderId}
 			loading={list.loading}
 			onendreached={() => list.loadMore()}
+			loadError={list.error?.message}
+			onretry={() => list.loadMore()}
 			{empty}
 		>
 			{#snippet item(o)}
@@ -724,6 +726,8 @@
 				onopen={(o) => openOrder(o.id)}
 				loading={list.loading}
 				onendreached={() => list.loadMore()}
+				loadError={list.error?.message}
+				onretry={() => list.loadMore()}
 				{empty}
 			/>
 			<div class="selection">

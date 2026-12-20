@@ -273,6 +273,8 @@
 			key={clientId}
 			loading={list.loading}
 			onendreached={() => list.loadMore()}
+			loadError={list.error?.message}
+			onretry={() => list.loadMore()}
 			{empty}
 		>
 			{#snippet item(c)}
@@ -305,6 +307,8 @@
 				onopen={(c) => void openClient(c.id)}
 				loading={list.loading}
 				onendreached={() => list.loadMore()}
+				loadError={list.error?.message}
+				onretry={() => list.loadMore()}
 				{empty}
 			/>
 			<div class="selection">
