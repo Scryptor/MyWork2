@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { isAllowed } from './check-licenses.mjs';
+import { missingPackages } from './licenses.mjs';
+
+it('перечень компонентов включает точные версии пакетов интерфейса', () => {
+	const packages = ['@example/ui@1.2.3', 'two@2.0.0'];
+	const list = '@example/ui@1.2.30 | MIT\r\n  two@2.0.0 | MIT\n';
+	expect(missingPackages(packages, list)).toEqual(packages);
+	expect(missingPackages(packages, list + '@example/ui@1.2.3 | MIT\ntwo@2.0.0 | MIT')).toEqual([]);
+});
 
 describe('isAllowed', () => {
 	it('accepts permissive licenses and expressions', () => {
 		expect(isAllowed('MIT', 'svelte')).toBe(true);
 		expect(isAllowed('(MIT OR Apache-2.0)', 'x')).toBe(true);
 		expect(isAllowed('MIT AND ISC', 'x')).toBe(true);
+		expect(isAllowed('Apache-2.0 WITH LLVM-exception', 'x')).toBe(true);
 	});
 
 	it('rejects copyleft, weak copyleft, empty and unlicensed', () => {

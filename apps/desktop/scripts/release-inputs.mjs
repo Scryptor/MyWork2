@@ -64,7 +64,7 @@ export function verifyChanges(paths) {
 		check(path === 'AGENTS.md' || path === 'docs/update-release.md' ||
 			/^docs\/superpowers\/(plans|specs)\/[\w.-]+\.md$/.test(path) ||
 			/^\.github\/workflows\/(ci|desktop-release|server-release|sign-release)\.yml$/.test(path) ||
-			/^apps\/desktop\/scripts\/((update-release|mac-release|release-inputs|release-files|release-workflows|sign-release|release-github)(\.test)?\.mjs|(build|verify)-macos\.sh|package-server\.py)$/.test(path),
+			/^apps\/desktop\/scripts\/((versions|update-release|mac-release|release-inputs|release-files|release-workflows|sign-release|release-github)(\.test)?\.mjs|(build|verify)-macos\.sh|package-server\.py)$/.test(path),
 			'После тега изменился файл вне инструментов выпуска — ' + path);
 	}
 }

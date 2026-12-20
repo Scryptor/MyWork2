@@ -31,6 +31,33 @@ test('ни одно задание GitHub не требует Mac, включа�
 	}
 });
 
+test('инструкция сервера запускает CI', () => {
+	const ci = workflow('ci.yml');
+	const events = ci.on ?? ci.true; // YAML 1.1 читает on как true.
+	for (const event of [events.push, events.pull_request]) {
+		assert.equal(event.paths.at(-1), 'docs/server-deploy.md');
+	}
+	const check = ci.jobs.tested.steps.find(step => step.id === 'check').run;
+	const query = check.match(/compare\/.*?--jq '([^']+)'/)[1];
+	const docsOnly = file => execFileSync('jq', ['-r', query], {
+		input: JSON.stringify({ status: 'ahead', files: [file] }), encoding: 'utf8'
+	}).trim() === 'true';
+	assert.ok(docsOnly({ filename: 'docs/development.md' }));
+	assert.ok(!docsOnly({ filename: 'docs/server-deploy.md' }));
+	assert.ok(!docsOnly({ filename: 'docs/old.md', previous_filename: 'docs/server-deploy.md' }));
+	assert.ok(!docsOnly({ filename: 'docs/releases/0.2.6.md' }));
+});
+
+test('Cargo в CI не меняет файлы блокировки', () => {
+	const { jobs } = workflow('ci.yml');
+	for (const name of ['rust', 'postgres', 'desktop', 'e2e-server']) {
+		const commands = jobs[name].steps.flatMap(step => (step.run ?? '').split('\n'))
+			.filter(command => /^\s*cargo (check|clippy|test|build)\b/.test(command));
+		assert.ok(commands.length > 0, name);
+		for (const command of commands) assert.ok(command.split(' -- ')[0].split(/\s+/).includes('--locked'), command);
+	}
+});
+
 test('PostgreSQL проверяет скорость фильтра «Похожие»', () => {
 	const { postgres } = workflow('ci.yml').jobs;
 	assert.ok(postgres.env.MW_TEST_PG_URL);

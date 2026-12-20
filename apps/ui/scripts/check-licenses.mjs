@@ -1,22 +1,10 @@
 // Проверка лицензий дерева dependencies (без devDependencies).
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ALLOWED_LICENSES, missingPackages } from './licenses.mjs';
 import { spdxAllowed } from './spdx.mjs';
-
-const ALLOWED = new Set([
-	'MIT',
-	'MIT-0',
-	'Apache-2.0',
-	'BSD-2-Clause',
-	'BSD-3-Clause',
-	'ISC',
-	'0BSD',
-	'Zlib',
-	'Unicode-3.0',
-	'Unicode-DFS-2016'
-]);
 
 // В package.json нет поля license, но в пакете лежит файл LICENSE с текстом MIT.
 const LICENSE_OVERRIDES = new Map([['svelte-toolbelt', 'MIT']]);
@@ -40,7 +28,7 @@ function isFontPackage(packageName) {
  */
 export function isAllowed(license, packageName) {
 	return spdxAllowed(license, (id) =>
-		id === 'OFL-1.1' ? isFontPackage(packageName) : ALLOWED.has(id)
+		id === 'OFL-1.1' ? isFontPackage(packageName) : ALLOWED_LICENSES.has(id)
 	);
 }
 
@@ -64,7 +52,9 @@ function main() {
 		.map((line) => line.trim())
 		.filter(Boolean);
 	const root = process.cwd();
+	const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
 	const seen = new Set();
+	const required = new Set();
 	const violations = [];
 	for (const path of paths) {
 		if (path === root || seen.has(path)) continue;
@@ -73,11 +63,17 @@ function main() {
 		seen.add(path);
 		const manifest = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'));
 		if (isBuildOnly(manifest.name)) continue;
+		const name = manifest.name + '@' + manifest.version;
+		const key = relative(root, path).split(sep).join('/');
+		// Дополнительные платформенные пакеты различаются на машинах сборки.
+		if (!lock.packages[key]?.optional) required.add(name);
 		const license = licenseOf(manifest) || LICENSE_OVERRIDES.get(manifest.name) || '';
 		if (!isAllowed(license, manifest.name)) {
 			violations.push(`${manifest.name}@${manifest.version}: ${license || 'нет лицензии'}`);
 		}
 	}
+	const list = readFileSync(join(root, 'static/licenses/NPM.txt'), 'utf8');
+	for (const name of missingPackages(required, list)) violations.push('Нет в NPM.txt — ' + name);
 	if (violations.length > 0) {
 		console.error(violations.join('\n'));
 		process.exit(1);

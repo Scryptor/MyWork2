@@ -93,3 +93,7 @@ sh deploy/tests/context.sh
 | Корень проекта | `cargo deny check licenses` по [deny.toml](../../deny.toml) |
 | `apps/desktop` | `npm run licenses` проверяет обычные зависимости настольной программы на всех ОС |
 | `apps/ui` | `npm run licenses` уже входит в `npm run verify` |
+
+После обновления зависимости добавьте в [RUST.txt](../../apps/ui/static/licenses/RUST.txt) или [NPM.txt](../../apps/ui/static/licenses/NPM.txt) строку с именем, версией, лицензией и номерами текстов. Скопируйте лицензию и уведомления авторов из самого пакета в [NOTICES.txt](../../apps/ui/static/licenses/NOTICES.txt). Для совпадающего текста укажите уже имеющийся номер и добавьте пакет в список перед текстом. Если старая версия больше не входит в поставку, уберите её из обоих файлов. Сверьте количества в [README.txt](../../apps/ui/static/licenses/README.txt).
+
+Настольная проверка ищет обычные зависимости программы для шести сочетаний ОС и архитектуры. Пакеты, которые входят только в сервер, сверьте отдельно по `cargo tree --locked -p mw-server -e normal,no-proc-macro --target <цель>`. В интерфейсе проверяется наличие обязательных пакетов из дерева `dependencies`. Платформенные модули с `optional: true` могут отличаться, в перечне сохранён вариант для Mac.

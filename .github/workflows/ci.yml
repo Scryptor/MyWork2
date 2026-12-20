@@ -4,12 +4,13 @@ permissions:
   contents: read
 
 # Настольная программа встраивает заметки из docs/releases/<версия>.md.
+# Упаковщик берёт инструкцию для серверных архивов из docs/server-deploy.md.
 # Остальная документация не требует сборки. Те же условия действуют при сравнении тега ниже.
 on:
   push:
-    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md']
+    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md', 'docs/server-deploy.md']
   pull_request:
-    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md']
+    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md', 'docs/server-deploy.md']
 
 # Новый пуш в ту же ветку отменяет незаконченный прогон: он проверял уже устаревший код.
 concurrency:
@@ -54,6 +55,7 @@ jobs:
                    .status == "ahead" and (.files | length > 0 and length < 300) and
                    all(.files[] | .filename, (.previous_filename // empty);
                      (startswith("docs/") or endswith(".md")) and
+                     . != "docs/server-deploy.md" and
                      (test("^docs/releases/[0-9][^/]*[.]md$") | not))') && [[ "$docs" == true ]]; then
                 skip=true
               fi
@@ -102,11 +104,11 @@ jobs:
         run: cargo fmt --all --check
       - name: Check without dev-dependencies
         if: matrix.os == 'ubuntu-latest'
-        run: cargo check --workspace
+        run: cargo check --workspace --locked
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
   postgres:
     name: postgres (ubuntu-latest)
@@ -138,7 +140,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Скорость фильтра «Похожие» на 20 000 клиентов
         run: cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored
 
@@ -230,9 +232,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked
       # What goes into the program (normal dependencies, every desktop target at once): no MPL or copyleft.
       - name: Licences of the program
         if: runner.os == 'Linux'
@@ -261,8 +263,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build -p mw-server
-      - run: cargo build -p mw-legacy --features fixtures --example make_fixture
+      - run: cargo build --locked -p mw-server
+      - run: cargo build --locked -p mw-legacy --features fixtures --example make_fixture
       - uses: actions/upload-artifact@v5
         with:
           name: mw-server-linux

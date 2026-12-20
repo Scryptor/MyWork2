@@ -58,6 +58,7 @@ test('ошибка исходного запуска блокирует и во�
 
 test('после тега допустима только доработка инструментов выпуска и документации', () => {
 	verifyChanges([]);
+	verifyChanges(['apps/desktop/scripts/versions.mjs', 'apps/desktop/scripts/versions.test.mjs']);
 	verifyChanges(['AGENTS.md', '.github/workflows/sign-release.yml', 'docs/update-release.md',
 		'docs/superpowers/plans/2026-12-15-local-macos-releases.md', 'apps/desktop/scripts/mac-release.mjs']);
 	for (const file of ['Cargo.toml', 'crates/mw-core/src/lib.rs', 'apps/ui/package.json',

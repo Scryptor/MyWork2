@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { versionProblems } from './versions.mjs';
 
 export const repository = 'Scryptor/MyWork2';
 const mib = 1024 * 1024;
@@ -294,6 +295,8 @@ async function main() {
 	const tag = env.RELEASE_TAG;
 	const { version } = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 	check(tag === 'v' + version, 'Тег не соответствует версии Tauri');
+	const problems = versionProblems(fileURLToPath(new URL('../../../', import.meta.url)));
+	check(problems.length === 0, problems.join('\n'));
 	const tagSha = execFileSync('git', ['rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}'], { encoding: 'utf8' }).trim();
 	const publicKey = env.MW_UPDATER_PUBLIC_KEY;
 	const config = releaseConfig({ repository: env.GITHUB_REPOSITORY, ref: env.GITHUB_REF, sha: env.GITHUB_SHA,

@@ -3,8 +3,10 @@
 // разбирает общий с интерфейсом `apps/ui/scripts/spdx.mjs` (`AND` сильнее `OR`, скобки, `WITH`), так двойные
 // лицензии с MIT или Apache проходят, а `GPL-3.0 AND (MIT OR Apache-2.0)` — нет.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ALLOWED_LICENSES, missingPackages } from '../../ui/scripts/licenses.mjs';
 import { spdxAllowed } from '../../ui/scripts/spdx.mjs';
 
 const TARGETS = [
@@ -16,26 +18,12 @@ const TARGETS = [
 	'aarch64-unknown-linux-gnu'
 ];
 
-const ALLOWED = new Set([
-	'MIT',
-	'MIT-0',
-	'Apache-2.0',
-	'Apache-2.0 WITH LLVM-exception',
-	'BSD-2-Clause',
-	'BSD-3-Clause',
-	'ISC',
-	'0BSD',
-	'Zlib',
-	'Unicode-3.0',
-	'Unicode-DFS-2016'
-]);
-
 /**
  * @param {string | undefined} license SPDX-выражение (`/` старых манифестов — то же, что `OR`)
  * @returns {boolean}
  */
 export function isAllowed(license) {
-	return spdxAllowed(license, (id) => ALLOWED.has(id));
+	return spdxAllowed(license, (id) => ALLOWED_LICENSES.has(id));
 }
 
 /** Строки `имя версия|лицензия` обычных зависимостей для одной цели. */
@@ -72,7 +60,7 @@ function main() {
 			const cut = line.lastIndexOf('|');
 			const pkg = line.slice(0, cut).replace(/ \(.*\)$/, '');
 			const license = line.slice(cut + 1);
-			seen.add(pkg);
+			seen.add(pkg.replace(' v', '@'));
 			if (!isAllowed(license)) {
 				const key = `${pkg}: ${license || 'нет лицензии'}`;
 				if (!bad.has(key)) bad.set(key, new Set());
@@ -80,7 +68,11 @@ function main() {
 			}
 		}
 	}
-	if (bad.size > 0) {
+	const list = readFileSync(new URL('../../ui/static/licenses/RUST.txt', import.meta.url), 'utf8');
+	const thirdParty = [...seen].filter(pkg => !pkg.startsWith('mw-') && !pkg.startsWith('option-ext@'));
+	const missing = missingPackages(thirdParty, list);
+	if (bad.size > 0 || missing.length > 0) {
+		for (const pkg of missing) console.error('Нет в RUST.txt — ' + pkg);
 		for (const [key, targets] of bad) console.error(`${key} (${[...targets].join(', ')})`);
 		process.exit(1);
 	}
