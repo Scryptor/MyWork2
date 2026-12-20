@@ -1,8 +1,8 @@
 const HOME = '/orders';
 
 /**
- * Where to go after signing in: a path of this program from `next`, or `/orders`. A link elsewhere
- * (`//host`, `/\host`, `https:`) or back to the login page is not followed.
+ * Возвращаемся только на страницу программы. После удаления сегментов пути
+ * браузером адрес снова должен оставаться локальным при переходе по нему.
  */
 export function safeNext(raw: string | null, origin: string): string {
 	if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return HOME;
@@ -12,7 +12,8 @@ export function safeNext(raw: string | null, origin: string): string {
 	} catch {
 		return HOME;
 	}
-	if (url.origin !== origin || url.pathname === '/login' || url.pathname === '/') return HOME;
+	if (url.origin !== origin || url.pathname.startsWith('//')) return HOME;
+	if (url.pathname === '/login' || url.pathname === '/') return HOME;
 	return url.pathname + url.search + url.hash;
 }
 

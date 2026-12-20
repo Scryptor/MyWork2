@@ -15,6 +15,8 @@ describe('safeNext', () => {
 			'',
 			'orders',
 			'//evil.example/x',
+			'/.//example.com',
+			'/orders/..//example.com',
 			'/\\evil.example',
 			'https://evil.example/',
 			'javascript:alert(1)',
