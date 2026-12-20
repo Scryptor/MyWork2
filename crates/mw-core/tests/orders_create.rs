@@ -532,12 +532,14 @@ async fn only_a_committed_new_intake_notifies_other_workstations() -> Result<(),
             request_key: Some("shared-intake".into()),
             ..sample_new_order()
         };
-        assert!(
+        assert!(matches!(
             t.core
-                .create_order(&actor_with(&[]), order.clone())
-                .await
-                .is_err()
-        );
+                .create_order(&actor_with(&[Permission::OrdersEdit]), order.clone())
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersCreate))
+        ));
+        assert_eq!(count_audit(&t.core, "order.created").await, 0);
+        assert_eq!(count_audit(&t.core, "client.created").await, 0);
         assert!(!changes.has_changed().unwrap());
         let created = t.core.create_order(&admin(), order.clone()).await?;
         assert!(changes.has_changed().unwrap());

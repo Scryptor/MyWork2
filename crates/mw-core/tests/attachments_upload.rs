@@ -540,6 +540,38 @@ async fn cleaning_a_half_moved_draft_keeps_the_files_of_the_order() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn draft_list_and_discard_require_orders_create() -> Result<(), CoreError> {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = with_dir(&t, dir.path()).await;
+        let editor = actor_with(&[Permission::OrdersEdit]);
+        let draft = "draft-permissions";
+        let photo = core
+            .add_draft_attachment(&creator(), draft, "p.jpg", jpeg_bytes(20, 20))
+            .await?;
+        let path = core
+            .attachment_file(&admin(), photo.id, mw_core::AttachmentVariant::Full)
+            .await?
+            .path;
+        assert!(matches!(
+            core.list_draft_attachments(&editor, draft).await,
+            Err(CoreError::Forbidden(Permission::OrdersCreate))
+        ));
+        assert!(matches!(
+            core.discard_draft(&editor, draft).await,
+            Err(CoreError::Forbidden(Permission::OrdersCreate))
+        ));
+        assert!(path.is_file());
+        assert_eq!(
+            core.list_draft_attachments(&creator(), draft).await?,
+            [photo]
+        );
+        assert_eq!(count_audit(&core, "attachment.deleted").await, 0);
+    }
+    Ok(())
+}
+
 /// Приёмщик без права правки заказов подписывает и убирает фото своего приёма, но не фото
 /// заказов; у черновика хватает любого из двух прав.
 #[tokio::test]

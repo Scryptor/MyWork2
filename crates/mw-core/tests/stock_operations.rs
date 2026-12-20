@@ -657,11 +657,10 @@ async fn rejected_claims_and_writeoffs_are_distinct_from_purchases_and_recounts(
             ));
         }
         assert!(c.stock_report(a, &by_point(-1)).await.is_err());
-        assert!(
-            c.stock_returns(&actor_with(&[CashView]), i.id)
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            c.stock_returns(&actor_with(&[CashView]), i.id).await,
+            Err(CoreError::Forbidden(StockView))
+        ));
         assert_eq!(c.cash_book(a, &Default::default()).await?.total, 2);
     }
     Ok(())

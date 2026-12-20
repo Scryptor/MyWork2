@@ -27,6 +27,56 @@ fn counts(i: &StockItem, point: Option<i64>) -> (i64, i64) {
 }
 
 #[tokio::test]
+async fn transfer_and_assignment_require_stock_edit() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let owner = admin();
+        let viewer = actor_with(&[Permission::StockView]);
+        let from = c.create_service_point(&owner, "Центр").await?.id;
+        let to = c.create_service_point(&owner, "Север").await?.id;
+        let item = |point| NewStockItem {
+            name: "Плата".into(),
+            quantity: 2,
+            service_point_id: point,
+            ..Default::default()
+        };
+        let known = c.create_stock_item(&owner, item(Some(from))).await?;
+        let unknown = c.create_stock_item(&owner, item(None)).await?;
+        let transfer = StockTransfer {
+            version: known.version,
+            from,
+            to,
+            quantity: 1,
+        };
+        let assign = StockPointAssignment {
+            service_point_id: to,
+            items: vec![VersionedId {
+                id: unknown.id,
+                version: unknown.version,
+            }],
+        };
+        assert!(matches!(
+            c.transfer_stock(&viewer, known.id, transfer).await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        assert!(matches!(
+            c.assign_stock_point(&viewer, assign).await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        for before in [known, unknown] {
+            assert_eq!(
+                c.get_stock_item(&owner, before.id).await?,
+                before,
+                "{}",
+                t.label
+            );
+        }
+        assert_eq!(count_audit(c, "stock.transferred").await, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn points_survive_shelving_transfer_and_restore() {
     for t in cores().await {
         let c = &t.core;
@@ -202,11 +252,13 @@ async fn local_threshold_and_quantity_apply_before_pagination() {
             quantity: 2,
             restock_threshold: Some(3),
         };
-        assert!(
+        assert!(matches!(
             c.save_stock_balance(&actor_with(&[Permission::StockView]), i.id, cmd.clone())
-                .await
-                .is_err()
-        );
+                .await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        assert_eq!(c.get_stock_item(a, i.id).await.unwrap(), i);
+        assert_eq!(count_audit(c, "stock.balance_updated").await, 0);
         let i = c.save_stock_balance(a, i.id, cmd.clone()).await.unwrap();
         assert_eq!(i.quantity, 22);
         assert_eq!(

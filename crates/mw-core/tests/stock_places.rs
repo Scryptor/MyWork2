@@ -358,6 +358,18 @@ async fn put_refuses_more_than_unplaced_and_unknown_cells() {
             core.unplace_stock(&viewer, it.id, at(b, 1, 1)).await,
             Err(CoreError::Forbidden(Permission::StockEdit))
         ));
+        let movement = StockMove {
+            version,
+            from: at(b, 1, 1),
+            to: at(b, 2, 2),
+            quantity: 1,
+        };
+        assert!(matches!(
+            core.move_stock(&viewer, it.id, movement).await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        assert_eq!(core.get_stock_item(&admin(), it.id).await.unwrap(), r);
+        assert_eq!(count_audit(core, "stock.moved").await, entries);
     }
 }
 

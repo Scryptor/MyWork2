@@ -170,6 +170,55 @@ async fn partner_order_number_round_trip_history_and_permissions() {
 }
 
 #[tokio::test]
+async fn assigning_another_master_requires_order_master_assign() {
+    for t in apis(Listen::Network).await {
+        let owner = t.admin_token().await;
+        let clerk = t
+            .token_with("clerk", &[Permission::OrdersCreate, Permission::OrdersEdit])
+            .await;
+        let master = t.create_master("Антон").await;
+        let orders = "/api/v1/orders";
+        let mut input = new_order("Тестов", "+79001234567", "Тест", "Модель");
+        input["master_user_id"] = json!(master);
+        let denied = t
+            .send(Method::POST, orders, Some(&clerk), Some(input.clone()))
+            .await;
+        assert_eq!(
+            (denied.status, &denied.body["permission"]),
+            (403, &json!("order_master_assign")),
+            "{}: {}",
+            t.label,
+            denied.body
+        );
+        assert_eq!(t.get(orders, Some(&owner)).await.body["total"], 0);
+        input["master_user_id"] = Value::Null;
+        let order = create_order(&t, &clerk, input).await;
+        let path = format!("{orders}/{}", order["id"]);
+        let history = format!("{path}/history");
+        let before = t.get(&history, Some(&owner)).await.body;
+        let denied = t
+            .send(
+                Method::PATCH,
+                &format!("{path}?version={}", order["version"]),
+                Some(&clerk),
+                Some(json!({"master_user_id":master})),
+            )
+            .await;
+        assert_eq!(
+            (denied.status, &denied.body["permission"]),
+            (403, &json!("order_master_assign")),
+            "{}: {}",
+            t.label,
+            denied.body
+        );
+        let unchanged = t.get(&path, Some(&owner)).await.body;
+        assert_eq!(unchanged["version"], order["version"]);
+        assert_eq!(unchanged["master_user_id"], Value::Null);
+        assert_eq!(t.get(&history, Some(&owner)).await.body, before);
+    }
+}
+
+#[tokio::test]
 async fn manual_order_times_require_permission_and_preserve_history() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

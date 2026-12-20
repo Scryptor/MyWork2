@@ -258,7 +258,7 @@ async fn scopes_periods_and_pages_include_team_work_and_respect_enterprise_time(
 async fn permission_and_recipient_validation_prevent_partial_creation() {
     for t in cores().await {
         let c = &t.core;
-        let denied = actor_with(&[]);
+        let denied = actor_with(&[Permission::OrdersEdit]);
         assert!(matches!(
             c.assignment_people(&denied).await,
             Err(CoreError::Forbidden(_))
@@ -345,6 +345,41 @@ async fn permission_and_recipient_validation_prevent_partial_creation() {
                 .await
                 .is_empty()
         );
+        let task = c.create_assignment(&owner, team("Курьер")).await.unwrap();
+        let checklist = c
+            .create_assignment(
+                &owner,
+                NewAssignment {
+                    steps: vec!["Проверить".into()],
+                    ..team("Выдача")
+                },
+            )
+            .await
+            .unwrap();
+        let mark = AssignmentMark { done: true };
+        assert!(matches!(
+            c.set_assignment_done(&denied, task.id, mark).await,
+            Err(CoreError::Forbidden(Permission::AssignmentsUse))
+        ));
+        assert!(matches!(
+            c.set_assignment_step(&denied, checklist.id, 0, mark).await,
+            Err(CoreError::Forbidden(Permission::AssignmentsUse))
+        ));
+        let before = c.assignment_notice(&owner).await.unwrap();
+        let notice = AssignmentNoticeUpdate {
+            version: before.version,
+            text: "Изменение".into(),
+        };
+        assert!(matches!(
+            c.set_assignment_notice(&denied, notice).await,
+            Err(CoreError::Forbidden(Permission::AssignmentsUse))
+        ));
+        for original in [task, checklist] {
+            assert_eq!(c.assignment(&owner, original.id).await.unwrap(), original);
+        }
+        assert_eq!(c.assignment_notice(&owner).await.unwrap(), before);
+        assert_eq!(count_audit(c, "assignment.progress").await, 0);
+        assert_eq!(count_audit(c, "assignment.notice").await, 0);
     }
 }
 

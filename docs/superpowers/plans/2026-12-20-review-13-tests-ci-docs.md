@@ -37,10 +37,10 @@
 
 Замена `is_err()` на `matches!(…, Err(CoreError::Forbidden(Permission::…)))`: `save_stock_balance` — `StockEdit`; `order_folder`, `create_order_directory`, `delete_order_file` — `OrdersEdit`; `client_folder_orders` — `ClientsView`; `stock_returns` — `StockView`; `create_order` — `OrdersCreate`; `post_cash` с `open_shift` — `Cash`; `stock_distribution` и `distribute_stock` — `StockEdit`. Места — в `stock_balances.rs`, `order_folders.rs`, `cash.rs`, `stock_operations.rs`, `orders_create.rs`, `stock_distribution.rs` той же папки `crates/mw-core/tests`. Другие `is_err()` в этих файлах не трогать.
 
-- [ ] Тесты ядра из таблицы и точные варианты отказа вместо `is_err()`.
-- [ ] Тесты API: поручения, мастер, подписка.
-- [ ] Проверки: `cargo test -p mw-core --test stock_balances --test stock_places --test attachments_upload --test assignments --test clients --test order_folders --test cash --test stock_operations --test orders_create --test stock_distribution`, `cargo test -p mw-api --test assignments --test orders --test order_events`, `cargo clippy -p mw-core -p mw-api --tests -- -D warnings`.
-- [ ] Коммит: `Проверить отказ в правах для операций склада, поручений, черновиков и подписки`
+- [x] Тесты ядра из таблицы и точные варианты отказа вместо `is_err()`.
+- [x] Тесты API: поручения, мастер, подписка.
+- [x] Проверки: `cargo test -p mw-core --test stock_balances --test stock_places --test attachments_upload --test assignments --test clients --test order_folders --test cash --test stock_operations --test orders_create --test stock_distribution`, `cargo test -p mw-api --test assignments --test orders --test order_events`, `cargo clippy -p mw-core -p mw-api --tests -- -D warnings`.
+- [x] Коммит: `Проверить отказ в правах для операций склада, поручений, черновиков и подписки`
 
 **Готово, когда** удаление любой из перечисленных проверок прав роняет хотя бы один тест.
 

@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use mw_core::{CoreError, OrderPatch};
+use mw_domain::permission::Permission;
 use std::fs;
 
 #[tokio::test]
@@ -63,12 +64,16 @@ async fn working_folder_follows_the_order_and_keeps_large_originals() -> Result<
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 2);
         assert!(core.order_subfolder(&admin(), a.id, "../").await.is_err());
         assert_ne!(core.order_folder(&admin(), b.id).await?, path);
-        assert!(core.order_folder(&actor_with(&[]), a.id).await.is_err());
-        assert!(
-            core.client_folder_orders(&actor_with(&[]), client.id)
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            core.order_folder(&actor_with(&[Permission::ClientsView]), a.id)
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        assert!(matches!(
+            core.client_folder_orders(&actor_with(&[Permission::OrdersEdit]), client.id)
+                .await,
+            Err(CoreError::Forbidden(Permission::ClientsView))
+        ));
         assert!(core.order_folder(&admin(), i64::MAX).await.is_err());
         fs::create_dir(path.join("Дампы")).unwrap();
         let len = (1_u64 << 32) + 17;
@@ -139,11 +144,13 @@ async fn failed_or_cancelled_upload_never_replaces_a_file() -> Result<(), CoreEr
         fs::write(path.join("плата.bin"), b"456").unwrap();
         assert!(core.finish_order_file(&admin(), upload).await.is_err());
         assert_eq!(fs::read(path.join("плата.bin")).unwrap(), b"456");
-        assert!(
-            core.delete_order_file(&actor_with(&[]), id, "плата.bin")
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            core.delete_order_file(&actor_with(&[Permission::OrdersCreate]), id, "плата.bin")
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        assert_eq!(fs::read(path.join("плата.bin")).unwrap(), b"456");
+        assert_eq!(count_audit(&core, "attachment.deleted").await, 0);
         assert!(
             core.read_order_file(&admin(), id, "../плата.bin")
                 .await
@@ -177,11 +184,13 @@ async fn nested_folders_keep_their_relative_names_and_cannot_be_erased_in_bulk()
         let dir = tempfile::tempdir().unwrap();
         let core = t.core.with_attachments_dir(dir.path().into());
         let id = core.create_order(&admin(), sample_new_order()).await?.id;
-        assert!(
-            core.create_order_directory(&actor_with(&[]), id, "Схемы")
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            core.create_order_directory(&actor_with(&[Permission::OrdersCreate]), id, "Схемы")
+                .await,
+            Err(CoreError::Forbidden(Permission::OrdersEdit))
+        ));
+        assert!(core.order_files(&admin(), id).await?.is_empty());
+        assert_eq!(count_audit(&core, "attachment.added").await, 0);
         assert!(
             core.create_order_directory(&admin(), id, "Схемы")
                 .await?

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
 
-use common::{actor_with, admin, cores};
+use common::{actor_with, admin, cores, count_audit};
 use mw_core::{
     CoreError, NewStockItem, PageRequest, StockDistributionRequest, StockDistributionTarget,
     StockItemPatch,
@@ -53,13 +53,16 @@ async fn distribution_groups_names_and_only_assigns_confirmed_positions() -> Res
             }],
         };
         let view = actor_with(&[Permission::StockView]);
-        assert!(t.core.stock_distribution(&view).await.is_err());
-        assert!(
-            t.core
-                .distribute_stock(&view, request.clone())
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            t.core.stock_distribution(&view).await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        assert!(matches!(
+            t.core.distribute_stock(&view, request.clone()).await,
+            Err(CoreError::Forbidden(Permission::StockEdit))
+        ));
+        assert_eq!(t.core.stock_distribution(&a).await?.token, request.token);
+        assert_eq!(count_audit(&t.core, "stock.updated").await, 0);
         t.core.distribute_stock(&a, request.clone()).await?;
         assert!(t.core.distribute_stock(&a, request).await.is_err());
         let tree = t.core.stock_categories(&a).await?;

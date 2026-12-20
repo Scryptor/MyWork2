@@ -1,10 +1,14 @@
+#![allow(clippy::unwrap_used)]
+
 mod common;
 
 use std::time::Duration;
 
-use axum::http::{Method, header};
-use common::{Listen, apis, create_order, new_order};
+use axum::http::{Method, Request, header};
+use common::{Listen, TestApi, apis, create_order, new_order, role_by_name};
 use futures::StreamExt;
+use mw_domain::permission::Permission;
+use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 use tokio_tungstenite::{
@@ -14,30 +18,92 @@ use tokio_tungstenite::{
 
 const EVENTS: &str = "/api/v1/orders/events";
 
+async fn serve(t: &TestApi) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = t.router.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
+    (format!("ws://{addr}{EVENTS}"), server)
+}
+
+fn handshake(url: &str, ticket: &str) -> Request<()> {
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert(header::SEC_WEBSOCKET_PROTOCOL, ticket.parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn stock_events_follow_stock_view_permission() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let reader = t.token_with("reader", &[]).await;
+        let viewer = t.token_with("viewer", &[Permission::StockView]).await;
+        let (url, server) = serve(&t).await;
+        let limit = Duration::from_secs(3);
+        let subscribe = async |token: &str| {
+            let ticket = t.send(Method::POST, EVENTS, Some(token), None).await;
+            assert_eq!(ticket.status, 200);
+            let request = handshake(&url, ticket.body.as_str().unwrap());
+            let (mut socket, _) = connect_async(request).await.unwrap();
+            let ready = timeout(limit, socket.next()).await.unwrap();
+            assert_eq!(ready.unwrap().unwrap(), Message::text("ready"));
+            socket
+        };
+        let mut reader = subscribe(&reader).await;
+        let mut viewer = subscribe(&viewer).await;
+        let add = async |name: &str| {
+            let r = t
+                .send(
+                    Method::POST,
+                    "/api/v1/stock",
+                    Some(&admin),
+                    Some(json!({"name":name})),
+                )
+                .await;
+            assert_eq!(r.status, 201, "{}: {}", t.label, r.body);
+        };
+        add("Экран").await;
+        let event = timeout(limit, viewer.next()).await.unwrap();
+        assert_eq!(event.unwrap().unwrap(), Message::text("stock"));
+        assert!(
+            timeout(Duration::from_millis(500), reader.next())
+                .await
+                .is_err()
+        );
+
+        let role = role_by_name(&t.core, "Роль viewer").await;
+        let changed = t
+            .send(
+                Method::PATCH,
+                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
+                Some(&admin),
+                Some(json!({"permissions": []})),
+            )
+            .await;
+        assert_eq!(changed.status, 200, "{}: {}", t.label, changed.body);
+        add("Шлейф").await;
+        let last = timeout(limit, viewer.next()).await.unwrap();
+        assert!(matches!(last, Some(Ok(Message::Close(_)))), "{}", t.label);
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn only_signed_in_readers_receive_intake_notifications_until_logout() {
     let mut servers = apis(Listen::Network).await;
     servers.extend(apis(Listen::Loopback).await);
     for t in servers {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let router = t.router.clone();
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            .unwrap()
-        });
-        let url = format!("ws://{addr}{EVENTS}");
-        let connect = |ticket: &str| {
-            let mut request = url.as_str().into_client_request().unwrap();
-            request
-                .headers_mut()
-                .insert(header::SEC_WEBSOCKET_PROTOCOL, ticket.parse().unwrap());
-            connect_async(request)
-        };
+        let (url, server) = serve(&t).await;
+        let connect = |ticket: &str| connect_async(handshake(&url, ticket));
         assert_eq!(t.send(Method::POST, EVENTS, None, None).await.status, 401);
         assert!(connect("unknown").await.is_err());
         let ordinary = t.send(Method::GET, EVENTS, None, None).await;

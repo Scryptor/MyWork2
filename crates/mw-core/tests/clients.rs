@@ -185,6 +185,42 @@ async fn create_search_and_optimistic_locking() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn phone_lookup_and_similar_require_a_client_right() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let phone = "+7 (921) 123-45-67";
+        let subject = c
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Тестов".into(),
+                    phones: phones(&[phone]),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let denied = actor_with(&[Permission::OrdersEdit]);
+        assert!(matches!(
+            c.find_clients_by_phone(&denied, phone).await,
+            Err(CoreError::Forbidden(Permission::ClientsView))
+        ));
+        assert!(matches!(
+            c.similar_clients(&denied, subject.id).await,
+            Err(CoreError::Forbidden(Permission::ClientsView))
+        ));
+        for right in [Permission::ClientsView, Permission::OrdersCreate] {
+            let allowed = actor_with(&[right]);
+            assert_eq!(
+                ids(c.find_clients_by_phone(&allowed, phone).await?),
+                [subject.id]
+            );
+            assert!(c.similar_clients(&allowed, subject.id).await?.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn rights_and_validation() -> Result<(), CoreError> {
     for t in cores().await {
         let viewer = actor_with(&[Permission::ReportsView]);

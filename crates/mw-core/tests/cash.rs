@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::Duration;
-use common::{actor_with, admin, cores, sample_new_order};
+use common::{actor_with, admin, cores, count_audit, sample_new_order};
 use mw_core::{
     CashCommand, CashFilter, CoreError, IssueRequest, NewOrder, NewOrderPayment, OrderPatch,
 };
@@ -744,11 +744,13 @@ async fn shift_counts_only_cash() -> Result<(), CoreError> {
                 json!({"kind":"open_shift","point_id":point,"counted":rub(5000),"note":""}),
             )
         };
-        assert!(
+        assert!(matches!(
             c.post_cash(&actor_with(&[Permission::CashView]), open("no-right", 0))
-                .await
-                .is_err()
-        );
+                .await,
+            Err(CoreError::Forbidden(Permission::Cash))
+        ));
+        assert_eq!(c.cash_book(&a, &at(0)).await?.total, 0);
+        assert_eq!(count_audit(c, "cash.recorded").await, 0);
         let (left, right) = tokio::join!(
             c.post_cash(&cashier, open("open", 0)),
             c.post_cash(&cashier, open("duplicate", 0))
