@@ -7,6 +7,7 @@ import {
 	onSupportReset,
 	snapshot,
 	storageFailed,
+	storedEntries,
 	type Entry,
 	type Snapshot
 } from './journal.js';
@@ -113,8 +114,9 @@ export function startJournal() {
 				sessionStorage.removeItem(key);
 				return;
 			}
-			const data = snapshot();
-			const entries = data.entries.slice();
+			const { notices } = snapshot();
+			const entries = storedEntries();
+			const total = entries.length;
 			while (entries.length) {
 				try {
 					sessionStorage.setItem(
@@ -123,7 +125,7 @@ export function startJournal() {
 							scope: owner,
 							database: supportDatabase(),
 							entries,
-							incomplete: entries.length !== data.entries.length || data.notices.length > 0
+							incomplete: entries.length !== total || notices.length > 0
 						})
 					);
 					return;

@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import NetworkAddress from './NetworkAddress.svelte';
 
+const choices = (addresses: string[]) => addresses.map((value) => ({ value, label: value }));
+
 it('показывает единственный IP и объясняет, как телефон найдёт компьютер', () => {
 	const ip = '10.20.30.40';
-	render(NetworkAddress, { addresses: [ip], value: ip, device: 'phone' });
+	render(NetworkAddress, { options: choices([ip]), value: ip, device: 'phone' });
 	expect(screen.getByText(ip)).toBeVisible();
 	expect(screen.getByText(/IP-адрес.*этого компьютера/)).toBeVisible();
 	expect(screen.getByText(/уже выбран/)).toBeVisible();
@@ -16,7 +18,7 @@ it('показывает единственный IP и объясняет, ка
 it('для второго компьютера сохраняет порт в каждом варианте и объясняет цифры', async () => {
 	const user = userEvent.setup();
 	const addresses = ['192.168.37.5:8444', '10.9.4.2:8444'];
-	render(NetworkAddress, { addresses, value: null, device: 'computer' });
+	render(NetworkAddress, { options: choices(addresses), value: null, device: 'computer' });
 	const options = screen.getAllByRole('radio');
 	expect(options).toHaveLength(2);
 	for (const address of addresses) {
@@ -43,7 +45,12 @@ it('для второго компьютера сохраняет порт в к
 
 it('на шаге телефона показывает пример из его сети и сохраняет выбор во время проверки', async () => {
 	const addresses = ['10.8.12.45', '192.168.0.4'];
-	render(NetworkAddress, { addresses, value: addresses[1]!, device: 'phone', disabled: true });
+	render(NetworkAddress, {
+		options: choices(addresses),
+		value: addresses[1]!,
+		device: 'phone',
+		disabled: true
+	});
 	expect(screen.getByText(/10\.8\.12.*подсказка/)).toBeVisible();
 	expect(screen.getByRole('radio', { name: '192.168.0.4' })).toBeChecked();
 	expect(screen.getByRole('radio', { name: '10.8.12.45' })).toBeDisabled();
@@ -51,4 +58,21 @@ it('на шаге телефона показывает пример из его
 	expect(screen.getByText(/iPhone/)).toBeVisible();
 	expect(screen.getByText(/Android/)).toBeVisible();
 	expect(screen.queryByText(/Windows/)).toBeNull();
+});
+
+it('показывает подсеть по адресу, без схемы и подсказки для разных портов', () => {
+	render(NetworkAddress, {
+		options: [
+			{ value: 'http://192.168.10.8:8080', label: 'Сеть 1' },
+			{ value: 'https://192.168.10.8:8443', label: 'Сеть 2' }
+		],
+		value: null,
+		device: 'phone'
+	});
+	expect(screen.getByText(/например 192\.168\.10\./)).toBeVisible();
+	expect(screen.queryByText(/порт MyWork/)).toBeNull();
+	expect(screen.getByRole('radio', { name: 'Сеть 2' })).toHaveAttribute(
+		'value',
+		'https://192.168.10.8:8443'
+	);
 });

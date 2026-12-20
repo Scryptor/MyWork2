@@ -156,19 +156,20 @@ function describeAttempt(entries: Entry[], stamp: Stamp, hint: Attempt) {
 	};
 }
 
-// Фокус в карточке определяет начало отчёта. Границы выгрузки задают
-// только фильтры. Цепочку строим по номерам, не по соседству или часам.
+// Для закреплённой в карточке попытки ищем причины и итоги во всей доступной
+// истории. Фильтры определяют список событий под заголовком отчёта.
 export function summary(
 	selected: Entry[],
 	stamp: Stamp,
 	attempt?: Attempt,
 	single = false,
-	choice?: Entry
+	choice?: Entry,
+	all: Entry[] = selected
 ) {
 	const grouped = new Map<string, Entry[]>();
 	const outcomes = new Map<string, Entry>();
 	const links = new Map<string, string>();
-	for (const entry of selected) {
+	for (const entry of attempt ? all : selected) {
 		const group = grouped.get(entry.operation);
 		if (group) group.push(entry);
 		else grouped.set(entry.operation, [entry]);

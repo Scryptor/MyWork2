@@ -587,3 +587,22 @@ it('находит успех перед ошибкой, даже когда п�
 	data.entries.splice(2, 3);
 	expect(top()).toMatch(/Последний успешный шаг.*nginx -t/);
 });
+
+it('в заголовке хранит причину выбранной попытки из другого раздела без добавления её событий', async () => {
+	const { trace } = await import('./journal.js');
+	const operation = 'b'.repeat(32);
+	trace('vps', 'Connection refused', true, operation);
+	trace('api', 'Сервер ответил');
+	const [header, events] = supportReport(
+		'api',
+		'history',
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		{ operation }
+	).text.split('\n\n');
+	expect(header).toMatch(/Первичная причина.*Connection refused/);
+	expect(events).toContain('Сервер ответил');
+	expect(events).not.toContain('Connection refused');
+});

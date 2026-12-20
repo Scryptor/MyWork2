@@ -290,7 +290,12 @@
 					</div>
 				</Disclosure>
 			{:else if page === 'ip'}
-				<NetworkAddress addresses={ips} device="phone" bind:value={ip} disabled={!!busy} />
+				<NetworkAddress
+					options={ips.map((value) => ({ value, label: value }))}
+					device="phone"
+					bind:value={ip}
+					disabled={!!busy}
+				/>
 			{:else}
 				<p>{p.ip} <strong class="address">{ip}</strong></p>
 				<p>

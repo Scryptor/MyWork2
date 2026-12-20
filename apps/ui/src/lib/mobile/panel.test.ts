@@ -569,3 +569,45 @@ it('перед съёмкой заново предлагает выбор, ес
 	expect(await screen.findByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
 	expect(api.createTicket).toHaveBeenCalledOnce();
 });
+
+it('после потери адреса различает HTTP и HTTPS одного компьютера даже со стандартными портами', async () => {
+	net.status
+		.mockResolvedValueOnce({
+			mode: 'host',
+			port: 443,
+			addresses: ['192.168.0.1:443', '10.0.0.2:443']
+		})
+		.mockResolvedValue({
+			mode: 'host',
+			port: 443,
+			addresses: ['192.168.0.1:443'],
+			http: { ip: '192.168.0.1', port: 80, photos_only: true }
+		});
+	render(Panel, { props: { target: { kind: 'order', order_id: 12 } } });
+	await userEvent.click(await screen.findByRole('radio', { name: '10.0.0.2' }));
+	await clickButton('Показать QR-код');
+	expect(await screen.findByRole('radio', { name: 'http://192.168.0.1' })).not.toBeChecked();
+	await userEvent.click(screen.getByRole('radio', { name: 'https://192.168.0.1' }));
+	await clickButton('Показать QR-код');
+	expect(await screen.findByRole('img', { name: 'QR-код для съёмки' })).toBeVisible();
+	expect(screen.getByText('https://192.168.0.1')).toBeVisible();
+	expect(screen.queryByText(/без шифрования/)).toBeNull();
+});
+
+it.each([
+	[
+		new ApiError(503, 'unavailable', 'Закройте одно из открытых окон', null),
+		'Закройте одно из открытых окон'
+	],
+	[
+		new ApiError(0, 'network', 'Не удалось выполнить запрос', null),
+		'Не удалось получить QR-код. Проверьте подключение к мастерской.'
+	]
+] as const)(
+	'показывает причину отказа сервера при выдаче QR или совет при обрыве связи (%s)',
+	async (error, message) => {
+		api.createTicket.mockRejectedValue(error);
+		render(Panel, { props: { target: { kind: 'login' } } });
+		expect(await screen.findByText(message)).toBeVisible();
+	}
+);

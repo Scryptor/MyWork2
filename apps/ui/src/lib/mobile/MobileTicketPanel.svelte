@@ -5,7 +5,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import type { MobileTarget } from '$api/MobileTarget';
 	import type { MobileTicketStatus } from '$api/MobileTicketStatus';
-	import { ApiError } from '#lib/api/client.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { createTicket } from '#lib/api/mobile.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { status } from '#lib/platform/network.js';
@@ -33,10 +33,11 @@
 	const choosing = $derived(!origin && origins.length > 0);
 	let addressLost = $state(false);
 	const choiceHint = $derived(addressLost ? ticketAddress.lost : ru.network.selectNetwork);
-	// До настройки телефона у хоста есть только адреса HTTPS его сетевых интерфейсов.
-	const hosts = $derived(origins.map((value) => new URL(value).host));
-	let selectedHost = $state<string | null>(null);
-	const selectedOrigin = $derived(selectedHost ? origins[hosts.indexOf(selectedHost)] : null);
+	const secureOnly = $derived(origins.every((value) => value.startsWith('https://')));
+	const options = $derived(
+		origins.map((value) => ({ value, label: secureOnly ? new URL(value).host : value }))
+	);
+	let selectedOrigin = $state<string | null>(null);
 	let editingAddress = $state(false);
 	let ticket = $state.raw<Awaited<ReturnType<typeof createTicket>>>();
 	let busy = $state(true);
@@ -172,7 +173,7 @@
 		const finish = beginSupport();
 		busy = true;
 		editingAddress = false;
-		selectedHost = null;
+		selectedOrigin = null;
 		problem = '';
 		pollProblem = '';
 		showJournal = false;
@@ -193,7 +194,7 @@
 				// Даже единственный оставшийся адрес должен подтвердить сам пользователь.
 				chosen = null;
 				origin = null;
-				if (origins.length === 1) selectedHost = hosts[0]!;
+				if (origins.length === 1) selectedOrigin = origins[0]!;
 			} else {
 				const preferred = configuredOrigin(network, target.kind);
 				origin = chosen ?? (origins.length === 1 || origins[0] === preferred ? origins[0]! : null);
@@ -213,7 +214,11 @@
 			watching = !closed;
 			if (!closed) finish(seconds ? 'qrIssued' : 'qrExpired');
 		} catch (error) {
-			problem = ticket ? t.revokeFailed : t.failed;
+			problem = ticket
+				? t.revokeFailed
+				: error instanceof ApiError && error.code !== 'network'
+					? errorReason(error)
+					: t.failed;
 			finish('qrFailed', error instanceof ApiError ? error.status : undefined, error);
 		} finally {
 			busy = false;
@@ -299,12 +304,12 @@
 			<div class="network">
 				<h3>{t.address}</h3>
 				<p role="status">{choiceHint}</p>
-				<NetworkAddress addresses={hosts} device="phone" bind:value={selectedHost} />
+				<NetworkAddress {options} device="phone" bind:value={selectedOrigin} />
 				<Button
 					icon={QrCode}
 					variant="primary"
 					disabled={!selectedOrigin}
-					onclick={() => chooseOrigin(selectedOrigin ?? null)}>{ticketAddress.show}</Button
+					onclick={() => chooseOrigin(selectedOrigin)}>{ticketAddress.show}</Button
 				>
 			</div>
 		{:else if active && ticket && origin}

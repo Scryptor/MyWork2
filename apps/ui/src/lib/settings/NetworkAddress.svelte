@@ -4,12 +4,12 @@
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 
 	let {
-		addresses,
+		options,
 		device,
 		value = $bindable(),
 		disabled = false
 	}: {
-		addresses: string[];
+		options: { value: string; label: string }[];
 		device: 'phone' | 'computer';
 		value: string | null;
 		disabled?: boolean;
@@ -17,34 +17,35 @@
 
 	const name = $props.id();
 	const copy = $derived(t[device]);
-	const first = $derived(addresses[0]);
-	const port = $derived(first?.split(':')[1]);
+	const first = $derived(options[0]);
+	const address = $derived(first?.value.replace(/^https?:\/\//, '') ?? '');
+	const port = $derived(address.match(/:(\d+)$/)?.[1]);
 </script>
 
 {#if first}
 	<p>{copy.intro}</p>
-	{#if addresses.length === 1}
-		<strong>{first}</strong>
+	{#if options.length === 1}
+		<strong>{first.label}</strong>
 		<p>{t.single}</p>
 	{:else}
-		<p>{t.hint(copy.device, first.slice(0, first.lastIndexOf('.')))}</p>
+		<p>{t.hint(copy.device, address.slice(0, address.lastIndexOf('.')))}</p>
 		<div class="choices" role="radiogroup" aria-label={t.group}>
-			{#each addresses as address (address)}
-				<label class:selected={value === address}>
-					<input type="radio" {name} value={address} {disabled} bind:group={value} />
-					<strong>{address}</strong>
+			{#each options as option (option.value)}
+				<label class:selected={value === option.value}>
+					<input type="radio" {name} value={option.value} {disabled} bind:group={value} />
+					<strong>{option.label}</strong>
 				</label>
 			{/each}
 		</div>
 	{/if}
-	{#if port}
+	{#if port && options.every((option) => option.value.endsWith(':' + port))}
 		<p>{t.port(port)}</p>
 	{/if}
 	<Disclosure inset icon={CircleHelp} title={copy.title}>
 		{#each copy.steps as step (step)}
 			<p>{step}</p>
 		{/each}
-		<p>{t.retry} {addresses.length > 1 ? t.another : ''}</p>
+		<p>{t.retry} {options.length > 1 ? t.another : ''}</p>
 	</Disclosure>
 {:else}
 	<p>{t.empty}</p>

@@ -114,17 +114,20 @@
 				candidates[0]?.id
 			);
 		}
-		function render(source: Snapshot, details?: Map<string, string[]>) {
+		function render(source: Snapshot, details?: Map<string, string[]>, complete = true) {
 			data = source;
 			issue = issueFor(source);
+			// До загрузки архива отсутствие ошибок в текущем сеансе ничего не говорит о разделе.
+			if (complete && period === 'failure' && !selection && !issue) period = 'history';
 			report = supportReport(next, period, version, source, issue, details, selection);
 		}
-		render(local);
+		const readArchive = !publicPhonePage() && isTauri();
+		render(local, undefined, !readArchive);
 		let source = local;
 		let privileged = false;
 		try {
 			if (publicPhonePage()) return;
-			if (isTauri()) {
+			if (readArchive) {
 				// Не меняем снимок сеанса и не показываем архив других сотрудников,
 				// пока сервер собирает подробности и повторно проверяет права.
 				source = { ...local, notices: [...local.notices] };
@@ -240,20 +243,17 @@
 				<Select
 					label={t.section}
 					items={sections}
-					bind:value={() => selected, (value) => show(value ?? selected)}
+					bind:value={
+						() => selected,
+						(value) => show(value ?? selected, period, issue, pinned ? attempt : undefined)
+					}
 				/>
 				<Select
 					label={t.period}
 					items={periods.filter((item) => item.value !== 'failure' || failures.length || pinned)}
 					bind:value={
 						() => period,
-						(value) =>
-							show(
-								selected,
-								value ?? period,
-								issue,
-								pinned && value === 'failure' ? attempt : undefined
-							)
+						(value) => show(selected, value ?? period, issue, pinned ? attempt : undefined)
 					}
 				/>
 			</div>

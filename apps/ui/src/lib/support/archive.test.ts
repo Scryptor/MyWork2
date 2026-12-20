@@ -132,3 +132,29 @@ it('не переносит историю другой базы после пе
 	expect(JSON.parse(sessionStorage.getItem('mw.support.v2')!).database).toBe('b'.repeat(32));
 	vi.unstubAllGlobals();
 });
+
+it('запись до первого ответа сервера не стирает восстановленную историю', () => {
+	resetSession();
+	const key = 'mw.support.v2';
+	const old = {
+		id: 'one',
+		operation: 'request',
+		section: 'api',
+		failed: true,
+		at: Date.now(),
+		message: 'Старое событие'
+	};
+	sessionStorage.setItem(
+		key,
+		JSON.stringify({ scope: 'public', database: 'a'.repeat(32), entries: [old] })
+	);
+	startJournal();
+	trace('app', 'Свежее событие');
+	window.dispatchEvent(new Event('pagehide'));
+	expect(supportReport().text).not.toContain('Старое событие');
+	expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
+		entries: [old, { message: 'Свежее событие' }],
+		incomplete: false
+	});
+	resetSession();
+});

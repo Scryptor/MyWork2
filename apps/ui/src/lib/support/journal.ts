@@ -96,6 +96,11 @@ export function connectJournal(restore: Entry[], save: (entry: Entry) => void, s
 	if (validDatabase(scope)) database = scope;
 }
 
+/** Для перезаписи архива. До сверки базы восстановленные события скрыты в snapshot(). */
+export function storedEntries(): Entry[] {
+	return [...restored, ...entries];
+}
+
 /** Отложенная история видна после сверки базы. При обрыве связи и на старом
  * сервере остаёмся в том же сеансе. Поздний ответ не переключает базу назад. */
 export function beginSupportRequest() {
@@ -330,7 +335,7 @@ export function supportReport(
 		/^\d{1,4}\.\d{1,4}\.\d{1,4}(-(alpha|beta|rc)\.\d{1,4})?$/.test(version)
 	)
 		lines.push(t.server + ' — ' + version);
-	for (const line of summary(selected, stamp, attempt, period === 'failure', latest))
+	for (const line of summary(selected, stamp, attempt, period === 'failure', latest, data.entries))
 		lines.push(line);
 	lines.push(
 		...notices,

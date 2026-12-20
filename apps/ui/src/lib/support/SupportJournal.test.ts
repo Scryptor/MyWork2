@@ -327,8 +327,15 @@ it('после перезапуска находит точную попытку
 	expect(preview().value).toContain('Посторонняя ошибка');
 	expect(screen.getByRole('combobox', { name: 'Период' })).toHaveTextContent('Вся история');
 	expect(screen.getByRole('combobox', { name: 'Раздел' })).toHaveTextContent('Все разделы');
-	screen.getByRole('combobox', { name: 'Период' }).focus();
-	await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
+	await chooseFilter('Период', 'За сутки');
+	await waitFor(() => expect(preview().value).toContain('Посторонняя ошибка'));
+	expect(preview().value.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/);
+	await chooseFilter('Раздел', 'Подключение телефона');
+	await waitFor(() =>
+		expect(preview().value.split('\n\n')[0]).toMatch(/Первичная причина.*tcp\/timeout/)
+	);
+	await chooseFilter('Раздел', 'Все разделы');
+	await chooseFilter('Период', 'Журнал этой попытки');
 	await waitFor(() => expect(preview().value).not.toContain('Посторонняя ошибка'));
 	expect(screen.getByRole('combobox', { name: 'Проблема' })).toHaveTextContent('tcp/timeout');
 });
@@ -519,4 +526,56 @@ it('сохраняет в файле и буфере те же строки мн
 	expect(copy).toHaveBeenCalledWith(shown);
 	expect(shown).toContain('Путь C:\\Заказы\\123-456\nОшибка: token=синтаксис\nкод выхода 5');
 	expect(snapshot().entries.at(-1)?.message).toBe(raw);
+});
+
+async function chooseFilter(name: string, option: string) {
+	Element.prototype.scrollIntoView ??= () => {};
+	screen.getByRole('combobox', { name }).focus();
+	await userEvent.keyboard('{Enter}');
+	const index = screen
+		.getAllByRole('option', { hidden: true })
+		.findIndex((item) => item.textContent?.trim() === option);
+	expect(index).toBeGreaterThanOrEqual(0);
+	await userEvent.keyboard('{Home}' + '{ArrowDown}'.repeat(index) + '{Enter}');
+	expect(screen.getByRole('combobox', { name })).toHaveTextContent(option);
+}
+
+it('смена раздела сохраняет период и не возвращает старые события', async () => {
+	const { trace } = await import('./journal.js');
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1_000_000);
+	trace('phone', 'Старое событие');
+	clock.mockRestore();
+	trace('phone', 'Новое событие');
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	expect(preview().value).toContain('Старое событие');
+	await chooseFilter('Период', 'Последние 15 минут');
+	await chooseFilter('Раздел', 'Подключение телефона');
+	expect(preview().value).not.toContain('Старое событие');
+	expect(preview().value).toContain('Новое событие');
+});
+
+it('после смены раздела учитывает архив и отменяет фильтр проблемы только если ошибок нет', async () => {
+	const entries = [
+		{
+			id: 'test',
+			operation: 'test',
+			section: 'vps',
+			failed: true,
+			at: Date.now(),
+			message: 'Сбой сервера'
+		}
+	];
+	vi.stubGlobal('__TAURI_INTERNALS__', {
+		invoke: vi.fn().mockResolvedValue({ entries, os: 'Linux', version: '0.2.2', run: 'new' })
+	});
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(preview().value).toContain('Сбой сервера'));
+	await chooseFilter('Период', 'Последняя проблема');
+	await chooseFilter('Раздел', 'Свой сервер');
+	await waitFor(() => expect(preview().value).toContain('Сбой сервера'));
+	expect(screen.getByRole('combobox', { name: 'Период' })).toHaveTextContent('Последняя проблема');
+	await chooseFilter('Раздел', 'Подключение телефона');
+	expect(screen.getByRole('combobox', { name: 'Период' })).toHaveTextContent('Вся история');
 });

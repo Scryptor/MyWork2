@@ -183,7 +183,12 @@
 >
 	{#if step === 1}
 		{#if addresses.length}
-			<NetworkAddress {addresses} bind:value={address} device="computer" disabled={locked} />
+			<NetworkAddress
+				options={addresses.map((value) => ({ value, label: value }))}
+				bind:value={address}
+				device="computer"
+				disabled={locked}
+			/>
 		{:else}
 			<Callout tone="warning">{t.noAddress}</Callout>
 		{/if}
