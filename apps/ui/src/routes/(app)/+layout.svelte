@@ -111,8 +111,11 @@
 	}
 
 	const canIntake = $derived(app.can('orders_create'));
+	const vpsOwner = $derived(
+		!!app.server.vps_id && app.can('settings_manage') && app.can('users_manage')
+	);
 	$effect(() => {
-		if (app.server.vps_id && app.can('settings_manage') && app.can('users_manage')) {
+		if (vpsOwner) {
 			return maintainVps(() => toast.show({ message: ru.vps.expiring, tone: 'danger' }));
 		}
 	});
@@ -241,10 +244,18 @@
 	// При замене базы все сеансы закрываются. Итог и повторный вход показывает мастер импорта,
 	// фоновая подписка не должна раньше него получить 401 и увести пользователя со страницы.
 	const importing = $derived(page.url.pathname.startsWith(resolve('settings/import')));
+	const interrupted = $derived.by(() => {
+		const job = app.me.interrupted_import;
+		return job?.import_id == null ? '' : JSON.stringify([job.import_id, job.error]);
+	});
 	$effect(() => {
-		const notice = interruptedImportNotice(app.me.interrupted_import, (id) => {
-			void goto(resolve(reportRoute(id)));
-		});
+		if (!interrupted) return;
+		const notice = interruptedImportNotice(
+			untrack(() => app.me.interrupted_import),
+			(id) => {
+				void goto(resolve(reportRoute(id)));
+			}
+		);
 		if (!notice) return;
 		// В самом отчёте повторять уведомление не нужно.
 		if (untrack(() => importing)) return;

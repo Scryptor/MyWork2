@@ -1,8 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { SAVED_VIEWS_KEY, createSavedViews } from './saved-views.svelte.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SAVED_VIEWS_KEY, createSavedViews, savedViews } from './saved-views.svelte.js';
 import { defaultView, viewFromSearch, viewToSearch } from './view.js';
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+	vi.restoreAllMocks();
+	localStorage.clear();
+	savedViews.reset();
+});
 
 describe('saved views', () => {
 	it('старый вид сохраняет колонки, новый запоминает приёмщика и выдающего', () => {
@@ -48,8 +52,56 @@ describe('saved views', () => {
 		]);
 		views.add('   ', 'chips=all');
 		expect(views.list).toHaveLength(2);
-		views.remove(0);
+		views.remove(views.list[0]!);
 		expect(views.list).toEqual([{ name: 'Готовые', search: 'chips=3' }]);
 		expect(createSavedViews().list).toEqual(views.list);
+	});
+
+	it('перед записью из одной вкладки учитывает изменения из другой, даже до уведомления', () => {
+		const first = createSavedViews();
+		const second = createSavedViews();
+		first.add('Готовые', 'chips=3');
+		const selected = first.list[0]!;
+		second.add('Звонки', 'attention=call');
+		expect(createSavedViews().list).toEqual([
+			selected,
+			{ name: 'Звонки', search: 'attention=call' }
+		]);
+		first.remove(selected);
+		expect(createSavedViews().list).toEqual([{ name: 'Звонки', search: 'attention=call' }]);
+	});
+
+	it('не удаляет другой вид после смещения строк или замены под прежним именем', () => {
+		const first = createSavedViews();
+		first.add('Готовые', 'chips=3');
+		first.add('Звонки', 'attention=call');
+		const second = createSavedViews();
+		second.remove(second.list[0]!);
+		second.add('Звонки', 'attention=call&brand=Asus');
+		second.add('Новые', 'chips=1');
+		first.remove(first.list[1]!);
+		expect(createSavedViews().list).toEqual(second.list);
+	});
+
+	it('обновляет общий список после записи из соседней вкладки и очистки хранилища', () => {
+		const second = createSavedViews();
+		second.add('Звонки', 'attention=call');
+		window.dispatchEvent(new StorageEvent('storage', { key: SAVED_VIEWS_KEY }));
+		expect(savedViews.list).toEqual(second.list);
+		localStorage.clear();
+		window.dispatchEvent(new StorageEvent('storage', { key: null }));
+		expect(savedViews.list).toEqual([]);
+	});
+
+	it('при отказе хранилища сохраняет список в памяти до выхода', () => {
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('недоступно');
+		});
+		const views = createSavedViews();
+		views.add('Готовые', 'chips=3');
+		views.add('Звонки', 'attention=call');
+		expect(views.list).toHaveLength(2);
+		views.reset();
+		expect(views.list).toEqual([]);
 	});
 });

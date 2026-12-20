@@ -49,7 +49,7 @@
 			label: v.name,
 			icon: Bookmark,
 			href: savedViewHref(v.search),
-			remove: { label: ru.orders.removeView, onclick: () => savedViews.remove(i) }
+			remove: { label: ru.orders.removeView, onclick: () => savedViews.remove(v) }
 		}))
 	);
 

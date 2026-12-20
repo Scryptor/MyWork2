@@ -295,11 +295,11 @@
 - `remove(index)` заменить на `remove(view: SavedView)` с поиском по имени и адресу. Поменять вызов в `AppSidebar`: других вызовов нет, в меню «Ещё» (9.2) виды только открываются.
 - В макете вынести условия в `$derived`: `vpsOwner` (есть `vps_id` и оба права) и `interrupted` (строка из `import_id` и `error` поля `app.me.interrupted_import`, без него — пустая). Эффекты зависят только от них, сам объект задания читать через `untrack`. Сравнивать объект нельзя: `refreshMe()` из 4.7 создаёт его заново. `maintainVps` не менять.
 
-- [ ] Тест: `apps/ui/src/lib/orders/saved-views.test.ts`. Два экземпляра `createSavedViews()` добавляют разные виды, в хранилище оба. Удаление после чужого добавления убирает выбранный вид. Имеющийся тест перевести на `remove(view)`.
-- [ ] Тест: `apps/ui/e2e/settings.spec.ts`, `a saved setting does not bring back the closed import notice`: через `page.route` дополнить ответ `/api/v1/auth/me` полем `interrupted_import`, закрыть уведомление, изменить срок диагностики, дождаться сохранения и повторного чтения настроек — уведомления нет.
-- [ ] Исправления.
+- [x] Тест: `apps/ui/src/lib/orders/saved-views.test.ts`. Два экземпляра `createSavedViews()` добавляют разные виды, в хранилище оба. Удаление после чужого добавления убирает выбранный вид. Имеющийся тест перевести на `remove(view)`.
+- [x] Тест: `apps/ui/e2e/settings.spec.ts`, `a saved setting does not bring back the closed import notice`: через `page.route` дополнить ответ `/api/v1/auth/me` полем `interrupted_import`, закрыть уведомление, изменить срок диагностики, дождаться сохранения и повторного чтения настроек — уведомления нет.
+- [x] Исправления.
 - [ ] Проверки: `npx vitest run src/lib/orders/saved-views.test.ts src/lib/platform/vps-maintenance.test.ts`; `npm run build && npx playwright test e2e/settings.spec.ts e2e/sidebar.spec.ts e2e/orders.spec.ts`.
-- [ ] Коммит: `Не терять виды из соседней вкладки и не повторять уведомления после сохранения настроек`
+- [x] Коммит: `Не терять виды из соседней вкладки и не повторять уведомления после сохранения настроек`
 
 **Готово, когда** виды из двух вкладок сохраняются вместе, а закрытое уведомление об импорте не возвращается после правки настроек.
 

@@ -253,6 +253,48 @@ async function currentSettings(request: APIRequestContext): Promise<AppSettings>
 }
 
 test.describe('server settings', () => {
+	test('a saved setting does not bring back the closed import notice', async ({
+		page,
+		request
+	}) => {
+		const message = 'Перенос прерван при копировании файлов';
+		await page.route('**/api/v1/auth/me', async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({
+				response,
+				json: {
+					...(await response.json()),
+					interrupted_import: { stage: 'placing', percent: 75, error: message, import_id: 17 }
+				}
+			});
+		});
+		let settings = await currentSettings(request);
+		const days = settings.diagnostics_overdue_days === 5 ? 6 : 5;
+		await page.route('**/api/v1/settings', async (route) => {
+			if (route.request().method() === 'PATCH') {
+				settings = { ...settings, ...route.request().postDataJSON() };
+			}
+			await route.fulfill({ json: settings });
+		});
+		await page.goto('/settings/orders');
+		const notice = toastsOf(page).getByText(message);
+		await expect(notice).toBeVisible();
+		await toastsOf(page).getByRole('button', { name: 'Закрыть', exact: true }).click();
+		await expect(notice).toHaveCount(0);
+		const saved = settingsSaved(page);
+		const refreshed = page.waitForResponse(
+			(r) => r.url().endsWith('/api/v1/settings') && r.request().method() === 'GET'
+		);
+		const field = page.getByRole('textbox', { name: 'Долгая диагностика, дней' });
+		await field.fill(String(days));
+		await field.blur();
+		expect((await saved).ok()).toBe(true);
+		expect((await refreshed).ok()).toBe(true);
+		await expect(page.getByText('Сохранено', { exact: true })).toBeVisible();
+		expect(settings.diagnostics_overdue_days).toBe(days);
+		await expect(notice).toHaveCount(0);
+	});
+
 	// The time zone moves the clock of every test on the server: the save is answered here, the server's
 	// zone stays as it is.
 	test('«Часовой пояс» is a list with «Россия» first; another zone is chosen and saved', async ({
