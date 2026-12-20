@@ -18,22 +18,27 @@ export function createNextOrder(opts: {
 	let text = $state('');
 	let error = $state<string | undefined>();
 	let server: number | null = null;
-	let loading = false;
+	let loading: Promise<void> | null = null;
 	let busy = false;
 	let again = false;
 
-	async function load(): Promise<void> {
-		if (!opts.can() || server !== null || loading) return;
-		loading = true;
+	function load(): Promise<void> {
+		if (!opts.can() || server !== null) return Promise.resolve();
+		loading ??= read().finally(() => {
+			loading = null;
+		});
+		return loading;
+	}
+
+	async function read(): Promise<void> {
 		try {
 			const { next } = await opts.get();
 			server = next;
+			error = undefined;
 			// Not over what is typed already.
 			if (text === '') text = String(next);
 		} catch (e) {
 			error = errorMessage(e);
-		} finally {
-			loading = false;
 		}
 	}
 
@@ -54,8 +59,11 @@ export function createNextOrder(opts: {
 	}
 
 	async function sendOnce(): Promise<void> {
+		if (!opts.can()) return;
+		if (server === null) await load();
+		if (server === null || !opts.can()) return;
 		const raw = text.trim();
-		if (!opts.can() || server === null || raw === String(server)) return;
+		if (raw === String(server)) return;
 		if (!/^\d+$/.test(raw) || Number(raw) < 1) {
 			error = t.nextOrderNotNumber;
 			text = String(server);

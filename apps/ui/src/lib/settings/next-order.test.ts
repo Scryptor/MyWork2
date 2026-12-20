@@ -32,6 +32,44 @@ function make(opts: { can?: boolean; next?: number } = {}) {
 }
 
 describe('createNextOrder', () => {
+	it('номер, введённый после неудачного чтения, отправляется', async () => {
+		const { n, get, set } = make();
+		get.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+		await n.load();
+		expect(n.error).toBe('Нет связи');
+		n.text = '5000';
+		await n.commit();
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(set).toHaveBeenCalledExactlyOnceWith(5000);
+		expect(n.error).toBeUndefined();
+	});
+
+	it('при повторном отказе текст и ошибка остаются', async () => {
+		const { n, get, set } = make();
+		get.mockRejectedValue(new ApiError(0, 'network', 'Нет связи', null));
+		await n.load();
+		n.text = '5000';
+		await n.commit();
+		expect(n.error).toBe('Нет связи');
+		expect(n.text).toBe('5000');
+		expect(set).not.toHaveBeenCalled();
+	});
+
+	it('номер, введённый до ответа, отправляется после него', async () => {
+		const { n, get, set } = make();
+		const pending = Promise.withResolvers<{ next: number }>();
+		get.mockReturnValueOnce(pending.promise);
+		const reading = n.load();
+		n.text = '500';
+		const saving = n.commit();
+		n.text = '5000';
+		pending.resolve({ next: 100 });
+		await Promise.all([reading, saving]);
+		expect(get).toHaveBeenCalledOnce();
+		expect(set).toHaveBeenCalledExactlyOnceWith(5000);
+		expect(n.text).toBe('5000');
+	});
+
 	it('loads the number once there is the right — also when the right comes later', async () => {
 		const { n, get, rights } = make({ can: false });
 		await n.load();
