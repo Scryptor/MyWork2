@@ -51,6 +51,14 @@ export function sendComment(id: number) {
 		});
 }
 
+/** Только по явному «Сохранить». Обычная проверка очередей не публикует черновики. */
+export function sendCommentDrafts(): void {
+	for (const [id, draft] of drafts) {
+		if (!draft.body.trim()) drafts.delete(id);
+		else sendComment(id);
+	}
+}
+
 trackQueue({
 	unsaved: hasCommentDrafts,
 	async flush() {

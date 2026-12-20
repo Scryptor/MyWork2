@@ -147,6 +147,25 @@ test('выход скрывает экраны, пока сервер не от�
 	await expect(page).toHaveURL(/\/login$/);
 });
 
+test('кнопка «Сохранить» при выходе отправляет примечание в заказ', async ({
+	page,
+	playwright
+}) => {
+	const order = await openOrderCard(page, playwright);
+	const note = uniq('Проверить батарею');
+	await page.getByRole('textbox', { name: 'Новая запись' }).fill(note);
+	await page.getByRole('button', { name: /Администратор/ }).click();
+	await page.getByRole('menuitem', { name: 'Выйти' }).click();
+	const question = page.getByRole('dialog', { name: 'Есть несохранённые правки' });
+	await question.getByRole('button', { name: 'Сохранить' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	await signIn(page);
+	await expect(page).toHaveURL(/\/orders$/);
+	await page.goto(`/orders/${order.id}`);
+	const comments = page.getByRole('region', { name: 'Комментарии мастеров', exact: true });
+	await expect(comments.getByRole('listitem')).toContainText(note);
+});
+
 test('смена пароля спрашивает о неотправленном примечании', async ({ page, playwright }) => {
 	await openOrderCard(page, playwright);
 	const note = page.getByRole('textbox', { name: 'Новая запись' });

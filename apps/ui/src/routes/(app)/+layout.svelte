@@ -68,6 +68,7 @@
 	import { ATTENTION_KEYS, summary } from '#lib/app/summary.svelte.js';
 	import { undo } from '#lib/app/undo.svelte.js';
 	import { forgetDraft } from '#lib/intake/draft.js';
+	import { sendCommentDrafts } from '#lib/orders/comment-drafts.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
@@ -180,6 +181,7 @@
 		unsavedBusy = true;
 		unsavedFailed = false;
 		try {
+			sendCommentDrafts();
 			const saved = await settleQueues();
 			if (pending !== question) return;
 			if (saved) decide('settled');

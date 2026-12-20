@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { resetSession, settleQueues } from '#lib/app/session-reset.js';
 import { addOrderComment, orderComments } from '#lib/api/orders.js';
 import OrderComments from './OrderComments.svelte';
+import { editComment, sendCommentDrafts } from './comment-drafts.svelte.js';
 
 vi.mock('#lib/api/orders.js', () => ({
 	addOrderComment: vi.fn(),
@@ -20,6 +21,21 @@ beforeEach(() => {
 	resetSession();
 	vi.resetAllMocks();
 	vi.mocked(orderComments).mockResolvedValue({ items: [], total: 0 });
+});
+
+it('выход отправляет черновики только по кнопке «Сохранить» и пропускает пустые', async () => {
+	vi.mocked(addOrderComment).mockResolvedValue(entry);
+	editComment(17, '   ');
+	editComment(18, entry.body);
+	expect(await settleQueues()).toBe(false);
+	expect(addOrderComment).not.toHaveBeenCalled();
+	sendCommentDrafts();
+	sendCommentDrafts();
+	expect(await settleQueues()).toBe(true);
+	expect(addOrderComment).toHaveBeenCalledExactlyOnceWith(
+		18,
+		expect.objectContaining({ body: entry.body })
+	);
 });
 
 it('keeps the draft and its attempt key after a failed send', async () => {
