@@ -172,7 +172,7 @@
 	bind:index={viewerIndex}
 	bind:open={viewerOpen}
 	readonly={locked}
-	oncaption={(id, text) => void media.caption(id, text)}
+	oncaption={(id, text) => media.caption(id, text)}
 	ondelete={remove}
 />
 

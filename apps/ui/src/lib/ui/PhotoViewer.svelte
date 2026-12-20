@@ -30,14 +30,18 @@
 		photos: Attachment[];
 		index: number;
 		open: boolean;
-		oncaption?: (id: number, text: string) => void;
+		oncaption?: (id: number, text: string) => Promise<boolean>;
 		ondelete?: (id: number) => void;
 		readonly?: boolean;
 		resolveUrl?: (id: number, variant: AttachmentVariant) => Promise<string>;
 	} = $props();
 
 	const current = $derived(photos[index]);
-	let caption = $derived(photos[index]?.caption ?? '');
+	type Caption = { id: number; text: string };
+	let draft = $state.raw<Caption | null>(null);
+	const caption = $derived(
+		current && draft?.id === current.id ? draft.text : (current?.caption ?? '')
+	);
 	let content = $state<HTMLElement | null>(null);
 
 	// A photo deleted from under the viewer: step back, or close when none are left.
@@ -61,18 +65,36 @@
 	});
 
 	// What was already reported, so blur + Esc (or a slow parent) report a caption once.
-	let sent: { id: number; text: string } | null = null;
-	function save() {
-		if (readonly || !current || caption === current.caption) return;
-		if (sent?.id === current.id && sent.text === caption) return;
-		sent = { id: current.id, text: caption };
-		oncaption?.(current.id, caption);
+	let sent: Caption | null = null;
+	async function save() {
+		const edit = draft;
+		if (
+			readonly ||
+			!current ||
+			!oncaption ||
+			edit?.id !== current.id ||
+			edit.text === current.caption
+		)
+			return;
+		if (sent?.id === edit.id && sent.text === edit.text) return;
+		sent = edit;
+		try {
+			if (await oncaption(edit.id, edit.text)) {
+				if (draft === edit) draft = null;
+			}
+		} catch {
+			// Если обработчик прервался, черновик остаётся доступен для повтора.
+		} finally {
+			if (sent === edit) sent = null;
+		}
 	}
 	// Closing by Esc, the close button or the overlay may not blur the field: save on every close path.
 	let wasOpen = false;
 	$effect(() => {
-		if (open) wasOpen = true;
-		else if (wasOpen) {
+		if (open) {
+			wasOpen = true;
+			draft = null;
+		} else if (wasOpen) {
 			wasOpen = false;
 			untrack(save);
 		}
@@ -155,7 +177,12 @@
 				<span class="count num">{index + 1} {ru.media.of} {photos.length}</span>
 				<div class="caption">
 					<TextInput
-						bind:value={caption}
+						bind:value={
+							() => caption,
+							(text) => {
+								if (current) draft = { id: current.id, text };
+							}
+						}
 						ariaLabel={ru.media.caption}
 						placeholder={ru.media.captionPlaceholder}
 						{readonly}

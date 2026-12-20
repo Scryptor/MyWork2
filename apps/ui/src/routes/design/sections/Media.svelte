@@ -166,9 +166,10 @@
 	bind:index={viewerIndex}
 	bind:open={viewerOpen}
 	resolveUrl={resolveDemo}
-	oncaption={(id, text) => {
+	oncaption={async (id, text) => {
 		attached = attached.map((a) => (a.id === id ? { ...a, caption: text } : a));
 		savedCaption = `${text} (${++savedCount})`;
+		return true;
 	}}
 	ondelete={(id) => (attached = attached.filter((a) => a.id !== id))}
 />
