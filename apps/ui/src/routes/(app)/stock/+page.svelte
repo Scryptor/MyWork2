@@ -175,7 +175,7 @@
 	$effect(() => {
 		if (!canView) return;
 		untrack(() => void loadTree());
-		const stop = watchListChanges('stock', () => void loadTree());
+		const stop = watchListChanges('stock', () => void loadTree(), 300);
 		return () => {
 			stop();
 			currentTree?.abort();
@@ -260,7 +260,7 @@
 	$effect(() => {
 		if (!showingList) return;
 		const current = list;
-		const stop = watchListChanges('stock', () => current.refresh());
+		const stop = watchListChanges('stock', () => current.refresh(), 300);
 		return () => {
 			stop();
 			current.dispose();

@@ -70,7 +70,7 @@
 		untrack(load);
 	});
 	$effect(() => {
-		const stop = watchListChanges('stock', () => list.refresh());
+		const stop = watchListChanges('stock', () => list.refresh(), 300);
 		return () => {
 			stop();
 			list.dispose();

@@ -2,6 +2,8 @@ import { settlement } from './payments.test-helper.js';
 import type { OrderListQuery } from '$api/OrderListQuery';
 import type { OrderPage } from '$api/OrderPage';
 import { describe, expect, it, vi } from 'vitest';
+import { watchListChanges } from '#lib/api/order-events.js';
+import { setToken, clearToken } from '#lib/api/session.js';
 import { ApiError } from '#lib/api/client.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { item, order } from '#lib/app/fixtures.test-helper.js';
@@ -40,6 +42,57 @@ const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => ite
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('createOrderList', () => {
+	it('объединяет пять сетевых обновлений тысячи заказов в одно чтение двух страниц', async () => {
+		vi.useFakeTimers();
+		const sockets: EventTarget[] = [];
+		vi.stubGlobal(
+			'WebSocket',
+			class extends EventTarget {
+				constructor() {
+					super();
+					sockets.push(this);
+				}
+				close() {}
+			}
+		);
+		vi.stubGlobal('fetch', async () => new Response(JSON.stringify('ticket')));
+		setToken('test-token', false, 1);
+		const rows = ids(1, 1000);
+		const fetchPage = vi.fn(async ({ limit = PAGE_SIZE, offset = 0 }: OrderListQuery) => {
+			if (limit === 500) await new Promise((resolve) => setTimeout(resolve, 100));
+			return { items: rows.slice(offset, offset + limit), total: rows.length };
+		});
+		const list = createOrderList(fetchPage);
+		const stop = watchListChanges('orders', () => list.refresh(), 300);
+		try {
+			list.load({});
+			await vi.advanceTimersByTimeAsync(0);
+			for (let i = PAGE_SIZE; i < 1000; i += PAGE_SIZE) {
+				list.loadMore();
+				await vi.advanceTimersByTimeAsync(0);
+			}
+			expect(list.rows).toHaveLength(1000);
+			fetchPage.mockClear();
+			for (let i = 0; i < 5; i++) {
+				sockets[0]!.dispatchEvent(new MessageEvent('message', { data: 'updated' }));
+				await vi.advanceTimersByTimeAsync(20);
+			}
+			await vi.advanceTimersByTimeAsync(900);
+			expect(fetchPage).toHaveBeenCalledTimes(2);
+			expect(fetchPage.mock.calls.map(([q]) => q.offset)).toEqual([0, 500]);
+			sockets[0]!.dispatchEvent(new MessageEvent('message', { data: 'updated' }));
+			stop();
+			await vi.advanceTimersByTimeAsync(400);
+			expect(fetchPage).toHaveBeenCalledTimes(2);
+		} finally {
+			stop();
+			list.dispose();
+			clearToken();
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+		}
+	});
+
 	it('после оплаты заказа со следующей страницы обновляет сортировку, но пропускает чтение', async () => {
 		const { calls, fetchPage } = fakeServer();
 		const list = createOrderList(fetchPage);

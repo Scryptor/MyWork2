@@ -1,10 +1,11 @@
 import { beginFailure } from '#lib/support/journal.js';
+import { batched } from '#lib/app/batched.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { apiUrl, request } from './client.js';
 import { getToken } from './session.js';
 
 type Topic = 'orders' | 'order' | 'stock' | 'photo';
-type Listener = { topic: Topic; refresh: () => void };
+type Listener = { topic: Topic; refresh: () => void; cancel?: () => void };
 let listeners: Listener[] = [];
 let stop: (() => void) | undefined;
 const reconnects = new Set<() => void>();
@@ -18,18 +19,23 @@ export function onReconnect(run: () => void): () => void {
 function closeSubscription() {
 	stop?.();
 	stop = undefined;
+	for (const listener of listeners) listener.cancel?.();
 	listeners = [];
 }
 
 onSessionReset(closeSubscription);
 
-/** Общий сокет вкладки. Каждая часть интерфейса заново читает только свои данные. */
-export function watchListChanges(topic: Topic, refresh: () => void): () => void {
+/** Общий сокет вкладки. Для больших списков wait задаёт интервал объединения событий в мс. */
+export function watchListChanges(topic: Topic, refresh: () => void, wait?: number): () => void {
 	if (!getToken()) return () => {};
-	const listener = { topic, refresh };
+	const group = wait === undefined ? undefined : batched(refresh, wait);
+	const listener: Listener = group
+		? { topic, refresh: group.call, cancel: group.cancel }
+		: { topic, refresh };
 	listeners = [...listeners, listener];
 	stop ??= subscribe();
 	return () => {
+		listener.cancel?.();
 		listeners = listeners.filter((item) => item !== listener);
 		if (!listeners.length) closeSubscription();
 	};

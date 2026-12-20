@@ -163,7 +163,7 @@
 		})
 	);
 	$effect(() => {
-		const stop = watchListChanges('orders', () => list.refresh());
+		const stop = watchListChanges('orders', () => list.refresh(), 300);
 		return () => {
 			deleteOpen = false;
 			stop();

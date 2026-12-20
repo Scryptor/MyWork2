@@ -16,6 +16,7 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { cashBook, downloadCash } from '#lib/api/cash.js';
 	import { errorReason } from '#lib/api/client.js';
+	import { batched } from '#lib/app/batched.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { createPagedList } from '#lib/app/paged-list.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
@@ -142,17 +143,13 @@
 	$effect(() => () => list.dispose());
 	$effect(() => {
 		if (!access.view || reversed) return;
-		let timer: ReturnType<typeof setTimeout>;
-		function refresh() {
-			clearTimeout(timer);
-			timer = setTimeout(() => list.refresh(), 160);
-		}
+		const { call: refresh, cancel } = batched(() => list.refresh(), 160);
 		const local = onOrderChanged(refresh);
 		const paid = onOrderPaid(refresh);
 		const remote = watchListChanges('orders', refresh);
 		window.addEventListener('focus', refresh);
 		return () => {
-			clearTimeout(timer);
+			cancel();
 			local();
 			paid();
 			remote();

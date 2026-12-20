@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { resetSession } from '#lib/app/session-reset.js';
 import { onReconnect, watchListChanges } from './order-events.js';
 import { clearToken, setToken } from './session.js';
 
@@ -152,4 +153,22 @@ it('панель, список заказов и склад пользуются
 	expect(stock).toHaveBeenCalledTimes(2);
 	stopStock();
 	expect(socket.closed).toBe(true);
+});
+
+it('при смене сеанса отменяет отложенные обновления списков', async () => {
+	vi.useFakeTimers();
+	vi.stubGlobal('fetch', async () => new Response(JSON.stringify('ticket')));
+	vi.stubGlobal('WebSocket', Socket);
+	setToken('test-token', false, 1);
+	const refresh = vi.fn();
+	const stop = watchListChanges('stock', refresh, 300);
+	try {
+		await vi.advanceTimersByTimeAsync(0);
+		Socket.all[0]!.message('stock');
+		resetSession();
+		await vi.advanceTimersByTimeAsync(300);
+		expect(refresh).not.toHaveBeenCalled();
+	} finally {
+		stop();
+	}
 });
