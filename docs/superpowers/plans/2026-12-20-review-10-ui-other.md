@@ -23,10 +23,10 @@
 
 **Не менять:** `correctPersonalName` (исправляет ввод при приёме) и `initials`.
 
-- [ ] Тест: `apps/ui/src/lib/format/name.test.ts`, дополнить `displayName` и `shortName`. `displayName('ИВАНОВ И.И.')` → `Иванов И.И.`; `displayName('ООО «ВЕКТОР»')` → `ООО «Вектор»`; `displayName("O'NEIL JOHN")` → `O'neil John` (как сейчас); `shortName('ИВАНОВ И.И.')` → `Иванов И. И.`; `shortName('ИВАНОВ ИВАН (СОСЕД)')` → `Иванов И. С.`. Прежние примеры не меняются.
-- [ ] Исправление.
-- [ ] Проверки: `npx vitest run src/lib/format src/lib/intake/draft.test.ts`.
-- [ ] Коммит: `Показывать инициалы и названия в кавычках из старых баз без искажений`
+- [x] Тест: `apps/ui/src/lib/format/name.test.ts`, дополнить `displayName` и `shortName`. `displayName('ИВАНОВ И.И.')` → `Иванов И.И.`; `displayName('ООО «ВЕКТОР»')` → `ООО «Вектор»`; `displayName("O'NEIL JOHN")` → `O'neil John` (как сейчас); `shortName('ИВАНОВ И.И.')` → `Иванов И. И.`; `shortName('ИВАНОВ ИВАН (СОСЕД)')` → `Иванов И. С.`. Прежние примеры не меняются.
+- [x] Исправление.
+- [x] Проверки: `npx vitest run src/lib/format src/lib/intake/draft.test.ts`.
+- [x] Коммит: `Показывать инициалы и названия в кавычках из старых баз без искажений`
 
 **Готово, когда** клиент «ИВАНОВ И.И.» виден в списках как «Иванов И.И.», а в узком списке — как «Иванов И. И.».
 

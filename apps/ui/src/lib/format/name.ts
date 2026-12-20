@@ -47,7 +47,9 @@ export function displayName(stored: string): string {
 	if (ws.length === 0) return '';
 	const hasLower = ws.some((w) => w !== w.toUpperCase());
 	if (hasLower) return ws.join(' ');
-	return ws.map((w) => (ORG_FORMS.has(w) ? w : capitalize(w))).join(' ');
+	return ws
+		.map((w) => (ORG_FORMS.has(w) ? w : w.replace(/\p{L}[\p{L}\p{M}\p{N}'’]*/gu, capitalize)))
+		.join(' ');
 }
 
 export function shortName(stored: string): string {
@@ -55,7 +57,12 @@ export function shortName(stored: string): string {
 	const first = ws[0];
 	if (first === undefined) return '';
 	if (ORG_FORMS.has(first) || ws.length === 1) return ws.join(' ');
-	return [first, ...ws.slice(1).map((w) => w.charAt(0).toUpperCase() + '.')].join(' ');
+	const letters = ws.slice(1).flatMap((w) => {
+		if (/^(?:\p{L}\.){2,}$/u.test(w)) return w.split('.').slice(0, -1);
+		const letter = w.match(/[\p{L}\p{N}]/u)?.[0];
+		return letter ? [letter] : [];
+	});
+	return [first, ...letters.map((letter) => letter.toUpperCase() + '.')].join(' ');
 }
 
 export function initials(stored: string): string {
