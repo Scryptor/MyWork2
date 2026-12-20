@@ -58,7 +58,8 @@ pub fn qwerty_from_jcuken(s: &str) -> String {
 ///
 /// Правила для цифр:
 /// - запрос целиком из цифр, пробелов и `+-().` с минимум 5 цифрами --
-///   один токен из всех цифр (телефон);
+///   один токен из всех цифр. Код 7 или 8 перед 9 убирается у номера с разделителями
+///   или от семи цифр, чтобы не менять короткие номера заказов;
 /// - слово только из цифр и `+-()` превращается в свои цифры;
 /// - токен из одних цифр длиннее 10 укорачивается до последних 10 цифр
 ///   (суффикс остаётся подстрокой числа: IMEI и штрихкоды находятся,
@@ -67,7 +68,15 @@ pub fn search_tokens(input: &str) -> Vec<String> {
     let normalized = normalize_search(input);
     let mut tokens: Vec<String> = Vec::new();
     let candidates: Vec<String> = if is_phone_like_query(&normalized) {
-        vec![digits_of(&normalized)]
+        let digits = digits_of(&normalized);
+        let token = if (normalized.len() != digits.len() || digits.len() >= 7)
+            && let Some(national) = crate::phone::mobile_without_code(&digits)
+        {
+            national.to_owned()
+        } else {
+            digits
+        };
+        vec![token]
     } else {
         normalized.split(' ').map(collapse_numeric_word).collect()
     };
@@ -111,11 +120,9 @@ pub fn like_prefix(prefix: &str) -> String {
     out
 }
 
-/// Text for `search_text` columns: each field normalized with `normalize_search`,
-/// plus the digit-only forms that `search_tokens` would produce for numbers
-/// written with separators, so a query typed exactly like the stored value
-/// always matches. Fields empty after normalization are skipped. No last-10
-/// shortening here: the full stored digits contain the query's suffix.
+/// Для каждого поля сохраняем исходный нормализованный текст и цифры номеров,
+/// в том числе внутри фразы. Поиск по короткой части номера работает и без
+/// сокращения полных цифр в индексе. Соседние поля не склеиваются.
 pub fn index_text(fields: &[&str]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for field in fields {
@@ -123,21 +130,29 @@ pub fn index_text(fields: &[&str]) -> String {
         if normalized.is_empty() {
             continue;
         }
-        if is_phone_like_query(&normalized) {
-            let digits = digits_of(&normalized);
-            if digits != normalized {
-                parts.push(normalized);
-                parts.push(digits);
-            } else {
-                parts.push(normalized);
+        let words = normalized.split(' ').collect::<Vec<_>>();
+        let mut extra = std::collections::BTreeSet::new();
+        for run in words.split(|word| !word.chars().all(number_char)) {
+            if run.is_empty() || (run.len() == 1 && run[0].bytes().all(|b| b.is_ascii_digit())) {
+                continue;
             }
-            continue;
+            let digits: String = run
+                .iter()
+                .flat_map(|w| w.chars())
+                .filter(char::is_ascii_digit)
+                .collect();
+            if digits.len() >= MIN_PHONE_DIGITS {
+                extra.insert(digits);
+            } else {
+                // У коротких номеров сохраняем прежний разбор отдельных слов,
+                // например, «12-34» в «SN 12-34 X».
+                extra.extend(
+                    run.iter()
+                        .filter(|w| is_separated_number(w))
+                        .map(|w| digits_of(w)),
+                );
+            }
         }
-        let extra: Vec<String> = normalized
-            .split(' ')
-            .filter(|w| is_separated_number(w))
-            .map(digits_of)
-            .collect();
         parts.push(normalized);
         parts.extend(extra);
     }
@@ -148,9 +163,12 @@ fn digits_of(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
 
+fn number_char(c: char) -> bool {
+    c.is_ascii_digit() || "+-().".contains(c)
+}
+
 fn is_phone_like_query(s: &str) -> bool {
-    s.chars()
-        .all(|c| c.is_ascii_digit() || c == ' ' || "+-().".contains(c))
+    s.chars().all(|c| c == ' ' || number_char(c))
         && s.chars().filter(char::is_ascii_digit).count() >= MIN_PHONE_DIGITS
 }
 
@@ -269,18 +287,33 @@ mod tests {
     }
 
     #[test]
+    fn phone_query_drops_country_code_before_mobile_code() {
+        for query in ["8 921 123", "+7 921 123", "8921123"] {
+            assert_eq!(search_tokens(query), ["921123"]);
+        }
+        assert_eq!(search_tokens("8 921 1"), ["9211"]);
+        assert_eq!(search_tokens("8 812 123"), ["8812123"]);
+        assert_eq!(search_tokens("89123"), ["89123"]);
+        assert_eq!(search_tokens("дисплей 10.5"), ["дисплей", "10.5"]);
+    }
+
+    #[test]
     fn every_query_token_is_found_in_index_of_same_text() {
         for q in [
             "1234-5678",
             "1234 5678",
+            "12.34.56",
+            "8 921 765-43-21",
             "12-34",
             "+7 (921) 123-45-67",
             "Samsung A52",
             "Пётр 8-921-123-45-67",
         ] {
-            let idx = index_text(&[q]);
-            for t in search_tokens(q) {
-                assert!(idx.contains(&t), "{q:?}: token {t:?} not in {idx:?}");
+            for field in [q.to_owned(), format!("SN {q} конец")] {
+                let idx = index_text(&[&field]);
+                for t in search_tokens(q) {
+                    assert!(idx.contains(&t), "{q:?}: нет {t:?} в {idx:?}");
+                }
             }
         }
     }

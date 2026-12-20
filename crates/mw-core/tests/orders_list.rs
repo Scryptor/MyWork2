@@ -1212,3 +1212,22 @@ async fn imported_status_days_use_the_issue_when_the_history_ends_earlier() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn search_finds_spaced_number_inside_field() {
+    for t in cores().await {
+        let o = create_order_with(&t, |n| {
+            n.serial = "SN 1234 5678 конец".into();
+            n.internal_comment = "Звонить 8 921 765-43-21 вечером 12.34.56".into();
+        })
+        .await;
+        for q in ["1234 5678", "8 921 765-43-21", "12.34.56", "8 921 123"] {
+            assert_eq!(
+                list_ids(&t, order_query(q)).await,
+                [o.id],
+                "{} {q}",
+                t.label
+            );
+        }
+    }
+}

@@ -911,3 +911,20 @@ async fn old_client_discount_above_limit_does_not_block_other_edits() -> Result<
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn list_search_matches_partial_phone_with_other_country_code() -> Result<(), CoreError> {
+    for t in cores().await {
+        let first = common::make_client(&t, "Первый", &["+7 921 123-45-67"]).await;
+        let second = common::make_client(&t, "Второй", &["8 921 987-65-43"]).await;
+        for (q, id) in [("8 921 123", first.id), ("+7 921 987", second.id)] {
+            assert_eq!(
+                ids(t.core.find_clients(&admin(), q, 50, 0).await?.items),
+                [id],
+                "{} {q}",
+                t.label
+            );
+        }
+    }
+    Ok(())
+}

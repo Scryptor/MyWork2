@@ -5,6 +5,14 @@ pub fn normalize_phone(input: &str) -> String {
     input.chars().filter(char::is_ascii_digit).collect()
 }
 
+/// У мобильного номера с префиксом 7 или 8 национальная часть начинается с 9.
+/// Работает и с началом номера при наборе.
+pub fn mobile_without_code(digits: &str) -> Option<&str> {
+    digits
+        .strip_prefix(['7', '8'])
+        .filter(|part| part.starts_with('9'))
+}
+
 /// Ключ сопоставления: последние 10 цифр номера, если цифр 10 и больше,
 /// иначе все цифры. Так `+7…`, `8…` и номер без кода страны совпадают.
 pub fn phone_key(input: &str) -> String {

@@ -53,10 +53,10 @@
 - [x] Тест в `crates/mw-server/tests/server.rs`: `serve_refreshes_a_stale_search_index`.
 - [x] Порции и фоновый запуск. Существующие тесты с версиями 1, 2, 4, 6 и 8 проходят без изменений. В разделе «Поиск» в `docs/development/backend.md` описать фоновый пересчёт и правило: если правка меняет ключ, по которому фильтруют, сортируют или сопоставляют записи, поднять и `SEARCH_INDEX_COMPATIBLE`.
 - [x] Коммит: `Пересчитывать поисковый индекс порциями после запуска сервера`
-- [ ] Тесты: в `search.rs` расширить `every_query_token_is_found_in_index_of_same_text` проверкой поля `"SN {q} конец"` и значением `12.34.56`; `phone_query_drops_country_code_before_mobile_code`: «8 921 123» и «+7 921 123» → `921123`, «8 812 123» → `8812123`, «89123» → `89123`. В `crates/mw-core/tests/orders_list.rs`: `search_finds_spaced_number_inside_field`. В `crates/mw-core/tests/clients.rs`: `list_search_matches_partial_phone_with_other_country_code` в обе стороны.
-- [ ] Правка нормализации и новая версия с пояснением в описании константы. `SEARCH_INDEX_COMPATIBLE` остаётся 9.
-- [ ] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --lib search_index`, `cargo test -p mw-core --test search_index --test clients --test orders_list --test stock_compatibility --test transfer`, `cargo test -p mw-server --test server`.
-- [ ] Коммит: `Находить числа внутри полей и номера с другим кодом страны`
+- [x] Тесты: в `search.rs` расширить `every_query_token_is_found_in_index_of_same_text` проверкой поля `"SN {q} конец"` и значением `12.34.56`; `phone_query_drops_country_code_before_mobile_code`: «8 921 123» и «+7 921 123» → `921123`, «8 812 123» → `8812123`, «89123» → `89123`. В `crates/mw-core/tests/orders_list.rs`: `search_finds_spaced_number_inside_field`. В `crates/mw-core/tests/clients.rs`: `list_search_matches_partial_phone_with_other_country_code` в обе стороны.
+- [x] Правка нормализации и новая версия с пояснением в описании константы. `SEARCH_INDEX_COMPATIBLE` остаётся 9.
+- [x] Проверки: `cargo test -p mw-domain`, `cargo test -p mw-core --lib search_index`, `cargo test -p mw-core --test search_index --test clients --test orders_list --test stock_compatibility --test transfer`, `cargo test -p mw-server --test server`.
+- [x] Коммит: `Находить числа внутри полей и номера с другим кодом страны`
 
 **Готово, когда** после обновления с 0.2.3 и новее сервер отвечает сразу, индекс пересчитывается в фоне, а номер находится в том виде, в каком его набрали.
 

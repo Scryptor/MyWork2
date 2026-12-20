@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use mw_db::entity::{client, client_phone, order};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::permission::Permission;
-use mw_domain::phone::{normalize_phone, phone_key};
+use mw_domain::phone::{mobile_without_code, normalize_phone, phone_key};
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
 use mw_domain::validation::FieldError;
 use sea_orm::ExprTrait;
@@ -888,7 +888,7 @@ fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
     } else {
         let stripped = digits.strip_prefix(['7', '8']);
         let prefix = stripped.unwrap_or(&digits);
-        let mobile_with_code = stripped.is_some() && prefix.starts_with('9');
+        let mobile_with_code = mobile_without_code(&digits).is_some();
         let by_national = |p: &str| {
             Condition::all()
                 .add(digit_prefix(key, p))
