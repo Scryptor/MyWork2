@@ -652,6 +652,43 @@ describe('«Повторить» of a failed upload to a draft', () => {
 });
 
 describe('createStockMedia', () => {
+	it('замена фото у предела сначала удаляет старое', async () => {
+		const api = stockApi({ list: async () => [attachment(1), attachment(2), attachment(3)] });
+		const media = createStockMedia(9, api);
+		await media.idle();
+		await media.remove(1);
+		await media.add([file('замена.png')]);
+		expect(api.remove).toHaveBeenCalledExactlyOnceWith(1);
+		expect(api.upload).toHaveBeenCalledOnce();
+		expect(api.remove).toHaveBeenCalledBefore(vi.mocked(api.upload));
+		expect(media.photos.map((a) => a.name)).toEqual(['p2.png', 'p3.png', 'замена.png']);
+	});
+
+	it('отказ удаления не отправляет замену', async () => {
+		const api = stockApi({
+			list: async () => [attachment(1), attachment(2), attachment(3)],
+			remove: vi.fn().mockRejectedValue(new ApiError(403, 'forbidden', 'Нет права', null))
+		});
+		const media = createStockMedia(9, api);
+		await media.idle();
+		await media.remove(1);
+		await media.add([file('замена.png')]);
+		expect(api.upload).not.toHaveBeenCalled();
+		expect(media.photos.map((a) => a.id)).toEqual([1, 2, 3]);
+		expect(messages()).toContain('У позиции не больше 3 фото');
+	});
+
+	it('при свободном месте удаление ждёт уведомления', async () => {
+		const api = stockApi({ list: async () => [attachment(1), attachment(2)] });
+		const media = createStockMedia(9, api);
+		await media.idle();
+		await media.remove(1);
+		await media.add([file('новое.png')]);
+		expect(api.remove).not.toHaveBeenCalled();
+		expect(api.upload).toHaveBeenCalledOnce();
+		expect(messages()).toContain('Фото удалено');
+	});
+
 	it('дожидается списка и делит одно свободное место между двумя добавлениями', async () => {
 		const list = deferred<Attachment[]>();
 		const api = stockApi({ list: () => list.promise });

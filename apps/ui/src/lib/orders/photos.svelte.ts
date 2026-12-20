@@ -175,6 +175,9 @@ function createMedia<K>(
 	// Ожидающие удаления и уже удалённые снимки могут ещё прийти в ответе на старый запрос.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- фильтр применяется при чтении списка
 	const removed = new Set<number>();
+	// В отличие от removed, здесь только фото, которые пока занимают место на сервере.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- проверяется только при отправке файла
+	const unconfirmed = new Set<number>();
 
 	const photos = $derived(attachments.filter((a) => a.kind === 'photo'));
 	const files = $derived(attachments.filter((a) => a.kind === 'file'));
@@ -327,6 +330,10 @@ function createMedia<K>(
 				if (guard && tile.photo) {
 					while (loading && !stopped()) await listing;
 					if (stopped()) return false;
+					if (!error && unconfirmed.size && photos.length + unconfirmed.size >= guard.max) {
+						await flushDeletes();
+						if (stopped()) return false;
+					}
 					if (error || photos.length >= guard.max) {
 						success = false;
 						pending = pending.filter((p) => p.id !== tile.id);
@@ -379,9 +386,11 @@ function createMedia<K>(
 		const before = attachments[index];
 		if (!before || expired()) return Promise.resolve();
 		removed.add(id);
+		if (before.kind === 'photo') unconfirmed.add(id);
 		attachments = attachments.filter((a) => a.id !== id);
 		let settled = false;
 		const restore = () => {
+			unconfirmed.delete(id);
 			removed.delete(id);
 			if (attachments.some((a) => a.id === id)) return;
 			const at = Math.min(index, attachments.length);
@@ -397,6 +406,8 @@ function createMedia<K>(
 				restore();
 				toast.show({ message: about(errorMessage(e)), tone: 'danger' });
 				return false;
+			} finally {
+				unconfirmed.delete(id);
 			}
 		};
 		const commit = (keepalive: boolean): Promise<boolean> => {
@@ -419,6 +430,7 @@ function createMedia<K>(
 			drop: () => {
 				settled = true;
 				waiting.delete(entry);
+				unconfirmed.delete(id);
 				removed.delete(id);
 			}
 		};

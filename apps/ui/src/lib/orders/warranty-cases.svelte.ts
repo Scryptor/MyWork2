@@ -25,7 +25,6 @@ export function createWarrantyCases(order: () => Order | null) {
 		const current = id;
 		if (current === undefined) return;
 		function invalidate() {
-			snapshot = null;
 			attempt++;
 		}
 		const stopNetwork = watchListChanges('order', invalidate);
@@ -54,7 +53,7 @@ export function createWarrantyCases(order: () => Order | null) {
 				if (!signal.aborted) snapshot = { id: current, client, items };
 			},
 			() => {
-				if (!signal.aborted) {
+				if (!signal.aborted && (snapshot?.id !== current || snapshot?.client !== client)) {
 					snapshot = null;
 					failed = true;
 				}
