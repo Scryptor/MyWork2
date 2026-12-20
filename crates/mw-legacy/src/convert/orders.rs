@@ -9,6 +9,7 @@ use mw_core::ImportedOrder;
 use mw_domain::barcode::{is_valid_upc_a, order_barcode};
 use mw_domain::dictionary::DictionaryKind;
 use mw_domain::money::Money;
+use mw_domain::payment::money_in_range;
 use mw_domain::status::StatusKind;
 
 use crate::convert::catalogs::Catalogs;
@@ -122,12 +123,55 @@ fn money_field(w: &mut Warnings, id: i64, field: &str, raw: &str) -> Option<Mone
                     &id.to_string(),
                     field,
                     raw,
-                    "Сумма больше 1 000 000 ₽ перенесена как есть.",
+                    "Сумма в исходной строке больше 1 000 000 ₽.",
                 );
             }
             Some(m)
         }
     }
+}
+
+/// В MyWork 2 итог уже учитывает скидку. Восстанавливаем базовую цену,
+/// чтобы при расчёте в MyWork 3 не вычитать скидку второй раз.
+fn price_before_discount(
+    w: &mut Warnings,
+    key: &str,
+    issued: bool,
+    price: Option<Money>,
+    discount: Money,
+    original: (&str, &str),
+) -> (Option<Money>, Money) {
+    if discount == Money::ZERO || (!issued && price.is_none()) {
+        return (price, discount);
+    }
+    let base = price
+        .filter(|m| *m > Money::ZERO)
+        .and_then(|m| m.kopecks().checked_add(discount.kopecks()))
+        .map(Money::from_kopecks)
+        .filter(|m| money_in_range(*m));
+    let (code, message, result) = if let Some(base) = base {
+        (
+            WarningCode::DiscountAdded,
+            "Восстановлена цена до скидки. Сумма для клиента не изменилась.",
+            (Some(base), discount),
+        )
+    } else {
+        (
+            WarningCode::DiscountDropped,
+            "Нет положительной стоимости выданного заказа или цена до скидки выше предела. Скидка сохранена в исходной строке.",
+            (price, Money::ZERO),
+        )
+    };
+    let (price_text, discount_text) = original;
+    w.push(
+        code,
+        SOURCE,
+        key,
+        "Skidka",
+        &format!("Стоимость «{price_text}», скидка «{discount_text}»"),
+        message,
+    );
+    result
 }
 
 fn flag_field(w: &mut Warnings, id: i64, field: &str, raw: &str) -> bool {
@@ -324,14 +368,23 @@ fn build_order(
     let extra_costs = money("Zatrati").unwrap_or(Money::ZERO);
     let final_text = inp.table.text(row, "okonchatelnaya_stoimost_remonta");
     let final_invalid = matches!(parse_money(&final_text), MoneyValue::Invalid);
-    let final_raw = money("okonchatelnaya_stoimost_remonta");
-    let discount = money("Skidka").unwrap_or(Money::ZERO);
+    let final_raw = money_field(w, id, "okonchatelnaya_stoimost_remonta", &final_text);
+    let discount_text = inp.table.text(row, "Skidka");
+    let discount = money_field(w, id, "Skidka", &discount_text).unwrap_or_default();
     let final_price = match final_raw {
         Some(m) if m != Money::ZERO => Some(m),
         _ if final_invalid => None,
         _ if issued => Some(Money::ZERO),
         _ => None,
     };
+    let (final_price, discount) = price_before_discount(
+        w,
+        &key,
+        issued,
+        final_price,
+        discount,
+        (&final_text, &discount_text),
+    );
     let barcode = barcode_field(w, id, &inp.table.text(row, "Barcode"));
     let comment = t("kommentarij");
     let tracking = extract_tracking(&comment);

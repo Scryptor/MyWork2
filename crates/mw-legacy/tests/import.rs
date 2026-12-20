@@ -966,3 +966,44 @@ async fn replacement_keeps_a_hidden_user_photo_from_the_previous_import() -> Res
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn imported_discount_keeps_the_mywork2_revenue() -> Res {
+    use mw_domain::money::Money;
+
+    for t in cores().await {
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        run_sql(src.path(), &["UPDATE Catalog SET okonchatelnaya_stoimost_remonta='4500', Skidka='500', Predoplata='750' WHERE id=1"]).await;
+        let c = &t.core;
+        let a = admin();
+        let report = import_folder(c, &a, &options(src.path(), data.path(), false)).await?;
+        let totals = c.order_report(&a, &Default::default()).await?.totals;
+        assert_eq!(
+            totals.revenue,
+            Money::from_rubles(15_004_500),
+            "{}",
+            t.label
+        );
+        assert_eq!(totals.discounts, Money::from_rubles(500));
+        let o = c.get_order(&a, 1).await?;
+        let settlement = o.settlement.unwrap_or_default().totals(
+            o.final_price,
+            o.urgency_fee,
+            o.discount,
+            o.paid,
+        )?;
+        assert_eq!(
+            settlement.due(o.prepayment)?,
+            Some(Money::from_rubles(3750))
+        );
+        assert_eq!(
+            report
+                .warnings
+                .iter()
+                .filter(|w| w.code.as_str() == "discount_added" && w.key == "1")
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}

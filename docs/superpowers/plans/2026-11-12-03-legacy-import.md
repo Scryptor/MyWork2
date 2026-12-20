@@ -112,7 +112,7 @@
 `komplektonst` → `completeness`; `sostoyanie` → `device_condition`; `polomka` → `malfunction`;
 `vipolnenie_raboti` → `work_done`; `kommentarij` → `internal_comment`; `master`; `Barcode` → `barcode` (пусто →
 `order_barcode(id)`); `predvaritelnaya_stoimost` → `estimate_from` = `estimate_to`; `Predoplata` → `prepayment`;
-`Zatrati` → `extra_costs`; `okonchatelnaya_stoimost_remonta` → `final_price`; `Skidka` → `discount`;
+`Zatrati` → `extra_costs`. В `okonchatelnaya_stoimost_remonta` уже учтена `Skidka`. При положительной стоимости к ней прибавляют скидку для `final_price`, саму скидку переносят в `discount`. Если сумма выше лимита, оставляют прежнюю стоимость и нулевую скидку. У выданного заказа без положительной стоимости скидку также исключают из расчёта. У открытого заказа без цены скидку сохраняют.
 `Garanty` → `warranty`; `Status_remonta` → `status_id`; `AdressSC` → `service_point_id`; `Image_key` → `need_call`;
 `wait_zakaz` → `need_parts`; `Deleted` → `deleted_at`; `ClientId` → `client_id`. Колонки `surname`, `phone`, `Adress`,
 `AboutUs` читаются, только когда клиента нет в `ClientsMap`.
@@ -172,6 +172,8 @@
 | `unknown_table` | warning | Неизвестная таблица старой базы |
 | `file_missing` | warning | Файл не найден |
 | `file_unreadable` | warning | Файл не прочитан |
+| `discount_added` | info | Скидка прибавлена к итоговой цене |
+| `discount_dropped` | info | Скидка не перенесена в расчёт |
 | `status_renamed` | info | Статус переименован |
 | `status_custom` | info | Добавлен статус из старой базы |
 | `phone_split` | info | Телефоны разложены по номерам |

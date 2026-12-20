@@ -86,6 +86,8 @@ warning_codes! {
     StockPartOrphan => ("stock_part_orphan", Warning, "Запчасть заказа без позиции склада"),
     StockPartWithoutOrder => ("stock_part_without_order", Warning, "Списание со склада без заказа"),
     ExtraCostsKept => ("extra_costs_kept", Warning, "Расходы заказа оставлены как есть"),
+    DiscountAdded => ("discount_added", Info, "Скидка прибавлена к итоговой цене"),
+    DiscountDropped => ("discount_dropped", Info, "Скидка не перенесена в расчёт"),
     StatusRenamed => ("status_renamed", Info, "Статус переименован"),
     StatusCustom => ("status_custom", Info, "Добавлен статус из старой базы"),
     PhoneSplit => ("phone_split", Info, "Телефоны разложены по номерам"),
@@ -367,7 +369,9 @@ mod tests {
             assert!(seen.insert(code.as_str()), "{}", code.as_str());
             assert!(!code.title_ru().is_empty());
         }
-        assert_eq!(WarningCode::ALL.len(), 50);
+        assert_eq!(WarningCode::ALL.len(), 52);
+        assert_eq!(WarningCode::DiscountAdded.severity(), Severity::Info);
+        assert_eq!(WarningCode::DiscountDropped.severity(), Severity::Info);
         assert_eq!(WarningCode::FileUnreadable.severity(), Severity::Warning);
         assert_eq!(WarningCode::ExtraCostsKept.severity(), Severity::Warning);
         assert_eq!(WarningCode::StockImported.severity(), Severity::Info);

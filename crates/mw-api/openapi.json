@@ -24748,6 +24748,8 @@
           "stock_part_orphan",
           "stock_part_without_order",
           "extra_costs_kept",
+          "discount_added",
+          "discount_dropped",
           "status_renamed",
           "status_custom",
           "phone_split",

@@ -93,14 +93,14 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 Если владелец согласится, это отдельная задача: действие администратора с предварительным просмотром по образцу `crates/mw-legacy/src/migrate_stock.rs` и `LegacyStockNotice`, запись через `Core::begin_write()`. Условия: цена и скидка совпадают с разобранной строкой `Catalog`, расчёт `historical` или `open`. Прежние значения сохраняются в журнале заказа, чтобы правку можно было вернуть. Автоматическую миграцию не делать.
 
-- [ ] Тесты `crates/mw-legacy/src/convert/mod.rs` через `conversion_with_sql(V32, …)`:
+- [x] Тесты `crates/mw-legacy/src/convert/mod.rs` через `conversion_with_sql(V32, …)`:
   - `legacy_discount_is_added_back_to_the_final_price`: заказ 1, стоимость `4500`, скидка `500` → 5 000 ₽ и 500 ₽, код `discount_added` с ключом `1`;
   - `legacy_discount_without_a_price`: выданный заказ 1 со стоимостью `0`, пустой и `abc` → скидка 0 и `discount_dropped`; невыданный заказ 2 без стоимости → `None` и 500 ₽.
-- [ ] Тест `crates/mw-legacy/tests/import.rs`, `imported_discount_keeps_the_mywork2_revenue`, `cores()`: те же суммы заказа 1 через `run_sql`, импорт, `order_report` за всё время → выручка 15 004 500 ₽ (сейчас 15 004 000 ₽).
-- [ ] Исправление конвертера, кодов и текстов, обновление контракта.
-- [ ] Документация: строка `Skidka` и таблица кодов в `docs/superpowers/plans/2026-11-12-03-legacy-import.md`, пункт о скидке в разделе 4 `docs/legacy/mywork2-analysis.md`, раздел с запросом и пояснением в `docs/development/legacy-import.md`.
-- [ ] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test contract --test legacy_import`, `npm run check` из `apps/ui`.
-- [ ] Коммит: `Сохранять при импорте MyWork 2 сумму, которую заплатил клиент`
+- [x] Тест `crates/mw-legacy/tests/import.rs`, `imported_discount_keeps_the_mywork2_revenue`, `cores()`: те же суммы заказа 1 через `run_sql`, импорт, `order_report` за всё время → выручка 15 004 500 ₽ (сейчас 15 004 000 ₽).
+- [x] Исправление конвертера, кодов и текстов, обновление контракта.
+- [x] Документация: строка `Skidka` и таблица кодов в `docs/superpowers/plans/2026-11-12-03-legacy-import.md`, пункт о скидке в разделе 4 `docs/legacy/mywork2-analysis.md`, раздел с запросом и пояснением в `docs/development/legacy-import.md`.
+- [x] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-api --test contract --test legacy_import`, `npm run check` из `apps/ui`.
+- [x] Коммит: `Сохранять при импорте MyWork 2 сумму, которую заплатил клиент`
 
 **Готово, когда** выручка и «К оплате» перенесённого заказа со скидкой совпадают с MyWork 2, а отчёт импорта называет каждый пересчитанный заказ.
 

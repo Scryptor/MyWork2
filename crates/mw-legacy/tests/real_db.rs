@@ -170,23 +170,43 @@ async fn expected(db_file: &Path) -> Expected {
     };
 
     let mut money = [0i64; 5];
+    let parsed = |v: Option<String>| {
+        v.and_then(|v| Money::parse(v.replace('\u{a0}', " ").trim()).ok())
+            .unwrap_or_default()
+            .kopecks()
+    };
     for (i, column) in [
-        "predvaritelnaya_stoimost",
-        "Predoplata",
-        "okonchatelnaya_stoimost_remonta",
-        "Zatrati",
-        "Skidka",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        (0, "predvaritelnaya_stoimost"),
+        (1, "Predoplata"),
+        (3, "Zatrati"),
+    ] {
         money[i] = texts(c, "Catalog", column)
             .await
             .into_iter()
-            .flatten()
-            .filter_map(|v| Money::parse(v.replace('\u{a0}', " ").trim()).ok())
-            .map(Money::kopecks)
+            .map(parsed)
             .sum();
+    }
+
+    // В MyWork 2 скидка уже учтена. В MyWork 3 храним базовую цену до вычета.
+    let prices: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT CAST(okonchatelnaya_stoimost_remonta AS TEXT), CAST(Skidka AS TEXT) FROM Catalog",
+    )
+    .fetch_all(&mut *c)
+    .await
+    .unwrap();
+    for (price, discount) in prices {
+        let price = parsed(price);
+        if price <= 0 {
+            continue;
+        }
+        let discount = parsed(discount);
+        money[2] += price;
+        if i128::from(price) + i128::from(discount)
+            <= i128::from(mw_domain::payment::MAX_PAYMENT.kopecks())
+        {
+            money[2] += discount;
+            money[4] += discount;
+        }
     }
 
     let mut lists = Vec::new();
@@ -274,7 +294,7 @@ async fn check_backend(
             "prepayment",
             "final_price",
             "extra_costs",
-            "discount",
+            "CASE WHEN final_price > 0 THEN discount ELSE 0 END",
         ]
         .into_iter()
         .enumerate()

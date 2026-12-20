@@ -1023,6 +1023,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_discount_is_added_back_to_the_final_price() {
+        let c = conversion_with_sql(
+            V32,
+            &["UPDATE Catalog SET okonchatelnaya_stoimost_remonta='4500', Skidka='500' WHERE id=1"],
+        )
+        .await;
+        let o = order(&c.bundle, 1);
+        assert_eq!((o.final_price, o.discount), (Some(rub(5000)), rub(500)));
+        let warning = c
+            .warnings
+            .list()
+            .iter()
+            .find(|w| w.code.as_str() == "discount_added" && w.key == "1")
+            .unwrap();
+        assert_eq!(
+            (warning.source.as_str(), warning.field.as_str()),
+            ("Catalog", "Skidka")
+        );
+        assert_eq!(warning.code.severity(), Severity::Info);
+        assert!(warning.value.contains("4500") && warning.value.contains("500"));
+        let raw = &c
+            .bundle
+            .legacy_rows
+            .iter()
+            .find(|r| r.source == "Catalog" && r.source_key == "1")
+            .unwrap()
+            .raw;
+        assert_eq!(raw["okonchatelnaya_stoimost_remonta"], "4500");
+        assert_eq!(raw["Skidka"], "500");
+    }
+
+    #[tokio::test]
+    async fn legacy_discount_without_a_price() {
+        for (text, price) in [
+            ("0", Some(Money::ZERO)),
+            ("", Some(Money::ZERO)),
+            ("abc", None),
+        ] {
+            let c = conversion_with_sql(
+                V32,
+                &[&format!("UPDATE Catalog SET okonchatelnaya_stoimost_remonta='{text}', Skidka='500' WHERE id IN (1, 2)")],
+            ).await;
+            let issued = order(&c.bundle, 1);
+            assert_eq!((issued.final_price, issued.discount), (price, Money::ZERO));
+            assert!(warned(&c, "discount_dropped", "Catalog", "1").is_some());
+            let open = order(&c.bundle, 2);
+            assert_eq!((open.final_price, open.discount), (None, rub(500)));
+            assert!(warned(&c, "discount_dropped", "Catalog", "2").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_discount_respects_the_price_limit_and_overflow() {
+        use mw_domain::payment::MAX_PAYMENT;
+        let c = conversion_with_sql(
+            V32,
+            &[
+                "UPDATE Catalog SET okonchatelnaya_stoimost_remonta='999999999,99', Skidka='0,01' WHERE id=1",
+                "UPDATE Catalog SET okonchatelnaya_stoimost_remonta='999999999,98', Skidka='0,01' WHERE id=2",
+                "UPDATE Catalog SET okonchatelnaya_stoimost_remonta='92233720368547758,07', Skidka='1' WHERE id=3",
+            ],
+        ).await;
+        for (id, price) in [(1, MAX_PAYMENT), (3, Money::from_kopecks(i64::MAX))] {
+            let o = order(&c.bundle, id);
+            assert_eq!((o.final_price, o.discount), (Some(price), Money::ZERO));
+            assert!(warned(&c, "discount_dropped", "Catalog", &id.to_string()).is_some());
+        }
+        let o = order(&c.bundle, 2);
+        assert_eq!(
+            (o.final_price, o.discount),
+            (Some(MAX_PAYMENT), Money::from_kopecks(1))
+        );
+    }
+
+    #[tokio::test]
     async fn unparseable_final_price_stays_empty_even_when_issued() {
         let c = conversion_with_sql(
             V32,
