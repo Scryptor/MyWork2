@@ -709,6 +709,7 @@
 	{:else}
 		<div class="table" class:with-numbers={showNumbers}>
 			<DataTable
+				viewKey={queryKey}
 				rows={list.rows}
 				{columns}
 				rowId={orderId}

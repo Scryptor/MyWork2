@@ -387,3 +387,18 @@ for (const [name, width, height] of [
 		});
 	});
 }
+
+test('сортировка возвращает список к началу', async ({ page, request }) => {
+	const marker = uniq('Прокрутка');
+	for (let i = 0; i < 30; i++) await createOrder(request, { model: marker, brand: 'Марка ' + i });
+	await page.setViewportSize({ width: 1280, height: 550 });
+	await openOrders(page, '?q=' + encodeURIComponent(marker));
+	const grid = gridOf(page);
+	await expect(rowsOf(page, marker).first()).toBeVisible();
+	await grid.evaluate((el) => (el.scrollTop = 500));
+	await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+	const header = grid.getByRole('columnheader', { name: 'Устройство' });
+	await header.getByRole('button').click();
+	await expect(header).toHaveAttribute('aria-sort', 'descending');
+	await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(0);
+});

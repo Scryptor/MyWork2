@@ -24,6 +24,7 @@
 
 	let {
 		rows,
+		viewKey,
 		columns,
 		rowId,
 		storageKey,
@@ -47,6 +48,8 @@
 		flashIds
 	}: {
 		rows: Row[];
+		/** Смена фильтра или сортировки возвращает к началу после получения новых строк. */
+		viewKey?: string;
 		columns: Column<Row>[];
 		rowId: (r: Row) => RowId;
 		/** Column widths, order and visibility are kept on this device under this key. */
@@ -95,11 +98,17 @@
 		return { ...saved, hidden };
 	});
 	function commit(next: ColumnPrefs) {
-		if (next.hidden !== colPrefs.hidden) {
+		const visibilityChanged = next.hidden !== colPrefs.hidden;
+		if (visibilityChanged) {
 			oncolumnschange?.(columns.filter((c) => !next.hidden.includes(c.id)).map((c) => c.id));
 		}
 		colPrefs = next;
-		saveColumnPrefs(storageKey, next);
+		// Временный набор колонок из адреса не должен стать настройкой устройства.
+		const hidden =
+			visibleColumns && !visibilityChanged
+				? loadColumnPrefs(storageKey, columns, fallbackStorageKey).hidden
+				: next.hidden;
+		saveColumnPrefs(storageKey, { ...next, hidden });
 	}
 	const byId = $derived(new Map(columns.map((c) => [c.id, c])));
 	const visible = $derived(
@@ -204,6 +213,24 @@
 	const activeIndex = $derived(activeId === null ? -1 : (indexById.get(activeId) ?? -1));
 	const activeRendered = $derived(activeIndex >= 0 && items.some((it) => it.index === activeIndex));
 	const rowDomId = (index: number) => `${uid}-row-${index}`;
+
+	let previousView: string | undefined;
+	let previousRows: Row[] | undefined;
+	let resetPending = false;
+	let lastActive: { id: RowId; index: number } | null = null;
+	$effect(() => {
+		if (previousRows && previousView !== viewKey) resetPending = true;
+		previousView = viewKey;
+		// Ответ на новый запрос может прийти позже правки одной из старых строк.
+		if (resetPending && !loading && previousRows !== rows) {
+			resetPending = false;
+			lastActive = null;
+			if (scroller) scroller.scrollTop = 0;
+		}
+		previousRows = rows;
+		if (activeId === null) lastActive = null;
+		else if (activeIndex >= 0) lastActive = { id: activeId, index: activeIndex };
+	});
 
 	// The active row stays in view, whoever moved it.
 	$effect(() => {
@@ -352,20 +379,22 @@
 		const n = rows.length;
 		if (n === 0) return;
 		const at = activeIndex;
+		const removedAt = at < 0 && lastActive?.id === activeId ? lastActive.index : -1;
+		const origin = Math.max(at, removedAt);
 		const current = at >= 0 ? rows[at] : undefined;
 		let next: number;
 		switch (e.key) {
 			case 'ArrowDown':
-				next = at < 0 ? 0 : Math.min(n - 1, at + 1);
+				next = removedAt >= 0 ? removedAt : at + 1;
 				break;
 			case 'ArrowUp':
-				next = Math.max(0, at - 1);
+				next = Math.max(0, origin - 1);
 				break;
 			case 'PageDown':
-				next = at < 0 ? 0 : Math.min(n - 1, at + pageSize());
+				next = origin < 0 ? 0 : origin + pageSize();
 				break;
 			case 'PageUp':
-				next = Math.max(0, at - pageSize());
+				next = Math.max(0, origin - pageSize());
 				break;
 			case 'Home':
 				next = 0;
@@ -388,7 +417,7 @@
 				return;
 		}
 		e.preventDefault();
-		moveTo(next);
+		moveTo(Math.min(n - 1, next));
 	}
 
 	// Width: drag the header edge, double click returns the default.

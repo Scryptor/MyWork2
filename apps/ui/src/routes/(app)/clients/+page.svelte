@@ -294,6 +294,7 @@
 	{:else}
 		<div class="table">
 			<DataTable
+				viewKey={queryKey}
 				rows={list.rows}
 				columns={COLUMNS}
 				rowId={clientId}

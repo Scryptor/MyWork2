@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -177,6 +177,33 @@ it('наследует прежние настройки и разделяет �
 });
 
 describe('DataTable rows for assistive technology', () => {
+	it.each([
+		{ activeId: 3, key: 'ArrowDown', next: 4 },
+		{ activeId: 3, key: 'ArrowUp', next: 2 },
+		{ activeId: 50, key: 'ArrowDown', next: 1 }
+	])(
+		'после исчезновения активной строки $activeId клавиша $key выбирает $next',
+		async ({ activeId, key, next }) => {
+			const view = render(DataTable, {
+				props: {
+					rows: ROWS,
+					columns: COLUMNS,
+					rowId: (r: unknown) => (r as Item).id,
+					storageKey: 'cursor',
+					ariaLabel: 'Тест',
+					activeId
+				}
+			});
+			await bodyRows();
+			await view.rerender({ rows: ROWS.filter((row) => row.id !== 3) });
+			await fireEvent.keyDown(screen.getByRole('grid'), { key });
+			expect(screen.getByRole('row', { name: 'Строка ' + next })).toHaveAttribute(
+				'aria-current',
+				'true'
+			);
+		}
+	);
+
 	it('not selectable: the current row is aria-current, no row carries aria-selected', async () => {
 		const grid = setup(false);
 		const rows = await bodyRows();
@@ -396,6 +423,33 @@ describe('DataTable asks for more once per rows array', () => {
 		id: i + 1,
 		name: `Строка ${i + 1}`
 	}));
+	it('новая выборка начинается сверху только после ответа, обновление сохраняет прокрутку', async () => {
+		const view = render(DataTable, {
+			props: {
+				rows: MANY,
+				columns: COLUMNS,
+				rowId: (r: unknown) => (r as Item).id,
+				storageKey: 'scroll',
+				ariaLabel: 'Тест',
+				viewKey: 'номер'
+			}
+		});
+		await bodyRows();
+		const grid = screen.getByRole('grid');
+		grid.scrollTop = 700;
+		await view.rerender({ rows: [...MANY] });
+		expect(grid.scrollTop).toBe(700);
+		await view.rerender({ viewKey: 'сумма' });
+		expect(grid.scrollTop).toBe(700);
+		await view.rerender({ loading: true, rows: [...MANY] });
+		expect(grid.scrollTop).toBe(700);
+		await view.rerender({ loading: false, rows: MANY.toReversed() });
+		expect(grid.scrollTop).toBe(0);
+		grid.scrollTop = 700;
+		await view.rerender({ rows: [...MANY] });
+		expect(grid.scrollTop).toBe(700);
+	});
+
 	it('ошибка следующей страницы оставляет кнопку повтора', async () => {
 		const onendreached = vi.fn();
 		const onretry = vi.fn();
@@ -504,6 +558,33 @@ describe('DataTable column edge', () => {
 		pointer(window, 'pointermove', 103);
 		pointer(window, 'pointerup', 103);
 		expect(localStorage.getItem('mw.table.test-edge')).toBe(STORED);
+	});
+
+	it('ширина в сохранённом виде не меняет обычный набор колонок', async () => {
+		const columns = [...COLUMNS, { ...COLUMNS[0]!, id: 'paid', header: 'Оплачено' }];
+		const stored = { v: 2, order: ['name', 'paid'], hidden: ['paid'], widths: { paid: 200 } };
+		localStorage.setItem('mw.table.original', JSON.stringify(stored));
+		render(DataTable, {
+			props: {
+				rows: ROWS,
+				columns,
+				rowId: (r: unknown) => (r as Item).id,
+				storageKey: 'view',
+				fallbackStorageKey: 'original',
+				ariaLabel: 'Тест',
+				visibleColumns: ['paid']
+			}
+		});
+		const edge = document.querySelector<HTMLElement>('.resize')!;
+		pointer(edge, 'pointerdown', 100);
+		pointer(window, 'pointermove', 140);
+		pointer(window, 'pointerup', 140);
+		await tick();
+		expect(screen.getByRole('columnheader', { name: 'Оплачено' })).toBeInTheDocument();
+		expect(JSON.parse(localStorage.getItem('mw.table.view')!)).toEqual({
+			...stored,
+			widths: { paid: 240 }
+		});
 	});
 
 	it('a drag of 4px or more saves the width', () => {
