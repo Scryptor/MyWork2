@@ -13,6 +13,7 @@ pub(super) struct Tree {
     pub(super) commands: Arc<Mutex<Vec<(String, String)>>>,
     pub(super) fail_cleanup: Arc<AtomicBool>,
     pub(super) disconnect_read: Arc<AtomicBool>,
+    pub(super) renames: Arc<AtomicUsize>,
     handle: Option<server::Handle>,
     listed: bool,
 }
@@ -24,6 +25,7 @@ impl Tree {
             commands: Default::default(),
             fail_cleanup: Default::default(),
             disconnect_read: Default::default(),
+            renames: Default::default(),
             handle: None,
             listed: false,
         };
@@ -247,6 +249,7 @@ impl russh_sftp::server::Handler for Tree {
         old: SftpString,
         new: SftpString,
     ) -> Result<Status, StatusCode> {
+        self.renames.fetch_add(1, Ordering::SeqCst);
         fs::rename(self.path(old.as_bytes())?, self.path(new.as_bytes())?)
             .map_err(|_| StatusCode::Failure)?;
         Ok(ok(id))

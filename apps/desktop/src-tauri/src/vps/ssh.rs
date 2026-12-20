@@ -274,6 +274,46 @@ pub struct Output {
     pub stderr: Vec<u8>,
 }
 
+/// Оба канала живут на протяжении одной передачи. Низкоуровневый
+/// интерфейс нужен для установки прав 0700 при создании папок.
+pub(super) struct Upload {
+    files: SftpSession,
+    folders: RawSftpSession,
+}
+
+impl Upload {
+    pub(super) async fn mkdir(&self, remote: &str) -> Result<(), String> {
+        self.folders
+            .mkdir(
+                remote,
+                FileAttributes {
+                    permissions: Some(0o700),
+                    ..Default::default()
+                },
+            )
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+            .map_err(|_| FILE_FAILED)?;
+        Ok(())
+    }
+
+    pub(super) async fn write(&self, remote: &str, data: &[u8]) -> Result<(), String> {
+        SshSession::write(&self.files, remote, data).await
+    }
+
+    pub(super) async fn write_file(&self, remote: &str, local: &Path) -> Result<(), String> {
+        SshSession::write_file(&self.files, remote, local).await
+    }
+
+    pub(super) async fn rename(&self, source: &str, target: &str) -> Result<(), String> {
+        self.files
+            .rename(source, target)
+            .await
+            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
+            .map_err(|_| FILE_FAILED.into())
+    }
+}
+
 impl SshSession {
     pub(super) fn closed(&self) -> bool {
         self.client.is_closed()
@@ -501,23 +541,17 @@ impl SshSession {
             .map_err(|_| FILE_FAILED.into())
     }
 
-    pub async fn mkdir(&self, remote: &str) -> Result<(), String> {
-        let sftp = RawSftpSession::new(self.sftp_channel().await?);
-        sftp.init()
+    pub(super) async fn begin_upload(&self) -> Result<Upload, String> {
+        let folders = RawSftpSession::new(self.sftp_channel().await?);
+        folders
+            .init()
             .await
             .inspect_err(|e| diagnostics::failure("Подключение SFTP", e))
             .map_err(|_| SFTP_UNAVAILABLE)?;
-        sftp.mkdir(
-            remote,
-            FileAttributes {
-                permissions: Some(0o700),
-                ..Default::default()
-            },
-        )
-        .await
-        .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
-        .map_err(|_| FILE_FAILED)?;
-        Ok(())
+        Ok(Upload {
+            files: self.sftp().await?,
+            folders,
+        })
     }
 
     async fn write(
@@ -557,21 +591,16 @@ impl SshSession {
         Self::write(&self.sftp().await?, remote, data).await
     }
 
-    pub(super) async fn move_upload(&self, source: &str, target: &str) -> Result<(), String> {
-        self.sftp()
-            .await?
-            .rename(source, target)
-            .await
-            .inspect_err(|e| diagnostics::failure("Файл SFTP", e))
-            .map_err(|_| FILE_FAILED.into())
-    }
-
-    pub async fn upload_file(&self, remote: &str, local: &Path) -> Result<(), String> {
+    async fn write_file(sftp: &SftpSession, remote: &str, local: &Path) -> Result<(), String> {
         let file = tokio::fs::File::open(local)
             .await
             .inspect_err(|e| diagnostics::failure("Локальный файл SFTP", e))
             .map_err(|_| "Не удалось открыть выбранный файл на компьютере.")?;
-        Self::write(&self.sftp().await?, remote, file).await
+        Self::write(sftp, remote, file).await
+    }
+
+    pub async fn upload_file(&self, remote: &str, local: &Path) -> Result<(), String> {
+        Self::write_file(&self.sftp().await?, remote, local).await
     }
 
     /// Корень выгрузки формирует только удалённая служба. Не доверяем именам,

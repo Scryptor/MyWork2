@@ -53,6 +53,7 @@ struct Server {
     refuse_channel: Arc<std::sync::atomic::AtomicBool>,
     passwordless_sudo: Arc<std::sync::atomic::AtomicBool>,
     sftp: Files,
+    subsystems: Arc<AtomicUsize>,
     tree: Arc<Mutex<Option<Tree>>>,
 }
 
@@ -405,6 +406,7 @@ impl server::Handler for Server {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         assert_eq!(subsystem, "sftp");
+        self.subsystems.fetch_add(1, Ordering::SeqCst);
         if self.reject_sftp.load(Ordering::SeqCst) {
             session.channel_failure(id)?;
             session.close(id)?;
@@ -814,6 +816,129 @@ async fn concurrent_tunnel_requests_share_one_failed_connection() {
         })
         .await;
     server.abort();
+}
+
+fn transfer_report(files: u64, bytes: u64) -> mw_core::TransferReport {
+    mw_core::TransferReport {
+        orders: 0,
+        clients: 0,
+        attachments: 0,
+        rows: 0,
+        files,
+        bytes,
+    }
+}
+
+#[tokio::test]
+async fn workshop_tree_round_trips_over_sftp() {
+    use std::fs;
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let dest = temp.path().join("returned");
+    fs::create_dir_all(source.join("attachments/one/two")).unwrap();
+    let large = vec![42; 1024 * 1024 + 64];
+    let entries = [
+        ("mywork.db", b"database".as_slice()),
+        ("mywork-transfer.json", b"{}"),
+        ("attachments/one/two/пустой", b""),
+        ("attachments/file", &large),
+        ("attachments/one/two/file", &large),
+    ];
+    for (name, bytes) in entries {
+        fs::write(source.join(name), bytes).unwrap();
+    }
+    r.stage(&p.attempt, &serde_json::json!({})).await.unwrap();
+    let warm = r.warm(&p.attempt, &source, |_| Ok(())).await.unwrap();
+    assert_eq!(warm.len(), 1);
+    r.send_tree(&p.attempt, &source, warm, |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(tree.renames.load(Ordering::SeqCst), 1);
+    let remote = format!(".mw-{}/transfer", p.attempt);
+    r.session
+        .download_workshop(&remote, &dest, &transfer_report(3, 2 * large.len() as u64))
+        .await
+        .unwrap();
+    for (name, bytes) in entries {
+        assert!(fs::read(dest.join(name)).unwrap() == bytes, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn download_workshop_rejects_unexpected_trees() {
+    use std::fs;
+    let (_, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    let temp = tempfile::tempdir().unwrap();
+    for case in [
+        "extra",
+        "missing",
+        #[cfg(unix)]
+        "link",
+        #[cfg(unix)]
+        "invalid_name",
+    ] {
+        let source = tree.home.path().join(case);
+        let files = source.join("attachments");
+        fs::create_dir_all(&files).unwrap();
+        fs::write(source.join("mywork.db"), b"db").unwrap();
+        fs::write(source.join("mywork-transfer.json"), b"{}").unwrap();
+        match case {
+            "extra" => {
+                fs::write(files.join("file"), b"db").unwrap();
+                fs::write(source.join("extra"), b"data").unwrap();
+            }
+            "missing" => {}
+            #[cfg(unix)]
+            "link" => {
+                std::os::unix::fs::symlink(source.join("mywork.db"), files.join("link")).unwrap()
+            }
+            #[cfg(unix)]
+            "invalid_name" => fs::write(files.join("a\\b"), b"db").unwrap(),
+            _ => unreachable!(),
+        }
+        assert!(
+            r.session
+                .download_workshop(case, &temp.path().join(case), &transfer_report(1, 2))
+                .await
+                .is_err(),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn transfer_tree_reuses_sftp_sessions() {
+    use std::fs;
+    let (p, r, server) = active_server().await;
+    let tree = Tree::serve(&server).await;
+    let temp = tempfile::tempdir().unwrap();
+    for folder in ["one", "two"] {
+        let path = temp.path().join(folder);
+        fs::create_dir(&path).unwrap();
+        for n in 0..25 {
+            fs::write(path.join(n.to_string()), b"abc").unwrap();
+        }
+    }
+    r.stage(&p.attempt, &serde_json::json!({})).await.unwrap();
+    let stage = server.subsystems.swap(0, Ordering::SeqCst);
+    r.send_tree(&p.attempt, temp.path(), Default::default(), |_| Ok(()))
+        .await
+        .unwrap();
+    let count = server.subsystems.load(Ordering::SeqCst);
+    assert!(count <= 2, "send_tree · {count}");
+    assert!(stage <= 2, "stage · {stage}");
+    assert_eq!(
+        fs::read(
+            tree.home
+                .path()
+                .join(format!(".mw-{}/transfer/two/24", p.attempt))
+        )
+        .unwrap(),
+        b"abc"
+    );
 }
 
 #[tokio::test]
@@ -2679,7 +2804,13 @@ async fn sftp_creates_private_files_and_directories() {
         .await
         .unwrap();
     session.check_sftp().await.unwrap();
-    session.mkdir(".mw-example").await.unwrap();
+    session
+        .begin_upload()
+        .await
+        .unwrap()
+        .mkdir(".mw-example")
+        .await
+        .unwrap();
     session
         .upload(".mw-example/request.json", b"example")
         .await

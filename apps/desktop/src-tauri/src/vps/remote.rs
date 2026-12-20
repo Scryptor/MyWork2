@@ -586,16 +586,17 @@ impl Remote {
     ) -> Result<(), String> {
         let folder = directory(attempt)?;
         diagnostics::record(false, format!("SFTP · подготовка {folder}"));
-        self.session.mkdir(&folder).await.map_err(|_| "retry")?;
+        let upload = self.session.begin_upload().await.map_err(|_| "retry")?;
+        upload.mkdir(&folder).await.map_err(|_| "retry")?;
         for (name, data) in FILES {
-            self.session
-                .upload(&format!("{folder}/{name}"), data.as_bytes())
+            upload
+                .write(&format!("{folder}/{name}"), data.as_bytes())
                 .await
                 .map_err(|_| "retry")?;
         }
         let bytes = serde_json::to_vec(request).map_err(|_| "invalid")?;
-        self.session
-            .upload(&format!("{folder}/request.json"), &bytes)
+        upload
+            .write(&format!("{folder}/request.json"), &bytes)
             .await
             .map_err(|_| "retry".into())
     }
@@ -749,7 +750,8 @@ impl Remote {
         if !attachments.is_dir() {
             return Ok(files);
         }
-        self.session.mkdir(&target).await.map_err(|_| "retry")?;
+        let upload = self.session.begin_upload().await.map_err(|_| "retry")?;
+        upload.mkdir(&target).await.map_err(|_| "retry")?;
         let mut pending = vec![attachments];
         let mut sent = 0;
         while let Some(folder) = pending.pop() {
@@ -779,8 +781,8 @@ impl Remote {
                     let digest = content_name(&item.path()).await?;
                     if files.insert(digest.clone()) {
                         progress(sent)?;
-                        self.session
-                            .upload_file(&format!("{target}/{digest}"), &item.path())
+                        upload
+                            .write_file(&format!("{target}/{digest}"), &item.path())
                             .await
                             .map_err(|_| "retry")?;
                         sent += len;
@@ -801,10 +803,11 @@ impl Remote {
         progress: impl Fn(u64) -> Result<(), String>,
     ) -> Result<(), String> {
         let root = format!("{}/transfer", directory(attempt)?);
+        let upload = self.session.begin_upload().await.map_err(|_| "retry")?;
         let mut folders = vec![(path.to_owned(), root)];
         let mut bytes = 0;
         while let Some((source, target)) = folders.pop() {
-            self.session.mkdir(&target).await.map_err(|_| "retry")?;
+            upload.mkdir(&target).await.map_err(|_| "retry")?;
             for entry in source
                 .read_dir()
                 .inspect_err(|e| diagnostics::failure("Файл переноса", e))
@@ -839,13 +842,13 @@ impl Remote {
                         None
                     };
                     if let Some(digest) = reusable {
-                        self.session
-                            .move_upload(&format!("{}/warm/{digest}", directory(attempt)?), &dest)
+                        upload
+                            .rename(&format!("{}/warm/{digest}", directory(attempt)?), &dest)
                             .await
                             .map_err(|_| "retry")?;
                     } else {
-                        self.session
-                            .upload_file(&dest, &item.path())
+                        upload
+                            .write_file(&dest, &item.path())
                             .await
                             .map_err(|_| "retry")?;
                     }
