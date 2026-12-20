@@ -359,6 +359,7 @@ impl Core {
         filter: &StockFilter,
     ) -> Result<Vec<StockRack>, CoreError> {
         actor.require(Permission::StockView)?;
+        filter.validate_text()?;
         let racks = all_rows(&self.db).await?;
         build(&self.db, actor, racks, filter).await
     }

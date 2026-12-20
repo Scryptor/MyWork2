@@ -237,9 +237,18 @@ impl Table {
         let mut count = 0;
         let mut after = None;
         loop {
-            let rows = self.batch(from, after, count).await?;
+            let mut rows = self.batch(from, after, count).await?;
             if rows.is_empty() {
                 break;
+            }
+            // Старые базы SQLite могут содержать NUL. Приёмник сверяем с теми же
+            // очищенными строками, которые отправляем в PostgreSQL.
+            if to.get_database_backend() == DbBackend::Postgres {
+                for value in rows.iter_mut().flatten() {
+                    if let Value::String(Some(text)) = value {
+                        text.retain(|c| c != '\0');
+                    }
+                }
             }
             let mut query = Query::insert();
             query

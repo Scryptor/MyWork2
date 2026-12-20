@@ -1,15 +1,64 @@
 //! Извлекатели, которые отвечают ошибками в едином формате.
 
-use axum::extract::{FromRequest, FromRequestParts};
+use axum::body::{Body, Bytes};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use mw_core::CoreError;
+use mw_domain::validation::FieldError;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use crate::error::ApiError;
 
 /// Тело запроса и ответа в JSON.
-#[derive(FromRequest)]
-#[from_request(via(axum::Json), rejection(ApiError))]
 pub(crate) struct Json<T>(pub(crate) T);
+
+fn nul_error(field: &str) -> ApiError {
+    CoreError::Validation(vec![FieldError::with_message(
+        field.replace('\0', ""),
+        "invalid",
+        "Удалите нулевой символ из текста",
+    )])
+    .into()
+}
+
+fn nul_field<'a>(value: &'a Value, field: &'a str) -> Option<&'a str> {
+    match value {
+        Value::String(s) if s.contains('\0') => Some(field),
+        Value::Array(values) => values.iter().find_map(|value| nul_field(value, field)),
+        Value::Object(object) => object.iter().find_map(|(name, value)| {
+            if name.contains('\0') {
+                Some(name.as_str())
+            } else {
+                nul_field(value, name)
+            }
+        }),
+        _ => None,
+    }
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        let (parts, body) = req.into_parts();
+        // Сохраняем ограничение размера маршрута и обычные ошибки формата axum.
+        let bytes = Bytes::from_request(Request::from_parts(parts.clone(), body), state).await?;
+        let req = Request::from_parts(parts, Body::from(bytes.clone()));
+        let parsed = axum::Json::<T>::from_request(req, state).await;
+        // Литерал "\\u0000" допустим. Второй раз разбираем только подозрительные тела.
+        if matches!(&parsed, Ok(_) | Err(JsonRejection::JsonDataError(_)))
+            && bytes.windows(6).any(|s| s == br"\u0000")
+            && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(field) = nul_field(&value, "body")
+        {
+            return Err(nul_error(field));
+        }
+        Ok(Self(parsed?.0))
+    }
+}
 
 impl<T: Serialize> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
@@ -23,9 +72,26 @@ impl<T: Serialize> IntoResponse for Json<T> {
 pub(crate) struct Path<T>(pub(crate) T);
 
 /// Параметры запроса; повторяющиеся параметры собираются в `Vec`.
-#[derive(FromRequestParts)]
-#[from_request(via(axum_extra::extract::Query), rejection(ApiError))]
 pub(crate) struct Query<T>(pub(crate) T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        if parts.uri.query().is_some_and(|q| q.contains("%00"))
+            && let Ok(fields) =
+                axum::extract::Query::<Vec<(String, String)>>::try_from_uri(&parts.uri)
+            && let Some((name, _)) = fields
+                .0
+                .iter()
+                .find(|(k, v)| k.contains('\0') || v.contains('\0'))
+        {
+            return Err(nul_error(name));
+        }
+        let query = axum_extra::extract::Query::<T>::from_request_parts(parts, state).await?;
+        Ok(Self(query.0))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -79,6 +145,32 @@ mod tests {
     async fn query_collects_repeated_parameters() {
         let (status, body) = call(Request::get("/q?id=1&id=2").body(Body::empty()).unwrap()).await;
         assert_eq!((status, body), (200, serde_json::json!([1, 2])));
+    }
+
+    #[tokio::test]
+    async fn nul_in_keys_and_nested_arrays_is_validation_but_bad_json_stays_bad_request() {
+        for (raw, field) in [
+            (r#"{"name":"x","tags":["a","b\u0000c"]}"#, "tags"),
+            (r#"{"name":"x","outer":{"no\u0000te":"x"}}"#, "note"),
+        ] {
+            let req = Request::post("/j")
+                .header("content-type", "application/json")
+                .body(Body::from(raw))
+                .unwrap();
+            let (status, body) = call(req).await;
+            assert_eq!(status, 422);
+            assert_eq!(body["fields"][0]["field"], field);
+        }
+        let malformed = Request::post("/j")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"\u0000""#))
+            .unwrap();
+        assert_eq!(call(malformed).await.0, 400);
+        let wrong_type = Request::post("/j")
+            .header("content-type", "text/plain")
+            .body(Body::from(r#"{"name":"\u0000"}"#))
+            .unwrap();
+        assert_eq!(call(wrong_type).await.0, 415);
     }
 
     #[tokio::test]

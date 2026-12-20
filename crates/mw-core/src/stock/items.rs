@@ -409,6 +409,7 @@ impl Core {
             live()
         };
         validate_page(limit, offset)?;
+        filter.validate_text()?;
         // Число совпадений, версия каждой позиции и связанные данные относятся к одному снимку.
         let tx = read_snapshot(&self.db).await?;
         let backend = tx.get_database_backend();

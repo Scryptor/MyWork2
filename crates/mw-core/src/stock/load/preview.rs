@@ -23,7 +23,7 @@ use crate::core::read_snapshot;
 use crate::import::legacy_stock_state_in;
 use crate::money_text::currency_symbol;
 use crate::stock::catalog::{self, OfferKey};
-use crate::stock::{StockOffer, StockOfferLinkState};
+use crate::stock::{StockOffer, StockOfferLinkState, validate_text};
 use crate::{Actor, Core, CoreError};
 
 impl Core {
@@ -139,7 +139,7 @@ fn validate_input(input: &StockLoadInput) -> Result<(), CoreError> {
     if options.catalog {
         let mut errors = Vec::new();
         // Ограничиваем исходное поле до обработки списка, включая пробелы.
-        catalog::validate_text(&mut errors, "supplier", &options.supplier);
+        validate_text(&mut errors, "supplier", &options.supplier);
         if !errors.is_empty() {
             return Err(CoreError::Validation(errors));
         }
@@ -332,7 +332,7 @@ fn prepare(
                     Err(error) => errors.push(error),
                 }
             } else {
-                catalog::validate_text(&mut errors, field.key(), text);
+                validate_text(&mut errors, field.key(), text);
             }
         }
     }

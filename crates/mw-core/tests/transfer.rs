@@ -717,3 +717,44 @@ async fn old_serial_numbers_transfer_across_database_collations() -> Result<(), 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn transfer_to_postgres_drops_nul() -> Result<(), CoreError> {
+    use mw_db::entity::client;
+    use sea_orm::{ConnectionTrait, TransactionTrait};
+    let t = cores()
+        .await
+        .into_iter()
+        .find(|t| t.label == "sqlite")
+        .unwrap();
+    let original = make_client(&t, "Клиент", &[]).await;
+    let db = t.core.db();
+    db.execute_unprepared("UPDATE clients SET full_name='Иван' || char(0) || 'ов'")
+        .await?;
+    for (backend, target) in mw_db::testing::all_backends_up_to(0).await {
+        let tx = target.begin().await?;
+        mw_db::transfer::copy_records(db, &tx).await?;
+        let copied = client::Entity::find_by_id(original.id)
+            .one(&tx)
+            .await?
+            .unwrap();
+        assert_eq!(
+            copied.full_name,
+            if backend == "postgres" {
+                "Иванов"
+            } else {
+                "Иван\0ов"
+            }
+        );
+        tx.rollback().await?;
+    }
+    assert_eq!(
+        client::Entity::find_by_id(original.id)
+            .one(db)
+            .await?
+            .unwrap()
+            .full_name,
+        "Иван\0ов"
+    );
+    Ok(())
+}

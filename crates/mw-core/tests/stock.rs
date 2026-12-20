@@ -916,3 +916,46 @@ async fn original_uses_matching_table_even_when_case_differs_and_skips_photo_tra
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn stock_search_limits_text() {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let long = query(&"м".repeat(201));
+        assert_validation(
+            c.search_stock(&a, &long, 10, 0).await,
+            &[("query", "too_long")],
+        );
+        assert_validation(
+            c.list_stock_racks(&a, &long).await,
+            &[("query", "too_long")],
+        );
+        let filter = StockFilter {
+            place: Some("а\0б".into()),
+            brand: Some("марка\0".into()),
+            model: Some("я".repeat(201)),
+            ..Default::default()
+        };
+        let expected = &[
+            ("place", "invalid"),
+            ("brand", "invalid"),
+            ("model", "too_long"),
+        ];
+        assert_validation(c.search_stock(&a, &filter, 10, 0).await, expected);
+        assert_validation(c.list_stock_racks(&a, &filter).await, expected);
+        assert_validation(
+            c.stock_device_values(&a, "", Some("а\0б")).await,
+            &[("brand", "invalid")],
+        );
+        assert_validation(
+            c.stock_device_values(&a, &long.query, None).await,
+            &[("query", "too_long")],
+        );
+        assert!(
+            c.search_stock(&a, &query(&"м".repeat(200)), 10, 0)
+                .await
+                .is_ok()
+        );
+    }
+}

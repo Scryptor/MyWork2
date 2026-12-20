@@ -10,7 +10,7 @@ use mw_domain::search::normalize_search;
 use mw_domain::stock::MAX_STOCK_PRICE;
 use mw_domain::validation::FieldError;
 
-use super::MAX_TEXT_CHARS;
+use super::validate_text;
 use crate::CoreError;
 
 const ENTITY: &str = "предложение поставщика";
@@ -52,28 +52,6 @@ pub(super) fn set_offer_keys(row: &mut stock_offer::Model) {
         ]
         .join(" "),
     );
-}
-
-pub(super) fn validate_text(errors: &mut Vec<FieldError>, field: &str, value: &str) {
-    let limit = if field == "category_path" {
-        1000
-    } else {
-        MAX_TEXT_CHARS
-    };
-    if value.chars().nth(limit).is_some() {
-        errors.push(FieldError::with_message(
-            field,
-            "too_long",
-            format!("Введите не больше {limit} знаков"),
-        ));
-    } else if value.contains('\0') {
-        // PostgreSQL не принимает этот символ в текстовых полях.
-        errors.push(FieldError::with_message(
-            field,
-            "invalid",
-            "Удалите нулевой символ из текста",
-        ));
-    }
 }
 
 pub(super) fn validate_offer(row: &stock_offer::Model) -> Result<(), CoreError> {

@@ -146,13 +146,13 @@ WHERE o.discount > 0 AND o.discount_bps IS NULL AND o.final_price > 0
 
 **Не менять:** действующие проверки кассы, чек-листов, категорий, каталога и `check_item_text` — у них свои пределы и тесты. Параметры пути не трогать.
 
-- [ ] Тест `crates/mw-api/tests/errors.rs`, `nul_is_rejected_in_any_text`, `apis()`: приём заказа с NUL в `malfunction`, правка `full_name` клиента, комментарий, правка `note` и `compatibility` позиции, `GET /stock?query=a%00` → 422 и имя поля. Заметка с обычным текстом `\u0000` (обратная черта и буквы) сохраняется.
-- [ ] Тест `crates/mw-core/tests/stock.rs`, `stock_search_limits_text`: запрос из `MAX_TEXT_CHARS + 1` знаков → `query`/`too_long` в `search_stock` и `list_stock_racks`; NUL в `brand` для `stock_device_values` → `invalid`.
-- [ ] Тест `crates/mw-core/tests/transfer.rs`, `transfer_to_postgres_drops_nul`: в SQLite напрямую записать `full_name` с `char(0)`; перенос в PostgreSQL проходит, имя читается без символа.
-- [ ] Тест `crates/mw-legacy/src/text.rs`, `decode_text_drops_nul`: `A\0B` читается как `AB` в UTF-8 и Windows-1251.
-- [ ] Исправление: извлекатели; поиск склада; перенос; `decode_text`.
-- [ ] Проверки: `cargo test -p mw-api`, `cargo test -p mw-core --test stock --test stock_places --test transfer`, `cargo test -p mw-legacy`.
-- [ ] Коммит: `Отклонять нулевой символ во всех запросах и не терять из-за него перенос`
+- [x] Тест `crates/mw-api/tests/errors.rs`, `nul_is_rejected_in_any_text`, `apis()`: приём заказа с NUL в `malfunction`, правка `full_name` клиента, комментарий, правка `note` и `compatibility` позиции, `GET /stock?query=a%00` → 422 и имя поля. Заметка с обычным текстом `\u0000` (обратная черта и буквы) сохраняется.
+- [x] Тест `crates/mw-core/tests/stock.rs`, `stock_search_limits_text`: запрос из `MAX_TEXT_CHARS + 1` знаков → `query`/`too_long` в `search_stock` и `list_stock_racks`; NUL в `brand` для `stock_device_values` → `invalid`.
+- [x] Тест `crates/mw-core/tests/transfer.rs`, `transfer_to_postgres_drops_nul`: в SQLite напрямую записать `full_name` с `char(0)`; перенос в PostgreSQL проходит, имя читается без символа.
+- [x] Тест `crates/mw-legacy/src/text.rs`, `decode_text_drops_nul`: `A\0B` читается как `AB` в UTF-8 и Windows-1251.
+- [x] Исправление: извлекатели; поиск склада; перенос; `decode_text`.
+- [x] Проверки: `cargo test -p mw-api`, `cargo test -p mw-core --test stock --test stock_places --test transfer`, `cargo test -p mw-legacy`.
+- [x] Коммит: `Отклонять нулевой символ во всех запросах и не терять из-за него перенос`
 
 **Готово, когда** любой запрос с NUL получает ответ 422 с именем поля на обеих СУБД, а старая база SQLite с таким символом переносится в PostgreSQL.
 

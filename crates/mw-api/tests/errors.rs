@@ -161,3 +161,77 @@ async fn responses_are_not_cached_and_document_is_served() {
         );
     }
 }
+
+#[tokio::test]
+async fn nul_is_rejected_in_any_text() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let send =
+            async |method, path: &str, body| t.send(method, path, Some(&token), Some(body)).await;
+        let new = common::new_order("Клиент", "", "А", "Б");
+        let o = common::create_order(&t, &token, new.clone()).await;
+        let item = send(Method::POST, "/api/v1/stock", json!({"name":"Экран"})).await;
+        assert_eq!(item.status, 201);
+        let stock = format!("/api/v1/stock/{}?version=1", item.body["id"]);
+        let client = format!("/api/v1/clients/{}?version=1", o["client_id"]);
+        let comments = format!("/api/v1/orders/{}/comments", o["id"]);
+        let mut bad = new;
+        bad["malfunction"] = json!("Нет\0сигнала");
+        let check = |r: common::TestResponse, field: &str| {
+            assert_eq!(r.status, 422, "{} {field}: {}", t.label, r.body);
+            assert_eq!(r.body["fields"][0]["field"], field);
+            assert_eq!(r.body["fields"][0]["code"], "invalid");
+            assert_eq!(
+                r.body["fields"][0]["message"],
+                "Удалите нулевой символ из текста"
+            );
+        };
+        check(
+            send(Method::POST, "/api/v1/orders", bad).await,
+            "malfunction",
+        );
+        check(
+            send(Method::PATCH, &client, json!({"full_name":"Иван\0ов"})).await,
+            "full_name",
+        );
+        check(
+            send(
+                Method::POST,
+                &comments,
+                json!({"body":"А\0Б","request_key":"comment-nul"}),
+            )
+            .await,
+            "body",
+        );
+        check(
+            send(Method::PATCH, &stock, json!({"note":"А\0Б"})).await,
+            "note",
+        );
+        check(
+            send(
+                Method::PATCH,
+                &stock,
+                json!({"compatibility":[{"brand":"А","model":"X\09"}]}),
+            )
+            .await,
+            "model",
+        );
+        check(
+            t.get("/api/v1/stock?query=a%00", Some(&token)).await,
+            "query",
+        );
+        check(
+            t.get("/api/v1/stock?%71uery=a%00", Some(&token)).await,
+            "query",
+        );
+        let valid = send(Method::PATCH, &stock, json!({"note": r"текст \u0000"})).await;
+        assert_eq!(valid.status, 200);
+        assert_eq!(valid.body["note"], r"текст \u0000");
+        assert_eq!(
+            t.get("/api/v1/stock?query=%2500", Some(&token))
+                .await
+                .status,
+            200
+        );
+    }
+}

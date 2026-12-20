@@ -11,23 +11,24 @@ pub(crate) enum TextEncoding {
 
 /// Читает текст: по BOM; иначе корректный UTF-8 хотя бы с одним не-ASCII символом; иначе Windows-1251.
 pub(crate) fn decode_text(bytes: &[u8]) -> (String, TextEncoding) {
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return (
+    let (mut text, encoding) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        (
             String::from_utf8_lossy(rest).into_owned(),
             TextEncoding::Utf8Bom,
-        );
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        )
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let (text, _) = encoding_rs::UTF_16LE.decode_without_bom_handling(rest);
-        return (text.into_owned(), TextEncoding::Utf16LeBom);
-    }
-    if !bytes.is_ascii()
+        (text.into_owned(), TextEncoding::Utf16LeBom)
+    } else if !bytes.is_ascii()
         && let Ok(text) = std::str::from_utf8(bytes)
     {
-        return (text.to_owned(), TextEncoding::Utf8);
-    }
-    let (text, _) = encoding_rs::WINDOWS_1251.decode_without_bom_handling(bytes);
-    (text.into_owned(), TextEncoding::Windows1251)
+        (text.to_owned(), TextEncoding::Utf8)
+    } else {
+        let (text, _) = encoding_rs::WINDOWS_1251.decode_without_bom_handling(bytes);
+        (text.into_owned(), TextEncoding::Windows1251)
+    };
+    text.retain(|c| c != '\0');
+    (text, encoding)
 }
 
 /// Строки как у `StreamReader.ReadLine`: разделители `\r\n`, `\n`, `\r`; без пустой строки в конце.
@@ -118,6 +119,21 @@ pub(crate) fn parse_ini(text: &str) -> Ini {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_text_drops_nul() {
+        for (bytes, encoding) in [
+            (b"A\0B".as_slice(), TextEncoding::Windows1251),
+            (b"\xef\xbb\xbfA\0B", TextEncoding::Utf8Bom),
+            (b"\xff\xfeA\0\0\0B\0", TextEncoding::Utf16LeBom),
+        ] {
+            assert_eq!(decode_text(bytes), ("AB".to_owned(), encoding));
+        }
+        assert_eq!(
+            decode_text("А\0Б".as_bytes()),
+            ("АБ".to_owned(), TextEncoding::Utf8)
+        );
+    }
 
     #[test]
     fn decode_text_detects_bom_utf8_and_cp1251() {

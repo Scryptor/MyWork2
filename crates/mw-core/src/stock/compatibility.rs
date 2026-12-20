@@ -26,6 +26,7 @@ impl Core {
         use device::Column as D;
         use stock_item::Column as C;
         actor.require(Permission::StockView)?;
+        super::validate_search_text(&[("query", query), ("brand", brand.unwrap_or_default())])?;
         let backend = self.db.get_database_backend();
         let mut devices = Query::select();
         devices

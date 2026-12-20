@@ -60,6 +60,40 @@ const MAX_TEXT_CHARS: usize = 200;
 /// Наибольшая длина примечания позиции, знаков.
 const MAX_NOTE_CHARS: usize = 2000;
 
+pub(super) fn validate_text(errors: &mut Vec<FieldError>, field: &str, value: &str) {
+    let limit = if field == "category_path" {
+        1000
+    } else {
+        MAX_TEXT_CHARS
+    };
+    if value.chars().nth(limit).is_some() {
+        errors.push(FieldError::with_message(
+            field,
+            "too_long",
+            format!("Введите не больше {limit} знаков"),
+        ));
+    } else if value.contains('\0') {
+        // PostgreSQL не принимает этот символ в текстовых полях.
+        errors.push(FieldError::with_message(
+            field,
+            "invalid",
+            "Удалите нулевой символ из текста",
+        ));
+    }
+}
+
+fn validate_search_text(fields: &[(&str, &str)]) -> Result<(), CoreError> {
+    let mut errors = Vec::new();
+    for &(field, text) in fields {
+        validate_text(&mut errors, field, text);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(CoreError::Validation(errors))
+    }
+}
+
 /// Исходные длинные поля позиции из MyWork 2. Поле в пределах обычной длины не передаётся.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct StockOriginalText {
@@ -381,6 +415,17 @@ pub struct StockFilter {
     /// Не узнавать код места в `query`: искать его как слова.
     pub as_text: bool,
     pub sort: StockSort,
+}
+
+impl StockFilter {
+    fn validate_text(&self) -> Result<(), CoreError> {
+        validate_search_text(&[
+            ("query", &self.query),
+            ("place", self.place.as_deref().unwrap_or_default()),
+            ("brand", self.brand.as_deref().unwrap_or_default()),
+            ("model", self.model.as_deref().unwrap_or_default()),
+        ])
+    }
 }
 
 /// Ответ поиска склада: страница и узнанное место.
