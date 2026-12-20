@@ -30,7 +30,7 @@
 - [x] Тесты в `src/lib/ui/Combobox.test.ts`: «точное совпадение выбирается раньше более частого длинного» (варианты «iPhone 13 Pro», «iPhone 13», ввод «iphone 13» и Enter → «iPhone 13», `onselect` один раз); «точная подсказка, пришедшая после ввода, выбирается раньше выделенной» (сначала только «iPhone 13 Pro», ввод «iPhone 13», `rerender` с обоими вариантами, Enter → «iPhone 13»; после ↓ к другой строке Enter выбирает её); «Ctrl/⌘+Enter ничего не выбирает» (вариант «A53», ввод «A5» → в поле «A5», `onselect` не вызван, для Control и Meta); «без своего значения Ctrl/⌘+Enter не отправляет прежний выбор» (`allowCustom = false`, выбран «Б-2», набрано «А» → обработчик `submitShortcut` не вызван; поле очищено → не вызван; набрано точное «А-1» → вызван, `value` равно «А-1»); «неполный текст и Enter выбирают первую подсказку» («ноут» → «Ноутбук»).
 - [x] Исправить `Combobox` и перевести `MultiCombobox` на `exactFirst`.
 - [x] Сценарий в `e2e/intake.spec.ts`: через API создать заказы с моделью `<uniq> Pro`, в приёме набрать `<uniq>`, дождаться подсказки, нажать Ctrl/⌘+Enter. В ответе API `model` равна `<uniq>`.
-- [ ] Проверки: `npx vitest run src/lib/ui src/lib/format src/lib/checklists src/lib/orders src/lib/stock`, сценарии `e2e/intake.spec.ts e2e/fields.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui src/lib/format src/lib/checklists src/lib/orders src/lib/stock`, сценарии `e2e/intake.spec.ts e2e/fields.spec.ts`.
 - [x] Коммит: `Принимать набранное значение по Ctrl/⌘+Enter и ставить точную подсказку первой`
 
 **Готово, когда** заказ, принятый по Ctrl/⌘+Enter, содержит ровно ту модель, которая была видна в поле.
@@ -55,7 +55,7 @@
 - [x] Подключить защиту в обоих компонентах.
 - [x] Сценарии: `e2e/checklists.spec.ts` (открыть карточку из списка, отметить пункт, `page.goBack()`, «Отмена» → адрес и отметка на месте) и `e2e/checklist-dialogs.spec.ts` (в «Чек-листы» перейти из другого раздела настроек, изменить название, `page.goBack()` → подтверждение, прежний адрес).
 - [x] В `docs/checklists.md:106` дополнить: вопрос появляется и при «Назад» в браузере.
-- [ ] Проверки: `npx vitest run src/lib/checklists src/lib/navigation src/lib/intake`, оба сценария.
+- [x] Проверки: `npx vitest run src/lib/checklists src/lib/navigation src/lib/intake`, оба сценария.
 - [x] Коммит: `Спрашивать о несохранённом осмотре и шаблоне при переходе назад`
 
 **Готово, когда** «Назад» и перезагрузка с несохранённым осмотром или шаблоном всегда вызывают вопрос.
@@ -78,7 +78,7 @@
 - [x] Тест там же: «Отмена» во время загрузки фото по-прежнему отправляет один `DELETE` своего черновика, а `POST` не уходит. Если во время загрузки фото A открыт приём другого клиента, «Отмена» в нём не мешает `POST` заказа A.
 - [x] Исправить `accept`, `release`, `cancel`.
 - [x] Сценарий в `e2e/intake.spec.ts`: задержать `POST /orders` через `page.route`, открыть «Новый заказ» из карточки другого клиента, отпустить запрос. У созданного заказа есть фото.
-- [ ] Проверки: `npx vitest run src/lib/intake`, `e2e/intake.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/intake`, `e2e/intake.spec.ts`.
 - [x] Коммит: `Не удалять фото заказа, который ещё отправляется`
 
 **Готово, когда** во время отправки заказа программа ни одним путём не удаляет его фото, а «Отмена» до отправки удаляет их, как прежде.
@@ -105,7 +105,7 @@
 - [x] Тесты в `src/lib/intake/IntakeSheet.test.ts` с `StorageEvent`: форма с правками, уже записанными в хранилище (в `oldValue` — черновик первой вкладки), получает новый ключ, текст и ответы чек-листа на месте, `DELETE` старого ключа нет; без правок лист закрыт, в том числе если `oldValue` новее показанного; после смены токена событие ничего не меняет; `discard()` перед удалением записывает свой черновик; при `attempt !== null` ключ прежний; `discard()` не трогает запись с чужим ключом.
 - [x] Исправить `draft.ts` и `IntakeSheet.svelte`.
 - [x] Сценарий в `e2e/intake.spec.ts`: две страницы одного контекста открывают один черновик, вторая меняет неисправность и ждёт, пока правка появится в `localStorage`, первая принимает заказ, вторая нажимает «Принять». Создано два заказа с разной неисправностью. Тест «an order the server already had says «уже был принят»» проходит без правок.
-- [ ] Проверки: `npx vitest run src/lib/intake`, `e2e/intake.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/intake`, `e2e/intake.spec.ts`.
 - [x] Коммит: `Сохранять правки приёма, если черновик уже принят в другой вкладке`
 
 **Готово, когда** введённое во второй вкладке либо стало отдельным заказом, либо осталось в открытой форме.
@@ -130,7 +130,7 @@
 - [x] Новый `src/lib/ui/InfiniteList.test.ts` с управляемой подменой `IntersectionObserver`: «после ошибки не повторяет запрос сам» (`loading` true → false, тот же `items`, снова `isIntersecting` → один вызов, видна кнопка «Повторить», нажатие вызывает `onretry` один раз); «новая страница разрешает следующий запрос» (другой массив → второй вызов).
 - [x] Тест в `src/lib/ui/table/DataTable.test.ts`, «ошибка следующей страницы оставляет кнопку повтора»: 25 строк, `loading` true → false с тем же `rows` и `loadError`. Текст и кнопка видны, `onendreached` вызван один раз, нажатие вызывает `onretry` один раз. При `loading` блока нет.
 - [x] Исправить оба компонента и передать пропсы на трёх страницах.
-- [ ] Проверки: `npx vitest run src/lib/ui src/lib/app src/lib/orders/list.test.ts`, сценарии `e2e/table.spec.ts e2e/orders.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui src/lib/app src/lib/orders/list.test.ts`, сценарии `e2e/table.spec.ts e2e/orders.spec.ts`.
 - [x] Коммит: `Показывать ошибку подгрузки в конце списка и не повторять запрос по кругу`
 
 **Готово, когда** при недоступном сервере уходит один запрос следующей страницы, а в конце списка стоит работающая кнопка «Повторить».
@@ -154,7 +154,7 @@
 - [x] Тест в `src/lib/settings/roles-page.test.ts`, «незнакомое право роли остаётся в отправляемом наборе»: у роли есть `future_perm`, включить «Склад: просмотр», в теле `updateRole` есть оба кода.
 - [x] Исправить `toggle`.
 - [x] В `docs/updates.md`, раздел «Если версии на компьютере и сервере отличаются», добавить: до обновления рабочего места не меняйте на нём права ролей. Программы до этого исправления по-прежнему отбрасывают незнакомые права, сервер отличить их не может.
-- [ ] Проверки: `npx vitest run src/lib/settings/permissions.test.ts src/lib/settings/roles-page.test.ts`, сценарий `e2e/settings-roles.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/settings/permissions.test.ts src/lib/settings/roles-page.test.ts`, сценарий `e2e/settings-roles.spec.ts`.
 - [x] Коммит: `Сохранять права роли, которых не знает версия рабочего места`
 
 **Готово, когда** переключение одного права меняет у роли только его.
@@ -177,7 +177,7 @@
 - [x] Тесты в `src/lib/app/context.test.ts`: «refreshMe обновляет права текущего сеанса» (`can('cash_view')` становится `true`); ответ после `reset()` и нового `set()` отброшен; параллельный `refreshCatalogs()` не возвращает прежнее `me`.
 - [x] Тесты в `src/lib/settings/roles-page.test.ts` и `src/lib/settings/users-page.test.ts`: своя запись вызывает `refreshMe` один раз, чужая — ни разу.
 - [x] Исправить контекст и страницы.
-- [ ] Проверки: `npx vitest run src/lib/app src/lib/settings`, сценарии `e2e/settings-roles.spec.ts e2e/settings-users.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/app src/lib/settings`, сценарии `e2e/settings-roles.spec.ts e2e/settings-users.spec.ts`.
 - [x] Коммит: `Обновлять свои права и имя сразу после правки`
 
 **Готово, когда** включённое себе право открывает раздел без перезапуска программы.
@@ -206,7 +206,7 @@
 - [x] Тест в `src/lib/settings/updates.test.ts`, «после неудачной фоновой проверки повторяет через час»: второй `check_update` через 3 600 000 мс, после успеха следующий не раньше чем через сутки.
 - [x] Исправить оба окна.
 - [x] Исправить `fetchRelease` отдельным коммитом `Повторять неудачную проверку обновлений через час`.
-- [ ] Проверки: `npx vitest run src/lib/settings`, сценарии `e2e/settings-users.spec.ts e2e/settings-roles.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/settings`, сценарии `e2e/settings-users.spec.ts e2e/settings-roles.spec.ts`.
 - [x] Коммит: `Показывать несохранённое имя в окнах пользователя и роли, принимать пароль по Enter`
 
 **Готово, когда** окно пользователя или роли нельзя закрыть с несохранённым именем без явного выбора.
@@ -229,7 +229,7 @@
 - [x] Новый `src/lib/app/ChangePasswordDialog.test.ts`: при `onbeforechange → false` `changePassword` не вызван и форма снова доступна; при незавершённом запросе «Отмена» и «Закрыть» недоступны, Escape не закрывает; после отказа сервера обе доступны и видна ошибка.
 - [x] Сценарий в `e2e/login.spec.ts`, «смена пароля спрашивает о неотправленном примечании»: набрать примечание, отправить форму (`**/api/v1/auth/password` заглушён ответом 204 со счётчиком). Видно «Есть несохранённые правки», запросов ноль. После закрытия окна примечание на месте. После «Сменить без сохранения» — один запрос и `/login`.
 - [x] Исправить диалог и макет.
-- [ ] Проверки: `npx vitest run src/lib/app src/lib/navigation`, `e2e/login.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/app src/lib/navigation`, `e2e/login.spec.ts`.
 - [x] Коммит: `Спрашивать о несохранённых правках до смены пароля`
 
 **Готово, когда** смена пароля и выход одинаково спрашивают о неотправленном, а отказ от смены ничего не теряет.
@@ -260,7 +260,7 @@
 - [x] Тест в `src/lib/orders/OrderComments.test.ts`: черновик не уходит при `settleQueues()`, после `sendCommentDrafts()` уходит один раз.
 - [x] Исправить пять мест. Выход, фото, печать и примечания оформить отдельными коммитами.
 - [x] Сценарии в `e2e/login.spec.ts`: «выход скрывает экраны, пока сервер не отвечает» (`/auth/logout` и `/server-info` без ответа: за секунду нет строки заказа и кнопки пользователя, в `localStorage` нет `mw.session`); примечание, «Выйти», «Сохранить» → `/login`, примечание есть в заказе.
-- [ ] Проверки: `npx vitest run src/lib/api src/lib/app src/lib/orders src/lib/print`, сценарии `e2e/login.spec.ts e2e/order-photos.spec.ts e2e/bulk-print.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/api src/lib/app src/lib/orders src/lib/print`, сценарии `e2e/login.spec.ts e2e/order-photos.spec.ts e2e/bulk-print.spec.ts`.
 - [x] Коммиты: `Скрывать рабочий экран сразу при выходе`, `Спрашивать о незагруженных фото при выходе`, `Останавливать массовую печать при завершении сеанса`, `Отправлять примечания по кнопке «Сохранить» при выходе`
 
 **Готово, когда** после «Выйти» данные исчезают с экрана без ожидания сети, а незагруженные фото и примечания не пропадают без вопроса.
@@ -293,7 +293,7 @@
 - [x] Тесты в `src/lib/settings/FirmLinks.test.ts`: «Наша » переживает сохранение, дальше «Наша группа» в поле и в запросе; другой список с сервера показывается.
 - [x] Новый `src/lib/settings/documents-settings-page.test.ts`: при отказе сохранения образец открыт и есть уведомление, при успехе уведомления нет.
 - [x] Исправить автосохранение, оба экрана и страницы.
-- [ ] Проверки: `npx vitest run src/lib/settings src/lib/orders src/lib/clients src/lib/app`, сценарии `e2e/settings.spec.ts e2e/settings-documents.spec.ts e2e/backups.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/settings src/lib/orders src/lib/clients src/lib/app`, сценарии `e2e/settings.spec.ts e2e/settings-documents.spec.ts e2e/backups.spec.ts`.
 - [x] Коммит: `Не терять правки настроек при ошибке соседнего поля и уходе со страницы`
 
 **Готово, когда** любая правка настроек либо сохранена, либо о причине отказа сообщено, даже если страницу уже закрыли.
@@ -340,7 +340,7 @@
 - [x] Тест в `src/lib/orders/OrderDates.test.ts`: ответ собственного сохранения принёс другой `received_at` → «Заказ изменился», запись дат не ушла.
 - [x] Тесты в `src/lib/orders/OrderPanel.payments.test.ts`, «предоплата ждёт собственное автосохранение»: до ответа окна нет, затем в платеже новая `expected_version`; при отказе сохранения окно открывается.
 - [x] Исправить редактор, даты и предоплату.
-- [ ] Проверки: `npx vitest run src/lib/orders src/lib/app src/lib/clients src/lib/stock`, сценарии `e2e/order-dates.spec.ts e2e/order-status-dates.spec.ts e2e/order-payments.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders src/lib/app src/lib/clients src/lib/stock`, сценарии `e2e/order-dates.spec.ts e2e/order-status-dates.spec.ts e2e/order-payments.spec.ts`.
 - [x] Коммит: `Отличать своё автосохранение от чужой правки при смене дат и предоплате`
 
 **Готово, когда** «Заказ изменился» появляется только после правки другого рабочего места.
@@ -366,7 +366,7 @@
 - [x] Новый `src/lib/orders/WarrantyDecision.test.ts` с настоящим `createOrderEditor`: первый ответ 409, заказ с версией +1 и прежним решением → текст на месте, второе нажатие отправляет новую версию и закрывает окно; решение коллеги → его текст виден, набранный на месте, второй запрос сам не ушёл; заказ выдан → кнопка недоступна, текст на месте.
 - [x] Новый `src/lib/devices/DeviceHistoryDialog.test.ts`: после 409 и «Повторить» поле «Заметка» содержит набранный текст, `deviceHistory` вызван второй раз, следующее сохранение уходит с новой версией; изменённая коллегой заметка показана.
 - [x] Исправить оба окна.
-- [ ] Проверки: `npx vitest run src/lib/orders/WarrantyDecision.test.ts src/lib/devices`, сценарии `e2e/warranty-complaint.spec.ts e2e/device-conflicts.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/orders/WarrantyDecision.test.ts src/lib/devices`, сценарии `e2e/warranty-complaint.spec.ts e2e/device-conflicts.spec.ts`.
 - [x] Коммит: `Сохранять заключение и заметку после правки на другом рабочем месте`
 
 **Готово, когда** после 409 оба окна позволяют сохранить набранный текст, не закрывая их.
@@ -389,7 +389,7 @@
 
 - [x] Новый `src/lib/ui/PhotoViewer.test.ts`: «после отказа та же подпись отправляется снова» (два вызова `oncaption`, текст остался в поле); «во время запроса вторая отправка не уходит» (Enter и потеря фокуса → один вызов); «черновик подписи переживает обновление списка» (новый массив `photos` через `rerender`); у соседнего фото с такой же подписью показана сохранённая подпись.
 - [x] Исправить просмотрщик и три места вызова.
-- [ ] Проверки: `npx vitest run src/lib/ui/PhotoViewer.test.ts src/lib/orders/photos.test.ts`, сценарии `e2e/media.spec.ts e2e/order-photos.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui/PhotoViewer.test.ts src/lib/orders/photos.test.ts`, сценарии `e2e/media.spec.ts e2e/order-photos.spec.ts`.
 - [x] Коммит: `Сохранять черновик подписи к фото и повторять отправку после отказа`
 
 **Готово, когда** подпись можно отправить повторно после отказа, а обновление списка фото её не стирает.
@@ -418,7 +418,7 @@
 - [x] Тесты: `src/lib/ui/MoneyInput.test.ts`, «внешний сброс ошибки возвращает прежнюю сумму» (дополнить `src/lib/ui/FieldHarness.test-helper.svelte` передачей `max` в `MoneyInput` и кнопкой сброса); `src/lib/orders/BulkIssuedDateDialog.test.ts`, «Принять остаток исправляет лишнюю цифру» (`payment: 100000`) и новый текст для «12р»; новый `src/lib/cash/OperationDialog.test.ts`, «возврат сверх доступного называет предел».
 - [x] Тесты: `src/lib/ui/DateInput.test.ts`, «расширение диапазона принимает ранее отклонённую дату» (для `min` и для `max`, затем вход и выход без ввода сохраняют дату); `src/lib/orders/FiltersMenu.test.ts` (исправить любую из двух границ → «Применить» доступна, `onapply` получает обе введённые даты).
 - [x] Исправить количество, деньги и даты тремя коммитами.
-- [ ] Проверки: `npx vitest run src/lib/ui src/lib/stock src/lib/scan src/lib/orders src/lib/cash`, сценарии `e2e/fields.spec.ts e2e/order-parts.spec.ts e2e/stock.spec.ts e2e/bulk.spec.ts e2e/mobile-scan.spec.ts`.
+- [x] Проверки: `npx vitest run src/lib/ui src/lib/stock src/lib/scan src/lib/orders src/lib/cash`, сценарии `e2e/fields.spec.ts e2e/order-parts.spec.ts e2e/stock.spec.ts e2e/bulk.spec.ts e2e/mobile-scan.spec.ts`.
 - [x] Коммиты: `Не урезать молча количество при списании и перемещении`, `Исправлять ошибочную сумму кнопкой и называть предел`, `Принимать дату после исправления соседней границы`
 
 **Готово, когда** ни одно из этих полей не отправляет значение, отличное от показанного.
@@ -446,7 +446,7 @@
 - [x] Тест в `src/lib/api/attachments.test.ts`, «адрес скачиваемого вложения живёт столько же, сколько у других файлов»: через 1000 мс не отозван, через `BLOB_LIFETIME_MS` отозван один раз, имя файла верное.
 - [x] Исправить клиент и `downloadAttachment` двумя коммитами.
 - [ ] Вручную: скачать вложение клиента в Safari и в настольной программе на Mac. Результат записать в журнал.
-- [ ] Проверки: `npx vitest run`, сценарии `e2e/api-smoke.spec.ts e2e/intake.spec.ts e2e/clients.spec.ts`.
+- [x] Проверки: `npx vitest run`, сценарии `e2e/api-smoke.spec.ts e2e/intake.spec.ts e2e/clients.spec.ts`.
 - [x] Коммиты: `Считать обрыв и нечитаемый ответ ошибкой запроса`, `Скачивать вложения через общую функцию`
 
 **Готово, когда** ни один запрос без разобранного ответа сервера не считается успешным.
@@ -470,12 +470,12 @@
 
 - [x] Тесты в `src/routes/capture/page.test.ts`: «при отзыве посреди серии сообщает число неподтверждённых фото» (три файла, на втором 401 → число 2, «Отправлено фото: 1 из 10», два вызова `upload`); то же при висящем запросе и истёкшем сроке, после `pagehide` число остаётся; «при занятом сервере показывает его причину и отправляет тот же снимок повторно» (503 `unavailable`, затем успех).
 - [x] Исправить `Capture.svelte` и тексты.
-- [ ] Проверки: `npx vitest run src/routes/capture`, `e2e/mobile-photos.spec.ts`.
+- [x] Проверки: `npx vitest run src/routes/capture`, `e2e/mobile-photos.spec.ts`.
 - [x] Коммит: `Сообщать о неотправленных фото с телефона и показывать причину паузы`
 
 **Готово, когда** после любого завершения съёмки телефон называет число фото, отправка которых не подтверждена.
 
 ## Завершение этапа
 
-- [ ] Полный набор интерфейса: `npm run verify && npm run test:e2e` (Chromium и WebKit). Этап затрагивает общую навигацию, сеанс и клиент API, поэтому узких проверок недостаточно. Rust и Tauri не менялись, их прогон не нужен.
+- [x] Полный набор интерфейса: `npm run verify && npm run test:e2e` (Chromium и WebKit). Этап затрагивает общую навигацию, сеанс и клиент API, поэтому узких проверок недостаточно. Rust и Tauri не менялись, их прогон не нужен.
 - [x] Итог этапа записан в журнал: что проверено, что осталось непроверенным. Отдельно отметить результат воспроизведения в 4.3, ручное скачивание в 4.17 и принятый вариант второй вкладки в 4.4.

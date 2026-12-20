@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { downloadName } from './support/download';
 import {
 	createClient,
 	createOrder,
@@ -878,4 +880,27 @@ test('папка клиента открывает отдельную папку
 	expect(
 		await (await request.get(`/api/v1/clients/${first.client_id}/attachments`)).json()
 	).toEqual([]);
+});
+
+test('скачивание общего вложения клиента сохраняет имя и исходные байты', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const client = await createClient(request, { full_name: name });
+	const filename = 'схема платы.bin';
+	const bytes = Buffer.from([0, 9, 127, 128, 255]);
+	const response = await request.post(`/api/v1/clients/${client.id}/attachments`, {
+		params: { name: filename },
+		headers: { 'Content-Type': 'application/octet-stream' },
+		data: bytes
+	});
+	expect(response.status()).toBe(201);
+
+	const panel = await openPanel(page, client.id, name);
+	const saving = page.waitForEvent('download');
+	await panel.getByRole('button', { name: `Скачать: ${filename}` }).click();
+	const file = await saving;
+	expect(downloadName(file)).toBe(filename);
+	expect(await readFile(await file.path())).toEqual(bytes);
 });

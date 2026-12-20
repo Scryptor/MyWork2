@@ -1432,6 +1432,11 @@ test('приём другого клиента не удаляет снимки 
 		.locator('input[type=file]')
 		.setInputFiles([png('pending.png', 32)]);
 	await expect(photoTilesOf(page)).toHaveCount(1);
+	const key = await draftKey(page);
+	const draft = await request.get(`/api/v1/intake-drafts/${key}/attachments`);
+	expect(draft.ok()).toBe(true);
+	const [uploaded] = await draft.json();
+	expect(uploaded).toMatchObject({ name: 'pending.jpg', kind: 'photo', missing: false });
 	const held = await holdOrders(page);
 	try {
 		await acceptOrderOf(page).click();
@@ -1450,7 +1455,10 @@ test('приём другого клиента не удаляет снимки 
 	}
 	const { id } = await (await held.answered).json();
 	const photos = await request.get(`/api/v1/orders/${id}/attachments`);
-	expect(await photos.json()).toMatchObject([{ name: 'pending.png', kind: 'photo' }]);
+	expect(photos.ok()).toBe(true);
+	expect(await photos.json()).toMatchObject([
+		{ id: uploaded.id, order_id: id, name: 'pending.jpg', kind: 'photo', missing: false }
+	]);
 });
 
 test("a draft replaced by another client's intake loses its photos at once, after a reload too", async ({
