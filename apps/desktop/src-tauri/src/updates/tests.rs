@@ -314,12 +314,39 @@ fn do_not_update_a_mounted_or_translocated_mac_or_portable_folder() {
 }
 
 #[test]
+fn repeated_check_keeps_verified_bytes_of_the_same_package() {
+    fn package(version: &str, signature: &str) -> github::Package {
+        let tag = format!("v{version}");
+        let release = github::select(&json!([entry(&tag, false)]), "0.0.8+6", false)
+            .unwrap()
+            .unwrap();
+        let mut data = manifest();
+        data["version"] = json!(version);
+        let asset = &mut data["platforms"]["windows-x86_64"];
+        asset["url"] = json!(format!(
+            "https://github.com/Scryptor/MyWork2/releases/download/{tag}/MyWork.exe"
+        ));
+        asset["signature"] = json!(signature);
+        github::package(&release, data, "windows-x86_64").unwrap()
+    }
+    let old = || Offer {
+        package: package("0.1.0", "SGVsbG8="),
+        ready: Some(vec![7, 3, 1]),
+    };
+    let same = Offer::renew(Some(old()), package("0.1.0", "SGVsbG8="));
+    assert_eq!(same.verified().unwrap(), [7, 3, 1]);
+    for changed in [package("0.1.1", "SGVsbG8="), package("0.1.0", "VGVzdA==")] {
+        assert!(Offer::renew(Some(old()), changed).verified().is_err());
+    }
+}
+
+#[test]
 fn cannot_install_an_unverified_or_superseded_offer() {
     let r = github::select(&json!([entry("v0.1.0", false)]), "0.0.8+6", false)
         .unwrap()
         .unwrap();
     let p = github::package(&r, manifest(), "windows-x86_64").unwrap();
-    let offer = Offer::new(p);
+    let offer = Offer::renew(None, p);
     assert!(offer.matches("0.1.0").is_ok());
     assert!(offer.matches("0.1.1").is_err());
     assert!(offer.verified().is_err());

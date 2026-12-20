@@ -77,6 +77,33 @@ it('проверяет один раз в сутки, заранее скачи�
 	expect(api.check_update).toHaveBeenCalledTimes(3);
 });
 
+it.each(['с ошибкой', 'с той же версией'])(
+	'фоновая проверка %s не теряет скачанный пакет',
+	async (result) => {
+		vi.useFakeTimers();
+		const api = desktop();
+		const u = createUpdates();
+		const stop = u.watch(() => false);
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			expect(u.ready).toBe(true);
+			if (result === 'с ошибкой') api.check_update.mockRejectedValueOnce(new Error('Нет связи'));
+			else api.check_update.mockResolvedValueOnce({ ...release, ready: true });
+			await vi.advanceTimersByTimeAsync(86400000);
+			expect(api.check_update).toHaveBeenCalledTimes(2);
+			expect(u.ready).toBe(true);
+			expect(u.checked).toBe(true);
+			expect(u.release).toEqual(release);
+			expect(JSON.parse(localStorage.getItem('mw.updates')!).release).toEqual(release);
+			expect(api.download_update).toHaveBeenCalledTimes(1);
+			await u.install(true);
+			expect(api.install_update).toHaveBeenCalledOnce();
+		} finally {
+			stop();
+		}
+	}
+);
+
 it('после смены канала старое предложение исчезает. Выбор канала и отключение загрузки остаются при перезапуске', async () => {
 	const api = desktop();
 	const u = createUpdates();

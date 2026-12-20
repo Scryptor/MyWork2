@@ -296,12 +296,12 @@
 
 **Не менять:** сравнение версий `outdatedSide` в настольной программе и проверку подписи.
 
-- [ ] Тест: `updates/tests.rs`, `repeated_check_keeps_verified_bytes_of_the_same_package` — `renew` с тем же манифестом сохраняет байты, с другой версией или подписью `verified()` возвращает ошибку.
-- [ ] Тест: `apps/ui/src/lib/settings/updates.test.ts`, «фоновая проверка не теряет скачанный пакет» — после `ready` вторая проверка через сутки с ошибкой: `ready` остаётся `true`, `install(true)` вызывает `install_update`. Второй случай: та же версия и `ready: true` — ровно один `download_update`.
+- [x] Тест: `updates/tests.rs`, `repeated_check_keeps_verified_bytes_of_the_same_package` — `renew` с тем же манифестом сохраняет байты, с другой версией или подписью `verified()` возвращает ошибку.
+- [x] Тест: `apps/ui/src/lib/settings/updates.test.ts`, «фоновая проверка не теряет скачанный пакет» — после `ready` вторая проверка через сутки с ошибкой: `ready` остаётся `true`, `install(true)` вызывает `install_update`. Второй случай: та же версия и `ready: true` — ровно один `download_update`.
 - [ ] Тест: `apps/ui/src/lib/settings/UpdateNotices.test.ts` (новый): переход `/orders` → `/clients` сохраняет уведомление, «О программе» закрывает; при `updated.current` в браузере есть «Перезагрузить», при отказе `settleQueues()` перезагрузки нет; в Tauri уведомления о странице нет.
 - [ ] Тест: `apps/ui/src/lib/api/order-events.test.ts` — `onReconnect` не вызывается на первом `ready` и один раз вызывается после обрыва.
 - [ ] Тест: `apps/ui/src/lib/settings/roles-page.test.ts`, «после конфликта удаления роль перечитывается, удаление подтверждают заново» — `deleteRole` вызван один раз, в окне новое имя; второе подтверждение вызывает `deleteRole(id, 2)`.
-- [ ] Исправление пакета. Коммит: `Сохранять проверенный пакет обновления при повторной проверке`
+- [x] Исправление пакета. Коммит: `Сохранять проверенный пакет обновления при повторной проверке`
 - [ ] Исправление уведомлений и строки `docs/updates.md:14`. Коммит: `Сообщать об обновлении в браузере и не терять уведомление при переходах`
 - [ ] Исправление роли. Коммит: `Перечитывать роль после конфликта при удалении`
 - [ ] Проверки: из `apps/desktop/src-tauri` — `cargo test updates::`; из `apps/ui` — `npx vitest run src/lib/settings src/lib/api/order-events.test.ts`, `npm run check`, `npx playwright test updates` после сборки.

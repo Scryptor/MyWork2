@@ -116,20 +116,24 @@ export function createUpdates() {
 	}
 
 	async function fetchRelease() {
-		// В памяти оболочки живёт только результат последней проверки этого запуска.
-		ready = checked = false;
-		cached = true;
 		prefs.at = Date.now();
 		prefs.current = status?.current;
-		delete prefs.release;
 		persist();
-		try {
-			release = await checkUpdate(preview);
-		} catch (error) {
+		const found = await checkUpdate(preview).catch((error: unknown) => {
 			// После сбоя следующая фоновая попытка нужна через час, в том числе после перезапуска.
 			prefs.at = Date.now() - DAY + HOUR;
 			persist();
 			throw error;
+		});
+		// Проверенные байты хранятся в оболочке до конца текущего запуска.
+		// После перезапуска из хранилища можно взять только описание выпуска.
+		if (found) {
+			const { ready: verified, ...description } = found;
+			release = description;
+			ready = verified === true;
+		} else {
+			release = null;
+			ready = false;
 		}
 		cached = false;
 		checked = true;
@@ -168,7 +172,7 @@ export function createUpdates() {
 		await fetchRelease();
 		if (!release || retryManually) return;
 		if (background) notice = release.version;
-		if (automatic && status && !status.manual) await receive(release.version);
+		if (automatic && status && !status.manual && !ready) await receive(release.version);
 	}
 
 	async function start() {
@@ -231,7 +235,7 @@ export function createUpdates() {
 			if (cached) {
 				busy = 'check';
 				await fetchRelease();
-				if (release?.version !== version) return;
+				if (release?.version !== version || ready) return;
 			}
 			await receive(version);
 		});

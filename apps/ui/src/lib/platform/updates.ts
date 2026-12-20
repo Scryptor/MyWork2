@@ -34,7 +34,7 @@ export function releasePage(url?: string): string {
 
 export const updateStatus = () => desktopCommand<UpdateStatus>('update_status');
 export const checkUpdate = (preview: boolean) =>
-	desktopCommand<Release | null>('check_update', { preview });
+	desktopCommand<(Release & { ready: boolean }) | null>('check_update', { preview });
 export const downloadUpdate = (version: string) => desktopCommand('download_update', { version });
 export const updateProgress = () => desktopCommand<UpdateProgress>('update_progress');
 export const installUpdate = (version: string, mode: UpdateStatus['mode']) =>

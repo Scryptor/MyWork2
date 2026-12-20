@@ -26,6 +26,13 @@ pub(crate) struct Release {
     size: Option<u64>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct Found {
+    #[serde(flatten)]
+    release: Release,
+    ready: bool,
+}
+
 const STALE: &str = "Сведения об обновлении изменились. Проверьте обновления ещё раз.";
 const VERIFY_ERROR: &str = "Не удалось подтвердить подпись и версию обновления. Установка отменена. Повторите загрузку или обратитесь к разработчику.";
 
@@ -35,11 +42,11 @@ struct Offer {
 }
 
 impl Offer {
-    fn new(package: github::Package) -> Self {
-        Self {
-            package,
-            ready: None,
-        }
+    fn renew(old: Option<Offer>, package: github::Package) -> Self {
+        let ready = old
+            .filter(|offer| offer.package.manifest == package.manifest)
+            .and_then(|offer| offer.ready);
+        Self { package, ready }
     }
     fn matches(&self, version: &str) -> Result<(), String> {
         if self.package.release.version == version {
@@ -254,14 +261,16 @@ fn target() -> Result<String, String> {
 pub(crate) async fn check_update(
     preview: bool,
     updates: State<'_, Updates>,
-) -> Result<Option<Release>, String> {
+) -> Result<Option<Found>, String> {
     let mut task = updates.task()?;
-    *task = None;
+    // Если проверка не удалась, уже проверенный пакет остаётся доступен без сети.
+    let package = github::check(env!("CARGO_PKG_VERSION"), preview, &target()?).await?;
     updates.progress(0, None);
-    *task = github::check(env!("CARGO_PKG_VERSION"), preview, &target()?)
-        .await?
-        .map(Offer::new);
-    Ok(task.as_ref().map(|offer| offer.package.release.clone()))
+    *task = package.map(|package| Offer::renew(task.take(), package));
+    Ok(task.as_ref().map(|offer| Found {
+        release: offer.package.release.clone(),
+        ready: offer.ready.is_some(),
+    }))
 }
 
 #[tauri::command]
