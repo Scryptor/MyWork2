@@ -797,9 +797,7 @@ describe('printing a batch of orders', () => {
 			.mockResolvedValueOnce(undefined);
 		const r = await printBatch('intake_act', ORDERS, {});
 		expect(r.sent).toBe(2);
-		expect(r.failed).toEqual([
-			{ number: '№ 12', text: 'Не удалось напечатать. Бумага закончилась' }
-		]);
+		expect(r.failed).toEqual([{ number: '№ 12', text: 'Бумага закончилась' }]);
 		expect(r.stopped).toBe(false);
 		expect(sentIds()).toEqual([11, 12, 13]);
 	});
@@ -874,6 +872,25 @@ describe('printing a batch of orders', () => {
 		expect(shown({ sent: 0, failed: [], stopped: false, printer: null })).toEqual([]);
 	});
 
+	it.each([
+		['Принтер «Акты HP» не найден', 'Не напечатаны: № 1, № 2. Принтер «Акты HP» не найден'],
+		['Нет бумаги', 'Не напечатаны: № 1, № 2. № 1: Принтер «Акты HP» не найден']
+	])(
+		'показывает общую причину один раз или пояснение для первого заказа, вторая причина — %s',
+		(second, message) => {
+			showBatchResult({
+				sent: 0,
+				printer: 'Акты HP',
+				stopped: false,
+				failed: [
+					{ number: '№ 1', text: 'Принтер «Акты HP» не найден' },
+					{ number: '№ 2', text: second }
+				]
+			});
+			expect(toasts()).toEqual([[message, 'danger', undefined]]);
+		}
+	);
+
 	it('a batch stopped after a failure tells both: how many went to the printer, and which did not', async () => {
 		platform.printPdf
 			.mockResolvedValueOnce(undefined)
@@ -890,7 +907,7 @@ describe('printing a batch of orders', () => {
 		showBatchResult(r);
 		expect(toasts()).toEqual([
 			['Отправлено на «Акты HP»: 2', 'success', undefined],
-			['Не напечатаны: № 12', 'danger', undefined]
+			['Не напечатаны: № 12. Бумага закончилась', 'danger', undefined]
 		]);
 	});
 

@@ -361,8 +361,12 @@ const showNoPrinter = (message: string) =>
 		action: { label: ru.print.printSettings, run: () => goto(resolve('settings/print')) }
 	});
 
+function failureReason(e: unknown): string {
+	return e instanceof ApiError ? errorMessage(e) : e instanceof Error ? e.message.trim() : '';
+}
+
 function failureText(e: unknown): string {
-	const text = e instanceof ApiError ? errorMessage(e) : e instanceof Error ? e.message : '';
+	const text = failureReason(e);
 	return text ? ru.print.failedWith(text) : ru.print.failed;
 }
 
@@ -547,7 +551,7 @@ export async function printBatch(
 				result.sent++;
 			} catch (e) {
 				if (expired(e)) return ended;
-				result.failed.push({ number: order.number, text: failureText(e) });
+				result.failed.push({ number: order.number, text: failureReason(e) });
 			}
 			batch.progress = { done: i + 1, total: orders.length };
 			try {
@@ -578,8 +582,13 @@ export function showBatchResult(r: BatchPrintResult): void {
 		toast.show({ message: ru.print.batchSent(r.printer, r.sent), tone: 'success' });
 	if (r.failed.length > 0) {
 		const shown = r.failed.slice(0, FAILED_SHOWN).map((f) => f.number);
+		const first = r.failed[0]!;
+		const reason =
+			!first.text || r.failed.every((f) => f.text === first.text)
+				? first.text
+				: first.number + ': ' + first.text;
 		toast.show({
-			message: ru.print.batchFailed(shown, r.failed.length - shown.length),
+			message: ru.print.batchFailed(shown, r.failed.length - shown.length, reason),
 			tone: 'danger'
 		});
 	}

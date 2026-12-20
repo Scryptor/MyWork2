@@ -3249,8 +3249,8 @@ export const ru = {
 		/** A batch from the list of orders: «Печать ▾» of the selection bar. */
 		batchSent: (printer: string, count: number) => `Отправлено на «${printer}»: ${count}`,
 		/** `numbers`: the first of the failed («№ 15»); `more`: how many are not named. */
-		batchFailed: (numbers: string[], more: number) =>
-			`Не напечатаны: ${numbers.join(', ')}${more > 0 ? ` и ещё ${more}` : ''}`,
+		batchFailed: (numbers: string[], more: number, reason?: string) =>
+			`Не напечатаны: ${numbers.join(', ')}${more > 0 ? ` и ещё ${more}` : ''}${reason ? '. ' + reason : ''}`,
 		batchProgress: (done: number, total: number) => `Печать: ${done} из ${total}`,
 		batchStop: 'Остановить',
 		batchLimit: 'Не больше 100 заказов за раз',
