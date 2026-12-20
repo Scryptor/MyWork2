@@ -10,6 +10,7 @@ export default defineConfig({
 	},
 	plugins: [
 		sveltekit({
+			version: { pollInterval: 15 * 60_000 },
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) =>

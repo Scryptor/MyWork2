@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { watchListChanges } from './order-events.js';
+import { onReconnect, watchListChanges } from './order-events.js';
 import { clearToken, setToken } from './session.js';
 
 class Socket extends EventTarget {
@@ -35,12 +35,15 @@ it('перечитывает список после каждой подписк
 	vi.stubGlobal('WebSocket', Socket);
 	setToken('session-token', false, 1);
 	const refresh = vi.fn();
+	const reconnected = vi.fn();
+	const unsubscribe = onReconnect(reconnected);
 	const stop = watchListChanges('orders', refresh);
 	await vi.advanceTimersByTimeAsync(0);
 	const first = Socket.all[0]!;
 	expect(first.protocol).toBe('ticket-1');
 	expect(String(first.url)).not.toContain('session-token');
 	first.message('ready');
+	expect(reconnected).not.toHaveBeenCalled();
 	first.message('created');
 	first.message('stock');
 	expect(refresh).toHaveBeenCalledTimes(2);
@@ -51,6 +54,8 @@ it('перечитывает список после каждой подписк
 	const second = Socket.all[1]!;
 	expect(second.protocol).toBe('ticket-2');
 	second.message('ready');
+	expect(reconnected).toHaveBeenCalledOnce();
+	unsubscribe();
 	expect(refresh).toHaveBeenCalledTimes(4);
 	stop();
 	expect(second.closed).toBe(true);

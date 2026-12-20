@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { page, updated } from '$app/state';
+	import { onReconnect } from '#lib/api/order-events.js';
+	import { isTauri } from '#lib/platform/tauri.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -11,11 +13,13 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import ReleaseNotes from './ReleaseNotes.svelte';
+	import { reloadForUpdate } from './page-version.js';
 	import { updates } from './updates.svelte.js';
 	import { outdatedSide } from './version-warning.js';
 
 	const t = ru.updates;
 	const about = resolve('settings/about');
+	const onAbout = $derived(page.url.pathname === about);
 	const installed = $derived(updates.installed);
 	const interrupted = $derived(updates.interrupted);
 	const clientVersion = $derived(updates.status?.mode === 'client' ? updates.status.current : null);
@@ -23,6 +27,24 @@
 	let clientWarningOpen = $state(false);
 
 	onMount(() => updates.watch(() => layers.blocking));
+	onMount(() => {
+		if (!isTauri()) return onReconnect(() => void updated.check().catch(() => {}));
+	});
+
+	$effect(() => {
+		if (isTauri() || !updated.current) return;
+		const id = toast.show({
+			message: t.serverUpdated,
+			action: {
+				label: t.reload,
+				run: async () => {
+					if (!(await reloadForUpdate())) toast.show({ message: t.unsaved, tone: 'danger' });
+				}
+			},
+			duration: 0
+		});
+		return () => toast.dismiss(id);
+	});
 
 	// При повторном чтении статуса в настройках сами номера не меняются.
 	$effect(() => {
@@ -44,7 +66,7 @@
 		const version = updates.notice;
 		if (!version || installed || interrupted) return;
 		// В подсказке для устаревшего рабочего места уже есть переход к обновлениям.
-		if (clientWarningOpen || page.url.pathname === about) {
+		if (clientWarningOpen || onAbout) {
 			updates.dismissNotice();
 			return;
 		}

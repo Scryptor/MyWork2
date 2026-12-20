@@ -7,6 +7,13 @@ type Topic = 'orders' | 'order' | 'stock' | 'photo';
 type Listener = { topic: Topic; refresh: () => void };
 let listeners: Listener[] = [];
 let stop: (() => void) | undefined;
+const reconnects = new Set<() => void>();
+
+/** Наблюдение не открывает сокет и действует при смене раздела. */
+export function onReconnect(run: () => void): () => void {
+	reconnects.add(run);
+	return () => void reconnects.delete(run);
+}
 
 function closeSubscription() {
 	stop?.();
@@ -46,6 +53,7 @@ function subscribe(): () => void {
 	let socket: WebSocket | undefined;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let delay = 500;
+	let hadConnection = false;
 
 	function disconnect() {
 		clearTimeout(retry);
@@ -71,11 +79,17 @@ function subscribe(): () => void {
 			const url = new URL(apiUrl('/orders/events'), window.location.href);
 			url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 			socket = new WebSocket(url, ticket);
+			let ready = false;
 			socket.addEventListener('message', (event) => {
 				if (signal.aborted || !getToken()) return;
 				// Билет уже погашен, подписка установлена. Перечитываем и при первом подключении,
 				// и после обрыва: в промежутке между запросом списка и подпиской могли принять заказ.
-				if (event.data === 'ready') delay = 500;
+				if (event.data === 'ready' && !ready) {
+					delay = 500;
+					ready = true;
+					if (hadConnection) for (const run of reconnects) run();
+					hadConnection = true;
+				}
 				dispatch(event.data);
 			});
 			socket.addEventListener('close', reconnect, { once: true });
