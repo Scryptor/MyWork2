@@ -1085,7 +1085,7 @@ async fn a_second_copy_while_one_runs_is_refused() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_copy_that_cannot_be_deleted_is_an_error_and_not_logged() {
+async fn deleting_a_read_only_copy_logs_only_a_successful_removal() {
     use std::os::unix::fs::PermissionsExt;
     for t in cores().await {
         if !t.sqlite() {
@@ -1098,14 +1098,18 @@ async fn a_copy_that_cannot_be_deleted_is_an_error_and_not_logged() {
             .unwrap();
         let dir = t.backups().join(&copy.name);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let root = std::fs::File::create(dir.join("probe")).is_ok();
+        // Процесс с дополнительными правами может удалить даже содержимое папки 0555.
+        let can_write = std::fs::File::create(dir.join("probe")).is_ok();
         let result = t.core.delete_backup(&admin(), &copy.name).await;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        if root {
+        if can_write {
+            result.unwrap();
+            assert!(!dir.exists());
+            assert_eq!(count_audit(&t.core, "backup.deleted").await, 1);
             continue;
         }
         assert!(matches!(result, Err(CoreError::Internal(_))), "{result:?}");
         assert!(dir.exists());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(count_audit(&t.core, "backup.deleted").await, 0);
     }
 }
