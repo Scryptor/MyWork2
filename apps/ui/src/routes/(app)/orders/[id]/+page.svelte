@@ -15,13 +15,9 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import type { Client } from '$api/Client';
 	import { listDictionary, dictionaryUsage } from '#lib/api/catalogs.js';
 	import { loadDictionaries } from '#lib/intake/ranking.js';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
-	import { getClient } from '#lib/api/clients.js';
 	import { listMasters } from '#lib/api/masters.js';
-	import { getOrder } from '#lib/api/orders.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { pushRecent } from '#lib/app/recent.js';
@@ -29,16 +25,13 @@
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
-	import { closeEditor, OrderActions, unsavedText } from '#lib/orders/actions.svelte.js';
+	import { OrderActions, unsavedText } from '#lib/orders/actions.svelte.js';
 	import { createCardHistory } from '#lib/orders/card-history.svelte.js';
-	import {
-		createOrderEditor,
-		watchOpenOrder,
-		type OrderEditor
-	} from '#lib/orders/editor.svelte.js';
+	import type { OrderEditor } from '#lib/orders/editor.svelte.js';
+	import { plainClick } from '#lib/app/plain-click.js';
+	import { createOpenOrder } from '#lib/orders/open-order.svelte.js';
 	import { dispute } from '#lib/orders/dispute.svelte.js';
 	import DeleteOrderButton from '#lib/orders/DeleteOrderButton.svelte';
-	import { onOrderChanged } from '#lib/orders/events.js';
 	import { createWarrantyCases } from '#lib/orders/warranty-cases.svelte.js';
 	import { historyItems, statusTimeline } from '#lib/orders/history.js';
 	import type { MasterList } from '#lib/orders/masters.js';
@@ -49,17 +42,10 @@
 	import OrderStatusTimeline from '#lib/orders/OrderStatusTimeline.svelte';
 	import OrderFiles from '#lib/orders/OrderFiles.svelte';
 	import WorkFolder from '#lib/orders/WorkFolder.svelte';
-	import {
-		createOrderPayments,
-		settlementHandler,
-		paymentScope,
-		type OrderPaymentsState
-	} from '#lib/orders/payments.svelte.js';
+	import { settlementHandler } from '#lib/orders/payments.svelte.js';
 	import OrderParts from '#lib/orders/OrderParts.svelte';
 	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
-	import { createOrderParts, type OrderPartsState } from '#lib/orders/parts.svelte.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
-	import { createOrderMedia, type OrderMedia } from '#lib/orders/photos.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
 	import { deviceOf } from '#lib/orders/view.js';
 	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
@@ -84,15 +70,22 @@
 	const param = $derived(page.params.id ?? '');
 	const id = $derived(/^\d+$/.test(param) ? Number(param) : null);
 
-	let editor = $state.raw<OrderEditor | null>(null);
-	let client = $state.raw<Client | null>(null);
-	/** The photos and files of the order shown. */
-	let media = $state.raw<OrderMedia | null>(null);
-	/** The parts written off into the order shown. */
-	let parts = $state.raw<OrderPartsState | null>(null);
-	let payments = $state.raw<OrderPaymentsState | null>(null);
-	let loadError = $state<string | null>(null);
-	let notFound = $state(false);
+	const opened = createOpenOrder({
+		busy: () => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
+		onswap() {
+			tab = 'order';
+			editingDatesInHeader = null;
+			orderActions.finishReview();
+			orderActions.warrantyOpen = false;
+			orderActions.deleteOpen = false;
+		},
+		onopen: (current) => pushRecent(current.id)
+	});
+	const editor = $derived(opened.editor);
+	const shownClient = $derived(opened.client);
+	const media = $derived(opened.media);
+	const parts = $derived(opened.parts);
+	const payments = $derived(opened.payments);
 	let dictionaries = $state.raw<{
 		masters: MasterList;
 		warranty: string[];
@@ -128,7 +121,7 @@
 		...orderActions.menuItems,
 		...(display.narrow ? orderActions.deleteMenuItems : [])
 	]);
-	const shownClient = $derived(client && order && client.id === order.client_id ? client : null);
+
 	const pointName = $derived(
 		order?.service_point_id == null
 			? ''
@@ -171,87 +164,10 @@
 		};
 	});
 
-	let token = 0;
 	$effect(() => {
 		const n = id;
-		untrack(() => void load(n));
+		untrack(() => void opened.open(n));
 	});
-	// Leaving the card: an order still loading is not shown, the one shown saves what is typed.
-	$effect(
-		() => () =>
-			untrack(() => {
-				token += 1;
-				swap(null);
-			})
-	);
-
-	async function load(n: number | null) {
-		const mine = ++token;
-		if (editor && editor.order.id === n) return;
-		swap(null);
-		loadError = null;
-		notFound = false;
-		if (n === null) {
-			notFound = true;
-			return;
-		}
-		try {
-			const o = await getOrder(n);
-			if (mine !== token) return;
-			swap(createOrderEditor(o));
-			pushRecent(o.id);
-			if (client?.id !== o.client_id) void loadClient(o.client_id);
-		} catch (e) {
-			if (mine !== token) return;
-			if (e instanceof ApiError && e.status === 404) notFound = true;
-			else loadError = errorMessage(e);
-		}
-	}
-
-	async function loadClient(clientId: number) {
-		try {
-			const found = await getClient(clientId);
-			if (
-				editor?.order.client_id === clientId &&
-				(client?.id !== clientId || found.version >= client.version)
-			)
-				client = found;
-		} catch {
-			// No right to see clients, or no connection: «Клиент № …» stays.
-		}
-	}
-
-	function swap(next: OrderEditor | null) {
-		tab = 'order';
-		editingDatesInHeader = null;
-		orderActions.finishReview();
-		orderActions.warrantyOpen = false;
-		orderActions.deleteOpen = false;
-		const old = editor;
-		editor = next;
-		media?.detach();
-		media = next ? createOrderMedia(next.order.id) : null;
-		parts?.detach();
-		parts = next ? createOrderParts(next.order.id) : null;
-		void parts?.load();
-		payments?.detach();
-		payments = next
-			? createOrderPayments(next.order.id, paymentScope, { editor: next, loadClient })
-			: null;
-		void payments?.load();
-		// Another order or the screen left: what is typed is still saved.
-		if (old) closeEditor(old);
-	}
-
-	// Changes made elsewhere in the program (an undo, a bulk action, the panel) reach the card.
-	$effect(() => onOrderChanged((o) => editor?.receive(o)));
-	$effect(() =>
-		watchOpenOrder(
-			editor,
-			() => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
-			{ loadClient, payments, parts }
-		)
-	);
 	// The scanner or Ctrl K asking for this very order shows the card, not a panel over it.
 	$effect(() => {
 		const n = id;
@@ -369,7 +285,7 @@
 
 	// На узком экране сначала открываем вкладку. Прямая ссылка может прийти до загрузки заказа.
 	function openWarranty(e: MouseEvent) {
-		if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+		if (!plainClick(e)) return;
 		e.preventDefault();
 		warrantyTarget = id;
 	}
@@ -746,17 +662,17 @@
 		</Tabs>
 	{:else}
 		<div class="frame body scroll">
-			{#if notFound}
+			{#if id === null || opened.notFound}
 				<EmptyState title={c.notFound(param)} description={c.notFoundHint}>
 					{#snippet actions()}
 						<Button size="sm" href={resolve('orders')}>{ru.app.toOrders}</Button>
 					{/snippet}
 				</EmptyState>
-			{:else if loadError}
+			{:else if opened.loadError}
 				<Callout tone="danger" title={t.loadFailed}>
-					{loadError}
+					{opened.loadError}
 					{#snippet actions()}
-						<Button size="sm" onclick={() => void load(id)}>{ru.common.retry}</Button>
+						<Button size="sm" onclick={() => void opened.open(id)}>{ru.common.retry}</Button>
 					{/snippet}
 				</Callout>
 			{:else}

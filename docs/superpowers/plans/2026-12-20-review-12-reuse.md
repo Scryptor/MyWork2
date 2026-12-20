@@ -96,11 +96,11 @@ createOpenOrder(opts: {
 
 Проверку обычного щелчка вынести в `apps/ui/src/lib/app/plain-click.ts` (новый): `plainClick(e: MouseEvent): boolean`. Использовать её в `openCard`, `openClient`, `goBack` панели и в `openWarranty` карточки.
 
-- [ ] Тест `apps/ui/src/lib/orders/open-order.svelte.test.ts` (новый): ответ на заказ 1 приходит после ответа на заказ 2, показан только 2; при смене вызван `detach` у прежних `media`, `parts`, `payments`, а старый редактор закрыт с сохранением; с `keepPrevious` прежний заказ виден до ответа, без него `editor` сразу `null`; 404 даёт `notFound = true`.
-- [ ] Вынести `createOpenOrder` и перевести панель.
-- [ ] Перевести карточку и `plainClick`.
-- [ ] Проверки: `npx vitest run src/lib/orders`, `npx playwright test order-panel order-card order-photos order-parts order-payments navigation`.
-- [ ] Коммит: `Вести открытый заказ в панели и карточке одним кодом`
+- [x] Тест `apps/ui/src/lib/orders/open-order.svelte.test.ts` (новый): ответ на заказ 1 приходит после ответа на заказ 2, показан только 2; при смене вызван `detach` у прежних `media`, `parts`, `payments`, а старый редактор закрыт с сохранением; с `keepPrevious` прежний заказ виден до ответа, без него `editor` сразу `null`; 404 даёт `notFound = true`.
+- [x] Вынести `createOpenOrder` и перевести панель.
+- [x] Перевести карточку и `plainClick`.
+- [x] Проверки: `npx vitest run src/lib/orders`, `npx playwright test order-panel order-card order-photos order-parts order-payments navigation`.
+- [x] Коммит: `Вести открытый заказ в панели и карточке одним кодом`
 
 **Готово, когда** ресурсы заказа создаются и закрываются только в `open-order.svelte.ts`, а тесты панели проходят без изменений.
 

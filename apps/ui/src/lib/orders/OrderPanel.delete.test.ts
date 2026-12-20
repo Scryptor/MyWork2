@@ -91,6 +91,17 @@ function expectReadOnly() {
 	expect(screen.getByText('Заказ удалён. Изменить его нельзя.')).toBeVisible();
 }
 
+it('панель не предлагает повторять загрузку несуществующего заказа', async () => {
+	await setup();
+	request.mockImplementation(async (_method, path) => {
+		if (path === '/orders/8') throw new ApiError(404, 'not_found', 'Запись не найдена', null);
+		return [];
+	});
+	await orderPanel.open(8);
+	expect(await screen.findByText('Заказ № 8 не найден')).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+});
+
 it('удалённый заказ открывается только для чтения', async () => {
 	await setup(['orders_edit', 'orders_delete'], { deleted_at: '2026-12-01T10:00:00' });
 	await userEvent.click(screen.getByRole('button', { name: 'Фото' }));

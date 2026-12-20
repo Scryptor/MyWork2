@@ -12,15 +12,20 @@ import { orderPanel } from './panel.svelte.js';
 import { payment, sums } from './payments.test-helper.js';
 import OrderPanel from './OrderPanel.svelte';
 
-const changes = vi.hoisted(() => new Map<string, () => void>());
+// У заказа одновременно есть подписки редактора, комментариев и гарантийных случаев.
+const changes = vi.hoisted(() => new Map<string, Set<() => void>>());
 vi.mock('#lib/api/order-events.js', () => ({
 	watchListChanges(topic: string, refresh: () => void) {
-		changes.set(topic, refresh);
-		return () => {
-			changes.delete(topic);
-		};
+		const listeners = changes.get(topic) ?? new Set<() => void>();
+		listeners.add(refresh);
+		changes.set(topic, listeners);
+		return () => listeners.delete(refresh);
 	}
 }));
+
+function notify(topic: string) {
+	for (const refresh of changes.get(topic) ?? []) refresh();
+}
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('#lib/api/client.js', async (original) => ({
@@ -210,8 +215,8 @@ it('после отмены пароля перечитывает отложен
 	const dialog = await screen.findByRole('dialog', { name: 'Пароль устройства' });
 	mockPanelReads(sums(payment));
 	request.mockClear();
-	changes.get('order')!();
-	changes.get('order')!();
+	notify('order');
+	notify('order');
 	await tick();
 	expect(request.mock.calls.some(([, path]) => path === '/orders/7')).toBe(false);
 	await userEvent.keyboard('{Escape}');
@@ -222,7 +227,7 @@ it('после отмены пароля перечитывает отложен
 	expect(money).not.toHaveTextContent('Без оценки');
 	expect(request.mock.calls.filter(([, path]) => path === '/orders/7')).toHaveLength(1);
 	expect(request.mock.calls.some(([, path]) => path.startsWith('/clients/'))).toBe(true);
-	changes.get('stock')!();
+	notify('stock');
 	await waitFor(() =>
 		expect(request.mock.calls.some(([, path]) => path === '/orders/7/parts')).toBe(true)
 	);

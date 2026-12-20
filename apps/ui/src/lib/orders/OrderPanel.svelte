@@ -11,12 +11,8 @@
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import type { Client } from '$api/Client';
 	import { listDictionary } from '#lib/api/catalogs.js';
-	import { errorMessage } from '#lib/api/client.js';
-	import { getClient } from '#lib/api/clients.js';
 	import { listMasters } from '#lib/api/masters.js';
-	import { getOrder } from '#lib/api/orders.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
 	import { dialNumber } from '#lib/format/phone.js';
@@ -31,9 +27,9 @@
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import StatusPicker from '#lib/ui/StatusPicker.svelte';
-	import { closeEditor, OrderActions } from './actions.svelte.js';
-	import { createOrderEditor, watchOpenOrder, type OrderEditor } from './editor.svelte.js';
-	import { onOrderChanged } from './events.js';
+	import { OrderActions } from './actions.svelte.js';
+	import { plainClick } from '#lib/app/plain-click.js';
+	import { createOpenOrder } from './open-order.svelte.js';
 	import { dispute } from './dispute.svelte.js';
 	import DeleteOrderButton from './DeleteOrderButton.svelte';
 	import type { MasterList } from './masters.js';
@@ -43,33 +39,35 @@
 	import { createWarrantyCases } from './warranty-cases.svelte.js';
 	import OrderFields from './OrderFields.svelte';
 	import OrderHistory from './OrderHistory.svelte';
-	import {
-		createOrderPayments,
-		settlementHandler,
-		paymentScope,
-		type OrderPaymentsState
-	} from './payments.svelte.js';
+	import { settlementHandler } from './payments.svelte.js';
 	import OrderParts from './OrderParts.svelte';
 	import OrderPhotos from './OrderPhotos.svelte';
-	import { createOrderParts, type OrderPartsState } from './parts.svelte.js';
 	import { orderPanel } from './panel.svelte.js';
-	import { createOrderMedia, limitPhotos, type OrderMedia } from './photos.svelte.js';
+	import { limitPhotos } from './photos.svelte.js';
 	import SaveIndicator from './SaveIndicator.svelte';
 	import WorkFolder from './WorkFolder.svelte';
 	import { deviceOf } from './view.js';
 
 	const t = ru.order;
 
-	/** The order shown, one editor per order; another order gets a new one. */
-	let editor = $state.raw<OrderEditor | null>(null);
-	let client = $state.raw<Client | null>(null);
-	/** The photos and files of the order shown, one set per order. */
-	let media = $state.raw<OrderMedia | null>(null);
-	/** The parts written off into the order shown, one set per order. */
-	let parts = $state.raw<OrderPartsState | null>(null);
-	let payments = $state.raw<OrderPaymentsState | null>(null);
+	const opened = createOpenOrder({
+		busy: () => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
+		keepPrevious: true,
+		onswap() {
+			orderActions.finishReview();
+			orderActions.warrantyOpen = false;
+		},
+		async onopen(current) {
+			await tick();
+			if (orderPanel.id === current.id) await restoreFocus();
+		}
+	});
+	const editor = $derived(opened.editor);
+	const shownClient = $derived(opened.client);
+	const media = $derived(opened.media);
+	const parts = $derived(opened.parts);
+	const payments = $derived(opened.payments);
 	let cameraInput = $state<HTMLInputElement | null>(null);
-	let loadError = $state<string | null>(null);
 	let dictionaries = $state.raw<{
 		masters: MasterList;
 		warranty: string[];
@@ -101,7 +99,7 @@
 			? ''
 			: (app.points.find((p) => p.id === order.service_point_id)?.name ?? '')
 	);
-	const shownClient = $derived(client && order && client.id === order.client_id ? client : null);
+
 	const mainPhone = $derived(shownClient?.phones[0]?.phone ?? '');
 	const title = $derived(
 		order === null
@@ -148,65 +146,15 @@
 		if (orderActions.canAcceptWarranty) orderActions.warrantyOpen = true;
 	});
 
-	let token = 0;
 	$effect(() => {
 		const id = orderPanel.id;
 		untrack(() => void load(id));
 	});
 
-	async function load(id: number | null) {
-		const mine = ++token;
+	function load(id: number | null) {
 		orderActions.deleteOpen = false;
-		if (id === null) {
-			swap(null);
-			client = null;
-			loadError = null;
-			refocusId = null;
-			return;
-		}
-		if (editor?.order.id === id) return;
-		loadError = null;
-		try {
-			const o = await getOrder(id);
-			if (mine !== token) return;
-			swap(createOrderEditor(o));
-			if (client?.id !== o.client_id) void loadClient(o.client_id);
-			await tick();
-			await restoreFocus();
-		} catch (e) {
-			if (mine !== token) return;
-			swap(null);
-			loadError = errorMessage(e);
-		}
-	}
-
-	async function loadClient(id: number) {
-		try {
-			const c = await getClient(id);
-			if (editor?.order.client_id === id && (client?.id !== id || c.version >= client.version))
-				client = c;
-		} catch {
-			// No right to see clients, or no connection: «Клиент № …» stays.
-		}
-	}
-
-	function swap(next: OrderEditor | null) {
-		orderActions.finishReview();
-		orderActions.warrantyOpen = false;
-		const old = editor;
-		editor = next;
-		media?.detach();
-		media = next ? createOrderMedia(next.order.id) : null;
-		parts?.detach();
-		parts = next ? createOrderParts(next.order.id) : null;
-		void parts?.load();
-		payments?.detach();
-		payments = next
-			? createOrderPayments(next.order.id, paymentScope, { editor: next, loadClient })
-			: null;
-		void payments?.load();
-		// The guard saved it; what was typed while the next order was loading is saved now.
-		if (old) closeEditor(old);
+		if (id === null) refocusId = null;
+		return opened.open(id);
 	}
 
 	async function restoreFocus() {
@@ -241,36 +189,15 @@
 		if (nav.willUnload && (editor?.unsaved || hasCommentDrafts())) nav.cancel();
 	});
 
-	// Changes made elsewhere in the program (an undo, the list) reach the open order.
-	$effect(() => onOrderChanged((o) => editor?.receive(o)));
-	$effect(() =>
-		watchOpenOrder(
-			editor,
-			() => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
-			{ loadClient, payments, parts }
-		)
-	);
-	// The program's frame goes (signing out): what is typed is still sent, a failure is told.
-	$effect(
-		() => () =>
-			untrack(() => {
-				token += 1;
-				swap(null);
-			})
-	);
-
 	/** ⤢ and «все»: the full card; the panel saves and closes first. A click with a modifier opens a tab. */
 	async function openCard(e?: MouseEvent, warranty = false) {
-		if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0)) return;
+		if (e && !plainClick(e)) return;
 		e?.preventDefault();
 		const id = order?.id;
 		if (id === undefined) return;
 		if (!(await orderPanel.close())) return;
 		await goto(resolve(`orders/${id}${warranty ? '#warranty-cases' : ''}`));
 	}
-
-	const plainClick = (e: MouseEvent) =>
-		!(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0);
 
 	/** «открыть» at the client: the panel saves and closes, then «Клиенты» shows the client. */
 	async function openClient(e: MouseEvent) {
@@ -457,9 +384,13 @@
 					</div>
 				</Card>
 			{/key}
-		{:else if loadError}
+		{:else if opened.notFound}
+			<Callout tone="danger" title={ru.card.notFound(String(orderPanel.id))}>
+				{ru.card.notFoundHint}
+			</Callout>
+		{:else if opened.loadError}
 			<Callout tone="danger" title={t.loadFailed}>
-				{loadError}
+				{opened.loadError}
 				{#snippet actions()}
 					<Button size="sm" onclick={() => void load(orderPanel.id)}>{ru.common.retry}</Button>
 				{/snippet}
