@@ -280,3 +280,25 @@ async fn moves_period_reversed() {
         assert_validation(res, &[("to", "period_reversed")]);
     }
 }
+
+#[tokio::test]
+async fn moves_report_skips_deleted_orders() -> Result<(), CoreError> {
+    for t in cores().await {
+        let p = t.core.create_service_point(&admin(), "Центр").await?.id;
+        let gone = create_order_with(&t, |_| {}).await;
+        let live = create_order_with(&t, |_| {}).await;
+        let v = relocate(&t, gone.id, gone.version, Some(p)).await;
+        relocate(&t, live.id, live.version, Some(p)).await;
+        t.core.delete_order(&admin(), gone.id, v).await?;
+        let report = t
+            .core
+            .moves_report(&admin(), &MovesFilter::default())
+            .await?;
+        assert_eq!(report.total, 1, "{}", t.label);
+        assert_eq!(report.routes.len(), 1);
+        assert_eq!(report.routes[0].count, 1);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].order_id, live.id);
+    }
+    Ok(())
+}

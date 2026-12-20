@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDateTime;
-use mw_db::entity::{audit_log, service_point};
+use mw_db::entity::{audit_log, order, service_point};
 use mw_domain::permission::Permission;
+use sea_orm::sea_query::Query;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
@@ -128,8 +129,17 @@ impl Core {
         check_period(filter.from, filter.to)?;
         let (not_before, before) = period_bounds(filter.from, filter.to);
 
-        let mut select =
-            audit_log::Entity::find().filter(audit_log::Column::Action.eq("order.moved"));
+        let mut select = audit_log::Entity::find()
+            .filter(audit_log::Column::Action.eq("order.moved"))
+            .filter(
+                audit_log::Column::OrderId.in_subquery(
+                    Query::select()
+                        .column(order::Column::Id)
+                        .from(order::Entity)
+                        .and_where(order::Column::DeletedAt.is_null())
+                        .to_owned(),
+                ),
+            );
         if let Some(at) = not_before {
             select = select.filter(audit_log::Column::At.gte(at));
         }
