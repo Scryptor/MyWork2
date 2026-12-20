@@ -1,20 +1,55 @@
 import { expect, it } from 'vitest';
+import { rawColors } from './source-scan.test-helper.js';
 
-const files = import.meta.glob('/src/**/*.{svelte,css}', {
+const files = import.meta.glob('/src/**/*.{svelte,css,ts}', {
 	query: '?raw',
 	import: 'default',
 	eager: true
 }) as Record<string, string>;
 
-function stripComments(s: string): string {
-	return s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
-}
-
 it('has no raw colors outside tokens.css', () => {
-	const checked = Object.entries(files).filter(([p]) => p !== '/src/lib/design/tokens.css');
+	const checked = Object.entries(files).filter(
+		([p]) => p !== '/src/lib/design/tokens.css' && !/\.test(-helper)?\.ts$/.test(p)
+	);
 	expect(checked.length).toBeGreaterThan(0);
-	const bad = checked
-		.filter(([, src]) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(stripComments(src)))
-		.map(([p]) => p);
+	const bad = checked.flatMap(([p, src]) => rawColors(p, src).map((token) => p + ': ' + token));
 	expect(bad).toEqual([]);
+});
+
+it.each<[string, string]>([
+	['palette.ts', "const a = '#e11d48';"],
+	['palette.ts', "const type = 'image/*'; const color = '#123'; /* конец */"],
+	['page.svelte', '<style>p { color: white; }</style>'],
+	['page.svelte', '<div style="background: black"></div>'],
+	['page.svelte', '<div style:color="blue"></div>'],
+	['page.css', '.x { border: 1px solid rebeccapurple; }'],
+	...[
+		'rgb(23 10 5)',
+		'rgba(23, 10, 5, 0.1)',
+		'hsl(22 20% 30%)',
+		'hsla(22, 20%, 30%, 0.1)',
+		'oklch(90% 0.1 40)',
+		'oklab(50% 0.02 0.02)',
+		'lab(60% 0 0)',
+		'lch(65% 45 100)',
+		'hwb(60 5% 10%)',
+		'color(display-p3 1 0 0)'
+	].map((value): [string, string] => ['palette.ts', `const c = '${value}';`])
+])('находит цвет в %s, %s', (path, src) => {
+	expect(rawColors(path, src).length).toBeGreaterThan(0);
+});
+
+it('допускает названия статусов, переменные и смесь токенов', () => {
+	expect(rawColors('view.ts', "const s = { color: 'green', label: 'color: red' };")).toEqual([]);
+	expect(
+		rawColors(
+			'page.svelte',
+			[
+				"<script>const s = {color: 'green'}</script>",
+				'<!-- <p style="color: red"> -->',
+				'<style>.x { /* color: #333; */ color: var(--st-red-bg);',
+				'background: color-mix(in srgb, var(--red) 15%, transparent); }</style>'
+			].join('\n')
+		)
+	).toEqual([]);
 });

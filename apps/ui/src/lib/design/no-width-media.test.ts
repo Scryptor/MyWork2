@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { stripComments, windowWidthReads } from './source-scan.test-helper.js';
 
 const styles = import.meta.glob('/src/**/*.{svelte,css}', {
 	query: '?raw',
@@ -11,10 +12,6 @@ const scripts = import.meta.glob('/src/**/*.{svelte,ts}', {
 	eager: true
 }) as Record<string, string>;
 
-function stripComments(s: string): string {
-	return s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
-}
-
 // The layout follows the UI scale: widths come from `display` and `[data-width]`, never from the window.
 it('has no width media queries in styles', () => {
 	expect(Object.keys(styles).length).toBeGreaterThan(0);
@@ -24,12 +21,23 @@ it('has no width media queries in styles', () => {
 	expect(bad).toEqual([]);
 });
 
-it('does not build MediaQuery objects', () => {
+it('не создаёт MediaQuery и читает ширину окна только в настройках отображения', () => {
 	const bad = Object.entries(scripts)
-		.filter(([p]) => p !== '/src/lib/design/no-width-media.test.ts')
-		.filter(([, src]) => /new\s+MediaQuery\s*\(/.test(stripComments(src)))
+		.filter(([p]) => !/\.test(-helper)?\.ts$/.test(p))
+		.filter(([p, src]) => windowWidthReads(p, src).length > 0)
 		.map(([p]) => p);
 	expect(bad).toEqual([]);
+});
+
+it('видит ширину и переименованные импорты даже после значения image/*', () => {
+	const reads = (src: string) => windowWidthReads('page.svelte', src);
+	expect(reads("const type = 'image/*'; const w = window.innerWidth; /* конец */")).toContain(
+		'innerWidth'
+	);
+	expect(reads("import { MediaQuery as M } from 'svelte/reactivity';")).toContain('MediaQuery');
+	expect(reads("new MediaQuery('(min-width: 20px)')")).toContain('MediaQuery');
+	expect(reads('/* window.innerWidth */ // new MediaQuery()')).toEqual([]);
+	expect(windowWidthReads('/src/lib/design/prefs.svelte.ts', 'window.innerWidth')).toEqual([]);
 });
 
 // Every matchMedia call takes one of these literals: a variable or any other string could hide a width query.
