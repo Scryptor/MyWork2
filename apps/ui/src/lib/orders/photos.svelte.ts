@@ -102,6 +102,9 @@ const waiting = new Set<WaitingDelete>();
 /** Deletions on their way, with the instance each belongs to. */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, nothing renders it
 const sending = new Map<Promise<boolean>, object>();
+// Пачки принадлежат сеансу и продолжают загружаться после закрытия карточки.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- перечень нужен только при выходе
+const uploads = new Set<{ done: Promise<boolean>; cancel: () => void }>();
 if (typeof window !== 'undefined')
 	window.addEventListener('pagehide', () => {
 		for (const w of [...waiting]) void w.commit(true);
@@ -122,10 +125,15 @@ async function settleDeletes(of?: object): Promise<boolean> {
 // that offers «Отменить» is cleared with the session, and a deletion sent after it would have no token.
 // A refused one keeps the user asking (the dialog of unsaved edits) instead of signing out at once.
 trackQueue({
-	unsaved: () => waiting.size > 0,
-	flush: async () => (await settleDeletes()) && waiting.size === 0,
+	unsaved: () => waiting.size > 0 || uploads.size > 0,
+	flush: async () => {
+		const results = await Promise.all([settleDeletes(), ...[...uploads].map((u) => u.done)]);
+		return results.every(Boolean) && waiting.size === 0 && uploads.size === 0;
+	},
 	discard: () => {
 		for (const w of [...waiting]) w.drop();
+		for (const upload of uploads) upload.cancel();
+		uploads.clear();
 	}
 });
 
@@ -231,10 +239,14 @@ function createMedia<K>(
 		return add([file]);
 	}
 
-	async function send(file: File, tile: PendingUpload): Promise<Attachment | undefined> {
+	async function send(
+		file: File,
+		tile: PendingUpload,
+		stopped: () => boolean
+	): Promise<Attachment | undefined> {
 		try {
 			const saved = await api.upload(owner, file);
-			if (expired()) return;
+			if (stopped()) return;
 			if (loading) arrived.push(saved);
 			attachments = attachments.some((a) => a.id === saved.id)
 				? attachments
@@ -242,10 +254,10 @@ function createMedia<K>(
 			added[saved.kind] += 1;
 			return saved;
 		} catch (e) {
-			if (!expired()) fail(file, e);
+			if (!stopped()) fail(file, e);
 		} finally {
 			pending = pending.filter((p) => p.id !== tile.id);
-			if (detached && pending.length === 0 && !expired()) report();
+			if (detached && pending.length === 0 && !stopped()) report();
 		}
 	}
 
@@ -293,7 +305,7 @@ function createMedia<K>(
 	/** Uploads the files one by one; resolves when all of them are done or have failed. */
 	function add(files: File[], onadded?: (saved: Attachment) => void): Promise<void> {
 		const list = fitting(files);
-		if (list.length === 0) return Promise.resolve();
+		if (list.length === 0 || expired()) return Promise.resolve();
 		const batch = list.map((file) => ({
 			file,
 			tile: {
@@ -303,18 +315,20 @@ function createMedia<K>(
 			}
 		}));
 		pending = [...pending, ...batch.map((b) => b.tile)];
+		let cancelled = false;
+		const stopped = () => cancelled || expired();
 		const run = tail.then(async () => {
 			// Пока загружался список, на сервере могли уже быть фотографии.
 			// Плитки сразу видны в очереди, но свободные места проверяем перед отправкой.
 			let notified = false;
+			let success = true;
 			for (const { file, tile } of batch) {
-				if (expired()) {
-					pending = [];
-					return;
-				}
+				if (stopped()) return false;
 				if (guard && tile.photo) {
-					while (loading) await listing;
+					while (loading && !stopped()) await listing;
+					if (stopped()) return false;
 					if (error || photos.length >= guard.max) {
+						success = false;
 						pending = pending.filter((p) => p.id !== tile.id);
 						if (!notified)
 							toast.show({ message: error ? ru.media.loadFailed : guard.limitMessage });
@@ -322,12 +336,23 @@ function createMedia<K>(
 						continue;
 					}
 				}
-				const saved = await send(file, tile);
+				const saved = await send(file, tile, stopped);
 				if (saved) onadded?.(saved);
+				else success = false;
 			}
+			return success;
 		});
-		tail = run;
-		return run;
+		const upload = {
+			done: run,
+			cancel() {
+				cancelled = true;
+				pending = [];
+			}
+		};
+		uploads.add(upload);
+		const done = run.finally(() => uploads.delete(upload)).then(() => {});
+		tail = done;
+		return done;
 	}
 
 	async function caption(id: number, text: string): Promise<boolean> {

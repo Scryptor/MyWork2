@@ -1,8 +1,7 @@
 import type { Attachment } from '$api/Attachment';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
-import { resetSession } from '#lib/app/session-reset.js';
-import { settleQueues } from '#lib/app/session-reset.js';
+import { discardQueues, hasUnsaved, resetSession, settleQueues } from '#lib/app/session-reset.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
 	createDraftMedia,
@@ -75,6 +74,46 @@ afterEach(() => {
 });
 
 describe('createOrderMedia', () => {
+	it('выход ждёт загрузку и не начинает второй файл после отказа от сохранения', async () => {
+		const first = deferred<Attachment>();
+		const upload = vi.fn(() => first.promise);
+		const media = createOrderMedia(7, fakeApi({ upload }));
+		const done = media.add([file('a.png'), file('b.png')]);
+		try {
+			await Promise.resolve();
+			expect(upload).toHaveBeenCalledOnce();
+			expect(hasUnsaved()).toBe(true);
+			expect(await settleQueues(10)).toBe(false);
+			discardQueues();
+			expect(hasUnsaved()).toBe(false);
+		} finally {
+			first.resolve(attachment(3));
+			await done;
+		}
+		expect(upload).toHaveBeenCalledOnce();
+		expect(media.pending).toEqual([]);
+	});
+
+	it.each([true, false])(
+		'выход учитывает результат всех загрузок в пачке, успех первой — %s',
+		async (ok) => {
+			const first = deferred<Attachment>();
+			const upload = vi
+				.fn()
+				.mockReturnValueOnce(first.promise)
+				.mockResolvedValueOnce(attachment(4));
+			const media = createOrderMedia(7, fakeApi({ upload }));
+			const done = media.add([file('a.png'), file('b.png')]);
+			const settling = settleQueues();
+			if (ok) first.resolve(attachment(3));
+			else first.reject(tooLarge('Файл слишком большой'));
+			expect(await settling).toBe(ok);
+			expect(upload).toHaveBeenCalledTimes(2);
+			await done;
+			expect(hasUnsaved()).toBe(false);
+		}
+	);
+
 	it('при обновлении по сигналу не возвращает удаляемый снимок, отмена сохраняет новые кадры', async () => {
 		const m = createOrderMedia(7, fakeApi({ list: async () => [attachment(1), attachment(2)] }));
 		await m.idle();
