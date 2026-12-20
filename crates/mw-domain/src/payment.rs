@@ -20,6 +20,17 @@ code_enum! {
     }
 }
 
+impl PaymentMethod {
+    /// Подпись способа оплаты в кассе и в выгрузке.
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            Self::Cash => "Наличные",
+            Self::Card => "Карта",
+            Self::Transfer => "Перевод",
+        }
+    }
+}
+
 /// Наибольшая сумма одного платежа: 999 999 999,99 ₽.
 pub const MAX_PAYMENT: Money = Money::from_kopecks(99_999_999_999);
 
@@ -60,6 +71,13 @@ mod tests {
             );
         }
         assert!(PaymentStage::from_str("later").is_err());
+    }
+
+    #[test]
+    fn payment_methods_have_russian_labels() {
+        assert_eq!(PaymentMethod::Cash.label_ru(), "Наличные");
+        assert_eq!(PaymentMethod::Card.label_ru(), "Карта");
+        assert_eq!(PaymentMethod::Transfer.label_ru(), "Перевод");
     }
 
     #[test]

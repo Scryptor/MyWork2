@@ -22,6 +22,9 @@ const context = vi.hoisted(() => ({
 	stockCatalogSupported: false,
 	can: () => true,
 	point: null as number | null,
+	get activePoints() {
+		return this.points.filter((p) => !p.archived);
+	},
 	points: [] as typeof POINTS
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: context }));

@@ -137,7 +137,7 @@
 	let racksFailed = $state(false);
 	let rackRequest = 0;
 	let cellText = $state('');
-	const points = $derived(app.points.filter((p) => !p.archived));
+	const points = $derived(app.activePoints);
 	let point = $state(0);
 	const missingPoint = $derived(point !== 0 && !points.some((p) => p.id === point));
 	const errors: Record<string, string> = $derived({

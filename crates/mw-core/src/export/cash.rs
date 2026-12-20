@@ -1,7 +1,7 @@
 //! Касса за период. Денежные ячейки остаются числами. Одна строка на перевод,
 //! для сети его сумма видна отдельно, а изменение общего остатка равно нулю.
 use super::xlsx::{Cell, Column, Sheet, workbook};
-use super::{ExportFile, XLSX_CONTENT_TYPE, dmy};
+use super::{ExportFile, XLSX_CONTENT_TYPE, period_label};
 use crate::{Actor, CashBook, CashFilter, CashGroup, CashLine, CashTotals, Core, CoreError};
 use mw_domain::{cash::CashKind, money::Money, payment::PaymentMethod, permission::Permission};
 
@@ -10,22 +10,11 @@ fn text(s: &str) -> Cell {
 }
 
 fn period(filter: &CashFilter) -> String {
-    match (filter.from, filter.to) {
-        (Some(a), Some(b)) if a == b => dmy(a),
-        (Some(a), Some(b)) => format!("{}–{}", dmy(a), dmy(b)),
-        (Some(a), None) => format!("с {}", dmy(a)),
-        (None, Some(b)) => format!("по {}", dmy(b)),
-        _ => "за всё время".into(),
-    }
+    period_label(filter.from, filter.to).unwrap_or_else(|| "за всё время".into())
 }
 
 fn method(value: Option<PaymentMethod>) -> &'static str {
-    match value {
-        Some(PaymentMethod::Cash) => "Наличные",
-        Some(PaymentMethod::Card) => "Карта",
-        Some(PaymentMethod::Transfer) => "Перевод",
-        None => "Не указан",
-    }
+    value.map_or("Не указан", PaymentMethod::label_ru)
 }
 
 fn summary(filter: &CashFilter, book: &CashBook) -> Sheet {

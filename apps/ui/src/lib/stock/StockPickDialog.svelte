@@ -72,7 +72,7 @@
 	const options = $derived(chosen ? sources(chosen) : []);
 	const defaultPoint = $derived.by(() => {
 		if (pointId !== null) return pointId;
-		const active = app.points.filter((p) => !p.archived);
+		const active = app.activePoints;
 		return active.length === 1 ? active[0]!.id : 0;
 	});
 

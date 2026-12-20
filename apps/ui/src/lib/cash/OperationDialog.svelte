@@ -20,6 +20,8 @@
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { formatDate, formatFull } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
+	import { ru } from '#lib/i18n/ru.js';
+	import { paymentMethods } from '#lib/ui/payment-methods.js';
 	import { newDraftKey } from '#lib/intake/draft.js';
 	import { sessionGuard, uncertainWrite } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -66,16 +68,14 @@
 		transfer: 'Переместить',
 		opening: 'Сохранить остаток'
 	};
-	const options = (['cash', 'card', 'transfer'] as const).map((value) => ({
-		value,
-		label: methods[value]
-	}));
-	const openingOptions = [...options, { value: 'unknown' as const, label: methods.unknown }];
+	const openingOptions = [...paymentMethods, { value: 'unknown' as const, label: methods.unknown }];
 	const points = $derived([
-		{ value: 0, label: 'Без точки' },
+		{ value: 0, label: ru.order.noPoint },
 		...app.activePoints.map((p) => ({ value: p.id, label: p.name }))
 	]);
-	const fixedPoint = $derived(app.points.find((p) => p.id === initial.point)?.name ?? 'Без точки');
+	const fixedPoint = $derived(
+		app.points.find((p) => p.id === initial.point)?.name ?? ru.order.noPoint
+	);
 	let open = $state(true);
 	let point = $state<number | null>(
 		untrack(() =>
@@ -350,7 +350,12 @@
 					disabled={locked}
 				/>
 			{:else}
-				<SegmentedControl label="Способ оплаты" {options} bind:value={method} disabled={locked} />
+				<SegmentedControl
+					label="Способ оплаты"
+					options={paymentMethods}
+					bind:value={method}
+					disabled={locked}
+				/>
 			{/if}
 		{/if}
 		{#if kind === 'opening'}

@@ -8,6 +8,7 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { formatTime, readTime } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { paymentMethods } from '#lib/ui/payment-methods.js';
 	import Button from '#lib/ui/Button.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -24,11 +25,7 @@
 
 	const t = ru.order.payments;
 	const icons = { cash: Banknote, card: CreditCard, transfer: ArrowRightLeft };
-	const methods = (['cash', 'card', 'transfer'] as const).map((value) => ({
-		value,
-		label: t.methods[value],
-		icon: icons[value]
-	}));
+	const methods = paymentMethods.map((method) => ({ ...method, icon: icons[method.value] }));
 
 	async function setTime() {
 		time = formatTime(serverClock.now());

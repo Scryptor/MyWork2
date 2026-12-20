@@ -48,7 +48,7 @@
 
 	const t = ru.stock.places;
 	const item = $derived(editor.item);
-	const points = $derived(app.points.filter((p) => !p.archived));
+	const points = $derived(app.activePoints);
 	const hasRacks = $derived((racks?.length ?? 0) > 0);
 	const canAdjust = $derived(canEdit && !!item.balances);
 	const active = (id: number | null) => id === null || points.some((p) => p.id === id);

@@ -32,6 +32,9 @@ vi.mock('#lib/app/context.svelte.js', async () => {
 	return {
 		app: {
 			can: () => true,
+			get activePoints() {
+				return this.points.filter((p) => !p.archived);
+			},
 			points: POINTS,
 			point: null,
 			stockOperationsSupported: true,

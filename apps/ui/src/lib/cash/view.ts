@@ -4,6 +4,7 @@ import type { CashFilter } from '$api/CashFilter';
 import type { Permission } from '$api/Permission';
 import type { PaymentMethod } from '$api/PaymentMethod';
 import { parseLocalDateTime } from '#lib/format/date.js';
+import { ru } from '#lib/i18n/ru.js';
 import { REPORT_PERIODS, periodRange, type PeriodKind } from '#lib/ui/period.js';
 
 export const kinds: Record<CashKind, string> = {
@@ -18,12 +19,13 @@ export const kinds: Record<CashKind, string> = {
 	shift_open: 'Открытие смены',
 	shift_close: 'Закрытие смены'
 };
-export const methods: Record<PaymentMethod | 'unknown', string> = {
-	cash: 'Наличные',
-	card: 'Карта',
-	transfer: 'Перевод',
-	unknown: 'Не указан'
-};
+export const methods: Record<PaymentMethod | 'unknown', string> = ru.order.payments.methods;
+export const operationColumns = [
+	['income', 'Приход'],
+	['expense', 'Расход'],
+	['transfer', 'Перемещения'],
+	['adjustment', 'Корректировки']
+] as const;
 export const tabs = {
 	journal: 'Журнал',
 	by_method: 'По способам',

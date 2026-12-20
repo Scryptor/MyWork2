@@ -289,6 +289,39 @@ async fn period_and_group_name_the_file_and_sheets() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn filter_label_marks_archived_point_without_orders() -> Result<(), CoreError> {
+    for t in cores().await {
+        let point = t.core.create_service_point(&admin(), "Запад").await?;
+        t.core
+            .update_service_point(
+                &admin(),
+                point.id,
+                mw_core::ServicePointPatch {
+                    archived: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let day = NaiveDate::from_ymd_opt(2026, 12, 1);
+        let f = ReportFilter {
+            service_point_id: Some(point.id),
+            from: day,
+            to: day,
+            ..Default::default()
+        };
+        let file = t.core.order_report_xlsx(&admin(), &f).await?;
+        let mut book = open(file.bytes);
+        let sums = book.worksheet_range("Итоги").unwrap();
+        let label = sums.rows().find(|r| text(&r[0]) == "Точка").unwrap();
+        assert_eq!(text(&label[1]), "Запад (в архиве)", "{}", t.label);
+        assert_eq!(file.name, "Отчёт по заказам 01.12.2026.xlsx", "{}", t.label);
+        let period = sums.rows().find(|r| text(&r[0]) == "Период").unwrap();
+        assert_eq!(text(&period[1]), "01.12.2026");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn report_xlsx_needs_reports_view_and_data_export() -> Result<(), CoreError> {
     for t in cores().await {
         let f = ReportFilter::default();

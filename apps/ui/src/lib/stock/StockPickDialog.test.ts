@@ -13,6 +13,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('#lib/api/stock.js', () => api);
 const context = vi.hoisted(() => ({
+	get activePoints() {
+		return this.points.filter((p) => !p.archived);
+	},
 	points: [
 		{ id: 1, name: 'Центр', archived: false },
 		{ id: 2, name: 'Север', archived: false }

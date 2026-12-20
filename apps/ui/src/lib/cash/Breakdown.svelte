@@ -2,7 +2,7 @@
 	import type { CashGroup } from '$api/CashGroup';
 	import { formatMoney } from '#lib/format/money.js';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
-	import { tabs, type Tab } from './view.js';
+	import { operationColumns, tabs, type Tab } from './view.js';
 	let {
 		tab,
 		rows,
@@ -10,12 +10,6 @@
 	}: { tab: Exclude<Tab, 'journal'>; rows: CashGroup[]; onselect: (key: string) => void } =
 		$props();
 	const opening = $derived(tab === 'by_method' || tab === 'by_point');
-	const operations = [
-		['income', 'Приход'],
-		['expense', 'Расход'],
-		['transfer', 'Перемещения'],
-		['adjustment', 'Корректировки']
-	] as const;
 </script>
 
 {#if rows.length}
@@ -25,7 +19,7 @@
 				<tr
 					><th scope="col">{tabs[tab]}</th>
 					{#if opening}<th scope="col">На начало</th>{/if}
-					{#each operations as [key, label] (key)}<th scope="col">{label}</th>{/each}
+					{#each operationColumns as [key, label] (key)}<th scope="col">{label}</th>{/each}
 					<th scope="col">{opening ? 'На конец' : 'Изменение'}</th>
 				</tr>
 			</thead>
@@ -36,7 +30,7 @@
 							><button type="button" onclick={() => onselect(row.key)}>{row.label}</button></th
 						>
 						{#if opening}<td class="num">{formatMoney(row.totals.opening)}</td>{/if}
-						{#each operations as [key] (key)}
+						{#each operationColumns as [key] (key)}
 							<td class="num" class:muted={!row.totals[key]}>{formatMoney(row.totals[key])}</td>
 						{/each}
 						<td class="num change" class:negative={row.totals.closing < 0}

@@ -29,6 +29,9 @@ vi.mock('#lib/app/context.svelte.js', async () => {
 	const { POINTS } = await import('#lib/app/fixtures.test-helper.js');
 	return {
 		app: {
+			get activePoints() {
+				return this.points.filter((p) => !p.archived);
+			},
 			points: [...POINTS, { ...POINTS[0], id: 3, name: 'Север' }],
 			point: 1,
 			get stockOperationsSupported() {

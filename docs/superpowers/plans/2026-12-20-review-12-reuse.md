@@ -223,11 +223,11 @@ createOpenOrder(opts: {
 
 Сохранить отличия: виды операций (`kinds`) и заголовки окон кассы остаются в единственном числе. `FiltersMenu` показывает выбранную архивную точку, `StockPointAssignmentDialog` получает точки параметром — их не менять. Остальные тексты кассы в `ru.ts` не переносить.
 
-- [ ] Тесты: `period_label` в `crates/mw-core/src/export/mod.rs` на пять сочетаний границ; `filter_label_marks_archived_point_without_orders` в `crates/mw-core/tests/report_xlsx.rs` через `all_backends()` — на листе «Итоги» рядом с «Точка» стоит «<имя> (в архиве)»; `payment_methods_have_russian_labels` в `crates/mw-domain/src/payment.rs`.
-- [ ] Правка сервера.
-- [ ] Правка интерфейса.
+- [x] Тесты: `period_label` в `crates/mw-core/src/export/mod.rs` на пять сочетаний границ; `filter_label_marks_archived_point_without_orders` в `crates/mw-core/tests/report_xlsx.rs` через `all_backends()` — на листе «Итоги» рядом с «Точка» стоит «<имя> (в архиве)»; `payment_methods_have_russian_labels` в `crates/mw-domain/src/payment.rs`.
+- [x] Правка сервера.
+- [x] Правка интерфейса.
 - [ ] Проверки: `cargo test -p mw-domain payment`, `cargo test -p mw-core --lib export`, `cargo test -p mw-core --test report_xlsx --test cash --test exports`, `npx vitest run src/lib/cash src/lib/stock src/lib/orders`, `npx playwright test cash stock-operations reports`.
-- [ ] Коммит: `Брать подписи точек, периодов и способов оплаты из одного места`
+- [x] Коммит: `Брать подписи точек, периодов и способов оплаты из одного места`
 
 **Готово, когда** подпись способа оплаты задана один раз на сервере и один раз в `ru.ts`, а отчёт за день называется одной датой.
 

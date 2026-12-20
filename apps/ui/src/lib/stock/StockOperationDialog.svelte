@@ -13,7 +13,7 @@
 	import { errorReason } from '#lib/api/client.js';
 	import { getStockItem } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
-	import { methods } from '#lib/cash/view.js';
+	import { paymentMethods } from '#lib/ui/payment-methods.js';
 	import { formatFull } from '#lib/format/date.js';
 	import { formatMoney, MAX_MONEY_KOPECKS } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -47,15 +47,11 @@
 	const adding = 'step' in initial && initial.step === 1;
 	const title = pending ? 'Закрыть возврат' : adding ? 'Поступление' : 'Списание';
 	const icon = pending ? PackageCheck : adding ? PackagePlus : PackageMinus;
-	const payments = (['cash', 'card', 'transfer'] as const).map((value) => ({
-		value,
-		label: methods[value]
-	}));
 	const supported = $derived(app.stockOperationsSupported);
 	const canBuy = $derived(supported && app.can('cash_view') && app.can('cash_manage'));
 	const canRefund = $derived(supported && app.can('cash_view') && app.can('cash'));
 	const choices = $derived([
-		...app.points.filter((p) => !p.archived).map((p) => ({ value: p.id, label: p.name })),
+		...app.activePoints.map((p) => ({ value: p.id, label: p.name })),
 		{ value: 0, label: ru.stock.map.noPoint }
 	]);
 	const recount = { value: 'recount', label: 'Пересчёт' } as const;
@@ -315,7 +311,7 @@
 				/>
 				<SegmentedControl
 					label="Способ оплаты"
-					options={payments}
+					options={paymentMethods}
 					bind:value={method}
 					disabled={locked}
 				/>

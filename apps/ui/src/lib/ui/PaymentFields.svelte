@@ -2,6 +2,7 @@
 	import type { PaymentMethod } from '$api/PaymentMethod';
 	import { readTime } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { paymentMethods } from './payment-methods.js';
 	import SegmentedControl from './SegmentedControl.svelte';
 	import TextInput from './TextInput.svelte';
 
@@ -20,14 +21,16 @@
 	} = $props();
 
 	const t = ru.order.payments;
-	const methods = (['cash', 'card', 'transfer'] as const).map((value) => ({
-		value,
-		label: t.methods[value]
-	}));
 </script>
 
 <div class="payment">
-	<SegmentedControl size="sm" label={t.method} options={methods} bind:value={method} {disabled} />
+	<SegmentedControl
+		size="sm"
+		label={t.method}
+		options={paymentMethods}
+		bind:value={method}
+		{disabled}
+	/>
 	<div class="time">
 		<TextInput
 			{id}

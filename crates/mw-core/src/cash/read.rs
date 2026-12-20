@@ -329,13 +329,9 @@ impl Overview {
             name(names, key.parse().unwrap_or_default())
         });
         self.book.by_method = groups(self.by_method, |key| {
-            match key {
-                "cash" => "Наличные",
-                "card" => "Карта",
-                "transfer" => "Перевод",
-                _ => "Не указан",
-            }
-            .into()
+            key.parse()
+                .map_or("Не указан", PaymentMethod::label_ru)
+                .into()
         });
         self.book.by_category = groups(self.by_category, |key| label_or(key, "Без статьи"));
         self.book.by_employee = groups(self.by_employee, |key| label_or(key, "Без входа"));

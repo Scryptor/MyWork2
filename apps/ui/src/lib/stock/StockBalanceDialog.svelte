@@ -34,7 +34,7 @@
 
 	let snapshot = $state.raw(untrack(() => editor.item));
 	const rows = $derived(balanceRows(snapshot));
-	const active = $derived(app.points.filter((p) => !p.archived).map((p) => p.id));
+	const active = $derived(app.activePoints.map((p) => p.id));
 	const sources = $derived(
 		rows
 			.filter((b) => b.quantity > 0)

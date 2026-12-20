@@ -1,6 +1,7 @@
 //! Выгрузки в файлы: общие типы и ограничения; таблицы Excel строит [`xlsx`].
 
 use crate::CoreError;
+use chrono::NaiveDate;
 use mw_domain::validation::FieldError;
 
 mod cash;
@@ -32,8 +33,19 @@ pub struct ExportFile {
 }
 
 /// Дата в именах файлов: «25.11.2026».
-pub(crate) fn dmy(date: chrono::NaiveDate) -> String {
+pub(crate) fn dmy(date: NaiveDate) -> String {
     date.format("%d.%m.%Y").to_string()
+}
+
+/// Период для имени файла и листа с итогами. За один день указываем дату один раз.
+pub(crate) fn period_label(from: Option<NaiveDate>, to: Option<NaiveDate>) -> Option<String> {
+    match (from, to) {
+        (Some(from), Some(to)) if from == to => Some(dmy(from)),
+        (Some(from), Some(to)) => Some(format!("{}–{}", dmy(from), dmy(to))),
+        (Some(from), None) => Some(format!("с {}", dmy(from))),
+        (None, Some(to)) => Some(format!("по {}", dmy(to))),
+        (None, None) => None,
+    }
 }
 
 /// Отказывает, если строк больше предела.
@@ -50,6 +62,20 @@ pub(crate) fn ensure_rows(count: usize, max: usize) -> Result<(), CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn period_label_handles_bounded_and_open_periods() {
+        let first = chrono::NaiveDate::from_ymd_opt(2026, 12, 1);
+        let last = chrono::NaiveDate::from_ymd_opt(2026, 12, 31);
+        assert_eq!(period_label(None, None), None);
+        assert_eq!(period_label(first, None).as_deref(), Some("с 01.12.2026"));
+        assert_eq!(period_label(None, last).as_deref(), Some("по 31.12.2026"));
+        assert_eq!(period_label(first, first).as_deref(), Some("01.12.2026"));
+        assert_eq!(
+            period_label(first, last).as_deref(),
+            Some("01.12.2026–31.12.2026")
+        );
+    }
 
     #[test]
     fn rows_over_the_limit_are_refused() {

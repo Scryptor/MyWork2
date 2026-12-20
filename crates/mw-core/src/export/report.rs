@@ -6,8 +6,9 @@ use mw_domain::permission::Permission;
 use sea_orm::EntityTrait;
 
 use super::xlsx::{Cell, Column, Sheet, workbook};
-use super::{EXPORT_ROWS_MAX, ExportFile, XLSX_CONTENT_TYPE, dmy, ensure_rows};
+use super::{EXPORT_ROWS_MAX, ExportFile, XLSX_CONTENT_TYPE, ensure_rows, period_label};
 use crate::reports::orders::{ReportOrderRow, groups};
+use crate::reports::point_title;
 use crate::{Actor, Core, CoreError, OrderReport, ReportFilter, ReportGroupBy, ReportTotals};
 
 const ASCII_NAME: &str = "report.xlsx";
@@ -22,18 +23,8 @@ struct FilterLabels {
     source: Option<String>,
 }
 
-/// Период словами: «01.11.2026–30.11.2026», «с 01.11.2026», «по 30.11.2026»; без границ — `None`.
-fn period(filter: &ReportFilter) -> Option<String> {
-    match (filter.from, filter.to) {
-        (Some(from), Some(to)) => Some(format!("{}\u{2013}{}", dmy(from), dmy(to))),
-        (Some(from), None) => Some(format!("с {}", dmy(from))),
-        (None, Some(to)) => Some(format!("по {}", dmy(to))),
-        (None, None) => None,
-    }
-}
-
 fn file_name(filter: &ReportFilter) -> String {
-    let period = period(filter).unwrap_or_else(|| "за всё время".to_owned());
+    let period = period_label(filter.from, filter.to).unwrap_or_else(|| "за всё время".to_owned());
     format!("Отчёт по заказам {period}.xlsx")
 }
 
@@ -64,7 +55,7 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
     let t = &report.totals;
     let mut rows = vec![vec![
         text("Период"),
-        text(&period(filter).unwrap_or_else(|| "За всё время".to_owned())),
+        text(&period_label(filter.from, filter.to).unwrap_or_else(|| "За всё время".to_owned())),
     ]];
     for (title, label) in [
         ("Точка", &labels.service_point),
@@ -160,13 +151,6 @@ fn group_sheet(by: ReportGroupBy, report: &OrderReport) -> Sheet {
 
 fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
     let text = |s: &str| Cell::Text(s.to_owned());
-    let point = |r: &ReportOrderRow| {
-        if r.service_point_archived {
-            format!("{} (в архиве)", r.service_point)
-        } else {
-            r.service_point.clone()
-        }
-    };
     Sheet {
         name: "Заказы".into(),
         columns: [
@@ -218,7 +202,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                     text(&r.malfunction),
                     text(&r.work_done),
                     text(&r.master),
-                    Cell::Text(point(r)),
+                    Cell::Text(point_title(&r.service_point, r.service_point_archived)),
                     text(&r.source),
                     Cell::Money(r.price),
                     Cell::Money(r.discount),
@@ -273,7 +257,7 @@ impl Core {
                 None => service_point::Entity::find_by_id(id)
                     .one(&self.db)
                     .await?
-                    .map_or_else(|| id.to_string(), |p| p.name),
+                    .map_or_else(|| id.to_string(), |p| point_title(&p.name, p.archived)),
             });
         }
         if let Some(id) = filter.master_user_id {

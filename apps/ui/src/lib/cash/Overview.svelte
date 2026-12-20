@@ -3,20 +3,13 @@
 	import { formatMoney } from '#lib/format/money.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
-	import { methodClosing, methods } from './view.js';
+	import { methodClosing, methods, operationColumns } from './view.js';
 	let {
 		book,
 		onmethod,
 		onopening
 	}: { book: CashBook; onmethod: (m: string) => void; onopening?: () => void } = $props();
-	const columns = [
-		['opening', 'На начало'],
-		['income', 'Приход'],
-		['expense', 'Расход'],
-		['transfer', 'Перемещения'],
-		['adjustment', 'Корректировки'],
-		['closing', 'На конец']
-	] as const;
+	const columns = [['opening', 'На начало'], ...operationColumns, ['closing', 'На конец']] as const;
 	const visible = $derived(
 		Object.entries(methods).filter(
 			([key]) => key === 'cash' || book.by_method.some((r) => r.key === key)

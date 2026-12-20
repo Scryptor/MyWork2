@@ -62,10 +62,10 @@
 	const tabItems = Object.entries(tabs).map(([value, label]) => ({ value, label }));
 	const points = $derived([
 		{ value: 'all', label: 'Все точки' },
-		{ value: '0', label: 'Без точки' },
+		{ value: '0', label: ru.order.noPoint },
 		...app.points.map((p) => ({
 			value: String(p.id),
-			label: p.archived ? p.name + ' (в архиве)' : p.name
+			label: p.archived ? ru.order.pointArchived(p.name) : p.name
 		}))
 	]);
 	const usable = $derived(view.point === 0 || app.activePoints.some((p) => p.id === view.point));
