@@ -1,10 +1,13 @@
 //! У рабочего места нет своей базы. Интерфейс остаётся установленным на компьютере,
 //! к закреплённому адресу уходят только запросы API, включая подписки WebSocket.
-use axum::body::{Body, to_bytes};
+mod pool;
+
+use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyper_util::rt::TokioIo;
+use pool::{Client, Pool};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::Pin;
@@ -132,6 +135,16 @@ pub(super) async fn bridge(
 }
 
 pub(super) async fn send(peer: &Peer, req: Request) -> Result<Response, String> {
+    send_stream(peer, req, Source::Direct).await
+}
+
+enum Source {
+    Direct,
+    Inspected(Client),
+    Workstation(Pool),
+}
+
+async fn connect(peer: &Peer) -> Result<Client, String> {
     match &peer.vps {
         Some(Transport::Private { install_id, tunnel }) => {
             let stream = tunnel.open(install_id).await.inspect_err(|error| {
@@ -143,22 +156,22 @@ pub(super) async fn send(peer: &Peer, req: Request) -> Result<Response, String> 
                     ),
                 )
             })?;
-            send_stream(peer, req, stream).await
+            channel(peer, stream).await
         }
         Some(Transport::Public { root, .. }) => {
-            send_stream(
+            channel(
                 peer,
-                req,
                 tls::connect_root(&peer.address, root, &peer.pin).await?,
             )
             .await
         }
-        None => send_stream(peer, req, tls::connect(&peer.address, &peer.pin).await?).await,
+        None => channel(peer, tls::connect(&peer.address, &peer.pin).await?).await,
     }
 }
 
 struct HostBody {
     body: Body,
+    reuse: Option<(Pool, Client)>,
     silence: Duration,
     waiting: Option<Pin<Box<tokio::time::Sleep>>>,
 }
@@ -175,6 +188,13 @@ impl hyper::body::Body for HostBody {
         let frame = Pin::new(&mut this.body).poll_frame(cx);
         if frame.is_ready() {
             this.waiting = None;
+            if matches!(frame, Poll::Ready(Some(Err(_)))) {
+                this.reuse = None;
+            } else if (matches!(frame, Poll::Ready(None)) || this.body.is_end_stream())
+                && let Some((pool, client)) = this.reuse.take()
+            {
+                pool.put(client);
+            }
             return frame;
         }
         // Пока окно не запросило следующий блок, медленное чтение простоем не считается.
@@ -184,6 +204,7 @@ impl hyper::body::Body for HostBody {
         if timer.as_mut().poll(cx).is_pending() {
             return Poll::Pending;
         }
+        this.reuse = None;
         this.body = Body::empty();
         crate::support::network(
             true,
@@ -207,8 +228,19 @@ impl hyper::body::Body for HostBody {
 }
 
 pub(super) fn limit_silence(body: Body, silence: Duration) -> Body {
+    host_body(body, silence, None)
+}
+
+fn host_body(body: Body, silence: Duration, reuse: Option<(Pool, Client)>) -> Body {
+    if body.is_end_stream() {
+        if let Some((pool, client)) = reuse {
+            pool.put(client);
+        }
+        return body;
+    }
     Body::new(HostBody {
         body,
+        reuse,
         silence,
         waiting: None,
     })
@@ -233,12 +265,11 @@ fn deadline(method: &Method, path: &str) -> Deadline {
     }
 }
 
-async fn send_stream(
+async fn channel(
     peer: &Peer,
-    mut req: Request,
     socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-) -> Result<Response, String> {
-    let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
+) -> Result<Client, String> {
+    let (client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
         .await
         .map_err(|e| {
             crate::support::network(
@@ -250,6 +281,32 @@ async fn send_stream(
     tokio::spawn(async move {
         let _ = connection.with_upgrades().await;
     });
+    Ok(client)
+}
+
+type Reply =
+    Result<hyper::Response<hyper::body::Incoming>, hyper::client::conn::TrySendError<Request>>;
+
+async fn exchange(peer: &Peer, client: &mut Client, outgoing: Request) -> Result<Reply, String> {
+    match deadline(outgoing.method(), outgoing.uri().path()) {
+        Deadline::Total(limit) => timeout(limit, client.try_send_request(outgoing)).await.ok(),
+        Deadline::Silence(limit) => {
+            let (parts, body) = outgoing.into_parts();
+            let (body, progress) = mw_api::transfer::track(body);
+            let work = client.try_send_request(Request::from_parts(parts, body));
+            mw_api::transfer::until_silent(&progress, limit, work).await
+        }
+    }
+    .ok_or_else(|| {
+        crate::support::network(
+            true,
+            format!("HTTP {} · превышен срок ответа", peer.address),
+        );
+        ERROR.to_owned()
+    })
+}
+
+async fn send_stream(peer: &Peer, mut req: Request, source: Source) -> Result<Response, String> {
     let websocket = req
         .headers()
         .get(header::UPGRADE)
@@ -278,24 +335,41 @@ async fn send_stream(
         .body(req.into_body())
         .map_err(|_| INVALID)?;
     *outgoing.headers_mut() = headers;
-    let mut response = match deadline(outgoing.method(), outgoing.uri().path()) {
-        Deadline::Total(limit) => timeout(limit, client.send_request(outgoing)).await.ok(),
-        Deadline::Silence(limit) => {
-            let (parts, body) = outgoing.into_parts();
-            let (body, progress) = mw_api::transfer::track(body);
-            let work = client.send_request(Request::from_parts(parts, body));
-            mw_api::transfer::until_silent(&progress, limit, work).await
+    let (mut client, pool) = match source {
+        Source::Inspected(client) => (client, None),
+        Source::Workstation(pool) if !websocket => {
+            let client = match pool.take().await {
+                Some(client) => client,
+                None => connect(peer).await?,
+            };
+            (client, Some(pool))
         }
+        _ => (connect(peer).await?, None),
+    };
+    let (parts, body) = outgoing.into_parts();
+    let read = (pool.is_some()
+        && matches!(parts.method, Method::GET | Method::HEAD)
+        && body.is_end_stream())
+    .then(|| Request::from_parts(parts.clone(), Body::empty()));
+    let response = exchange(peer, &mut client, Request::from_parts(parts, body)).await?;
+    // Если hyper вернул запрос, отправка ещё не началась. После возможной
+    // отправки разрешён ровно один повтор чтения, но никогда не записи.
+    let mut response = match response {
+        Err(mut error) if pool.is_some() => {
+            if let Some(request) = error.take_message().or(read) {
+                client = connect(peer).await?;
+                exchange(peer, &mut client, request).await?
+            } else {
+                Err(error)
+            }
+        }
+        result => result,
     }
-    .ok_or_else(|| {
+    .map_err(|error| {
         crate::support::network(
             true,
-            format!("HTTP {} · превышен срок ответа", peer.address),
+            format!("HTTP {} · {}", peer.address, error.into_error()),
         );
-        ERROR
-    })?
-    .map_err(|e| {
-        crate::support::network(true, format!("HTTP {} · {e}", peer.address));
         ERROR
     })?;
     let switching = response.status() == StatusCode::SWITCHING_PROTOCOLS;
@@ -315,6 +389,8 @@ async fn send_stream(
         let body = Body::new(body);
         if switching {
             body
+        } else if let Some(pool) = pool {
+            host_body(body, HOST_SILENCE, Some((pool, client)))
         } else {
             limit_silence(body, HOST_SILENCE)
         }
@@ -413,10 +489,13 @@ impl Peer {
         let request = Request::get("/api/v1/server-info")
             .body(Body::empty())
             .map_err(|_| failure("http", "request"))?;
-        let response = timeout(Duration::from_secs(8), send_stream(self, request, socket))
-            .await
-            .map_err(|_| failure("http", "timeout"))?
-            .map_err(|_| failure("http", "response"))?;
+        let response = timeout(Duration::from_secs(8), async {
+            let client = channel(self, socket).await?;
+            send_stream(self, request, Source::Inspected(client)).await
+        })
+        .await
+        .map_err(|_| failure("http", "timeout"))?
+        .map_err(|_| failure("http", "response"))?;
         let status = response.status();
         crate::support::network(
             !status.is_success(),
@@ -480,7 +559,7 @@ pub(super) async fn verified_server(peer: &Peer) -> Result<(String, Option<Heade
     ))
 }
 
-async fn forward(peer: Peer, req: Request) -> Response {
+async fn forward(peer: Peer, req: Request, pool: Pool) -> Response {
     let info = req.uri().path() == "/api/v1/server-info";
     let request_id = req
         .headers()
@@ -497,7 +576,7 @@ async fn forward(peer: Peer, req: Request) -> Response {
     // При недоступном сервере подтвердить права на архив невозможно.
     // Возвращаем клиенту только техническую причину его собственного запроса.
     let (result, details) = crate::support::capture(crate::support::connection(trace, async {
-        let response = send(&peer, req).await?;
+        let response = send_stream(&peer, req, Source::Workstation(pool)).await?;
         if info {
             check_info(&peer, response).await
         } else {
@@ -545,7 +624,8 @@ pub(crate) async fn serve(
     stop: oneshot::Receiver<()>,
     grace: Duration,
 ) -> Result<(), mw_server::ServerError> {
-    let handler = axum::routing::any(move |req| forward(peer.clone(), req));
+    let pool = Pool::default();
+    let handler = axum::routing::any(move |req| forward(peer.clone(), req, pool.clone()));
     let router = mw_api::workstation_router(ui_dir, handler);
     let (signalled, on_signal) = oneshot::channel();
     let serving = axum::serve(
@@ -578,6 +658,27 @@ pub(crate) async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn relay_only_recycles_fully_read_responses() {
+        let pool = Pool::default();
+        for finished in [false, true] {
+            let (stream, _host) = tokio::io::duplex(128);
+            let (client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                .await
+                .unwrap();
+            let task = tokio::spawn(connection);
+            let response = host_body(Body::from("ok"), HOST_SILENCE, Some((pool.clone(), client)));
+            if finished {
+                assert_eq!(to_bytes(response, 8).await.unwrap(), "ok");
+            } else {
+                drop(response);
+            }
+            assert_eq!(pool.take().await.is_some(), finished);
+            task.abort();
+        }
+    }
+
     #[test]
     fn relay_waits_for_uploads_by_silence() {
         assert_eq!(
@@ -614,7 +715,7 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let address = peer.address.clone();
-        let response = forward(peer, req).await;
+        let response = forward(peer, req, Pool::default()).await;
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(
             response

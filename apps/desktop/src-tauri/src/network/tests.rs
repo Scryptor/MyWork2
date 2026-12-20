@@ -479,6 +479,111 @@ fn the_relay_does_not_serve_remote_pages_or_cookies_as_local_content() {
 }
 
 #[tokio::test]
+async fn relay_reuses_the_connection_for_sequential_requests() {
+    use axum::body::Body;
+    use axum::http::{Method, Response, header};
+    use hyper_util::rt::TokioIo;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Counts {
+        connections: AtomicUsize,
+        reads: AtomicUsize,
+        writes: AtomicUsize,
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let identity = tls::identity(dir.path()).unwrap();
+    let host = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = Peer {
+        vps: None,
+        address: host.local_addr().unwrap().to_string(),
+        pin: identity.pin,
+    };
+    let counts = Arc::new(Counts::default());
+    let seen = counts.clone();
+    let host = tokio::spawn(async move {
+        loop {
+            let (socket, _) = host.accept().await.unwrap();
+            seen.connections.fetch_add(1, Ordering::SeqCst);
+            let tls = identity.acceptor.accept(socket).await.unwrap();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let service = hyper::service::service_fn(
+                    move |request: hyper::Request<hyper::body::Incoming>| {
+                        let seen = seen.clone();
+                        async move {
+                            let mut response = Response::new(Body::from("ok"));
+                            if request.method() == Method::POST {
+                                let body = axum::body::to_bytes(Body::new(request.into_body()), 16)
+                                    .await
+                                    .unwrap();
+                                assert_eq!(body, "{}");
+                                seen.writes.fetch_add(1, Ordering::SeqCst);
+                                // Хост принял запись, но соединение пропало до ответа.
+                                return Err(std::io::Error::from(
+                                    std::io::ErrorKind::ConnectionAborted,
+                                ));
+                            }
+                            match seen.reads.fetch_add(1, Ordering::SeqCst) {
+                                2 => {
+                                    response
+                                        .headers_mut()
+                                        .insert(header::CONNECTION, "close".parse().unwrap());
+                                }
+                                // Оборвать следующее занятое соединение. GET можно повторить.
+                                4 => {
+                                    return Err(std::io::Error::from(
+                                        std::io::ErrorKind::ConnectionAborted,
+                                    ));
+                                }
+                                _ => {}
+                            }
+                            Ok(response)
+                        }
+                    },
+                );
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(tls), service)
+                    .await;
+            });
+        }
+    });
+    let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/api/v1/orders", local.local_addr().unwrap());
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let ui = dir.path().to_owned();
+    let server =
+        tokio::spawn(
+            async move { relay::serve(local, &ui, peer, done, Duration::from_secs(2)).await },
+        );
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    for expected in [1, 1, 1, 2, 3] {
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.bytes().await.unwrap(), "ok");
+        assert_eq!(counts.connections.load(Ordering::SeqCst), expected);
+    }
+    let response = client
+        .post(&url)
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(counts.writes.load(Ordering::SeqCst), 1);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    host.abort();
+}
+
+#[tokio::test]
 async fn relay_shutdown_does_not_wait_for_a_silent_host() {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
