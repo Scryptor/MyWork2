@@ -274,6 +274,57 @@ it('разрешает повтор при сбое сети и закрывае
 	expect(screen.queryByLabelText('Файл снимка')).toBeNull();
 });
 
+it('при отзыве посреди серии сообщает число неподтверждённых фото', async () => {
+	upload
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new ApiError(401, 'unauthenticated', 'Закрыто', null));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	await choose([photo, heic, last]);
+	await screen.findByText(/Отсканируйте новый QR-код/);
+	expect(screen.getByText('Отправлено фото: 1 из 10')).toBeVisible();
+	expect(screen.getByRole('alert')).toHaveTextContent(
+		'Не подтверждена отправка фото: 2. Проверьте снимки на компьютере'
+	);
+	expect(upload).toHaveBeenCalledTimes(2);
+});
+
+it('по истечении срока учитывает зависший запрос и сохраняет число после pagehide', async () => {
+	vi.useFakeTimers();
+	const pending = Promise.withResolvers<void>();
+	upload.mockResolvedValueOnce(undefined).mockReturnValueOnce(pending.promise);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await vi.waitFor(() => expect(cameraButton()).toBeEnabled());
+	await choose([photo, heic, last]);
+	await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+	vi.setSystemTime(Date.now() + 601_000);
+	document.dispatchEvent(new Event('visibilitychange'));
+	await tick();
+	expect(screen.getByRole('alert')).toHaveTextContent('Не подтверждена отправка фото: 2');
+	window.dispatchEvent(new Event('pagehide'));
+	await tick();
+	expect(screen.getByRole('alert')).toHaveTextContent('Не подтверждена отправка фото: 2');
+	pending.resolve();
+	await tick();
+	expect(upload).toHaveBeenCalledTimes(2);
+	expect(screen.getByText('Отправлено фото: 1 из 10')).toBeVisible();
+});
+
+it('при занятом сервере показывает его причину и отправляет тот же снимок повторно', async () => {
+	const reason = 'Уже загружаются другие снимки. Повторите через несколько секунд';
+	upload.mockRejectedValueOnce(new ApiError(503, 'unavailable', reason, null));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	await screen.findByRole('button', { name: 'Снять фото' });
+	await choose([heic, last]);
+	expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+	expect(screen.queryByText(/Нет ответа от сервера/)).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить отправку' }));
+	await screen.findByText('Отправлено фото: 2 из 10');
+	expect(upload).toHaveBeenNthCalledWith(2, 'camera', heic);
+	expect(upload).toHaveBeenNthCalledWith(3, 'camera', last);
+	expect(screen.queryByText(reason)).toBeNull();
+});
+
 it('возврат после истечения срока не продлевает разрешение', async () => {
 	vi.useFakeTimers();
 	render(Page, {}, { wrapper: Tooltip.Provider });

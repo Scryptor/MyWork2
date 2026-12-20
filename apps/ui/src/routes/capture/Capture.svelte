@@ -29,6 +29,8 @@
 	let queue = $state.raw<File[]>([]);
 	let next = $state(0);
 	let overLimit = $state(0);
+	let unsent = $state(0);
+	let pauseReason = $state('');
 	let errors = $state<string[]>([]);
 	const paused = $derived(sending ? undefined : queue[next]);
 	let sent = $state(0);
@@ -40,6 +42,9 @@
 		ended = message;
 		cameraOpen = false;
 		connecting = false;
+		// Включаем текущий запрос, пока сервер не подтвердил его результат.
+		const pending = queue.length - next;
+		if (pending > 0) unsent = pending;
 		queue = [];
 		token = null;
 	}
@@ -87,11 +92,13 @@
 		queue = files;
 		next = 0;
 		overLimit = 0;
+		unsent = 0;
 		void sendQueue();
 	}
 
 	async function sendQueue(skip = false) {
 		if (sending || !token) return;
+		pauseReason = '';
 		if (skip) next += 1;
 		sending = true;
 		try {
@@ -109,6 +116,10 @@
 					sent += 1;
 				} catch (e) {
 					if (!token) return;
+					if (e instanceof ApiError && e.code === 'unavailable') {
+						pauseReason = errorReason(e);
+						return;
+					}
 					// При обрыве во время чтения ответа браузер может вернуть свою ошибку.
 					// Снимок мог сохраниться, поэтому ждём решения пользователя.
 					if (!(e instanceof ApiError) || e.code === 'network' || e.status >= 500) return;
@@ -148,13 +159,14 @@
 					<ProgressBar label={t.title} value={sent} max={limit} />
 				</div>
 			{/if}
-			{#if !sending && (errors.length || paused || overLimit)}
+			{#if unsent || (!sending && (errors.length || paused || overLimit))}
 				<Callout tone="danger">
 					{#each errors as reason, i (i)}
 						<div>{reason}</div>
 					{/each}
-					{#if paused}<div>{t.offline(paused.name)}</div>{/if}
+					{#if paused}<div>{pauseReason || t.offline(paused.name)}</div>{/if}
 					{#if overLimit}<div>{t.omitted(overLimit)}</div>{/if}
+					{#if unsent}<div>{t.unsent(unsent)}</div>{/if}
 				</Callout>
 			{/if}
 			{#if ended}
