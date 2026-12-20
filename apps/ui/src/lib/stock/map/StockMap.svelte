@@ -9,7 +9,7 @@
 	import type { StockRack } from '$api/StockRack';
 	import type { StockRackQuery } from '$api/StockRackQuery';
 	import { watchListChanges } from '#lib/api/order-events.js';
-	import { errorMessage } from '#lib/api/client.js';
+	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { deleteStockRack, listStock, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -55,15 +55,17 @@
 	const category = $derived(query.uncategorized ? 0 : (query.category_id ?? null));
 	const scoped = $derived(query.service_point_id !== undefined);
 	const showAvailability = $derived(category !== null || scoped);
-	const preferredPoint = $derived(app.points.find((p) => p.id === point && !p.archived)?.id);
 
 	let racks = $state.raw<StockRack[]>([]);
 	let loadedKey = $state<string | null>(null);
+	let successfulKey = $state<string | null>(null);
+	const hasData = $derived(successfulKey === queryKey);
 	const loaded = $derived(loadedKey === queryKey);
 	let availability = $state.raw<{ unplaced: number; empty: number } | null>(null);
 	let countFailed = $state(false);
 	let failed = $state<string | null>(null);
 	let editing = $state(false);
+	let moving = $state(false);
 	let rackDialog = $state<{ open: boolean; rack?: StockRack }>({ open: false });
 	let deleting = $state<StockRack | null>(null);
 	let confirming = $state(false);
@@ -93,10 +95,19 @@
 			const next = await listStockRacks(query);
 			if (mine !== ask) return;
 			racks = next;
+			successfulKey = key;
 			if (shown.length === 0) editing = false;
 			failed = null;
 		} catch (e) {
 			if (mine !== ask) return;
+			if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+				successfulKey = null;
+				racks = [];
+				editing = false;
+				rackDialog = { open: false };
+				deleting = null;
+				confirming = false;
+			}
 			failed = errorMessage(e);
 		} finally {
 			if (mine === ask) loadedKey = key;
@@ -113,8 +124,10 @@
 
 	// На конкретной точке без шкафов может быть товар. Шкафы других точек
 	// остаются доступны для перемещения, но в этой раскладке не показываются.
-	const visible = $derived(scoped && point !== null ? racksOfPoint(racks, String(point)) : racks);
-	const options = $derived(pointOptions(racks, app.points));
+	const visible = $derived(
+		!hasData ? [] : scoped && point !== null ? racksOfPoint(racks, String(point)) : racks
+	);
+	const options = $derived(hasData ? pointOptions(racks, app.points) : []);
 	const acrossPoints = $derived(!scoped && options.length > 1);
 	const found = $derived(
 		visible.reduce((sum, r) => sum + r.cells.filter((c) => c.found).length, 0)
@@ -133,6 +146,11 @@
 	const shown = $derived(acrossPoints && chosen !== null ? racksOfPoint(visible, chosen) : visible);
 	/** The point is offered in `SegmentedControl` as text; the address keeps a number or `none`. */
 	const pointValue = $derived(chosen ?? '');
+	const preferredPoint = $derived(
+		app.points.find(
+			(p) => !p.archived && (chosen === null ? p.id === app.point : String(p.id) === chosen)
+		)?.id
+	);
 
 	const target = $derived.by(() => {
 		if (!cell) return null;
@@ -144,15 +162,24 @@
 	});
 
 	async function move(rack: StockRack, dir: -1 | 1) {
+		if (moving) return;
 		const order = moveRack(racks, rack.id, dir);
 		if (!order) return;
+		moving = true;
 		try {
 			await reorderStockRacks(
 				order,
 				racks.map((r) => r.id)
 			);
+			// До ответа на повторное чтение может прийти новое событие об этой же записи.
+			const index = Object.fromEntries(order.map((id, i) => [id, i]));
+			racks = racks.toSorted(
+				(a, b) => (index[a.id] ?? order.length) - (index[b.id] ?? order.length)
+			);
 		} catch (e) {
 			toast.show({ message: t.reorderFailed(errorMessage(e)), tone: 'danger' });
+		} finally {
+			moving = false;
 		}
 		await load();
 	}
@@ -175,7 +202,15 @@
 </script>
 
 <div class="map">
-	{#if showAvailability && loaded && !failed}
+	{#if hasData && failed !== null}
+		<Callout tone="warning" title={t.loadFailed}
+			>{failed}
+			{#snippet actions()}
+				<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
+			{/snippet}
+		</Callout>
+	{/if}
+	{#if showAvailability && hasData}
 		<div class="bar">
 			{#if category !== null}
 				<span class="matches">{acrossPoints ? t.foundCellsAll : t.foundCells} · {found}</span>
@@ -217,7 +252,7 @@
 			bind:value={() => pointValue, (v) => onpoint(v === NO_POINT ? NO_POINT : Number(v))}
 		/>
 	{/if}
-	{#if loaded && !failed && cell && !target}
+	{#if hasData && cell && !target}
 		<Callout tone="warning">
 			{t.missingCell}
 			{#snippet actions()}
@@ -228,7 +263,7 @@
 
 	{#if !loaded}
 		<Skeleton />
-	{:else if failed !== null}
+	{:else if !hasData && failed !== null}
 		<EmptyState title={t.loadFailed} description={failed}>
 			{#snippet actions()}
 				<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>
@@ -253,8 +288,8 @@
 					{rack}
 					selected={target !== null && target.ref.rack_id === rack.id ? target.code : null}
 					{editing}
-					canMoveUp={moveRack(racks, rack.id, -1) !== null}
-					canMoveDown={moveRack(racks, rack.id, 1) !== null}
+					canMoveUp={!moving && moveRack(racks, rack.id, -1) !== null}
+					canMoveDown={!moving && moveRack(racks, rack.id, 1) !== null}
 					onselect={(code) => {
 						const c = rack.cells.find((x) => x.code === code);
 						if (c) oncell(cellParam(rack.id, c.shelf, c.cell));

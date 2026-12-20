@@ -30,9 +30,57 @@ describe('CellPanel', () => {
 		expect(screen.getByRole('dialog', { name: 'Ячейка B-2-4' })).toBeInTheDocument();
 		const row = await screen.findByRole('button', { name: /Дисплей iPhone/ });
 		expect(row).toHaveTextContent('3 шт.');
-		expect(api.listStock).toHaveBeenCalledWith(expect.objectContaining({ place: 'B-2-4' }));
+		expect(api.listStock).toHaveBeenCalledWith(
+			expect.objectContaining({ place: 'B-2-4', limit: 100 }),
+			expect.any(AbortSignal)
+		);
 		await userEvent.click(row);
 		expect(onopenitem).toHaveBeenCalledWith(7);
+	});
+
+	it('фоновое обновление карты не убирает строки ячейки', async () => {
+		const target = { ref: { rack_id: 2, shelf: 2, cell: 4 }, code: 'B-2-4' };
+		const { rerender } = render(Harness, { props: { racks, target } });
+		const row = await screen.findByRole('button', { name: /Дисплей iPhone/ });
+		row.focus();
+		api.listStock.mockReturnValue(new Promise(() => {}));
+		await rerender({ target: { ...target } });
+		expect(api.listStock).toHaveBeenCalledTimes(2);
+		expect(row).toHaveFocus();
+		await rerender({ target: { ref: { ...target.ref, cell: 3 }, code: 'B-2-3' } });
+		expect(row).not.toBeInTheDocument();
+		expect(api.listStock.mock.calls[1]![1].aborted).toBe(true);
+	});
+
+	it('догружает позиции ячейки и повторяет прерванную страницу', async () => {
+		const rows = Array.from({ length: 201 }, (_, i) => ({
+			...here,
+			id: i + 1,
+			display_name: 'Позиция ' + (i + 1)
+		}));
+		api.listStock.mockImplementation(async ({ limit, offset = 0 }) => ({
+			items: rows.slice(offset, offset + limit),
+			total: rows.length
+		}));
+		render(Harness, { racks });
+		await screen.findByText('Позиция 100');
+		expect(screen.queryByText('Позиция 101')).toBeNull();
+		const more = () => screen.getByRole('button', { name: 'Показать ещё' });
+		api.listStock.mockRejectedValueOnce(new Error());
+		await userEvent.click(more());
+		expect(screen.getByText('Позиция 100')).toBeVisible();
+		await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByText('Позиция 200')).toBeVisible();
+		await userEvent.click(more());
+		expect(await screen.findByText('Позиция 201')).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+	});
+
+	it('после сбоя содержимое ячейки можно запросить снова', async () => {
+		api.listStock.mockRejectedValueOnce(new Error());
+		render(Harness, { racks });
+		await userEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+		expect(await screen.findByText(here.display_name)).toBeVisible();
 	});
 
 	it('says so when the cell is empty', async () => {

@@ -3,11 +3,11 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import Printer from '@lucide/svelte/icons/printer';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { StockCellRef } from '$api/StockCellRef';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockRack } from '$api/StockRack';
-	import { getStockItem, listStock, putStock } from '#lib/api/stock.js';
+	import { getStockItem, putStock } from '#lib/api/stock.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -15,6 +15,7 @@
 	import Section from '#lib/ui/Section.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import SlideOver from '#lib/ui/SlideOver.svelte';
+	import { createStockList, type StockList } from '../list.svelte.js';
 	import PlaceDialog from '../PlaceDialog.svelte';
 
 	let {
@@ -45,8 +46,7 @@
 
 	const t = ru.stock.map;
 
-	let items = $state.raw<StockItem[] | null>(null);
-	let failed = $state(false);
+	let list = $state.raw<StockList | null>(null);
 	let putting = $state(false);
 	let showAll = $state(false);
 	const code = $derived(target?.code);
@@ -70,33 +70,40 @@
 	const quantityHere = (i: StockItem) =>
 		i.places.find((p) => p.code === target?.code)?.quantity ?? 0;
 
-	let ask = 0;
-	async function load() {
-		const mine = ++ask;
-		items = null;
-		failed = false;
-		if (!code) return;
-		const query = {
-			place: code,
-			service_point_id: servicePointId,
-			restock: restockOnly || undefined,
-			category_id: filtered && category ? category : undefined,
-			uncategorized: filtered && category === 0 ? true : undefined,
-			sort: 'name' as const,
-			limit: 200
-		};
-		try {
-			const page = await untrack(() => listStock(query));
-			if (mine === ask) items = page.items;
-		} catch {
-			if (mine === ask) failed = true;
-		}
-	}
+	const query = $derived(
+		code
+			? {
+					place: code,
+					service_point_id: servicePointId,
+					restock: restockOnly || undefined,
+					category_id: filtered && category ? category : undefined,
+					uncategorized: filtered && category === 0 ? true : undefined,
+					sort: 'name' as const
+				}
+			: null
+	);
+	let loadedKey = '';
 	$effect(() => {
 		// В ответе карты могли измениться позиции, даже если код ячейки прежний.
 		void target;
-		void load();
+		const next = query;
+		const key = JSON.stringify(next);
+		untrack(() => {
+			if (loadedKey === key) {
+				list?.refresh();
+				return;
+			}
+			list?.dispose();
+			loadedKey = key;
+			list = next ? createStockList() : null;
+			if (next) list?.load(next);
+		});
 	});
+	onDestroy(() => list?.dispose());
+
+	function retry() {
+		if (query) list?.load(query);
+	}
 
 	async function put(
 		item: StockItem,
@@ -105,7 +112,7 @@
 		service_point_id?: number
 	) {
 		await putStock(item.id, { version: item.version, place: ref, quantity, service_point_id });
-		if (target) await load();
+		list?.refresh();
 		onchanged();
 	}
 
@@ -140,11 +147,16 @@
 					</Button>
 				{/if}
 			{/snippet}
-			{#if failed}
-				<Callout tone="danger">{t.cellLoadFailed}</Callout>
-			{:else if items === null}
+			{#if !list || (list.loading && !list.rows.length)}
 				<Skeleton />
-			{:else if items.length === 0}
+			{:else if list.error && (!list.rows.length || list.error.status === 401 || list.error.status === 403)}
+				<Callout tone="danger"
+					>{t.cellLoadFailed}
+					{#snippet actions()}
+						<Button size="sm" onclick={retry}>{ru.common.retry}</Button>
+					{/snippet}
+				</Callout>
+			{:else if !list.rows.length}
 				{#if !buyouts.length || filtered || restockOnly}
 					<p class="hint">
 						{filtered ? t.cellNoMatch : restockOnly ? t.cellNoRestock : t.cellEmpty}
@@ -152,7 +164,7 @@
 				{/if}
 			{:else}
 				<ul>
-					{#each items as i (i.id)}
+					{#each list.rows as i (i.id)}
 						<li>
 							<button type="button" class="item" onclick={() => onopenitem(i.id)}>
 								<span class="name">{i.display_name}</span>
@@ -161,6 +173,18 @@
 						</li>
 					{/each}
 				</ul>
+				{#if list.error}
+					<Callout tone="warning"
+						>{t.cellLoadFailed}
+						{#snippet actions()}
+							<Button size="sm" onclick={() => list?.loadMore()}>{ru.common.retry}</Button>
+						{/snippet}
+					</Callout>
+				{:else if list.rows.length < list.total}
+					<Button size="sm" busy={list.loading} onclick={() => list?.loadMore()}
+						>Показать ещё</Button
+					>
+				{/if}
 			{/if}
 		</Section>
 	</div>
