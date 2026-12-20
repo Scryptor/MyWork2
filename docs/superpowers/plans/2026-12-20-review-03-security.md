@@ -215,11 +215,11 @@
 
 **Не менять:** уже перенесённые базы. Права роли могли настроить вручную, поэтому миграции нет. В журнале этапа напомнить владельцу открыть «Настройки → Роли» и проверить роль «Без прав» в своей базе.
 
-- [ ] Тест: `crates/mw-legacy/src/convert/access.rs`, `users_manage_never_goes_to_the_no_rights_role`. Через `conversion_with_sql(V32, …)` удалить группу 1 и сослать пользователей 1 и 3 на несуществующую группу. Роль «Без прав» пуста, «Пётр» остаётся в ней. У «Ирина» отдельная роль ровно с `users_manage` и `audit_view`, больше ни у кого из пользователей `users_manage` нет. Предупреждение `users_manage_granted` одно и называет новую роль. Сейчас право получает «Без прав».
-- [ ] Тест: там же `every_group_flag_gives_exactly_its_permissions`. Для каждого флага — отдельная группа только с ним, ожидаемые коды записаны в тесте явно: `addZapis` — `orders_create`; `saveZapis` — `orders_edit`, `cash`; `delZapis` — `orders_delete`; `editDates` — `order_dates_edit`; `graf` — `reports_view`; `stock` — `stock_view`; `stockAdd` — `stock_create`; `stockEdit` — `stock_edit`; `stockDel` — `stock_delete`; `clients` — `clients_view`, `clients_edit`; `clientAdd` — `clients_create`; `clientDel` — `clients_delete`; `clientConcat` — `clients_merge`; `settings` — `settings_manage`, `users_manage`, `audit_view`, `data_export`; `sms` и `dates` — пусто. Пользователей перед проверкой удалить, чтобы не сработала выдача права. Тест проходит и сейчас.
-- [ ] Исправление и текст в `ru.ts`.
-- [ ] Проверки: `cargo test -p mw-legacy --lib access`, `cargo test -p mw-legacy --test import`, из `apps/ui` — `npx vitest run src/lib/import/ReportView.test.ts`.
-- [ ] Коммит: `Не добавлять права роли «Без прав» при переносе из MyWork 2`
+- [x] Тест: `crates/mw-legacy/src/convert/access.rs`, `users_manage_never_goes_to_the_no_rights_role`. Через `conversion_with_sql(V32, …)` удалить группу 1 и сослать пользователей 1 и 3 на несуществующую группу. Роль «Без прав» пуста, «Пётр» остаётся в ней. У «Ирина» отдельная роль ровно с `users_manage` и `audit_view`, больше ни у кого из пользователей `users_manage` нет. Предупреждение `users_manage_granted` одно и называет новую роль. Сейчас право получает «Без прав».
+- [x] Тест: там же `every_group_flag_gives_exactly_its_permissions`. Для каждого флага — отдельная группа только с ним, ожидаемые коды записаны в тесте явно: `addZapis` — `orders_create`; `saveZapis` — `orders_edit`, `cash`; `delZapis` — `orders_delete`; `editDates` — `order_dates_edit`; `graf` — `reports_view`; `stock` — `stock_view`; `stockAdd` — `stock_create`; `stockEdit` — `stock_edit`; `stockDel` — `stock_delete`; `clients` — `clients_view`, `clients_edit`; `clientAdd` — `clients_create`; `clientDel` — `clients_delete`; `clientConcat` — `clients_merge`; `settings` — `settings_manage`, `users_manage`, `audit_view`, `data_export`; `sms` и `dates` — пусто. Пользователей перед проверкой удалить, чтобы не сработала выдача права. Тест проходит и сейчас.
+- [x] Исправление и текст в `ru.ts`.
+- [x] Проверки: `cargo test -p mw-legacy --lib access`, `cargo test -p mw-legacy --test import`, из `apps/ui` — `npx vitest run src/lib/import/ReportView.test.ts`.
+- [x] Коммит: `Не добавлять права роли «Без прав» при переносе из MyWork 2`
 
 **Готово, когда** после переноса роль «Без прав» всегда пуста, а управлять пользователями может хотя бы один человек.
 

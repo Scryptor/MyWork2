@@ -124,6 +124,8 @@ struct Roles {
     taken: BTreeMap<String, ()>,
     /// id группы MyWork 2 → название роли.
     by_group: BTreeMap<i64, String>,
+    // Номер группы в исходной базе может быть и отрицательным.
+    no_rights: Option<String>,
 }
 
 fn convert_groups(db: &LegacyDb, w: &mut Warnings) -> (Roles, Vec<ImportedLegacyRow>) {
@@ -134,6 +136,7 @@ fn convert_groups(db: &LegacyDb, w: &mut Warnings) -> (Roles, Vec<ImportedLegacy
         }],
         taken: BTreeMap::from([(normalize_search(ADMIN_ROLE), ())]),
         by_group: BTreeMap::new(),
+        no_rights: None,
     };
     let mut rows = Vec::new();
     let Some(table) = db.table("GroupDostup") else {
@@ -183,7 +186,7 @@ fn convert_groups(db: &LegacyDb, w: &mut Warnings) -> (Roles, Vec<ImportedLegacy
 
 /// Роль «Без прав» — только если она нужна, с уникальным именем.
 fn no_rights_role(roles: &mut Roles) -> String {
-    if let Some(existing) = roles.by_group.get(&-1) {
+    if let Some(existing) = &roles.no_rights {
         return existing.clone();
     }
     let name = free_name(NO_RIGHTS_ROLE, &mut roles.taken);
@@ -191,7 +194,7 @@ fn no_rights_role(roles: &mut Roles) -> String {
         name: name.clone(),
         permissions: PermissionSet::empty(),
     });
-    roles.by_group.insert(-1, name.clone());
+    roles.no_rights = Some(name.clone());
     name
 }
 
@@ -246,7 +249,7 @@ pub(crate) fn convert_access(
                         id,
                         "id_gruppi_dostupa",
                         group.trim(),
-                        "Группа пользователя не найдена, выдана роль без прав.",
+                        "Группа пользователя не найдена. Проверьте назначенную роль после переноса.",
                     );
                     no_rights_role(&mut roles)
                 }
@@ -286,49 +289,44 @@ pub(crate) fn convert_access(
             });
         }
     }
-    grant_users_manage(&mut roles, &users, w);
+    grant_users_manage(&mut roles, &mut users, w);
     (roles.list, users, rows)
 }
 
 /// Кто сможет войти после переноса — пользователи с перенесённым паролем (если таких нет, программа
 /// остаётся без входа, и считаются все). Если права «Пользователи и права» нет ни у одной их роли,
-/// оно (с просмотром журнала) выдаётся роли первого из них: иначе управлять пользователями смогли бы
-/// только те, кто войти не может, а у программы для компьютера нет `create-admin`.
-fn grant_users_manage(roles: &mut Roles, users: &[ImportedUser], w: &mut Warnings) {
-    let with_password: Vec<&ImportedUser> =
-        users.iter().filter(|u| !u.legacy_sha1.is_empty()).collect();
-    let candidates: Vec<&ImportedUser> = if with_password.is_empty() {
-        users.iter().collect()
-    } else {
-        with_password
-    };
-    let Some(first) = candidates.first() else {
-        return;
-    };
+/// его вместе с просмотром журнала получает роль первого из них. Для пользователя
+/// без группы создаём отдельную роль, чтобы не расширить права остальных.
+fn grant_users_manage(roles: &mut Roles, users: &mut [ImportedUser], w: &mut Warnings) {
+    let have_passwords = users.iter().any(|u| !u.legacy_sha1.is_empty());
+    let can_enter = |u: &ImportedUser| !have_passwords || !u.legacy_sha1.is_empty();
     let manages = |u: &ImportedUser| {
         roles
             .list
             .iter()
             .any(|r| r.name == u.role && r.permissions.contains(Permission::UsersManage))
     };
-    if candidates.iter().any(|u| manages(u)) {
+    if users.iter().any(|u| can_enter(u) && manages(u)) {
         return;
     }
-    // Право было, но только у тех, чей пароль не перенёсся.
     let only_without_password = users.iter().any(manages);
+    let Some(first) = users.iter_mut().find(|u| can_enter(u)) else {
+        return;
+    };
+    if roles.no_rights.as_ref() == Some(&first.role) {
+        first.role = free_name("Управление пользователями", &mut roles.taken);
+        roles.list.push(NewRole {
+            name: first.role.clone(),
+            permissions: PermissionSet::empty(),
+        });
+    }
     if let Some(role) = roles.list.iter_mut().find(|r| r.name == first.role) {
         role.permissions.insert(Permission::UsersManage);
         role.permissions.insert(Permission::AuditView);
         let why = if only_without_password {
-            format!(
-                "Право «Пользователи и права» было только у пользователей, чей пароль не перенёсся (войти они не смогут, пока им не зададут новый): оно выдано роли «{}» первого пользователя с перенесённым паролем.",
-                role.name
-            )
+            "Право «Пользователи и права» было только у пользователей, чей пароль не перенёсся."
         } else {
-            format!(
-                "Ни у одной роли пользователей не было права «Пользователи и права»: оно выдано роли «{}».",
-                role.name
-            )
+            "Ни у одной роли пользователей не было права «Пользователи и права»."
         };
         w.push(
             WarningCode::UsersManageGranted,
@@ -337,7 +335,8 @@ fn grant_users_manage(roles: &mut Roles, users: &[ImportedUser], w: &mut Warning
             "",
             "",
             &format!(
-                "{why} Если войти не удаётся, создайте администратора командой mw-server create-admin (если это программа для компьютера — обратитесь к тому, кто её устанавливал)."
+                "{why} Право выдано роли «{}» пользователя «{}». Если войти не удаётся, создайте администратора командой mw-server create-admin (если это программа для компьютера — обратитесь к тому, кто её устанавливал).",
+                role.name, first.login
             ),
         );
     }
@@ -351,6 +350,110 @@ mod tests {
     use crate::test_support::{codes, conversion_of, prepared};
     use mw_core::legacy_sha1_hex;
     use mw_domain::permission::{Permission, PermissionSet};
+
+    #[tokio::test]
+    async fn users_manage_never_goes_to_the_no_rights_role() {
+        let c = crate::test_support::conversion_with_sql(
+            V32,
+            &[
+                "DELETE FROM GroupDostup WHERE id = 1",
+                "UPDATE Users SET id_gruppi_dostupa = 99 WHERE id IN (1, 3)",
+                "INSERT INTO GroupDostup (grName) VALUES ('Управление пользователями')",
+            ],
+        )
+        .await;
+        let role = |name: &str| c.bundle.roles.iter().find(|r| r.name == name).unwrap();
+        assert_eq!(role("Без прав").permissions, PermissionSet::empty());
+        let manager = &c.bundle.users[0];
+        assert_eq!(manager.login, "Ирина");
+        assert_eq!(manager.role, "Управление пользователями (MyWork 2)");
+        assert_eq!(
+            role(&manager.role).permissions,
+            PermissionSet::from_codes(["users_manage", "audit_view"])
+        );
+        let other = c.bundle.users.iter().find(|u| u.login == "Пётр").unwrap();
+        assert_eq!(other.role, "Без прав");
+        for u in &c.bundle.users[1..] {
+            assert!(
+                !role(&u.role).permissions.contains(Permission::UsersManage),
+                "{}",
+                u.login
+            );
+        }
+        let warnings: Vec<_> = c
+            .warnings
+            .list()
+            .iter()
+            .filter(|w| w.code.as_str() == "users_manage_granted")
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].key, manager.role);
+        for text in [
+            manager.login.as_str(),
+            manager.role.as_str(),
+            "mw-server create-admin",
+        ] {
+            assert!(warnings[0].message.contains(text));
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_groups_do_not_reuse_a_real_negative_group_id() {
+        let c = crate::test_support::conversion_with_sql(
+            V32,
+            &["INSERT INTO GroupDostup (id,grName,settings) VALUES (-1, 'Руководители', '1')"],
+        )
+        .await;
+        let user = c.bundle.users.iter().find(|u| u.login == "Пётр").unwrap();
+        assert_eq!(user.role, "Без прав");
+    }
+
+    #[tokio::test]
+    async fn every_group_flag_gives_exactly_its_permissions() {
+        let cases: &[(&str, &[&str])] = &[
+            ("addZapis", &["orders_create"]),
+            ("saveZapis", &["orders_edit", "cash"]),
+            ("delZapis", &["orders_delete"]),
+            ("editDates", &["order_dates_edit"]),
+            ("graf", &["reports_view"]),
+            ("stock", &["stock_view"]),
+            ("stockAdd", &["stock_create"]),
+            ("stockEdit", &["stock_edit"]),
+            ("stockDel", &["stock_delete"]),
+            ("clients", &["clients_view", "clients_edit"]),
+            ("clientAdd", &["clients_create"]),
+            ("clientDel", &["clients_delete"]),
+            ("clientConcat", &["clients_merge"]),
+            (
+                "settings",
+                &[
+                    "settings_manage",
+                    "users_manage",
+                    "audit_view",
+                    "data_export",
+                ],
+            ),
+            ("sms", &[]),
+            ("dates", &[]),
+        ];
+        let mut sql = vec![
+            String::from("DELETE FROM Users"),
+            String::from("DELETE FROM GroupDostup"),
+        ];
+        for (flag, _) in cases {
+            sql.push(format!(
+                "INSERT INTO GroupDostup (grName,{flag}) VALUES ('{flag}', '1')"
+            ));
+        }
+        let statements: Vec<_> = sql.iter().map(String::as_str).collect();
+        let c = crate::test_support::conversion_with_sql(V32, &statements).await;
+        for &(flag, expected) in cases {
+            let role = c.bundle.roles.iter().find(|r| r.name == flag).unwrap();
+            let rights = PermissionSet::from_codes(expected.iter().copied());
+            assert_eq!(rights.iter().count(), expected.len(), "{flag}");
+            assert_eq!(role.permissions, rights, "{flag}");
+        }
+    }
 
     #[tokio::test]
     async fn access_maps_groups_logins_and_hashes() {
