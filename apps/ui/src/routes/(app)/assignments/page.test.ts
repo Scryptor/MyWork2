@@ -72,3 +72,22 @@ it('ошибка отметки возвращает флажок', async () => 
 	expect(check).not.toBeChecked();
 	expect(check).toBeEnabled();
 });
+
+it('описание кнопки поручения включает срочность, шаги, исполнителя и просроченный срок', async () => {
+	const row: Assignment = {
+		...assignment(9),
+		whole_team: false,
+		urgent: true,
+		overdue: true,
+		due_at: '2020-03-12T10:00:00',
+		assignees: [{ id: 2, name: 'Марина' }],
+		steps: [
+			{ title: 'Проверить', done: true },
+			{ title: 'Позвонить', done: false }
+		]
+	};
+	api.listAssignments.mockResolvedValue({ items: [row], total: 1 });
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	const button = await screen.findByRole('button', { name: row.title });
+	expect(button).toHaveAccessibleDescription(/Срочно.*1 из 2.*Марина.*Просрочено.*12\.03\.2020/);
+});

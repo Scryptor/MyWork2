@@ -64,8 +64,9 @@
 		busy = true;
 		error = null;
 		try {
+			const unfiltered = !query.query?.trim() && !query.duplicates;
 			await downloadContacts(query, format, scope === 'since' ? since : null);
-			rememberToday();
+			if (unfiltered) rememberToday();
 			open = false;
 		} catch (e) {
 			error = errorReason(e);

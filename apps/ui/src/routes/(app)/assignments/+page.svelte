@@ -38,6 +38,7 @@
 	import { formatFull, formatRelative } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Badge from '#lib/ui/Badge.svelte';
+	import VisuallyHidden from '#lib/ui/VisuallyHidden.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -237,6 +238,15 @@
 						{#each groups as group (group.label)}
 							<div class="group"><h2>{group.label}</h2></div>
 							{#each group.items as row (row.id)}
+								{@const prefix = 'assignment-' + row.id}
+								{@const description = [
+									row.urgent && prefix + '-urgent',
+									row.steps.length && prefix + '-steps',
+									prefix + '-person',
+									prefix + '-due'
+								]
+									.filter(Boolean)
+									.join(' ')}
 								<div class="row" class:selected={selectedId === row.id}>
 									{#if row.steps.length === 0 && row.can_complete}
 										<input
@@ -254,25 +264,30 @@
 										type="button"
 										class="grid row-button"
 										aria-label={row.title}
+										aria-describedby={description}
 										aria-pressed={selectedId === row.id}
 										onclick={() => navigate({ assignment: row.id })}
 									>
 										<span class="subject"
 											><strong>{row.title}</strong>
 											{#if row.urgent}<Badge tone="warning"
-													><Flag size={14} aria-hidden="true" /> Срочно</Badge
+													><Flag size={14} aria-hidden="true" />
+													<span id={prefix + '-urgent'}>Срочно</span></Badge
 												>{/if}
-											{#if row.steps.length}<small
+											{#if row.steps.length}<small id={prefix + '-steps'}
 													>{row.steps.filter((s) => s.done).length} из {row.steps.length}</small
 												>{/if}
 										</span>
-										<span class="person">{assignedTo(row)}</span>
+										<span class="person" id={prefix + '-person'}>{assignedTo(row)}</span>
 										<span
+											id={prefix + '-due'}
 											class="due"
 											class:late={row.overdue}
 											title={row.due_at ? formatFull(row.due_at) : undefined}
 										>
-											{#if row.overdue}<Clock size={14} aria-hidden="true" />{/if}
+											{#if row.overdue}<Clock size={14} aria-hidden="true" /><VisuallyHidden
+													>Просрочено</VisuallyHidden
+												>{/if}
 											{row.due_at ? formatRelative(row.due_at, serverClock.now()) : 'Без срока'}
 										</span>
 									</button>

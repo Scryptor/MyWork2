@@ -51,6 +51,7 @@
 	let clients = $state.raw<MergeClient[] | null>(null);
 	let choice = $state.raw<MergeChoice | null>(null);
 	let loadError = $state<string | null>(null);
+	let loading = $state(false);
 	let stale = $state(false);
 	let confirming = $state(false);
 	/** The numbers the user unchecked (`phoneKey`s): they are left out of the merged client. */
@@ -74,6 +75,7 @@
 
 	async function load(keep: boolean) {
 		const mine = ++token;
+		loading = true;
 		loadError = null;
 		try {
 			const read = await readAll(keep ? {} : counts);
@@ -89,7 +91,13 @@
 			choice = keep && previous ? keepChoice(previous, read) : defaultChoice(read);
 		} catch (e) {
 			if (mine !== token) return;
+			if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+				clients = null;
+				choice = null;
+			}
 			loadError = errorMessage(e);
+		} finally {
+			if (mine === token) loading = false;
 		}
 	}
 
@@ -109,7 +117,7 @@
 	});
 
 	$effect(() => {
-		if (open && !confirming && clients && choice) return submitShortcut(() => (confirming = true));
+		if (open && !confirming && canMerge) return submitShortcut(() => (confirming = true));
 	});
 
 	const FIELD_ROWS: { field: MergeField; label: string }[] = [
@@ -137,6 +145,7 @@
 	const joined = $derived(clients && choice ? mergedPhones(clients, choice.targetId) : []);
 	const kept = $derived(joined.filter((p) => !dropped.has(phoneKey(p.phone))));
 	const tooMany = $derived(kept.length > MAX_CLIENT_PHONES);
+	const canMerge = $derived(!!request && !tooMany && !loading && loadError === null);
 	function keepPhone(phone: string, keep: boolean) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy that replaces the raw state
 		const next = new Set(dropped);
@@ -165,7 +174,7 @@
 	}
 
 	async function merge() {
-		if (!request || !clients || tooMany) return;
+		if (!request || !canMerge) return;
 		try {
 			const merged = await mergeClients(request);
 			open = false;
@@ -181,6 +190,15 @@
 	}
 </script>
 
+{#snippet failure(keep: boolean)}
+	<Callout tone="danger" title={t.loadFailed}>
+		{loadError}
+		{#snippet actions()}
+			<Button size="sm" onclick={() => void load(keep)}>{ru.common.retry}</Button>
+		{/snippet}
+	</Callout>
+{/snippet}
+
 <Dialog bind:open title={t.title} description={t.hint} size="lg">
 	{#if clients && choice}
 		{@const ch = choice}
@@ -188,6 +206,7 @@
 			{#if stale}
 				<Callout tone="danger">{t.stale}</Callout>
 			{/if}
+			{#if loadError}{@render failure(true)}{/if}
 			<div class="scroll">
 				<div class="grid" style:--cols={clients.length}>
 					<span class="label"></span>
@@ -257,12 +276,7 @@
 			<p class="summary" aria-live="polite">{summary}</p>
 		</div>
 	{:else if loadError}
-		<Callout tone="danger" title={t.loadFailed}>
-			{loadError}
-			{#snippet actions()}
-				<Button size="sm" onclick={() => void load(false)}>{ru.common.retry}</Button>
-			{/snippet}
-		</Callout>
+		{@render failure(false)}
 	{:else}
 		<div class="loading" aria-busy="true">
 			<Skeleton height="2.5rem" />
@@ -272,7 +286,7 @@
 
 	{#snippet footer()}
 		<Button onclick={() => (open = false)}>{ru.common.cancel}</Button>
-		<Button variant="primary" disabled={!request || tooMany} onclick={() => (confirming = true)}
+		<Button variant="primary" disabled={!canMerge} onclick={() => (confirming = true)}
 			>{t.action}</Button
 		>
 	{/snippet}

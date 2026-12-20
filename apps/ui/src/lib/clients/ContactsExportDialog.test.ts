@@ -10,7 +10,7 @@ vi.mock('#lib/api/exports.js', () => api);
 import ContactsExportDialog from './ContactsExportDialog.svelte';
 
 const KEY = 'mw.contactsExportedOn';
-const open = () => render(ContactsExportDialog, { open: true, query: { query: 'и' } });
+const open = () => render(ContactsExportDialog, { open: true, query: {} });
 
 beforeEach(() => {
 	api.downloadContacts.mockReset().mockResolvedValue(undefined);
@@ -43,9 +43,7 @@ describe('«Контакты для телефона»', () => {
 		expect(screen.getByLabelText('Все из списка')).toBeChecked();
 		await userEvent.click(screen.getByLabelText('vCard (iPhone, Android)'));
 		await userEvent.click(screen.getByRole('button', { name: 'Выгрузить' }));
-		await waitFor(() =>
-			expect(api.downloadContacts).toHaveBeenCalledWith({ query: 'и' }, 'vcard', null)
-		);
+		await waitFor(() => expect(api.downloadContacts).toHaveBeenCalledWith({}, 'vcard', null));
 	});
 
 	it('sends the format and the day, then remembers today', async () => {
@@ -53,12 +51,20 @@ describe('«Контакты для телефона»', () => {
 		localStorage.setItem(KEY, '2026-11-20');
 		open();
 		await userEvent.click(screen.getByRole('button', { name: 'Выгрузить' }));
-		await waitFor(() =>
-			expect(api.downloadContacts).toHaveBeenCalledWith({ query: 'и' }, 'csv', '2026-11-20')
-		);
+		await waitFor(() => expect(api.downloadContacts).toHaveBeenCalledWith({}, 'csv', '2026-11-20'));
 		// The enterprise's day by the server's clock (here a day far from the browser's own).
 		expect(localStorage.getItem(KEY)).toBe('2031-05-06');
 	});
+
+	it.each([{ query: 'Иванов' }, { duplicates: true }])(
+		'выгрузка части списка не запоминает день — %j',
+		async (query) => {
+			render(ContactsExportDialog, { open: true, query });
+			await userEvent.click(screen.getByRole('button', { name: 'Выгрузить' }));
+			await waitFor(() => expect(api.downloadContacts).toHaveBeenCalledWith(query, 'csv', null));
+			expect(localStorage.getItem(KEY)).toBeNull();
+		}
+	);
 
 	it("keeps the dialog and tells the server's reason under the form", async () => {
 		const reason = 'Нет клиентов с телефонами для выгрузки';
