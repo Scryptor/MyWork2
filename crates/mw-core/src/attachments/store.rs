@@ -66,7 +66,13 @@ pub(super) fn replace_file(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other("нет папки для вложения"))?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(bytes)?;
-    tmp.persist(to).map_err(|e| e.error)?;
+    // На Windows keep снимает атрибут временного файла. Стандартный rename
+    // поддерживает замену файла, который ещё читает другой запрос.
+    let path = tmp.into_temp_path().keep()?;
+    if let Err(error) = std::fs::rename(&path, to) {
+        remove_files(&[path]);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -95,6 +101,26 @@ mod tests {
         reader.read_to_end(&mut old).unwrap();
         assert_eq!(old, b"old");
         assert_eq!(fs::read(&file).unwrap(), b"new contents");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+            let attrs = fs::metadata(&file).unwrap().file_attributes();
+            assert_eq!(attrs & FILE_ATTRIBUTE_TEMPORARY, 0);
+        }
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn failed_replacement_preserves_the_destination_and_removes_the_temporary_file() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("photo.jpg");
+        fs::create_dir(&target).unwrap();
+        let existing = target.join("original");
+        fs::write(&existing, b"old").unwrap();
+        assert!(super::replace_file(&target, b"new contents").is_err());
+        assert_eq!(fs::read(existing).unwrap(), b"old");
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 }
