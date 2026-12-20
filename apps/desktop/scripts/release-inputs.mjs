@@ -32,7 +32,7 @@ const expected = [
 	'server-packages / Сервер · windows_x64'
 ];
 
-export function verifyBuild({ sha, build, version }, run, jobs) {
+export function verifyBuild({ sha, build }, run, jobs) {
 	check(run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
 		run.id === build && run.head_sha === sha && run.head_branch === 'main' && run.event === 'workflow_dispatch' &&
 		run.status === 'completed' && run.path === '.github/workflows/desktop-release.yml',
@@ -50,23 +50,8 @@ export function verifyBuild({ sha, build, version }, run, jobs) {
 		check(indexed.get(name).steps.some(s => s.conclusion === 'success' && s.name.includes('подписать')),
 			'Пропущена подпись пакета ' + name);
 	}
-	if (run.conclusion === 'success') {
-		jobs.forEach(job => successful(job.name));
-		return;
-	}
-	// В прежней схеме отмена сервера Mac из-за очереди пропускала обе последующие задачи.
-	// Допускается только этот точный состав, когда все остальные пакеты успешно собраны.
-	successful('macos-universal');
-	const interrupted = [
-		['server-packages / Сервер · macos_arm64', 'cancelled'],
-		['Подписать описание проверенного образа VPS', 'skipped'],
-		['Прикрепить проверенные пакеты к черновику', 'skipped']
-	];
-	check(version === '0.1.9' && run.conclusion === 'failure' && jobs.length === expected.length + 4 &&
-		interrupted.every(([name, state]) => {
-			const job = indexed.get(name);
-			return job?.conclusion === state && job.steps?.length === 0;
-		}), 'В исходном запуске есть ошибки или непроверенные задания');
+	check(run.conclusion === 'success', 'В исходном запуске есть ошибки или непроверенные задания');
+	jobs.forEach(job => successful(job.name));
 }
 
 export function verifyChanges(paths) {

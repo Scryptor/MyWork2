@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import {
 	appendFileSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync,
-	readdirSync, statSync, writeFileSync
+	readdirSync, writeFileSync
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -280,29 +280,10 @@ export async function manifestFiles({ root, version, publicKey, body, vps, pubDa
 	return files;
 }
 
-export async function prepareDraft({ root, version, publicKey, notesHash, readDraft, upload, vps }) {
-	const draft = await readDraft();
-	const { id } = draft;
-	const body = draftNotes(draft, version);
-	check(sha256(body) === notesHash, 'Текст заметок не совпадает с версией внутри приложения');
-	const files = await manifestFiles({ root, version, publicKey, body, vps, pubDate: new Date().toISOString() });
-	const sent = new Map();
-	for (const { path, name, label } of files) {
-		const current = await readDraft();
-		check(current.id === id && current.draft === true && current.body === body &&
-			current.tag_name === draft.tag_name && current.prerelease === draft.prerelease &&
-			current.assets.length === sent.size && current.assets.every(a =>
-				sent.get(a.name)?.size === a.size && sent.get(a.name)?.label === a.label),
-			'Черновик изменился во время подготовки');
-		await upload(id, path, { name, label });
-		sent.set(name, { size: statSync(path).size, label });
-	}
-}
-
-async function github(url, options = {}) {
+async function github(url) {
 	const response = await fetch(url, {
-		redirect: 'error', ...options,
-		headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, ...options.headers }
+		redirect: 'error',
+		headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN }
 	});
 	check(response.ok, 'Ошибка GitHub ' + response.status);
 	return response.json();
@@ -317,12 +298,6 @@ async function main() {
 	const publicKey = env.MW_UPDATER_PUBLIC_KEY;
 	const config = releaseConfig({ repository: env.GITHUB_REPOSITORY, ref: env.GITHUB_REF, sha: env.GITHUB_SHA,
 		tagSha, version, tag, publicKey });
-	const image = join(env.RUNNER_TEMP, 'packages/mywork-vps', 'MyWork-Server_' + version + '_docker_amd64.tar.gz');
-	if (process.argv[2] === 'vps') {
-		const signed = await signVps({ image, version, publicKey, postgres: env.POSTGRES_IMAGE });
-		writeFileSync(join(dirname(image), 'signed.json'), JSON.stringify(signed), { flag: 'wx' });
-		return;
-	}
 	if (process.argv[2] === 'config') {
 		checkNotesFile(env.MW_RELEASE_NOTES_FILE, env.RELEASE_NOTES_SHA256);
 		writeFileSync(join(env.RUNNER_TEMP, 'updater.json'), JSON.stringify(config), { flag: 'wx' });
@@ -344,41 +319,19 @@ async function main() {
 		});
 		return;
 	}
-	check(['notes', 'draft'].includes(process.argv[2]) && env.GH_TOKEN, 'Ожидался режим подготовки черновика');
+	check(process.argv[2] === 'notes' && env.GH_TOKEN, 'Ожидался режим получения заметок из черновика');
 	const base = 'https://api.github.com/repos/' + repository + '/releases';
-	if (process.argv[2] === 'notes') {
-		for (let page = 1; ; page++) {
-			const releases = await github(base + '?per_page=100&page=' + page);
-			const draft = releases.find(r => r.tag_name === tag && r.draft);
-			if (draft) {
-				const hash = saveNotes(draft, version, join(env.RUNNER_TEMP, 'release-notes.md'));
-				// В выходных параметрах задания только число и hex, весь Markdown идёт файлом.
-				appendFileSync(env.GITHUB_OUTPUT, 'id=' + draft.id + '\nsha256=' + hash + '\n');
-				return;
-			}
-			check(releases.length === 100, 'Создайте черновик GitHub Release для ' + tag);
+	for (let page = 1; ; page++) {
+		const releases = await github(base + '?per_page=100&page=' + page);
+		const draft = releases.find(r => r.tag_name === tag && r.draft);
+		if (draft) {
+			const hash = saveNotes(draft, version, join(env.RUNNER_TEMP, 'release-notes.md'));
+			// В выходных параметрах задания только число и hex, весь Markdown идёт файлом.
+			appendFileSync(env.GITHUB_OUTPUT, 'id=' + draft.id + '\nsha256=' + hash + '\n');
+			return;
 		}
+		check(releases.length === 100, 'Создайте черновик GitHub Release для ' + tag);
 	}
-	const id = Number(env.RELEASE_DRAFT_ID);
-	check(Number.isSafeInteger(id) && id > 0, 'Неизвестен номер черновика');
-	await prepareDraft({
-		version, publicKey, notesHash: env.RELEASE_NOTES_SHA256, root: join(env.RUNNER_TEMP, 'packages'),
-		vps: { image, signed: JSON.parse(readFileSync(join(dirname(image), 'signed.json'), 'utf8')) },
-		readDraft: () => github(base + '/' + id),
-		upload: async (release, file, { name, label }) => {
-			const size = statSync(file).size;
-			const url = new URL('https://uploads.github.com/repos/' + repository + '/releases/' + release + '/assets');
-			url.searchParams.set('name', name);
-			url.searchParams.set('label', label);
-			const asset = await github(url, {
-				method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(size) },
-				body: createReadStream(file), duplex: 'half'
-			});
-			check(asset.name === name && asset.label === label && asset.size === size && asset.state === 'uploaded',
-				'Не подтверждена загрузка ' + name);
-			console.log('В черновик загружен ' + name);
-		}
-	});
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) await main();

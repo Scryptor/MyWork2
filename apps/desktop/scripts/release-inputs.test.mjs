@@ -36,21 +36,14 @@ test('подпись разрешена для исходного запуска
 	}
 });
 
-test('прежний запуск допустим только при отмене сервера Mac до старта и пропуске двух зависимых шагов', () => {
+test('ошибка исходного запуска блокирует и возобновление выпуска 0.1.9', () => {
 	const failed = { ...run, conclusion: 'failure' };
 	const legacy = [...jobs, { ...jobs[1], name: 'macos-universal' },
 		...['server-packages / Сервер · macos_arm64', 'Подписать описание проверенного образа VPS',
 			'Прикрепить проверенные пакеты к черновику'].map((name, i) => ({
 			name, head_sha: sha, run_id: run.id, conclusion: i === 0 ? 'cancelled' : 'skipped', steps: []
 		}))];
-	verifyBuild(input, failed, legacy);
-	assert.throws(() => verifyBuild({ ...input, version: '0.1.10' }, failed, legacy));
-	assert.throws(() => verifyBuild(input, failed, jobs));
-	assert.throws(() => verifyBuild(input, failed, [...legacy, legacy[1]]));
-	for (const i of [1, 2, 4, 5, 6, 7, 8, 9]) {
-		assert.throws(() => verifyBuild(input, failed, legacy.map((j, k) => k === i ? { ...j, conclusion: 'failure' } : j)));
-	}
-	assert.throws(() => verifyBuild(input, failed, legacy.map(j => j.conclusion === 'cancelled' ? { ...j, steps: [{}] } : j)));
+	assert.throws(() => verifyBuild(input, failed, legacy), /ошибки/);
 });
 
 test('после тега допустима только доработка инструментов выпуска и документации', () => {

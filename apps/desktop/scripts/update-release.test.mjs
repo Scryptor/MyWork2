@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkNotesFile, prepareDraft, releaseConfig, saveNotes, stagePackages, signPackages } from './update-release.mjs';
+import { checkNotesFile, manifestFiles, releaseConfig, saveNotes, stagePackages, signPackages } from './update-release.mjs';
 
 const version = '0.1.1-beta.1';
 const tag = 'v' + version;
@@ -57,16 +57,7 @@ before(async () => {
 });
 
 const config = (changes = {}) => releaseConfig({ ...source, publicKey, tagSha: source.sha, ...changes });
-function prepare(release = draft, upload = () => {}) {
-	const assets = [...release.assets];
-	return prepareDraft({
-		root, version, publicKey, notesHash, readDraft: () => ({ ...release, assets }),
-		upload(id, path, asset) {
-			upload(id, path, asset);
-			assets.push({ ...asset, size: readFileSync(path).length });
-		}
-	});
-}
+const manifestInput = (changes = {}) => ({ root, version, publicKey, body, pubDate: '2026-12-15T13:02:01.123Z', ...changes });
 
 test('заметки сохраняются в отдельный UTF-8 файл с исходными переводами строк', () => {
 	const path = join(dir, 'release-notes.md');
@@ -78,12 +69,6 @@ test('заметки сохраняются в отдельный UTF-8 файл
 	for (const bad of ['\ufeff' + body, body + '\0', body + '\ud800']) {
 		assert.throws(() => saveNotes({ ...draft, body: bad }, version, path + '.invalid'), /UTF-8/);
 	}
-});
-
-test('изменение заметок после сборки блокирует загрузку до первого файла', async () => {
-	let sent = 0;
-	await assert.rejects(prepare({ ...draft, body: body + '\n' }, () => { sent++; }), /заметок/);
-	assert.equal(sent, 0);
 });
 
 test('подпись разрешена только для доверенного коммита с совпадающими SemVer и ключом', () => {
@@ -128,21 +113,17 @@ test('отказывается от подписи при изменении п�
 	assert.throws(() => readFileSync(join(folder, files[3][1] + '.sig')), { code: 'ENOENT' });
 });
 
-test('загружает пронумерованные файлы с русскими названиями и завершает черновик манифестом', async () => {
-	const sent = [];
-	let manifest;
-	await prepare(draft, (id, path, { name, label }) => {
-		assert.equal(id, draft.id);
-		sent.push(name);
-		if (name === 'latest.json') {
-			assert.equal(label, 'Служебный файл обновлений MyWork (latest.json)');
-			manifest = JSON.parse(readFileSync(path, 'utf8'));
-		} else {
-			assert.ok(label.startsWith(name.slice(0, 2) + ' · '));
-			assert.match(label, /[А-Яа-яЁё]/u);
-			assert.equal(basename(path).slice(3), name.slice(3));
-		}
-	});
+test('нумерует файлы с русскими названиями и завершает список манифестом', async () => {
+	const packages = await manifestFiles(manifestInput());
+	const sent = packages.map(item => item.name);
+	const last = packages.at(-1);
+	assert.equal(last.label, 'Служебный файл обновлений MyWork (latest.json)');
+	const manifest = JSON.parse(readFileSync(last.path, 'utf8'));
+	for (const { path, name, label } of packages.slice(0, -1)) {
+		assert.ok(label.startsWith(name.slice(0, 2) + ' · '));
+		assert.match(label, /[А-Яа-яЁё]/u);
+		assert.equal(basename(path).slice(3), name.slice(3));
+	}
 	assert.equal(sent.at(-1), 'latest.json');
 	assert.deepEqual(sent.slice(0, -1), [
 		...paths.map(path => basename(path)),
@@ -164,54 +145,38 @@ test('загружает пронумерованные файлы с русск
 	}
 });
 
-test('пропуск нумерации, неверный номер и отсутствие подписи DEB исключают загрузку', async () => {
-	let sent = 0;
+test('пропуск нумерации, неверный номер и отсутствие подписи DEB исключают создание манифеста', async () => {
 	const file = paths[4];
 	for (const prefix of ['', '03-']) {
 		const other = join(root, 'mywork-macos-universal', prefix + basename(file).slice(3));
 		renameSync(file, other);
-		try { await assert.rejects(prepare(draft, () => { sent++; })); }
+		try { await assert.rejects(manifestFiles(manifestInput())); }
 		finally { renameSync(other, file); }
 	}
 	const signature = paths[3] + '.sig';
 	renameSync(signature, join(dir, 'backup.sig'));
-	try { await assert.rejects(prepare(draft, () => { sent++; })); }
+	try { await assert.rejects(manifestFiles(manifestInput())); }
 	finally { renameSync(join(dir, 'backup.sig'), signature); }
-	assert.equal(sent, 0);
 });
 
-test('не пишет в опубликованный, непустой, чужой или неверно помеченный выпуск', async () => {
+test('заметки читаются только из пустого черновика с верным тегом и каналом', () => {
 	for (const change of [
 		{ draft: false }, { assets: [{ name: 'exists' }] }, { tag_name: 'v0.1.0' }, { prerelease: false },
 		{ body: 'English' }, { body: 'я'.repeat(131073) }
-	]) await assert.rejects(prepare({ ...draft, ...change }));
-});
-
-test('если выпуск изменился в процессе, останавливается до отправки манифеста', async () => {
-	let sent = 0;
-	await assert.rejects(prepareDraft({
-		root, version, publicKey, notesHash,
-		readDraft: () => sent ? { ...draft, body: 'Другой текст' } : draft,
-		upload: () => { sent++; }
-	}));
-	assert.equal(sent, 1);
+	]) assert.throws(() => saveNotes({ ...draft, ...change }, version, join(dir, 'rejected.md')), /черновик|описание/);
 });
 
 test('подпись из другого выпуска или от другого ключа не подходит', async () => {
-	const other = '0.1.2-beta.1';
-	await assert.rejects(prepareDraft({
-		root, version: other, publicKey, notesHash, readDraft: () => ({ ...draft, tag_name: 'v' + other })
-	}), /версии/);
+	await assert.rejects(manifestFiles(manifestInput({ version: '0.1.2-beta.1' })), /версии/);
 	const lines = Buffer.from(publicKey, 'base64').toString().split('\n');
 	const bytes = Buffer.from(lines[1], 'base64');
 	bytes[10] ^= 1;
 	lines[1] = bytes.toString('base64');
-	await assert.rejects(prepareDraft({
-		root, version, notesHash, publicKey: Buffer.from(lines.join('\n')).toString('base64'), readDraft: () => draft
-	}), /подписи/);
+	const other = Buffer.from(lines.join('\n')).toString('base64');
+	await assert.rejects(manifestFiles(manifestInput({ publicKey: other })), /подписи/);
 });
 
-test('нет подписи, подмена пакета, подписи или версии останавливают загрузку', async () => {
+test('нет подписи, подмена пакета, подписи или версии останавливают создание манифеста', async () => {
 	const file = paths[0];
 	const signature = readFileSync(file + '.sig', 'utf8');
 	const original = readFileSync(file);
@@ -219,48 +184,26 @@ test('нет подписи, подмена пакета, подписи или 
 	assert.ok(text.includes('\tversion:' + version));
 	try {
 		rmSync(file + '.sig');
-		await assert.rejects(prepare());
+		await assert.rejects(manifestFiles(manifestInput()));
 		for (const bad of [text.replace('version:' + version, 'version:0.1.2'), text.replace('timestamp:', 'bad:'), '']) {
 			writeFileSync(file + '.sig', Buffer.from(bad).toString('base64'));
-			await assert.rejects(prepare());
+			await assert.rejects(manifestFiles(manifestInput()));
 		}
 		writeFileSync(file + '.sig', signature);
 		writeFileSync(file, 'Подмена');
-		await assert.rejects(prepare());
+		await assert.rejects(manifestFiles(manifestInput()));
 	} finally {
 		writeFileSync(file, original);
 		writeFileSync(file + '.sig', signature);
 	}
 });
 
-test('посторонний файл, добавленный в черновик параллельно, прерывает загрузку', async () => {
-	let sent = 0;
-	await assert.rejects(prepareDraft({
-		root, version, publicKey, notesHash,
-		readDraft: () => sent ? { ...draft, assets: [{ name: 'other.zip', size: 2 }] } : draft,
-		upload: () => { sent++; }
-	}), /изменился/);
-	assert.equal(sent, 1);
-});
-
-test('изменение названия уже отправленного файла прерывает загрузку', async () => {
-	const assets = [];
-	await assert.rejects(prepareDraft({
-		root, version, publicKey, notesHash,
-		readDraft: () => ({ ...draft, assets }),
-		upload(id, path, { name }) {
-			assets.push({ name, label: 'Другое название', size: readFileSync(path).length });
-		}
-	}), /изменился/);
-	assert.equal(assets.length, 1);
-});
-
 test('не допускает дубликаты пакетов и небезопасные имена', async () => {
 	const file = paths[4];
 	writeFileSync(file + '.dmg', 'Лишний');
-	try { await assert.rejects(prepare()); } finally { rmSync(file + '.dmg'); }
+	try { await assert.rejects(manifestFiles(manifestInput())); } finally { rmSync(file + '.dmg'); }
 	renameSync(file, file + ' #.dmg');
-	try { await assert.rejects(prepare()); } finally { renameSync(file + ' #.dmg', file); }
+	try { await assert.rejects(manifestFiles(manifestInput())); } finally { renameSync(file + ' #.dmg', file); }
 });
 
 test('комплект VPS подписан с точным тегом, именем, размером и содержимым образа', async () => {
