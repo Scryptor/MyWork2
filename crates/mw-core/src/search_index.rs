@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{client, client_phone, order, setting, stock_compatibility, stock_item};
+#[cfg(any(test, feature = "testing"))]
 use mw_domain::permission::Permission;
 use mw_domain::phone::phone_key;
 use mw_domain::search::{index_text, normalize_search, partner_number_key};
@@ -21,7 +22,9 @@ use tokio_util::sync::CancellationToken;
 use crate::core::begin_write_checked;
 use crate::health::RestartCheck;
 use crate::settings::put;
-use crate::{Actor, Core, CoreError, NewAuditEntry, StockCompatibleDevice, write_audit};
+#[cfg(any(test, feature = "testing"))]
+use crate::{Actor, NewAuditEntry, write_audit};
+use crate::{Core, CoreError, StockCompatibleDevice};
 
 /// Версия правил построения индекса: 1 — планы 1–2 (без NFC, один телефон клиента),
 /// 2 — NFC и все телефоны клиента, 3 — ключи сортировки и фильтров заказа,
@@ -420,6 +423,7 @@ impl Core {
     }
 
     /// Ручная переиндексация поиска.
+    #[cfg(any(test, feature = "testing"))]
     pub async fn reindex_search(&self, actor: &Actor) -> Result<ReindexStats, CoreError> {
         actor.require(Permission::SettingsManage)?;
         let stats = reindex_all(&self.db, self.restart_check.as_deref(), None).await?;

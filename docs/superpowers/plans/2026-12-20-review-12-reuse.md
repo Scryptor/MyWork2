@@ -469,9 +469,9 @@ createOpenOrder(opts: {
 
 **Не менять:** `.github/workflows/` и сделанное в 3.10.
 
-- [ ] Тест в `release-inputs.test.mjs`: тест прежнего запуска заменить одной проверкой — тот же состав заданий с `conclusion: 'failure'` отклоняется и для версии 0.1.9. До исправления он допускается.
-- [ ] Правка Rust. Проверки: `cargo clippy -p mw-core --all-targets -- -D warnings`, `cargo test -p mw-core --test search_index --test users --test clients --test stock_compatibility`, а из `apps/desktop/src-tauri` — `cargo clippy --all-targets -- -D warnings` (там `mw-core` собирается без `testing`).
-- [ ] Коммит: `Оставить тестовые команды ядра только в тестовой сборке`
+- [x] Тест в `release-inputs.test.mjs`: тест прежнего запуска заменить одной проверкой — тот же состав заданий с `conclusion: 'failure'` отклоняется и для версии 0.1.9. До исправления он допускается.
+- [x] Правка Rust. Проверки: `cargo clippy -p mw-core --all-targets -- -D warnings`, `cargo test -p mw-core --test search_index --test users --test clients --test stock_compatibility`, а из `apps/desktop/src-tauri` — `cargo clippy --all-targets -- -D warnings` (там `mw-core` собирается без `testing`).
+- [x] Коммит: `Оставить тестовые команды ядра только в тестовой сборке`
 - [ ] Правка сценариев выпуска. Проверка из `apps/desktop`: `node --test scripts/*.test.mjs`.
 - [ ] Коммит: `Удалить прежний путь загрузки выпуска и исключение 0.1.9`
 

@@ -29,7 +29,7 @@ sha2 = { workspace = true }
 getrandom = { workspace = true }
 url = { workspace = true }
 percent-encoding = "2"
-tokio = { workspace = true, features = ["rt", "sync", "fs", "io-util"] }
+tokio = { workspace = true, features = ["rt", "sync", "fs", "io-util", "macros", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 image = { workspace = true }
 heifer = { workspace = true }
@@ -48,4 +48,4 @@ testing = []
 [dev-dependencies]
 calamine = { workspace = true }
 mw-core = { path = ".", features = ["testing"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }

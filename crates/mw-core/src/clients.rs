@@ -768,6 +768,7 @@ impl Core {
     }
 
     /// Поиск клиентов по словам в порядке по умолчанию.
+    #[cfg(any(test, feature = "testing"))]
     pub async fn find_clients(
         &self,
         actor: &Actor,
